@@ -16,7 +16,19 @@ fn paired(mut app: TimegrapherApp) -> TimegrapherApp {
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
+    // Its controller plugged in, as the ports list it.
+    app.stands.lister = |ids| ids.iter().map(found).collect();
     app
+}
+
+/// Stand `id` as the ports list it, set up.
+fn found(id: &StandId) -> pairing::FoundStand {
+    pairing::FoundStand {
+        id: id.clone(),
+        name: "Stand A".into(),
+        detail: String::new(),
+        set_up: true,
+    }
 }
 
 fn idle() -> TimegrapherApp {
@@ -232,7 +244,9 @@ fn a_stand_not_connected_leaves_the_turn_to_the_hand() {
     let log = Log::default();
     open_fakes(&log);
     let mut app = idle();
-    app.stands.connected = Some(Vec::new());
+    // Unplugged, the Stations page never opened since launch (Walter 232).
+    assert!(app.stands.connected.is_none());
+    app.stands.lister = |_| Vec::new();
     app.pick_position(Position::CrownDown);
     assert_eq!(app.bench.take.position, Position::CrownDown);
     assert!(app.bench.test.card_turn.is_none());
@@ -251,12 +265,7 @@ fn the_card_and_the_stations_page_never_hold_the_stand_at_once() {
     open_fakes_holding(&log, CorePosition::H9, &release);
     let mut app = idle();
     let id = app.station().stand.clone().unwrap();
-    app.stands.connected = Some(vec![pairing::FoundStand {
-        id,
-        name: "Stand A".into(),
-        detail: String::new(),
-        set_up: true,
-    }]);
+    app.stands.connected = Some(vec![found(&id)]);
     assert_eq!(app.wiggle_refused(0), None);
     app.pick_position(Position::CrownDown);
     assert!(app.bench.test.card_turn.is_some(), "connected: it turns");
@@ -342,4 +351,41 @@ impl TimegrapherApp {
         self.pick_position(p);
         assert!(self.bench.test.card_turn.is_none());
     }
+}
+
+/// A turn longer than the Settle: the settling since the pick lasts until
+/// the stand is there, live and in the take, and a Settle set afresh
+/// doesn't reopen the turn (Norm 230 on #3237).
+#[test]
+fn a_turn_longer_than_the_settle_is_settled_throughout() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let (mut app, _gone) = listening("long");
+    app.bench.session.set_settle_s(10.0);
+    let click = heard(&app);
+    app.pick_position(Position::CrownDown);
+    // Turning past the Settle: still settling.
+    for t in [click + 5.0, click + 10.0, click + 14.0] {
+        app.follow_card_turn_at(Some(t));
+        let open = app.bench.session.settles().last().copied().unwrap();
+        assert!(open.0 == click && open.1 > t, "settling at {t}: {open:?}");
+    }
+    let arrived = click + 15.0;
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, Some(arrived));
+    let tail = |app: &TimegrapherApp| {
+        let s = app.bench.session.settles();
+        s[s.len() - 2..].to_vec()
+    };
+    let whole = vec![(click, arrived), (arrived, arrived + 10.0)];
+    assert_eq!(tail(&app), whole);
+    app.bench.session.resettle(10.0);
+    assert_eq!(tail(&app), whole, "a Settle set afresh keeps the turn");
+    app.bench.session.resettle(30.0);
+    assert_eq!(
+        tail(&app),
+        [(click, arrived), (arrived, arrived + 30.0)],
+        "longer: from the arrival"
+    );
 }

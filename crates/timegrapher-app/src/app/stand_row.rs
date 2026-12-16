@@ -21,7 +21,7 @@ use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId, WiggleF
 pub(crate) struct Stands {
     /// Which kept stands are connected, by listing the ports:
     /// [`pairing::connected`], another in tests.
-    lister: fn(&[StandId]) -> Vec<FoundStand>,
+    pub(super) lister: fn(&[StandId]) -> Vec<FoundStand>,
     /// What the last look found; `None` before the first.
     pub(super) found: Option<Found>,
     /// Before any look, the stands the stations keep whose controller is
@@ -173,7 +173,7 @@ impl TimegrapherApp {
 
     /// The stand `id`, if it is connected: as the last look found it, or
     /// before any look, as the ports listed say.
-    pub(super) fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
+    fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
         let stands = match (&self.stands.found, &self.stands.connected) {
             (Some(f), _) => &f.stands,
             (None, Some(c)) => c,
@@ -184,7 +184,7 @@ impl TimegrapherApp {
 
     /// Whether the page knows which stands are connected: after a look,
     /// or once the ports are listed.
-    pub(super) fn stands_known(&self) -> bool {
+    fn stands_known(&self) -> bool {
         self.stands.found.is_some() || self.stands.connected.is_some()
     }
 

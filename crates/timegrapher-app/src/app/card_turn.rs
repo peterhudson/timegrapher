@@ -9,7 +9,8 @@
 //!
 //! The card takes the position at the pick, so the old position's
 //! stretch ends where the turn begins, and the watch settles again from
-//! each arrival: nothing heard while the stand turns counts for either
+//! each arrival, the settling since the pick lasting until then however
+//! short the Settle: nothing heard while the stand turns counts for either
 //! position (Norm 230 on #3237, as Norm 193 for a run's turns). The
 //! settle is the session's own, kept in the take, so an opened take cuts
 //! where the live one did. A turn that fails stops listening: what is
@@ -38,7 +39,9 @@ impl TimegrapherApp {
         let Some(id) = stand.filter(|_| self.bench.take.position == p) else {
             return;
         };
-        if self.stands_known() && self.found_stand(&id).is_none() {
+        // Listed afresh (it opens no port): plugged in or out since.
+        let listed = (self.stands.lister)(std::slice::from_ref(&id));
+        if !listed.iter().any(|s| s.id == id) {
             return self.info_msg(words::CARD_NOT_CONNECTED.into());
         }
         if let Some(why) = stand_turn::unready(&id) {
@@ -100,7 +103,11 @@ impl TimegrapherApp {
         }
         while let Some(t) = self.bench.test.card_turn.as_mut() {
             match t.stand.answer() {
-                None => return,
+                // Still turning: nothing heard counts yet.
+                None => {
+                    self.held_settling(now);
+                    return;
+                }
                 Some(Ok(())) => {
                     t.left -= 1;
                     let last = (t.left == 0).then_some(t.last);
@@ -126,11 +133,27 @@ impl TimegrapherApp {
     /// The stand has got there at `now` in the take's sound: while
     /// listening, the watch settles again from then, the settle since the pick ending here.
     fn settle_from_arrival(&mut self, now: Option<f64>) {
-        let going = self.bench.session.allows(Action::Move) && !self.bench.session.paused();
-        if let (Some(at), true) = (now, going) {
+        self.held_settling(now);
+        if let Some(at) = now.filter(|_| self.settles_now()) {
             self.bench.session.start_settle(at);
             self.bench.take.rev.breaks += 1;
         }
+    }
+
+    /// While the stand turns, listening, the settling since the pick goes
+    /// on past `now`, however short the Settle (Norm 230 on #3237).
+    fn held_settling(&mut self, now: Option<f64>) {
+        if let Some(at) = now.filter(|_| self.settles_now()) {
+            if self.bench.session.settle_through(at) {
+                self.bench.take.rev.breaks += 1;
+            }
+        }
+    }
+
+    /// Whether the session marks settling now: listening, not paused.
+    fn settles_now(&self) -> bool {
+        let session = &self.bench.session;
+        session.allows(Action::Move) && !session.paused()
     }
 
     /// The stand is at `p`, the last asked: its turning line goes from
