@@ -239,8 +239,8 @@ pub fn connected(ids: &[StandId]) -> Vec<FoundStand> {
 /// ([`ControllerKey::Port`]), can be in doubt: on Linux serial ports are
 /// named in the order boards are found (`/dev/ttyUSB0`, `/dev/ttyUSB1`),
 /// so it may now be another such board's. It is unsure while another
-/// station keeps a port name too, plugged in or not, or another board
-/// with no serial number is plugged in. A board kept by its serial
+/// station keeps a board with no serial number, by its port name or its
+/// USB port path, plugged in or not, or another such board is plugged in. A board kept by its serial
 /// number or its USB port path, a simulated one, and one alone are sure.
 pub(crate) fn told_apart(
     infos: &[ControllerInfo],
@@ -252,9 +252,7 @@ pub(crate) fn told_apart(
     };
     let serial_less =
         |k: &ControllerKey| matches!(k, ControllerKey::Port(_) | ControllerKey::UsbPort(_));
-    let kept_elsewhere = others
-        .iter()
-        .any(|k| matches!(k, ControllerKey::Port(_)) && k != key);
+    let kept_elsewhere = others.iter().any(|k| serial_less(k) && k != key);
     let plugged_in = infos.iter().any(|i| serial_less(&i.key) && !i.has(key));
     !kept_elsewhere && !plugged_in
 }

@@ -142,8 +142,8 @@ pub struct ControllerRow {
     usb_product_id: Option<u16>,
     /// Whether what its stands are kept by surely names it (#3220): false
     /// for a stand kept by a port's name while another stand in the store
-    /// is too, or another board with no serial number is plugged in, which
-    /// may have that name now ([`super::pairing::told_apart`]).
+    /// is on a board with no serial number, or another such board is
+    /// plugged in, which may have that name now ([`super::pairing::told_apart`]).
     /// Set by [`list`], which sees every board.
     told_apart: bool,
     /// The stands kept for it.

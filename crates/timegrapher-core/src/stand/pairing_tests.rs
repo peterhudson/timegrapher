@@ -248,8 +248,9 @@ fn an_old_port_key_still_finds_its_board() {
 }
 
 /// Only an old port-name key can be in doubt (#3220; Norm 224 and Hugh 189
-/// on #3227): unsure while another station keeps a port name, plugged in
-/// or not, or another board with no serial number is plugged in; sure
+/// on #3227): unsure while another station keeps a board with no serial
+/// number, by port name or USB port path, plugged in or not, or another
+/// such board is plugged in; sure
 /// alone, and beside boards with a serial number or simulated ones. A key
 /// by serial number, USB port path or simulation is always sure.
 #[test]
@@ -264,7 +265,14 @@ fn an_old_port_key_is_unsure_beside_another() {
     assert!(told_apart(
         &only_b,
         &a,
-        &[serial("5A7B"), ControllerKey::UsbPort("1-3".into())]
+        &[serial("5A7B"), ControllerKey::Sim(1)]
+    ));
+    // B has been kept again by its port path: still unsure (Norm 224 at
+    // 3d54c81).
+    assert!(!told_apart(
+        &only_b,
+        &a,
+        &[ControllerKey::UsbPort("1-3".into())]
     ));
     // Another serial-less board plugged in.
     let both = [

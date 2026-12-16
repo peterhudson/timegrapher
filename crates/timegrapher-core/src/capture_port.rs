@@ -98,8 +98,9 @@ fn kept_input_by<'a>(
 /// `devices` under it (#3220), given the ids `others` the other stations
 /// keep. Unsure where it is kept by a Linux card's name or number (both
 /// follow plug order) while another input offered has its name, or
-/// another station keeps a card's name or number too, plugged in or not:
-/// that card may hold this one now (Norm 224 on #3227). Unsure too where
+/// another station keeps a card, by name, number or USB port path,
+/// plugged in or not: that card may hold this one's name now (Norm 224
+/// on #3227). Unsure too where
 /// two inputs listed share the id (two microphones that report one serial
 /// number). Any other kept id, a USB port path, a macOS UID or a Windows
 /// endpoint id, is sure; so is one not listed now, which is missing, not
@@ -120,7 +121,9 @@ fn kept_mic_sure_by(
     let shared = devices.iter().filter(|o| o.id == d.id).count() > 1;
     let by_card = hw_parts(kept).is_some()
         && (named_twice(devices, &d.name)
-            || others.iter().any(|o| *o != kept && hw_parts(o).is_some()));
+            || others
+                .iter()
+                .any(|o| *o != kept && (hw_parts(o).is_some() || o.starts_with(USB_PREFIX))));
     !shared && !by_card
 }
 
@@ -250,10 +253,14 @@ mod tests {
         // Only B's mic plugged in, named `Device` now: A's kept name finds
         // it, and B's kept card makes that unsure.
         assert!(!sure(&twins[..1], a, &[b]));
+        // B has had its Check and keeps its port path: still unsure
+        // (Norm 224 at 3d54c81). Its own id, the default or a macOS UID
+        // kept elsewhere leave A sure.
+        assert!(!sure(&twins[..1], a, &["alsa:usb:1-3,DEV=0"]));
         assert!(sure(
             &twins[..1],
             a,
-            &[a, "alsa:usb:1-3,DEV=0", "alsa:default"]
+            &[a, "alsa:default", "AppleUSBAudioEngine:x:1"]
         ));
         assert!(sure(&twins, "alsa:hw:CARD=Device_2,DEV=0", &[]));
         // One card listed by its name and its number is no twin of
