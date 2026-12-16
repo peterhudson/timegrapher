@@ -157,7 +157,7 @@ fn a_new_sheet_starts_from_the_reference_limits() {
         s.ends.text[0],
         ["−163.75".to_string(), "186.25".to_string()]
     );
-    assert_eq!(s.ends.text[1], ["−90".to_string(), "90".to_string()]);
+    assert_eq!(s.ends.text[1], ["−95".to_string(), "95".to_string()]);
     let limits = s.ends.limits();
     assert_eq!(limits, Some(StandLimits::REFERENCE));
     assert!(reach(&limits.unwrap(), PositionNames::Crown).is_ok());

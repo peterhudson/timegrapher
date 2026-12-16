@@ -188,8 +188,9 @@ The limits are the farthest each servo may turn, each way, from 6D.
 
 Each servo's two limits span less than a full turn, with a gap of at
 least 10° between them that the stand never enters. The reference
-stand's are −163.75° to +186.25° for the rotation and ±90° for the tilt:
-enough for every position and the 16 Dynamic Poise stops.
+stand's are −163.75° to +186.25° for the rotation and ±95° for the tilt:
+enough for every position and the 16 Dynamic Poise stops, with 5° to
+spare past dial up and dial down.
 
 ### A Stand Built Differently
 
@@ -222,7 +223,7 @@ crosses it. One reading then always gives the angle, and the tilt cable
 is never wound round more than once. A jog that would cross a seam
 moves nothing, and the sheet says so: "The rotation goes no further this
 way: past here the stand can't tell its angle. Press Anticlockwise to go
-back." After Match the tilt also jogs no further than 90° either way,
+back." After Match the tilt also jogs no further than 95° either way,
 and the sheet says that too.
 
 ---

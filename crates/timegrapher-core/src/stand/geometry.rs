@@ -35,9 +35,10 @@ use crate::session::Position;
 /// Counts in one turn of the servo's encoder: raw readings run 0 to 4095.
 pub(crate) const COUNTS_PER_TURN: u16 = 4096;
 
-/// The smallest gap a servo's limits must leave, degrees. Provisional:
-/// "a few degrees" (#3030); S3a sets it from the encoder's noise at its
-/// seam on the reference stand.
+/// The smallest gap a servo's limits must leave, degrees: the room that
+/// keeps the encoder's seam out of reach, so a reading has one angle. Not
+/// set by noise: the reference stand read 0 counts of noise at rest and
+/// came to rest within 6 counts (0.53°) of its goal (bench, #3199).
 pub(crate) const MIN_GAP_DEG: f64 = 10.0;
 
 /// How far past a limit a reading may lie and still count as inside,
@@ -45,10 +46,10 @@ pub(crate) const MIN_GAP_DEG: f64 = 10.0;
 /// with the torque off during a reading it may settle further. #3030
 /// flags a reading only when a servo moved more than 1° while measuring,
 /// so a movement that read-back accepts must never read as outside: the
-/// slack is at least that 1° (math ruling on #3032). S3a may raise it
-/// from the settle measured at a limit, never lower it below the
-/// read-back tolerance; less than half of [`MIN_GAP_DEG`], so a reading
-/// still has only one angle.
+/// slack is at least that 1° (math ruling on #3032). At both rotation
+/// limits the reference stand stopped 3 counts short and stayed (bench,
+/// #3199), well inside it. It is less than half of [`MIN_GAP_DEG`], so a
+/// reading still has only one angle.
 pub(crate) const EDGE_SLACK_DEG: f64 = 1.0;
 
 // Past both limits by the slack, a reading still leaves a gap.
@@ -73,9 +74,11 @@ pub(crate) const ROTATION_LIMITS_DEG: [f64; 2] = [
     ROTATION_SEAM_DEG - MIN_GAP_DEG / 2.0,
 ];
 
-/// The tilt's limits on the reference stand, degrees from level: dial up
-/// to dial down (plan #3198, step 1).
-pub(crate) const TILT_LIMITS_DEG: [f64; 2] = [-90.0, 90.0];
+/// The tilt's limits on the reference stand, degrees from level: 5° past
+/// dial up and dial down, so a move aimed at either isn't stopped by a
+/// limit it sits right on (#3209). The cradle clears the base to about
+/// −120°.
+pub(crate) const TILT_LIMITS_DEG: [f64; 2] = [-95.0, 95.0];
 
 const DEG_PER_TURN: f64 = 360.0;
 

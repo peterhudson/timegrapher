@@ -119,7 +119,7 @@ pub struct StandLimits {
 impl StandLimits {
     /// The reference stand's limits (plan #3198, step 1): the rotation
     /// −163.75° to +186.25°, its seam at +191.25° between two poise stops,
-    /// and the tilt −90° to +90°.
+    /// and the tilt −95° to +95°, 5° past dial up and dial down (#3209).
     pub const REFERENCE: StandLimits = StandLimits {
         rotation: crate::stand::geometry::ROTATION_LIMITS_DEG,
         tilt: crate::stand::geometry::TILT_LIMITS_DEG,
@@ -405,7 +405,7 @@ impl SetUp {
 
     /// A jog after Match (see the module's header): `step_deg` the way the
     /// user sees it, refused where its way passes the seam. On the
-    /// reference design the tilt also stops at ±90°, its reference limits,
+    /// reference design the tilt also stops at ±95°, its reference limits,
     /// as [`Axis::jog`] does: never further out, and from outside them only
     /// back toward them (Norm 216 on #3198). Whether it moved.
     pub(super) fn free_jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
