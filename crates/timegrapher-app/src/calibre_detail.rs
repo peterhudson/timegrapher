@@ -183,10 +183,11 @@ pub(super) fn documents_part(ui: &mut egui::Ui, c: &Calibre) {
         return;
     }
     theme::group(ui, calibre_page::HEADINGS.documents, None, |g| {
-        for d in &documents {
+        let titles = calibre_page::document_titles(&documents, c);
+        for (d, title) in documents.iter().zip(titles) {
             g.whole(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let r = ui.link(calibre_page::document_title(d, c));
+                let r = ui.link(title);
                 if let Some(format) = calibre_page::document_format(d) {
                     ui.label(
                         RichText::new(format)

@@ -787,20 +787,38 @@ fn a_clone_is_marked_once() {
 }
 
 /// A document is linked by its kind and the calibre's name, never a
-/// hashed file name, with its format under it, or none when the file has
-/// no extension (#3242).
+/// hashed file name; where a kind repeats, by each file's own name when
+/// all of them name the calibre, otherwise numbered; with its format
+/// under it, or none when the file has no extension (#3242).
 #[test]
 fn a_document_is_named_by_its_kind_and_calibre() {
+    let titles = |name: &str| {
+        let c = find(name).unwrap();
+        let (_, docs) = files(c, &title(c));
+        document_titles(&docs, c)
+    };
+    assert_eq!(titles("Hangzhou HZ2B00A"), ["Spec sheet, HZ2B00A"]);
+    assert_eq!(
+        titles("Seiko 7S26"),
+        [
+            "Spec sheet, 7S26A & 7S36A",
+            "Spec sheet, 7S26B 36B",
+            "Spec sheet, 7S26C 36C"
+        ]
+    );
+    let miyota: Vec<String> = (1..=4)
+        .map(|i| format!("Spec sheet {i} of 4, 9015"))
+        .collect();
+    assert_eq!(titles("Miyota 9015"), miyota);
+    assert_eq!(
+        titles("Seiko 4R35A"),
+        ["Spec sheet 1 of 2, 4R35A", "Spec sheet 2 of 2, 4R35A"]
+    );
     let d = |file: &str| Document {
         kind: "Spec sheet".into(),
         file: file.into(),
         url: String::new(),
     };
-    let c = find("Hangzhou HZ2B00A").unwrap();
-    assert_eq!(
-        document_title(&d("ABUIABA9GAAg8rWZ0QYoxfDc5wY.pdf"), c),
-        "Spec sheet, HZ2B00A"
-    );
     assert_eq!(
         document_format(&d("Catalogue2024_ENG.pdf")).as_deref(),
         Some("PDF")
@@ -808,4 +826,20 @@ fn a_document_is_named_by_its_kind_and_calibre() {
     assert_eq!(document_format(&d("drawing.Jpg")).as_deref(), Some("JPG"));
     assert_eq!(document_format(&d("sheet")), None);
     assert_eq!(document_format(&d("sheet.")), None);
+}
+
+/// No calibre links two of its documents by the same name (#3242).
+#[test]
+fn no_calibre_has_two_documents_of_one_name() {
+    let mut checked = 0;
+    for c in all() {
+        let (_, docs) = files(c, &title(c));
+        let titles = document_titles(&docs, c);
+        let mut seen = std::collections::HashSet::new();
+        for t in &titles {
+            assert!(seen.insert(t), "{}: {t} twice", c.calibre);
+        }
+        checked += usize::from(titles.len() > 1);
+    }
+    assert!(checked >= 20, "only {checked} calibres with two documents");
 }

@@ -228,11 +228,52 @@ pub struct Document {
     pub url: String,
 }
 
-/// A document's name as the app's Calibres detail links it: its kind and
-/// the calibre's name without its maker, "Spec sheet, HZ2B00A", since a
-/// mirrored file's own name can be a maker's hash (Hugh on #3242).
-pub fn document_title(d: &Document, c: &Calibre) -> String {
-    format!("{}, {}", d.kind, short_name(&c.maker, &c.calibre).trim())
+/// The names the app's Calibres detail links `c`'s documents by, in the
+/// same order (Hugh on #3242). A kind found once is the kind and the
+/// calibre's name without its maker, "Spec sheet, HZ2B00A", since a
+/// mirrored file's own name can be a maker's hash. A kind that repeats
+/// takes each file's own name when every one of them names the calibre,
+/// "Spec sheet, 7S26C 36C"; otherwise they are numbered,
+/// "Spec sheet 2 of 3, 8215".
+pub fn document_titles(docs: &[Document], c: &Calibre) -> Vec<String> {
+    let name = short_name(&c.maker, &c.calibre).trim();
+    docs.iter()
+        .map(|d| {
+            let same: Vec<&Document> = docs.iter().filter(|o| o.kind == d.kind).collect();
+            if same.len() == 1 {
+                return format!("{}, {name}", d.kind);
+            }
+            if same.iter().all(|o| names_itself(stem(&o.file), name)) {
+                return format!("{}, {}", d.kind, file_words(stem(&d.file)));
+            }
+            let at = same.iter().position(|o| std::ptr::eq(*o, d)).unwrap_or(0);
+            format!("{} {} of {}, {name}", d.kind, at + 1, same.len())
+        })
+        .collect()
+}
+
+/// A file's name without its extension.
+fn stem(file: &str) -> &str {
+    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
+}
+
+/// Whether a file's name holds any three characters in a row of the
+/// calibre's name, case ignored: "7S26C_36C" holds "7S2", a maker's hash
+/// holds none.
+fn names_itself(stem: &str, name: &str) -> bool {
+    let stem = stem.to_lowercase();
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    name.windows(3)
+        .any(|w| stem.contains(&w.iter().collect::<String>()))
+}
+
+/// A file's name as words: "_" read as a space, "&" with a space each side.
+fn file_words(stem: &str) -> String {
+    stem.replace('_', " ")
+        .replace('&', " & ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A document's format from its file's extension, "PDF", or `None` when
