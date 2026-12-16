@@ -923,13 +923,17 @@ fn list_says_when_a_board_kept_by_port_name_is_in_doubt() {
         ControllerKey::Port("/dev/ttyUSB1".into()),
     );
     let linux = cfg!(target_os = "linux");
-    let with_other = store_of(&[old.clone(), other]);
+    let with_other = store_of(&[old.clone(), other.clone()]);
     assert_eq!(told_apart(&infos, &board, &with_other), !linux);
     assert!(told_apart(
         &infos,
         &board,
         &store_of(std::slice::from_ref(&old))
     ));
-    let both_keys = store_of(&[old, board.key.clone()]);
+    let both_keys = store_of(&[old.clone(), board.key.clone()]);
     assert!(told_apart(&infos, &board, &both_keys));
+    // Both keys beside another serial-less stand: the old one is in doubt,
+    // so the board is, though its new key is sure (Vernon 324).
+    let both_and_other = store_of(&[old, board.key.clone(), other]);
+    assert_eq!(told_apart(&infos, &board, &both_and_other), !linux);
 }
