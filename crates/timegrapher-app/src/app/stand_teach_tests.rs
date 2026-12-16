@@ -1,5 +1,5 @@
 //! Set Up's Teach step (S8), with the test standing in for the stand's
-//! thread: My Stand Is Built Differently leads from Motors to Teach; Save
+//! thread: My stand is built differently leads from Which Motor to Teach; Save
 //! Here asks for its position and the row shows it saved; Finish waits for
 //! one; a stand taught before opens with it chosen; and the sheet shows the
 //! rows and fits a short window.
@@ -23,14 +23,14 @@ fn asks(asked: &Receiver<Ask>) -> Vec<Ask> {
     asked.try_iter().collect()
 }
 
-/// Both Motors answers given, and the thread done with each ask.
+/// Both Which Motor pictures picked, and the thread done with each ask.
 fn motors_answered(s: &mut StandSetup, answer: &Sender<Answer>) {
-    answer.send(Answer::Done(Ok(()))).unwrap();
+    answer.send(Answer::Shown(Ok(1))).unwrap();
     s.poll();
-    s.answered(0, Did::Tilted);
-    answer.send(Answer::Done(Ok(()))).unwrap();
+    s.picked(0, Saw::ClampToward);
+    answer.send(Answer::Shown(Ok(1))).unwrap();
     s.poll();
-    s.answered(1, Did::Turned);
+    s.picked(1, Saw::Clockwise);
     answer.send(Answer::Done(Ok(()))).unwrap();
     s.poll();
 }
@@ -65,7 +65,7 @@ fn at_teach() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
 }
 
 #[test]
-fn built_differently_goes_from_motors_to_teach() {
+fn built_differently_goes_from_which_motor_to_teach() {
     let (mut s, asked, answer) = opened(false);
     assert!(!s.differently, "the reference design unless chosen");
     s.differently = true;
@@ -75,10 +75,18 @@ fn built_differently_goes_from_motors_to_teach() {
         vec![
             Ask::Show(1),
             Ask::Show(2),
-            Ask::KeepRoles(Roles {
-                rotation: 2,
-                tilt: 1
-            }),
+            Ask::KeepMotors([
+                setup::Answer {
+                    bus_id: 1,
+                    way: 1,
+                    saw: Saw::ClampToward
+                },
+                setup::Answer {
+                    bus_id: 2,
+                    way: 1,
+                    saw: Saw::Clockwise
+                }
+            ]),
             Ask::BuiltDifferently,
         ],
         "teaching starts once the roles are kept"
@@ -160,15 +168,11 @@ fn teach_shows_a_row_per_position_and_fits_a_short_window() {
     let (s, _asked, _answer) = at_teach();
     let (texts, sheet, screen) = drawn(s, Vec2::new(800.0, 600.0));
     assert!(screen.contains_rect(sheet), "{sheet:?} in {screen:?}");
-    for words in [
-        "Motors",
-        "Teach",
-        "Save Here",
-        "Not yet",
-        "Finish",
-        "−",
-        "+",
-    ] {
+    assert!(
+        texts.iter().any(|t| t == "Step 2 of 2"),
+        "the step bar: {texts:?}"
+    );
+    for words in ["Save Here", "Not yet", "Finish", "−", "+"] {
         assert!(texts.iter().any(|t| t == words), "{words} in {texts:?}");
     }
     for words in ["Clockwise", "Clamp Toward You"] {
@@ -177,7 +181,7 @@ fn teach_shows_a_row_per_position_and_fits_a_short_window() {
             "{words}: Match's words only"
         );
     }
-    assert!(!texts.iter().any(|t| t == "Match"), "no Match step");
+    assert!(!texts.iter().any(|t| t.contains("Match")), "no Match step");
 }
 
 #[test]

@@ -1,17 +1,21 @@
-//! Set Up's sheet, with the test standing in for its stand's thread: the
-//! stand opens and Motors moves each servo in turn; the answers give the
-//! roles, or say why not; Match jogs by button and arrow key, held until
-//! let go, and Space or Escape stops a moving stand before Escape closes
-//! the sheet; and Set Up is one stand at a time, never while the station
-//! listens, and lets its stand go when Settings closes.
+//! Set Up in three pictures (#3219), with the test standing in for its
+//! stand's thread: the stand opens and Which Motor moves each servo in
+//! turn, again every few seconds; each picture tapped gives its servo's
+//! role and direction, the second servo offered only the role left; a
+//! stand on a set-up stand's bus IDs copies its motors; Match's handles
+//! and arrow keys jog, held until let go, and Space or Escape stops a
+//! moving stand before Escape closes Set Up; It Looks Like This runs Try
+//! It's three moves, then Yes finishes and No goes back to Which Motor;
+//! and Set Up is one stand at a time, fills the window at every width,
+//! and lets its stand go when Settings closes.
 
 use super::*;
 use crate::app::tests::{screen, themed};
 
-/// A sheet whose stand opened with servos on bus IDs 1 and 2, the test
+/// Set Up whose stand opened with servos on bus IDs 1 and 2, the test
 /// holding the thread's ends.
 fn opened() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
-    let (mut s, asked, answer) = StandSetup::new("Set Up Stand A · Station 1".into());
+    let (mut s, asked, answer) = StandSetup::new("Station 1".into());
     answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
     s.poll();
     (s, asked, answer)
@@ -22,32 +26,46 @@ fn asks(asked: &Receiver<Ask>) -> Vec<Ask> {
     asked.try_iter().collect()
 }
 
-/// The sheet past Motors, at Match, with nothing running.
+/// The thread finished what was asked.
+fn done(s: &mut StandSetup, answer: &Sender<Answer>) {
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    s.poll();
+}
+
+/// Which Motor's move of the servo shown, its counts gone `way`.
+fn shown(s: &mut StandSetup, answer: &Sender<Answer>, way: i32) {
+    answer.send(Answer::Shown(Ok(way))).unwrap();
+    s.poll();
+}
+
+/// Set Up past Which Motor, at Match, with nothing running.
 fn at_match() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
     let (mut s, asked, answer) = opened();
-    s.answered(0, Did::Tilted);
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
-    s.answered(1, Did::Turned);
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampToward);
+    shown(&mut s, &answer, 1);
+    s.picked(1, Saw::Clockwise);
+    done(&mut s, &answer);
     assert_eq!(s.step, Step::Match);
     asks(&asked);
     (s, asked, answer)
 }
 
 #[test]
-fn motors_moves_the_first_servo_once_the_stand_opens() {
-    let (mut s, asked, _answer) = StandSetup::new("t".into());
+fn which_motor_moves_the_first_servo_once_the_stand_opens() {
+    let (mut s, asked, answer) = StandSetup::new("t".into());
     assert_eq!(s.busy, Some(Busy::Opening));
     assert!(
         asks(&asked).is_empty(),
         "nothing moves before the stand opens"
     );
-    _answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
     s.poll();
     assert_eq!(asks(&asked), vec![Ask::Show(1)]);
-    assert_eq!((s.step, s.busy), (Step::Motors(0), Some(Busy::Showing(1))));
+    assert_eq!(
+        (s.step, s.busy),
+        (Step::WhichMotor(0), Some(Busy::Showing(1)))
+    );
 }
 
 #[test]
@@ -64,135 +82,161 @@ fn a_stand_that_wont_open_says_why_and_moves_nothing() {
     );
 }
 
+/// Hugh 189 on #3219: each picture tapped gives its servo's role and,
+/// with the way its counts went, its direction; the second servo is
+/// offered only the two pictures of the role left.
 #[test]
-fn the_answers_give_the_roles_then_match() {
+fn each_picture_gives_its_servos_role_and_direction_then_match() {
     let (mut s, asked, answer) = opened();
     asks(&asked);
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
-    s.answered(0, Did::Tilted);
+    assert_eq!(s.offered(0), Saw::ALL.to_vec(), "all four first");
+    s.picked(0, Saw::ClampAway);
+    assert!(
+        asks(&asked).is_empty(),
+        "a picture waits for its servo's move"
+    );
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampAway);
     assert_eq!(asks(&asked), vec![Ask::Show(2)], "then the second servo");
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
-    s.answered(1, Did::Turned);
+    assert_eq!(s.step, Step::WhichMotor(1));
+    assert_eq!(s.offered(1), vec![Saw::Clockwise, Saw::Anticlockwise]);
+    shown(&mut s, &answer, -1);
+    s.picked(1, Saw::Anticlockwise);
     assert_eq!(
         asks(&asked),
-        vec![Ask::KeepRoles(Roles {
-            rotation: 2,
-            tilt: 1
-        })]
+        vec![Ask::KeepMotors([
+            setup::Answer {
+                bus_id: 1,
+                way: 1,
+                saw: Saw::ClampAway
+            },
+            setup::Answer {
+                bus_id: 2,
+                way: -1,
+                saw: Saw::Anticlockwise
+            }
+        ])]
     );
     assert_eq!(
         s.step,
-        Step::Motors(1),
-        "Match waits until the roles are kept"
+        Step::WhichMotor(1),
+        "Match waits until the motors are kept"
     );
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
+    done(&mut s, &answer);
     assert_eq!(s.step, Step::Match);
+    // A rotation picked first leaves the tilt's pictures.
+    let (mut s, _asked, answer) = opened();
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::Clockwise);
+    assert_eq!(s.offered(1), vec![Saw::ClampToward, Saw::ClampAway]);
 }
 
+/// Hugh 189 on #3219: the stand moves again every few seconds until a
+/// picture is picked, and not while a fault stands.
 #[test]
-fn answers_that_give_no_roles_say_why_and_keep_nothing() {
+fn which_motor_moves_again_every_few_seconds_until_picked() {
     let (mut s, asked, answer) = opened();
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
-    s.answered(0, Did::Turned);
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
     asks(&asked);
-    s.answered(1, Did::Turned);
-    assert!(asks(&asked).is_empty(), "no roles kept");
-    assert!(s
-        .fault
-        .as_deref()
-        .unwrap()
-        .starts_with("Both servos did the same"));
-    assert_eq!(s.did, [None, None], "both asked again");
-    // Until they move again, an answer keeps nothing and the fault stands
-    // (Hugh 147): it isn't read as servo 1 doing nothing.
-    let same = s.fault.clone();
-    s.answered(1, Did::Tilted);
-    assert!(asks(&asked).is_empty(), "no roles kept");
-    assert_eq!(s.fault, same);
-    s.show(0);
-    assert_eq!(asks(&asked), vec![Ask::Show(1)], "from the first servo");
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
-    s.answered(0, Did::Nothing);
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
-    s.answered(1, Did::Tilted);
-    assert!(s.fault.as_deref().unwrap().contains("bus ID 1 didn't move"));
+    shown(&mut s, &answer, 1);
+    let then = s.shown_at.expect("the move's end is kept");
+    s.show_again(then + SHOW_AGAIN / 2);
+    assert!(asks(&asked).is_empty(), "not yet");
+    s.show_again(then + SHOW_AGAIN);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+    shown(&mut s, &answer, 1);
+    s.fault = Some("The motor on bus ID 1 didn't move.".into());
+    let then = s.shown_at.unwrap();
+    s.show_again(then + SHOW_AGAIN);
+    assert!(asks(&asked).is_empty(), "a fault waits for Move It Again");
 }
 
-/// Walter 211 on #3145: a jog's stall on Motors (a not-known recovery)
-/// says why, but leaves the answers open: only Motors' own move refused
-/// waits for Move Them Again.
+/// Hugh 189 on #3219: a stand on the bus IDs of one set up already
+/// copies its motors and starts at Match; Ask me instead goes back to
+/// Which Motor.
 #[test]
-fn a_jogs_stall_on_motors_leaves_the_answers() {
-    let (mut s, asked, answer) = opened();
-    answer.send(Answer::Done(Ok(()))).unwrap();
+fn a_twin_stand_copies_its_motors_and_starts_at_match() {
+    let twin = sim_stand(2);
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.id = Some(sim_stand(1));
+    answer.send(Answer::Twin(Some(twin.clone()))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
     s.poll();
-    asks(&asked);
-    s.ask(
-        Ask::Hold {
-            role: Role::Rotation,
-            step_deg: 1.0,
-            speed: Speed::Slow,
-        },
-        Busy::Jogging,
-    );
+    assert_eq!(asks(&asked), vec![Ask::Copy(twin.clone())]);
     answer
-        .send(Answer::Done(Err(
-            "it stopped: the tilt cable may be taut".into()
-        )))
+        .send(Answer::Copied(Ok(Roles {
+            rotation: 2,
+            tilt: 1,
+        })))
         .unwrap();
     s.poll();
-    assert!(s.fault.is_some());
-    assert!(!s.refused(), "the answers stay open");
-    // Motors' own move refused does wait.
-    s.show(0);
-    answer
-        .send(Answer::Done(Err("servo on bus ID 1 didn't answer".into())))
-        .unwrap();
-    s.poll();
-    assert!(s.refused());
+    assert_eq!((s.step, s.copied.clone()), (Step::Match, Some(twin)));
+    s.ask_again();
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+    assert_eq!((s.step, s.copied.clone()), (Step::WhichMotor(0), None));
 }
 
+/// Stand `n` on a simulated controller, servos on bus IDs 1 and 2.
+fn sim_stand(n: usize) -> StandId {
+    serde_json::from_str(&format!(
+        r#"{{"controller":{{"sim":{n}}},"bus_ids":[1,2]}}"#
+    ))
+    .unwrap()
+}
+
+/// Hugh 189 on #3219: It Looks Like This keeps the zeros, then Try It
+/// turns, tilts and comes back, and asks; Yes finishes with the
+/// reference limits, No goes back to Which Motor.
 #[test]
-fn the_sheet_fits_a_short_window() {
-    let ctx = themed();
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let (s, _asked, _answer) = at_match();
-    app.stands.setup = Some(s);
-    let small = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 600.0));
-    let mut sheet = egui::Rect::NOTHING;
-    for _ in 0..4 {
-        let input = egui::RawInput {
-            screen_rect: Some(small),
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
-        sheet = ctx
-            .memory(|m| m.area_rect(egui::Id::new("set up a stand")))
-            .expect("the sheet is shown");
+fn try_it_turns_tilts_and_comes_back_then_asks() {
+    let (mut s, asked, answer) = at_match();
+    s.ask(Ask::Match, Busy::Matching);
+    assert_eq!(asks(&asked), vec![Ask::Match]);
+    done(&mut s, &answer);
+    for n in 0..3 {
+        assert_eq!(asks(&asked), vec![Ask::Try(n)]);
+        assert_eq!((s.step, s.busy), (Step::TryIt(n), Some(Busy::Trying(n))));
+        done(&mut s, &answer);
     }
-    assert!(small.contains_rect(sheet), "{sheet:?} in {small:?}");
+    assert_eq!((s.step, s.busy), (Step::TryIt(3), None));
+    let mut yes = std::mem::replace(&mut s, StandSetup::new("t".into()).0);
+    yes.ask(Ask::Finish(PositionNames::HourDown), Busy::Finishing);
+    assert_eq!(asks(&asked), vec![Ask::Finish(PositionNames::HourDown)]);
+    answer.send(Answer::Finished(Ok(Vec::new()))).unwrap();
+    yes.poll();
+    assert_eq!(yes.step, Step::Finished);
+    // No: back to Which Motor, from the first servo.
+    let (mut s, asked, answer) = at_match();
+    s.step = Step::TryIt(3);
+    s.ask_again();
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+    assert_eq!(s.step, Step::WhichMotor(0));
+    assert_eq!((s.ways, s.first), ([None, None], None), "both asked again");
+    drop(answer);
+}
+
+/// A Try It move refused stops where it is and asks, so the person can
+/// answer No.
+#[test]
+fn a_try_it_move_refused_says_why_and_asks() {
+    let (mut s, _asked, answer) = at_match();
+    s.try_it(1);
+    answer
+        .send(Answer::Done(Err("servo on bus ID 2 didn't answer".into())))
+        .unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::TryIt(3), None));
+    assert_eq!(s.fault.as_deref(), Some("Servo on bus ID 2 didn't answer."));
 }
 
 #[test]
 fn a_held_jog_asks_once_and_lets_go() {
     let (mut s, asked, answer) = at_match();
-    s.jog_step = 5.0;
-    s.speed = Speed::Fast;
     s.press(Role::Tilt, -1.0, By::Button);
     assert_eq!(
         asks(&asked),
         vec![Ask::Hold {
             role: Role::Tilt,
-            step_deg: -5.0,
-            speed: Speed::Fast
+            step_deg: -TAP_DEG,
         }]
     );
     assert!(!s.stop.load(Ordering::Relaxed));
@@ -201,12 +245,11 @@ fn a_held_jog_asks_once_and_lets_go() {
     s.let_go();
     assert!(s.stop.load(Ordering::Relaxed));
     assert!(s.moving(), "moving until the thread answers");
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
+    done(&mut s, &answer);
     assert!(!s.moving());
 }
 
-/// Run the Set Up sheet once with `events`.
+/// Run Set Up once with `events`.
 fn frame(app: &mut TimegrapherApp, ctx: &egui::Context, events: Vec<egui::Event>) {
     let input = egui::RawInput { events, ..screen() };
     let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
@@ -232,20 +275,18 @@ fn arrow_keys_jog_while_held_and_escape_stops_before_it_closes() {
     frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, true)]);
     frame(&mut app, &ctx, vec![]);
     let held = app.stands.setup.as_ref().unwrap().held;
-    assert!(held.is_some(), "its button, marked, doesn't let a key go");
-    let step_deg = JOG_STEPS_DEG[1];
+    assert!(held.is_some(), "its handle, marked, doesn't let a key go");
     assert_eq!(
         asks(&asked),
         vec![Ask::Hold {
             role: Role::Rotation,
-            step_deg,
-            speed: Speed::Medium
+            step_deg: TAP_DEG,
         }]
     );
     frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, false)]);
     let s = app.stands.setup.as_ref().unwrap();
     assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none(), "let go");
-    // Escape while it still moves stops it and keeps the sheet.
+    // Escape while it still moves stops it and keeps Set Up.
     app.stands
         .setup
         .as_mut()
@@ -292,11 +333,11 @@ fn an_arrow_key_while_it_matches_runs_moves_nothing() {
     assert!(asks(&asked).is_empty(), "no jog after the zeros");
     answer.send(Answer::Done(Ok(()))).unwrap();
     frame(&mut app, &ctx, vec![]);
-    assert_eq!(app.stands.setup.as_ref().unwrap().step, Step::Matched);
+    assert_eq!(app.stands.setup.as_ref().unwrap().step, Step::TryIt(0));
 }
 
 #[test]
-fn a_sheet_dropped_stops_its_held_jog() {
+fn a_set_up_dropped_stops_its_held_jog() {
     let (mut s, _asked, _answer) = at_match();
     s.press(Role::Rotation, 1.0, By::Button);
     let stop = Arc::clone(&s.stop);
@@ -305,14 +346,7 @@ fn a_sheet_dropped_stops_its_held_jog() {
 }
 
 #[test]
-fn it_matches_keeps_the_zeros_then_says_what_comes_next() {
-    let (mut s, asked, answer) = at_match();
-    s.ask(Ask::Match, Busy::Matching);
-    assert_eq!(asks(&asked), vec![Ask::Match]);
-    answer.send(Answer::Done(Ok(()))).unwrap();
-    s.poll();
-    assert_eq!(s.step, Step::Matched);
-    // A refusal stays at Match and says why.
+fn a_refused_match_stays_at_match_and_says_why() {
     let (mut s, _asked, answer) = at_match();
     s.ask(Ask::Match, Busy::Matching);
     answer
@@ -345,20 +379,28 @@ fn set_up_is_one_stand_at_a_time_and_stops_wiggles_and_looks() {
     assert_eq!(app.look_refused(), Some("Wait for Set Up to close"));
 }
 
-/// Where the frame wrote `words`, as clicked: the middle of its text.
-fn spot(out: &egui::FullOutput, words: &str) -> egui::Pos2 {
-    out.shapes
-        .iter()
-        .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == words => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
+/// The texts a frame drew, each with where it was drawn.
+fn texts(out: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
             _ => None,
         })
+        .collect()
+}
+
+/// Where the frame wrote `words`, as clicked: the middle of its text.
+fn spot(out: &egui::FullOutput, words: &str) -> egui::Pos2 {
+    (texts(out).into_iter())
+        .find(|(t, _)| t == words)
+        .map(|(_, r)| r.center())
         .unwrap_or_else(|| panic!("{words} is drawn"))
 }
 
-/// One frame of the sheet at `time` seconds with `events`.
+/// One frame of Set Up at `time` seconds with `events`.
 fn at(
     app: &mut TimegrapherApp,
     ctx: &egui::Context,
@@ -382,13 +424,18 @@ fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
     }
 }
 
+/// A jog button held past a click keeps moving; a tap makes one step
+/// (Walter 183). Shown on a stand outside its limits, whose buttons have
+/// words to find.
 #[test]
 fn a_jog_button_held_past_a_click_keeps_moving_and_a_tap_makes_a_step() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let (s, asked, answer) = at_match();
+    let (mut s, asked, answer) = at_match();
+    s.step = Step::Outside;
+    s.outside = Some("Stand A is outside its limits.".into());
     app.stands.setup = Some(s);
-    // The first frames size the sheet and fade it in.
+    // The first frames size Set Up and fade it in.
     let out = (0..3)
         .map(|k| at(&mut app, &ctx, -0.3 + 0.1 * f64::from(k), vec![]))
         .last()
@@ -410,16 +457,21 @@ fn a_jog_button_held_past_a_click_keeps_moving_and_a_tap_makes_a_step() {
     assert!(app.stands.setup.as_ref().unwrap().held.is_none(), "let go");
     answer.send(Answer::Done(Ok(()))).unwrap();
     at(&mut app, &ctx, 2.4, vec![]);
+    // The jog done, Set Up looks again: still outside.
+    let still = "Stand A is outside its limits.".to_string();
+    answer.send(Answer::Outside(Ok(Some(still)))).unwrap();
+    at(&mut app, &ctx, 2.45, vec![]);
     // A tap: press and release in one frame still makes its step.
     at(&mut app, &ctx, 2.5, vec![button(p, true), button(p, false)]);
-    let step_deg = JOG_STEPS_DEG[1];
     assert_eq!(
         asks(&asked),
-        vec![Ask::Hold {
-            role: Role::Rotation,
-            step_deg,
-            speed: Speed::Medium
-        }]
+        vec![
+            Ask::Outside,
+            Ask::Hold {
+                role: Role::Rotation,
+                step_deg: TAP_DEG,
+            }
+        ]
     );
     let s = app.stands.setup.as_ref().unwrap();
     assert!(
@@ -470,28 +522,308 @@ fn jog_hints_say_as_seen_from_the_front_and_name_positions_as_the_user_does() {
     }
 }
 
-/// The drawing takes most of a big window, so the person can match small
-/// details (#3216), and the sheet still fits a small one.
-#[test]
-fn the_drawing_takes_most_of_a_big_window_and_the_sheet_fits_a_small_one() {
-    // The sheet's margins and its rows other than the drawing.
-    let chrome = Vec2::new(24.0, 330.0);
-    let big = Vec2::new(2560.0, 1440.0);
-    let d = drawing_fit(big, chrome);
-    let sheet = d + chrome;
-    assert!(sheet.x * sheet.y > 0.5 * big.x * big.y, "{d:?}");
-    assert!(sheet.x <= big.x && sheet.y <= big.y, "{d:?}");
-    for window in [Vec2::new(1000.0, 700.0), Vec2::new(800.0, 600.0)] {
-        let d = drawing_fit(window, chrome);
-        assert!(d.x >= SETUP_W && d.y >= DRAWING_MIN_H, "{window:?}: {d:?}");
-        assert!((d + chrome).y <= window.y, "{window:?}: {d:?}");
+/// Set Up drawn at `step` in a window `size` big: the texts of the last
+/// frame, Set Up's rect and the window's.
+fn drawn_at(step: Step, size: Vec2) -> (Vec<(String, egui::Rect)>, egui::Rect, egui::Rect) {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, _answer) = at_match();
+    s.step = step;
+    if step == Step::WhichMotor(0) {
+        s.ways = [Some(1), None];
     }
-    // Too short for the sheet's rows: the drawing keeps its least size
-    // (Vernon 322 on #3223).
-    let d = drawing_fit(Vec2::new(800.0, 400.0), chrome);
-    assert_eq!(d, Vec2::new(SETUP_W, DRAWING_MIN_H));
-    // Tall and narrow: no taller than its shape allows.
-    let d = drawing_fit(Vec2::new(800.0, 1440.0), chrome);
-    assert!(d.y <= d.x * DRAWING_TALL, "{d:?}");
-    assert!(d.y < 1000.0, "{d:?}");
+    s.angles = Some([12.5, -3.0]);
+    app.stands.setup = Some(s);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let mut out = None;
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(window),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.stand_setup_dialog(ctx)));
+    }
+    let rect = ctx
+        .memory(|m| m.area_rect(egui::Id::new("set up a stand")))
+        .expect("Set Up is shown");
+    (texts(&out.unwrap()), rect, window)
+}
+
+/// Hugh 189 on #3219: Set Up fills the window, inset 32 pt at 2560, 14 pt
+/// at 1000 and 10 pt at 800, every step inside it, its words inside it
+/// too; the step bar names the steps, or below 900 says which of three.
+#[test]
+fn set_up_fills_the_window_at_each_width() {
+    let steps = [
+        Step::WhichMotor(0),
+        Step::Match,
+        Step::TryIt(3),
+        Step::Finished,
+    ];
+    for (size, inset) in [
+        (Vec2::new(2560.0, 1440.0), 32.0),
+        (Vec2::new(1000.0, 700.0), 14.0),
+        (Vec2::new(800.0, 600.0), 10.0),
+    ] {
+        for step in steps {
+            let (texts, rect, window) = drawn_at(step, size);
+            let inner = window.shrink(inset);
+            assert!(
+                (rect.width() - inner.width()).abs() < 1.0
+                    && (rect.height() - inner.height()).abs() < 1.0,
+                "{step:?} {size:?}: {rect:?} fills {inner:?}"
+            );
+            for (t, r) in &texts {
+                assert!(rect.contains_rect(*r), "{step:?} {size:?}: {t} at {r:?}");
+            }
+            let bar = match size.x < NARROW {
+                true => "Step ",
+                false => "1  Which Motor      2  Match      3  Try It",
+            };
+            assert!(
+                texts.iter().any(|(t, _)| t.starts_with(bar)),
+                "{step:?} {size:?}: {bar} in {texts:?}"
+            );
+        }
+    }
+}
+
+/// Each step's words, as Hugh 189's spec gives them.
+#[test]
+fn each_step_says_what_to_do() {
+    let big = Vec2::new(2560.0, 1440.0);
+    let has = |step, words: &[&str]| {
+        let (texts, _, _) = drawn_at(step, big);
+        for w in words {
+            assert!(texts.iter().any(|(t, _)| t == w), "{w} in {texts:?}");
+        }
+    };
+    has(
+        Step::WhichMotor(0),
+        &[
+            "This stand moved one motor out and back. Which did it look like?",
+            "Watch the real stand from the front: it moves again every few seconds until you pick.",
+            "Turned clockwise",
+            "Turned anticlockwise",
+            "Clamp came toward you",
+            "Clamp went away from you",
+            "Nothing Moved",
+            "Move It Again",
+            "My stand is built differently",
+        ],
+    );
+    has(
+        Step::Match,
+        &[
+            "Make your stand look like this",
+            "Silver tube upright",
+            "Dial toward you, 12 at the top",
+            "Tilt cable not wrapped round anything",
+            "Hold an arrow to move it. Let go to stop.",
+            "Keys:  ← →  turn    ↑ ↓  tilt",
+            "Turn on its dial",
+            "Clamp away from you",
+            "Clamp toward you",
+            "For a perfect match, lay a phone level on the cradle.",
+            "It Looks Like This",
+        ],
+    );
+    has(
+        Step::TryIt(3),
+        &[
+            "Watch it move",
+            "Did your stand move the same way?",
+            "Yes, the Same Way",
+            "No",
+        ],
+    );
+    has(Step::Finished, &["This stand is set up.", "Done"]);
+}
+
+/// The step bar: done and current in the accent, to come in grey.
+#[test]
+fn the_step_bar_marks_where_set_up_is() {
+    assert_eq!(step_at(Step::WhichMotor(1), 3), (0, true));
+    assert_eq!(step_at(Step::Match, 3), (1, true));
+    assert_eq!(step_at(Step::TryIt(2), 3), (2, true));
+    assert_eq!(step_at(Step::Finished, 3), (3, false));
+    assert_eq!(step_at(Step::Outside, 3), (0, false));
+    let pal = theme::LIGHT;
+    let job = steps_bar(&STEPS, 1, true, false, &pal);
+    let colour = |name: &str| {
+        let start = job.text.find(name).unwrap();
+        (job.sections.iter())
+            .find(|s| s.byte_range.contains(&start))
+            .unwrap()
+            .format
+            .color
+    };
+    assert_eq!(colour("Which Motor"), pal.accent);
+    assert_eq!(colour("Match"), pal.accent);
+    assert_eq!(colour("Try It"), pal.text_tertiary);
+    let narrow = steps_bar(&STEPS, 1, true, true, &pal);
+    assert_eq!(narrow.text, "Step 2 of 3");
+}
+
+/// The largest drawing a frame painted: the stand's picture, or its
+/// place-holder until the picture comes.
+fn drawing_rect(out: &egui::FullOutput) -> egui::Rect {
+    let mut best = egui::Rect::NOTHING;
+    for c in &out.shapes {
+        let r = match &c.shape {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => m.calc_bounds(),
+            // The place-holder's rounding: the window's own and the
+            // handles' differ.
+            egui::Shape::Rect(r) if r.corner_radius == egui::CornerRadius::same(6) => r.rect,
+            _ => continue,
+        };
+        if r.area() > best.area() || !best.is_positive() {
+            best = r;
+        }
+    }
+    best
+}
+
+/// Hugh 193 on #3234: at 1000 and 800 Match's handles leave the layout
+/// alone: the phone-level line lies under the drawing, and no word of
+/// the column or of the words under it touches the drawing; the
+/// handles' own words lie on it.
+#[test]
+fn match_words_keep_off_the_drawing_at_1000_and_800() {
+    let on = [
+        "Turn on its dial",
+        "Clamp away from you",
+        "Clamp toward you",
+    ];
+    for size in [Vec2::new(1000.0, 700.0), Vec2::new(800.0, 600.0)] {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (s, _asked, _answer) = at_match();
+        app.stands.setup = Some(s);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let mut out = None;
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.stand_setup_dialog(ctx)));
+        }
+        let out = out.unwrap();
+        let drawn = drawing_rect(&out);
+        assert!(drawn.width() > 300.0, "{size:?}: the drawing is {drawn:?}");
+        // A handle is a button with no words.
+        for (t, r) in texts(&out).into_iter().filter(|(t, _)| !t.is_empty()) {
+            if on.contains(&t.as_str()) {
+                assert!(drawn.contains_rect(r), "{size:?}: {t} on the drawing");
+            } else if t.starts_with("For a perfect match") {
+                assert!(r.top() >= drawn.bottom(), "{size:?}: {t} under {drawn:?}");
+            } else {
+                assert!(!drawn.intersects(r), "{size:?}: {t} at {r:?} on {drawn:?}");
+            }
+        }
+    }
+}
+
+/// Hugh 193 on #3234: each turning arrow's head points the way its arc
+/// ends moving: clockwise and anticlockwise both end going up.
+#[test]
+fn each_turn_arrows_head_points_along_its_arc() {
+    let c = egui::pos2(50.0, 50.0);
+    for way in [1.0, -1.0] {
+        let (arc, [a, tip, b]) = pictures::turn_arrow(c, 10.0, way);
+        let end = arc[arc.len() - 1];
+        let travel = end - arc[arc.len() - 2];
+        assert!((tip - end).dot(travel) > 0.0, "way {way}: the tip leads");
+        assert!(tip.y < end.y, "way {way}: the arc ends going up");
+        assert!((a - end).dot(travel).abs() < 0.01 && (b - end).dot(travel).abs() < 0.01);
+        // Clockwise as seen ends at 9 o'clock, anticlockwise at 3.
+        assert_eq!(end.x < c.x, way > 0.0, "way {way} ends at {end:?}");
+    }
+}
+
+/// Hugh 193 on #3234: the pictures swing out and back over the whole
+/// swing however soon the real move ends: a sim move that has ended is
+/// still at the far end half way through.
+#[test]
+fn the_pictures_swing_their_whole_way_after_a_quick_move() {
+    let (mut s, _asked, _answer) = StandSetup::new("t".into());
+    s.busy = None;
+    let quarter = std::time::Duration::from_secs_f32(pictures::SWING_S / 4.0);
+    let since = |q: u32| Some(std::time::Instant::now() - q * quarter);
+    s.showing_since = since(2);
+    assert_eq!(pictures::swing(&s), 1.0, "out at half way");
+    s.showing_since = since(1);
+    assert_eq!(pictures::swing(&s), 0.5);
+    s.showing_since = since(5);
+    assert_eq!(pictures::swing(&s), 0.0, "back, and still");
+    s.showing_since = None;
+    assert_eq!(pictures::swing(&s), 0.0);
+}
+
+/// Vernon 329 on #3234: Escape during Try It stops the move and asks at
+/// once, and a held jog let go before It Looks Like This doesn't leave
+/// the stop set for Try It.
+#[test]
+fn escape_during_try_it_stops_and_asks_and_a_jog_before_it_leaves_no_stop() {
+    let (mut s, asked, answer) = at_match();
+    s.press(Role::Rotation, 1.0, By::Button);
+    s.let_go();
+    done(&mut s, &answer);
+    s.ask(Ask::Match, Busy::Matching);
+    done(&mut s, &answer);
+    assert_eq!(asks(&asked).last(), Some(&Ask::Try(0)));
+    assert!(!s.stop.load(Ordering::Relaxed), "Try It starts unstopped");
+    assert!(s.moving(), "Escape stops a Try It move first");
+    s.let_go();
+    assert!(s.stop.load(Ordering::Relaxed));
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::TryIt(setup::TRY_MOVES), None));
+    assert!(asks(&asked).is_empty(), "no next move after Escape");
+}
+
+/// Vernon 329 on #3234: ↑ tilts the clamp toward you and ↓ away, as the
+/// hints and Match's keys line say.
+#[test]
+fn the_arrow_keys_jog_as_their_hints_say() {
+    assert_eq!(key_jog(egui::Key::ArrowUp), Some((Role::Tilt, 1.0)));
+    assert_eq!(key_jog(egui::Key::ArrowDown), Some((Role::Tilt, -1.0)));
+    assert_eq!(key_jog(egui::Key::ArrowRight), Some((Role::Rotation, 1.0)));
+    assert_eq!(key_jog(egui::Key::ArrowLeft), Some((Role::Rotation, -1.0)));
+}
+
+/// Vernon 329 on #3234: a stand taught position by position before is
+/// not copied from its twin: Which Motor runs.
+#[test]
+fn a_stand_taught_before_is_not_copied_from_its_twin() {
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.id = Some(sim_stand(1));
+    answer.send(Answer::WasTaught(true)).unwrap();
+    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+}
+
+/// Vernon 329 on #3234: below 900 the four pictures sit in two rows of
+/// two; the second servo's two in one row; wide, one row.
+#[test]
+fn which_motors_pictures_go_two_by_two_below_900() {
+    let room = Vec2::new(780.0, 500.0);
+    assert_eq!(pictures::tiles_size(room, 4, true).0, 2);
+    assert_eq!(pictures::tiles_size(room, 2, true).0, 1);
+    assert_eq!(pictures::tiles_size(room, 4, false).0, 1);
+}
+
+/// Hugh 193 on #3234: "Motors copied from" names the station whose
+/// stand it is, then the stand's own name.
+#[test]
+fn motors_copied_from_names_the_station() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let twin = sim_stand(2);
+    app.stations[0].name = "Bench 2".into();
+    app.stations[0].stand = Some(twin.clone());
+    assert_eq!(app.copied_name(&twin), "Bench 2");
+    app.stations[0].stand = None;
+    assert_ne!(app.copied_name(&twin), "Bench 2");
 }

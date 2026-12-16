@@ -77,7 +77,7 @@ another ID with the command line's
     timegrapher stand set-bus-id 1 2
 
 Then connect the second. Either servo can have either ID: Set Up's
-Motors step finds which servo does what.
+Which Motor step finds which servo does what.
 
 ## Still to Check
 

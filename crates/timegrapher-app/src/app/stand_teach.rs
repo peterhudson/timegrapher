@@ -1,6 +1,6 @@
 //! Set Up, variant B (#3030, S8): a stand built differently is taught each
-//! position. **My Stand Is Built Differently**, on Motors, leads from the
-//! roles to Teach: the user jogs to each position and presses its **Save
+//! position. **My stand is built differently**, a link on Which Motor,
+//! leads from the roles to Teach: the user jogs to each position and presses its **Save
 //! Here**; each row shows the position saved, with both servos' angles
 //! from where teaching started, or Not yet. **Finish** keeps them. What is
 //! saved, the limits and the seams are core's
@@ -11,14 +11,14 @@ use timegrapher_core::stand::setup::{angle_words, MINUS, PLUS};
 
 /// The steps of a stand built differently, as the sheet's header names
 /// them.
-pub(super) const TEACH_STEPS: [&str; 2] = ["Motors", "Teach"];
+pub(super) const TEACH_STEPS: [&str; 2] = ["Which Motor", "Teach"];
 
-const DIFFERENTLY: &str = "My Stand Is Built Differently";
+const DIFFERENTLY: &str = "My stand is built differently";
 
-const DIFFERENTLY_HINT: &str = "For a stand not built like the drawing: after Motors, jog it to \
-     each position and save it there, instead of Match, Check and Limits";
+const DIFFERENTLY_HINT: &str = "For a stand not built like the drawing: after Which Motor, jog it \
+     to each position and save it there, instead of Match and Try It";
 
-const DIFFERENTLY_WORDS: &str = "After Motors, you teach the stand each position.";
+const DIFFERENTLY_WORDS: &str = "After Which Motor, you teach the stand each position.";
 
 const TEACH_WORDS: &str = "Jog the stand to each position and press Save Here.";
 
@@ -80,13 +80,16 @@ const ROWS_H: f32 = 220.0;
 /// The width of a row's position name.
 const NAME_W: f32 = 70.0;
 
-/// My Stand Is Built Differently, on Motors: pressed, it stays chosen
-/// until pressed again; Motors then leads to Teach.
-pub(super) fn differently_button(ui: &mut egui::Ui, s: &mut StandSetup) {
+/// My stand is built differently, a link on Which Motor: pressed, it
+/// stays chosen until pressed again; Which Motor then leads to Teach.
+pub(super) fn differently_link(ui: &mut egui::Ui, s: &mut StandSetup) {
     let idle = s.busy.is_none();
-    let button = egui::Button::new(DIFFERENTLY).selected(s.differently);
+    let words = match s.differently {
+        true => format!("✓ {DIFFERENTLY}"),
+        false => DIFFERENTLY.to_string(),
+    };
     if ui
-        .add_enabled(idle, button)
+        .add_enabled(idle, egui::Link::new(words))
         .on_hover_text(DIFFERENTLY_HINT)
         .clicked()
     {

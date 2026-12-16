@@ -1,5 +1,5 @@
 //! Set Up, variant B (#3030, S8): a stand built differently from the
-//! reference design is taught position by position. After Motors, **My
+//! reference design is taught position by position. After Which Motor, **My
 //! Stand Is Built Differently** starts teaching: the user jogs the stand to
 //! each position and saves it, both servos' counts kept for that position.
 //! **Finish** puts each servo's seam in the middle of its gap.
@@ -123,7 +123,7 @@ impl SetUp {
         }
     }
 
-    /// My Stand Is Built Differently (#3030, variant B), after Motors: the
+    /// My Stand Is Built Differently (#3030, variant B), after Which Motor: the
     /// stand is taught from where it stands. A stand taught before goes on
     /// from its kept zeros and limits; any other starts afresh here, the
     /// person having seen the tilt cable unwound, its zeros where both
