@@ -62,6 +62,9 @@ const STAND_HINT: &str =
      has is greyed out.";
 
 const WIGGLE_HINT: &str = "Turn this stand a few degrees and back, to see which one it is";
+/// Why a stand isn't moved while its station listens: said under the row
+/// and on the greyed buttons.
+const LISTENING: &str = "Stop Listen first: a stand doesn't move while its station listens";
 
 /// Set Up's hint; `zero` is 6D as the user names positions.
 fn set_up_hint(zero: &str) -> String {
@@ -202,7 +205,7 @@ impl TimegrapherApp {
         if !found {
             Some("Pick a stand that is connected")
         } else if self.station_listening(i) {
-            Some("Stop Listen first: a stand doesn't move while its station listens")
+            Some(LISTENING)
         } else if self.stands.wiggling.is_some() {
             Some("Wait for the other stand to stop")
         } else if self.stands.setup.is_some() {
@@ -247,10 +250,16 @@ impl TimegrapherApp {
         if self.stands.finding.is_some() {
             return ("Looking for stands…".into(), false);
         }
-        match self.found_stand(id) {
-            Some(s) if !s.set_up => ("Not set up yet.".into(), false),
-            Some(_) => ("Set up.".into(), false),
-            None => (format!("Not connected: {}.", id.detail()), true),
+        let set_up = match self.found_stand(id) {
+            Some(s) if !s.set_up => "Not set up yet.",
+            Some(_) => "Set up.",
+            None => return (format!("Not connected: {}.", id.detail()), true),
+        };
+        // While the station listens, Wiggle and Set Up… are greyed: why is
+        // said here, not only on a hover (#3216).
+        match self.station_listening(i) {
+            true => (format!("{set_up} {LISTENING}."), false),
+            false => (set_up.into(), false),
         }
     }
 
