@@ -2586,7 +2586,7 @@ gap and turns the stand back to 6D; the sheet then says it is set up and
 **Close** becomes **Done**. Match recentres both servos where they
 stand, moving nothing, so each seam lies half a turn from 6D. After
 Match, jogs go freely past any limits kept before, along each servo's
-counts (the tilt's only out to ±90°, its reference limits), but no
+counts (the tilt's only out to ±95°, its reference limits), but no
 jog in Set Up crosses a seam: one that would is refused
 and moves nothing (plan #3198), so one reading of each servo gives its
 angle and no turn is counted. Each servo's limits span less than a full
