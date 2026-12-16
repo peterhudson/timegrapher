@@ -624,11 +624,9 @@ fn poise_body_marked(
     };
     // Core's notes in the position names chosen (#1994).
     let names = super::position::names(ui.ctx());
-    // The stand's notes on readings it moved during follow (#3030).
-    let stand = test.into_iter().flat_map(guided::Test::stand_notes);
     let mut notes: Vec<String> = guided::poise_table_notes(readings)
         .into_iter()
-        .chain(stand.map(String::from))
+        .chain(stand_info_notes(test, marks).into_iter().map(String::from))
         .map(|n| names.rename(&n))
         .collect();
     let mut lead = lead_notes(
@@ -1592,6 +1590,18 @@ fn poise_new_test_hint(names: super::position::Names, count: u8) -> String {
     )
 }
 
+/// The stand's notes for Info: those on readings it moved during follow
+/// (#3030), or, with no test on the Bench, those its take kept (#3053).
+fn stand_info_notes<'a>(
+    test: Option<&'a guided::Test>,
+    marks: Option<&'a guided::FreeMarks>,
+) -> Vec<&'a str> {
+    let kept = marks.filter(|_| test.is_none()).map(|m| &m.stand_notes);
+    (test.into_iter().flat_map(guided::Test::stand_notes))
+        .chain(kept.into_iter().flatten().map(String::as_str))
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "poise_layout_tests.rs"]
 mod layout_tests;
@@ -1607,6 +1617,26 @@ mod turn_dial_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A flagged Dynamic Poise take opened with no test on the Bench:
+    /// Info has the note it kept. With a test on the Bench, only the
+    /// test's own notes (#3053, Vernon 310).
+    #[test]
+    fn info_gives_a_kept_stand_note_only_with_no_test() {
+        let marks = guided::FreeMarks {
+            stand_notes: vec!["DD moved".into()],
+            ..guided::FreeMarks::default()
+        };
+        assert_eq!(stand_info_notes(None, Some(&marks)), ["DD moved"]);
+        assert!(stand_info_notes(None, None).is_empty());
+        let mut t = guided::Test::poise().timed(20.0, 60.0);
+        t.tick(0.0);
+        assert_eq!(t.tick(99.0), guided::Phase::Turn);
+        t.advance(100.0);
+        assert!(stand_info_notes(Some(&t), Some(&marks)).is_empty());
+        t.note_stand(0, "3H moved".into());
+        assert_eq!(stand_info_notes(Some(&t), Some(&marks)), ["3H moved"]);
+    }
 
     /// The words over the picture and in Info show core's figures with a
     /// true minus, the twice-round terms' too, and the band's chip names

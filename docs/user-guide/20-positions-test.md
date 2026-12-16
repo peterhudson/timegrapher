@@ -108,7 +108,8 @@ you press nothing between positions.
 - **The stand is read back** as each measurement starts and ends. If
   either servo moved more than 1° while a position was measured, left
   its limits, or couldn't be read back, a note under the table says so
-  for that position. The note isn't yet kept with the saved take.
+  for that position. The note is kept with the saved take, and shows
+  under its table again when you open it.
 - **Stop Test**, the test's end and quitting stop a move where the stand
   is, torque off.
 - **If the stand can't turn the watch**, such as a position outside its

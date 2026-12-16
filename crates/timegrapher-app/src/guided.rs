@@ -134,6 +134,13 @@ pub struct KeptRow {
     /// was shown with (Norm 157 on #2995). None in a save from before.
     #[serde(flatten, default)]
     pub ses: FigureSes,
+    /// What a motorised stand said of this reading, where it flagged it
+    /// (#3053): core's note, as the test showed it under its table and
+    /// its take's `session.toml` keeps it on the entry. Absent for a
+    /// reading nothing flagged, and from every file saved before; older
+    /// builds ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_note: Option<String>,
 }
 
 pub fn unix_now() -> f64 {
@@ -827,15 +834,19 @@ impl Test {
             lift_angle_deg: Some(about.lift_angle_deg),
             settle_s: Some(self.settle_s),
             measure_s: Some(self.measure_s),
+            // One reading per step measured, in step order (`finish`,
+            // `finish_saved`): reading i is step i, whose note it keeps.
             positions: readings
                 .iter()
-                .map(|r| KeptRow {
+                .enumerate()
+                .map(|(i, r)| KeptRow {
                     position: r.position.file_code().to_string(),
                     rate_s_per_day: r.measurement.rate_s_per_day,
                     amplitude_deg: r.measurement.amplitude_deg,
                     beat_error_ms: r.measurement.beat_error(),
                     beat_error_source: r.measurement.beat_error_source,
                     ses: FigureSes::of(&r.measurement),
+                    stand_note: self.stand_note(i).map(String::from),
                 })
                 .collect(),
             wind_h: self.wind_h(),
@@ -998,6 +1009,14 @@ impl Test {
     /// notes under the test's table.
     pub fn stand_notes(&self) -> impl Iterator<Item = &str> {
         self.stand_notes.iter().map(|(_, n)| n.as_str())
+    }
+
+    /// The stand's note on step `step`'s reading, where it flagged it:
+    /// kept with that step's entry in the take's session file (#3053).
+    pub fn stand_note(&self, step: usize) -> Option<&str> {
+        (self.stand_notes.iter())
+            .find(|(i, _)| *i == step)
+            .map(|(_, n)| n.as_str())
     }
 
     /// Step `step`'s position as its row in the test's table names it,
@@ -2722,7 +2741,11 @@ fn this_take_marked(ui: &mut egui::Ui, (f, m): (&FreeTable, &FreeMarks), card: &
         ),
     );
     free_grid_marked(ui, f, m);
-    let notes: Vec<String> = f.beat_error_note.iter().cloned().collect();
+    // The stand's notes kept with the take, after core's (#3053).
+    let notes: Vec<String> = (f.beat_error_note.iter())
+        .chain(&m.stand_notes)
+        .cloned()
+        .collect();
     fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
 }
 
@@ -2989,7 +3012,23 @@ fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
 /// kept.
 pub fn kept_table(full: &FullWind) -> Table {
     let figures = kept_figures(full);
-    table_of_over(&figures, Vec::new(), Kind::Positions, &kept_order(full))
+    table_of_over(
+        &figures,
+        kept_notes(full),
+        Kind::Positions,
+        &kept_order(full),
+    )
+}
+
+/// The stand's notes a saved test kept on its readings (#3053), in the
+/// order measured: under its table wherever it shows, as they showed
+/// under the test's.
+pub fn kept_notes(full: &FullWind) -> Vec<String> {
+    timegrapher_core::session::distinct_notes(
+        full.positions
+            .iter()
+            .filter_map(|k| k.stand_note.as_deref()),
+    )
 }
 
 /// [`kept_table`] with its rows in `order`, the rows of the table it sits
@@ -2999,7 +3038,12 @@ pub fn kept_table(full: &FullWind) -> Table {
 pub fn kept_table_in(full: &FullWind, order: &[session::Position]) -> Table {
     let mut figures = kept_figures(full);
     figures.sort_by_key(|f| order.iter().position(|&p| p == f.0).unwrap_or(order.len()));
-    table_of_over(&figures, Vec::new(), Kind::Positions, &kept_order(full))
+    table_of_over(
+        &figures,
+        kept_notes(full),
+        Kind::Positions,
+        &kept_order(full),
+    )
 }
 
 /// The positions saved test `full` ran: My List's stops it kept, else
