@@ -224,6 +224,7 @@ fn a_tests_facts_leave_out_its_last_window() {
         wind_h: None,
         notes: None,
         plan_run: None,
+        stand_notes: Vec::new(),
     };
     assert_eq!(
         t.facts(None),
@@ -1479,6 +1480,7 @@ fn a_takes_facts_read_show_its_own_reading() {
         wind_h: None,
         notes: None,
         plan_run: None,
+        stand_notes: Vec::new(),
     };
     let reading = Reading {
         position: Some("DU".into()),
@@ -2690,4 +2692,27 @@ fn a_take_read_beside_another_takes_the_lift_on_show_only_for_the_same_watch() {
             "{named:?}"
         );
     }
+}
+
+/// The scan reads the stand's notes from a take's session file entries,
+/// in order (#3053, Hugh 186): the Takes list tags the take from them.
+/// The same take with the key taken out has none.
+#[test]
+fn a_take_keeps_the_stand_notes_its_entries_give() {
+    let dir = std::env::temp_dir().join(format!("otg-lib-stand-notes-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let note = "Dial Down (DD): the stand moved 2.5° while this position was measured, \
+                more than the 1° a reading allows.";
+    let flagged = format!(
+        "[[recording]]\nfile = \".\"\nposition = \"DU\"\nend_s = 20.0\n\n\
+         [[recording]]\nfile = \".\"\nposition = \"DD\"\nstart_s = 20.0\n\
+         stand_note = \"{note}\"\n"
+    );
+    fs::write(dir.join("session.toml"), &flagged).unwrap();
+    assert_eq!(read_take(&dir, 0).unwrap().stand_notes, [note]);
+    let clean = flagged.replace(&format!("stand_note = \"{note}\"\n"), "");
+    fs::write(dir.join("session.toml"), clean).unwrap();
+    assert!(read_take(&dir, 0).unwrap().stand_notes.is_empty());
+    let _ = fs::remove_dir_all(&dir);
 }

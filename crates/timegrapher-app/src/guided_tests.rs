@@ -49,6 +49,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 beat_error_ms: None,
                 beat_error_source: None,
                 ses: timegrapher_core::session::FigureSes::NONE,
+                stand_note: None,
             }],
             stops: Vec::new(),
         };
@@ -81,6 +82,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         beat_error_ms: None,
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
+        stand_note: None,
     };
     let mut f = FullWind {
         wind_h: None,
@@ -1329,6 +1331,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         beat_error_ms: None,
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
+        stand_note: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1383,6 +1386,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         beat_error_ms: None,
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
+        stand_note: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -3143,4 +3147,65 @@ fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
     let figs = kept_figures(&saved);
     let of_three = figs.iter().filter_map(|f| f.1).sum::<f64>() / 3.0;
     assert!((mean - of_three).abs() < 1e-9, "over all three: {mean}");
+}
+
+/// A reading the stand flagged stays flagged in the test's saved results
+/// (#3053, Felix 60): its row keeps core's note, the others none; read
+/// back, the saved table shows it, and so does the Full Wind table of the
+/// 24 hour half set against it. A file saved before reads with none.
+#[test]
+fn a_flagged_reading_stays_flagged_in_its_saved_results_and_the_24_hour_half() {
+    let (settle, measure) = (2.0, 20.0);
+    let each = settle + measure;
+    let cfg = SynthConfig {
+        duration_s: each * 6.0 + 1.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut live = LiveAnalyzer::new(48000, LiveConfig::default());
+    for b in audio.samples.chunks(4800) {
+        live.push(b);
+    }
+    let log = crate::steady::log_of(&live).expect("beat rate");
+    let note = "Dial Down (DD): the stand moved 2.5° while this position was measured, \
+                more than the 1° a reading allows.";
+    let mut t = Test::new().timed(settle, measure);
+    t.tick(0.0);
+    for i in 1..=6 {
+        assert_eq!(t.tick(each * i as f64), Phase::Turn);
+        t.read_new(&log, None, &[], live.settled_s());
+        t.advance(each * i as f64);
+        if i == 2 {
+            t.note_stand(1, note.into());
+        }
+    }
+    t.finish(&log, None, &[]);
+    let about = About {
+        watch: "Test Watch".into(),
+        ..About::default()
+    };
+    let full = t.kept(&about).unwrap();
+    let kept: Vec<Option<&str>> = (full.positions.iter())
+        .map(|k| k.stand_note.as_deref())
+        .collect();
+    assert_eq!(kept, [None, Some(note), None, None, None, None]);
+    let text = full.to_json();
+    assert_eq!(text.matches("\"stand_note\"").count(), 1, "{text}");
+    let full = FullWind::from_json(&text).unwrap();
+    assert!(kept_table(&full).notes.iter().any(|n| n == note));
+    // The 24 hour half's Full Wind table, set against it, says so too.
+    let later = Test::after(full.clone());
+    let against = &later.full.as_ref().unwrap().0;
+    let order: Vec<session::Position> = later.order().iter().map(|p| p.core()).collect();
+    assert!(kept_table_in(against, &order)
+        .notes
+        .iter()
+        .any(|n| n == note));
+    // A file saved before the note was kept reads with none.
+    let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for row in old["positions"].as_array_mut().unwrap() {
+        row.as_object_mut().unwrap().remove("stand_note");
+    }
+    let old = FullWind::from_json(&old.to_string()).unwrap();
+    assert!(kept_notes(&old).is_empty());
 }

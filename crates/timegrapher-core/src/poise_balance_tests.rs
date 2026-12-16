@@ -410,6 +410,7 @@ fn watch_with(names: &[&str], poise: &[&str], trials: &[&str]) -> (Scratch, Watc
                 wind_h: None,
                 notes: None,
                 plan_run: None,
+                stand_notes: Vec::new(),
             }
         })
         .collect();

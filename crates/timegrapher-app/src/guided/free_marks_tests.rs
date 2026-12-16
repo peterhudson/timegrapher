@@ -127,6 +127,7 @@ fn settling(p: session::Position, left_s: f64) -> FreeMarks {
         settling: Some((p, left_s)),
         ended: Vec::new(),
         settle_s: 30.0,
+        stand_notes: Vec::new(),
     }
 }
 
@@ -268,6 +269,7 @@ fn a_free_poise_table_says_each_stops_state() {
         settling: Some((now, 7.5)),
         ended: vec![(10.0, 20.0, ended)],
         settle_s: 30.0,
+        stand_notes: Vec::new(),
     };
     let shorts = vec![(Kind::Poise.row_label(short), 6.0)];
     let t = free_poise_table(&[], (&shorts, &m));
@@ -318,6 +320,7 @@ fn a_poise_stops_state_is_the_first_that_holds() {
         settling: Some((p, 3.0)),
         ended: vec![(1.0, 2.0, p)],
         settle_s: 20.0,
+        stand_notes: Vec::new(),
     };
     assert_eq!(Unread::of(&m, &label, Some(5.0)), Unread::Settling(3.0));
     m.settling = None;
@@ -502,4 +505,26 @@ fn the_countdowns_hover_is_cores() {
     // Away from it, no such hover.
     let texts = inked(|ui| free_grid_marked(ui, &t, &m), Some(egui::Pos2::ZERO));
     assert!(!texts.iter().any(|x| x.0 == hover), "{texts:?}");
+}
+
+/// The stand's notes kept with a take show under This Take, after
+/// core's, and none show for a take that kept none (#3053).
+#[test]
+fn this_take_shows_the_stand_notes_kept_with_it() {
+    let t = dial_up_read();
+    let note = "Dial Up (DU): the stand moved 2.5° while this position was measured, \
+                more than the 1° a reading allows.";
+    let m = FreeMarks {
+        stand_notes: vec![note.into()],
+        ..FreeMarks::default()
+    };
+    let shown = |m: &FreeMarks| {
+        drawn(|ui| this_take_marked(ui, (&t, m), "Current Position"))
+            .into_iter()
+            .filter(|(s, _)| s.contains("the stand moved"))
+            .map(|(s, _)| s)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&m), [note]);
+    assert!(shown(&FreeMarks::default()).is_empty());
 }

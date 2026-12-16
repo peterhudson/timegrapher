@@ -1001,10 +1001,15 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
             .and_then(|t| crate::guided::FullWind::from_json(&t).ok())
             .map(|f| {
                 let t = crate::guided::kept_table(&f);
+                // The stand's notes on readings it flagged follow (#3053).
+                let lines = (t.beat_error_lines.iter())
+                    .cloned()
+                    .chain(crate::guided::kept_notes(&f))
+                    .collect::<Vec<_>>();
                 (
                     t.rows.len(),
                     [t.mean_rate, t.mean_amplitude, t.mean_beat_error],
-                    t.beat_error_lines.join(" "),
+                    lines.join(" "),
                 )
             })
             .unwrap_or_default();
@@ -1434,7 +1439,12 @@ fn draw_cells(
 
 /// A take's state, shown after its date in small grey words.
 fn take_tags(e: &WatchEntry, t: &Take, cx: &TakesContext) -> String {
+    // Stand Fault first: it says how far the row's figures can be
+    // trusted, and is never left out (Hugh 186).
     let mut tags = Vec::new();
+    if !t.stand_notes.is_empty() {
+        tags.push(STAND_FAULT);
+    }
     let dir = e.take_dir(t);
     if cx.being_written(&dir) {
         tags.push("Recording");
@@ -1448,6 +1458,38 @@ fn take_tags(e: &WatchEntry, t: &Take, cx: &TakesContext) -> String {
         tags.push("Incomplete");
     }
     tags.join(" · ")
+}
+
+/// The tag on a take, or a closed plan run, holding a reading a
+/// motorised stand flagged (#3053, Hugh 186): one word pair for every
+/// case core flags.
+pub const STAND_FAULT: &str = "Stand Fault";
+
+/// The tags, joined by " · ", that fit whole in `room` by `w`, from the
+/// first: the rest are left out whole, never cut with "…" (Hugh 186). A
+/// left-out tag stays in the row's hover.
+pub(crate) fn whole_tags(tags: &str, room: f32, w: impl Fn(&str) -> f32) -> String {
+    let mut shown = String::new();
+    for tag in tags.split(" · ") {
+        let next = match shown.is_empty() {
+            true => tag.to_string(),
+            false => format!("{shown} · {tag}"),
+        };
+        if w(&next) > room {
+            break;
+        }
+        shown = next;
+    }
+    shown
+}
+
+/// The room, by `w`, Started keeps after a row's date for its tags'
+/// Stand Fault: the date gives way first so it shows whole (Hugh 186).
+pub(crate) fn stand_fault_room(tags: &str, w: impl Fn(&str) -> f32) -> f32 {
+    match tags.starts_with(STAND_FAULT) {
+        true => w(STAND_FAULT) + 10.0,
+        false => 0.0,
+    }
 }
 
 /// `t` as it fits in `room` points of `font` (laid out in `color`), cut
@@ -1565,6 +1607,11 @@ fn take_hover(
     let mut figures = figures_hover(count, reserve);
     if test == Some(TakeTest::Poise) {
         figures.push_str(&poise_hover(cx.readings.poise().of(dir)));
+        // The stand's notes its take kept, after its Beat Error lines, as
+        // a Positions Test's follow its own (#3053, Hugh 186).
+        if !t.stand_notes.is_empty() {
+            figures.push_str(&format!("\n\n{}", t.stand_notes.join(" ")));
+        }
     }
     if let Some((_, _, summary)) = positions_summary(dir).filter(|s| !s.2.is_empty()) {
         figures.push_str(&format!("\n\n{summary}"));
@@ -2311,6 +2358,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(keep_refused(&whole, &dir, (true, false), "read only"), None);
         assert_eq!(
@@ -2521,6 +2569,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2626,6 +2675,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(take_cells(&t, None, None)[2], "1:53");
         assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
@@ -2655,6 +2705,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2804,6 +2855,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(take_cells(&t, None, None)[1], "DU");
         assert_eq!(
@@ -2840,6 +2892,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(row_test(&dir), None);
         assert!(TakeReadings::read_for(&t, &dir));
@@ -2883,6 +2936,7 @@ mod tests {
             beat_error_ms: Some(0.2),
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
+            stand_note: None,
         };
         let full = crate::guided::FullWind {
             wind_h: None,
@@ -2946,6 +3000,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         let at = |name: &str| {
             lib.watches
@@ -2998,3 +3053,8 @@ use buttons::{open_why, NO_TAKES};
 #[cfg(test)]
 #[path = "watches_hover_tests.rs"]
 mod hover_tests;
+
+/// The Takes list's Stand Fault tag and hover (#3053, Hugh 186).
+#[cfg(test)]
+#[path = "watches_stand_tests.rs"]
+mod stand_tests;
