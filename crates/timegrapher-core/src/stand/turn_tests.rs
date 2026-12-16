@@ -1308,3 +1308,23 @@ fn a_stand_not_found_at_open_asks_again() {
     assert!(Turner::open(&id, stop, PositionNames::default()).is_err());
     assert!(!t.confirmed());
 }
+
+/// Norm 231 on #3238: a stand knocked during a reading is flagged and
+/// loses track, as the same knock before the reading does: the next
+/// turn asks again.
+#[test]
+fn a_knock_during_a_reading_asks_again() {
+    let (mut t, w, _) = opened(9038);
+    t.confirm();
+    t.turn(Position::H3).unwrap();
+    t.reading_starts().unwrap();
+    let at = w.bus.bus().position(TILT).unwrap();
+    assert!(w.bus.bus().turn_by_hand(TILT, at + 40));
+    let note = t.reading_ends("3 down").unwrap();
+    assert!(note.contains("while this position was measured"), "{note}");
+    assert!(!t.confirmed());
+    assert!(t
+        .turn(Position::CB)
+        .unwrap_err()
+        .starts_with("nobody has said"));
+}

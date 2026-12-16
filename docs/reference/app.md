@@ -1435,7 +1435,8 @@ Run Down or a plan's Hold a Position, a sheet over the window asks "Does
 where its two servos read (drag to turn the view), then "• The stand is
 where the drawing shows it.", "• The silver tube and the cradle are
 locked.", "• The lead from the rotation servo to the tilt servo runs
-free." and "Then leave the stand untouched while it turns the watch."
+free." and "It might not ask again before the app restarts, so keep the
+silver tube and the cradle locked, even while you change the watch."
 **Yes, It Matches** turns it; the answer carries across tests and plans
 until the app restarts or loses track of the stand: its controller isn't
 found as it opens, a reply is lost, a move doesn't arrive, or a reading

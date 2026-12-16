@@ -504,9 +504,10 @@ const CHECKS: [&str; 3] = [
     "The lead from the rotation servo to the tilt servo runs free.",
 ];
 
-/// What the person is asked once they say Yes: nothing senses the two
-/// manual joints, so nobody touches the stand while it turns (#3184).
-const HANDS_OFF: &str = "Then leave the stand untouched while it turns the watch.";
+/// What the person keeps true after Yes: nothing senses the two manual
+/// joints, and one Yes carries across tests (#3184, Hugh 196).
+const HANDS_OFF: &str = "It might not ask again before the app restarts, so keep the silver tube \
+     and the cradle locked, even while you change the watch.";
 
 /// The width of the confirm sheet and its drawing.
 const CONFIRM_W: f32 = 420.0;

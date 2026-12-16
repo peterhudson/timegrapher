@@ -533,7 +533,14 @@ impl Turner {
     /// too: the stand may have moved during it.
     pub fn reading_ends(&mut self, label: &str) -> Option<String> {
         match self.end_reading() {
-            Ok(r) => r.note(label),
+            Ok(r) => {
+                // A flagged read-back is a stand that moved or isn't where
+                // it was sent: a miss, as at the reading's start (Norm 231).
+                if let (true, Some(id)) = (r.flagged(), &self.id) {
+                    forget(id);
+                }
+                r.note(label)
+            }
             Err(e) => Some(format!(
                 "{label}: the stand couldn't be read back after this position was measured \
                  ({}), so it may have moved.",

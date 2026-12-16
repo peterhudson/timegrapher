@@ -739,7 +739,9 @@ fn the_confirm_sheet_asks_three_things_and_no_opens_set_up() {
         "• The stand is where the drawing shows it.".into(),
         "• The silver tube and the cradle are locked.".into(),
         "• The lead from the rotation servo to the tilt servo runs free.".into(),
-        "Then leave the stand untouched while it turns the watch.".into(),
+        "It might not ask again before the app restarts, so keep the silver tube and the \
+         cradle locked, even while you change the watch."
+            .into(),
         "Yes, It Matches".into(),
         "No, Open Set Up".into(),
     ];

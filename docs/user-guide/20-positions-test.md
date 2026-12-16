@@ -91,8 +91,8 @@ you press nothing between positions.
 2. The first time the stand moves since the app opened, or since it
    lost track of the stand, the app draws the stand where its servos
    are and asks whether it matches. Check the three things it lists,
-   then press **Yes, It Matches** and leave the stand untouched while it
-   turns the watch. **No, Open Set Up** moves nothing and opens Set Up
+   then press **Yes, It Matches** and keep the silver tube and the
+   cradle locked from then on, even while you change the watch. **No, Open Set Up** moves nothing and opens Set Up
    at Match. One Yes covers every test and plan after it, until the app
    restarts, finds the controller unplugged, or a move goes wrong.
 3. The stand turns the watch to the first position before the test
