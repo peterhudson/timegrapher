@@ -378,7 +378,7 @@ impl Turner {
     ) -> Result<Turner, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = (infos.iter())
-            .find(|i| i.key == id.controller)
+            .find(|i| i.has(&id.controller))
             .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
         let (_, store, unreadable) = load_store();
         let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;

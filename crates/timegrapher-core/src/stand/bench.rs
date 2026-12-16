@@ -133,12 +133,19 @@ pub struct ControllerRow {
     port: String,
     /// The board's USB serial number; null when it reports none.
     serial_number: Option<String>,
-    /// What the controller is known by: `serial`, `port` (it reports no
-    /// serial number) or `simulated`.
+    /// What the controller is known by: `serial`; for a board that
+    /// reports no serial number, `usb_port` (its USB port path, on Linux)
+    /// or `port` (its port's name, elsewhere); or `simulated`.
     known_by: &'static str,
     product: Option<String>,
     usb_vendor_id: Option<u16>,
     usb_product_id: Option<u16>,
+    /// Whether what its stands are kept by surely names it (#3220): false,
+    /// on Linux, for a stand kept by a port's name while another stand in the store
+    /// is on a board with no serial number, or another such board is
+    /// plugged in, which may have that name now ([`super::pairing::told_apart`]).
+    /// Set by [`list`], which sees every board.
+    told_apart: bool,
     /// The stands kept for it.
     stands: Vec<StandRow>,
 }
@@ -148,6 +155,7 @@ impl ControllerRow {
         let (serial_number, known_by) = match &info.key {
             ControllerKey::Serial(s) => (Some(s.clone()), "serial"),
             ControllerKey::Port(_) => (None, "port"),
+            ControllerKey::UsbPort(_) => (None, "usb_port"),
             ControllerKey::Sim(_) => (None, "simulated"),
         };
         ControllerRow {
@@ -157,10 +165,11 @@ impl ControllerRow {
             product: info.product.clone(),
             usb_vendor_id: info.usb_ids.map(|(v, _)| v),
             usb_product_id: info.usb_ids.map(|(_, p)| p),
+            told_apart: true,
             stands: store
                 .stands
                 .iter()
-                .filter(|s| s.controller == info.key)
+                .filter(|s| info.has(&s.controller))
                 .map(|s| StandRow {
                     rotation_bus_id: s.rotation.bus_id,
                     tilt_bus_id: s.tilt.bus_id,
@@ -185,9 +194,16 @@ impl fmt::Display for ControllerRow {
             (None, "simulated") => write!(f, "\n  simulated (OTG_SIM_STAND)")?,
             (None, _) => write!(
                 f,
-                "\n  reports no USB serial number: known by its port, so a stand \
-                 set up on it is lost if it is plugged into another port"
+                "\n  reports no USB serial number: known by where it is plugged in, so \
+                 a stand set up on it is lost if it is plugged into another port"
             )?,
+        }
+        if !self.told_apart {
+            write!(
+                f,
+                "\n  a stand here is kept by the port's name, which another board with \
+                 no serial number may have now: check which stand this is before using it"
+            )?;
         }
         for s in &self.stands {
             write!(
@@ -241,10 +257,26 @@ pub fn list() -> Result<Listing, String> {
     let infos = port::list().map_err(|e| e.to_string())?;
     let (store, s, store_error) = load_store();
     Ok(Listing {
-        controllers: infos.iter().map(|i| ControllerRow::new(i, &s)).collect(),
+        controllers: infos
+            .iter()
+            .map(|i| ControllerRow {
+                told_apart: told_apart(&infos, i, &s),
+                ..ControllerRow::new(i, &s)
+            })
+            .collect(),
         store,
         store_error,
     })
+}
+
+/// Whether every stand the store `store` keeps for the controller `info`
+/// is surely on it ([`super::pairing::told_apart`]), the other stands in
+/// the store standing for the other stations'.
+fn told_apart(infos: &[ControllerInfo], info: &ControllerInfo, store: &StandStore) -> bool {
+    let (own, others): (Vec<_>, Vec<_>) =
+        (store.stands.iter()).partition(|st| info.has(&st.controller));
+    let others: Vec<ControllerKey> = others.into_iter().map(|st| st.controller.clone()).collect();
+    (own.iter()).all(|st| super::pairing::told_apart(infos, &st.controller, &others))
 }
 
 /// Where a servo reads outside its limits.
@@ -653,7 +685,7 @@ impl Bench {
             stands: s
                 .stands
                 .into_iter()
-                .filter(|s| s.controller == info.key)
+                .filter(|s| info.has(&s.controller))
                 .collect(),
             info,
             ctl,
@@ -709,7 +741,7 @@ impl Bench {
             Err(e) => (Vec::new(), Some(e)),
         };
         self.stands = (stands.into_iter())
-            .filter(|s| s.controller == self.info.key)
+            .filter(|s| self.info.has(&s.controller))
             .collect();
         self.store = Some(store.to_path_buf());
         self.store_error = store_error;
@@ -973,12 +1005,12 @@ impl Bench {
     /// Change every stand kept for this controller by `change`, in the
     /// store and here.
     fn update_kept(&mut self, change: impl Fn(&mut StandSettings) + Send) -> Result<(), String> {
-        let key = self.info.key.clone();
+        let info = self.info.clone();
         if let Some(p) = self.store.clone() {
             self.write_store(&p, move |st| {
                 st.stands
                     .iter_mut()
-                    .filter(|s| s.controller == key)
+                    .filter(|s| info.has(&s.controller))
                     .for_each(&change);
                 Ok(())
             })?;
@@ -995,7 +1027,7 @@ impl Bench {
     ) -> Result<T, String> {
         let (t, s) = StandStore::update_at(p, change)?;
         self.stands = (s.stands.into_iter())
-            .filter(|s| s.controller == self.info.key)
+            .filter(|s| self.info.has(&s.controller))
             .collect();
         self.store = Some(p.to_path_buf());
         self.store_error = None;
@@ -1276,12 +1308,12 @@ impl Bench {
                 .store
                 .clone()
                 .ok_or("no settings folder (set TIMEGRAPHER_CONFIG_DIR)")?;
-            let key = self.info.key.clone();
+            let info = self.info.clone();
             let (changed, s) = StandStore::update_at(&p, |s| {
                 let servo = s
                     .stands
                     .iter_mut()
-                    .filter(|st| st.controller == key)
+                    .filter(|st| info.has(&st.controller))
                     .find_map(|st| {
                         if st.rotation.bus_id == id {
                             Some(&mut st.rotation)
@@ -1303,7 +1335,7 @@ impl Bench {
             self.stands = s
                 .stands
                 .into_iter()
-                .filter(|st| st.controller == self.info.key)
+                .filter(|st| self.info.has(&st.controller))
                 .collect();
         }
         Ok(Renamed {

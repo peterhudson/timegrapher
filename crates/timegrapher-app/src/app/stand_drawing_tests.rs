@@ -158,7 +158,7 @@ fn the_lead_ends_at_its_ports_at_every_stop_and_at_the_limits() {
         assert!(dot(last, nb) > 0.99, "{p:?}: {last:?}");
         // The tilt servo's port turns with the rotation, so it is where
         // the rotation puts its point (level 1).
-        let port = p.place(flip([-16.0, 45.5, dims::h() + 5.0]), 1);
+        let port = p.place(flip([16.0, 45.5, dims::h()]), 1);
         assert!(near(b, port), "{p:?}");
     }
 }
@@ -209,11 +209,10 @@ fn the_lead_keeps_out_of_every_part_at_6_down_and_every_stop() {
     );
 }
 
-/// The lead runs in steps of 2 mm or less, and from where it leaves the
-/// fixed side of the rotation servo to where it heads in to the tilt
-/// servo it keeps at least the arc's distance from the rotation axis: it
-/// goes round the axis, the short way at rest, never across it (code
-/// review on #3205).
+/// The lead runs in steps of 2 mm or less, and along its wrap round the
+/// rotation axis, beside the parts that turn, it keeps the wrap's distance
+/// from the axis: it goes round the axis, never across it (code review
+/// on #3205; the wrap a cylinder, not a plane, since #3223).
 #[test]
 fn the_lead_goes_round_the_axis_in_short_steps() {
     let h = dims::h();
@@ -225,12 +224,12 @@ fn the_lead_goes_round_the_axis_in_short_steps() {
             let d = sub(w[1], w[0]);
             assert!(dot(d, d).sqrt() <= 2.0 + 1e-9, "{p:?}: a step of {d:?}");
         }
-        // The arc's plane: 22 mm toward the user (world −Y).
+        // The wrap: 18.5 to 30 mm toward the user (world −Y).
         let on_arc: Vec<f64> = (path.iter())
-            .filter(|q| (q[1] + 22.0).abs() < 1e-9)
+            .filter(|q| (-30.0..=-18.5).contains(&q[1]))
             .map(|q| q[0].hypot(q[2] - h))
             .collect();
-        assert!(on_arc.len() > 2, "{p:?}: no arc");
+        assert!(on_arc.len() > 2, "{p:?}: no wrap");
         for r in on_arc {
             assert!(r > 28.0 - 1e-6, "{p:?}: {r} mm from the axis");
         }
@@ -457,4 +456,146 @@ fn at_rest_the_numerals_read_12_3_6_9_the_right_way_round() {
     let bottom = group(&|d| d[2] < -8.0);
     let (b0, b1) = span(&bottom, 0);
     assert!(b1 - b0 < 4.0, "not one glyph at 6: {b0}..{b1}");
+}
+
+/// A drag turns the stand with the hand (#3216): dragged right, the side
+/// nearest the eye goes right on the screen and the far side left; dragged
+/// down, the eye rises over the top.
+#[test]
+fn the_stand_turns_with_the_hand_when_dragged() {
+    let size = [400, 300];
+    let target = [-15.0, -45.0, dims::h() - 60.0];
+    let behind = View {
+        yaw_deg: 140.0,
+        pitch_deg: 25.0,
+    };
+    for view in [FRONT_RIGHT, behind] {
+        let eye = Camera::new(view, size).eye;
+        let toward = unit([eye[0] - target[0], eye[1] - target[1], 0.0]);
+        let at = |k: f64| [0, 1, 2].map(|j| target[j] + k * toward[j]);
+        let x = |v: View, p: V3| Camera::new(v, size).project(p).unwrap()[0];
+        let turned = dragged(view, Vec2::new(10.0, 0.0));
+        assert!(
+            x(turned, at(60.0)) > x(view, at(60.0)),
+            "{view:?}: near side"
+        );
+        assert!(
+            x(turned, at(-60.0)) < x(view, at(-60.0)),
+            "{view:?}: far side"
+        );
+        let lower = dragged(view, Vec2::new(0.0, 10.0));
+        assert!(Camera::new(lower, size).eye[2] > eye[2], "{view:?}");
+    }
+}
+
+/// The stand fills the drawing (Hugh 189 on #3223): at 6 down from the
+/// home view its parts span at least 75% of the drawing's smaller side,
+/// in the big window's drawing and at the least size, and stay inside it.
+#[test]
+fn the_stand_fills_the_drawing_at_any_size() {
+    let m = Model::reference();
+    let desk = Color32::from_rgb(200, 201, 202);
+    let ground = Ground { bg: desk, desk };
+    let shadow = scale(desk, 0.55);
+    for size in [[1530, 1080], [460, 160]] {
+        let image = draw(&scene(&m, rest()), FRONT_RIGHT, size, ground);
+        let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
+        for (k, p) in image.pixels.iter().enumerate() {
+            if *p != desk && *p != shadow {
+                let xy = [k % size[0], k / size[0]];
+                for i in 0..2 {
+                    lo[i] = lo[i].min(xy[i]);
+                    hi[i] = hi[i].max(xy[i]);
+                }
+            }
+        }
+        let small = usize::from(size[1] < size[0]);
+        let span = (hi[small] + 1 - lo[small]) as f64 / size[small] as f64;
+        assert!(span >= 0.75, "{size:?}: the stand spans {span:.2}");
+        assert!(lo[0] > 0 && lo[1] > 0, "{size:?}: cut at the edge {lo:?}");
+        // Centred: the margins either side, and above and below, alike
+        // (Vernon 322 on #3223).
+        let (left, right) = (lo[0] as f64, (size[0] - 1 - hi[0]) as f64);
+        let (top, bottom) = (lo[1] as f64, (size[1] - 1 - hi[1]) as f64);
+        assert!(
+            (left - right).abs() <= 3.0,
+            "{size:?}: {left} left, {right} right"
+        );
+        assert!(
+            (top - bottom).abs() <= 3.0,
+            "{size:?}: {top} above, {bottom} below"
+        );
+        assert!(
+            hi[0] + 1 < size[0] && hi[1] + 1 < size[1],
+            "{size:?}: {hi:?}"
+        );
+    }
+}
+
+/// The lead bends as a lead does, with no corner anywhere along it, even
+/// where it goes onto the arc round the axis and off it (Walter 227 on
+/// #3223): no two steps of it turn more than 30° from each other.
+#[test]
+fn the_lead_has_no_sharp_corner() {
+    let mut poses = vec![rest()];
+    poses.extend(stop_poses());
+    for p in poses {
+        let path = lead_path(p);
+        let steps: Vec<V3> = (path.windows(2))
+            .map(|w| sub(w[1], w[0]))
+            .filter(|d| dot(*d, *d) > 1e-12)
+            .map(unit)
+            .collect();
+        for (i, w) in steps.windows(2).enumerate() {
+            let turn = dot(w[0], w[1]).clamp(-1.0, 1.0).acos().to_degrees();
+            assert!(turn <= 30.0, "{p:?}: turns {turn:.0}° at step {i}");
+        }
+    }
+}
+
+/// At 6 down the lead is one arch over the top, as on the owner's stand:
+/// across the run (world X) it moves one way only, never stepping back
+/// (Hugh 191 on #3223).
+#[test]
+fn at_rest_the_lead_runs_over_the_top_without_a_sideways_step() {
+    let path = lead_path(rest());
+    for w in path.windows(2) {
+        assert!(w[1][0] >= w[0][0] - 1e-9, "steps back at {:?}", w[1]);
+    }
+}
+
+/// A lead can't pass through itself: no two points of it more than 3
+/// diameters apart along it come within 2 diameters of each other, at
+/// every stop, both limits, tilt 0 and ±90, and both Check poses (Hugh
+/// 191 on #3223).
+#[test]
+fn the_lead_never_folds_back() {
+    use timegrapher_core::stand::setup::{check_pose, Role};
+    let d = 2.0 * LEAD_R;
+    let mut poses = vec![rest()];
+    poses.extend(stop_poses());
+    for role in [Role::Rotation, Role::Tilt] {
+        let c = check_pose(role);
+        poses.push(Pose {
+            rotation_deg: c.rotation_deg,
+            tilt_deg: c.tilt_deg,
+        });
+    }
+    for p in poses {
+        let path = lead_path(p);
+        let mut along = vec![0.0];
+        for w in path.windows(2) {
+            let s = sub(w[1], w[0]);
+            along.push(along[along.len() - 1] + dot(s, s).sqrt());
+        }
+        for i in 0..path.len() {
+            for j in i + 1..path.len() {
+                if along[j] - along[i] > 3.0 * d {
+                    let s = sub(path[j], path[i]);
+                    let gap = dot(s, s).sqrt();
+                    assert!(gap >= 2.0 * d, "{p:?}: folds back, {gap:.1} mm at {i}, {j}");
+                }
+            }
+        }
+    }
 }
