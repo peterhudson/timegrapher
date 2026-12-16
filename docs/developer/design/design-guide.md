@@ -319,7 +319,7 @@ Settings, Set Up and the pairing screen open over the whole window, the bench di
 
 ![Do: grouped rows](do-settings.png)
 
-- **Settings is a full-window view** (above) with three tabs: **General**, **Stations**, **Calibres**. A thing that belongs to one station (its microphone, level, stand, USB whine, quartz clock) is on that station's card; everything else is on General.
+- **Settings is a full-window view** (above) with three tabs: **General**, **Stations**, **Calibres**. A thing that belongs to one station (its microphone, level, stand, USB whine, quartz clock) is on that station's card. Everything else is on General, and the calibre database is on Calibres.
 - **Each section is a rounded group** with its heading above it. Rows are separated by hairlines. The 560 pt cap is gone: a group takes its column's width.
 - **Each row has its icon and label at the left, with one caption line under it in secondary, and its control at the right of the same row.**
 - **A sentence is never cut with "…".** A caption, a warning in a caption's place, a hint or a note wraps, whole (#2965). Only a name or value in a fixed slot (a device, a take, a calibre, a table cell) may be cut, with its whole text in its hover. The status bar's one-line message is the other exception (#2055, #2057): it is cut to its line, and a click gives the whole message.
@@ -333,14 +333,18 @@ Settings, Set Up and the pairing screen open over the whole window, the bench di
 
 ![Do: picture tiles on Settings › General, marks 53 to 55](do-picture-tiles.png)
 
+In this mock-up the Appearance tiles are shrunk screenshots, as a stand-in. The built app paints them from each theme's palette (54).
+
 - **(53) The picked tile** has the accent ring and a light accent tint. A click on a tile picks it.
 - **(54) Each tile shows the real result,** drawn by the app's own drawing code at the tile's size: the Appearance tiles are painted from each theme's palette, the Position Names tiles are the real Current Position card in that naming, Set Up's tiles are the stand drawing moving as the motor did. A screenshot is never used, so a tile can't go stale.
 - **(55) Under each tile:** its name, and one caption line in secondary. A line under the row says what the tiles have in common ("The same watch, crown up, in each.").
-- A tile is never wider than its picture's own size. Four across from 1000 wide, two below.
+- As many tiles a row as fit, each never wider than its picture's own size. Position Names, for example, is four across from 1000 wide and two below.
 
 ### Station cards
 
 ![Do: a card per station on Settings › Stations, marks 56 to 60](do-station-cards.png)
+
+In this mock-up the Stand part shows a photo, as a stand-in. The built app draws the stand at rest with its own stand drawing, 92 pt.
 
 Each station is a card, and every setting of that station is on it, so it can be changed without leaving Settings or changing tab (#3240). The cards sit in a grid: as many 440 pt columns as fit, at most three.
 
@@ -361,7 +365,7 @@ Each station is a card, and every setting of that station is on it, so it can be
   - an error: the Bad icon, then the words in text colour (text is never red);
   - a warning: the warning triangle in text colour, then the words.
 - **A level meter** is a neutral grey fill. Its target band is a grey shading, and its value is in text. Clipping is said in the status line, not by colouring the meter.
-- **A sheet the user dismisses with Not Now never comes back by itself.** Not Now means "I'll do this later in Settings", and the sheet's footer says where. The one exception is the pairing screen (#3220): it opens again at the next launch or plug-in while a stand is still unpaired.
+- **A sheet the user dismisses with Not Now never comes back by itself.** Not Now means "I'll do this later in Settings", and the sheet's footer says where. The one exception is the pairing screen (#3220): it opens again at the next launch or plug-in while a stand is still unpaired or a kept pair is unsure.
 - **Buttons at the bottom right:**
   - The default (blue) is rightmost, with Cancel or Not Now to its left.
   - A destructive choice sits apart at the far left (section 8).
