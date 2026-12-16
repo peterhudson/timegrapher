@@ -1270,6 +1270,19 @@ fn a_miss_or_a_lost_reply_asks_again_and_a_refusal_doesnt() {
     narrow.id = t.id.clone();
     assert!(narrow.turn(Position::CH).is_err());
     assert!(t.confirmed(), "a refusal kept it");
+    // Typed angles beyond the limits (narrowed after My List kept them):
+    // refused before anything moves, still confirmed (Vernon 333).
+    let wrist = Stop::typed("Wrist Out", -100.0, 90.0).unwrap();
+    assert!(t.turn(wrist).unwrap_err().contains("can't reach Wrist Out"));
+    assert!(t.confirmed(), "a stop beyond the limits kept it");
+    // A turn asked while a reading is open: refused, still confirmed.
+    t.turn(Position::H3).unwrap();
+    t.reading_starts().unwrap();
+    assert_eq!(
+        t.turn(Position::CB).unwrap_err(),
+        "the stand doesn't move while a reading is taken"
+    );
+    assert!(t.confirmed(), "a turn during a reading kept it");
     // A tilt that sags 2.2° once limp hasn't arrived.
     let (mut sag, w, _) = opened(9034);
     sag.confirm();
@@ -1297,6 +1310,18 @@ fn a_miss_or_a_lost_reply_asks_again_and_a_refusal_doesnt() {
     }
     assert!(silent.pose().is_err());
     assert!(!silent.confirmed(), "a lost reply");
+    // A reply lost as the reading is read back: noted, and asked again
+    // (Vernon 333).
+    let (mut lost, w, _) = opened(9039);
+    lost.confirm();
+    lost.turn(Position::H3).unwrap();
+    lost.reading_starts().unwrap();
+    for _ in 0..8 {
+        w.bus.bus().queue_fault(Fault::Drop);
+    }
+    let note = lost.reading_ends("3 down").unwrap();
+    assert!(note.contains("couldn't be read back"), "{note}");
+    assert!(!lost.confirmed(), "a read-back lost");
 }
 
 /// Opening a stand whose controller isn't plugged in loses track of it.

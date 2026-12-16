@@ -300,6 +300,7 @@ impl TestStand {
     pub(crate) fn let_go(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         self.asks = None;
+        self.asking = None;
     }
 }
 
@@ -424,6 +425,9 @@ impl TimegrapherApp {
 
     /// What the stand's thread answered, at `now` in the take's sound.
     fn stand_answered(&mut self, a: Answer, now: Option<f64>) {
+        // A stand the test has let go (Stop Test, listening stopped) answers
+        // that it stopped: the test's doing, not the stand's (Vernon 333).
+        let held = (self.bench.test.stand.as_ref()).is_some_and(|s| s.asks.is_some());
         match a {
             Answer::Ended(step, Some(note)) => {
                 if let Some(t) = self.bench.test.guided.as_mut() {
@@ -432,9 +436,9 @@ impl TimegrapherApp {
             }
             Answer::Ended(_, None) => {}
             Answer::Arrived => self.stand_arrived(now),
-            Answer::Failed(why) => self.stand_failed(why),
-            Answer::NotStarted(why) => self.stand_not_at_position(why, now),
-            Answer::Confirm(_) => {}
+            Answer::Failed(why) if held => self.stand_failed(why),
+            Answer::NotStarted(why) if held => self.stand_not_at_position(why, now),
+            Answer::Failed(_) | Answer::NotStarted(_) | Answer::Confirm(_) => {}
         }
     }
 
@@ -537,10 +541,18 @@ impl TimegrapherApp {
     /// (plan #3198 step 3). Yes turns it; No stops what was to turn it,
     /// its torque off, and opens Set Up at Match.
     pub(super) fn stand_confirm_dialog(&mut self, ctx: &egui::Context) {
+        // It waits only for the test's station to stop listening; any
+        // other refusal drops it, so Set Up never opens long after
+        // (Vernon 333).
         if let Some(i) = self.stands.set_up_again {
-            if self.set_up_refused(i).is_none() {
-                self.stands.set_up_again = None;
-                self.set_up_stand_at_match(ctx, i);
+            match self.set_up_refused(i) {
+                Some(stand_row::LISTENING) => {}
+                refused => {
+                    self.stands.set_up_again = None;
+                    if refused.is_none() {
+                        self.set_up_stand_at_match(ctx, i);
+                    }
+                }
             }
         }
         let asking = (0..self.bench_count())

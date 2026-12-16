@@ -468,6 +468,19 @@ fn stop_test_stops_a_move_part_way() {
     }
     let first = format!("turn {}", guided::ORDER[0].core().code());
     assert_eq!(*log.lock().unwrap(), [first.as_str(), "stopped"]);
+    // The stand's "stopped" is the person's Stop, so the status bar
+    // blames no stand (Vernon 333 on #3238).
+    let began = Instant::now();
+    while app.bench.test.stand.is_some() {
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "the thread went on"
+        );
+        app.follow_stand_at(None);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
+    assert!(!said.contains("stand"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -486,6 +499,35 @@ fn listening_stopped_stops_the_stand() {
     assert!(!app.guided_running());
     let said = app.message.as_ref().map_or("", |m| m.0.as_str());
     assert!(!said.contains("stand"), "{said}");
+}
+
+/// Listening that stops while the sheet asks: the sheet goes at once,
+/// and the status bar keeps the input's own words, not "you said it
+/// doesn't match" (Vernon 333 on #3238).
+#[test]
+fn listening_stopped_while_the_sheet_asks_says_nothing_of_the_stand() {
+    let log = Log::default();
+    let stand = Fake {
+        confirmed: false,
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "confirm-stopped");
+    follow_until(&mut app, 100.0, |a| {
+        a.bench.test.stand.as_ref().is_some_and(TestStand::asking)
+    });
+    app.message = None;
+    app.bench.recording.capture = None;
+    app.follow_stand_at(Some(100.0));
+    assert!(app.asking_stand().is_none(), "the sheet goes");
+    follow_until(&mut app, 100.5, |a| a.bench.test.stand.is_none());
+    assert!(!app.guided_running());
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
+    assert!(
+        !said.contains("stand") && !said.contains("drawing"),
+        "{said}"
+    );
+    assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned");
 }
 
 /// With no stand picked for the station, a test waits for the watch to
@@ -810,4 +852,20 @@ fn the_confirm_sheet_asks_three_things_and_no_opens_set_up() {
     assert_eq!(app.settings_tab, Some(Tab::Stations));
     follow_until(&mut app, 100.0, |a| a.bench.test.stand.is_none());
     assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned");
+}
+
+/// Set Up asked for by a No waits only for the station to stop
+/// listening; refused for anything else, it is dropped, so it never
+/// opens long after (Vernon 333 on #3238).
+#[test]
+fn set_up_after_a_no_waits_only_for_listening() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = crate::app::tests::themed();
+    // No stand picked for the station: "Pick a stand that is connected".
+    app.stands.set_up_again = Some(app.bench.station);
+    let _ = ctx.run(crate::app::tests::screen(), |ctx| {
+        app.stand_confirm_dialog(ctx)
+    });
+    assert_eq!(app.stands.set_up_again, None);
+    assert!(app.stands.setup.is_none());
 }

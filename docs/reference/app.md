@@ -1444,7 +1444,9 @@ can't start at the position. A refusal made before anything moves (a
 stop beyond its limits) keeps it. **No, Open Set Up** turns nothing,
 stops what was to turn it as a failure would, saying "you said it
 doesn't match its drawing", and opens Settings › Stations, then Set Up…
-at Match once the station has stopped listening.
+at Match once the station has stopped listening. If Set Up is refused
+for any other reason (the controller unplugged, say), it doesn't open
+later by itself.
 
 **Power Reserve.** The Power Reserve pane, a hidden tab beside the
 Positions Test to begin with (its icon a fuel gauge near empty), runs the

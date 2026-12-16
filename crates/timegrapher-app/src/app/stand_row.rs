@@ -38,7 +38,7 @@ pub(crate) struct Stands {
     /// Find Each Stand's Microphone: running, or what it last said.
     pub(super) find: Finds,
     /// The station whose stand the person said doesn't match its
-    /// drawing: Set Up opens on it at Match once it can.
+    /// drawing: Set Up opens on it at Match once it stops listening.
     pub(super) set_up_again: Option<usize>,
 }
 
@@ -68,7 +68,8 @@ const STAND_HINT: &str =
 const WIGGLE_HINT: &str = "Turn this stand a few degrees and back, to see which one it is";
 /// Why a stand isn't moved while its station listens: said under the row
 /// and on the greyed buttons.
-const LISTENING: &str = "Stop Listen first: a stand doesn't move while its station listens";
+pub(super) const LISTENING: &str =
+    "Stop Listen first: a stand doesn't move while its station listens";
 
 /// Set Up's hint; `zero` is 6D as the user names positions.
 fn set_up_hint(zero: &str) -> String {
