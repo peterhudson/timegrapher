@@ -342,7 +342,7 @@ impl StandSettings {
 
     /// The servo on `bus_id` was recentred: every count it reads moved by
     /// `shift`. Its zero moves with them, so every angle stays where it
-    /// was (Norm 164 on #3034); the cable wind and the positions taught,
+    /// was (Norm 164 on #3034); the positions taught,
     /// counted from the zero, don't move (Norm 192 on #3099). A servo not
     /// of this stand changes nothing.
     pub(crate) fn shift(&mut self, bus_id: u8, shift: i32) {

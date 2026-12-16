@@ -839,3 +839,25 @@ fn a_held_fast_tilt_jog_stops_at_90_degrees() {
         assert!(torque_off(&bus));
     }
 }
+
+/// Vernon 321 on #3221: Check's Yes recentres; one that fails and
+/// forgets the zero sends Set Up back to Match, so its jogs are Match's
+/// again, not refused with "match the stand first".
+#[test]
+fn a_failed_recentre_at_checks_yes_goes_back_to_match() {
+    let mut forgotten = 0;
+    for after in 0..80 {
+        let p = scratch(&format!("yes-fails-{after}"));
+        let (_bus, left, mut s) = failing_matched([2048, 2048], &p);
+        s.check(Role::Rotation).unwrap();
+        left.store(after, Ordering::Relaxed);
+        let failed = s.seen(Role::Rotation, Seen::Yes).is_err();
+        left.store(usize::MAX, Ordering::Relaxed);
+        if failed && kept(&p).rotation.zero.is_none() {
+            forgotten += 1;
+            assert_eq!(s.angles(), None, "back to Match");
+            assert_eq!(s.jog(Role::Rotation, 1.0), Ok(true), "after {after}");
+        }
+    }
+    assert!(forgotten > 0, "some runs forget the zero");
+}

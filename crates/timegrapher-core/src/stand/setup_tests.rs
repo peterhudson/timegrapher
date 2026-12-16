@@ -472,3 +472,32 @@ fn a_held_fast_jog_keeps_its_pace() {
         "{steps:?} for a tick of {tick}"
     );
 }
+
+/// Vernon 321 on #3221: what a held jog carries is capped. A servo that
+/// stops 30 counts short of every goal (more than a Slow tick and
+/// HOLD_OWED_DEG) is never sent a goal further than a tick and the cap
+/// from where it reads, so it can't lunge when it frees.
+#[test]
+fn a_held_jogs_carry_is_capped() {
+    let p = scratch("carry-cap");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    bus.bus().set_short(HIGH, 30);
+    let stop = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&stop);
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(HOLD_DELAY + 20 * HOLD_TICK);
+        later.store(true, Ordering::Relaxed);
+    });
+    s.hold(Role::Rotation, 0.1, Speed::Slow, &stop).unwrap();
+    let_go.join().unwrap();
+    let most = crate::stand::geometry::counts_of(Speed::Slow.tick_deg() + HOLD_OWED_DEG).ceil();
+    // Each move writes its goal where the servo reads first, then the goal.
+    let sent = goals(&bus, HIGH);
+    assert!(sent.len() >= 20, "{sent:?}");
+    for pair in sent.chunks(2).filter(|c| c.len() == 2) {
+        let ask = f64::from(pair[1].abs_diff(pair[0]));
+        assert!(ask <= most, "a goal {ask} counts on, past {most}: {sent:?}");
+    }
+}

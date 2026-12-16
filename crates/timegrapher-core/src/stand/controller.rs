@@ -357,7 +357,7 @@ impl Controller {
     /// within [`ARRIVE_DEG`] of the goal; once limp and settled, within
     /// [`REST_DEG`]. Otherwise the move failed: [`ControlError::Missed`],
     /// with the servo's torque off and the count it rests on kept as where
-    /// it was left, so what is followed and shown is where it stopped. A
+    /// it was left, so what is shown is where it stopped. A
     /// test's turns and `timegrapher stand move` move this way.
     pub(crate) fn run_arriving(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
         let (held, end) = self.run_held(id, mv, pace)?;
