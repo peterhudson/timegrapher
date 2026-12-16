@@ -767,7 +767,7 @@ full turns, never as a count.
 
 ```sh
 timegrapher stand list
-timegrapher stand read [--id N]... [--all-ids] [--controller C]
+timegrapher stand read [--id N]... [--all-ids] [--every MS --for S] [--controller C]
 timegrapher stand jog --id N DEG [--controller C]
 timegrapher stand move POSITION | --tilt DEG --rotation DEG [--id N] [--controller C]
 timegrapher stand release [--id N]... [--all-ids] [--controller C]
@@ -828,6 +828,16 @@ wiggles as ever.
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
   bus). Its raw count, torque, fault bits, and for a servo in a stand its
   role and angle, or how far into the gap it reads.
+  With `--every MS --for S` (1 to 60000 ms; above 0, at most 3600 s) it
+  reads again on a fixed schedule from the first read (0, MS, 2 MS, ...
+  up to S) and prints each read as it is made: with `--json` one
+  `timegrapher.stand/1` document per line (JSON lines), each with
+  `elapsed_ms`, the time since the first read began; as text each read
+  under `+T s`. Later reads ask only the servos the first one found. A
+  read held up past its slot is made at once and shows in `elapsed_ms`.
+  It moves nothing and keeps the port open throughout (#3199). A read
+  that fails (no reply, a servo gone) ends the log there: the lines
+  printed so far stand, and the command exits 1 with the error.
 - `jog`: one servo by DEG (negative the other way). Set up: positive is
   clockwise as seen from the front (rotation) or the way that brings the
   clamp toward you (tilt), and a jog stops at a limit; from the gap it
