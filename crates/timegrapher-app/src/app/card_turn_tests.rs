@@ -407,3 +407,96 @@ fn a_settle_cut_by_a_move_is_redrawn_as_before() {
     let s = session.settles();
     assert_eq!(s[s.len() - 2..], [(30.0, 40.0), (45.0, 55.0)]);
 }
+
+/// Each opener lets the card's turn go before it opens the stand, in the
+/// same call, not at the next frame: a port opens for one at a time
+/// (Vernon 332 on #3237).
+#[test]
+fn every_opener_lets_the_cards_turn_go_first() {
+    use crate::app::plan_run::tests::{bench, H, T0};
+    use timegrapher_core::plan::{Plan, RunDownPositions, Step};
+    let log = Log::default();
+    open_fakes(&log);
+    // A test begun.
+    let mut app = idle();
+    app.pick_position(Position::CrownDown);
+    assert!(app.bench.test.card_turn.is_some());
+    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
+    app.stand_begins_test();
+    assert!(app.bench.test.card_turn.is_none(), "test");
+    assert!(app.bench.test.stand.is_some());
+    // A run turning the watch through its positions.
+    let mut app = idle();
+    app.pick_position(Position::CrownDown);
+    app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    app.reserve_stand_begins();
+    assert!(app.bench.test.card_turn.is_none(), "run");
+    assert!(app.bench.test.reserve_stand.is_some());
+    // A plan's Hold a Position.
+    let hold = Plan {
+        name: "Hold".into(),
+        steps: vec![Step::HoldAPosition {
+            position: "CL".into(),
+            for_s: Some(H),
+        }],
+    };
+    let mut b = bench("card-opener", &[hold]);
+    b.app.stands.lister = |ids| ids.iter().map(found).collect();
+    b.app.pick_position(Position::CrownDown);
+    assert!(b.app.bench.test.card_turn.is_some());
+    b.app.start_plan_at(T0);
+    b.app.plan_tick_at(T0);
+    assert!(b.app.bench.test.card_turn.is_none(), "plan");
+}
+
+/// Set Up, a wiggle or a Find has the stand: a pick takes the position
+/// and turns nothing (Vernon 332 on #3237).
+#[test]
+fn set_up_a_wiggle_or_a_find_has_the_stand() {
+    let log = Log::default();
+    open_fakes(&log);
+    let holders: [fn(&mut TimegrapherApp); 3] = [
+        |app| app.stands.setup = Some(stand_setup::StandSetup::opening("t")),
+        |app| {
+            let id = app.station().stand.clone().unwrap();
+            app.stands.wiggling = Some((id, std::sync::mpsc::channel().1));
+        },
+        |app| app.stands.find = stand_find::Finds::held(),
+    ];
+    for (n, hold) in holders.iter().enumerate() {
+        let mut app = idle();
+        hold(&mut app);
+        app.pick_position(Position::CrownDown);
+        assert_eq!(app.bench.take.position, Position::CrownDown, "{n}");
+        assert!(app.bench.test.card_turn.is_none(), "{n}");
+    }
+    assert!(log.lock().unwrap().is_empty());
+}
+
+/// Under a painting, the recorded settling covers a long turn too, so
+/// the take kept or the painting removed doesn't read the turn (Vernon
+/// 332 on #3237).
+#[test]
+fn a_long_turn_is_settled_under_a_painting_too() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let (mut app, _gone) = listening("painted");
+    app.bench.session.set_settle_s(10.0);
+    let click = heard(&app);
+    let now = app.bench.take.position;
+    app.bench
+        .session
+        .paint(0.0, 5.0, Position::DialDown, now, click);
+    assert!(app.bench.session.recorded().is_some());
+    app.pick_position(Position::CrownDown);
+    app.follow_card_turn_at(Some(click + 14.0));
+    let arrived = click + 15.0;
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, Some(arrived));
+    let (_, settles) = app.bench.session.recorded().unwrap();
+    assert_eq!(
+        settles[settles.len() - 2..],
+        [(click, arrived), (arrived, arrived + 10.0)]
+    );
+}
