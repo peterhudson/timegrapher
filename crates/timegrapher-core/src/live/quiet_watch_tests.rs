@@ -238,31 +238,31 @@ fn partings(
 /// run on main only (12 dB on seed 1 only). At 30, 20 and 18 dB, which lock
 /// by their signal figure as before, the same holds, on seed 1 only (#3207:
 /// `equivalence.rs` and `silence_tests` hold loud watches). On main, live
-/// heard none of 16 dB and under (Norm 72's table).
+/// heard none of 16 dB and under (Norm 72's table). Main only (Norm 228 on #3215).
 #[test]
-fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
+fn a_quiet_watch_is_heard_live_stopped_and_opened_alike_on_main() {
     heard_alike(SEED_GROUPS[0]);
 }
 
-/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seeds 2 to 4.
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike_on_main`] on seeds 2 to 4.
 #[test]
 fn a_quiet_watch_is_heard_alike_seeds_2_to_4_on_main() {
     heard_alike(SEED_GROUPS[1]);
 }
 
-/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seeds 5 to 7.
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike_on_main`] on seeds 5 to 7.
 #[test]
 fn a_quiet_watch_is_heard_alike_seeds_5_to_7_on_main() {
     heard_alike(SEED_GROUPS[2]);
 }
 
-/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seeds 8 to 10.
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike_on_main`] on seeds 8 to 10.
 #[test]
 fn a_quiet_watch_is_heard_alike_seeds_8_to_10_on_main() {
     heard_alike(SEED_GROUPS[3]);
 }
 
-/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seed 12.
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike_on_main`] on seed 12.
 #[test]
 fn a_quiet_watch_is_heard_alike_seeds_12_on_main() {
     heard_alike(SEED_GROUPS[4]);
@@ -300,31 +300,31 @@ fn heard_alike(of: &'static [u64]) {
 /// within the floor's margins): never a rate the watch does not run at.
 /// The reading opened is no yardstick here: two timings of the same
 /// beats part by about a s/d, and its own beat finder loses the watch now
-/// and then (#2711, #2720).
+/// and then (#2711, #2720). Main only (Norm 228 on #3215).
 #[test]
-fn a_watch_near_the_floor_is_read_as_opened_or_not_at_all() {
+fn a_watch_near_the_floor_is_read_as_opened_or_not_at_all_on_main() {
     near_the_floor(SEED_GROUPS[0]);
 }
 
-/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seeds 2 to 4.
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all_on_main`] on seeds 2 to 4.
 #[test]
 fn a_watch_near_the_floor_seeds_2_to_4_on_main() {
     near_the_floor(SEED_GROUPS[1]);
 }
 
-/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seeds 5 to 7.
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all_on_main`] on seeds 5 to 7.
 #[test]
 fn a_watch_near_the_floor_seeds_5_to_7_on_main() {
     near_the_floor(SEED_GROUPS[2]);
 }
 
-/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seeds 8 to 10.
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all_on_main`] on seeds 8 to 10.
 #[test]
 fn a_watch_near_the_floor_seeds_8_to_10_on_main() {
     near_the_floor(SEED_GROUPS[3]);
 }
 
-/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seed 12.
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all_on_main`] on seed 12.
 #[test]
 fn a_watch_near_the_floor_seeds_12_on_main() {
     near_the_floor(SEED_GROUPS[4]);
