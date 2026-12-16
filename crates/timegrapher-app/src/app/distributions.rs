@@ -47,6 +47,9 @@ pub(super) struct PlotKey {
     /// The stretches no reading hears a watch in, which the 2 s values
     /// leave out (#2480).
     unheard: Vec<(f64, f64)>,
+    /// A run turned through positions: its visits, which say which 2 s
+    /// values count ([`TimegrapherApp::current_runs`]).
+    visits: Option<(usize, u64)>,
 }
 
 /// A distribution's plot as worked out for its [`PlotKey`]: core's
@@ -164,8 +167,26 @@ impl TimegrapherApp {
     /// The runs in the position the watch is in now, joined
     /// ([`Session::current_runs`]); the readings, the 2 s values and the
     /// steadiness tests leave out each stretch in them heard no watch in.
+    /// A run turned through positions on a stand counts every visit after
+    /// its Settle ([`timegrapher_core::power_reserve::cycle::measured`]),
+    /// whichever position the card now names: live, stopped and reopened
+    /// alike (Walter 217 on #3179), and never a turn or its Settle (#3180).
     pub(super) fn current_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
-        self.bench.session.current_runs(self.bench.take.position)
+        let Some(visits) = self.reserve_visits() else {
+            return self.bench.session.current_runs(self.bench.take.position);
+        };
+        let end = self
+            .bench
+            .recording
+            .live
+            .as_ref()
+            .map_or(0.0, |l| l.duration_s());
+        let read = timegrapher_core::power_reserve::cycle::measured(visits, end);
+        timegrapher_core::take_context::Stretches {
+            at: vec![self.bench.take.position; read.len()],
+            read,
+            holes: Vec::new(),
+        }
     }
 
     /// The 2-second stretches of amplitude and beat error in the position
@@ -213,6 +234,16 @@ impl TimegrapherApp {
         self.histogram_with(ui, reading, None);
     }
 
+    /// The 2 s rate values read up to now, none reaching into a stretch
+    /// heard no watch in (#2480).
+    pub(super) fn refresh_rate_2s(&mut self) {
+        let left_out = core_session::with_holes(&self.bench.take.masked, &self.heard().unheard());
+        match self.bench.recording.live.as_ref() {
+            Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
+            None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
+        }
+    }
+
     /// A reading's distribution, with what the pane leaves out for want
     /// of room and what to do (`no_room`) in a grey chip under its title.
     fn histogram_with(
@@ -224,24 +255,11 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let short = !self.bench.panes_view.hist_readings;
         if reading == SeriesKind::Rate && short {
-            // None reaching into a stretch heard no watch in (#2480).
-            let left_out =
-                core_session::with_holes(&self.bench.take.masked, &self.heard().unheard());
-            match self.bench.recording.live.as_ref() {
-                Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
-                None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
-            }
+            self.refresh_rate_2s();
         }
         let worked = self.dist_plot(reading, short);
         let color = series_color(reading, pal);
-        // The title line: the series, and the one position counted when
-        // the take has positions, as the toolbar doesn't name it (#1528).
-        let only = (!self.bench.session.stretches().is_empty())
-            .then(|| self.bench.take.position.name_in(self.position_names));
-        let title = match only {
-            Some(p) => format!("{} \u{b7} {p} only", steady::title(reading)),
-            None => steady::title(reading).to_string(),
-        };
+        let title = self.dist_title(reading);
         ui.label(theme::caption(&title).color(pal.text_secondary));
         if let Some((what, remedy)) = no_room {
             let short = no_room_short(what);
@@ -304,6 +322,20 @@ impl TimegrapherApp {
         probability_paper(ui, plot, (&worked, [x_lo, x_hi]), color, facts);
     }
 
+    /// The title line: the series, and the one position counted when the
+    /// take has positions, as the toolbar doesn't name it (#1528); none for
+    /// a run turned through positions on a stand, which counts every
+    /// position's readings ([`Self::counted_position`], Hugh 181 on #3167).
+    pub(super) fn dist_title(&self, reading: SeriesKind) -> String {
+        match self
+            .counted_position()
+            .map(|p| p.name_in(self.position_names))
+        {
+            Some(p) => format!("{} \u{b7} {p} only", steady::title(reading)),
+            None => steady::title(reading).to_string(),
+        }
+    }
+
     /// What `reading`'s plot is worked out from ([`PlotKey`]).
     fn plot_key(&self, reading: SeriesKind, short: bool) -> PlotKey {
         let live = self.bench.recording.live.as_ref();
@@ -326,6 +358,7 @@ impl TimegrapherApp {
             stretches: self.bench.session.stretches(),
             settles: self.bench.session.settles(),
             unheard: self.heard().unheard(),
+            visits: self.visits_key(),
         }
     }
 
@@ -355,7 +388,19 @@ impl TimegrapherApp {
             rev: self.bench.take.rev,
             position: self.bench.take.position,
             average: self.bench.take.average_s.to_bits(),
+            visits: self.visits_key(),
         }
+    }
+
+    /// A run turned through positions, for the keys of what is read of
+    /// it: how many visits, and their times summed (bits), so it is read
+    /// again when its visits come to light or change, not as each block of
+    /// sound comes (Norm 210 on #3179).
+    fn visits_key(&self) -> Option<(usize, u64)> {
+        self.reserve_visits().map(|v| {
+            let at: f64 = v.iter().map(|v| v.from_s + v.to_s.unwrap_or(0.0)).sum();
+            (v.len(), at.to_bits())
+        })
     }
 
     /// Whether the pane's readings are read for the take as it now is: no
@@ -473,7 +518,9 @@ impl TimegrapherApp {
         }
         let runs = self.heard_runs();
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
-        let joined = !self.bench.session.stretches().is_empty();
+        // A position's runs joined end to end are on the take's clock; a
+        // run turned through positions is read on the take's own time.
+        let joined = self.counted_position().is_some();
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -491,10 +538,13 @@ impl TimegrapherApp {
         if self.bench.results.dist_job.is_some() || !due || !self.trend_current() {
             return;
         }
-        let Some((log, breaks)) = self.steady_read(&self.current_runs(), clock.as_ref()) else {
+        // A run turned through positions: what its Steadiness tests read,
+        // the whole take on its own time with what the run leaves out cut
+        // as masks are (#3163), so live, stopped and opened alike.
+        let visits = self.reserve_visits().map(<[_]>::to_vec);
+        let Some((log, breaks, clock, _)) = self.steady_input(visits, clock, joined) else {
             return;
         };
-        let clock = clock.filter(|_| !joined); // A joined log is on it.
         let r = self.bench.take.average_s;
         let read =
             move || timegrapher_core::steadiness::reading_grids(&log, clock.as_ref(), &breaks, r);
@@ -539,11 +589,20 @@ impl TimegrapherApp {
         Option<core_session::BeatErrorSelection>,
     ) {
         // Only the position the watch is in now: values from another
-        // position are a different measurement.
-        let inside = self
+        // position are a different measurement. A run turned through
+        // positions counts its measured visits ([`Self::current_runs`]).
+        let in_position = self
             .bench
             .session
             .in_position_test(self.bench.take.position);
+        let measured = self
+            .reserve_visits()
+            .is_some()
+            .then(|| self.current_runs().read);
+        let inside = |t: f64| match &measured {
+            Some(runs) => runs.iter().any(|&(a, b)| a <= t && t <= b),
+            None => in_position(t),
+        };
         let color = series_color(reading, pal);
         // The readings, one per Average Over so that no two share beats:
         // core's, as `timegrapher series` counts them (#1144).

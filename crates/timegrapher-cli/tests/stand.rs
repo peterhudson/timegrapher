@@ -152,10 +152,39 @@ fn read_every_needs_for_and_a_period_in_range() {
         &["read", "--every", "20"][..],
         &["read", "--for", "1"],
         &["read", "--every", "0", "--for", "1"],
+        &["read", "--every", "60001", "--for", "1"],
         &["read", "--every", "20", "--for", "3601"],
     ] {
         assert_eq!(f.run("1", args).status.code(), Some(2), "{args:?}");
     }
+}
+
+/// The longest period and span each flag allows are taken: a read every
+/// minute for an hour starts, its first line at once; the test stops it
+/// there (#3199).
+#[test]
+fn read_every_takes_the_longest_period_and_span() {
+    let f = Fixture::new("read-log-edges").with_stand();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .env("TIMEGRAPHER_CONFIG_DIR", &f.0)
+        .env("OTG_SIM_STAND", "1")
+        .env("OTG_STAND_NO_USB", "1")
+        .args([
+            "stand", "read", "--every", "60000", "--for", "3600", "--json",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+        &mut first,
+    )
+    .unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    let doc: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(doc["elapsed_ms"], 0);
 }
 
 #[test]

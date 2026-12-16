@@ -85,18 +85,13 @@ fn parse_positive(text: &str) -> Result<f64, String> {
 fn parse_non_negative(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::at_least(number(text)?, 0.0)
 }
-/// `stand read --every`: milliseconds between reads, 1 to 60000.
-fn parse_read_every(text: &str) -> Result<u32, String> {
-    match text.trim().parse::<u32>() {
-        Ok(ms @ 1..=60_000) => Ok(ms),
-        _ => Err("must be a whole number of milliseconds, 1 to 60000".into()),
-    }
-}
-/// `stand read --for`: seconds to keep reading, above 0 and at most 3600.
+/// `stand read --for`: seconds to keep reading, above 0 and at most
+/// core's `MAX_READ_FOR_S`.
 fn parse_read_for(text: &str) -> Result<f64, String> {
+    use timegrapher_core::stand::bench::MAX_READ_FOR_S;
     let s = parse_positive(text)?;
-    if s > 3600.0 {
-        return Err("must be at most 3600 seconds".into());
+    if s > MAX_READ_FOR_S {
+        return Err(format!("must be at most {MAX_READ_FOR_S} seconds"));
     }
     Ok(s)
 }
@@ -964,7 +959,7 @@ enum StandAction {
         all_ids: bool,
         /// With --for: read again every MS milliseconds (1 to 60000), as
         /// a log: one line per read, each with its time since the first.
-        #[arg(long, value_name = "MS", value_parser = parse_read_every, requires = "for_s")]
+        #[arg(long, value_name = "MS", requires = "for_s", value_parser = clap::value_parser!(u32).range(1..=i64::from(timegrapher_core::stand::bench::MAX_READ_EVERY_MS)))]
         every: Option<u32>,
         /// With --every: how long to keep reading, seconds (above 0, at
         /// most 3600).

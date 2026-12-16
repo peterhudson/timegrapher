@@ -87,16 +87,10 @@
      "constants": 0,
      "defaults": 0
     },
-    "crates/timegrapher-app/src/app/stand_cables.rs": {
-     "bounds": 6,
-     "comparisons": 1,
-     "constants": 14,
-     "defaults": 0
-    },
     "crates/timegrapher-app/src/app/stand_drawing.rs": {
      "bounds": 8,
      "comparisons": 9,
-     "constants": 49,
+     "constants": 53,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/stations.rs": {
@@ -305,9 +299,9 @@
     }
    },
    "total": {
-    "bounds": 113,
-    "comparisons": 93,
-    "constants": 126,
+    "bounds": 107,
+    "comparisons": 92,
+    "constants": 116,
     "defaults": 2
    }
   },
@@ -332,8 +326,8 @@
      "defaults": 0
     },
     "crates/timegrapher-cli/src/main.rs": {
-     "bounds": 1,
-     "comparisons": 1,
+     "bounds": 0,
+     "comparisons": 0,
      "constants": 3,
      "defaults": 17
     },
@@ -387,8 +381,8 @@
     }
    },
    "total": {
-    "bounds": 10,
-    "comparisons": 15,
+    "bounds": 9,
+    "comparisons": 14,
     "constants": 20,
     "defaults": 18
    }

@@ -822,7 +822,9 @@ is counted or kept.
   `elapsed_ms`, the time since the first read began; as text each read
   under `+T s`. Later reads ask only the servos the first one found. A
   read held up past its slot is made at once and shows in `elapsed_ms`.
-  It moves nothing and keeps the port open throughout (#3199).
+  It moves nothing and keeps the port open throughout (#3199). A read
+  that fails (no reply, a servo gone) ends the log there: the lines
+  printed so far stand, and the command exits 1 with the error.
 - `jog`: one servo by DEG (negative the other way). Set up: positive is
   clockwise as seen from the front (rotation) or the way that brings the
   clamp toward you (tilt), and a jog stops at a limit; from the gap it

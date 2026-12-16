@@ -47,6 +47,14 @@ pub(crate) const WIGGLE_PAUSE: Duration = Duration::from_millis(500);
 /// The most wiggles one command makes: half a minute of them.
 pub const MAX_WIGGLES: u32 = 60;
 
+/// The longest pause between two reads of `timegrapher stand read
+/// --every`, milliseconds: a minute (#3199).
+pub const MAX_READ_EVERY_MS: u32 = 60_000;
+
+/// The longest `timegrapher stand read --for` keeps reading, seconds: an
+/// hour (#3199).
+pub const MAX_READ_FOR_S: f64 = 3600.0;
+
 /// The largest jog of a servo that isn't set up, degrees: with no limits
 /// known, one step is at most Set Up's largest jog step (#3030, Jog:
 /// 0.1, 1, 5 or 15°).
