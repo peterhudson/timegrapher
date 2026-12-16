@@ -576,6 +576,7 @@ impl TimegrapherApp {
                 let (Some(id), Some(p)) = (stand, held) else {
                     return self.stop_plan_at(now);
                 };
+                self.card_turn_stops();
                 let mut s = stand_turn::TestStand::open(id, self.position_names);
                 s.turn(p.core().into());
                 self.plan_doing(Doing::Hold {

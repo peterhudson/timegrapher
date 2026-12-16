@@ -55,7 +55,7 @@ pub(in crate::app) fn four_steps() -> Plan {
 /// end of the test.
 pub(in crate::app) struct Bench {
     pub(in crate::app) app: TimegrapherApp,
-    log: Log,
+    pub(in crate::app) log: Log,
     pub(in crate::app) base: PathBuf,
     pub(in crate::app) watch_dir: PathBuf,
     /// The input of the take listening, held open while it listens, and

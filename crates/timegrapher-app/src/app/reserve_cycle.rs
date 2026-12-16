@@ -351,6 +351,7 @@ impl TimegrapherApp {
                 .join(" "),
             id.detail()
         ));
+        self.card_turn_stops();
         let mut stand = stand_turn::TestStand::open(id, self.position_names);
         stand.turn(first.into());
         if let Some(t) = self.bench.test.reserve.as_mut() {

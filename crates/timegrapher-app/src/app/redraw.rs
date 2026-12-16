@@ -44,6 +44,7 @@ impl TimegrapherApp {
             || self.kept_writing()
             || self.opening_input()
             || self.reading_level()
+            || self.card_turning()
             || self
                 .bench
                 .session

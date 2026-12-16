@@ -252,6 +252,7 @@ impl TimegrapherApp {
             return;
         }
         applog::info(&format!("stand turns the test's watch: {}", id.detail()));
+        self.card_turn_stops();
         self.test_stand_turns(TestStand::open(id, self.position_names));
     }
 

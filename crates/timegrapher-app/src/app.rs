@@ -3393,7 +3393,7 @@ mod heard_tests;
 
 #[cfg(test)]
 #[path = "app_save_tests.rs"]
-mod save_tests;
+pub(crate) mod save_tests;
 
 #[cfg(test)]
 #[path = "app_keep_tests.rs"]

@@ -3,56 +3,96 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{open_fakes, open_fakes_failing_at, open_fakes_holding, Log};
+use crate::app::tests::{queued_capture, synthetic};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use timegrapher_core::session::Position as CorePosition;
+use timegrapher_core::stand::pairing::{self, StandId};
 use timegrapher_core::stand::turn::Unready;
 
-/// A bench whose station has a stand paired.
-fn paired() -> TimegrapherApp {
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+/// `app` with a stand paired to its station.
+fn paired(mut app: TimegrapherApp) -> TimegrapherApp {
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
     app
 }
 
-/// Follow the card's stand, as frames would, until it is let go.
-fn follow_until_let_go(app: &mut TimegrapherApp) {
+fn idle() -> TimegrapherApp {
+    paired(TimegrapherApp::with_devices(Vec::new(), None))
+}
+
+/// A bench listening, 20 s heard, its stand paired; the input held open
+/// and its folder gone at the end of a test.
+fn listening(base: &str) -> (TimegrapherApp, impl Drop) {
+    let dir = std::env::temp_dir().join(format!("otg-card-turn-{base}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = paired(synthetic(20.0, 0.0));
+    app.bench.session.listen();
+    let tx = queued_capture(&mut app, &dir);
+    (app, Gone(tx, dir))
+}
+
+struct Gone<T>(T, std::path::PathBuf);
+
+impl<T> Drop for Gone<T> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.1);
+    }
+}
+
+fn heard(app: &TimegrapherApp) -> f64 {
+    app.bench.recording.live.as_ref().unwrap().duration_s()
+}
+
+/// Follow the card's stand at `now`, as frames would, until it is let go.
+fn follow_until_let_go(app: &mut TimegrapherApp, now: Option<f64>) {
     let began = Instant::now();
     while app.bench.test.card_turn.is_some() {
         assert!(
             began.elapsed() < Duration::from_secs(5),
             "the stand never answered"
         );
-        app.follow_card_turn();
+        app.follow_card_turn_at(now);
         std::thread::sleep(Duration::from_millis(1));
     }
 }
 
-/// A position picked on the card turns the paired stand there, and the
-/// card takes it only once the stand has got there; then the stand is
-/// let go.
+/// A pick while listening: the card takes the position at the pick, so
+/// the old stretch ends where the turn begins; the stand turns there,
+/// and the watch settles again from its arrival, so nothing heard while
+/// it turns counts for either position (Norm 230 on #3237). The status
+/// bar says the stand is turning until it is there.
 #[test]
-fn a_position_picked_turns_the_paired_stand_there() {
+fn a_pick_ends_the_stretch_at_the_click_and_settles_from_arrival() {
     let log = Log::default();
     let release = Arc::new(AtomicBool::new(false));
     open_fakes_holding(&log, CorePosition::H9, &release);
-    let mut app = paired();
-    let before = app.bench.take.position;
-    assert_ne!(before, Position::CrownDown);
+    let (mut app, _gone) = listening("pick");
+    let click = heard(&app);
     app.pick_position(Position::CrownDown);
-    // Still turning: the card stays where the watch is.
+    assert_eq!(app.bench.take.position, Position::CrownDown, "at the click");
+    let moves = app.bench.session.stretches();
+    assert_eq!(moves.last().map(|s| s.0), Some(click), "{moves:?}");
+    let turning = "The stand is turning the watch to Crown Down".to_string();
     for _ in 0..20 {
-        app.follow_card_turn();
+        app.follow_card_turn_at(Some(click + 5.0));
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(app.bench.take.position, before, "not there yet");
-    assert!(app.bench.test.card_turn.is_some());
+    assert!(app.bench.test.card_turn.is_some(), "still turning");
+    assert!(app.repaint_every().is_some(), "drawn on as it turns");
+    assert_eq!(app.message, Some((turning, false)), "said while it turns");
+    let arrived = click + 12.0;
     release.store(true, Ordering::Relaxed);
-    follow_until_let_go(&mut app);
-    assert_eq!(app.bench.take.position, Position::CrownDown);
+    follow_until_let_go(&mut app, Some(arrived));
+    let settles = app.bench.session.settles();
+    let n = settles.len();
+    assert!(n >= 2, "{settles:?}");
+    assert_eq!(settles[n - 2], (click, arrived), "settling while it turns");
+    assert_eq!(settles[n - 1].0, arrived, "settles again from arrival");
+    assert!(settles[n - 1].1 > arrived);
+    assert_eq!(app.message, None, "gone once there");
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
 }
 
@@ -62,32 +102,68 @@ fn a_position_picked_turns_the_paired_stand_there() {
 fn positions_picked_in_turn_are_turned_to_in_order() {
     let log = Log::default();
     open_fakes(&log);
-    let mut app = paired();
+    let mut app = idle();
     app.pick_position(Position::CrownUp);
     app.pick_position(Position::DialDown);
-    follow_until_let_go(&mut app);
+    follow_until_let_go(&mut app, None);
     assert_eq!(app.bench.take.position, Position::DialDown);
     assert_eq!(*log.lock().unwrap(), ["turn 3H", "turn CB"]);
+    assert_eq!(app.repaint_every(), None, "nothing left to draw for");
 }
 
-/// A turn the stand can't make says why, and the card stays where the
-/// watch is.
+/// The starting position picked again while the stand turns away from
+/// it is turned back to, not dropped (Norm 230 on #3237).
 #[test]
-fn a_turn_the_stand_cant_make_leaves_the_card_where_it_was() {
+fn the_start_picked_again_while_turning_is_turned_back_to() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H3, &release);
+    let mut app = idle();
+    let start = app.bench.take.position;
+    assert_ne!(start, Position::CrownUp);
+    app.pick_position(Position::CrownUp);
+    app.pick_position(start);
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.bench.take.position, start);
+    let back = format!("turn {}", start.core().code());
+    assert_eq!(*log.lock().unwrap(), ["turn 3H".to_string(), back]);
+}
+
+/// A turn the stand can't make says why and stops listening, so nothing
+/// heard after it is named for a position.
+#[test]
+fn a_turn_the_stand_cant_make_stops_listening() {
     let log = Log::default();
     open_fakes_failing_at(&log, CorePosition::H9);
-    let mut app = paired();
-    let before = app.bench.take.position;
+    let (mut app, _gone) = listening("fails");
+    assert!(app.running());
     app.pick_position(Position::CrownDown);
-    follow_until_let_go(&mut app);
-    assert_eq!(app.bench.take.position, before);
+    let now = heard(&app) + 3.0;
+    follow_until_let_go(&mut app, Some(now));
+    assert!(!app.running(), "listening stopped");
     let (said, error) = app.message.clone().unwrap();
     assert!(error);
     assert!(said.contains("couldn't turn the watch"), "{said}");
 }
 
+/// The turning line goes once the stand is there only if it is still the
+/// one shown: a message since stays.
+#[test]
+fn a_message_since_the_turn_began_stays() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let mut app = idle();
+    app.pick_position(Position::CrownDown);
+    app.info_msg("something else".into());
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.message, Some(("something else".into(), false)));
+}
+
 /// With no stand paired the card takes the position at once, as before:
-/// nothing is opened.
+/// nothing is opened, nothing said.
 #[test]
 fn with_no_stand_the_card_takes_the_position_at_once() {
     let log = Log::default();
@@ -97,21 +173,35 @@ fn with_no_stand_the_card_takes_the_position_at_once() {
     assert_eq!(app.bench.take.position, Position::CrownDown);
     assert!(app.bench.test.card_turn.is_none());
     assert!(log.lock().unwrap().is_empty());
+    assert_eq!(app.message, None);
 }
 
-/// A stand not set up turns nothing: the card takes the position at
-/// once, the watch turned by hand.
+/// A stand not set up, or set up by Teach, turns nothing: the card takes
+/// the position at once, the watch turned by hand, and the status bar
+/// says why, as information (Hugh 195 on #3237).
 #[test]
 fn a_stand_not_set_up_leaves_the_turn_to_the_hand() {
-    let log = Log::default();
-    open_fakes(&log);
-    stand_turn::tests::UNREADY.with(|u| u.set(Some(Unready::NotSetUp)));
-    let mut app = paired();
-    app.pick_position(Position::CrownDown);
-    stand_turn::tests::UNREADY.with(|u| u.set(None));
-    assert_eq!(app.bench.take.position, Position::CrownDown);
-    assert!(app.bench.test.card_turn.is_none());
-    assert!(log.lock().unwrap().is_empty());
+    for (why, said) in [
+        (
+            Unready::NotSetUp,
+            "The stand didn't turn the watch: set it up first, in Settings > Stations",
+        ),
+        (
+            Unready::Taught,
+            "The stand didn't turn the watch: a taught stand doesn't turn to positions yet",
+        ),
+    ] {
+        let log = Log::default();
+        open_fakes(&log);
+        stand_turn::tests::UNREADY.with(|u| u.set(Some(why)));
+        let mut app = idle();
+        app.pick_position(Position::CrownDown);
+        stand_turn::tests::UNREADY.with(|u| u.set(None));
+        assert_eq!(app.bench.take.position, Position::CrownDown);
+        assert!(app.bench.test.card_turn.is_none());
+        assert!(log.lock().unwrap().is_empty());
+        assert_eq!(app.message, Some((said.to_string(), false)), "{why:?}");
+    }
 }
 
 /// A test begun on the bench stops the card's turn under way at the
@@ -121,17 +211,135 @@ fn a_test_begun_stops_the_cards_turn() {
     let log = Log::default();
     let release = Arc::new(AtomicBool::new(false));
     open_fakes_holding(&log, CorePosition::H9, &release);
-    let mut app = paired();
-    let before = app.bench.take.position;
+    let mut app = idle();
     app.pick_position(Position::CrownDown);
     assert!(app.bench.test.card_turn.is_some());
     // The fake waits on the release to stop; set it before the stand is
     // let go, which waits for its thread.
     release.store(true, Ordering::Relaxed);
     app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
-    app.follow_card_turn();
+    app.follow_card_turn_at(None);
     assert!(app.bench.test.card_turn.is_none());
-    assert_eq!(app.bench.take.position, before, "stopped, not taken");
     app.pick_position(Position::CrownUp);
     assert!(app.bench.test.card_turn.is_none(), "the test's stand");
+}
+
+/// A paired stand whose controller isn't connected turns nothing: the
+/// card takes the position at once, as by hand, and the status bar says
+/// why (Vernon 332 on #3237).
+#[test]
+fn a_stand_not_connected_leaves_the_turn_to_the_hand() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut app = idle();
+    app.stands.connected = Some(Vec::new());
+    app.pick_position(Position::CrownDown);
+    assert_eq!(app.bench.take.position, Position::CrownDown);
+    assert!(app.bench.test.card_turn.is_none());
+    assert!(log.lock().unwrap().is_empty());
+    let said = "The stand didn't turn the watch: it isn't connected".to_string();
+    assert_eq!(app.message, Some((said, false)));
+}
+
+/// While the card's stand turns, no wiggle or Set Up opens its port; and
+/// a pick while a look runs leaves the turn to the hand (a port opens for
+/// one at a time, Vernon 332 on #3237).
+#[test]
+fn the_card_and_the_stations_page_never_hold_the_stand_at_once() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![pairing::FoundStand {
+        id,
+        name: "Stand A".into(),
+        detail: String::new(),
+        set_up: true,
+    }]);
+    assert_eq!(app.wiggle_refused(0), None);
+    app.pick_position(Position::CrownDown);
+    assert!(app.bench.test.card_turn.is_some(), "connected: it turns");
+    assert!(
+        app.repaint_every().is_some(),
+        "drawn on as it turns, not listening"
+    );
+    assert_eq!(
+        app.wiggle_refused(0),
+        Some("Wait for the other stand to stop")
+    );
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.wiggle_refused(0), None);
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.stands.finding = Some(rx);
+    app.pick_position(Position::CrownUp);
+    assert_eq!(app.bench.take.position, Position::CrownUp);
+    assert!(app.bench.test.card_turn.is_none(), "a look has the ports");
+    assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
+}
+
+/// A recording fault refuses the pick, and nothing turns.
+#[test]
+fn a_pick_a_recording_fault_refuses_turns_nothing() {
+    let log = Log::default();
+    open_fakes(&log);
+    let (app, base) = crate::app::tests::save_failure_fixture("card-turn");
+    let mut app = paired(app);
+    let _tx = crate::app::save_tests::queue_segment_open_failure(&mut app, &base);
+    app.poll();
+    assert!(app.bench.session.recording_fault().is_some());
+    let before = app.bench.take.position;
+    app.pick_position(Position::CrownDown);
+    assert_eq!(app.bench.take.position, before);
+    assert!(app.bench.test.card_turn.is_none());
+    assert!(log.lock().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Power Reserve Test begun, or a plan holding a position, has the
+/// stand: the card's turn under way stops, and a pick turns nothing.
+#[test]
+fn a_run_or_a_plan_has_the_stand() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let mut app = idle();
+    app.pick_position(Position::CrownDown);
+    assert!(app.bench.test.card_turn.is_some());
+    release.store(true, Ordering::Relaxed);
+    app.bench.test.reserve = Some(crate::reserve::Test::new(
+        Position::CrownDown,
+        true,
+        String::new(),
+        0.0,
+    ));
+    assert!(app.reserve_running());
+    app.follow_card_turn_at(None);
+    assert!(app.bench.test.card_turn.is_none(), "the run's stand");
+
+    use crate::app::plan_run::tests::{bench, H, T0};
+    use timegrapher_core::plan::{Plan, Step};
+    let hold = Plan {
+        name: "Hold".into(),
+        steps: vec![Step::HoldAPosition {
+            position: "CL".into(),
+            for_s: Some(H),
+        }],
+    };
+    let mut b = bench("card-turn", &[hold]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening in CL", |a| a.running());
+    let turned = b.log.lock().unwrap().len();
+    assert!(b.app.plan_running() && !b.app.guided_running());
+    b.app.card_turn_picked_by_hand(Position::CrownUp);
+    assert_eq!(b.log.lock().unwrap().len(), turned, "no turn");
+}
+
+impl TimegrapherApp {
+    /// Pick `p` on the card and check nothing took the stand.
+    fn card_turn_picked_by_hand(&mut self, p: Position) {
+        self.pick_position(p);
+        assert!(self.bench.test.card_turn.is_none());
+    }
 }

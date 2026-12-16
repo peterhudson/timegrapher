@@ -30,7 +30,7 @@ pub(crate) struct Stands {
     /// A look running.
     pub(super) finding: Option<Receiver<Found>>,
     /// The stand wiggling, and its answer to come.
-    wiggling: Option<(StandId, Receiver<Result<(), WiggleFault>>)>,
+    pub(super) wiggling: Option<(StandId, Receiver<Result<(), WiggleFault>>)>,
     /// The stand whose last wiggle failed, and why.
     fault: Option<(StandId, WiggleFault)>,
     /// The Set Up sheet open, if one is: it holds its stand's controller.
@@ -168,7 +168,7 @@ impl TimegrapherApp {
 
     /// The stand `id`, if it is connected: as the last look found it, or
     /// before any look, as the ports listed say.
-    fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
+    pub(super) fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
         let stands = match (&self.stands.found, &self.stands.connected) {
             (Some(f), _) => &f.stands,
             (None, Some(c)) => c,
@@ -179,7 +179,7 @@ impl TimegrapherApp {
 
     /// Whether the page knows which stands are connected: after a look,
     /// or once the ports are listed.
-    fn stands_known(&self) -> bool {
+    pub(super) fn stands_known(&self) -> bool {
         self.stands.found.is_some() || self.stands.connected.is_some()
     }
 
@@ -206,7 +206,7 @@ impl TimegrapherApp {
             Some("Pick a stand that is connected")
         } else if self.station_listening(i) {
             Some(LISTENING)
-        } else if self.stands.wiggling.is_some() {
+        } else if self.stands.wiggling.is_some() || self.card_turning() {
             Some("Wait for the other stand to stop")
         } else if self.stands.setup.is_some() {
             Some("Wait for Set Up to close")
