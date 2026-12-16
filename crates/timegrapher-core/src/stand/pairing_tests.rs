@@ -221,9 +221,10 @@ fn kept_stands_are_connected_by_their_controller_alone() {
     assert!(!kept_connected(&infos, &[a], &[])[0].set_up);
 }
 
-/// A board kept by its port is sure alone and unsure beside another USB
-/// board, which may have its port name now (#3220); a board kept by its
-/// serial number, or a simulated one, is sure beside any.
+/// A board kept by its port is sure alone and unsure beside another board
+/// with no serial number, which may have its port name now (#3220); beside
+/// a board with a serial number, or a simulated one, it is sure, and so is
+/// a board kept by its serial number, or a simulated one, beside any.
 #[test]
 fn a_board_kept_by_port_is_unsure_beside_another() {
     let usb = |port: &str, key: ControllerKey| ControllerInfo {
@@ -241,7 +242,7 @@ fn a_board_kept_by_port_is_unsure_beside_another() {
     ];
     assert!(!told_apart(&pair, &by_port));
     let beside_serial = [alone[0].clone(), usb("/dev/ttyUSB1", serial("5A7B"))];
-    assert!(!told_apart(&beside_serial, &by_port));
+    assert!(told_apart(&beside_serial, &by_port));
     assert!(told_apart(&beside_serial, &serial("5A7B")));
     assert!(told_apart(&pair, &ControllerKey::Sim(1)));
 }

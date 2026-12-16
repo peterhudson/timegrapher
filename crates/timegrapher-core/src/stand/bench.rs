@@ -140,8 +140,8 @@ pub struct ControllerRow {
     usb_vendor_id: Option<u16>,
     usb_product_id: Option<u16>,
     /// Whether what it is known by surely names it (#3220): false for a
-    /// board known by its port while another USB board is plugged in,
-    /// which may have its port name now ([`super::pairing::told_apart`]).
+    /// board known by its port while another board with no serial number
+    /// is plugged in, which may have its port name now ([`super::pairing::told_apart`]).
     /// Set by [`list`], which sees every board.
     told_apart: bool,
     /// The stands kept for it.
@@ -198,8 +198,8 @@ impl fmt::Display for ControllerRow {
         if !self.told_apart {
             write!(
                 f,
-                "\n  another USB board is plugged in, which may have its port name: \
-                 check which stand this is before using it"
+                "\n  another board with no serial number is plugged in, which may have \
+                 its port name: check which stand this is before using it"
             )?;
         }
         for s in &self.stands {

@@ -901,9 +901,9 @@ stand kept with the servo.
   board reports none: it is then known by its port, so a stand set up on
   it is lost when it is plugged into another port), `known_by` (`serial`,
   `port` or `simulated`), `product`, `usb_vendor_id`, `usb_product_id`,
-  `told_apart` (false for a board known by its port while another USB
-  board is plugged in, which may have its port name: check which stand it
-  is before using it) and `stands` (each `rotation_bus_id`, `tilt_bus_id`, `set_up`); and
+  `told_apart` (false for a board known by its port while another board
+  with no serial number is plugged in, which may have its port name:
+  check which stand it is before using it) and `stands` (each `rotation_bus_id`, `tilt_bus_id`, `set_up`); and
   `store`, the store's path (null with no settings folder); `store_error`
   only when the store can't be read.
 - `read`: `controller` (the port opened) and `servos`, each `bus_id`,
