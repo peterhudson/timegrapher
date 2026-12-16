@@ -73,6 +73,11 @@ fn set_up_hint(zero: &str) -> String {
 
 const LOOK_HINT: &str = "Look for motorised stands, after plugging a stand's controller in.";
 
+/// Why a wiggle, Set Up or a look waits while the Current Position card's
+/// stand turns the watch: its port opens for one at a time (Hugh 195 on
+/// #3237).
+const CARD_TURNING: &str = "Wait for the stand to stop turning the watch";
+
 impl TimegrapherApp {
     /// Look for stands, unless a look is running or a stand is wiggling:
     /// a look opens every controller, and a port opens for one at a time.
@@ -206,7 +211,9 @@ impl TimegrapherApp {
             Some("Pick a stand that is connected")
         } else if self.station_listening(i) {
             Some(LISTENING)
-        } else if self.stands.wiggling.is_some() || self.card_turning() {
+        } else if self.card_turning() {
+            Some(CARD_TURNING)
+        } else if self.stands.wiggling.is_some() {
             Some("Wait for the other stand to stop")
         } else if self.stands.setup.is_some() {
             Some("Wait for Set Up to close")
@@ -280,6 +287,8 @@ impl TimegrapherApp {
     pub(super) fn look_refused(&self) -> Option<&'static str> {
         if self.stands.finding.is_some() {
             Some("Looking for stands now")
+        } else if self.card_turning() {
+            Some(CARD_TURNING)
         } else if self.stands.wiggling.is_some() {
             Some("Wait for the stand to stop")
         } else if self.stands.setup.is_some() {

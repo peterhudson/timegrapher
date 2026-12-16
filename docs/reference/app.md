@@ -151,8 +151,8 @@ takes the position at the pick, and the watch settles again from the
 stand's arrival, so nothing heard while it turns counts for either
 position. A turn the stand can't make says why on the status bar and
 stops listening. While a test or a plan uses the stand, or with no stand,
-the watch is turned by hand; with a stand paired but not set up, the
-status bar says why it didn't turn (#3236). With a take on show, and during a Positions Test
+the watch is turned by hand; with a stand paired but not set up or not
+connected, the status bar says why it didn't turn (#3236). With a take on show, and during a Positions Test
 or a Power Reserve Test, the buttons only show the position, the take's
 latest or the one the test set: a take's positions can't be changed
 afterwards. **Listen** has a **Listen** icon, which starts Quick Listen

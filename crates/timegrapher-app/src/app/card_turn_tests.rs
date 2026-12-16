@@ -264,13 +264,13 @@ fn the_card_and_the_stations_page_never_hold_the_stand_at_once() {
         app.repaint_every().is_some(),
         "drawn on as it turns, not listening"
     );
-    assert_eq!(
-        app.wiggle_refused(0),
-        Some("Wait for the other stand to stop")
-    );
+    let waits = Some("Wait for the stand to stop turning the watch");
+    assert_eq!(app.wiggle_refused(0), waits);
+    assert_eq!(app.look_refused(), waits);
     release.store(true, Ordering::Relaxed);
     follow_until_let_go(&mut app, None);
     assert_eq!(app.wiggle_refused(0), None);
+    assert_eq!(app.look_refused(), None);
     let (_tx, rx) = std::sync::mpsc::channel();
     app.stands.finding = Some(rx);
     app.pick_position(Position::CrownUp);
