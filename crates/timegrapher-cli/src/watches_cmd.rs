@@ -332,6 +332,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(
             take_line(&t, None, None),

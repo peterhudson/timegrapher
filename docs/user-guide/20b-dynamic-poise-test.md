@@ -88,7 +88,7 @@ each of its stops in the same order, and you press
 nothing between them. It works as in the Positions Test
 ([chapter 20](20-positions-test.md#on-a-motorised-stand)): torque off
 while each stop is measured, the stand read back, and a note in **Info**
-for a stop it moved more than 1° during.
+for a stop it moved more than 1° during, kept with the saved take.
 
 ## Two Amplitudes
 

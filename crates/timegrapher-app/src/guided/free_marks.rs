@@ -12,12 +12,15 @@ use timegrapher_core::measure;
 /// settles in while listening, with the seconds left as the cards count
 /// them (none stopped, opened or in a guided test); every stretch that
 /// ended within its Settle (start, end and position, as
-/// `Session::ended_in_settle` gives them); and the Settle, seconds.
+/// `Session::ended_in_settle` gives them); the Settle, seconds; and the
+/// notes a motorised stand kept with the take on readings it flagged
+/// (#3053), for under its table.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FreeMarks {
     pub settling: Option<(session::Position, f64)>,
     pub ended: Vec<(f64, f64, session::Position)>,
     pub settle_s: f64,
+    pub stand_notes: Vec<String>,
 }
 
 impl FreeMarks {
