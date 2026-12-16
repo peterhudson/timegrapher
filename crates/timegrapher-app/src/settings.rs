@@ -281,6 +281,69 @@ pub struct Station {
         deserialize_with = "kept_panes"
     )]
     pub panes: Option<PaneSettings>,
+    /// Its colour (#3225), the tape a stand can wear to match its tab;
+    /// `None` until [`Tape::next`] gives it one (kept before colours, or
+    /// where this build can't read it).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "kept"
+    )]
+    pub colour: Option<Tape>,
+    /// Its microphone is a cradle, not on a stand (#3225): only its icon.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cradle: bool,
+}
+
+/// A station's colour (#3225), named for common electrical tape so a
+/// stand can wear its tab's. In the order a new station takes them: red
+/// late, since it reads as an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tape {
+    Blue,
+    Orange,
+    Green,
+    Violet,
+    Yellow,
+    Red,
+    Grey,
+    Black,
+}
+
+impl Tape {
+    pub const ALL: [Tape; 8] = [
+        Tape::Blue,
+        Tape::Orange,
+        Tape::Green,
+        Tape::Violet,
+        Tape::Yellow,
+        Tape::Red,
+        Tape::Grey,
+        Tape::Black,
+    ];
+
+    /// The colour a new station takes: the first none of `stations`
+    /// has, the first of all when every one is taken.
+    pub fn next(stations: &[Station]) -> Tape {
+        (Tape::ALL.into_iter())
+            .find(|t| !stations.iter().any(|s| s.colour == Some(*t)))
+            .unwrap_or(Tape::ALL[0])
+    }
+
+    /// Its name, as its swatch's hover says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tape::Blue => "Blue",
+            Tape::Orange => "Orange",
+            Tape::Green => "Green",
+            Tape::Violet => "Violet",
+            Tape::Yellow => "Yellow",
+            Tape::Red => "Red",
+            Tape::Grey => "Grey",
+            Tape::Black => "Black",
+        }
+    }
 }
 
 /// A station's kept pane layout, `None` where this build can't read it,
@@ -314,8 +377,12 @@ fn kept_stand<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StandId>,
 }
 
 impl Default for Station {
+    /// The first station, in the first colour.
     fn default() -> Self {
-        Station::named(1)
+        Station {
+            colour: Some(Tape::ALL[0]),
+            ..Station::named(1)
+        }
     }
 }
 
@@ -329,6 +396,8 @@ impl Station {
             setup_declined: false,
             stand: None,
             panes: None,
+            colour: None,
+            cradle: false,
         }
     }
 }

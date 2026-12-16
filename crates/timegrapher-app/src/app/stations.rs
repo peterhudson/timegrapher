@@ -8,6 +8,7 @@
 
 use super::settings_pane::{WHINE_HINT, WHINE_WORDS};
 use super::*;
+use crate::settings::Tape;
 
 impl TimegrapherApp {
     /// The station the bench listens for.
@@ -57,14 +58,18 @@ impl TimegrapherApp {
     /// The first station, written in the keys builds before Stations
     /// read, and the stations to write beside them: none while there is
     /// one station called by its number and with no stand, which those
-    /// keys hold whole.
+    /// keys hold whole, in the first colour and on a stand (#3225).
     pub(super) fn stations_written(&self) -> (Station, Vec<Station>) {
         let kept = self.stations_kept();
         let first = kept[0].clone();
+        let plain = |s: &Station| {
+            s.name == Station::default().name
+                && s.stand.is_none()
+                && s.colour.is_none_or(|c| c == Tape::ALL[0])
+                && !s.cradle
+        };
         match kept.as_slice() {
-            [only] if only.name == Station::default().name && only.stand.is_none() => {
-                (first, Vec::new())
-            }
+            [only] if plain(only) => (first, Vec::new()),
             _ => (first, kept),
         }
     }
@@ -88,6 +93,12 @@ impl TimegrapherApp {
             }],
             false => kept,
         };
+        // Kept before colours (#3225): each takes the next, in order.
+        for i in 0..self.stations.len() {
+            if self.stations[i].colour.is_none() {
+                self.stations[i].colour = Some(Tape::next(&self.stations));
+            }
+        }
         self.bench.station = 0;
         self.restore_microphone(self.stations[0].mic.clone(), hearing);
     }
@@ -98,6 +109,74 @@ impl TimegrapherApp {
             "" => Station::named(i + 1).name,
             name => name.to_string(),
         }
+    }
+
+    /// Station `i`'s icon (#3225): the stand with servos once a stand is
+    /// paired, else its Kind.
+    pub(super) fn station_icon(&self, i: usize) -> theme::Icon {
+        let s = &self.stations[i];
+        match (s.stand.is_some(), s.cradle) {
+            (true, _) => theme::Icon::ServoStand,
+            (false, true) => theme::Icon::Cradle,
+            (false, false) => theme::Icon::MicStand,
+        }
+    }
+
+    /// Station `i`'s colour as drawn (#3225).
+    pub(super) fn station_colour(&self, ui: &egui::Ui, i: usize) -> Color32 {
+        tape(ui, self.stations[i].colour.unwrap_or(Tape::ALL[0]))
+    }
+
+    /// Station `i`'s title line in Settings: its mark, its icon in its
+    /// colour then its name (#3225).
+    fn station_title_line(&self, ui: &mut egui::Ui, i: usize) {
+        let p = theme::pal(ui);
+        let (icon, c) = (self.station_icon(i), self.station_colour(ui, i));
+        let name = RichText::new(self.station_title(i))
+            .size(12.0)
+            .color(p.text_secondary);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(TITLE_ICON), egui::Sense::hover());
+            crate::icons::draw(ui.painter(), rect, icon, c);
+            ui.label(name);
+        });
+    }
+
+    /// Station `i`'s eight colour swatches (#3225), in a row laid right
+    /// to left.
+    fn station_swatches(&mut self, ui: &mut egui::Ui, i: usize) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = SWATCH_GAP;
+            for t in Tape::ALL.into_iter().rev() {
+                if swatch(ui, t, self.stations[i].colour == Some(t)).clicked() {
+                    self.stations[i].colour = Some(t);
+                }
+            }
+        });
+    }
+
+    /// Station `i`'s Kind menu while no servo stand is paired: a paired
+    /// one is drawn as one (#3225).
+    fn station_kind_row(&mut self, g: &mut theme::Group<'_>, i: usize) {
+        if self.stations[i].stand.is_some() {
+            return;
+        }
+        g.row("Kind", theme::Caption::None, KIND_HINT, |ui| {
+            let cradle = &mut self.stations[i].cradle;
+            egui::ComboBox::from_id_salt(("station kind", i))
+                .selected_text(KINDS[usize::from(*cradle)])
+                .show_ui(ui, |ui| {
+                    for (k, words) in KINDS.iter().enumerate() {
+                        if theme::menu_item(ui, usize::from(*cradle) == k, *words).clicked() {
+                            *cradle = k == 1;
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(KIND_HINT)
+        });
     }
 
     /// The station, other than `except`, whose microphone is `id`: its
@@ -171,6 +250,7 @@ impl TimegrapherApp {
         let mic = self.first_free_mic(new);
         self.stations.push(Station {
             mic,
+            colour: Some(Tape::next(&self.stations)),
             ..Station::named(n)
         });
         applog::info(&format!("station added: {}", self.station_title(new)));
@@ -334,13 +414,16 @@ impl TimegrapherApp {
         self.hearing_group(ui);
     }
 
-    /// Station `i`'s Name row.
+    /// Station `i`'s Name row: its name, and beside it its colour.
     fn station_name_row(&mut self, g: &mut theme::Group<'_>, i: usize) {
         let hint = Station::named(i + 1).name;
         g.row("Name", theme::Caption::None, NAME_HINT, |ui| {
             // The row lays its control in the width it took last frame:
-            // the box asks for its own.
-            ui.set_min_width(STATION_NAME_W);
+            // the box and the swatches ask for their own.
+            let n = Tape::ALL.len() as f32;
+            let swatches = n * SWATCH + (n - 1.0) * SWATCH_GAP + ui.spacing().item_spacing.x;
+            ui.set_min_width(STATION_NAME_W + swatches);
+            self.station_swatches(ui, i);
             ui.add(
                 egui::TextEdit::singleline(&mut self.stations[i].name)
                     .hint_text(hint)
@@ -357,8 +440,10 @@ impl TimegrapherApp {
         let opening = self.opening_input();
         let i = self.bench.station;
         let stands = self.stands_shown();
-        theme::group(ui, &self.station_title(i), None, |g| {
+        self.station_title_line(ui, i);
+        theme::group_panel(ui, |g| {
             self.station_name_row(g, i);
+            self.station_kind_row(g, i);
             let hint = "The microphone to listen to. Show Every Input lists every device the \
                         system offers.";
             // The menu on its own line, the group's width, whatever the
@@ -397,8 +482,10 @@ impl TimegrapherApp {
     fn other_station_group(&mut self, ui: &mut egui::Ui, i: usize) -> bool {
         let mut remove = false;
         let stands = self.stands_shown();
-        theme::group(ui, &self.station_title(i), None, |g| {
+        self.station_title_line(ui, i);
+        theme::group_panel(ui, |g| {
             self.station_name_row(g, i);
+            self.station_kind_row(g, i);
             g.row_under(
                 "Microphone",
                 theme::Caption::Text(MIC_CAPTION),
@@ -485,8 +572,63 @@ const LEVEL_W: f32 = 240.0;
 
 /// The width of a station's Name box.
 const STATION_NAME_W: f32 = 240.0;
+/// A station's icon on its title line in Settings.
+const TITLE_ICON: f32 = 14.0;
+/// A colour swatch's side, and its ring's width round the one picked.
+const SWATCH: f32 = 16.0;
+const SWATCH_RING: f32 = 2.0;
+/// The room between swatches.
+const SWATCH_GAP: f32 = 4.0;
+const KIND_HINT: &str = "What the microphone sits in: its icon. A paired servo stand is drawn \
+                         as one.";
+/// The Kind menu's words: a stand, then a cradle ([`Station::cradle`]).
+const KINDS: [&str; 2] = ["Mic Stand", "Cradle Mic"];
 
-const NAME_HINT: &str = "What this station is called. Empty, it is called by its number.";
+/// Colour `t`'s swatch, ringed in the text colour where `on`.
+fn swatch(ui: &mut egui::Ui, t: Tape, on: bool) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::splat(SWATCH), egui::Sense::click());
+    let c = tape(ui, t);
+    let painter = ui.painter();
+    let mid = rect.center();
+    let rad = SWATCH / 2.0;
+    if on {
+        let ring = egui::Stroke::new(SWATCH_RING, theme::pal(ui).text);
+        painter.circle_stroke(mid, rad - SWATCH_RING / 2.0, ring);
+        painter.circle_filled(mid, rad - SWATCH_RING * 2.0, c);
+    } else {
+        painter.circle_filled(mid, rad - 1.0, c);
+    }
+    r.on_hover_text(format!("{}: this station's colour on its tab", t.name()))
+}
+
+/// Station colour `t` (#3225) as drawn: Black is the text colour in the
+/// dark theme, where black would not show.
+pub(super) fn tape(ui: &egui::Ui, t: Tape) -> Color32 {
+    match t {
+        Tape::Blue => Color32::from_rgb(0x1e, 0x78, 0xe5),
+        Tape::Orange => Color32::from_rgb(0xf5, 0x7c, 0x00),
+        Tape::Green => Color32::from_rgb(0x2e, 0xa0, 0x43),
+        Tape::Violet => Color32::from_rgb(0x8e, 0x24, 0xaa),
+        Tape::Yellow => Color32::from_rgb(0xd4, 0xa1, 0x06),
+        Tape::Red => Color32::from_rgb(0xe5, 0x39, 0x35),
+        Tape::Grey => Color32::from_rgb(0x75, 0x75, 0x7d),
+        Tape::Black if ui.visuals().dark_mode => theme::pal(ui).text,
+        Tape::Black => Color32::from_rgb(0x21, 0x21, 0x24),
+    }
+}
+
+/// The tab on show's fill in its station's colour `c` (#3225): 16% over
+/// the tab's white, 22% over the card in the dark theme.
+pub(super) fn tab_tint(ui: &egui::Ui, c: Color32) -> Color32 {
+    let p = theme::pal(ui);
+    match ui.visuals().dark_mode {
+        true => p.card.lerp_to_gamma(c, 0.22),
+        false => p.raised.lerp_to_gamma(c, 0.16),
+    }
+}
+
+const NAME_HINT: &str = "What this station is called, and its colour on its tab. Empty, it is \
+                         called by its number.";
 
 /// Every station's Microphone caption: each station listens in its own
 /// bench's tab (#1862), so none is only kept for later.
@@ -595,6 +737,55 @@ mod tests {
         let mut back = three();
         back.apply_settings(other);
         assert_eq!(back.bench.recording.device.as_deref(), Some("coreaudio:a"));
+    }
+
+    /// A station's icon is the stand with servos once a stand is paired,
+    /// whatever its Kind; else its Kind's, a mic stand until it is set to
+    /// a cradle (#3225).
+    #[test]
+    fn a_stations_icon_is_its_paired_stand_then_its_kind() {
+        let mut app = three();
+        assert_eq!(app.station_icon(0), theme::Icon::MicStand);
+        app.stations[0].cradle = true;
+        assert_eq!(app.station_icon(0), theme::Icon::Cradle);
+        app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));
+        assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
+        app.stations[0].cradle = false;
+        assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
+    }
+
+    /// A new station takes the first colour no station has, in tape
+    /// order, red late; stations kept before colours take theirs so at
+    /// launch. A colour and a Kind picked are kept, the first station's
+    /// too while it is the only one (#3225).
+    #[test]
+    fn a_new_station_takes_the_first_colour_no_station_has() {
+        let mut app = three();
+        app.add_station();
+        app.stations[0].colour = Some(Tape::Green);
+        app.add_station();
+        app.add_station();
+        let colours: Vec<Option<Tape>> = app.stations.iter().map(|s| s.colour).collect();
+        let want = [Tape::Green, Tape::Orange, Tape::Blue, Tape::Violet];
+        assert_eq!(colours, want.map(Some));
+        // Kept before colours: each in order, skipping what is kept.
+        let mut kept = app.settings();
+        kept.stations[0].colour = None;
+        kept.stations[2].colour = None;
+        let mut back = three();
+        back.apply_settings(kept);
+        let colours: Vec<Option<Tape>> = back.stations.iter().map(|s| s.colour).collect();
+        let want = [Tape::Blue, Tape::Orange, Tape::Green, Tape::Violet];
+        assert_eq!(colours, want.map(Some));
+        // The only station, its colour and Kind picked, is kept so.
+        let mut app = three();
+        assert!(app.settings().stations.is_empty());
+        app.stations[0].colour = Some(Tape::Yellow);
+        app.stations[0].cradle = true;
+        let mut back = three();
+        back.apply_settings(app.settings());
+        assert_eq!(back.stations[0].colour, Some(Tape::Yellow));
+        assert!(back.stations[0].cradle);
     }
 
     /// Add Station names the next free number and takes the first

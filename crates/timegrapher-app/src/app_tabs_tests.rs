@@ -4,6 +4,7 @@
 
 use super::tests::{painted_text, quiet_input, themed};
 use super::*;
+use crate::settings::Tape;
 
 /// Three inputs, a, b and c, listed; the first station on a.
 fn three() -> TimegrapherApp {
@@ -259,6 +260,45 @@ fn the_tab_row_names_each_bench() {
     for t in ["Watches", "Station 1", "Datejust", "+"] {
         assert!(text.lines().any(|l| l == t), "{t} missing: {text}");
     }
+}
+
+/// The tab on show is tinted its station's colour, and only it; the
+/// others keep the row's fill. Every name stays in the text colour
+/// (#3225).
+#[test]
+fn only_the_tab_on_show_is_tinted_its_stations_colour() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.stations[1].name = "Datejust".into();
+    let ctx = themed();
+    let mut out = None;
+    for _ in 0..2 {
+        out = Some(ctx.run(super::tests::screen(), |ctx| app.panels(ctx)));
+    }
+    let mut want = None;
+    let _ = ctx.run(super::tests::screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let tint = |t| stations::tab_tint(ui, stations::tape(ui, t));
+            want = Some((tint(Tape::Blue), tint(Tape::Orange), theme::pal(ui).text));
+        });
+    });
+    let (blue, orange, text) = want.unwrap();
+    let mut fills = Vec::new();
+    let mut names = Vec::new();
+    for c in &out.unwrap().shapes {
+        match &c.shape {
+            egui::Shape::Rect(r) => fills.push(r.fill),
+            egui::Shape::Text(t) if ["Station 1", "Datejust"].contains(&t.galley.text()) => {
+                names.push(t.galley.job.sections[0].format.color);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(app.stations[1].colour, Some(Tape::Orange));
+    assert!(fills.contains(&orange), "the tab on show isn't tinted");
+    assert!(!fills.contains(&blue), "a tab not on show is tinted");
+    assert!(names.len() == 2 && names[0] != names[1], "{names:?}");
+    assert!(names.contains(&text), "{names:?}");
 }
 
 /// The top row painted `wide` wide: its text with where each sits, and
