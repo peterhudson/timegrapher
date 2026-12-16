@@ -1401,8 +1401,9 @@ fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)]) {
     let in_test = |t: f64| tests.iter().any(|&(a, b)| t >= a && t < b);
     for e in events.iter_mut() {
         if let Event::Settle { from_s, to_s } = e {
-            // Cut there by `record_settle`: the next starts at its end.
-            let joined = starts.contains(to_s);
+            // Cut there by `record_settle` at an arrival, not a move: the
+            // next starts at its end (Norm 230 on #3237).
+            let joined = starts.contains(to_s) && !changes.contains(to_s);
             if in_test(*from_s) || joined {
                 continue;
             }

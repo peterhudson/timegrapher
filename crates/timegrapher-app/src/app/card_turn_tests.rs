@@ -389,3 +389,21 @@ fn a_turn_longer_than_the_settle_is_settled_throughout() {
         "longer: from the arrival"
     );
 }
+
+/// Settles cut short by a move by hand are redrawn as before: only one
+/// cut by a stand's arrival keeps its end (Norm 230 on #3237).
+#[test]
+fn a_settle_cut_by_a_move_is_redrawn_as_before() {
+    let (mut app, _gone) = listening("redraw");
+    let session = &mut app.bench.session;
+    session.set_settle_s(20.0);
+    session
+        .move_to(30.0, Position::DialUp, Position::CrownUp)
+        .unwrap();
+    session
+        .move_to(45.0, Position::CrownUp, Position::CrownDown)
+        .unwrap();
+    session.resettle(10.0);
+    let s = session.settles();
+    assert_eq!(s[s.len() - 2..], [(30.0, 40.0), (45.0, 55.0)]);
+}
