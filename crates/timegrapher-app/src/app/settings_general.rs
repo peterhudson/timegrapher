@@ -192,19 +192,23 @@ impl TimegrapherApp {
     }
 }
 
-/// `n` tiles across `ui`'s width in `cols` columns, `h` tall each, drawn
+/// `n` tiles across `ui`'s width in `cols` columns, `h` tall each and no
+/// wider than `most_w`, drawn
 /// by `draw` given the tile's index and rect: their name and caption
 /// under what it draws, the one `picked` ringed in the accent colour.
 /// Which was clicked, if any.
 fn tiles(
     ui: &mut egui::Ui,
     words: &[(&str, &str, &str)],
-    (cols, h): (usize, f32),
+    (cols, h, most_w): (usize, f32, f32),
     picked: usize,
     mut draw: impl FnMut(&egui::Ui, usize, egui::Rect),
 ) -> Option<usize> {
     let pal = theme::pal(ui);
-    let w = (ui.available_width() - TILE_GAP * (cols - 1) as f32) / cols as f32;
+    let gaps = TILE_GAP * (cols - 1) as f32;
+    let w = ((ui.available_width() - gaps) / cols as f32).min(most_w);
+    // Tiles held to `most_w` sit together in the middle.
+    let indent = (ui.available_width() - gaps - w * cols as f32) / 2.0;
     let name_h = 22.0;
     let caption_h = 20.0;
     let tile_h = TILE_GAP + h + 6.0 + name_h + caption_h + TILE_GAP;
@@ -214,6 +218,7 @@ fn tiles(
             ui.add_space(TILE_GAP);
         }
         ui.horizontal(|ui| {
+            ui.add_space(indent);
             ui.spacing_mut().item_spacing.x = TILE_GAP;
             for (c, &(name, caption, hint)) in chunk.iter().enumerate() {
                 let i = row * cols + c;
@@ -287,7 +292,7 @@ fn appearance_tiles(ui: &mut egui::Ui, t: &mut egui::ThemePreference) {
     let tile_w = (ui.available_width() - 2.0 * TILE_GAP) / 3.0;
     let pic_w = (tile_w - 2.0 * TILE_GAP).min(APPEARANCE_PIC_W);
     let h = pic_w * 9.0 / 16.0;
-    let clicked = tiles(ui, &words, (3, h), picked, |ui, i, room| {
+    let clicked = tiles(ui, &words, (3, h, f32::INFINITY), picked, |ui, i, room| {
         let pic = egui::Rect::from_center_size(room.center(), Vec2::new(pic_w, h));
         super::settings_previews::appearance(ui.painter(), pic, CHOICES[i].0);
     });
@@ -306,7 +311,9 @@ fn names_tiles(ui: &mut egui::Ui, names: &mut Names, cols: usize) {
     let words: Vec<(&str, &str, &str)> = words.iter().map(|w| (w.0, w.1, w.2.as_str())).collect();
     let picked = Names::ALL.iter().position(|n| n == names).unwrap_or(0);
     let h = theme::READINGS_CARD_H;
-    let clicked = tiles(ui, &words, (cols, h), picked, |ui, i, room| {
+    // A tile is never wider than the card in it.
+    let most_w = super::POSITION_W + 2.0 * TILE_GAP;
+    let clicked = tiles(ui, &words, (cols, h, most_w), picked, |ui, i, room| {
         // Never wider than the card itself.
         let w = room.width().min(super::POSITION_W);
         let card = egui::Rect::from_center_size(room.center(), Vec2::new(w, h));

@@ -991,9 +991,12 @@ impl Group<'_> {
                         ui.add_space(4.0);
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        // A name alone sits level with its control.
+                        // A name alone sits level with its control, in the
+                        // middle of the row.
+                        let name_h = ui
+                            .fonts_mut(|f| f.row_height(&egui::FontId::proportional(ROW_NAME_PT)));
                         ui.add_space(if matches!(caption, Caption::None) {
-                            11.0
+                            (GROUP_ROW_H - name_h) / 2.0
                         } else {
                             6.0
                         });

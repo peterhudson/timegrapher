@@ -3,7 +3,7 @@
 //! goes stale as the app's colours change.
 
 use crate::theme::{self, Palette};
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Vec2};
+use eframe::egui::{self, CornerRadius, Pos2, Rect, Vec2};
 
 /// The app in miniature in `rect` as `t` shows it: Light, Dark, or Auto,
 /// split corner to corner, light over dark.
@@ -101,11 +101,6 @@ fn app(painter: &egui::Painter, rect: Rect, p: &Palette) {
     painter.hline(
         profile.x_range(),
         base,
-        egui::Stroke::new(0.5_f32, faint(p)),
+        egui::Stroke::new(0.5_f32, p.separator),
     );
-}
-
-/// A plot's faint baseline in `p`.
-fn faint(p: &Palette) -> Color32 {
-    p.text_tertiary.gamma_multiply(p.axis_opacity)
 }

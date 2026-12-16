@@ -559,15 +559,23 @@ impl TimegrapherApp {
         let hearing = &mut self.bench.recording.hearing;
         hearing.list_outputs(false);
         theme::wide_group(ui, "Headphones", None, |g| {
-            g.row_under(
+            // As wide as the output's name needs, at the right of its row.
+            let shown = hearing.output_label(hearing.output.as_deref());
+            let font = egui::TextStyle::Button.resolve(g.ui.style());
+            let named =
+                g.ui.fonts_mut(|f| f.layout_no_wrap(shown, font, egui::Color32::WHITE).size().x);
+            let menu_w = named + g.ui.spacing().icon_width + OUTPUT_MENU_PAD;
+            g.icon_row(
+                theme::Icon::Headphones,
                 "Output",
                 theme::Caption::Text(HEARD_WORDS),
                 OUTPUT_HINT,
                 |ui| {
-                    output_menu(ui, hearing, ui.available_width());
+                    output_menu(ui, hearing, menu_w);
                 },
             );
-            g.row(
+            g.icon_row(
+                theme::Icon::Wave,
                 "Volume",
                 theme::Caption::Text("How loud you hear it. The readings don't change."),
                 VOLUME_HINT,
@@ -1079,6 +1087,9 @@ pub(super) struct SettingsFit {
 pub(super) const WHINE_WORDS: &str =
     "Headphones hear the reduction once Listen finds the whine. Readings use it from the next Listen.";
 pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
+/// Room in the Output menu beside its name and arrow.
+const OUTPUT_MENU_PAD: f32 = 24.0;
+
 /// Settings › General › Headphones' Output caption (#3240).
 const HEARD_WORDS: &str = "You hear the station on show.";
 const OUTPUT_HINT: &str = "Where you hear the microphone of the station on show. Speakers near \
