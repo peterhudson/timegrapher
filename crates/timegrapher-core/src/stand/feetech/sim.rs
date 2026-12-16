@@ -28,8 +28,9 @@
 //! says: a speed of 0 stops a servo whose phase doesn't make 0 its top
 //! speed, and it then doesn't move to its goal. A new servo's phase makes
 //! 0 its top speed, as a real STS3215 moved at its top speed with 0 there
-//! (bench session on #3052); which unit its phase sets isn't known from
-//! the bench yet, so tests set each ([`SimBus::set_phase`]). The goal is
+//! (bench session on #3052). The reference stand's phase is 0x0C, the
+//! fine unit: a 350° move at 30°/s took 11.8 s (#3199). Tests set each
+//! phase ([`SimBus::set_phase`]). The goal is
 //! still reached at once, at any speed; the speed each move went at is
 //! kept ([`SimBus::last_speed`]). The speed goes back to 0 at power off.
 //!

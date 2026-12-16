@@ -476,7 +476,9 @@ fn a_held_fast_jog_keeps_its_pace() {
 /// Vernon 321 on #3221: what a held jog carries is capped. A servo that
 /// stops 30 counts short of every goal (more than a Slow tick and
 /// HOLD_OWED_DEG) is never sent a goal further than a tick and the cap
-/// from where it reads, so it can't lunge when it frees.
+/// from where it reads, so it can't lunge when it frees. Let go once the
+/// bus shows 20 goals, not after a time: a slow runner fits fewer ticks
+/// in one (macOS CI, #3226).
 #[test]
 fn a_held_jogs_carry_is_capped() {
     let p = scratch("carry-cap");
@@ -486,8 +488,12 @@ fn a_held_jogs_carry_is_capped() {
     bus.bus().set_short(HIGH, 30);
     let stop = Arc::new(AtomicBool::new(false));
     let later = Arc::clone(&stop);
+    let watched = bus.clone();
     let let_go = std::thread::spawn(move || {
-        std::thread::sleep(HOLD_DELAY + 20 * HOLD_TICK);
+        let since = Instant::now();
+        while goals(&watched, HIGH).len() < 20 && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         later.store(true, Ordering::Relaxed);
     });
     s.hold(Role::Rotation, 0.1, Speed::Slow, &stop).unwrap();
