@@ -441,3 +441,34 @@ fn a_held_slow_jog_moves_on_a_servo_that_stops_short() {
         assert!(torque_off(&bus));
     }
 }
+
+/// Norm 222 on #3221: the carry is capped, not the tick, so a held Fast
+/// jog still turns its whole tick each time, more than 1°.
+#[test]
+fn a_held_fast_jog_keeps_its_pace() {
+    let p = scratch("fast-pace");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    let tick = fast_tick();
+    assert!(
+        f64::from(tick) > crate::stand::geometry::counts_of(1.0),
+        "a Fast tick is over 1°"
+    );
+    let start = position(&bus, HIGH);
+    let (stop, let_go) = let_go_when(&bus, HIGH, move |at| at > start + 4 * tick, Duration::ZERO);
+    s.hold(Role::Rotation, 0.1, Speed::Fast, &stop).unwrap();
+    let_go.join().unwrap();
+    let sent = goals(&bus, HIGH);
+    // Each move writes its goal where it stands first, then the goal: the
+    // steps between goals that differ are the 0.1° press, then a whole
+    // tick each.
+    let steps: Vec<u16> = (sent.windows(2).map(|w| w[1].abs_diff(w[0])))
+        .filter(|d| *d != 0)
+        .collect();
+    assert!(steps.len() >= 3, "{sent:?}");
+    assert!(
+        steps[1..].iter().all(|d| *d == tick),
+        "{steps:?} for a tick of {tick}"
+    );
+}
