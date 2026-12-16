@@ -516,3 +516,24 @@ fn the_stand_fills_the_drawing_at_any_size() {
         );
     }
 }
+
+/// The lead bends as a lead does, with no corner anywhere along it, even
+/// where it goes onto the arc round the axis and off it (Walter 227 on
+/// #3223): no two steps of it turn more than 30° from each other.
+#[test]
+fn the_lead_has_no_sharp_corner() {
+    let mut poses = vec![rest()];
+    poses.extend(stop_poses());
+    for p in poses {
+        let path = lead_path(p);
+        let steps: Vec<V3> = (path.windows(2))
+            .map(|w| sub(w[1], w[0]))
+            .filter(|d| dot(*d, *d) > 1e-12)
+            .map(unit)
+            .collect();
+        for (i, w) in steps.windows(2).enumerate() {
+            let turn = dot(w[0], w[1]).clamp(-1.0, 1.0).acos().to_degrees();
+            assert!(turn <= 30.0, "{p:?}: turns {turn:.0}° at step {i}");
+        }
+    }
+}

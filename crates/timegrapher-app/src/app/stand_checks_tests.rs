@@ -44,6 +44,22 @@ fn matched() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
     (s, asked, answer)
 }
 
+/// Check asks what the move did as seen from the front, so its drawing
+/// starts from the drawing's own view, however Match's was turned
+/// (Walter 227 on #3223).
+#[test]
+fn check_draws_from_the_home_view_whatever_match_was_turned_to() {
+    let (mut s, _asked, _answer) = matched();
+    let ctx = egui::Context::default();
+    let mut drawing = StandDrawing::new(&ctx);
+    let home = drawing.view();
+    drawing.drag(Vec2::new(200.0, 40.0));
+    assert_ne!(drawing.view(), home);
+    s.drawing = Some(drawing);
+    s.check(0);
+    assert_eq!(s.drawing.as_ref().map(StandDrawing::view), Some(home));
+}
+
 #[test]
 fn check_moves_rotation_then_tilt_then_reach_then_limits() {
     let (mut s, asked, answer) = matched();

@@ -628,6 +628,12 @@ impl StandSetup {
     /// Check's move `n` of [`CHECKS`].
     fn check(&mut self, n: usize) {
         self.step = Step::Check(n);
+        // Check asks what the move did as seen from the front: the drawing
+        // starts from its own view, whatever Match was turned to (Walter
+        // 227 on #3223).
+        if let Some(d) = &mut self.drawing {
+            d.turn_home();
+        }
         let role = CHECKS[n];
         self.ask(Ask::Check(role), Busy::Checking(role));
     }

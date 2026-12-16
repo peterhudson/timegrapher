@@ -682,9 +682,6 @@ const LEAD_OUT: f64 = 8.0;
 /// front face, 16, and the next part that turns, 26), mm.
 const LEAD_ARC_R: f64 = 28.0;
 const LEAD_ARC_Y: f64 = 22.0;
-/// Where the lead comes in to the tilt servo's port: this far out along
-/// the port's way out (+X), mm.
-const LEAD_IN: f64 = 15.0;
 
 /// The lead's two ports, written with Y toward the user, as the model
 /// has them: the rotation servo's second port, at its back (level 0; the
@@ -720,7 +717,11 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
     use dims::*;
     let h = h();
     let [port0, port1] = lead_port_points();
-    let in_at = [port1[0] + LEAD_IN, port1[2] - h];
+    // Where the lead comes in to the tilt servo's port, out along the
+    // port's way out (+X): on the arc's circle, so it runs straight on
+    // from the arc's end to there with no step.
+    let in_z = port1[2] - h;
+    let in_at = [(LEAD_ARC_R * LEAD_ARC_R - in_z * in_z).sqrt(), in_z];
     // The arc's ends, from the axis (x, z): straight above it, where the
     // lead comes over the rotation servo's top, and toward where it comes
     // in to the tilt port.
@@ -736,7 +737,6 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
         w0(port0),
         w0([port0[0], port0[1] - LEAD_OUT, port0[2]]),
         w0([a0[0], port0[1] - LEAD_OUT, h + a0[1]]),
-        w0([a0[0], LEAD_ARC_Y, h + a0[1]]),
     ];
     // The arc, in the world: its angle about the axis from the fixed end
     // to the end that turns. At rest it takes the short way; the rotation
@@ -756,12 +756,28 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
     let short = (angle(end_at_rest) - angle(start) + pi).rem_euclid(2.0 * pi) - pi;
     let sweep = short - (pose.rotation_deg - rest).to_radians();
     let from = angle(start);
+    // Where the arc goes on at angle `t`: a unit long, or shorter on a
+    // short arc, so a bend's pull along it reaches no further than half
+    // the arc and the lead doesn't swing out before it.
+    let pull = (sweep.abs() * LEAD_ARC_R / LEAD_BEND).min(1.0);
+    let tangent = |t: f64| {
+        let s = sweep.signum() * pull;
+        [-t.sin() * s, 0.0, t.cos() * s]
+    };
+    // Onto the arc and off it, the lead bends on a curve that meets the
+    // arc along it (a cubic Bézier), so no corner shows where they join.
+    let onto = corners[corners.len() - 1];
+    let into = along(start, onto, bend_reach(start, onto));
+    corners.extend(bend(into, start, tangent(from), true));
     let n = (sweep.abs() * LEAD_ARC_R / 2.0).ceil().max(1.0) as usize;
     for i in 1..n {
         let t = from + sweep * i as f64 / n as f64;
         corners.push([LEAD_ARC_R * t.cos(), start[1], h + LEAD_ARC_R * t.sin()]);
     }
-    corners.extend([end, w1([in_at[0], port1[1], h + in_at[1]]), w1(port1)]);
+    let in_point = w1([in_at[0], port1[1], h + in_at[1]]);
+    let off = along(end, in_point, bend_reach(end, in_point));
+    corners.extend(bend(off, end, tangent(from + sweep), false));
+    corners.extend([in_point, w1(port1)]);
     // Its bends off the arc rounded, as a lead bends: out of the rotation
     // port, over that servo's top and down into the tilt port.
     let last = corners.len() - 2;
@@ -782,11 +798,58 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
 /// How far back from a corner the lead's bend starts, at most, mm.
 const LEAD_BEND: f64 = 10.0;
 
+/// The point `k` of the way from `a` to `b`.
+fn along(a: V3, b: V3, k: f64) -> V3 {
+    [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * k)
+}
+
+/// How far from the corner `c` toward `o` a bend starts: [`LEAD_BEND`],
+/// at most half the piece, as a fraction of it.
+fn bend_reach(c: V3, o: V3) -> f64 {
+    let d = sub(o, c);
+    (LEAD_BEND / dot(d, d).sqrt()).min(0.5)
+}
+
+/// The bend between `straight`, a point on a straight piece, and `on`,
+/// an end of the arc, where the arc runs along `tangent`: its points in
+/// order, from `straight` to `on` when `onto`, else from `on` to
+/// `straight`. It leaves the straight piece along it and meets the arc
+/// along the arc. In sixteen pieces: it turns tighter than a corner's.
+fn bend(straight: V3, on: V3, tangent: V3, onto: bool) -> Vec<V3> {
+    let d = sub(on, straight);
+    let k = dot(d, d).sqrt() / 2.0;
+    let (p0, p1, p2, p3) = match onto {
+        true => (
+            straight,
+            along(straight, on, 0.5),
+            [0, 1, 2].map(|j| on[j] - tangent[j] * k),
+            on,
+        ),
+        false => (
+            on,
+            [0, 1, 2].map(|j| on[j] + tangent[j] * k),
+            along(straight, on, 0.5),
+            straight,
+        ),
+    };
+    (0..=16)
+        .map(|i| {
+            let t = f64::from(i) / 16.0;
+            let u = 1.0 - t;
+            [0, 1, 2].map(|j| {
+                u * u * u * p0[j]
+                    + 3.0 * u * u * t * p1[j]
+                    + 3.0 * u * t * t * p2[j]
+                    + t * t * t * p3[j]
+            })
+        })
+        .collect()
+}
+
 /// `corners` with each one at `bends` made a curve: from [`LEAD_BEND`]
 /// before it (at most half the piece) to as far after it, drawn toward
 /// the corner (a quadratic Bézier), in eight pieces.
 fn rounded(corners: &[V3], bends: &[usize]) -> Vec<V3> {
-    let along = |a: V3, b: V3, k: f64| [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * k);
     let mut out = Vec::with_capacity(corners.len() + 8 * bends.len());
     for (i, &c) in corners.iter().enumerate() {
         if !bends.contains(&i) || i == 0 || i + 1 == corners.len() {
@@ -794,11 +857,10 @@ fn rounded(corners: &[V3], bends: &[usize]) -> Vec<V3> {
             continue;
         }
         let (prev, next) = (corners[i - 1], corners[i + 1]);
-        let reach = |o: V3| {
-            let d = sub(o, c);
-            (LEAD_BEND / dot(d, d).sqrt()).min(0.5)
-        };
-        let (from, to) = (along(c, prev, reach(prev)), along(c, next, reach(next)));
+        let (from, to) = (
+            along(c, prev, bend_reach(c, prev)),
+            along(c, next, bend_reach(c, next)),
+        );
         for k in 0..=8 {
             let t = f64::from(k) / 8.0;
             let (u, v) = (along(from, c, t), along(c, to, t));
@@ -1212,6 +1274,23 @@ impl StandDrawing {
         }
     }
 
+    /// The view now, for tests.
+    #[cfg(test)]
+    pub(crate) fn view(&self) -> View {
+        self.view
+    }
+
+    /// The view after a drag by `d`, as [`Self::show`] turns it, for tests.
+    #[cfg(test)]
+    pub(crate) fn drag(&mut self, d: Vec2) {
+        self.view = dragged(self.view, d);
+    }
+
+    /// Turn the view back to where it started, as a double click does.
+    pub(crate) fn turn_home(&mut self) {
+        self.view = self.home;
+    }
+
     /// The stand at `pose`, `size` points, in `ui`; dragging turns the
     /// view, a double click turns it back.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {
@@ -1220,7 +1299,7 @@ impl StandDrawing {
             self.view = dragged(self.view, resp.drag_delta());
         }
         if resp.double_clicked() {
-            self.view = self.home;
+            self.turn_home();
         }
         let ppp = ui.ctx().pixels_per_point();
         let px = |v: f32| ((v * ppp).round() as usize).max(2);

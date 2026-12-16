@@ -2566,7 +2566,8 @@ row per servo, Rotation (**Anticlockwise**, **Clockwise**) and Tilt
 (**Clamp Away From You**, **Clamp Toward You**); **Step** 0.1°, 1°, 5° or
 15° a press; **Speed** Slow, Medium or Fast for a button or arrow key
 held, which keeps moving until let go (← and → the rotation, ↑ and ↓ the
-tilt; Space stops). **Check** turns the rotation 45° clockwise, as seen
+tilt; Space stops). **Check** (its drawing turned back to the home view, whatever Match's was
+dragged to, as its question is from the front) turns the rotation 45° clockwise, as seen
 from the front, then the tilt 45° clamp toward you, the drawing showing
 where each should be, and asks: **Yes** goes on; **It Went the Other
 Way** turns it back, flips that servo's direction and moves it again;
