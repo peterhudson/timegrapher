@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::*;
@@ -55,27 +55,10 @@ fn set_up(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     (bus, SetUp::on(bench, id(), store.to_path_buf()))
 }
 
-/// The reference stand's reach (#3099, the owner's measurement): about
-/// 340° each way from 6D before the tilt cable is taut.
-const REACH: [f64; 2] = [340.0, 340.0];
-
-/// Keep [`REACH`] for the stand, as Set Up's Reach step records it, so free
-/// jogs and limits may go past Check's move (Norm 192 on #3099).
-fn reach_kept(store: &std::path::Path) {
-    StandStore::update_at(store, |st| {
-        for s in &mut st.stands {
-            s.reach_deg = Some(REACH);
-        }
-        Ok(())
-    })
-    .unwrap();
-}
-
 /// [`set_up`], with the roles kept and the stand matched where it is.
 fn matched(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     let (bus, mut s) = set_up(counts, store);
     s.keep_roles(PROTOTYPE).unwrap();
-    reach_kept(store);
     s.matched().unwrap();
     (bus, s)
 }
@@ -114,11 +97,13 @@ fn check_turns_each_servo_45_degrees_from_rest_and_back() {
     assert_eq!(position(&bus, LOW), 2048, "only the rotation moved");
     assert!(torque_off(&bus));
     s.seen(Role::Rotation, Seen::Yes).unwrap();
-    assert_eq!(position(&bus, HIGH), 2048, "back at rest");
+    // Back at rest: by its angle, as Yes recentred the rotation for the
+    // reference limits (Norm 216 on #3198), so its raw count moved.
+    assert!(s.angles().unwrap()[0].abs() < 0.1, "back at rest");
     s.check(Role::Tilt).unwrap();
     assert_eq!(position(&bus, LOW), 2048 + check_counts());
     s.seen(Role::Tilt, Seen::Yes).unwrap();
-    assert_eq!(position(&bus, LOW), 2048);
+    assert!(s.angles().unwrap()[1].abs() < 0.1, "back at rest");
     let k = kept(&p);
     assert_eq!(k.rotation.direction, Some(Direction::Forward));
     assert_eq!(k.tilt.direction, Some(Direction::Forward));
@@ -164,43 +149,105 @@ fn something_else_goes_back_to_rest_and_changes_nothing() {
     assert_eq!(kept(&p).rotation.direction, Some(Direction::Forward));
     assert!(torque_off(&bus));
 }
-
 #[test]
-fn a_free_jog_past_the_seam_recentres_and_keeps_the_angle() {
+fn match_recentres_so_a_free_jog_has_half_a_turn_each_way() {
     let p = scratch("past-seam");
-    // The rotation servo rests 196 counts short of the seam.
+    // The rotation servo rests 196 counts short of the seam: Match puts
+    // the seam half a turn away, moving nothing (Norm 216 on #3198).
     let (bus, mut s) = matched([2048, 3900], &p);
+    assert_ne!(bus.bus().offset(HIGH), Some(0), "recentred at Match");
+    let offset = bus.bus().offset(HIGH);
     for _ in 0..3 {
         assert!(s.jog(Role::Rotation, 15.0).unwrap());
     }
-    // The servo never passed 4095 to 0: it was recentred first.
+    assert_eq!(bus.bus().offset(HIGH), offset, "no jog recentres");
     let now = position(&bus, HIGH);
     let zero = kept(&p).rotation.zero.unwrap();
-    let from_zero = (i32::from(now) - i32::from(zero)).rem_euclid(4096);
-    assert_eq!(from_zero, 3 * 171, "the zero moved with the recentring");
+    assert_eq!(i32::from(now) - i32::from(zero), 3 * 171);
     let deg = s.angles().unwrap()[0];
     assert!((deg - 45.0).abs() < 0.2, "{deg}");
     assert!(torque_off(&bus));
 }
+/// Check's end, both servos seen: Yes on each.
+fn checked(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
+    let (bus, mut s) = matched(counts, store);
+    for role in [Role::Rotation, Role::Tilt] {
+        s.check(role).unwrap();
+        s.seen(role, Seen::Yes).unwrap();
+    }
+    (bus, s)
+}
 
+/// Free steps of the rotation `way` from Check's end until one is
+/// refused: why, the last reading, and every goal sent to it.
+fn steps_until_refused(bus: &SharedSim, s: &mut SetUp, way: f64) -> (String, f64, Vec<u16>) {
+    let sent = bus.bus().sent().len();
+    let e = loop {
+        if let Err(e) = s.jog(Role::Rotation, way) {
+            break e;
+        }
+    };
+    let deg = s.angles().unwrap()[0];
+    let goals = (bus.bus().sent()[sent..].iter())
+        .filter(|p| p[4] == 0x03 && p[2] == HIGH && p[5] == 42)
+        .map(|p| u16::from_le_bytes([p[6], p[7]]))
+        .collect();
+    (e, deg, goals)
+}
+
+/// Norm 216 on #3198, (5): from Check's end the rotation's free steps
+/// run each way until the seam refuses one, within a step of +191.25°
+/// and of −168.75°, the same point, and the servo never crosses raw
+/// count 4095 to 0 on the way.
 #[test]
-fn a_free_jog_reads_past_half_a_turn() {
-    let p = scratch("past-half");
-    let (_bus, mut s) = matched([2048, 2048], &p);
-    for _ in 0..13 {
-        s.jog(Role::Rotation, 15.0).unwrap();
+fn from_checks_end_free_steps_stop_within_a_step_of_the_seam() {
+    let step = deg_of_counts(counts_of(15.0).round() as i32);
+    for (way, seam) in [(15.0, 191.25), (-15.0, -168.75)] {
+        let p = scratch(&format!("to-seam-{way}"));
+        let (bus, mut s) = checked([2048, 2048], &p);
+        let offset = bus.bus().offset(HIGH);
+        let (e, deg, goals) = steps_until_refused(&bus, &mut s, way);
+        let back = if way > 0.0 {
+            "Anticlockwise"
+        } else {
+            "Clockwise"
+        };
+        assert_eq!(
+            e,
+            format!(
+                "The rotation goes no further this way: past here the stand can't tell its \
+                 angle. Press {back} to go back."
+            )
+        );
+        let short = (seam - deg) * way.signum();
+        assert!(short > 0.0 && short <= step, "{way}: {deg}");
+        assert!(
+            goals
+                .windows(2)
+                .all(|w| w[1] == w[0] || (w[1] > w[0]) == (way > 0.0)),
+            "{way}: never across the seam: {goals:?}"
+        );
+        assert_eq!(bus.bus().offset(HIGH), offset, "no step recentred");
     }
-    let deg = s.angles().unwrap()[0];
-    assert!((deg - 195.0).abs() < 0.5, "190° not −170°: {deg}");
-    for _ in 0..26 {
-        s.jog(Role::Rotation, -15.0).unwrap();
-    }
-    let deg = s.angles().unwrap()[0];
-    assert!((deg + 195.0).abs() < 0.5, "{deg}");
+}
+
+/// Norm 216's follow-up on #3198: each seam starts 30° from 6D, on the
+/// side Check turns to. Match recentres both, so Check's 45° moves pass
+/// without crossing a seam.
+#[test]
+fn a_seam_30_degrees_from_6_down_still_lets_check_pass() {
+    let near_seam = counts_of(30.0).round() as u16;
+    let p = scratch("seam-30");
+    let (bus, mut s) = checked([4096 - near_seam, 4096 - near_seam], &p);
+    assert!(s.angles().is_some(), "checked");
+    let k = kept(&p);
+    assert_eq!(k.rotation.direction, Some(Direction::Forward));
+    assert_eq!(k.tilt.direction, Some(Direction::Forward));
+    assert!(torque_off(&bus));
 }
 
 #[test]
-fn a_free_jog_ignores_old_limits_and_stops_where_no_reach_is_kept() {
+fn a_free_jog_ignores_old_limits_and_stops_at_the_seam() {
     let p = scratch("free-reach");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
@@ -214,11 +261,20 @@ fn a_free_jog_ignores_old_limits_and_stops_where_no_reach_is_kept() {
     s.matched().unwrap();
     s.jog(Role::Rotation, 5.0).unwrap();
     assert_eq!(position(&bus, HIGH), 2048 + 57, "past the old limit");
-    while s.jog(Role::Rotation, 15.0).unwrap() {}
+    // On until the seam, half a turn from where Match left it: no reach
+    // is kept or needed (plan #3198).
+    let e = loop {
+        if let Err(e) = s.jog(Role::Rotation, 15.0) {
+            break e;
+        }
+    };
+    assert_eq!(
+        e,
+        "The rotation goes no further this way: past here the stand can't tell its angle. \
+         Press Anticlockwise to go back."
+    );
     let deg = s.angles().unwrap()[0];
-    // No reach recorded yet: Check's move and one jog step (Norm 192 on
-    // #3099, section 2), where FREE_REACH_DEG let it run on to 350°.
-    assert!((deg - UNREACHED_FREE_DEG).abs() < 0.1, "{deg}");
+    assert!(deg > 180.0 - 15.0 && deg < 180.0, "{deg}");
 }
 
 #[test]
@@ -376,7 +432,6 @@ fn copy_from_another_stand_keeps_match_and_check() {
     s.check(Role::Rotation).unwrap();
     assert_eq!(position(&bus, LOW), 2048 - check_counts());
     s.seen(Role::Rotation, Seen::Yes).unwrap();
-    reach_kept(&p);
     s.finish(copied.limits, PositionNames::Crown).unwrap();
     assert_eq!(s.kept_limits(), Some(copied.limits));
     assert!(s.copies().contains(&from));
@@ -531,9 +586,19 @@ impl ByteStream for Failing {
     }
 }
 
-/// [`matched`] over a bus that fails once `left` runs out: `usize::MAX`
-/// until the test sets it.
+/// [`failing_roles`], matched.
 fn failing_matched(
+    counts: [u16; 2],
+    store: &std::path::Path,
+) -> (SharedSim, Arc<AtomicUsize>, SetUp) {
+    let (bus, left, mut s) = failing_roles(counts, store);
+    s.matched().unwrap();
+    (bus, left, s)
+}
+
+/// A Set Up over a bus that fails once `left` runs out (`usize::MAX`
+/// until the test sets it), its roles kept.
+fn failing_roles(
     counts: [u16; 2],
     store: &std::path::Path,
 ) -> (SharedSim, Arc<AtomicUsize>, SetUp) {
@@ -555,8 +620,6 @@ fn failing_matched(
     let bench = Bench::over(info, Controller::new(Box::new(stream)), store);
     let mut s = SetUp::on(bench, id(), store.to_path_buf());
     s.keep_roles(PROTOTYPE).unwrap();
-    reach_kept(store);
-    s.matched().unwrap();
     (bus, left, s)
 }
 
@@ -617,7 +680,7 @@ fn the_angle_from_rest_follows_the_servo_as_it_settles() {
     // (Norm 173): the angle is read, not summed from what was asked.
     let p = scratch("settles");
     let (bus, mut s) = matched([2048, 2048], &p);
-    for _ in 0..12 {
+    for _ in 0..11 {
         s.jog(Role::Rotation, 15.0).unwrap();
         let settled = position(&bus, HIGH) + 2;
         assert!(bus.bus().turn_by_hand(HIGH, settled));
@@ -627,7 +690,7 @@ fn the_angle_from_rest_follows_the_servo_as_it_settles() {
     let now = s.angles().unwrap()[0];
     let off = off_reading(now, &bus, &p);
     assert!(off.abs() < 0.1, "Now {now} is {off}° off the servo");
-    assert!(now > 182.0, "past half a turn, settles counted: {now}");
+    assert!(now > 167.0, "settles counted: {now}");
     // Set Here, then Finish: the limit holds where the servo is.
     let here = StandLimits {
         rotation: [-135.0, now],
@@ -636,23 +699,6 @@ fn the_angle_from_rest_follows_the_servo_as_it_settles() {
     s.finish(here, PositionNames::Crown).unwrap();
     assert_eq!(kept(&p).rotation.limits_deg, Some([-135.0, now]));
 }
-
-#[test]
-fn a_step_that_ends_at_the_seam_and_reads_across_it_counts_one_more() {
-    // The rotation 171 counts short of 4095: a 15° step ends on it, and
-    // the servo settles over the seam to read 0 (Norm 173).
-    let p = scratch("seam-end");
-    let (bus, mut s) = matched([2048, 4095 - 171], &p);
-    s.jog(Role::Rotation, 15.0).unwrap();
-    assert_eq!(position(&bus, HIGH), 4095);
-    assert!(bus.bus().turn_by_hand(HIGH, 0));
-    s.jog(Role::Rotation, 15.0).unwrap();
-    let now = s.angles().unwrap()[0];
-    let off = off_reading(now, &bus, &p);
-    assert!(off.abs() < 0.1, "Now {now} is {off}° off the servo");
-    assert!((now - 30.0).abs() < 0.5, "two steps on, not a turn: {now}");
-}
-
 #[test]
 fn from_outside_its_limits_only_the_way_back_jogs() {
     let p = scratch("way-back");
@@ -684,57 +730,23 @@ fn from_outside_its_limits_only_the_way_back_jogs() {
         )
     );
     assert_eq!(position(&bus, HIGH), hand, "nothing moved");
-    // Its cable wind isn't known: a guarded step back (Norm 201).
     assert_eq!(s.jog(Role::Rotation, 1.0), Ok(true));
 }
-
 #[test]
-fn finish_refuses_a_servo_wound_past_its_limits_by_more_than_the_gap() {
-    // ±255° reads inside −135..+180 mod a turn, but is wound past an end
-    // (Vernon 245): refused, nothing kept, nothing moved.
-    for way in [15.0, -15.0] {
-        let p = scratch(&format!("wound-{way}"));
-        let (bus, mut s) = matched([2048, 2048], &p);
-        for _ in 0..17 {
-            s.jog(Role::Rotation, way).unwrap();
-        }
-        let now = s.angles().unwrap()[0];
-        assert!((now.abs() - 255.0).abs() < 1.0, "wound to {now}");
-        let at = position(&bus, HIGH);
-        assert_eq!(
-            s.finish(ROOMY, PositionNames::Crown),
-            Err(
-                "the rotation servo is outside these limits now. Press Set Here again, or jog \
-                 it back between them"
-                    .to_string()
-            )
-        );
-        assert_eq!(kept(&p).rotation.limits_deg, None);
-        assert_eq!(position(&bus, HIGH), at, "nothing moved");
-    }
-}
-
-#[test]
-fn a_free_jog_that_fails_while_it_recentres_keeps_the_zero_true_or_forgets_it() {
-    // The rotation 195 counts short of its seam: the second 15° jog
-    // recentres it, and the servo stops answering after each packet in
-    // turn (Felix 38).
+fn a_match_that_fails_while_it_recentres_keeps_the_zero_true_or_forgets_it() {
+    // The rotation 196 counts short of its seam: Match recentres it, and
+    // the servo stops answering after each packet in turn (Felix 38).
     let (mut failed, mut forgotten) = (0, 0);
     for after in 0..60 {
-        let p = scratch(&format!("jog-fails-{after}"));
-        let (bus, left, mut s) = failing_matched([2048, 3900], &p);
-        s.jog(Role::Rotation, 15.0).unwrap();
-        let before = zero_shaft(&bus, &p);
+        let p = scratch(&format!("match-fails-{after}"));
+        let (bus, left, mut s) = failing_roles([2048, 3900], &p);
+        let shaft = (position(&bus, HIGH) + bus.bus().offset(HIGH).unwrap()) % 4096;
         left.store(after, Ordering::Relaxed);
-        if s.jog(Role::Rotation, 15.0).is_err() {
+        if s.matched().is_err() {
             failed += 1;
         }
         if kept(&p).rotation.zero.is_some() {
-            assert_eq!(
-                zero_shaft(&bus, &p),
-                before,
-                "failing after {after} packets"
-            );
+            assert_eq!(zero_shaft(&bus, &p), shaft, "failing after {after} packets");
         } else {
             forgotten += 1;
             assert_eq!(s.angles(), None, "back to Match");
@@ -796,4 +808,56 @@ fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
         let stand = k.stand().unwrap();
         assert!(stand.axis(Role::Rotation).seam_in_gap());
     }
+}
+
+/// Walter 224 on #3205: a held Fast tilt jog on Limits ran to +308°.
+/// Norm 216 on #3198: after Match the tilt's jogs stop at ±90°, its
+/// reference limits, and a held jog either way rests there, torque off.
+#[test]
+fn a_held_fast_tilt_jog_stops_at_90_degrees() {
+    for way in [1.0, -1.0] {
+        let p = scratch(&format!("tilt-held-{way}"));
+        let (bus, mut s) = checked([2048, 2048], &p);
+        let stop = AtomicBool::new(false);
+        let (edge, back) = if way > 0.0 {
+            ("+90°", "Clamp Away From You")
+        } else {
+            ("−90°", "Clamp Toward You")
+        };
+        let words = format!(
+            "The tilt goes no further this way: {edge} is as far as it tilts. Press {back} to go \
+             back."
+        );
+        assert_eq!(
+            s.hold(Role::Tilt, way, Speed::Fast, &stop),
+            Err(words.clone())
+        );
+        let deg = s.angles().unwrap()[1];
+        assert!((deg - 90.0 * way).abs() < 0.1, "{way}: {deg}");
+        assert_eq!(s.jog(Role::Tilt, 15.0 * way), Err(words), "no further");
+        assert!(s.jog(Role::Tilt, -way).unwrap(), "back in goes");
+        assert!(torque_off(&bus));
+    }
+}
+
+/// Vernon 321 on #3221: Check's Yes recentres; one that fails and
+/// forgets the zero sends Set Up back to Match, so its jogs are Match's
+/// again, not refused with "match the stand first".
+#[test]
+fn a_failed_recentre_at_checks_yes_goes_back_to_match() {
+    let mut forgotten = 0;
+    for after in 0..80 {
+        let p = scratch(&format!("yes-fails-{after}"));
+        let (_bus, left, mut s) = failing_matched([2048, 2048], &p);
+        s.check(Role::Rotation).unwrap();
+        left.store(after, Ordering::Relaxed);
+        let failed = s.seen(Role::Rotation, Seen::Yes).is_err();
+        left.store(usize::MAX, Ordering::Relaxed);
+        if failed && kept(&p).rotation.zero.is_none() {
+            forgotten += 1;
+            assert_eq!(s.angles(), None, "back to Match");
+            assert_eq!(s.jog(Role::Rotation, 1.0), Ok(true), "after {after}");
+        }
+    }
+    assert!(forgotten > 0, "some runs forget the zero");
 }

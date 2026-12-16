@@ -555,7 +555,9 @@ timegrapher stand wiggle --id 2 --times 3    a few degrees and back, to see or h
 Every move ends with the torque off. Ask the person before any action
 that moves a stand: a watch is on it. A refused move moves nothing and
 says what to do; from the gap between a servo's limits, jog it back the
-way the message names. A servo not yet set up moves only by small jogs
+way the message names. A move that starts but doesn't arrive is not a
+refusal: it exits 1 with both servos' torque off where they stopped, so
+`read` before the next move (#3187). A servo not yet set up moves only by small jogs
 and wiggles. If the stands' settings file can't be read (`store_error`),
 only `list`, `read` and `release` work. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
 trying commands without hardware.

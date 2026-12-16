@@ -836,14 +836,6 @@ pub(crate) const FRONT_RIGHT: View = View {
 const YAW: f64 = 30.0;
 const PITCH: f64 = 16.0;
 
-/// From behind, on the user's right, and above: the held state drawn for
-/// the person to compare, where the tilt cable shows (Hugh 177 on #3099;
-/// from the front the silver tube hides it).
-pub(crate) const FROM_BEHIND_RIGHT: View = View {
-    yaw_deg: 140.0,
-    pitch_deg: 25.0,
-};
-
 /// The eye's distance from what it looks at, mm, and the lens's zoom (as
 /// a fraction of the image's smaller side): the preview's.
 const EYE_MM: f64 = 560.0;
