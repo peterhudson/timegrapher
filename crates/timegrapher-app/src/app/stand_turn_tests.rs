@@ -647,11 +647,46 @@ fn an_unconfirmed_stand_asks_first_and_turns_on_yes() {
     });
     assert!(moving(&app), "the test waits");
     assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned");
+    // The step panel says it waits for the person, not that it turns
+    // (Walter 233 on #3238).
+    let words = |a: &mut TimegrapherApp| {
+        let t = a.bench.test.guided.as_mut().unwrap();
+        let phase = t.tick(100.0);
+        (
+            guided::phase_words(t, phase).1,
+            guided::row_status(t, Some(phase)),
+        )
+    };
+    let first_name = test_of(&app).step_name(0);
+    assert_eq!(
+        words(&mut app),
+        (
+            format!(
+                "The stand turns the watch to {first_name} once you say it matches its drawing."
+            ),
+            Some("Waiting…")
+        )
+    );
     assert!(app.asking_stand().is_some());
     let s = app.bench.test.stand.as_mut().unwrap();
     assert_eq!(s.asking.as_ref().map(|a| a.0), Some(POSE));
     s.confirm(true);
     assert!(app.asking_stand().is_none());
+    // After Yes, as the turn starts: turning, not waiting. The fake's turn
+    // may already be done, so look only while it still turns.
+    app.follow_stand_at(Some(100.0));
+    if moving(&app) {
+        assert_eq!(
+            words(&mut app),
+            (
+                format!(
+                    "The stand is turning the watch to {first_name}. It settles there, then is \
+                     measured."
+                ),
+                Some("Turning…")
+            )
+        );
+    }
     follow_until(&mut app, 100.0, |a| !moving(a));
     let first = format!("turn {}", guided::ORDER[0].core().code());
     assert_eq!(*log.lock().unwrap(), ["read", "confirmed", first.as_str()]);

@@ -380,6 +380,11 @@ impl TimegrapherApp {
         for a in answers {
             self.stand_answered(a, now);
         }
+        // The test says it waits for the person while the sheet asks.
+        let checking = (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking);
+        if let Some(t) = self.bench.test.guided.as_mut() {
+            t.stand_checking = checking;
+        }
         // Its thread has ended, every answer taken in.
         if gone {
             self.bench.test.stand = None;

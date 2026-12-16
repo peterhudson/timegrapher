@@ -526,6 +526,10 @@ pub struct Test {
     /// (#3030, S9b): the test waits, in [`Phase::Moving`]. The app's to
     /// set and clear.
     pub stand_moving: bool,
+    /// While [`Self::stand_moving`], the stand waits for the person to
+    /// say it matches its drawing, and nothing moves yet (plan #3198
+    /// step 3). The app's to set and clear.
+    pub stand_checking: bool,
     /// Why the station's stand stopped turning the watch for this test,
     /// in words, under a plan: the plan stops the test, saying why
     /// (Hugh 179 on #3146).
@@ -593,6 +597,7 @@ impl Test {
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
+            stand_checking: false,
             stand_fault: None,
             stand_notes: Vec::new(),
         }
@@ -1479,10 +1484,18 @@ fn moving_words(test: &Test, step: usize) -> (String, String, f32) {
     } else {
         step_title_at(test, step)
     };
-    let detail = format!(
-        "The stand is turning the watch to {}. It settles there, then is measured.",
-        test.step_name(to)
-    );
+    // Waiting for the person to say the stand matches its drawing,
+    // nothing moves yet (Walter 233, Hugh 196 on #3238).
+    let detail = match test.stand_checking {
+        true => format!(
+            "The stand turns the watch to {} once you say it matches its drawing.",
+            test.step_name(to)
+        ),
+        false => format!(
+            "The stand is turning the watch to {}. It settles there, then is measured.",
+            test.step_name(to)
+        ),
+    };
     (title, detail, if on { 1.0 } else { 0.0 })
 }
 
@@ -2641,22 +2654,29 @@ fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
     );
 }
 
-/// A test's table, filling in as each position is measured, with a word
-/// in the row under way; the banner has the seconds.
+/// The word in the row under way.
+pub(crate) fn row_status(t: &Test, phase: Option<Phase>) -> Option<&'static str> {
+    match phase {
+        Some(Phase::Settling(_)) => Some("Settling…"),
+        Some(Phase::Measuring(_)) => Some("Measuring…"),
+        Some(Phase::Paused) => Some("Paused"),
+        Some(Phase::Turn | Phase::Moving) if t.needs_reading() => Some("Reading…"),
+        // Nothing moves while the person checks the stand (Hugh 196).
+        Some(Phase::Moving) if t.stand_checking => Some("Waiting…"),
+        Some(Phase::Moving) => Some("Turning…"),
+        _ => None,
+    }
+}
+
+/// A test's table, filling in as each position is measured, with
+/// [`row_status`] in the row under way; the banner has the seconds.
 pub(crate) fn test_table(
     ui: &mut egui::Ui,
     t: &Test,
     phase: Option<Phase>,
     live: Option<&FreeCell>,
 ) {
-    let status = match phase {
-        Some(Phase::Settling(_)) => Some("Settling…".to_string()),
-        Some(Phase::Measuring(_)) => Some("Measuring…".to_string()),
-        Some(Phase::Paused) => Some("Paused".to_string()),
-        Some(Phase::Turn | Phase::Moving) if t.needs_reading() => Some("Reading…".to_string()),
-        Some(Phase::Moving) => Some("Turning…".to_string()),
-        _ => None,
-    };
+    let status = row_status(t, phase).map(str::to_string);
     let live = live.filter(|_| matches!(phase, Some(Phase::Measuring(_))));
     let id = match t.kind {
         Kind::Positions => "positions",
