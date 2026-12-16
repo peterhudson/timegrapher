@@ -902,8 +902,8 @@ stand kept with the servo.
   stand set up on it is lost when it is plugged into another port),
   `known_by` (`serial`; `usb_port`, its USB port path, on Linux; `port`,
   its port's name, elsewhere; or `simulated`), `product`,
-  `usb_vendor_id`, `usb_product_id`, `told_apart` (false when a stand
-  kept for it is kept by a port's name, as before #3220, while another
+  `usb_vendor_id`, `usb_product_id`, `told_apart` (false, on Linux, when a
+  stand kept for it is kept by a port's name, as before #3220, while another
   stand in the store is on a board with no serial number, or another such
   board is plugged in: that name may be the other board's, so check which stand it
   is before using it) and `stands` (each `rotation_bus_id`,

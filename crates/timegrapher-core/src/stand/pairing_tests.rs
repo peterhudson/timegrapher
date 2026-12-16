@@ -221,6 +221,27 @@ fn kept_stands_are_connected_by_their_controller_alone() {
     assert!(!kept_connected(&infos, &[a], &[])[0].set_up);
 }
 
+/// [`super::told_apart`] as on Linux, where a port's name follows the
+/// order boards are found, whatever system runs the tests.
+fn told_apart(infos: &[ControllerInfo], key: &ControllerKey, others: &[ControllerKey]) -> bool {
+    told_apart_on(infos, key, others, true)
+}
+
+/// On macOS and Windows a port's name is given by USB port, so two
+/// serial-less boards kept by port name are sure, beside each other and
+/// beside another station's (Max 153 on #3227).
+#[test]
+fn a_port_name_is_sure_off_linux() {
+    let a = ControllerKey::Port("/dev/cu.usbserial-1420".into());
+    let b = ControllerKey::Port("/dev/cu.usbserial-1430".into());
+    let both = [
+        info("/dev/cu.usbserial-1420", a.clone()),
+        info("/dev/cu.usbserial-1430", b.clone()),
+    ];
+    assert!(told_apart_on(&both, &a, std::slice::from_ref(&b), false));
+    assert!(!told_apart_on(&both, &a, std::slice::from_ref(&b), true));
+}
+
 /// A serial-less board as Linux lists it since #3220: by its USB port path.
 fn usb_board(tty: &str, path: &str) -> ControllerInfo {
     ControllerInfo {

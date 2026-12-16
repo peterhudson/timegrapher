@@ -242,14 +242,30 @@ pub fn connected(ids: &[StandId]) -> Vec<FoundStand> {
 /// station keeps a board with no serial number, by its port name or its
 /// USB port path, plugged in or not, or another such board is plugged in. A board kept by its serial
 /// number or its USB port path, a simulated one, and one alone are sure.
+/// Elsewhere a port's name is given by USB port (`/dev/cu.usbserial-*`
+/// by location on macOS, a COM number per port on Windows), so it is
+/// sure there (Max 153 on #3227).
 pub(crate) fn told_apart(
     infos: &[ControllerInfo],
     key: &ControllerKey,
     others: &[ControllerKey],
 ) -> bool {
+    told_apart_on(infos, key, others, cfg!(target_os = "linux"))
+}
+
+/// [`told_apart`], on Linux or not as `linux` says.
+pub(crate) fn told_apart_on(
+    infos: &[ControllerInfo],
+    key: &ControllerKey,
+    others: &[ControllerKey],
+    linux: bool,
+) -> bool {
     let ControllerKey::Port(_) = key else {
         return true;
     };
+    if !linux {
+        return true;
+    }
     let serial_less =
         |k: &ControllerKey| matches!(k, ControllerKey::Port(_) | ControllerKey::UsbPort(_));
     let kept_elsewhere = others.iter().any(|k| serial_less(k) && k != key);
