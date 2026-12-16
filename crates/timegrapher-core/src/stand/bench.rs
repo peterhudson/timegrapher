@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller, Pace, ARRIVAL_POLL, GUARDED_STEP_MAX_DEG};
+use super::controller::{ControlError, Controller, Pace};
 use super::feetech::{Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -133,12 +133,19 @@ pub struct ControllerRow {
     port: String,
     /// The board's USB serial number; null when it reports none.
     serial_number: Option<String>,
-    /// What the controller is known by: `serial`, `port` (it reports no
-    /// serial number) or `simulated`.
+    /// What the controller is known by: `serial`; for a board that
+    /// reports no serial number, `usb_port` (its USB port path, on Linux)
+    /// or `port` (its port's name, elsewhere); or `simulated`.
     known_by: &'static str,
     product: Option<String>,
     usb_vendor_id: Option<u16>,
     usb_product_id: Option<u16>,
+    /// Whether what its stands are kept by surely names it (#3220): false,
+    /// on Linux, for a stand kept by a port's name while another stand in the store
+    /// is on a board with no serial number, or another such board is
+    /// plugged in, which may have that name now ([`super::pairing::told_apart`]).
+    /// Set by [`list`], which sees every board.
+    told_apart: bool,
     /// The stands kept for it.
     stands: Vec<StandRow>,
 }
@@ -148,6 +155,7 @@ impl ControllerRow {
         let (serial_number, known_by) = match &info.key {
             ControllerKey::Serial(s) => (Some(s.clone()), "serial"),
             ControllerKey::Port(_) => (None, "port"),
+            ControllerKey::UsbPort(_) => (None, "usb_port"),
             ControllerKey::Sim(_) => (None, "simulated"),
         };
         ControllerRow {
@@ -157,10 +165,11 @@ impl ControllerRow {
             product: info.product.clone(),
             usb_vendor_id: info.usb_ids.map(|(v, _)| v),
             usb_product_id: info.usb_ids.map(|(_, p)| p),
+            told_apart: true,
             stands: store
                 .stands
                 .iter()
-                .filter(|s| s.controller == info.key)
+                .filter(|s| info.has(&s.controller))
                 .map(|s| StandRow {
                     rotation_bus_id: s.rotation.bus_id,
                     tilt_bus_id: s.tilt.bus_id,
@@ -185,9 +194,16 @@ impl fmt::Display for ControllerRow {
             (None, "simulated") => write!(f, "\n  simulated (OTG_SIM_STAND)")?,
             (None, _) => write!(
                 f,
-                "\n  reports no USB serial number: known by its port, so a stand \
-                 set up on it is lost if it is plugged into another port"
+                "\n  reports no USB serial number: known by where it is plugged in, so \
+                 a stand set up on it is lost if it is plugged into another port"
             )?,
+        }
+        if !self.told_apart {
+            write!(
+                f,
+                "\n  a stand here is kept by the port's name, which another board with \
+                 no serial number may have now: check which stand this is before using it"
+            )?;
         }
         for s in &self.stands {
             write!(
@@ -241,10 +257,26 @@ pub fn list() -> Result<Listing, String> {
     let infos = port::list().map_err(|e| e.to_string())?;
     let (store, s, store_error) = load_store();
     Ok(Listing {
-        controllers: infos.iter().map(|i| ControllerRow::new(i, &s)).collect(),
+        controllers: infos
+            .iter()
+            .map(|i| ControllerRow {
+                told_apart: told_apart(&infos, i, &s),
+                ..ControllerRow::new(i, &s)
+            })
+            .collect(),
         store,
         store_error,
     })
+}
+
+/// Whether every stand the store `store` keeps for the controller `info`
+/// is surely on it ([`super::pairing::told_apart`]), the other stands in
+/// the store standing for the other stations'.
+fn told_apart(infos: &[ControllerInfo], info: &ControllerInfo, store: &StandStore) -> bool {
+    let (own, others): (Vec<_>, Vec<_>) =
+        (store.stands.iter()).partition(|st| info.has(&st.controller));
+    let others: Vec<ControllerKey> = others.into_iter().map(|st| st.controller.clone()).collect();
+    (own.iter()).all(|st| super::pairing::told_apart(infos, &st.controller, &others))
 }
 
 /// Where a servo reads outside its limits.
@@ -266,10 +298,6 @@ pub struct ServoRow {
     faults: Vec<&'static str>,
     /// `rotation` or `tilt` when a stand in the store has this servo.
     role: Option<&'static str>,
-    /// The stand's rotation cable wind, on its rotation servo's row once
-    /// matched (#3099); absent otherwise.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cable_wind: Option<kept::WindRow>,
     /// Whether that stand has set it up (direction, zero, limits).
     set_up: bool,
     /// The angle inside its limits, degrees; null when not set up or in
@@ -304,9 +332,6 @@ impl fmt::Display for ServoRow {
         }
         if !self.faults.is_empty() {
             write!(f, ", faults: {}", self.faults.join(", "))?;
-        }
-        if let Some(w) = &self.cable_wind {
-            write!(f, "\n  {w}")?;
         }
         Ok(())
     }
@@ -645,19 +670,6 @@ pub struct Bench {
     store: Option<PathBuf>,
     /// Why the store file can't be read, if it can't.
     store_error: Option<String>,
-    /// The cable winds followed ([`kept`]).
-    wound: Vec<kept::Wound>,
-    /// Cable winds that wait for the person's confirm: the servo and its
-    /// counts from the zero.
-    confirms: Vec<kept::Wound>,
-    /// Jogs and moves of a matched stand wait on its rotation's cable
-    /// wind (#3099): all but Set Up's own.
-    pub(super) guarded: bool,
-    /// Servos whose last guarded step stalled ([`guard`]).
-    stalls: Vec<guard::Stall>,
-    /// How long each settings write takes (tests: a loaded disk).
-    #[cfg(test)]
-    slow_writes: Duration,
 }
 
 impl Bench {
@@ -669,25 +681,17 @@ impl Bench {
         let info = pick(&infos, which)?;
         let (store, s, store_error) = load_store();
         let ctl = Controller::open(&info).map_err(|e| e.to_string())?;
-        let mut bench = Bench {
+        Ok(Bench {
             stands: s
                 .stands
                 .into_iter()
-                .filter(|s| s.controller == info.key)
+                .filter(|s| info.has(&s.controller))
                 .collect(),
             info,
             ctl,
             store,
             store_error,
-            wound: Vec::new(),
-            confirms: Vec::new(),
-            guarded: true,
-            stalls: Vec::new(),
-            #[cfg(test)]
-            slow_writes: Duration::ZERO,
-        };
-        bench.follow_stands();
-        Ok(bench)
+        })
     }
 
     /// A bench on the controller `info` reached through `ctl`, with the
@@ -701,11 +705,6 @@ impl Bench {
             stands: Vec::new(),
             store: None,
             store_error: None,
-            wound: Vec::new(),
-            confirms: Vec::new(),
-            guarded: false,
-            stalls: Vec::new(),
-            slow_writes: Duration::ZERO,
         };
         b.reload(store);
         b
@@ -725,29 +724,7 @@ impl Bench {
             stands: Vec::new(),
             store: None,
             store_error: None,
-            wound: Vec::new(),
-            confirms: Vec::new(),
-            guarded: false,
-            stalls: Vec::new(),
-            slow_writes: Duration::ZERO,
         }
-    }
-
-    /// Follow the servos on `ids` from now on.
-    pub(super) fn ctl_follow(&mut self, ids: &[u8]) {
-        self.ctl.follow(ids);
-    }
-
-    /// Wait `d`, following every servo, and keep any cable wind that moved.
-    pub(super) fn wait(&mut self, d: Duration) {
-        self.ctl.wait(d);
-        let _ = self.keep_winds(false);
-    }
-
-    /// Each settings write from here on takes `d` (a loaded disk).
-    #[cfg(test)]
-    pub(super) fn slow_writes(&mut self, d: Duration) {
-        self.slow_writes = d;
     }
 
     /// The controller: for the Turner to drive, and a test to let time
@@ -764,7 +741,7 @@ impl Bench {
             Err(e) => (Vec::new(), Some(e)),
         };
         self.stands = (stands.into_iter())
-            .filter(|s| s.controller == self.info.key)
+            .filter(|s| self.info.has(&s.controller))
             .collect();
         self.store = Some(store.to_path_buf());
         self.store_error = store_error;
@@ -861,9 +838,6 @@ impl Bench {
                 torque_on,
                 faults: faults(status),
                 role: role.map(role_name),
-                cable_wind: (role == Some(Role::Rotation))
-                    .then(|| self.wind_row(id))
-                    .flatten(),
                 set_up: axis.is_some(),
                 angle_deg,
                 outside,
@@ -893,10 +867,7 @@ impl Bench {
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
         let to_raw = if moved {
-            self.before_move(id, mv.travel_counts)?;
-            let ran = self.ctl.run(id, mv, pace).map_err(control);
-            self.after_move(id)?;
-            ran?
+            self.ctl.run(id, mv, pace).map_err(control)?
         } else {
             from_raw
         };
@@ -963,52 +934,8 @@ impl Bench {
         Ok((present, mv))
     }
 
-    /// Refused while guarded and the rotation cable wind of the stand
-    /// with a servo on `id` isn't known, in `timegrapher stand`'s words,
-    /// which say how the rotation may still jog (Norm 201).
-    fn guard(&self, id: u8) -> Result<(), String> {
-        if !self.guarded {
-            return Ok(());
-        }
-        let rest = super::setup::rest_words(crate::position_names::PositionNames::HourDown);
-        let how = "with `timegrapher stand wind`";
-        self.wind_refusal(id, &rest, how, kept::say_so(&rest, how))
-            .map_err(|e| match self.servo(id) {
-                Some((_, s)) => format!(
-                    "{e}. Until then the rotation jogs at most {GUARDED_STEP_MAX_DEG}° a step \
-                     (`timegrapher stand jog --id {} -1`, or 1 the other way), and stops if the \
-                     tilt cable goes taut",
-                    s.rotation.bus_id
-                ),
-                None => e,
-            })
-    }
-
-    /// Whether the servo on `id` is the rotation of a stand whose
-    /// rotation cable wind isn't known, while guarded: it jogs only by
-    /// [`Bench::guarded_jog`] (Norm 201).
-    fn rotation_unknown(&self, id: u8) -> bool {
-        self.guarded
-            && matches!(self.servo(id), Some((Role::Rotation, s)) if self.rotation_guarded(&s.rotation))
-    }
-
-    /// Whether rotation `servo` jogs only guarded steps: its cable wind
-    /// isn't known, a confirm waiting included, since its angle is then
-    /// known only to a full turn and the stall stop is the only bound
-    /// (Norm 204 on #3143, Norm 201); or no zero is kept yet (before the
-    /// first Match), when nothing of the wind is known either (Norm 202,
-    /// #3147). The one rule for Set Up and the CLI.
-    pub(crate) fn rotation_guarded(&self, servo: &super::store::ServoSettings) -> bool {
-        servo.zero.is_none() || self.wind(servo.bus_id).is_none()
-    }
-
     /// Jog the servo on `id` by `step_deg` and switch its torque off.
-    /// Guarded, while its stand's rotation cable wind isn't known: the
-    /// rotation jogs only a guarded step (Norm 201), the tilt as ever.
     pub fn jog(&mut self, id: u8, step_deg: f64) -> Result<Moved, String> {
-        if self.rotation_unknown(id) {
-            return self.guarded_jog(id, step_deg);
-        }
         let (present, mv) = self.plan_jog(id, step_deg)?;
         let row = self.make(id, present, &mv, Pace::Top)?;
         Ok(self.moved(None, 0, vec![row]))
@@ -1059,7 +986,6 @@ impl Bench {
             // The servo may have recentred without its answer coming back:
             // its counts can't be trusted, so they are dropped (Felix 38).
             Err(e) => {
-                self.wind_lost(id);
                 self.update_kept(|s| s.forget(id))?;
                 Err(format!(
                     "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
@@ -1079,12 +1005,12 @@ impl Bench {
     /// Change every stand kept for this controller by `change`, in the
     /// store and here.
     fn update_kept(&mut self, change: impl Fn(&mut StandSettings) + Send) -> Result<(), String> {
-        let key = self.info.key.clone();
+        let info = self.info.clone();
         if let Some(p) = self.store.clone() {
             self.write_store(&p, move |st| {
                 st.stands
                     .iter_mut()
-                    .filter(|s| s.controller == key)
+                    .filter(|s| info.has(&s.controller))
                     .for_each(&change);
                 Ok(())
             })?;
@@ -1093,42 +1019,15 @@ impl Bench {
     }
 
     /// Change the store file `p` by `change`, under its lock, and drive
-    /// the stand by what it then keeps. The file is written on a thread of
-    /// its own while every servo followed is read here each
-    /// [`ARRIVAL_POLL`]: a write a busy disk holds up (400 ms seen) never
-    /// stops the reads, so following never lapses over one (Walter 211 on
-    /// #3145).
-    pub(super) fn write_store<T: Send>(
+    /// the stand by what it then keeps.
+    pub(super) fn write_store<T>(
         &mut self,
         p: &std::path::Path,
-        change: impl FnOnce(&mut StandStore) -> Result<T, String> + Send,
+        change: impl FnOnce(&mut StandStore) -> Result<T, String>,
     ) -> Result<T, String> {
-        use std::sync::mpsc::{channel, RecvTimeoutError};
-        #[cfg(test)]
-        let slow = self.slow_writes;
-        let (sent, written) = channel();
-        let (t, s) = std::thread::scope(|sc| {
-            sc.spawn(move || {
-                let r = StandStore::update_at(p, change);
-                #[cfg(test)]
-                std::thread::sleep(slow);
-                let _ = sent.send(r);
-            });
-            loop {
-                match written.recv_timeout(ARRIVAL_POLL) {
-                    Ok(r) => break r,
-                    Err(RecvTimeoutError::Timeout) => {
-                        self.ctl.waited(ARRIVAL_POLL);
-                        self.ctl.follow_now();
-                    }
-                    Err(RecvTimeoutError::Disconnected) => {
-                        break Err("the settings write stopped part way".into())
-                    }
-                }
-            }
-        })?;
+        let (t, s) = StandStore::update_at(p, change)?;
         self.stands = (s.stands.into_iter())
-            .filter(|s| s.controller == self.info.key)
+            .filter(|s| self.info.has(&s.controller))
             .collect();
         self.store = Some(p.to_path_buf());
         self.store_error = None;
@@ -1137,20 +1036,10 @@ impl Bench {
 
     /// Set Up's free step: turn the servo on `id` by `travel_counts` along
     /// its raw counts (at most [`MAX_UNSET_JOG_DEG`]), whatever limits it
-    /// keeps, and switch its torque off. Where that way passes the seam,
-    /// the servo is recentred first ([`Bench::recentre`]), so the step
-    /// never crosses it. Gives the counts it turned, signed.
+    /// keeps, and switch its torque off. A step whose way passes the seam
+    /// is refused and moves nothing: the seam is Set Up's hard bound
+    /// (Norm 216 on #3198). Gives the counts it turned, signed.
     pub(super) fn free_step(&mut self, id: u8, travel_counts: i32) -> Result<i32, String> {
-        self.free_step_at(id, travel_counts, false)
-    }
-
-    /// [`Bench::free_step`], `guarded` ([`guard`]) or not.
-    pub(super) fn free_step_at(
-        &mut self,
-        id: u8,
-        travel_counts: i32,
-        guarded: bool,
-    ) -> Result<i32, String> {
         if f64::from(travel_counts.abs()) > geometry::counts_of(MAX_UNSET_JOG_DEG).round() {
             return Err(format!(
                 "a step is at most {MAX_UNSET_JOG_DEG}° while Set Up runs"
@@ -1158,20 +1047,14 @@ impl Bench {
         }
         self.need_store()?;
         self.found(&[id], false)?;
-        let mut present = self.read_one(id)?;
-        let mut mv = geometry::raw_move(present, travel_counts);
+        let present = self.read_one(id)?;
+        let mv = geometry::raw_move(present, travel_counts);
         if mv.crosses_seam {
-            self.recentre(id)?;
-            present = self.read_one(id)?;
-            mv = geometry::raw_move(present, travel_counts);
+            let (_, axis) = self.axis(id);
+            let step = f64::from(travel_counts);
+            return Err(seam_refusal(id, axis.as_ref(), present, step));
         }
-        let row = match guarded {
-            true => {
-                self.guarded_move(id, &mv)?;
-                self.guarded_make(id, present, &mv)?
-            }
-            false => self.make(id, present, &mv, Pace::Top)?,
-        };
+        let row = self.make(id, present, &mv, Pace::Top)?;
         Ok(i32::from(row.to_raw) - i32::from(present))
     }
 
@@ -1185,6 +1068,31 @@ impl Bench {
             (_, Some(a)) => a,
             _ => return Err(format!("servo on bus ID {id} isn't set up")),
         };
+        self.centre_axis(id, axis)
+    }
+
+    /// [`Bench::centre`] for limits `limits_deg` the servo on `id` doesn't
+    /// keep yet: Set Up's Check puts each seam where the reference limits
+    /// want it, before Limits (Norm 216 on #3198). Needs its zero and
+    /// direction.
+    pub(super) fn centre_within(&mut self, id: u8, limits_deg: [f64; 2]) -> Result<(), String> {
+        let axis = self.servo(id).and_then(|(role, s)| {
+            let mut with = match role {
+                Role::Rotation => s.rotation.clone(),
+                Role::Tilt => s.tilt.clone(),
+            };
+            with.limits_deg = Some(limits_deg);
+            with.axis(role)
+        });
+        match axis {
+            Some(a) => self.centre_axis(id, a),
+            None => Err(format!("servo on bus ID {id} has no zero or direction yet")),
+        }
+    }
+
+    /// Put the seam of the servo on `id`, set up as `axis`, in the middle
+    /// of its gap ([`Bench::centre`]).
+    fn centre_axis(&mut self, id: u8, axis: Axis) -> Result<(), String> {
         let mut reached = axis;
         let centred = (self.ctl).centre_seam_kept(id, &axis, |a| reached = *a);
         let turn = i32::from(geometry::COUNTS_PER_TURN);
@@ -1192,11 +1100,9 @@ impl Bench {
         if shift != 0 {
             self.shift_kept(id, shift)?;
         }
-        self.after_move(id)?;
         // A failed step may have come after a recentring the servo made but
         // never answered: its counts can't be trusted, so they are dropped.
         if let Err(e) = centred {
-            self.wind_lost(id);
             self.update_kept(|s| s.forget(id))?;
             return Err(format!(
                 "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
@@ -1238,43 +1144,25 @@ impl Bench {
     /// test's turns are: the rotation turns only with the tilt at 0, and
     /// every move is planned before any is made, so a refusal moves
     /// nothing.
-    /// [`turn::ordered_move`] with each servo's way to its angle kept
-    /// before anything moves (#3099): a refusal moves nothing, and the
-    /// moves kept are cleared after. `raws` are the tilt's then the
-    /// rotation's readings.
-    pub(super) fn kept_ordered_move(
+    /// [`turn::ordered_move`], with both servos limp where they stand
+    /// after a missed arrival (Norm 200 on #3182), one this move never
+    /// drove included: another command may have left it holding.
+    pub(super) fn ordered_move(
         &mut self,
         stand: &Stand,
         ids: Ids,
-        raws: [u16; 2],
         to: Angles,
-    ) -> Result<Result<Vec<Leg>, Refused>, String> {
-        let ways = [
-            (Role::Tilt, raws[0], to.tilt_deg),
-            (Role::Rotation, raws[1], to.rotation_deg),
-        ];
-        for (role, raw, deg) in ways {
-            if let Ok(mv) = stand.axis(role).plan(raw, deg) {
-                self.before_move(ids.of(role), mv.travel_counts)?;
-            }
-        }
+    ) -> Result<Vec<Leg>, Refused> {
         let legs = turn::ordered_move(&mut self.ctl, stand, ids, to);
         if let Err(Refused::Missed(_)) = legs {
-            // Both servos limp where they stand (Norm 200 on #3182), one
-            // this move never drove included: another command may have
-            // left it holding.
             let _ = self.ctl.torque_off(&[ids.tilt, ids.rotation]);
         }
-        for id in [ids.tilt, ids.rotation] {
-            self.after_move(id)?;
-        }
-        Ok(legs)
+        legs
     }
 
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
         let s = self.stand_for(id)?.clone();
-        self.guard(s.rotation.bus_id)?;
         let stand = s.stand().expect("stand_for gives a stand set up");
         let ids = Ids {
             tilt: s.tilt.bus_id,
@@ -1360,7 +1248,7 @@ impl Bench {
                 )
             }
         };
-        let legs = (self.kept_ordered_move(&stand, ids, raws, to)?).map_err(|e| match e {
+        let legs = (self.ordered_move(&stand, ids, to)).map_err(|e| match e {
             Refused::Plan(role, e) => refusal(role, e),
             Refused::Seam(role) => {
                 seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
@@ -1420,12 +1308,12 @@ impl Bench {
                 .store
                 .clone()
                 .ok_or("no settings folder (set TIMEGRAPHER_CONFIG_DIR)")?;
-            let key = self.info.key.clone();
+            let info = self.info.clone();
             let (changed, s) = StandStore::update_at(&p, |s| {
                 let servo = s
                     .stands
                     .iter_mut()
-                    .filter(|st| st.controller == key)
+                    .filter(|st| info.has(&st.controller))
                     .find_map(|st| {
                         if st.rotation.bus_id == id {
                             Some(&mut st.rotation)
@@ -1447,7 +1335,7 @@ impl Bench {
             self.stands = s
                 .stands
                 .into_iter()
-                .filter(|st| st.controller == self.info.key)
+                .filter(|st| self.info.has(&st.controller))
                 .collect();
         }
         Ok(Renamed {
@@ -1488,11 +1376,6 @@ impl Bench {
         };
         if !(1..=MAX_WIGGLES).contains(&times) {
             return Err(format!("a wiggle is made 1 to {MAX_WIGGLES} times"));
-        }
-        // A wiggle isn't a guarded step: the rotation, while its cable
-        // wind isn't known, jogs only by guarded steps (Norm 201).
-        if self.rotation_unknown(id) {
-            self.guard(id)?;
         }
         self.found(&[id], false)?;
         let (_, axis) = self.axis(id);
@@ -1594,16 +1477,6 @@ fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo,
         },
     }
 }
-
-#[path = "bench_guard.rs"]
-mod guard;
-#[path = "bench_kept.rs"]
-mod kept;
-pub(crate) use guard::guarded_size;
-#[cfg(test)]
-pub(crate) use guard::STALLED_WORDS;
-pub(crate) use kept::{say_so, ConfirmZero};
-pub use kept::{WindConfirm, WindRow, Winds};
 
 #[cfg(test)]
 #[path = "bench_tests.rs"]

@@ -44,6 +44,7 @@ pub fn schema_version(kind: &str) -> u32 {
         "session" => 5,
         "analyze" => timegrapher_core::analyze_doc::VERSION,
         "doctor" => 2,
+        "stand" => 2,
         "regress-holdout" => 2,
         _ => SCHEMA_VERSION,
     }

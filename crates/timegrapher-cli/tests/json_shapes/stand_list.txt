@@ -8,6 +8,7 @@ controllers[].stands array
 controllers[].stands[].rotation_bus_id number
 controllers[].stands[].set_up bool
 controllers[].stands[].tilt_bus_id number
+controllers[].told_apart bool
 controllers[].usb_product_id null
 controllers[].usb_vendor_id null
 input object

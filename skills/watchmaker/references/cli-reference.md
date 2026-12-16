@@ -86,10 +86,13 @@ timegrapher devices [--json]
 ```
 
 Lists sound inputs. JSON body: `devices`: list of
-`{ id, name, manufacturer, is_default, default_config, supported }`,
+`{ id, name, manufacturer, is_default, default_config, supported, kept_id, sure }`,
 where each config is `{ min_channels, max_channels, min_sample_rate, max_sample_rate,
-sample_format }`. `input.host` names the audio system (ALSA, CoreAudio,
-WASAPI).
+sample_format }`. `kept_id` is the id to keep an input by: on Linux a USB
+card's input by its USB port path (`alsa:usb:1-2,DEV=0`, which `--device`
+takes), so identical microphones keep their place after a restart; `sure`
+is false where it can't be told from a twin. `input.host` names the audio
+system (ALSA, CoreAudio, WASAPI).
 
 Needs a build with the default `live` feature.
 
@@ -539,7 +542,7 @@ the watch about its dial axis) and a tilt servo. Full contract in
 `docs/reference/agent-interface.md`, `stand`.
 
 ```
-timegrapher stand list                       controllers on this computer; serial_number null = the board reports none (known by its port)
+timegrapher stand list                       controllers on this computer; serial_number null = the board reports none (known by its USB port path on Linux, its port elsewhere); told_apart false = check which stand it is
 timegrapher stand read                       each servo's raw count, torque, faults, role and angle; moves nothing
 timegrapher stand read --every 20 --for 10   the same, every 20 ms for 10 s; with --json one document per line, each with elapsed_ms
 timegrapher stand jog --id 2 5               one servo 5° (negative the other way), then torque off
@@ -552,7 +555,9 @@ timegrapher stand wiggle --id 2 --times 3    a few degrees and back, to see or h
 Every move ends with the torque off. Ask the person before any action
 that moves a stand: a watch is on it. A refused move moves nothing and
 says what to do; from the gap between a servo's limits, jog it back the
-way the message names. A servo not yet set up moves only by small jogs
+way the message names. A move that starts but doesn't arrive is not a
+refusal: it exits 1 with both servos' torque off where they stopped, so
+`read` before the next move (#3187). A servo not yet set up moves only by small jogs
 and wiggles. If the stands' settings file can't be read (`store_error`),
 only `list`, `read` and `release` work. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
 trying commands without hardware.

@@ -2462,7 +2462,9 @@ a time, never while that station listens or a look runs; and **Set
 Up…**, which opens the Set Up sheet for the station's stand (Set Up a
 stand, below), refused as Wiggle is and while another stand is being
 set up, its hover saying why. The caption
-says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
+says "Not set up yet.", "Set up." (either followed, while the station
+listens, by "Stop Listen first: a stand doesn't move while its station
+listens.", so why both buttons are greyed shows without a hover, #3216), "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps
 its stand by its controller's USB serial number, or its port where the
@@ -2542,7 +2544,7 @@ stand is; every move is core's (`stand::setup`), and nothing moves
 until a button asks; the servos move only under power, from the jogs,
 and no text asks anyone to turn a servo or the head by hand (Norm 201 on
 #3099). Its steps are named across the top, **Motors · Match · Check ·
-Reach · Limits** (or **Motors · Reach · Teach**), the one under way in
+Limits** (or **Motors · Teach**), the one under way in
 the text colour, those done in the secondary, those to come faint.
 **Motors** moves each servo a few degrees each way in turn ("Servo on
 bus ID 1 is moving now, a few degrees each way.") and asks what it did:
@@ -2556,8 +2558,16 @@ Motors lead to Teach. **Match** draws the reference stand at 6D (in the
 user's Position Names setting), to scale from the dimensioned model on
 #3030, with the rotation-to-tilt lead in one fixed green shape between
 its two ports so you know which lead to look at (nothing simulated, plan
-#3198), the view turned by
-a drag and back by a double-click; the stand is jogged until it matches
+#3198): out of the top of the tilt servo and arching over to the
+rotation servo's top and down its back, as on the owner's stand
+(#3216); the rotation winds it smoothly round the axis on a cylinder
+in front of the rotation servo, so it never folds back. The drawing is as big as the window lets it be: as tall as the
+sheet's other rows leave room for, and up to 1.4 times as wide (at 2560
+× 1440 about 1530 × 1080 points), never under 460 × 160, and the stand
+fills 85% of it across its narrower way, framed again at each view,
+on the desk's colour with no horizon. The view turns
+with the hand on a drag (the stand's near side follows it) and back on
+a double-click; the stand is jogged until it matches
 and **It Matches** keeps where both servos are as their 0°. **Jog**: a
 row per servo, Rotation (**Anticlockwise**, **Clockwise**) and Tilt
 (**Clamp Away From You**, **Clamp Toward You**); **Step** 0.1°, 1°, 5° or
@@ -2567,35 +2577,27 @@ tilt; Space stops). **Check** turns the rotation 45° clockwise, as seen
 from the front, then the tilt 45° clamp toward you, the drawing showing
 where each should be, and asks: **Yes** goes on; **It Went the Other
 Way** turns it back, flips that servo's direction and moves it again;
-**Something Else** goes back to Motors. **Reach** (#3099) draws the
-stand as the software holds it (`held_view`, the one place the held
-state is drawn), from behind on the right (yaw 140°, pitch 25°, back to
-that on a double-click), and reads it back under the drawing in core's
-words (`read_back_words`: "Read: rotation +340° (0 full turns), tilt
-0°.", then "That is …" when the angles name a position); only the
-rotation's jog row shows, its jogs guarded (`SetUp::guarded`): Step 0.1°
-or 1° and Speed Slow only, out to 350° each way not yet kept; a step that
-doesn't arrive within 300 ms, or reports a fault, stops with its torque
-off, says "It stopped: the tilt cable may be taut that way. Jog back the
-way it came.", and refuses that way and **Reach Here** until one jog back.
-**Reach Here** keeps the rotation's followed angle as its reach that way,
-with its full turns; a line beside it gives what is kept each way, and
-core's `wound_warning` shows while the rotation is wound a full turn or
-more. **Next** (greyed until both ways are kept) goes on to Limits, or
-on a stand built differently to Teach. **Limits** keeps each servo's two
+**Something Else** goes back to Motors. Check's drawing starts from the
+home view, whatever Match's was dragged to. Each Yes puts that servo's
+encoder seam where the reference limits want it (the rotation's at
++191.25°, between two of the 16 poise stops; the tilt's at 180°) and
+turns it back to 6D; the last goes on to Limits. **Limits** keeps each servo's two
 ends, each a field typed in degrees from 6D or filled by its **Set
 Here** from where the servo is now (**Now**), with the jog rows; under
 them core's reach check names each position and Dynamic Poise stop the
 limits miss, or says "These limits reach every position and poise
-stop."; the reach kept and the wound warning show under the jog rows;
-the rotation's jogs stop 10° inside the reach; **Finish** (greyed until all four are numbers the reach check
+stop."; **Finish** (greyed until all four are numbers the reach check
 takes) keeps them, puts each servo's encoder seam in the middle of its
 gap and turns the stand back to 6D; the sheet then says it is set up and
-**Close** becomes **Done**. After Match, jogs go freely past any limits
-kept before, along each servo's counts. Each servo's limits span less
-than a full turn, leaving a gap of at least 10° (`MIN_GAP_DEG`), because
-the app reads one turn of the encoder; the stand's reach can be wider
-(about 340° each way on the reference stand). **Teach**, for a stand
+**Close** becomes **Done**. Match recentres both servos where they
+stand, moving nothing, so each seam lies half a turn from 6D. After
+Match, jogs go freely past any limits kept before, along each servo's
+counts (the tilt's only out to ±90°, its reference limits), but no
+jog in Set Up crosses a seam: one that would is refused
+and moves nothing (plan #3198), so one reading of each servo gives its
+angle and no turn is counted. Each servo's limits span less than a full
+turn, leaving a gap of at least 10° (`MIN_GAP_DEG`), because the app
+reads one turn of the encoder. **Teach**, for a stand
 built differently: the jog rows' buttons are **−** and **+**, by the
 angle the rows show; a row per position (the ten, in the user's Position
 Names setting), each **Saved** with both servos' angles or **Not yet**,
@@ -2604,15 +2606,7 @@ taught this way doesn't turn the watch in a test yet: a test begun on it
 says the stand can't turn the watch and goes on by hand. A stand set up
 before that now reads outside its limits opens on that first: core's
 words naming the button that brings it back, the jog rows, then "It is
-back between its limits." and **Go On to Motors**. The sheet follows
-the cable wind (#3099) every `FOLLOW_EVERY` and core keeps it. When the
-sheet opens on a kept cable wind that another turn could also explain,
-core's question heads the sheet over the held state drawn and read back,
-with a button per turn within reach and **It's at …, Cable Unwound**
-(naming 6 down in the user's names; "It's Where Teaching Started, Cable Unwound" on
-a stand built differently); while the rotation's cable wind isn't known,
-core's words say so and the rotation's guarded jogs show there, to jog it
-back before that button. Close, or Settings closing, ends the
+back between its limits." and **Go On to Motors**. Close, or Settings closing, ends the
 sheet and keeps what was done; the stands' settings file is written as
 each step is answered.
 

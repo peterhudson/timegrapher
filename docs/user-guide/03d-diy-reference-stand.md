@@ -62,9 +62,10 @@ has a 44 mm spacer on its riser.
 | **Tilt cable** | Rotation servo to the tilt servo. | The rotation winds it round. Route it so it can't wrap round the riser or the controller cable. It can snag on the cradle. |
 | **Microphone cable** | Brass cap to computer. | It winds with the rotation too. Leave it slack. |
 
-**Reach:** the reference stand rotates about 340° clockwise and about
-340° anticlockwise from 6D, with the tilt cable unwound at 6D, before the
-tilt cable is taut. Set Up's limits sit inside that (chapter 3c).
+**Rotation range:** with the tilt cable unwound at 6D, the reference
+stand's rotation turns from −163.75° to +186.25°, well inside the
+roughly 340° each way it could turn before the tilt cable is taut
+(chapter 3c).
 
 ## Giving Each Servo Its Own Bus ID
 

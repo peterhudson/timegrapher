@@ -1,18 +1,15 @@
 //! Set Up a motorised stand (#3030, S7a, S7b and S8), from its station's
-//! Stand row: a sheet with the steps Motors · Match · Check · Reach ·
-//! Limits, or Motors · Reach · Teach for a stand built differently.
+//! Stand row: a sheet with the steps Motors · Match · Check · Limits, or
+//! Motors · Teach for a stand built differently.
 //! **Motors** moves each servo a few degrees each way in turn and asks
 //! what it did, which gives the servos' roles; or **Copy From Another
 //! Stand** takes them from a stand set up already. **Match** shows the
 //! reference stand drawn at its rest pose (6D) and jogs the real one until
 //! it matches; It Matches keeps both zeros. **Check** turns each servo 45°
-//! and asks whether it went as the drawing shows. **Reach** jogs the
-//! rotation slowly each way until the tilt cable is just taut and keeps
-//! how far it went, with its full turns (#3099, Norm 201; `stand_reach.rs`).
-//! **Limits** keeps each
+//! and asks whether it went as the drawing shows. **Limits** keeps each
 //! servo's ends, set by jogging to them or typed, and names any position
 //! they miss. **My Stand Is Built Differently**, chosen on Motors, teaches
-//! the stand each position, after Reach, instead of Match, Check and
+//! the stand each position, instead of Match, Check and
 //! Limits (variant B, `stand_teach.rs`). A stand set up before that now stands outside its
 //! limits is first jogged back between them.
 //!
@@ -33,8 +30,7 @@ use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
     self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, TaughtRow,
-    WindChoice, WindQuestion, ANTICLOCKWISE, CHECKS, CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU,
-    CLOCKWISE, GUARDED_STEPS_DEG, JOG_STEPS_DEG,
+    ANTICLOCKWISE, CHECKS, CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU, CLOCKWISE, JOG_STEPS_DEG,
 };
 
 #[path = "stand_checks.rs"]
@@ -44,10 +40,6 @@ use checks::{check_step, finished_lines, finished_step, limits_step, outside_ste
 #[path = "stand_teach.rs"]
 mod teach;
 use teach::{differently_button, taught_finished_step, teach_jogs, teach_step, TEACH_STEPS};
-
-#[path = "stand_reach.rs"]
-mod reach;
-use reach::{held_view, reach_step};
 
 /// What the sheet asks its thread to do.
 #[derive(Debug, PartialEq)]
@@ -76,16 +68,6 @@ enum Ask {
     /// Finish a stand built differently: keep its limits, put each seam
     /// in its gap.
     FinishTaught(PositionNames),
-    /// The person answered how the stand's kept cable wind stands.
-    ConfirmWind(WindChoice),
-    /// The person jogged the stand to 6 down (or where teaching started),
-    /// the tilt cable unwound.
-    ConfirmZero,
-    /// The person jogged the rotation slowly until the tilt cable is just
-    /// taut: keep that as its reach that way (#3099).
-    Reach,
-    /// The sheet comes to the Reach step (true) or leaves it (Norm 201).
-    ReachStep(bool),
 }
 
 /// What the thread answers: the stand opened (its two servos), or the
@@ -108,24 +90,6 @@ enum Answer {
     At(Option<[f64; 2]>),
     /// The positions to teach, each saved or not yet.
     Taught(Vec<TaughtRow>),
-    /// What the person is asked of the kept cable winds, and each one
-    /// that isn't known, if any (#3099).
-    Winds(Option<WindQuestion>, Option<String>),
-    /// The rotation's reach recorded so far, anticlockwise then
-    /// clockwise from 6D.
-    Reached(Result<[Option<f64>; 2], String>),
-    /// Where the software holds the stand, rotation then tilt from 6 down
-    /// with their full turns, if it is known or waits for a confirm;
-    /// what to do while the rotation is wound a full turn or more; and
-    /// whether the rotation's jogs are guarded (Norm 201).
-    Held {
-        angles: Option<[f64; 2]>,
-        wound: Option<String>,
-        guarded: bool,
-        /// On the Reach step at the edge of the jog, why it goes no
-        /// further (Hugh 178).
-        edge: Option<String>,
-    },
 }
 
 /// What the thread is doing now.
@@ -146,10 +110,6 @@ enum Busy {
     Starting,
     /// Saving where the stand stands as this position.
     Saving(Position),
-    Confirming,
-    Reaching,
-    /// Coming to this step, the Reach step's guard set as it needs.
-    Entering(Step),
 }
 
 /// The sheet's step.
@@ -160,13 +120,10 @@ enum Step {
     /// Showing the servo at this index of the two, and asking what it did.
     Motors(usize),
     Match,
-    /// Both zeros kept: Check, Reach and Limits come next.
+    /// Both zeros kept: Check and Limits come next.
     Matched,
     /// Check's move of the servo at this index of [`CHECKS`].
     Check(usize),
-    /// The rotation jogged slowly each way until the tilt cable is just
-    /// taut, and its reach kept.
-    Reach,
     Limits,
     /// A stand built differently: jog to each position and save it.
     Teach,
@@ -175,7 +132,7 @@ enum Step {
 }
 
 /// The steps as the sheet's header names them.
-const STEPS: [&str; 5] = ["Motors", "Match", "Check", "Reach", "Limits"];
+const STEPS: [&str; 4] = ["Motors", "Match", "Check", "Limits"];
 
 /// What holds a jog: a button (by role and way) or an arrow key.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -213,8 +170,9 @@ pub(crate) struct StandSetup {
     speed: Speed,
     held: Option<Held>,
     drawing: Option<StandDrawing>,
-    /// The drawing's height now: stepped down to fit a short window.
-    drawing_h: f32,
+    /// The drawing's size now: as much of the window as the sheet's other
+    /// rows leave ([`drawing_fit`]).
+    drawing_size: Vec2,
     /// Both servos' angles from rest after Match, rotation then tilt.
     angles: Option<[f64; 2]>,
     /// The limits as typed or set here.
@@ -230,33 +188,29 @@ pub(crate) struct StandSetup {
     differently: bool,
     /// The positions to teach, each saved or not yet.
     taught: Vec<TaughtRow>,
-    /// What the person is asked to confirm of the kept cable wind, until
-    /// they do (#3099).
-    confirm: Option<WindQuestion>,
-    /// Each kept cable wind that isn't known, and what to do (Walter 205).
-    not_known: Option<String>,
-    /// The rotation's reach, anticlockwise then clockwise from 6D, as
-    /// far as it is recorded (#3099).
-    pub(super) reach: [Option<f64>; 2],
-    /// Where the software holds the stand, rotation then tilt, with their
-    /// full turns: drawn and read back for the person to compare.
-    held_at: Option<[f64; 2]>,
-    /// What to do while the rotation is wound a full turn or more.
-    wound: Option<String>,
-    /// The rotation's jogs are guarded: Slow, and steps of at most 1°.
-    guarded: bool,
-    /// On the Reach step at the edge of the jog, why it goes no further.
-    edge: Option<String>,
-    /// The held state drawn ([`held_view`]), seen from behind on the right.
-    held_drawing: Option<StandDrawing>,
 }
 
-/// The sheet's width, and the drawing's heights in it: the tallest that
-/// lets the whole sheet fit the window, else the shortest.
+/// The sheet's width while it shows no drawing, and the least the drawing
+/// takes.
 const SETUP_W: f32 = 460.0;
-const DRAWING_H: [f32; 4] = [340.0, 280.0, 220.0, 160.0];
-/// Room kept between the sheet and the window's top and bottom edges.
+/// The drawing's least height, its widest shape (width over height) and
+/// its tallest (height over width).
+const DRAWING_MIN_H: f32 = 160.0;
+const DRAWING_WIDE: f32 = 1.4;
+const DRAWING_TALL: f32 = 0.75;
+/// Room kept between the sheet and the window's edges.
 const SHEET_ROOM: f32 = 12.0;
+
+/// The drawing's size in a `window`, when the sheet's margins and other
+/// rows take `chrome`: as tall as the window lets it be, so the person can
+/// match small details (#3216), and as wide as that wants, up to the
+/// window's width.
+fn drawing_fit(window: Vec2, chrome: Vec2) -> Vec2 {
+    let room = window - Vec2::splat(2.0 * SHEET_ROOM) - chrome;
+    let tall = room.y.max(DRAWING_MIN_H);
+    let w = (tall * DRAWING_WIDE).clamp(SETUP_W, room.x.max(SETUP_W));
+    Vec2::new(w, tall.min(w * DRAWING_TALL)).floor()
+}
 
 /// The words of the Motors answers, as #3030 gives them.
 const DIDS: [(Did, &str); 3] = [
@@ -272,7 +226,7 @@ const MATCH_WORDS: &str = "Jog the stand until it looks like the drawing: the si
 /// The words once It Matches keeps the zeros; `zero` is 6D as the user
 /// names positions.
 fn matched_words(zero: &str) -> String {
-    format!("{zero} is kept as angle 0 for both servos. Check, Reach and Limits come next.")
+    format!("{zero} is kept as angle 0 for both servos. Check and Limits come next.")
 }
 
 fn check_hint(zero: &str) -> String {
@@ -290,13 +244,13 @@ const DONE_HINT: &str = "Close Set Up. The stand is set up.";
 /// The thread that holds the stand's controller while the sheet is open.
 fn run(
     id: StandId,
-    (name, names): (String, PositionNames),
+    name: String,
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
     stop: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
-    let mut s = match SetUp::open(&id, names) {
+    let mut s = match SetUp::open(&id) {
         Ok(s) => s,
         Err(e) => {
             let _ = answers.send(Answer::Opened(Err(e)));
@@ -312,33 +266,10 @@ fn run(
         limits: s.kept_limits(),
     });
     let _ = answers.send(Answer::WasTaught(s.is_taught()));
-    let _ = answers.send(Answer::Winds(s.wind_question(), s.wind_not_known()));
-    let kept = s.kept_reach().map_or([None; 2], |r| r.map(Some));
-    let _ = answers.send(Answer::Reached(Ok(kept)));
     let _ = answers.send(Answer::Opened(Ok(s.servos())));
     ctx.request_repaint();
-    let _ = answers.send(held(&s));
-    let mut at = (s.angles(), s.held_angles());
-    loop {
-        // Waiting for the person, the stand is read every tick, so a hand
-        // turn is followed through every full turn (#3099).
-        let ask = match asks.recv_timeout(setup::FOLLOW_EVERY) {
-            Ok(ask) => ask,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Err(e) = s.tick() {
-                    applog::info(&format!("stand set up: {e}"));
-                }
-                if (s.angles(), s.held_angles()) != at {
-                    at = (s.angles(), s.held_angles());
-                    if answers.send(Answer::At(at.0)).is_err() || answers.send(held(&s)).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                continue;
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        };
+    let mut at = s.angles();
+    while let Ok(ask) = asks.recv() {
         let answer = match ask {
             Ask::Show(bus_id) => Answer::Done(s.show(bus_id)),
             Ask::KeepRoles(r) => Answer::Done(s.keep_roles(r)),
@@ -349,11 +280,11 @@ fn run(
             } => {
                 // The picture moves with the stand through the hold
                 // (Walter 211 on #3145).
-                let seen = |s: &SetUp| {
-                    if (s.angles(), s.held_angles()) != at {
-                        at = (s.angles(), s.held_angles());
-                        let _ = answers.send(Answer::At(at.0));
-                        let _ = answers.send(held(s));
+                let seen = |s: &mut SetUp| {
+                    let now = s.angles();
+                    if now != at {
+                        at = now;
+                        let _ = answers.send(Answer::At(at));
                         ctx.request_repaint();
                     }
                 };
@@ -368,36 +299,17 @@ fn run(
             Ask::BuiltDifferently => Answer::Done(s.built_differently()),
             Ask::Teach(p) => Answer::Done(s.teach(p)),
             Ask::FinishTaught(names) => Answer::Finished(s.finish_taught(names)),
-            Ask::ConfirmWind(choice) => Answer::Done(s.confirm_wind_as(&choice)),
-            Ask::ConfirmZero => Answer::Done(s.confirm_zero()),
-            Ask::Reach => Answer::Reached(s.reach_here()),
-            Ask::ReachStep(on) => {
-                s.reach_step(on);
-                Answer::Done(Ok(()))
-            }
         };
-        at = (s.angles(), s.held_angles());
+        at = s.angles();
         if answers.send(answer).is_err()
-            || answers.send(Answer::At(s.angles())).is_err()
-            || answers.send(held(&s)).is_err()
+            || answers.send(Answer::At(at)).is_err()
             || answers.send(Answer::Taught(s.taught())).is_err()
-            || (answers.send(Answer::Winds(s.wind_question(), s.wind_not_known()))).is_err()
         {
             break;
         }
         ctx.request_repaint();
     }
     // Dropping `s` switches the torque off where the stand is.
-}
-
-/// Where the software holds the stand, and what goes with it.
-fn held(s: &SetUp) -> Answer {
-    Answer::Held {
-        angles: s.held_angles(),
-        wound: s.wound_warning(),
-        guarded: s.guarded(Role::Rotation),
-        edge: s.reach_edge_words(),
-    }
 }
 
 /// The words for a Motors answer that gives no roles.
@@ -416,18 +328,13 @@ fn roles_fault_words(f: RolesFault) -> String {
 impl StandSetup {
     /// Open stand `id`, titled `title`: the thread opens its controller
     /// now.
-    fn open(
-        ctx: &egui::Context,
-        id: StandId,
-        title: String,
-        (name, names): (String, PositionNames),
-    ) -> StandSetup {
+    fn open(ctx: &egui::Context, id: StandId, title: String, name: String) -> StandSetup {
         let (mut sheet, asked, answered) = StandSetup::new(title);
         sheet.id = Some(id.clone());
         let (stop, ctx) = (Arc::clone(&sheet.stop), ctx.clone());
         std::thread::Builder::new()
             .name("stand set up".into())
-            .spawn(move || run(id, (name, names), asked, answered, stop, ctx))
+            .spawn(move || run(id, name, asked, answered, stop, ctx))
             .ok();
         sheet
     }
@@ -452,7 +359,7 @@ impl StandSetup {
             speed: Speed::Medium,
             held: None,
             drawing: None,
-            drawing_h: DRAWING_H[0],
+            drawing_size: Vec2::new(SETUP_W, DRAWING_MIN_H),
             angles: None,
             // The reference stand's limits until a stand's own are kept
             // (plan #3198, step 1).
@@ -462,14 +369,6 @@ impl StandSetup {
             missed: Vec::new(),
             differently: false,
             taught: Vec::new(),
-            confirm: None,
-            not_known: None,
-            reach: [None; 2],
-            held_at: None,
-            wound: None,
-            guarded: false,
-            edge: None,
-            held_drawing: None,
         };
         (sheet, asked, answered)
     }
@@ -544,33 +443,6 @@ impl StandSetup {
                     self.taught = rows;
                     self.busy = was;
                 }
-                Answer::Winds(question, not_known) => {
-                    self.confirm = question;
-                    self.not_known = not_known;
-                    self.busy = was;
-                }
-                Answer::Reached(Ok(reach)) => {
-                    self.reach = reach;
-                    self.busy = if was == Some(Busy::Reaching) {
-                        None
-                    } else {
-                        was
-                    };
-                    self.fault = None;
-                }
-                Answer::Reached(Err(e)) => self.refusal(&e),
-                Answer::Held {
-                    angles,
-                    wound,
-                    guarded,
-                    edge,
-                } => {
-                    self.held_at = angles;
-                    self.wound = wound;
-                    self.guarded = guarded;
-                    self.edge = edge;
-                    self.busy = was;
-                }
                 Answer::Opened(Err(e)) => {
                     self.fault = Some(format!("Couldn't open the stand: {e}."))
                 }
@@ -596,15 +468,12 @@ impl StandSetup {
                 self.ask(Ask::BuiltDifferently, Busy::Starting)
             }
             Some(Busy::Keeping) => self.step = Step::Match,
-            // Built differently, the reach is recorded before teaching.
-            Some(Busy::Starting) => self.enter(Step::Reach),
+            Some(Busy::Starting) => self.step = Step::Teach,
             Some(Busy::Matching) => self.step = Step::Matched,
             Some(Busy::Jogging) if self.step == Step::Outside => {
                 self.ask(Ask::Outside, Busy::Looking)
             }
             Some(Busy::Returning(role, seen)) => self.returned(role, seen),
-            Some(Busy::Confirming) => self.confirm = None,
-            Some(Busy::Entering(step)) => self.step = step,
             _ => {}
         }
     }
@@ -612,6 +481,12 @@ impl StandSetup {
     /// Check's move `n` of [`CHECKS`].
     fn check(&mut self, n: usize) {
         self.step = Step::Check(n);
+        // Check asks what the move did as seen from the front: the drawing
+        // starts from its own view, whatever Match was turned to (Walter
+        // 227 on #3223).
+        if let Some(d) = &mut self.drawing {
+            d.turn_home();
+        }
         let role = CHECKS[n];
         self.ask(Ask::Check(role), Busy::Checking(role));
     }
@@ -630,19 +505,13 @@ impl StandSetup {
         let n = CHECKS.iter().position(|r| *r == role).unwrap_or(0);
         match seen {
             Seen::Yes if n + 1 < CHECKS.len() => self.check(n + 1),
-            Seen::Yes => self.enter(Step::Reach),
+            Seen::Yes => self.step = Step::Limits,
             Seen::OtherWay => self.check(n),
             Seen::SomethingElse => {
                 self.did = [None, None];
                 self.show(0);
             }
         }
-    }
-
-    /// Come to `step`: on the Reach step the rotation's jog is guarded and
-    /// goes out to its reach; off it, it stays inside (Norm 201).
-    fn enter(&mut self, step: Step) {
-        self.ask(Ask::ReachStep(step == Step::Reach), Busy::Entering(step));
     }
 
     /// What the user saw servo `n` do.
@@ -673,9 +542,6 @@ impl StandSetup {
             return;
         }
         self.stop.store(false, Ordering::Relaxed);
-        if self.guarded {
-            guard_jogs(self);
-        }
         let step_deg = sign * self.jog_step;
         let speed = self.speed;
         self.ask(
@@ -811,8 +677,7 @@ impl TimegrapherApp {
         let named = self.stand_name(&id).unwrap_or_else(|| "Stand".into());
         let title = format!("Set Up {named} · {}", self.station_title(i));
         applog::info(&format!("{title}: {}", id.detail()));
-        let names = self.position_names;
-        self.stands.setup = Some(StandSetup::open(ctx, id, title, (named, names)));
+        self.stands.setup = Some(StandSetup::open(ctx, id, title, named));
     }
 
     /// The name the last look gave stand `id`, if it found it.
@@ -860,20 +725,25 @@ impl TimegrapherApp {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         let mut close = false;
+        // Match and Check draw the stand: the sheet is sized to the window
+        // for them.
+        let drawn = matches!(s.step, Step::Match | Step::Check(_));
+        let width = match drawn {
+            true => s.drawing_size.x,
+            false => SETUP_W,
+        };
         let modal = theme::sheet(egui::Id::new("set up a stand")).show(ctx, |ui| {
-            ui.set_width(SETUP_W);
+            ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.label(RichText::new(&s.title).font(theme::semibold(16.0)));
             steps_line(ui, s.step, s.differently);
             ui.add_space(4.0);
-            confirm_line(ui, s, names);
             match s.step {
                 Step::Outside => outside_step(ui, s, names),
                 Step::Motors(n) => motors(ui, s, n, &copies),
                 Step::Match => match_step(ui, s, names),
                 Step::Matched => matched(ui, s, names),
                 Step::Check(n) => check_step(ui, s, n, names),
-                Step::Reach => reach_step(ui, s, names),
                 Step::Limits => limits_step(ui, s, names),
                 Step::Teach => teach_step(ui, s, names),
                 Step::Finished if s.differently => taught_finished_step(ui, s),
@@ -888,13 +758,11 @@ impl TimegrapherApp {
             ui.add_space(6.0);
             close = setup_buttons(ui, s);
         });
-        // A short window: the drawing steps down until the sheet fits.
-        if matches!(s.step, Step::Match | Step::Check(_) | Step::Reach) || confirm_drawn(s) {
-            let chrome = modal.response.rect.height() - s.drawing_h;
-            let room = ctx.content_rect().height() - 2.0 * SHEET_ROOM - chrome;
-            s.drawing_h = (DRAWING_H.into_iter())
-                .find(|h| *h <= room)
-                .unwrap_or(DRAWING_H[DRAWING_H.len() - 1]);
+        // The drawing takes what the window has left once the sheet's
+        // other rows are in.
+        if drawn {
+            let chrome = modal.response.rect.size() - s.drawing_size;
+            s.drawing_size = drawing_fit(ctx.content_rect().size(), chrome);
         }
         // The press on Set Up… lifts Settings to the top on the frame the
         // sheet first shows, so the sheet is kept above it; but not above
@@ -913,10 +781,7 @@ impl TimegrapherApp {
         let finished = (s.step == Step::Finished).then(|| s.id.clone()).flatten();
         // Closed while teaching, the stand is kept as being taught, so not
         // set up, though it was before (Walter 189).
-        let teaching = s.step == Step::Teach
-            || s.busy == Some(Busy::Starting)
-            || (s.differently
-                && (s.step == Step::Reach || matches!(s.busy, Some(Busy::Entering(_)))));
+        let teaching = s.step == Step::Teach || s.busy == Some(Busy::Starting);
         let left = (close && teaching).then(|| s.id.clone()).flatten();
         if close {
             s.let_go();
@@ -929,92 +794,6 @@ impl TimegrapherApp {
             self.stand_set_up(&id, false);
         }
     }
-}
-
-/// Asked when the sheet opens, while the person hasn't answered (#3099,
-/// Norm 192 section 3): the kept cable wind agrees with where the servos
-/// read, but another turn is within reach, so the person compares the
-/// stand with the held state drawn and read back, and says which it is;
-/// or jogs it to 6 down (on a stand built differently, to where teaching
-/// started) and says so. While the rotation's cable wind isn't known, its
-/// jogs here are guarded (Norm 201): no one turns a servo by hand. In
-/// order (Hugh 177 section 4): the held state drawn, its read-back, core's
-/// question, the guarded jogs, then the answers.
-fn confirm_line(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
-    if s.confirm.is_none() && s.not_known.is_none() {
-        return;
-    }
-    // The held state, its read-back, then the question just above its
-    // answers (Hugh 177 section 4).
-    if confirm_drawn(s) {
-        held_view(ui, s, names);
-    }
-    if let Some(words) = s.not_known.clone() {
-        ui.add(egui::Label::new(words).wrap());
-    }
-    let idle = s.busy.is_none() && s.servos.is_some();
-    let choices = s.confirm.clone().map_or(Vec::new(), |q| {
-        ui.add(egui::Label::new(q.words).wrap());
-        q.choices
-    });
-    if s.guarded && !jogs_shown(s.step) {
-        let jogs = match s.differently {
-            true => teach_jogs(),
-            false => jogs(names),
-        };
-        jog_controls(ui, s, &jogs[..1]);
-    }
-    ui.horizontal_wrapped(|ui| {
-        // Each answer a button (Walter 205): for the rotation, each turn
-        // within its reach.
-        for choice in choices {
-            if ui
-                .add_enabled(idle, theme::secondary(ui, &choice.label))
-                .on_hover_text("Go on from this cable wind")
-                .clicked()
-            {
-                s.ask(Ask::ConfirmWind(choice), Busy::Confirming);
-            }
-        }
-        // Hugh 169: a stand built differently goes back to where teaching
-        // started, not to 6D.
-        let (unwound, place) = match s.differently {
-            true => (
-                "It's Where Teaching Started, Cable Unwound".to_string(),
-                "where teaching started".to_string(),
-            ),
-            false => {
-                let rest = setup::rest_name(names);
-                (format!("It's at {rest}, Cable Unwound"), rest)
-            }
-        };
-        if ui
-            .add_enabled(idle, theme::secondary(ui, &unwound))
-            .on_hover_text(format!(
-                "You jogged it back to {place}, with the tilt cable wrapped round nothing"
-            ))
-            .clicked()
-        {
-            s.ask(Ask::ConfirmZero, Busy::Confirming);
-        }
-    });
-    ui.add_space(4.0);
-}
-
-/// The held state is drawn over the question: while it waits for the
-/// person's confirm, on a step with no drawing of its own.
-fn confirm_drawn(s: &StandSetup) -> bool {
-    s.confirm.is_some()
-        && s.held_at.is_some()
-        && !matches!(s.step, Step::Match | Step::Check(_) | Step::Reach)
-}
-
-/// Whether `step` shows the jog controls itself.
-fn jogs_shown(step: Step) -> bool {
-    matches!(
-        step,
-        Step::Outside | Step::Match | Step::Reach | Step::Limits | Step::Teach
-    )
 }
 
 /// The steps across the top, the one shown in the text colour, those
@@ -1031,12 +810,10 @@ fn steps_line(ui: &mut egui::Ui, step: Step, differently: bool) {
         Step::Outside => (0, false),
         Step::Motors(_) => (0, true),
         Step::Match => (1, true),
-        Step::Reach if differently => (1, true),
-        Step::Teach => (2, true),
+        Step::Teach => (1, true),
         Step::Matched => (2, false),
         Step::Check(_) => (2, true),
-        Step::Reach => (3, true),
-        Step::Limits => (4, true),
+        Step::Limits => (3, true),
         Step::Finished => (steps.len(), false),
     };
     ui.horizontal(|ui| {
@@ -1163,10 +940,11 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
         tilt_deg: rest.tilt_deg,
     };
     let drawing = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
-    let size = Vec2::new(SETUP_W, s.drawing_h);
-    drawing.show(ui, pose, size).on_hover_text(format!(
-        "The stand at {rest_name}. Drag to turn the view; double-click to turn it back."
-    ));
+    drawing
+        .show(ui, pose, s.drawing_size)
+        .on_hover_text(format!(
+            "The stand at {rest_name}. Drag to turn the view; double-click to turn it back."
+        ));
     jog_controls(ui, s, &jogs(names));
     let idle = s.busy.is_none();
     if ui
@@ -1181,13 +959,9 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
 }
 
 /// The jog buttons named by `jogs`, step and speed, and the arrow keys of
-/// those roles. While the rotation's jogs are guarded (Norm 201), only the
-/// steps up to 1° and Slow are offered.
+/// those roles.
 fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
     let pal = theme::pal(ui);
-    if s.guarded {
-        guard_jogs(s);
-    }
     jog_keys(ui, s, jogs);
     for (role, name, ways) in jogs {
         let role = *role;
@@ -1201,11 +975,7 @@ fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
     }
     ui.horizontal(|ui| {
         ui.add_sized([70.0, 20.0], egui::Label::new("Step"));
-        let offered: &[f64] = match s.guarded {
-            true => &GUARDED_STEPS_DEG,
-            false => &JOG_STEPS_DEG,
-        };
-        let steps: Vec<(u32, String)> = (offered.iter())
+        let steps: Vec<(u32, String)> = (JOG_STEPS_DEG.iter())
             .map(|d| ((d * 10.0).round() as u32, format!("{d}°")))
             .collect();
         let mut tenths = (s.jog_step * 10.0).round() as u32;
@@ -1224,26 +994,12 @@ fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
             (Speed::Medium, "Medium", hint),
             (Speed::Fast, "Fast", hint),
         ];
-        // Toward a taut cable, Slow only (Norm 201).
-        let offered = match s.guarded {
-            true => &all[..1],
-            false => &all[..],
-        };
-        theme::segmented(ui, &mut s.speed, offered);
+        theme::segmented(ui, &mut s.speed, &all);
     });
     let keys = RichText::new(KEYS_WORDS)
         .size(12.0)
         .color(pal.text_secondary);
     ui.label(keys);
-}
-
-/// Guarded jogs (Norm 201): a step larger than 1° becomes 1°, and the
-/// speed Slow.
-fn guard_jogs(s: &mut StandSetup) {
-    if !GUARDED_STEPS_DEG.contains(&s.jog_step) {
-        s.jog_step = GUARDED_STEPS_DEG[GUARDED_STEPS_DEG.len() - 1];
-    }
-    s.speed = Speed::Slow;
 }
 
 /// A jog button: pressed, the stand moves a step; held, it keeps moving

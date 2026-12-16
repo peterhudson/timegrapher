@@ -458,6 +458,11 @@ fn replay(
     read
 }
 
+#[path = "capture_port.rs"]
+mod port;
+pub(crate) use port::usb_port_path;
+pub use port::{kept_id, kept_input, kept_mic_sure};
+
 /// A range of formats a device offers.
 #[derive(Debug, Clone, Serialize)]
 pub struct InputConfig {
@@ -924,7 +929,8 @@ mod device {
     /// (case-insensitive), or the default input when `query` is `None`.
     /// The id may be given with or without its host prefix, so
     /// `hw:CARD=Device,DEV=0` picks `alsa:hw:CARD=Device,DEV=0` over
-    /// `alsa:plughw:CARD=Device,DEV=0`.
+    /// `alsa:plughw:CARD=Device,DEV=0`; or as kept ([`super::kept_id`]),
+    /// so `alsa:usb:1-2,DEV=0` picks the card in that USB port (#3220).
     pub fn find(query: Option<&str>) -> Result<(cpal::Device, InputDevice), String> {
         let host = cpal::default_host();
         let def = default_id(&host);
@@ -938,6 +944,9 @@ mod device {
         let mut hits = Vec::new();
         for d in host.input_devices().map_err(|e| e.to_string())? {
             let info = describe(&d, def.as_deref());
+            if q.starts_with("alsa:usb:") && super::kept_id(&info.id) == q {
+                return Ok((d, info));
+            }
             match super::matches(&info.id, &info.name, q) {
                 Some(super::Match::Exact) => return Ok((d, info)),
                 Some(super::Match::Partial) => hits.push((d, info)),

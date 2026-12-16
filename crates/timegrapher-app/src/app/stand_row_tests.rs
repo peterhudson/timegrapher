@@ -173,6 +173,14 @@ fn wiggle_is_one_stand_at_a_time_and_never_while_listening() {
     );
     app.wiggle_stand(0);
     assert!(app.stands.wiggling.is_none());
+    // Said under the row too, not only on a hover over the greyed buttons
+    // (#3216).
+    assert!(
+        (app.stand_caption(0).0)
+            .ends_with(" Stop Listen first: a stand doesn't move while its station listens."),
+        "{:?}",
+        app.stand_caption(0)
+    );
     assert_eq!(
         app.wiggle_refused(1),
         None,
