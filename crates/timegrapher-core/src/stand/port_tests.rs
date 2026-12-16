@@ -159,3 +159,30 @@ fn no_usb_is_off_unless_set_to_something() {
     assert!(!usb_left_out(Some("  ")));
     assert!(usb_left_out(Some("1")));
 }
+
+/// A tty's USB port path from sysfs (#3220): through the usb-serial port
+/// (`ttyUSB0` under its interface) or straight to the interface
+/// (`ttyACM0`); none for a tty not on USB or not there.
+#[cfg(unix)]
+#[test]
+fn a_tty_is_known_by_its_usb_port_path() {
+    use std::os::unix::fs::symlink;
+    let sys = std::env::temp_dir().join(format!("otg-sysfs-tty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&sys);
+    let usb = sys.join("devices/pci0000:00/0000:00:14.0/usb1");
+    for (tty, dev) in [
+        ("ttyUSB0", usb.join("1-2.3/1-2.3:1.0/ttyUSB0")),
+        ("ttyACM0", usb.join("1-4/1-4:1.0")),
+        ("ttyS0", sys.join("devices/platform/serial8250")),
+    ] {
+        std::fs::create_dir_all(&dev).unwrap();
+        let class = sys.join("class/tty").join(tty);
+        std::fs::create_dir_all(&class).unwrap();
+        symlink(&dev, class.join("device")).unwrap();
+    }
+    assert_eq!(usb_port_in(&sys, "/dev/ttyUSB0").as_deref(), Some("1-2.3"));
+    assert_eq!(usb_port_in(&sys, "/dev/ttyACM0").as_deref(), Some("1-4"));
+    assert_eq!(usb_port_in(&sys, "/dev/ttyS0"), None);
+    assert_eq!(usb_port_in(&sys, "/dev/ttyUSB9"), None);
+    let _ = std::fs::remove_dir_all(&sys);
+}

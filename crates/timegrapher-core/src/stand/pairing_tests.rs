@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::stand::geometry::Direction;
-use crate::stand::store::ServoSettings;
+use crate::stand::store::{ServoSettings, StandStore};
 
 fn info(port: &str, key: ControllerKey) -> ControllerInfo {
     ControllerInfo {
@@ -219,4 +219,122 @@ fn kept_stands_are_connected_by_their_controller_alone() {
         }]
     );
     assert!(!kept_connected(&infos, &[a], &[])[0].set_up);
+}
+
+/// [`super::told_apart`] as on Linux, where a port's name follows the
+/// order boards are found, whatever system runs the tests.
+fn told_apart(infos: &[ControllerInfo], key: &ControllerKey, others: &[ControllerKey]) -> bool {
+    told_apart_on(infos, key, others, true)
+}
+
+/// On macOS and Windows a port's name is given by USB port, so two
+/// serial-less boards kept by port name are sure, beside each other and
+/// beside another station's (Max 153 on #3227).
+#[test]
+fn a_port_name_is_sure_off_linux() {
+    let a = ControllerKey::Port("/dev/cu.usbserial-1420".into());
+    let b = ControllerKey::Port("/dev/cu.usbserial-1430".into());
+    let both = [
+        info("/dev/cu.usbserial-1420", a.clone()),
+        info("/dev/cu.usbserial-1430", b.clone()),
+    ];
+    assert!(told_apart_on(&both, &a, std::slice::from_ref(&b), false));
+    assert!(!told_apart_on(&both, &a, std::slice::from_ref(&b), true));
+}
+
+/// A serial-less board as Linux lists it since #3220: by its USB port path.
+fn usb_board(tty: &str, path: &str) -> ControllerInfo {
+    ControllerInfo {
+        usb_ids: Some((0x1a86, 0x55d3)),
+        ..info(tty, ControllerKey::UsbPort(path.into()))
+    }
+}
+
+fn tty(p: &str) -> ControllerKey {
+    ControllerKey::Port(p.into())
+}
+
+/// A stand kept by a board's port name before #3220 is still found on the
+/// board that has that name now, known by its USB port path; a board
+/// kept by a serial number or path is found only by it.
+#[test]
+fn an_old_port_key_still_finds_its_board() {
+    let board = usb_board("/dev/ttyUSB0", "1-2");
+    assert!(board.has(&tty("/dev/ttyUSB0")));
+    assert!(board.has(&ControllerKey::UsbPort("1-2".into())));
+    assert!(!board.has(&tty("/dev/ttyUSB1")));
+    assert!(!board.has(&ControllerKey::UsbPort("1-3".into())));
+    let serial_board = info("/dev/ttyUSB0", serial("5A7B"));
+    assert!(!serial_board.has(&tty("/dev/ttyUSB0")));
+}
+
+/// Only an old port-name key can be in doubt (#3220; Norm 224 and Hugh 189
+/// on #3227): unsure while another station keeps a board with no serial
+/// number, by port name or USB port path, plugged in or not, or another
+/// such board is plugged in; sure
+/// alone, and beside boards with a serial number or simulated ones. A key
+/// by serial number, USB port path or simulation is always sure.
+#[test]
+fn an_old_port_key_is_unsure_beside_another() {
+    let (a, b) = (tty("/dev/ttyUSB0"), tty("/dev/ttyUSB1"));
+    // Only B's board plugged in, named ttyUSB0 now; B's stand is kept as
+    // ttyUSB1 by the other station.
+    let only_b = [usb_board("/dev/ttyUSB0", "1-3")];
+    assert!(!told_apart(&only_b, &a, std::slice::from_ref(&b)));
+    // A alone, kept by no other station: sure.
+    assert!(told_apart(&only_b, &a, &[]));
+    assert!(told_apart(
+        &only_b,
+        &a,
+        &[serial("5A7B"), ControllerKey::Sim(1)]
+    ));
+    // B has been kept again by its port path: still unsure (Norm 224 at
+    // 3d54c81).
+    assert!(!told_apart(
+        &only_b,
+        &a,
+        &[ControllerKey::UsbPort("1-3".into())]
+    ));
+    // Another serial-less board plugged in.
+    let both = [
+        usb_board("/dev/ttyUSB0", "1-2"),
+        usb_board("/dev/ttyUSB1", "1-3"),
+    ];
+    assert!(!told_apart(&both, &a, &[]));
+    let beside_serial = [
+        usb_board("/dev/ttyUSB0", "1-2"),
+        info("/dev/ttyUSB1", serial("5A7B")),
+        info("sim:1", ControllerKey::Sim(1)),
+    ];
+    assert!(told_apart(&beside_serial, &a, &[serial("5A7B")]));
+    for sure in [
+        serial("5A7B"),
+        ControllerKey::UsbPort("1-2".into()),
+        ControllerKey::Sim(1),
+    ] {
+        assert!(told_apart(&both, &sure, std::slice::from_ref(&b)));
+    }
+}
+
+/// Once sure, a stand kept by an old port name is kept by its board's USB
+/// port path, in the store too, and the next launch is sure with the
+/// other station's old key still kept (#3220). A key that is already the
+/// board's own, or a board not plugged in, gives none.
+#[test]
+fn a_sure_old_key_is_kept_again_by_port_path() {
+    let only_a = [usb_board("/dev/ttyUSB0", "1-2")];
+    let old = StandId::new(tty("/dev/ttyUSB0"), 1, 2);
+    assert!(told_apart(&only_a, &old.controller, &[]));
+    let key = key_again(&only_a, &old).unwrap();
+    assert_eq!(key, ControllerKey::UsbPort("1-2".into()));
+    let mut store = StandStore::default();
+    store.set(StandSettings::new(old.controller.clone(), 2, 1));
+    store.set(StandSettings::new(tty("/dev/ttyUSB1"), 2, 1));
+    store.rekey(&old.controller, &key);
+    let kept: Vec<&ControllerKey> = store.stands.iter().map(|s| &s.controller).collect();
+    assert_eq!(kept, [&key, &tty("/dev/ttyUSB1")]);
+    let new = StandId::new(key.clone(), 1, 2);
+    assert!(told_apart(&only_a, &new.controller, &[tty("/dev/ttyUSB1")]));
+    assert_eq!(key_again(&only_a, &new), None);
+    assert_eq!(key_again(&[], &old), None);
 }
