@@ -57,8 +57,9 @@ fn lead_left_out(c: &[Caveat]) -> Option<f64> {
     })
 }
 
+/// Main only (Norm 221 on #3215).
 #[test]
-fn a_watch_after_a_long_noise_lead_reads_as_the_watch_with_the_lead_named() {
+fn a_watch_after_a_long_noise_lead_reads_as_the_watch_with_the_lead_named_on_main() {
     // The cases run over the machine's cores.
     on_every_core(
         &[(49.0, 30.0), (60.0, 60.0), (120.0, 40.0)],
@@ -102,9 +103,10 @@ fn a_watch_after_a_long_noise_lead_reads_as_the_watch_with_the_lead_named() {
 /// the doubt line (0.7% of a beat), far more than the watch after it
 /// (#1418): the lead runs on to where the scatter drops to the watch's,
 /// not to the first such noise window, and the noise's beats stay out of
-/// the rate. With the rate set too, as the guess is the same.
+/// the rate. With the rate set too, as the guess is the same (main only,
+/// Norm 221 on #3215).
 #[test]
-fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
+fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts_on_main() {
     lead_ends_where_the_watch_starts(&[
         (18_000, 49.0, 5),
         (18_000, 60.0, 5),
@@ -115,7 +117,7 @@ fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
     ]);
 }
 
-/// [`a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts`] on
+/// [`a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts_on_main`] on
 /// seeds the fix was not tuned on (main only, Norm 218 on #3207).
 #[test]
 fn a_noise_lead_before_a_slower_watch_on_untuned_seeds_on_main() {
@@ -133,7 +135,7 @@ fn a_noise_lead_before_a_slower_watch_on_untuned_seeds_on_main() {
 }
 
 /// Each `(bph, noise_s, seed)` case of
-/// [`a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts`].
+/// [`a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts_on_main`].
 fn lead_ends_where_the_watch_starts(cases: &[(u32, f64, u64)]) {
     // The watch alone, and its reading, are the same for every case at
     // one rate: made once per rate in the cases. The cases run over the
@@ -213,9 +215,10 @@ fn scatter(watch: &Audio, bph: u32, upto_s: f64, sd_frac: f64, seed: u64) -> Aud
 /// one across the step onto the watch at 60 s, which reads as the
 /// watch's (#1418). Such a pair is not taken as the watch's: the lead
 /// runs to the watch and the rate stays the watch's alone, guessed and
-/// set. With 0.05% of scatter, and every acceptance seed, the same.
+/// set. With 0.05% of scatter, and every acceptance seed, the same
+/// (main only, Norm 221 on #3215).
 #[test]
-fn a_noise_window_paired_across_the_step_onto_the_watch_stays_in_the_lead() {
+fn a_noise_window_paired_across_the_step_onto_the_watch_stays_in_the_lead_on_main() {
     let bph = 18_000;
     // The cases run over the machine's cores.
     let cases = [(0.001, 101), (0.0005, 101), (0.001, 2004), (0.001, 3001)];
@@ -270,9 +273,10 @@ fn a_watchs_rough_start_is_left_out_as_a_lead() {
 /// Under 20 s of watch after the noise, nothing is left out: the file
 /// stays no watch, as a set average over such a stretch does live. The
 /// 11 s cases are the ones `LEAD_WATCH_MIN_S` decides: with no floor they
-/// would read as a watch with the lead left out.
+/// would read as a watch with the lead left out (main only, Norm 221 on
+/// #3215).
 #[test]
-fn a_brief_watch_after_a_long_noise_lead_is_still_no_watch() {
+fn a_brief_watch_after_a_long_noise_lead_is_still_no_watch_on_main() {
     // The cases run over the machine's cores.
     let cases = [(110.0, 15.0), (60.0, 11.0), (110.0, 11.0)];
     on_every_core(&cases, |&(noise_s, watch_s)| {
@@ -394,17 +398,12 @@ fn long_lead_sets_no_rate(kept: bool) {
 }
 
 /// Stand noise alone, with no rate set, is still no watch and names no
-/// lead: guessing again (#1423) gives the noise a second chance.
-#[test]
-fn stand_noise_alone_is_no_watch_when_guessed_again() {
-    noise_alone_is_no_watch(&[3021]);
-}
-
-/// [`stand_noise_alone_is_no_watch_when_guessed_again`] on seeds 3022 and
-/// 3023 (main only, Norm 218 on #3207).
+/// lead: guessing again (#1423) gives the noise a second chance. Seeds
+/// 3022 and 3023 main only (Norm 218 on #3207), and 3021 too (Norm 221 on
+/// #3215).
 #[test]
 fn stand_noise_alone_is_no_watch_when_guessed_again_on_main() {
-    noise_alone_is_no_watch(&[3022, 3023]);
+    noise_alone_is_no_watch(&[3021, 3022, 3023]);
 }
 
 /// Stand noise of 60 s and 180 s drawn from each of `seeds`, alone.
