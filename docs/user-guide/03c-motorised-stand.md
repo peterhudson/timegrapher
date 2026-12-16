@@ -187,12 +187,14 @@ from there.
 - Each row says **Saved** with both servos' angles, or **Not yet**.
 - **Finish** keeps the positions saved.
 - **Not yet:** a stand taught this way doesn't yet turn the watch in a
-  test. The test says why, and you turn the watch by hand.
+  test. The test stops before it begins and says why. To test the watch
+  meanwhile, take it out of the clamp and test it on a station with no
+  stand.
 
 ### A Stand Outside Its Limits
 
-If a stand set up before is now outside its limits, probably turned by
-hand while off, Set Up… opens on that first. It names the button that
+If a stand set up before is now outside its limits, Set Up… opens on
+that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
 Which Motor** sets the stand up again from the start.
 

@@ -227,7 +227,7 @@ fn a_taught_stand_outside_its_limits_shows_teachs_jog_words() {
     let (mut s, _asked, answer) = StandSetup::new("t".into());
     answer
         .send(Answer::Outside(Ok(Some(
-            "Stand A is outside its limits, probably turned by hand while off. Press − to bring \
+            "Stand A is outside its limits. Press − to bring \
              the tilt back between them."
                 .into(),
         ))))

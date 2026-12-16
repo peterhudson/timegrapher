@@ -594,7 +594,7 @@ impl SetUp {
             let raw = self.bench.raw(servo.bus_id)?;
             if let Some((_, button)) = way_back(&axis, raw, names) {
                 return Ok(Some(format!(
-                    "{name} is outside its limits, probably turned by hand while off. Press \
+                    "{name} is outside its limits. Press \
                      {button} to bring the {} back between them.",
                     role_words(role).to_lowercase()
                 )));

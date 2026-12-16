@@ -89,8 +89,8 @@ Dynamic Poise pane's **Stops** to them as it runs.
   it; no more steps start.
 - **The plan stops on its own**, saying why, when the stand can't turn
   the watch, the input stops, or a 24 Hours After step has no Full Wind
-  Positions Test from this run to compare with. Unlike a single test, it
-  doesn't go on by hand. The takes made so far are kept.
+  Positions Test from this run to compare with. The takes made so far
+  are kept.
 - **Keep the app open** until the plan ends: the plan runs only while
   the app does.
 - **If the app stops while a plan runs** (the computer loses power, or

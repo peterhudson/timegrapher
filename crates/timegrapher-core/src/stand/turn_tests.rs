@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::stand::feetech::sim::{SimBus, SimServo};
+use crate::stand::feetech::sim::{Fault, SimBus, SimServo};
 use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
 use crate::stand::geometry::{Direction, Limits, COUNTS_PER_TURN};
@@ -1212,4 +1212,99 @@ fn a_reading_that_ends_off_the_planned_position_is_flagged() {
             Some("3U: the stand was 2.5° from this position as it was measured, more than the 2° a reading allows.")
         );
     }
+}
+
+/// [`wide`], opened as the app opens a stand: as stand `sim`, which
+/// turns only once confirmed. Each test takes its own `sim`, so tests
+/// running at once never share a confirmation.
+fn opened(sim: usize) -> (Turner, Watched, StandId) {
+    let (mut t, w, _) = wide();
+    let id = StandId::new(ControllerKey::Sim(sim), TILT, ROTATION);
+    t.id = Some(id.clone());
+    (t, w, id)
+}
+
+/// Plan #3198 step 3: before the person says the stand matches its
+/// drawing, a turn moves nothing and says why, while its pose is read
+/// to draw. Once confirmed, it turns, and so does the next opening of
+/// the same stand (the next test or plan step), but not another stand.
+#[test]
+fn a_stand_turns_only_once_confirmed_and_the_confirm_carries() {
+    let (mut t, w, id) = opened(9031);
+    let sent = w.packets();
+    assert_eq!(
+        t.turn(Position::H3).unwrap_err(),
+        "nobody has said the stand matches its drawing since the app started or last lost \
+         track of it"
+    );
+    assert_eq!(w.packets(), sent, "nothing is sent");
+    let pose = t.pose().unwrap();
+    let read = (
+        t.angle(Role::Tilt).unwrap(),
+        t.angle(Role::Rotation).unwrap(),
+    );
+    assert_eq!((pose.tilt_deg, pose.rotation_deg), read);
+    t.confirm();
+    t.turn(Position::H3).unwrap();
+    let (mut again, _, _) = opened(9031);
+    assert!(again.confirmed());
+    again.turn(Position::CB).unwrap();
+    let (other, _, _) = opened(9032);
+    assert!(!other.confirmed());
+    assert_eq!(id, StandId::new(ControllerKey::Sim(9031), TILT, ROTATION));
+}
+
+/// The app loses track of a confirmed stand at a move that doesn't
+/// arrive, a reading that can't start where the stand was sent, and a
+/// reply that never comes; each asks again before the next move. A
+/// refusal made before anything moved keeps the confirmation.
+#[test]
+fn a_miss_or_a_lost_reply_asks_again_and_a_refusal_doesnt() {
+    // A position the limits miss: refused, still confirmed.
+    let (mut t, _, _) = opened(9033);
+    t.confirm();
+    let (mut narrow, _, _) = station(
+        axis(Role::Rotation, Direction::Forward, -50.0, 300.0),
+        axis(Role::Tilt, Direction::Forward, -40.0, 40.0),
+    );
+    narrow.id = t.id.clone();
+    assert!(narrow.turn(Position::CH).is_err());
+    assert!(t.confirmed(), "a refusal kept it");
+    // A tilt that sags 2.2° once limp hasn't arrived.
+    let (mut sag, w, _) = opened(9034);
+    sag.confirm();
+    sag.turn(Position::CH).unwrap();
+    w.bus.bus().set_sag(TILT, 25, 0);
+    assert!(sag.turn(Position::H6).is_err());
+    assert!(!sag.confirmed(), "a missed arrival");
+    assert!(sag
+        .turn(Position::H6)
+        .unwrap_err()
+        .starts_with("nobody has said"));
+    // Knocked off the position: no reading starts.
+    let (mut knocked, w, _) = opened(9035);
+    knocked.confirm();
+    knocked.turn(Position::H3).unwrap();
+    let at = w.bus.bus().position(TILT).unwrap();
+    assert!(w.bus.bus().turn_by_hand(TILT, at + 40));
+    assert!(knocked.reading_starts().is_err());
+    assert!(!knocked.confirmed(), "a reading that can't start");
+    // A servo that stops answering.
+    let (mut silent, w, _) = opened(9036);
+    silent.confirm();
+    for _ in 0..8 {
+        w.bus.bus().queue_fault(Fault::Drop);
+    }
+    assert!(silent.pose().is_err());
+    assert!(!silent.confirmed(), "a lost reply");
+}
+
+/// Opening a stand whose controller isn't plugged in loses track of it.
+#[test]
+fn a_stand_not_found_at_open_asks_again() {
+    let (mut t, _, id) = opened(9037);
+    t.confirm();
+    let stop = Arc::new(AtomicBool::new(false));
+    assert!(Turner::open(&id, stop, PositionNames::default()).is_err());
+    assert!(!t.confirmed());
 }

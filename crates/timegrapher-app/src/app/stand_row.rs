@@ -37,6 +37,9 @@ pub(crate) struct Stands {
     pub(super) setup: Option<StandSetup>,
     /// Find Each Stand's Microphone: running, or what it last said.
     pub(super) find: Finds,
+    /// The station whose stand the person said doesn't match its
+    /// drawing: Set Up opens on it at Match once it can.
+    pub(super) set_up_again: Option<usize>,
 }
 
 impl Default for Stands {
@@ -50,6 +53,7 @@ impl Default for Stands {
             fault: None,
             setup: None,
             find: Finds::default(),
+            set_up_again: None,
         }
     }
 }
