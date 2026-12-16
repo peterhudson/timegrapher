@@ -345,7 +345,96 @@ fn each_position_names_tile_names_crown_up_in_its_naming() {
                 assert!(whole(&g) && g.rows.len() == 1, "{text} cut at {w}");
             }
         }
+        // Each tile's lit button is crown up's code in its naming.
+        let mut lit: Vec<(f32, String)> = galleys(&out)
+            .into_iter()
+            .filter(|(_, g)| {
+                g.job
+                    .sections
+                    .iter()
+                    .all(|s| s.format.color == theme::ON_TEAL)
+            })
+            .map(|(p, g)| (p.x, g.text().to_string()))
+            .collect();
+        lit.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let lit: Vec<String> = lit.into_iter().map(|l| l.1).collect();
+        let want: Vec<String> = (position::Names::ALL.iter())
+            .map(|n| Position::CrownUp.code_in(*n).to_string())
+            .collect();
+        // At 800 the tiles are two across: the second row's are lower down,
+        // so compare as sets.
+        let (mut a, mut b) = (lit, want);
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "at {w}");
     }
+}
+
+/// A click on a General tile picks it: it alone is ringed, and the app
+/// takes it (Vernon 337 on #3243).
+#[test]
+fn a_tile_clicked_is_picked_and_ringed() {
+    let ctx = themed();
+    let mut app = with_agc();
+    let size = (2560.0, 1440.0);
+    let out = settings_at(&mut app, &ctx, Tab::General, size);
+    let click = |app: &mut TimegrapherApp, out: &egui::FullOutput, words: &str| {
+        let (at, g) = galley_of(out, words);
+        let at = at + g.size() / 2.0;
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut last = None;
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![press(true)],
+            vec![press(false)],
+            vec![],
+            vec![],
+        ] {
+            let input = egui::RawInput {
+                events,
+                ..sized(size.0, size.1)
+            };
+            last = Some(ctx.run(input, |ctx| app.settings_window(ctx)));
+        }
+        last.unwrap()
+    };
+    // The accent rings drawn: one round each group's tile picked.
+    let rings = |out: &egui::FullOutput| -> Vec<egui::Rect> {
+        let accent = theme::palette(ctx.style().visuals.dark_mode).accent;
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r) if r.stroke.color == accent && r.stroke.width > 1.0 => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let out = click(&mut app, &out, "Hour Down");
+    assert_eq!(app.position_names, position::Names::HourDown);
+    let (at, _) = galley_of(&out, "Hour Down");
+    let ringed = rings(&out);
+    assert_eq!(ringed.len(), 2, "{ringed:?}");
+    assert!(
+        ringed.iter().any(|r| r.contains(at)),
+        "Hour Down isn't ringed"
+    );
+    let (crown, _) = galley_of(&out, "Crown");
+    assert!(
+        !ringed.iter().any(|r| r.contains(crown)),
+        "Crown still ringed"
+    );
+    let _ = click(&mut app, &out, "Dark");
+    assert_eq!(app.theme, egui::ThemePreference::Dark);
+    assert_eq!(
+        ctx.options(|o| o.theme_preference),
+        egui::ThemePreference::Dark
+    );
 }
 
 /// Stacked plots in a `w` by `h` region: which are drawn, and the note's

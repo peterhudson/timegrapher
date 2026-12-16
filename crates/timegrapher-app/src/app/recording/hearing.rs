@@ -41,6 +41,9 @@ thread_local! {
     /// How many listings of the outputs a test has started.
     pub(in crate::app) static LISTINGS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    /// How many outputs a test has opened on a microphone.
+    pub(in crate::app) static OPENS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// A test's stand-in for the microphone heard: its output and volume.
@@ -85,6 +88,7 @@ fn hear_away(_c: &Capture, output: Option<String>, volume: f32) -> Result<HearAw
         .into_iter()
         .find(|o| output.as_ref().map_or(o.is_default, |id| &o.id == id))
         .ok_or("no sound output found")?;
+    OPENS.with(|n| n.set(n.get() + 1));
     Ok(Away::answered(Ok(Hearing {
         output: found,
         volume: std::cell::Cell::new(volume),

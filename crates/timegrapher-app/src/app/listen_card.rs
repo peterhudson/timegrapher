@@ -500,17 +500,9 @@ impl TimegrapherApp {
         tracks: &[(egui::Rect, &[Position])],
         settle: &str,
     ) -> Option<Position> {
-        let buttons = tracks.iter().flat_map(|&(track, ps)| {
-            let w = (track.width() - 4.0) / ps.len() as f32;
-            ps.iter().enumerate().map(move |(n, &p)| {
-                let r = egui::Rect::from_min_size(
-                    egui::pos2(track.left() + 2.0 + w * n as f32, track.top() + 2.0),
-                    Vec2::new(w, track.height() - 4.0),
-                )
-                .shrink2(Vec2::new(1.0, 0.0));
-                (p, r)
-            })
-        });
+        let buttons = tracks
+            .iter()
+            .flat_map(|&(track, ps)| position_button_rects(track, ps));
         let mut picked = None;
         for (p, r) in buttons {
             if self.position_button(ui, p, r, settle) {
@@ -541,7 +533,6 @@ impl TimegrapherApp {
             } else {
                 Color32::TRANSPARENT
             };
-            painter.rect_filled(r, egui::CornerRadius::same(theme::CONTROL_RADIUS - 1), fill);
             let ink = if on {
                 theme::ON_TEAL
             } else if editable {
@@ -564,12 +555,11 @@ impl TimegrapherApp {
             } else {
                 r.center().y - 1.0
             };
-            painter.text(
-                egui::pos2(r.center().x, code_y),
-                egui::Align2::CENTER_CENTER,
-                p.code_in(self.position_names),
-                egui::FontId::proportional(12.0),
-                ink,
+            paint_position_face(
+                &painter,
+                r,
+                fill,
+                (p.code_in(self.position_names), ink, code_y),
             );
             if live {
                 // A faint full-length track, so a part fill reads as progress.
@@ -2851,10 +2841,6 @@ fn card_fact(ui: &mut egui::Ui, label: &str, value: String, why: &str, w: f32) {
     );
 }
 
-/// A position's codes as the card shows them: "CL · 6H", or "1H30" where
-/// the common code is Witschi's.
-/// The codes the card gives a position: Crown's with Witschi's beside
-/// it, "CU · 3H", as before; another choice's alone, "9D" (#1994).
 /// The Current Position card's name at 6 for `here` in `names`, beside
 /// the picture `pic`, and its `codes` under it, centred between the title
 /// and the buttons: the card's, and each Position Names preview's in
@@ -2933,28 +2919,58 @@ pub(super) fn position_preview(ui: &egui::Ui, card: egui::Rect, names: super::po
     let track = rows.controls;
     let radius = egui::CornerRadius::same(theme::CONTROL_RADIUS);
     painter.rect_filled(track, radius, pal.control);
-    let w = (track.width() - 4.0) / Position::ALL.len() as f32;
-    for (n, p) in Position::ALL.into_iter().enumerate() {
+    for (p, r) in position_button_rects(track, &Position::ALL) {
+        let (fill, ink) = match p == here {
+            true => (pal.positions, theme::ON_TEAL),
+            false => (Color32::TRANSPARENT, pal.text),
+        };
+        paint_position_face(
+            painter,
+            r,
+            fill,
+            (p.code_in(names), ink, r.center().y - 1.0),
+        );
+    }
+}
+
+/// Each of `ps`' buttons along `track`, in turn: the card's and its
+/// preview's.
+fn position_button_rects(
+    track: egui::Rect,
+    ps: &[Position],
+) -> impl Iterator<Item = (Position, egui::Rect)> + '_ {
+    let w = (track.width() - 4.0) / ps.len() as f32;
+    ps.iter().enumerate().map(move |(n, &p)| {
         let r = egui::Rect::from_min_size(
             egui::pos2(track.left() + 2.0 + w * n as f32, track.top() + 2.0),
             Vec2::new(w, track.height() - 4.0),
         )
         .shrink2(Vec2::new(1.0, 0.0));
-        let on = p == here;
-        if on {
-            let r1 = egui::CornerRadius::same(theme::CONTROL_RADIUS - 1);
-            painter.rect_filled(r, r1, pal.positions);
-        }
-        painter.text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            p.code_in(names),
-            egui::FontId::proportional(12.0),
-            if on { theme::ON_TEAL } else { pal.text },
-        );
-    }
+        (p, r)
+    })
 }
 
+/// A position button's face in `r`: its `fill`, and its `code` in `ink`
+/// centred at `code_y`.
+fn paint_position_face(
+    painter: &egui::Painter,
+    r: egui::Rect,
+    fill: Color32,
+    (code, ink, code_y): (&str, Color32, f32),
+) {
+    painter.rect_filled(r, egui::CornerRadius::same(theme::CONTROL_RADIUS - 1), fill);
+    painter.text(
+        egui::pos2(r.center().x, code_y),
+        egui::Align2::CENTER_CENTER,
+        code,
+        egui::FontId::proportional(12.0),
+        ink,
+    );
+}
+
+/// The codes the card gives a position: in Crown, its code with
+/// Witschi's beside it, "CL · 6H", or one, "1H30", where the common code
+/// is Witschi's; another choice's alone, "9D" (#1994).
 fn position_codes(p: Position, names: super::position::Names) -> String {
     // Typed angles' name is the line above: the angles alone (Hugh 180).
     if let Position::Typed(t) = p {

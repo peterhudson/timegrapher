@@ -1089,7 +1089,13 @@ mod tests {
         app.bench.recording.device = Some("coreaudio:a".into());
         app.settings_tab = Some(Tab::Stations);
         let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
-            let input = egui::RawInput { events, ..screen() };
+            // Tall enough that the Level group under two stations is on
+            // screen: Settings' rows are taller since #3240.
+            let mut input = egui::RawInput { events, ..screen() };
+            input.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1280.0, 1200.0),
+            ));
             ctx.run(input, |ctx| app.settings_window(ctx))
         };
         let click = |out: &egui::FullOutput, words: &str| {

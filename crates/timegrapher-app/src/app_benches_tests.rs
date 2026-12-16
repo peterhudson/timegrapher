@@ -649,14 +649,19 @@ fn the_headphones_follow_the_station_on_show() {
     ears.set_output(Some("phones".into()));
     ears.set_percent(65.0);
     ears.on = true;
+    let opens = || super::recording::hearing::OPENS.with(std::cell::Cell::get);
+    let before = opens();
     app.tend_hearing();
     assert!(app.bench.recording.hearing.playing());
+    assert_eq!(opens(), before + 1);
     app.show_bench(1);
     let left = app.with_bench(0, |a| a.bench.recording.hearing.playing());
     assert_eq!(left, Some(false), "the bench left is still heard");
     app.tend_hearing();
     let shown = &app.bench.recording.hearing;
     assert!(shown.on && shown.playing(), "the bench on show isn't heard");
+    // Opened afresh on the shown bench's microphone, not the one left.
+    assert_eq!(opens(), before + 2, "still hearing the bench left");
     assert_eq!(shown.output.as_deref(), Some("phones"));
     assert_eq!(shown.percent(), 65);
     // And back again.
