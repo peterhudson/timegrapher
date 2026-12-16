@@ -144,12 +144,11 @@ impl TimegrapherApp {
         });
     }
 
-    /// Station `i`'s eight colour swatches (#3225), in a row laid right
-    /// to left.
+    /// Station `i`'s eight colour swatches (#3225), in tape order.
     fn station_swatches(&mut self, ui: &mut egui::Ui, i: usize) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SWATCH_GAP;
-            for t in Tape::ALL.into_iter().rev() {
+            for t in Tape::ALL {
                 if swatch(ui, t, self.stations[i].colour == Some(t)).clicked() {
                     self.stations[i].colour = Some(t);
                 }
@@ -167,6 +166,7 @@ impl TimegrapherApp {
             let cradle = &mut self.stations[i].cradle;
             egui::ComboBox::from_id_salt(("station kind", i))
                 .selected_text(KINDS[usize::from(*cradle)])
+                .width(KIND_W)
                 .show_ui(ui, |ui| {
                     for (k, words) in KINDS.iter().enumerate() {
                         if theme::menu_item(ui, usize::from(*cradle) == k, *words).clicked() {
@@ -581,6 +581,9 @@ const SWATCH_RING: f32 = 2.0;
 const SWATCH_GAP: f32 = 4.0;
 const KIND_HINT: &str = "What the microphone sits in: its icon. A paired servo stand is drawn \
                          as one.";
+/// The Kind menu's width, room for either of its words: the group's
+/// width never changes with the pick.
+const KIND_W: f32 = 100.0;
 /// The Kind menu's words: a stand, then a cradle ([`Station::cradle`]).
 const KINDS: [&str; 2] = ["Mic Stand", "Cradle Mic"];
 
