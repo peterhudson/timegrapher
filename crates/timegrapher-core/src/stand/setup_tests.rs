@@ -301,7 +301,11 @@ fn a_held_jog_that_would_pass_the_seam_is_refused() {
     s.keep_roles(PROTOTYPE).unwrap();
     let stop = AtomicBool::new(false);
     let e = s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap_err();
-    assert!(e.contains("encoder's seam"), "{e}");
+    assert_eq!(
+        e,
+        "The rotation goes no further this way: past here the stand can't tell its angle. \
+         Press Anticlockwise to go back."
+    );
     assert!(position(&bus, HIGH) <= 4095);
     assert!(torque_off(&bus));
 }
@@ -387,14 +391,53 @@ fn before_match_a_jog_across_the_seam_is_refused_and_moves_nothing() {
     let (bus, mut s) = set_up([4, 4090], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     let sent = bus.bus().sent().len();
+    // Before Match too, in words, naming the button back (Hugh 190 on
+    // #3221).
     let e = s.jog(Role::Rotation, 1.0).unwrap_err();
-    assert!(e.contains("encoder's seam"), "{e}");
+    assert_eq!(
+        e,
+        "The rotation goes no further this way: past here the stand can't tell its angle. \
+         Press Anticlockwise to go back."
+    );
     let e = s.jog(Role::Tilt, -1.0).unwrap_err();
-    assert!(e.contains("encoder's seam"), "{e}");
+    assert_eq!(
+        e,
+        "The tilt goes no further this way: past here the stand can't tell its angle. Press \
+         Clamp Toward You to go back."
+    );
     assert_eq!(position(&bus, HIGH), 4090, "nothing moved");
     assert_eq!(position(&bus, LOW), 4, "nothing moved");
     let goals_sent = (bus.bus().sent()[sent..].iter())
         .filter(|p| p[4] == 0x03 && p[5] == 42)
         .count();
     assert_eq!(goals_sent, 0, "no goal sent");
+}
+
+/// #3222: a real servo can stop a count or two short of a small goal and
+/// read as not moved. A held Slow jog (0.2° a tick, about 2 counts) still
+/// moves on until let go, before Match and after, on the servo that does
+/// so here: it stops 2 counts short of every goal.
+#[test]
+fn a_held_slow_jog_moves_on_a_servo_that_stops_short() {
+    for matched in [false, true] {
+        let p = scratch(&format!("short-{matched}"));
+        let (bus, mut s) = set_up([2048, 2048], &p);
+        s.keep_roles(PROTOTYPE).unwrap();
+        if matched {
+            s.matched().unwrap();
+        }
+        bus.bus().set_short(HIGH, 2);
+        let start = position(&bus, HIGH);
+        let (stop, let_go) = let_go_when(
+            &bus,
+            HIGH,
+            move |at| at.abs_diff(start) > 40,
+            Duration::ZERO,
+        );
+        s.hold(Role::Rotation, 0.1, Speed::Slow, &stop).unwrap();
+        let_go.join().unwrap();
+        let moved = position(&bus, HIGH).abs_diff(start);
+        assert!(moved > 40, "matched {matched}: moved {moved} counts");
+        assert!(torque_off(&bus));
+    }
 }

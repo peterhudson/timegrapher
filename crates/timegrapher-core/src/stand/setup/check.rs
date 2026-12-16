@@ -149,6 +149,36 @@ pub(super) fn role_words(role: Role) -> &'static str {
     }
 }
 
+/// The button that goes back from a jog of `step_deg` on the servo
+/// playing `role`: the other one of its pair.
+fn back_button(role: Role, step_deg: f64, taught: bool) -> &'static str {
+    let row = jog_names(taught)[usize::from(role == Role::Tilt)];
+    row[usize::from(step_deg < 0.0)]
+}
+
+/// Why a Set Up jog of `step_deg` on the servo playing `role` goes no
+/// further: its way passes the encoder's seam (Hugh 190 on #3221).
+pub(super) fn seam_stop_words(role: Role, step_deg: f64, taught: bool) -> String {
+    format!(
+        "The {} goes no further this way: past here the stand can't tell its angle. Press {} \
+         to go back.",
+        role_words(role).to_lowercase(),
+        back_button(role, step_deg, taught)
+    )
+}
+
+/// Why a tilt jog of `step_deg` after Match goes no further: it is at
+/// its reference limit (Hugh 190 on #3221).
+pub(super) fn tilt_stop_words(step_deg: f64) -> String {
+    let [low, high] = StandLimits::REFERENCE.tilt;
+    let edge = if step_deg > 0.0 { high } else { low };
+    format!(
+        "The tilt goes no further this way: {} is as far as it tilts. Press {} to go back.",
+        angle_words(edge),
+        back_button(Role::Tilt, step_deg, false)
+    )
+}
+
 /// Degrees as the sheet writes an angle: signed, to a tenth where it has
 /// one ("+170°", "−92.5°", "0°").
 pub fn angle_words(deg: f64) -> String {
@@ -390,10 +420,17 @@ impl SetUp {
                 .map(|d| counts_of(d).round() as i32);
             let at = sign * self.read_from_zero(role)?;
             let to = (at + sign * counts).clamp(low.min(at), high.max(at));
+            if to == at && counts != 0 {
+                return Err(tilt_stop_words(step_deg));
+            }
             counts = sign * (to - at);
         }
         if counts == 0 {
             return Ok(false);
+        }
+        let present = self.bench.raw(self.bus_id(role)?)?;
+        if crate::stand::geometry::raw_move(present, counts).crosses_seam {
+            return Err(seam_stop_words(role, step_deg, self.teaching));
         }
         self.free_counts(role, counts)?;
         Ok(true)

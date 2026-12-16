@@ -65,6 +65,11 @@ pub const HOLD_DELAY: Duration = Duration::from_millis(400);
 /// per second times this.
 pub const HOLD_TICK: Duration = Duration::from_millis(100);
 
+/// The most a held jog asks for in one tick, its ticks not yet turned
+/// included (#3222): a servo that turns nothing tick after tick is never
+/// sent a larger step than this.
+pub const HOLD_OWED_DEG: f64 = 1.0;
+
 /// How often a held jog looks whether it was let go while it waits.
 const STOP_POLL: Duration = Duration::from_millis(10);
 
@@ -357,7 +362,13 @@ impl SetUp {
             }
             None => {
                 let d = servo.direction.unwrap_or(Direction::Forward);
-                step_deg * f64::from(d.sign())
+                let step = step_deg * f64::from(d.sign());
+                let present = self.bench.raw(servo.bus_id)?;
+                let counts = super::geometry::counts_of(step).round() as i32;
+                if super::geometry::raw_move(present, counts).crosses_seam {
+                    return Err(check::seam_stop_words(role, step_deg, s.taught_way()));
+                }
+                step
             }
         };
         Ok(self.bench.jog(servo.bus_id, step)?.any_moved())
@@ -397,10 +408,20 @@ impl SetUp {
             std::thread::sleep(STOP_POLL);
         }
         let tick = speed.tick_deg().copysign(step_deg);
+        let id = self.bus_id(role)?;
+        // What the hold has asked for and the servo hasn't turned yet
+        // (#3222): a real servo can stop a count or two short of a small
+        // goal, so a tick of 2 counts may turn nothing. The next tick asks
+        // for both, never more than HOLD_OWED_DEG at once.
+        let mut owed = 0.0_f64;
         let mut moving = moved;
         while moving && !stop.load(Ordering::Relaxed) {
             let started = Instant::now();
-            moving = self.jog(role, tick)?;
+            owed = (owed + tick.abs()).min(HOLD_OWED_DEG);
+            let before = self.bench.raw(id)?;
+            moving = self.jog(role, owed.copysign(step_deg))?;
+            let turned = i32::from(self.bench.raw(id)?) - i32::from(before);
+            owed = (owed - check::deg_of_counts(turned.abs())).max(0.0);
             seen(self);
             if let Some(rest) = HOLD_TICK.checked_sub(started.elapsed()) {
                 std::thread::sleep(rest);

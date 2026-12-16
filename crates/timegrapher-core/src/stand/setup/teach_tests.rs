@@ -178,7 +178,12 @@ fn teaching_recentres_and_no_jog_crosses_the_seam() {
     jog_by(&mut s, Role::Rotation, 75.0);
     let at = position(&bus, HIGH);
     let e = s.jog(Role::Rotation, 15.0).unwrap_err();
-    assert!(e.contains("encoder's seam"), "{e}");
+    // Built differently, the buttons are − and + (Hugh 190 on #3221).
+    assert_eq!(
+        e,
+        "The rotation goes no further this way: past here the stand can't tell its angle. \
+         Press − to go back."
+    );
     assert_eq!(position(&bus, HIGH), at, "nothing moved");
 }
 

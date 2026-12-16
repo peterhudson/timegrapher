@@ -219,9 +219,11 @@ Each servo reads its angle within one turn: past its seam, count 4095
 back to 0, a reading can't say how many turns it has made. So Set Up
 puts each seam in the gap between the servo's limits, and no move
 crosses it. One reading then always gives the angle, and the tilt cable
-is never wound round more than once. A jog that would cross a seam is
-refused and moves nothing.
-After Match the tilt also jogs no further than 90° either way.
+is never wound round more than once. A jog that would cross a seam
+moves nothing, and the sheet says so: "The rotation goes no further this
+way: past here the stand can't tell its angle. Press Anticlockwise to go
+back." After Match the tilt also jogs no further than 90° either way,
+and the sheet says that too.
 
 ---
 

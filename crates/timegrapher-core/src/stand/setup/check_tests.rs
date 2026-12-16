@@ -207,7 +207,18 @@ fn from_checks_end_free_steps_stop_within_a_step_of_the_seam() {
         let (bus, mut s) = checked([2048, 2048], &p);
         let offset = bus.bus().offset(HIGH);
         let (e, deg, goals) = steps_until_refused(&bus, &mut s, way);
-        assert!(e.contains("encoder's seam"), "{e}");
+        let back = if way > 0.0 {
+            "Anticlockwise"
+        } else {
+            "Clockwise"
+        };
+        assert_eq!(
+            e,
+            format!(
+                "The rotation goes no further this way: past here the stand can't tell its \
+                 angle. Press {back} to go back."
+            )
+        );
         let short = (seam - deg) * way.signum();
         assert!(short > 0.0 && short <= step, "{way}: {deg}");
         assert!(
@@ -257,7 +268,11 @@ fn a_free_jog_ignores_old_limits_and_stops_at_the_seam() {
             break e;
         }
     };
-    assert!(e.contains("encoder's seam"), "{e}");
+    assert_eq!(
+        e,
+        "The rotation goes no further this way: past here the stand can't tell its angle. \
+         Press Anticlockwise to go back."
+    );
     let deg = s.angles().unwrap()[0];
     assert!(deg > 180.0 - 15.0 && deg < 180.0, "{deg}");
 }
@@ -715,7 +730,6 @@ fn from_outside_its_limits_only_the_way_back_jogs() {
         )
     );
     assert_eq!(position(&bus, HIGH), hand, "nothing moved");
-    // Its cable wind isn't known: a guarded step back (Norm 201).
     assert_eq!(s.jog(Role::Rotation, 1.0), Ok(true));
 }
 #[test]
@@ -805,10 +819,22 @@ fn a_held_fast_tilt_jog_stops_at_90_degrees() {
         let p = scratch(&format!("tilt-held-{way}"));
         let (bus, mut s) = checked([2048, 2048], &p);
         let stop = AtomicBool::new(false);
-        s.hold(Role::Tilt, way, Speed::Fast, &stop).unwrap();
+        let (edge, back) = if way > 0.0 {
+            ("+90°", "Clamp Away From You")
+        } else {
+            ("−90°", "Clamp Toward You")
+        };
+        let words = format!(
+            "The tilt goes no further this way: {edge} is as far as it tilts. Press {back} to go \
+             back."
+        );
+        assert_eq!(
+            s.hold(Role::Tilt, way, Speed::Fast, &stop),
+            Err(words.clone())
+        );
         let deg = s.angles().unwrap()[1];
         assert!((deg - 90.0 * way).abs() < 0.1, "{way}: {deg}");
-        assert!(!s.jog(Role::Tilt, 15.0 * way).unwrap(), "no further");
+        assert_eq!(s.jog(Role::Tilt, 15.0 * way), Err(words), "no further");
         assert!(s.jog(Role::Tilt, -way).unwrap(), "back in goes");
         assert!(torque_off(&bus));
     }

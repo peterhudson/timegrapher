@@ -2536,7 +2536,7 @@ stand is; every move is core's (`stand::setup`), and nothing moves
 until a button asks; the servos move only under power, from the jogs,
 and no text asks anyone to turn a servo or the head by hand (Norm 201 on
 #3099). Its steps are named across the top, **Motors · Match · Check ·
-Reach · Limits** (or **Motors · Reach · Teach**), the one under way in
+Limits** (or **Motors · Teach**), the one under way in
 the text colour, those done in the secondary, those to come faint.
 **Motors** moves each servo a few degrees each way in turn ("Servo on
 bus ID 1 is moving now, a few degrees each way.") and asks what it did:
