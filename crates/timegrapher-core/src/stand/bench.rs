@@ -139,6 +139,11 @@ pub struct ControllerRow {
     product: Option<String>,
     usb_vendor_id: Option<u16>,
     usb_product_id: Option<u16>,
+    /// Whether what it is known by surely names it (#3220): false for a
+    /// board known by its port while another USB board is plugged in,
+    /// which may have its port name now ([`super::pairing::told_apart`]).
+    /// Set by [`list`], which sees every board.
+    told_apart: bool,
     /// The stands kept for it.
     stands: Vec<StandRow>,
 }
@@ -157,6 +162,7 @@ impl ControllerRow {
             product: info.product.clone(),
             usb_vendor_id: info.usb_ids.map(|(v, _)| v),
             usb_product_id: info.usb_ids.map(|(_, p)| p),
+            told_apart: true,
             stands: store
                 .stands
                 .iter()
@@ -188,6 +194,13 @@ impl fmt::Display for ControllerRow {
                 "\n  reports no USB serial number: known by its port, so a stand \
                  set up on it is lost if it is plugged into another port"
             )?,
+        }
+        if !self.told_apart {
+            write!(
+                f,
+                "\n  another USB board is plugged in, which may have its port name: \
+                 check which stand this is before using it"
+            )?;
         }
         for s in &self.stands {
             write!(
@@ -241,7 +254,13 @@ pub fn list() -> Result<Listing, String> {
     let infos = port::list().map_err(|e| e.to_string())?;
     let (store, s, store_error) = load_store();
     Ok(Listing {
-        controllers: infos.iter().map(|i| ControllerRow::new(i, &s)).collect(),
+        controllers: infos
+            .iter()
+            .map(|i| ControllerRow {
+                told_apart: super::pairing::told_apart(&infos, &i.key),
+                ..ControllerRow::new(i, &s)
+            })
+            .collect(),
         store,
         store_error,
     })

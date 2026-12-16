@@ -229,6 +229,32 @@ pub fn connected(ids: &[StandId]) -> Vec<FoundStand> {
     kept_connected(&infos, ids, &kept)
 }
 
+/// Whether the stand `id`'s controller is surely the board listed under
+/// its key (#3220, "Sure and unsure"): false for a board kept by its
+/// port, as one that reports no serial number is, while another USB board
+/// is plugged in. On Linux serial ports are named in the order boards are
+/// found (`/dev/ttyUSB0`, `/dev/ttyUSB1`), so the port a stand was kept by
+/// may now be another board's. A board kept by its serial number, a
+/// simulated one, and one alone are sure. Lists the ports and opens none.
+pub fn stand_sure(id: &StandId) -> bool {
+    port::list().map_or(true, |infos| told_apart(&infos, &id.controller))
+}
+
+/// [`stand_sure`] among the controllers `infos`.
+pub(crate) fn told_apart(infos: &[ControllerInfo], key: &ControllerKey) -> bool {
+    !matches!(key, ControllerKey::Port(_))
+        || !infos.iter().any(|i| i.usb_ids.is_some() && i.key != *key)
+}
+
+/// Whether a station's kept pair, its microphone `mic` (by kept input id)
+/// and its stand `stand`, can be used without a Check (#3220): both are
+/// sure ([`crate::capture::kept_mic_sure`], [`stand_sure`]). A wrong pair
+/// would move one watch while another records, so an unsure one is never
+/// trusted silently. `inputs` are the inputs listed now.
+pub fn pair_sure(mic: &str, stand: &StandId, inputs: &[crate::capture::InputDevice]) -> bool {
+    crate::capture::kept_mic_sure(inputs, mic) && stand_sure(stand)
+}
+
 /// The controller `id` is on, wherever it is plugged in now.
 fn controller_of<'a>(infos: &'a [ControllerInfo], id: &StandId) -> Option<&'a ControllerInfo> {
     infos.iter().find(|i| i.key == id.controller)

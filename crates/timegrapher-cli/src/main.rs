@@ -1999,12 +1999,25 @@ pub fn clock_json(ppm: f64, from: &str, card_rate: Option<f64>) -> serde_json::V
 
 #[cfg(feature = "live")]
 fn run_devices(json: bool) -> Result<(), String> {
+    use timegrapher_core::capture::{kept_id, kept_mic_sure};
     let devs = timegrapher_core::capture::list()?;
     if json {
+        // Each input with the id a station keeps it by (#3220) and
+        // whether that id surely names it.
+        let rows: Vec<serde_json::Value> = devs
+            .iter()
+            .map(|d| {
+                let mut row = serde_json::to_value(d).unwrap_or_default();
+                let key = kept_id(&d.id);
+                row["sure"] = kept_mic_sure(&devs, &key).into();
+                row["kept_id"] = key.into();
+                row
+            })
+            .collect();
         return output::print(
             "devices",
             serde_json::json!({ "host": timegrapher_core::capture::host() }),
-            &serde_json::json!({ "devices": devs }),
+            &serde_json::json!({ "devices": rows }),
         );
     }
     if devs.is_empty() {
@@ -2017,6 +2030,12 @@ fn run_devices(json: bool) -> Result<(), String> {
             if d.is_default { "  (default)" } else { "" }
         );
         println!("    id {}", d.id);
+        let key = kept_id(&d.id);
+        if key != d.id {
+            println!("    kept as {key}");
+        } else if !kept_mic_sure(&devs, &key) {
+            println!("    kept by a name another input shares");
+        }
         for c in &d.supported {
             let rate = if c.min_sample_rate == c.max_sample_rate {
                 format!("{} Hz", c.min_sample_rate)

@@ -86,10 +86,13 @@ timegrapher devices [--json]
 ```
 
 Lists sound inputs. JSON body: `devices`: list of
-`{ id, name, manufacturer, is_default, default_config, supported }`,
+`{ id, name, manufacturer, is_default, default_config, supported, kept_id, sure }`,
 where each config is `{ min_channels, max_channels, min_sample_rate, max_sample_rate,
-sample_format }`. `input.host` names the audio system (ALSA, CoreAudio,
-WASAPI).
+sample_format }`. `kept_id` is the id to keep an input by: on Linux a USB
+card's input by its USB port path (`alsa:usb:1-2,DEV=0`, which `--device`
+takes), so identical microphones keep their place after a restart; `sure`
+is false where it can't be told from a twin. `input.host` names the audio
+system (ALSA, CoreAudio, WASAPI).
 
 Needs a build with the default `live` feature.
 
