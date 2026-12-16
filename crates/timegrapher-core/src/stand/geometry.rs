@@ -76,8 +76,9 @@ pub(crate) const ROTATION_LIMITS_DEG: [f64; 2] = [
 
 /// The tilt's limits on the reference stand, degrees from level: 5° past
 /// dial up and dial down, so a move aimed at either isn't stopped by a
-/// limit it sits right on (#3209). The cradle clears the base to about
-/// −120°.
+/// limit it sits right on (#3209). On the reference stand at 6 down the
+/// cradle cleared +100° and −120° and touched at about +110° and −128°
+/// (bench, #3199); it wasn't measured at other rotations.
 pub(crate) const TILT_LIMITS_DEG: [f64; 2] = [-95.0, 95.0];
 
 const DEG_PER_TURN: f64 = 360.0;
