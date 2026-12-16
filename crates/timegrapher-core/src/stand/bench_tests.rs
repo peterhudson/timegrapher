@@ -810,7 +810,7 @@ fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
     assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
     b.wiggle(None, 1).unwrap();
     assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
-    // A sway and a free step after a turn: every speed they write is the
+    // A nudge and a free step after a turn: every speed they write is the
     // top (Vernon 261).
     let speeds_after = |bus: &SharedSim, from: usize| -> Vec<Vec<u8>> {
         bus.bus().sent()[from..]
@@ -821,10 +821,11 @@ fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
     };
     b.move_to(Target::Position("3H"), None).unwrap();
     let from = bus.bus().sent().len();
-    let m = b.sway(ROTATION).unwrap();
-    assert_eq!(m.moves.len(), 4, "both ways out and back");
+    let (m, way) = b.nudge(ROTATION).unwrap();
+    assert_eq!(m.moves.len(), 2, "out and back");
+    assert_eq!(way, 1, "the way its counts rise");
     let speeds = speeds_after(&bus, from);
-    assert_eq!(speeds.len(), 4, "{speeds:?}");
+    assert_eq!(speeds.len(), 2, "{speeds:?}");
     assert!(speeds.iter().all(|s| s == &[0, 0]), "{speeds:?}");
     let p = scratch("free-step-speed");
     StandStore::update_at(&p, |s| {
