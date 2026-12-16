@@ -6,9 +6,12 @@
 //! its Weishi read 278°. Beat timing now looks back from the drop it picks,
 //! as far as the unlock search reaches, for an earlier group of sounds
 //! standing apart that reads as a whole beat in the amplitude gate, and
-//! takes its drop (`beats::earlier_drop`, Norm's ruling on #3197).
+//! takes its drop (`beats::earlier_drops`, Norm's rulings on #3197 and #3206).
 
+use timegrapher_core::dsp::envelope;
+use timegrapher_core::escapement::Escapement;
 use timegrapher_core::synth::{generate, ExtraSound, Sound, SynthConfig};
+use timegrapher_core::templates::detect_for;
 use timegrapher_core::{analyze, AnalysisConfig};
 
 fn run(cfg: &SynthConfig, amp: f64) -> timegrapher_core::Analysis {
@@ -18,19 +21,34 @@ fn run(cfg: &SynthConfig, amp: f64) -> timegrapher_core::Analysis {
 /// drop, the sound), on every beat: each one alone, with no noise, added
 /// to the watch's own sound on each side.
 fn with_sounds(cfg: &SynthConfig, amp: f64, extra: &[(f64, Sound)]) -> timegrapher_core::Analysis {
-    with_sounds_until(cfg, amp, extra, 1.0)
+    with_sounds_until(cfg, amp, extra, 1.0, &[true, false])
 }
-/// As [`with_sounds`], with `extra` stopping `until` of the way through.
+/// As [`with_sounds`], with `extra` stopping `until` of the way through,
+/// on the sides of `on` only (even, odd).
 fn with_sounds_until(
     cfg: &SynthConfig,
     amp: f64,
     extra: &[(f64, Sound)],
     until: f64,
+    on: &[bool],
 ) -> timegrapher_core::Analysis {
+    analyze(
+        &sound(cfg, amp, extra, until, on),
+        &AnalysisConfig::default(),
+    )
+}
+/// The sound [`with_sounds_until`] reads.
+fn sound(
+    cfg: &SynthConfig,
+    amp: f64,
+    extra: &[(f64, Sound)],
+    until: f64,
+    on: &[bool],
+) -> timegrapher_core::audio::Audio {
     let mut audio = generate(cfg, |_| amp, |_| 0.0);
     let cut = (audio.samples.len() as f64 * until) as usize;
     for &(offset_s, sound) in extra {
-        for even in [true, false] {
+        for &even in on {
             let mut alone = SynthConfig {
                 extra: Some(ExtraSound {
                     offset_s,
@@ -41,13 +59,14 @@ fn with_sounds_until(
                 ..*cfg
             };
             alone.sounds.iter_mut().for_each(|s| s.gain = 0.0);
+            alone.odd_gains = None;
             let more = generate(&alone, |_| amp, |_| 0.0);
             (audio.samples[..cut].iter_mut())
                 .zip(&more.samples)
                 .for_each(|(a, b)| *a += b);
         }
     }
-    analyze(&audio, &AnalysisConfig::default())
+    audio
 }
 
 /// Each side's amplitude of `a`, degrees.
@@ -97,7 +116,7 @@ fn beats_stay_on_the_drop_after_the_late_sound_stops() {
     for (s, gain) in cfg.sounds.iter_mut().zip([0.6, 1.0, 1.0]) {
         (s.gain, s.decay_s) = (gain, 0.0015);
     }
-    let a = with_sounds_until(&cfg, 270.0, &[(0.017, late)], 0.9);
+    let a = with_sounds_until(&cfg, 270.0, &[(0.017, late)], 0.9, &[true, false]);
     let stop = 0.9 * cfg.duration_s;
     let beat = a.summary.overall.as_ref().expect("read").period_s;
     for side in [0, 1] {
@@ -208,4 +227,52 @@ fn a_faint_impulse_of_a_dying_beat_keeps_the_drop() {
     for side in sides_deg(&with_sounds(&cfg, 150.0, &[ring])) {
         assert!((side - 150.0).abs() < 5.0, "{side}");
     }
+}
+
+/// A watch of two sides whose earlier groups stand at about 0.4 and 0.25
+/// of the late sound after them: a beat at 36,000 bph whose sounds ring
+/// into one group, the late sound 17 ms after each, on the sides of `on`.
+/// Its reading, and how far back pass 1 moved each side's drop
+/// ([`timegrapher_core::templates::Template::late`]).
+fn uneven_sides(on: &[bool]) -> (timegrapher_core::Analysis, Vec<f64>) {
+    let mut cfg = SynthConfig {
+        bph: 36000,
+        impulse_at: 0.5,
+        odd_gains: Some([0.24, 0.4, 0.4]),
+        ..Default::default()
+    };
+    let late = Sound {
+        gain: 2.0,
+        ..cfg.sounds[2]
+    };
+    for (s, gain) in cfg.sounds.iter_mut().zip([0.36, 0.6, 0.6]) {
+        (s.gain, s.decay_s) = (gain, 0.0015);
+    }
+    let audio = sound(&cfg, 270.0, &[(0.017, late)], 1.0, on);
+    let a = AnalysisConfig::default();
+    let fs = audio.sample_rate as f64;
+    let env = envelope(&audio.samples, fs, &a.envelope);
+    let d = detect_for(&env, fs, cfg.bph, Escapement::SwissLever);
+    (analyze(&audio, &a), d.template.late)
+}
+
+/// One side's earlier group stands under `EARLIER_GROUP_MIN` of its late
+/// sound, the other's over it: both sides take the earlier group, as they
+/// share one template, never the one side alone (Norm on #3206).
+#[test]
+fn a_side_too_faint_to_lead_follows_the_other() {
+    let (a, late) = uneven_sides(&[true, false]);
+    assert_eq!(late.len(), 2, "{late:?}");
+    for side in sides_deg(&a) {
+        assert!((side - 270.0).abs() < 5.0, "{side}");
+    }
+}
+
+/// Where the weak side has no late sound, it has no earlier group the
+/// same distance before its drop to follow with, so neither side moves
+/// (Norm on #3206).
+#[test]
+fn a_weak_side_without_the_late_sound_holds_both_back() {
+    let (_, late) = uneven_sides(&[true]);
+    assert!(late.is_empty(), "{late:?}");
 }

@@ -71,7 +71,7 @@ impl LiveAnalyzer {
         let off = first as f64 / fs;
         let a = &self.cfg.analysis;
         let env = envelope(x, fs, &a.envelope);
-        let d = crate::templates::detect_for(&env, fs, bph, a.amplitude.escapement);
+        let d = crate::templates::detect_for_first_seconds(&env, fs, bph, a.amplitude.escapement);
         if d.beats.len() < crate::stream::LOCK_BEATS {
             return;
         }

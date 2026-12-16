@@ -1574,7 +1574,7 @@ impl LiveAnalyzer {
             _ => {
                 let bph = bph_set.unwrap_or_else(|| beats::guess_bph(env, fs));
                 let escapement = self.cfg.analysis.amplitude.escapement;
-                let d = crate::templates::detect_for(env, fs, bph, escapement);
+                let d = crate::templates::detect_for_first_seconds(env, fs, bph, escapement);
                 let (b, t) = (d.beats, d.template);
                 if locks_on(x, env, fs, &b, self.cfg.min_snr) {
                     self.template = Some(t);
@@ -1640,7 +1640,7 @@ impl LiveAnalyzer {
             return found;
         }
         let escapement = self.cfg.analysis.amplitude.escapement;
-        let d = crate::templates::detect_for(env, self.fs, guess, escapement);
+        let d = crate::templates::detect_for_first_seconds(env, self.fs, guess, escapement);
         (guess, d.beats)
     }
 
