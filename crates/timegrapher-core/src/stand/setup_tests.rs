@@ -171,6 +171,42 @@ fn a_direction_changed_forgets_the_limits_kept_under_the_old_one() {
     assert_eq!(k.tilt.limits_deg, Some(StandLimits::REFERENCE.tilt));
 }
 
+/// Vernon 329 on #3234: the tilt picked first, the rotation second,
+/// still gives each servo its own role.
+#[test]
+fn which_motor_with_the_tilt_picked_first() {
+    let p = scratch("tilt-first");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    let answer = |bus_id, way, saw| Answer { bus_id, way, saw };
+    s.keep_motors([
+        answer(LOW, 1, Saw::ClampToward),
+        answer(HIGH, 1, Saw::Clockwise),
+    ])
+    .unwrap();
+    assert_eq!(s.kept_roles(), Some(PROTOTYPE));
+}
+
+/// Vernon 329 on #3234: a held − jog ticks the − way, further than its
+/// first tap.
+#[test]
+fn a_held_jog_the_minus_way_ticks_that_way() {
+    let p = scratch("hold-minus");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    let start = position(&bus, HIGH);
+    let tap = crate::stand::geometry::counts_of(TAP_DEG).round() as u16;
+    let (stop, let_go) = let_go_when(
+        &bus,
+        HIGH,
+        move |at| at + tap + 2 * tick() < start,
+        Duration::ZERO,
+    );
+    s.hold(Role::Rotation, -TAP_DEG, &stop).unwrap();
+    let_go.join().unwrap();
+    assert!(position(&bus, HIGH) + tap < start, "below the tap");
+}
+
 /// The pictures: two per role, each swinging its own way from 6D.
 #[test]
 fn which_motors_pictures_swing_each_way_of_each_role() {

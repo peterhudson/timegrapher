@@ -459,7 +459,6 @@ impl SetUp {
             }
             std::thread::sleep(STOP_POLL);
         }
-        let tick = HOLD_TICK_DEG.copysign(step_deg);
         let id = self.bus_id(role)?;
         // What the hold has asked for and the servo hasn't turned yet
         // (#3222): a real servo can stop a count or two short of a small
@@ -470,7 +469,7 @@ impl SetUp {
         let mut moving = moved;
         while moving && !stop.load(Ordering::Relaxed) {
             let started = Instant::now();
-            let ask = tick.abs() + owed;
+            let ask = HOLD_TICK_DEG + owed;
             let before = self.bench.raw(id)?;
             moving = self.jog(role, ask.copysign(step_deg))?;
             let turned = i32::from(self.bench.raw(id)?) - i32::from(before);

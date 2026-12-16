@@ -139,7 +139,6 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
                 "The motor on bus ID {id} didn't move. Check the controller cable, the tilt \
                  cable and the controller's power, then press Move It Again."
             ));
-            s.shown_at = None;
         }
         if ui
             .add_enabled(idle, theme::secondary(ui, "Move It Again"))
@@ -159,7 +158,7 @@ const TILE_GAP: f32 = 16.0;
 /// and each picture's size. One row sharing the whole width, or below
 /// [`NARROW`] four in two rows of two; never taller than 3 for 4 wide,
 /// nor than the room under them leaves (Hugh 193 on #3234).
-fn tiles_size(room: Vec2, count: usize, narrow: bool) -> (usize, Vec2) {
+pub(super) fn tiles_size(room: Vec2, count: usize, narrow: bool) -> (usize, Vec2) {
     let rows = match narrow && count == Saw::ALL.len() {
         true => 2,
         false => 1,

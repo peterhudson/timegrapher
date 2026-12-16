@@ -760,3 +760,70 @@ fn the_pictures_swing_their_whole_way_after_a_quick_move() {
     s.showing_since = None;
     assert_eq!(pictures::swing(&s), 0.0);
 }
+
+/// Vernon 329 on #3234: Escape during Try It stops the move and asks at
+/// once, and a held jog let go before It Looks Like This doesn't leave
+/// the stop set for Try It.
+#[test]
+fn escape_during_try_it_stops_and_asks_and_a_jog_before_it_leaves_no_stop() {
+    let (mut s, asked, answer) = at_match();
+    s.press(Role::Rotation, 1.0, By::Button);
+    s.let_go();
+    done(&mut s, &answer);
+    s.ask(Ask::Match, Busy::Matching);
+    done(&mut s, &answer);
+    assert_eq!(asks(&asked).last(), Some(&Ask::Try(0)));
+    assert!(!s.stop.load(Ordering::Relaxed), "Try It starts unstopped");
+    assert!(s.moving(), "Escape stops a Try It move first");
+    s.let_go();
+    assert!(s.stop.load(Ordering::Relaxed));
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::TryIt(setup::TRY_MOVES), None));
+    assert!(asks(&asked).is_empty(), "no next move after Escape");
+}
+
+/// Vernon 329 on #3234: ↑ tilts the clamp toward you and ↓ away, as the
+/// hints and Match's keys line say.
+#[test]
+fn the_arrow_keys_jog_as_their_hints_say() {
+    assert_eq!(key_jog(egui::Key::ArrowUp), Some((Role::Tilt, 1.0)));
+    assert_eq!(key_jog(egui::Key::ArrowDown), Some((Role::Tilt, -1.0)));
+    assert_eq!(key_jog(egui::Key::ArrowRight), Some((Role::Rotation, 1.0)));
+    assert_eq!(key_jog(egui::Key::ArrowLeft), Some((Role::Rotation, -1.0)));
+}
+
+/// Vernon 329 on #3234: a stand taught position by position before is
+/// not copied from its twin: Which Motor runs.
+#[test]
+fn a_stand_taught_before_is_not_copied_from_its_twin() {
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.id = Some(sim_stand(1));
+    answer.send(Answer::WasTaught(true)).unwrap();
+    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+}
+
+/// Vernon 329 on #3234: below 900 the four pictures sit in two rows of
+/// two; the second servo's two in one row; wide, one row.
+#[test]
+fn which_motors_pictures_go_two_by_two_below_900() {
+    let room = Vec2::new(780.0, 500.0);
+    assert_eq!(pictures::tiles_size(room, 4, true).0, 2);
+    assert_eq!(pictures::tiles_size(room, 2, true).0, 1);
+    assert_eq!(pictures::tiles_size(room, 4, false).0, 1);
+}
+
+/// Hugh 193 on #3234: "Motors copied from" names the station whose
+/// stand it is, then the stand's own name.
+#[test]
+fn motors_copied_from_names_the_station() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let twin = sim_stand(2);
+    app.stations[0].name = "Bench 2".into();
+    app.stations[0].stand = Some(twin.clone());
+    assert_eq!(app.copied_name(&twin), "Bench 2");
+    app.stations[0].stand = None;
+    assert_ne!(app.copied_name(&twin), "Bench 2");
+}

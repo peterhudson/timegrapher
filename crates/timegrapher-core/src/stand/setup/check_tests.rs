@@ -150,6 +150,26 @@ fn which_motor_at_a_high_limit_moves_the_other_way() {
     assert_eq!(s.show(HIGH), Ok(-sign));
 }
 
+/// Vernon 329 on #3234 (Norm's ruled order): back to 6 down the tilt
+/// goes first, every tilt goal sent before the first rotation goal.
+#[test]
+fn try_it_comes_back_tilt_first() {
+    let p = scratch("try-back");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.go_to(try_poses()[0]).unwrap();
+    s.go_to(try_poses()[1]).unwrap();
+    let from = bus.bus().sent().len();
+    s.go_to(try_poses()[2]).unwrap();
+    let goal_of = |p: &Vec<u8>| (p[4] == 0x03 && p[5] == 42).then_some(p[2]);
+    let ids: Vec<u8> = bus.bus().sent()[from..]
+        .iter()
+        .filter_map(goal_of)
+        .collect();
+    let last_tilt = ids.iter().rposition(|i| *i == LOW).expect("tilt goals");
+    let first_rotation = ids.iter().position(|i| *i == HIGH).expect("rotation goals");
+    assert!(last_tilt < first_rotation, "{ids:?}");
+}
+
 #[test]
 fn try_it_waits_for_match() {
     let p = scratch("try-first");
@@ -425,6 +445,29 @@ fn other_stand(store: &std::path::Path) -> StandId {
     })
     .unwrap();
     id
+}
+
+/// Vernon 329 on #3234: a set-up stand on other bus IDs is no twin; on
+/// the same IDs it is.
+#[test]
+fn a_twin_is_on_the_same_bus_ids_only() {
+    let p = scratch("twin-ids");
+    let (_bus, s) = set_up([2048, 2048], &p);
+    let mut far = StandSettings::new(ControllerKey::Sim(3), 3, 4);
+    far.rotation.direction = Some(Direction::Forward);
+    far.rotation.zero = Some(1000);
+    far.rotation.limits_deg = Some([-140.0, 185.0]);
+    far.tilt.direction = Some(Direction::Forward);
+    far.tilt.zero = Some(3000);
+    far.tilt.limits_deg = Some([-90.0, 92.0]);
+    StandStore::update_at(&p, |st| {
+        st.set(far);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(s.twin(), None, "set up, but on 3 and 4");
+    let near = other_stand(&p);
+    assert_eq!(s.twin(), Some(near));
 }
 
 #[test]
