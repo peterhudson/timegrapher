@@ -81,7 +81,8 @@ one when there is none to hand.
 - **Nothing moves on its own.** A stand moves only for Wiggle, Set Up
   and a test you start. Wiggle and Set Up move one stand at a time.
 - **A station that is listening isn't moved:** Wiggle and Set Up… are
-  greyed until you stop Listen.
+  greyed until you stop Listen, and the words under the Stand row say
+  so.
 - **A station keeps its stand** by the controller's USB serial number,
   so it stays paired when the controller goes into another USB port. A
   controller that reports no serial number is kept by its port.
@@ -135,7 +136,7 @@ the tilt servo.
 | Mark | Part | What it does |
 | --- | --- | --- |
 | 1 | The steps | Match is under way, Motors done. |
-| 2 | The drawing | The reference stand at 6D, its cables drawn as they hang. |
+| 2 | The drawing | The reference stand at 6D, as big as the window lets it be, with the green rotation-to-tilt lead leaving the top of the tilt servo. |
 | 3 | The jog rows | Each servo's two ways (below). |
 | 4 | **Step** | How far one press turns the servo. |
 | 5 | **Speed** | How fast a button or arrow key held down keeps it moving. |
@@ -147,7 +148,8 @@ looks like the drawing: the silver tube upright, the cradle level below
 it, the crown in the clamp, the dial toward you with 12 at the top. Then
 press **It Matches**: the app keeps that pose as both servos' 0°.
 
-- **Drag** the drawing to turn the view; **double-click** turns it back.
+- **Drag** the drawing to turn the view: the stand turns with your hand.
+  **Double-click** turns it back.
 - **Jog:** each servo has a row of two buttons, its two ways: Rotation
   **Anticlockwise** and **Clockwise**; Tilt **Clamp Away From You** and
   **Clamp Toward You**.

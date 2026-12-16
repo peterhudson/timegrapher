@@ -170,8 +170,9 @@ pub(crate) struct StandSetup {
     speed: Speed,
     held: Option<Held>,
     drawing: Option<StandDrawing>,
-    /// The drawing's height now: stepped down to fit a short window.
-    drawing_h: f32,
+    /// The drawing's size now: as much of the window as the sheet's other
+    /// rows leave ([`drawing_fit`]).
+    drawing_size: Vec2,
     /// Both servos' angles from rest after Match, rotation then tilt.
     angles: Option<[f64; 2]>,
     /// The limits as typed or set here.
@@ -189,12 +190,27 @@ pub(crate) struct StandSetup {
     taught: Vec<TaughtRow>,
 }
 
-/// The sheet's width, and the drawing's heights in it: the tallest that
-/// lets the whole sheet fit the window, else the shortest.
+/// The sheet's width while it shows no drawing, and the least the drawing
+/// takes.
 const SETUP_W: f32 = 460.0;
-const DRAWING_H: [f32; 4] = [340.0, 280.0, 220.0, 160.0];
-/// Room kept between the sheet and the window's top and bottom edges.
+/// The drawing's least height, its widest shape (width over height) and
+/// its tallest (height over width).
+const DRAWING_MIN_H: f32 = 160.0;
+const DRAWING_WIDE: f32 = 1.4;
+const DRAWING_TALL: f32 = 0.75;
+/// Room kept between the sheet and the window's edges.
 const SHEET_ROOM: f32 = 12.0;
+
+/// The drawing's size in a `window`, when the sheet's margins and other
+/// rows take `chrome`: as tall as the window lets it be, so the person can
+/// match small details (#3216), and as wide as that wants, up to the
+/// window's width.
+fn drawing_fit(window: Vec2, chrome: Vec2) -> Vec2 {
+    let room = window - Vec2::splat(2.0 * SHEET_ROOM) - chrome;
+    let tall = room.y.max(DRAWING_MIN_H);
+    let w = (tall * DRAWING_WIDE).clamp(SETUP_W, room.x.max(SETUP_W));
+    Vec2::new(w, tall.min(w * DRAWING_TALL)).floor()
+}
 
 /// The words of the Motors answers, as #3030 gives them.
 const DIDS: [(Did, &str); 3] = [
@@ -343,7 +359,7 @@ impl StandSetup {
             speed: Speed::Medium,
             held: None,
             drawing: None,
-            drawing_h: DRAWING_H[0],
+            drawing_size: Vec2::new(SETUP_W, DRAWING_MIN_H),
             angles: None,
             // The reference stand's limits until a stand's own are kept
             // (plan #3198, step 1).
@@ -465,6 +481,12 @@ impl StandSetup {
     /// Check's move `n` of [`CHECKS`].
     fn check(&mut self, n: usize) {
         self.step = Step::Check(n);
+        // Check asks what the move did as seen from the front: the drawing
+        // starts from its own view, whatever Match was turned to (Walter
+        // 227 on #3223).
+        if let Some(d) = &mut self.drawing {
+            d.turn_home();
+        }
         let role = CHECKS[n];
         self.ask(Ask::Check(role), Busy::Checking(role));
     }
@@ -703,8 +725,15 @@ impl TimegrapherApp {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         let mut close = false;
+        // Match and Check draw the stand: the sheet is sized to the window
+        // for them.
+        let drawn = matches!(s.step, Step::Match | Step::Check(_));
+        let width = match drawn {
+            true => s.drawing_size.x,
+            false => SETUP_W,
+        };
         let modal = theme::sheet(egui::Id::new("set up a stand")).show(ctx, |ui| {
-            ui.set_width(SETUP_W);
+            ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.label(RichText::new(&s.title).font(theme::semibold(16.0)));
             steps_line(ui, s.step, s.differently);
@@ -729,13 +758,11 @@ impl TimegrapherApp {
             ui.add_space(6.0);
             close = setup_buttons(ui, s);
         });
-        // A short window: the drawing steps down until the sheet fits.
-        if matches!(s.step, Step::Match | Step::Check(_)) {
-            let chrome = modal.response.rect.height() - s.drawing_h;
-            let room = ctx.content_rect().height() - 2.0 * SHEET_ROOM - chrome;
-            s.drawing_h = (DRAWING_H.into_iter())
-                .find(|h| *h <= room)
-                .unwrap_or(DRAWING_H[DRAWING_H.len() - 1]);
+        // The drawing takes what the window has left once the sheet's
+        // other rows are in.
+        if drawn {
+            let chrome = modal.response.rect.size() - s.drawing_size;
+            s.drawing_size = drawing_fit(ctx.content_rect().size(), chrome);
         }
         // The press on Set Up… lifts Settings to the top on the frame the
         // sheet first shows, so the sheet is kept above it; but not above
@@ -913,10 +940,11 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
         tilt_deg: rest.tilt_deg,
     };
     let drawing = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
-    let size = Vec2::new(SETUP_W, s.drawing_h);
-    drawing.show(ui, pose, size).on_hover_text(format!(
-        "The stand at {rest_name}. Drag to turn the view; double-click to turn it back."
-    ));
+    drawing
+        .show(ui, pose, s.drawing_size)
+        .on_hover_text(format!(
+            "The stand at {rest_name}. Drag to turn the view; double-click to turn it back."
+        ));
     jog_controls(ui, s, &jogs(names));
     let idle = s.busy.is_none();
     if ui

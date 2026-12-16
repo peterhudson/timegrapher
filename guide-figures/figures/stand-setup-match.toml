@@ -5,8 +5,8 @@ output = "stand-setup-match.png"
 
 # 1 the steps, 2 the drawing, 3 the jog rows, 4 Step, 5 Speed,
 # 6 It Matches, 7 Close.
-marks = [[1, 698, 274], [2, 698, 520], [3, 698, 705], [4, 698, 751], [5, 698, 785],
-         [6, 698, 840], [7, 1218, 882]]
+marks = [[1, 780, 124], [2, 698, 520], [3, 800, 840], [4, 772, 902], [5, 772, 936],
+         [6, 620, 990], [7, 1270, 1032]]
 
 actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 411, 168], ["sleep", 3], ["click", 700, 510], ["sleep", 5], ["click", 867, 353], ["sleep", 6], ["click", 730, 488], ["sleep", 6], ["click", 868, 488], ["sleep", 8]]
 

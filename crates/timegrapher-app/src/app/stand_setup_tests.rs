@@ -469,3 +469,29 @@ fn jog_hints_say_as_seen_from_the_front_and_name_positions_as_the_user_does() {
         }
     }
 }
+
+/// The drawing takes most of a big window, so the person can match small
+/// details (#3216), and the sheet still fits a small one.
+#[test]
+fn the_drawing_takes_most_of_a_big_window_and_the_sheet_fits_a_small_one() {
+    // The sheet's margins and its rows other than the drawing.
+    let chrome = Vec2::new(24.0, 330.0);
+    let big = Vec2::new(2560.0, 1440.0);
+    let d = drawing_fit(big, chrome);
+    let sheet = d + chrome;
+    assert!(sheet.x * sheet.y > 0.5 * big.x * big.y, "{d:?}");
+    assert!(sheet.x <= big.x && sheet.y <= big.y, "{d:?}");
+    for window in [Vec2::new(1000.0, 700.0), Vec2::new(800.0, 600.0)] {
+        let d = drawing_fit(window, chrome);
+        assert!(d.x >= SETUP_W && d.y >= DRAWING_MIN_H, "{window:?}: {d:?}");
+        assert!((d + chrome).y <= window.y, "{window:?}: {d:?}");
+    }
+    // Too short for the sheet's rows: the drawing keeps its least size
+    // (Vernon 322 on #3223).
+    let d = drawing_fit(Vec2::new(800.0, 400.0), chrome);
+    assert_eq!(d, Vec2::new(SETUP_W, DRAWING_MIN_H));
+    // Tall and narrow: no taller than its shape allows.
+    let d = drawing_fit(Vec2::new(800.0, 1440.0), chrome);
+    assert!(d.y <= d.x * DRAWING_TALL, "{d:?}");
+    assert!(d.y < 1000.0, "{d:?}");
+}
