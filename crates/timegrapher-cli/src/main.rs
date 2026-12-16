@@ -2009,7 +2009,7 @@ fn run_devices(json: bool) -> Result<(), String> {
             .map(|d| {
                 let mut row = serde_json::to_value(d).unwrap_or_default();
                 let key = kept_id(&d.id);
-                row["sure"] = kept_mic_sure(&devs, &key).into();
+                row["sure"] = kept_mic_sure(&devs, &key, &[]).into();
                 row["kept_id"] = key.into();
                 row
             })
@@ -2033,7 +2033,7 @@ fn run_devices(json: bool) -> Result<(), String> {
         let key = kept_id(&d.id);
         if key != d.id {
             println!("    kept as {key}");
-        } else if !kept_mic_sure(&devs, &key) {
+        } else if !kept_mic_sure(&devs, &key, &[]) {
             println!("    kept by a name another input shares");
         }
         for c in &d.supported {

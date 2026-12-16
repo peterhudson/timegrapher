@@ -6,12 +6,17 @@
 //! test on a computer with a stand plugged in (the CI workstation) sees
 //! only its simulated controllers.
 //!
-//! A controller is known by its USB serial number, or by its port path
-//! when it reports none (#3030, "Identity"): the serial number follows
-//! the board into another USB port, the path doesn't.
+//! A controller is known by its USB serial number, or by where it is
+//! plugged in when it reports none (#3030, "Identity"; #3220): the serial
+//! number follows the board into another USB port, the place doesn't. On
+//! Linux that place is the board's USB port path (`1-2.3`), read from
+//! sysfs, since `/dev/ttyUSB0` and `/dev/ttyUSB1` are named in the order
+//! boards are found; elsewhere it is the port's name, which the system
+//! gives by USB port.
 
 use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -56,8 +61,13 @@ pub(crate) const SIM_CABLE_REACH_DEG: f64 = 340.0;
 pub(crate) enum ControllerKey {
     /// The board's USB serial number.
     Serial(String),
-    /// The port path, for a board that reports no serial number.
+    /// The port's name, for a board that reports no serial number: what
+    /// every such board was kept by before #3220, and still is where its
+    /// USB port path can't be read (not Linux).
     Port(String),
+    /// The board's USB port path (`1-2.3`), for a board that reports no
+    /// serial number, on Linux (#3220).
+    UsbPort(String),
     /// A simulated controller, by its number from 1.
     Sim(usize),
 }
@@ -72,6 +82,19 @@ pub(crate) struct ControllerInfo {
     pub(crate) product: Option<String>,
     /// USB vendor and product IDs.
     pub(crate) usb_ids: Option<(u16, u16)>,
+}
+
+impl ControllerInfo {
+    /// Whether this controller is the one kept as `key`: its own key, or,
+    /// for a board now known by its USB port path, the port name it was
+    /// kept by before #3220, so a stand kept that way is still found.
+    /// That old key can be another board's after a restart: see
+    /// [`super::pairing::told_apart`].
+    pub(crate) fn has(&self, key: &ControllerKey) -> bool {
+        self.key == *key
+            || matches!((&self.key, key),
+                (ControllerKey::UsbPort(_), ControllerKey::Port(p)) if *p == self.port)
+    }
 }
 
 /// Why a controller couldn't be listed or opened.
@@ -99,14 +122,23 @@ impl std::fmt::Display for PortError {
 impl std::error::Error for PortError {}
 
 /// The USB serial ports on this computer (none with `OTG_STAND_NO_USB`
-/// set), then the simulated controllers `OTG_SIM_STAND` asks for. Ports that aren't USB (a built-in COM port,
+/// set), a board with no serial number by its USB port path where it can
+/// be read, then the simulated controllers `OTG_SIM_STAND` asks for. Ports that aren't USB (a built-in COM port,
 /// Bluetooth) are left out: a stand controller is a USB board.
 pub(crate) fn list() -> Result<Vec<ControllerInfo>, PortError> {
     let mut out = if usb_left_out(std::env::var(NO_USB_ENV).ok().as_deref()) {
         Vec::new()
     } else {
         let ports = serialport::available_ports().map_err(|e| PortError::List(e.to_string()))?;
-        usb_controllers(ports)
+        let mut out = usb_controllers(ports);
+        for c in &mut out {
+            if let ControllerKey::Port(p) = &c.key {
+                if let Some(path) = usb_port_of(p) {
+                    c.key = ControllerKey::UsbPort(path);
+                }
+            }
+        }
+        out
     };
     out.extend(sim_controllers(sim_count(
         std::env::var(SIM_ENV).ok().as_deref(),
@@ -157,6 +189,28 @@ fn usb_ports(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
             _ => None,
         })
         .collect()
+}
+
+/// The USB port path of the serial port `port` (`/dev/ttyUSB0`), on
+/// Linux; None elsewhere or where sysfs doesn't say.
+fn usb_port_of(port: &str) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        usb_port_in(Path::new("/sys"), port)
+    } else {
+        None
+    }
+}
+
+/// [`usb_port_of`] with sysfs at `sys`: the USB interface
+/// (`1-2.3:1.0`) the tty's device is, or sits under, without its
+/// configuration and interface.
+pub(crate) fn usb_port_in(sys: &Path, port: &str) -> Option<String> {
+    let name = Path::new(port).file_name()?;
+    let device = std::fs::canonicalize(sys.join("class/tty").join(name).join("device")).ok()?;
+    device.ancestors().find_map(|a| {
+        let (path, _) = a.file_name()?.to_str()?.split_once(':')?;
+        crate::capture::usb_port_path(path).then(|| path.to_string())
+    })
 }
 
 /// Whether the value of `OTG_STAND_NO_USB` leaves real USB boards out.

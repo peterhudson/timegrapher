@@ -83,6 +83,9 @@ fn controller_words(key: &ControllerKey) -> String {
     match key {
         ControllerKey::Serial(s) => format!("controller with USB serial number {s}"),
         ControllerKey::Port(p) => format!("controller on {p}, which reports no serial number"),
+        ControllerKey::UsbPort(p) => {
+            format!("controller in USB port {p}, which reports no serial number")
+        }
         ControllerKey::Sim(n) => format!("simulated controller {n}"),
     }
 }
@@ -124,7 +127,7 @@ fn stands_on(
     let mut found: Vec<(StandId, bool)> = Vec::new();
     let mut notes = Vec::new();
     for info in infos {
-        let own: Vec<&StandSettings> = kept.iter().filter(|s| s.controller == info.key).collect();
+        let own: Vec<&StandSettings> = kept.iter().filter(|s| info.has(&s.controller)).collect();
         if !own.is_empty() {
             found.extend(own.iter().map(|s| (s.id(), s.set_up())));
             continue;
@@ -230,24 +233,49 @@ pub fn connected(ids: &[StandId]) -> Vec<FoundStand> {
 }
 
 /// Whether the controller kept as `key` is surely the board listed under
-/// it, among the controllers `infos` (#3220, "Sure and unsure"): false
-/// for a board kept by its port, as one that reports no serial number is,
-/// while another board with no serial number is plugged in. On Linux
-/// serial ports are named in the order boards are found (`/dev/ttyUSB0`,
-/// `/dev/ttyUSB1`), so the port a stand was kept by may now be that other
-/// board's. A board with a serial number is known by it, so it is never
-/// taken for this one. A board kept by its serial number, a simulated
-/// one, and one alone are sure.
-pub(crate) fn told_apart(infos: &[ControllerInfo], key: &ControllerKey) -> bool {
-    !matches!(key, ControllerKey::Port(_))
-        || !infos
-            .iter()
-            .any(|i| matches!(i.key, ControllerKey::Port(_)) && i.key != *key)
+/// it, among the controllers `infos`, given the keys `others` the other
+/// stations' stands are kept by (#3220, "Sure and unsure"). Only the old
+/// key of a board with no serial number, its port's name
+/// ([`ControllerKey::Port`]), can be in doubt: on Linux serial ports are
+/// named in the order boards are found (`/dev/ttyUSB0`, `/dev/ttyUSB1`),
+/// so it may now be another such board's. It is unsure while another
+/// station keeps a port name too, plugged in or not, or another board
+/// with no serial number is plugged in. A board kept by its serial
+/// number or its USB port path, a simulated one, and one alone are sure.
+pub(crate) fn told_apart(
+    infos: &[ControllerInfo],
+    key: &ControllerKey,
+    others: &[ControllerKey],
+) -> bool {
+    let ControllerKey::Port(_) = key else {
+        return true;
+    };
+    let serial_less =
+        |k: &ControllerKey| matches!(k, ControllerKey::Port(_) | ControllerKey::UsbPort(_));
+    let kept_elsewhere = others
+        .iter()
+        .any(|k| matches!(k, ControllerKey::Port(_)) && k != key);
+    let plugged_in = infos.iter().any(|i| serial_less(&i.key) && !i.has(key));
+    !kept_elsewhere && !plugged_in
+}
+
+/// The key to keep the stand `id` by from now on (#3220): a board kept
+/// by its port's name and now known by its USB port path is kept by
+/// that path, so it is asked about at most once. None where the key it
+/// is kept by is already the board's own, or the board isn't among
+/// `infos`. Call it once the pair is sure (a Check, or a sure launch),
+/// then [`super::store::StandStore::rekey`]. The app's pairing screen (#3220) is its
+/// first caller.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn key_again(infos: &[ControllerInfo], id: &StandId) -> Option<ControllerKey> {
+    controller_of(infos, id)
+        .filter(|i| i.key != id.controller)
+        .map(|i| i.key.clone())
 }
 
 /// The controller `id` is on, wherever it is plugged in now.
 fn controller_of<'a>(infos: &'a [ControllerInfo], id: &StandId) -> Option<&'a ControllerInfo> {
-    infos.iter().find(|i| i.key == id.controller)
+    infos.iter().find(|i| i.has(&id.controller))
 }
 
 /// The servo a wiggle turns: the rotation servo where Set Up has told

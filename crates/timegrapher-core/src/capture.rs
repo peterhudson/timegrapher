@@ -460,6 +460,7 @@ fn replay(
 
 #[path = "capture_port.rs"]
 mod port;
+pub(crate) use port::usb_port_path;
 pub use port::{kept_id, kept_input, kept_mic_sure};
 
 /// A range of formats a device offers.

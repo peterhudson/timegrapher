@@ -300,7 +300,7 @@ impl SetUp {
     pub fn open(id: &StandId, names: PositionNames) -> Result<SetUp, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = (infos.iter())
-            .find(|i| i.key == id.controller)
+            .find(|i| i.has(&id.controller))
             .ok_or_else(|| format!("{} isn't connected", id.detail()))?;
         let (p, _, unreadable) = load_store();
         if let Some(e) = unreadable {

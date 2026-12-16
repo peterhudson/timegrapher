@@ -15,7 +15,7 @@
 //! twin's: [`kept_mic_sure`] says so, and the pairing asks for a Check
 //! rather than trust it (#3220, "Sure and unsure").
 
-use super::{has_twin, hw_parts, InputDevice};
+use super::{hw_parts, InputDevice};
 use std::path::Path;
 
 /// How a kept id starts when it names a USB card by its port path.
@@ -69,7 +69,7 @@ fn card_port(sys: &Path, card: &str) -> Option<String> {
 
 /// Whether `s` is a USB port path: a bus number, a dash, and port numbers
 /// joined by dots (`1-2`, `3-1.4.2`). A PCI address (`0000:00:1f.3`) is not.
-fn usb_port_path(s: &str) -> bool {
+pub(crate) fn usb_port_path(s: &str) -> bool {
     let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
     s.split_once('-')
         .is_some_and(|(bus, ports)| digits(bus) && ports.split('.').all(digits))
@@ -95,23 +95,42 @@ fn kept_input_by<'a>(
 }
 
 /// Whether the microphone kept as `kept` is surely the one listed in
-/// `devices` under it (#3220): false where it is kept by a Linux card's
-/// name, which follows plug order, and another input offered has its
-/// name, or where two inputs listed share the id (two microphones that
-/// report one serial number). Any other kept id, a USB port path, a
-/// macOS UID or a Windows endpoint id, is sure; so is one not listed now,
-/// which is missing, not in doubt.
-pub fn kept_mic_sure(devices: &[InputDevice], kept: &str) -> bool {
-    kept_mic_sure_by(devices, kept, kept_id)
+/// `devices` under it (#3220), given the ids `others` the other stations
+/// keep. Unsure where it is kept by a Linux card's name or number (both
+/// follow plug order) while another input offered has its name, or
+/// another station keeps a card's name or number too, plugged in or not:
+/// that card may hold this one now (Norm 224 on #3227). Unsure too where
+/// two inputs listed share the id (two microphones that report one serial
+/// number). Any other kept id, a USB port path, a macOS UID or a Windows
+/// endpoint id, is sure; so is one not listed now, which is missing, not
+/// in doubt.
+pub fn kept_mic_sure(devices: &[InputDevice], kept: &str, others: &[&str]) -> bool {
+    kept_mic_sure_by(devices, kept, others, kept_id)
 }
 
-fn kept_mic_sure_by(devices: &[InputDevice], kept: &str, key: impl Fn(&str) -> String) -> bool {
+fn kept_mic_sure_by(
+    devices: &[InputDevice],
+    kept: &str,
+    others: &[&str],
+    key: impl Fn(&str) -> String,
+) -> bool {
     let Some(d) = kept_input_by(devices, kept, &key) else {
         return true;
     };
     let shared = devices.iter().filter(|o| o.id == d.id).count() > 1;
-    let by_name = hw_parts(kept).is_some() && has_twin(devices, Some(&d.id), &d.name);
-    !shared && !by_name
+    let by_card = hw_parts(kept).is_some()
+        && (named_twice(devices, &d.name)
+            || others.iter().any(|o| *o != kept && hw_parts(o).is_some()));
+    !shared && !by_card
+}
+
+/// Whether two inputs offered ([`super::choices`]) are named `name`. ALSA
+/// lists one card by its name and its number; only one of the two is
+/// offered, so a card never counts as its own twin (Max 153 on #3227).
+fn named_twice(devices: &[InputDevice], name: &str) -> bool {
+    let offered = super::choices(devices);
+    let named = |c: &&super::InputChoice| devices.iter().any(|d| d.id == c.id && d.name == name);
+    offered.iter().filter(named).count() > 1
 }
 
 #[cfg(all(test, unix))]
@@ -204,7 +223,7 @@ mod tests {
         let key = |id: &str| kept_id_in(&after, id);
         let found = kept_input_by(&devices, &kept_in_2, key).unwrap();
         assert_eq!(found.id, "alsa:hw:CARD=Device_1,DEV=0");
-        assert!(kept_mic_sure_by(&devices, &kept_in_2, key));
+        assert!(kept_mic_sure_by(&devices, &kept_in_2, &[], key));
         // The old kind of id now names the microphone in the other port.
         let old = kept_input_by(&devices, "alsa:hw:CARD=Device,DEV=0", key).unwrap();
         assert_ne!(key(&old.id), kept_in_2);
@@ -213,44 +232,62 @@ mod tests {
     }
 
     /// A microphone kept by a Linux card's name is unsure while a twin is
-    /// offered, and sure alone; ids of other kinds, and a microphone not
-    /// listed, are sure.
+    /// offered, or while another station keeps a card, plugged in or not
+    /// (Norm 224 on #3227: that station's mic may hold this name now);
+    /// alone it is sure, and so is a card's number. Ids of other kinds, and
+    /// a microphone not listed, are sure.
     #[test]
     fn a_card_name_with_a_twin_is_unsure() {
         let none = |_: &str| String::new();
-        let twins = [
-            dev("alsa:hw:CARD=Device,DEV=0", PNP),
-            dev("alsa:hw:CARD=Device_1,DEV=0", PNP),
-        ];
-        assert!(!kept_mic_sure_by(&twins, "alsa:hw:CARD=Device,DEV=0", none));
-        assert!(!kept_mic_sure_by(
-            &twins,
-            "alsa:hw:CARD=Device_1,DEV=0",
-            none
-        ));
-        assert!(kept_mic_sure_by(
+        let sure = |devices: &[InputDevice], kept: &str, others: &[&str]| {
+            kept_mic_sure_by(devices, kept, others, none)
+        };
+        let (a, b) = ("alsa:hw:CARD=Device,DEV=0", "alsa:hw:CARD=Device_1,DEV=0");
+        let twins = [dev(a, PNP), dev(b, PNP)];
+        assert!(!sure(&twins, a, &[]));
+        assert!(!sure(&twins, b, &[]));
+        assert!(sure(&twins[..1], a, &[]));
+        // Only B's mic plugged in, named `Device` now: A's kept name finds
+        // it, and B's kept card makes that unsure.
+        assert!(!sure(&twins[..1], a, &[b]));
+        assert!(sure(
             &twins[..1],
-            "alsa:hw:CARD=Device,DEV=0",
-            none
+            a,
+            &[a, "alsa:usb:1-3,DEV=0", "alsa:default"]
         ));
-        assert!(kept_mic_sure_by(
-            &twins,
-            "alsa:hw:CARD=Device_2,DEV=0",
-            none
-        ));
+        assert!(sure(&twins, "alsa:hw:CARD=Device_2,DEV=0", &[]));
+        // One card listed by its name and its number is no twin of
+        // itself, kept either way; its number is in doubt beside another
+        // station's card, as its name is (Max 153 on #3227).
+        let pch = "HDA Intel PCH, ALC897 Analog";
+        let one = [
+            dev("alsa:hw:CARD=PCH,DEV=0", pch),
+            dev("alsa:hw:CARD=0,DEV=0", pch),
+        ];
+        assert!(sure(&one, "alsa:hw:CARD=PCH,DEV=0", &[]));
+        assert!(sure(&one, "alsa:hw:CARD=0,DEV=0", &[]));
+        assert!(!sure(&one, "alsa:hw:CARD=0,DEV=0", &[b]));
+        let numbered = [
+            dev("alsa:hw:CARD=1,DEV=0", PNP),
+            dev("alsa:hw:CARD=2,DEV=0", PNP),
+        ];
+        assert!(!sure(&numbered, "alsa:hw:CARD=1,DEV=0", &[]));
         let other = [
-            dev("alsa:hw:CARD=Device,DEV=0", PNP),
+            dev(a, PNP),
             dev("alsa:hw:CARD=PCH,DEV=0", "HDA Intel PCH, ALC897 Analog"),
         ];
-        assert!(kept_mic_sure_by(&other, "alsa:hw:CARD=Device,DEV=0", none));
+        assert!(sure(&other, a, &[]));
+        // A port path is sure beside any other station's card.
+        let usb = [dev("alsa:usb:1-2,DEV=0", PNP)];
+        assert!(sure(&usb, "alsa:usb:1-2,DEV=0", &[b]));
         // Two identical microphones on macOS: their UIDs differ by port.
         let mac = [
             dev("AppleUSBAudioEngine:Unknown:USB PnP:14200000:1", "USB PnP"),
             dev("AppleUSBAudioEngine:Unknown:USB PnP:14300000:1", "USB PnP"),
         ];
-        assert!(kept_mic_sure_by(&mac, &mac[0].id, none));
+        assert!(sure(&mac, &mac[0].id, &[&mac[1].id]));
         // Two that report one serial number share an id: unsure.
         let same = [mac[0].clone(), mac[0].clone()];
-        assert!(!kept_mic_sure_by(&same, &mac[0].id, none));
+        assert!(!sure(&same, &mac[0].id, &[]));
     }
 }
