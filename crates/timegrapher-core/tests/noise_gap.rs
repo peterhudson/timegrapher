@@ -314,9 +314,9 @@ fn past_lift(average_s: f64) -> f64 {
 /// beat is a hole only between runs of the watch; a 4 s burst shows no
 /// figures, live or saved, and is at most a beat being found from its
 /// start until `finding_s` later. With no burst, every reading past the
-/// lift ([`past_lift`]) says No Regular Beat.
+/// lift ([`past_lift`]) says No Regular Beat. Main only (Norm 228 on #3215).
 #[test]
-fn a_short_burst_in_the_noise_after_a_watch_is_no_watch() {
+fn a_short_burst_in_the_noise_after_a_watch_is_no_watch_on_main() {
     // Each case is read on its own; they run side by side and their
     // findings come back in this order.
     let cases = [Some(18_000), None].map(|set_bph| [true, false].map(|burst| (set_bph, burst)));

@@ -67,7 +67,7 @@ fn try_its_words_name_where_it_turns_as_the_user_does() {
 #[test]
 fn a_stand_outside_its_limits_is_jogged_back_before_which_motor() {
     let (mut s, asked, answer) = StandSetup::new("t".into());
-    let words = "Stand A is outside its limits, probably turned by hand while off. \
+    let words = "Stand A is outside its limits. \
                  Press Clockwise to bring the rotation back between them.";
     answer
         .send(Answer::Outside(Ok(Some(words.into()))))

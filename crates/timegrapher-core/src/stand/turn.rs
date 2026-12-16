@@ -45,7 +45,7 @@
 //! if it does, the neighbours' rule joins here.
 
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::position_names::PositionNames;
 use crate::session::Position;
@@ -60,12 +60,32 @@ use super::geometry::{
     EDGE_SLACK_DEG,
 };
 use super::port;
-use super::setup::angle_words;
+use super::setup::{angle_words, Pose};
 use super::store::{StandId, StandStore};
 
 /// Why a stand can't turn the watch before Set Up is done.
 const NOT_SET_UP: &str =
     "the stand isn't set up yet: Set Up gives both its servos their zeros and limits";
+
+/// Why a stand turns nothing before the person has said it matches its
+/// drawing ([`Turner::confirm`]).
+const NOT_CONFIRMED: &str = "nobody has said the stand matches its drawing since the app \
+     started or last lost track of it";
+
+/// The stands the person has said match their drawing, while the app
+/// keeps track of them (plan #3198 step 3, #3184): one confirmation
+/// carries across tests and plans until the app restarts, a stand's
+/// controller isn't found, a reply is lost or a move doesn't arrive.
+static CONFIRMED: Mutex<Vec<StandId>> = Mutex::new(Vec::new());
+
+fn confirmed_stands() -> MutexGuard<'static, Vec<StandId>> {
+    CONFIRMED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The app has lost track of stand `id`: it asks again before it moves.
+fn forget(id: &StandId) {
+    confirmed_stands().retain(|c| c != id);
+}
 
 /// Why a stand set up by Teach, position by position, can't turn the
 /// watch: a test doesn't turn to taught positions yet (guide chapter 3c;
@@ -144,6 +164,9 @@ pub(crate) enum TurnError {
     /// A servo wasn't where it was sent (Norm 200 on #3182). Both servos'
     /// torque is off.
     Missed(Miss),
+    /// Nobody has said the stand matches its drawing since the app last
+    /// lost track of it ([`Turner::confirm`]): nothing moves.
+    NotConfirmed,
 }
 
 /// A [`TurnError`] with its positions named in `names`, as the user
@@ -203,11 +226,28 @@ impl std::fmt::Display for Worded<'_> {
             TurnError::Reading => write!(f, "the stand doesn't move while a reading is taken"),
             TurnError::NoReading => write!(f, "no reading is being taken on this stand"),
             TurnError::Missed(miss) => write!(f, "{miss}"),
+            TurnError::NotConfirmed => f.write_str(NOT_CONFIRMED),
         }
     }
 }
 
 impl std::error::Error for TurnError {}
+
+impl TurnError {
+    /// Whether the app loses track of the stand: any failure but a
+    /// refusal made before anything moved, which says nothing about
+    /// where the stand is.
+    fn loses_track(&self) -> bool {
+        !matches!(
+            self,
+            TurnError::Beyond { .. }
+                | TurnError::Stand(StandError::Unreached(_))
+                | TurnError::Reading
+                | TurnError::NoReading
+                | TurnError::NotConfirmed
+        )
+    }
+}
 
 impl From<ControlError> for TurnError {
     fn from(e: ControlError) -> Self {
@@ -349,6 +389,9 @@ pub struct Turner {
     reading: Option<Start>,
     /// How the user names positions, for the words of a refusal.
     names: PositionNames,
+    /// The stand, once opened by [`Turner::open`]: it turns only once
+    /// confirmed ([`Turner::confirm`]). None in core's own tests.
+    id: Option<StandId>,
 }
 
 impl Turner {
@@ -363,6 +406,7 @@ impl Turner {
             at: None,
             reading: None,
             names: PositionNames::default(),
+            id: None,
         }
     }
 
@@ -372,6 +416,19 @@ impl Turner {
     /// settings can't be read, or Set Up hasn't given both servos their
     /// zeros and limits. A refusal names positions in `names`.
     pub fn open(
+        id: &StandId,
+        stop: Arc<AtomicBool>,
+        names: PositionNames,
+    ) -> Result<Turner, String> {
+        let opened = Turner::open_kept(id, stop, names);
+        // Not found, or not answering: unplugged, maybe moved.
+        if opened.is_err() {
+            forget(id);
+        }
+        opened
+    }
+
+    fn open_kept(
         id: &StandId,
         stop: Arc<AtomicBool>,
         names: PositionNames,
@@ -386,8 +443,48 @@ impl Turner {
         bench.controller().stop_on(stop);
         Ok(Turner {
             names,
+            id: Some(id.clone()),
             ..Turner::new(bench, stand, tilt, rotation)
         })
+    }
+
+    /// Whether the person has said this stand matches its drawing since
+    /// the app last lost track of it: until then it turns nothing, and
+    /// the app shows [`Turner::pose`] drawn and asks.
+    pub fn confirmed(&self) -> bool {
+        (self.id.as_ref()).is_none_or(|id| confirmed_stands().contains(id))
+    }
+
+    /// The person has said the stand matches its drawing at
+    /// [`Turner::pose`], its two manual joints locked and its lead
+    /// running free: it turns from now until the app loses track of it.
+    pub fn confirm(&mut self) {
+        if let Some(id) = &self.id {
+            let mut c = confirmed_stands();
+            if !c.contains(id) {
+                c.push(id.clone());
+            }
+        }
+    }
+
+    /// Where both servos read now, to draw the stand there and ask.
+    pub fn pose(&mut self) -> Result<Pose, String> {
+        let read = (self.angle(Role::Tilt)).and_then(|t| Ok((t, self.angle(Role::Rotation)?)));
+        match read {
+            Ok((tilt_deg, rotation_deg)) => Ok(Pose {
+                tilt_deg,
+                rotation_deg,
+            }),
+            Err(e) => Err(self.lost(e).to_string()),
+        }
+    }
+
+    /// `e`, the app's track of the stand lost with it if it loses it.
+    fn lost(&self, e: TurnError) -> TurnError {
+        if let (true, Some(id)) = (e.loses_track(), &self.id) {
+            forget(id);
+        }
+        e
     }
 
     /// Whether the limits Set Up gave stand `id` reach `stop`, read from
@@ -416,15 +513,18 @@ impl Turner {
     /// names.
     pub fn turn(&mut self, stop: impl Into<Stop>) -> Result<(), String> {
         let names = self.names;
+        if !self.confirmed() {
+            return Err(TurnError::NotConfirmed.to_string());
+        }
         (self.turn_to_stop(&stop.into()))
             .map(|_| ())
-            .map_err(|e| e.in_names(names).to_string())
+            .map_err(|e| self.lost(e).in_names(names).to_string())
     }
 
     /// A reading starts ([`Turner::begin_reading`]). One that fails to
     /// start can't be read back, so [`Turner::reading_ends`] flags it.
     pub fn reading_starts(&mut self) -> Result<(), String> {
-        self.begin_reading().map_err(|e| e.to_string())
+        self.begin_reading().map_err(|e| self.lost(e).to_string())
     }
 
     /// The reading of the position labelled `label` ends
@@ -433,10 +533,18 @@ impl Turner {
     /// too: the stand may have moved during it.
     pub fn reading_ends(&mut self, label: &str) -> Option<String> {
         match self.end_reading() {
-            Ok(r) => r.note(label),
+            Ok(r) => {
+                // A flagged read-back is a stand that moved or isn't where
+                // it was sent: a miss, as at the reading's start (Norm 231).
+                if let (true, Some(id)) = (r.flagged(), &self.id) {
+                    forget(id);
+                }
+                r.note(label)
+            }
             Err(e) => Some(format!(
                 "{label}: the stand couldn't be read back after this position was measured \
-                 ({e}), so it may have moved."
+                 ({}), so it may have moved.",
+                self.lost(e)
             )),
         }
     }

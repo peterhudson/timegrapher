@@ -68,6 +68,19 @@ fn which_motor_moves_the_first_servo_once_the_stand_opens() {
     );
 }
 
+/// Opened because the person said the stand doesn't match its drawing
+/// (plan #3198 step 3): Set Up goes straight to Match, and Which Motor
+/// moves nothing.
+#[test]
+fn set_up_again_after_a_no_starts_at_match() {
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.rematch = true;
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    assert!(asks(&asked).is_empty(), "nothing moves");
+}
+
 #[test]
 fn a_stand_that_wont_open_says_why_and_moves_nothing() {
     let (mut s, asked, answer) = StandSetup::new("t".into());

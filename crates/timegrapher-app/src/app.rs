@@ -3113,6 +3113,7 @@ impl eframe::App for TimegrapherApp {
         self.watch_form_dialog(ctx);
         self.test_keep_dialog(ctx);
         self.stop_test_dialog(ctx);
+        self.stand_confirm_dialog(ctx);
         self.stop_plan_dialog(ctx);
         self.plan_sheet_dialog(ctx);
         self.choose_positions_dialog(ctx);
