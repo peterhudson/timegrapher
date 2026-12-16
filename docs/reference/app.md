@@ -144,7 +144,13 @@ is on show, a button sets the position; its key does the same (U and D lying,
 and standing the last digit of the hour at the top: 3, 6, 9 and 2, and 1, 4, 7
 and 0 for the 45° stops), on the Bench,
 alone (never with Ctrl, Cmd, Alt or Shift held) and not while typing in
-a field or while a dialog is open. With a take on show, and during a Positions Test
+a field or while a dialog is open. With a servo stand set up on the
+bench's station, a button, the card's menu or a key turns the stand to
+that position, and the card takes it once the stand is there; a turn the
+stand can't make says why on the status bar, and the card stays where the
+watch is. While a test or a plan uses the stand, or with no stand set up,
+the card takes the position at once and the watch is turned by hand
+(#3236). With a take on show, and during a Positions Test
 or a Power Reserve Test, the buttons only show the position, the take's
 latest or the one the test set: a take's positions can't be changed
 afterwards. **Listen** has a **Listen** icon, which starts Quick Listen

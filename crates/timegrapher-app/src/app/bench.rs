@@ -383,6 +383,7 @@ impl TimegrapherApp {
         // A stand turns a hidden bench's watch too (#3030), and a plan
         // runs on a hidden bench as on the one on show (#3062).
         self.follow_stand();
+        self.follow_card_turn();
         self.plan_tick();
     }
 

@@ -187,7 +187,7 @@ impl TimegrapherApp {
         let picked = self.position_buttons(ui, &[(track, &Position::ALL)], &settle);
         if let Some(p) = picked {
             if p != self.bench.take.position {
-                self.change_position(p);
+                self.pick_position(p);
             }
         }
     }
@@ -363,7 +363,7 @@ impl TimegrapherApp {
         );
         if let Some(p) = picked {
             if p != self.bench.take.position {
-                self.change_position(p);
+                self.pick_position(p);
             }
         }
     }
@@ -521,7 +521,7 @@ impl TimegrapherApp {
                 format!("{codes}: {}", self.position_lock_words())
             });
         if picked != here && picked != self.bench.take.position {
-            self.change_position(picked);
+            self.pick_position(picked);
         }
     }
 

@@ -110,6 +110,9 @@ pub(super) struct GuidedTest {
     /// The station's stand turning the watch for the test, while it runs
     /// and until its last answers are in (#3030, S9b).
     pub(super) stand: Option<stand_turn::TestStand>,
+    /// The station's stand turning the watch to a position picked on the
+    /// Current Position card, until it is there (#3236).
+    pub(super) card_turn: Option<card_turn::CardTurn>,
     /// The test plan started on this bench, from Start Plan until another
     /// is set up (#3062, A4).
     pub(super) plan_run: Option<plan_run::Running>,
@@ -162,6 +165,7 @@ impl Default for GuidedTest {
             poise_compare: Default::default(),
             plan: None,
             stand: None,
+            card_turn: None,
             plan_run: None,
         }
     }
