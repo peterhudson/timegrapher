@@ -527,10 +527,7 @@ impl TakeContext {
     pub fn reading_breaks(&self, m: &Manifest) -> Vec<Break> {
         let (stretches, settles) = self.positions(m);
         let changes: Vec<f64> = stretches.iter().map(|s| s.0).collect();
-        breaks::with_jumps(
-            self.breaks.clone(),
-            &take::reading_cuts(&self.breaks, &changes, &settles),
-        )
+        take::reading_breaks(&self.breaks, &changes, &settles)
     }
 }
 

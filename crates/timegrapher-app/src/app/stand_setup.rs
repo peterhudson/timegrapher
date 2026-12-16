@@ -1,131 +1,102 @@
-//! Set Up a motorised stand (#3030, S7a, S7b and S8), from its station's
-//! Stand row: a sheet with the steps Motors · Match · Check · Reach ·
-//! Limits, or Motors · Reach · Teach for a stand built differently.
-//! **Motors** moves each servo a few degrees each way in turn and asks
-//! what it did, which gives the servos' roles; or **Copy From Another
-//! Stand** takes them from a stand set up already. **Match** shows the
-//! reference stand drawn at its rest pose (6D) and jogs the real one until
-//! it matches; It Matches keeps both zeros. **Check** turns each servo 45°
-//! and asks whether it went as the drawing shows. **Reach** jogs the
-//! rotation slowly each way until the tilt cable is just taut and keeps
-//! how far it went, with its full turns (#3099, Norm 201; `stand_reach.rs`).
-//! **Limits** keeps each
-//! servo's ends, set by jogging to them or typed, and names any position
-//! they miss. **My Stand Is Built Differently**, chosen on Motors, teaches
-//! the stand each position, after Reach, instead of Match, Check and
-//! Limits (variant B, `stand_teach.rs`). A stand set up before that now stands outside its
+//! Set Up a motorised stand in three pictures (#3219, Hugh 189's spec),
+//! from its station's Stand row: Set Up opens over the whole window, and
+//! takes the reference stand through **Which Motor** · **Match** · **Try
+//! It**.
+//! **Which Motor** moves each servo out and back in turn, again every few
+//! seconds until answered, and shows four pictures of the stand moving
+//! each way; the person taps the one that moved like the real stand,
+//! which gives that servo's role and direction. A stand on the same bus
+//! IDs as one set up already copies its motors and starts at Match.
+//! **Match** fills the window with the drawing at 6D, with hold-to-move
+//! handles on it; It Looks Like This keeps both zeros. **Try It** turns
+//! the stand to 4:30 down, tilts it and brings it back, the drawing
+//! following the stand; Yes keeps the reference limits (Finish), No goes
+//! back to Which Motor. **My stand is built differently**, a link on Which
+//! Motor, teaches the stand each position instead (variant B,
+//! `stand_teach.rs`). A stand set up before that now stands outside its
 //! limits is first jogged back between them.
 //!
 //! The stand's controller is opened by the press of Set Up and held by a
-//! thread of the sheet's own until the sheet closes, when the torque goes
-//! off where the stand is. Every move is core's
-//! ([`timegrapher_core::stand::setup`]); the sheet only asks for them and
-//! shows what is running. A jog button or arrow key held keeps the stand
-//! moving at the speed chosen until it is let go; Space or Escape stops it.
+//! thread of Set Up's own until it closes, when the torque goes off where
+//! the stand is. Every move, angle and word of fact is core's
+//! ([`timegrapher_core::stand::setup`]); this only asks for them and shows
+//! what is running. A handle or arrow key held keeps the stand moving
+//! until it is let go; Space or Escape stops it.
 
 use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
+use std::time::Instant;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
-    self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, TaughtRow,
-    WindChoice, WindQuestion, ANTICLOCKWISE, CHECKS, CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU,
-    CLOCKWISE, GUARDED_STEPS_DEG, JOG_STEPS_DEG,
+    self, Role, Roles, Saw, SetUp, StandLimits, TaughtRow, ANTICLOCKWISE, CLAMP_AWAY_FROM_YOU,
+    CLAMP_TOWARD_YOU, CLOCKWISE, SHOW_AGAIN, TAP_DEG,
 };
 
 #[path = "stand_checks.rs"]
 mod checks;
-use checks::{check_step, finished_lines, finished_step, limits_step, outside_step, Ends};
+use checks::{finished_lines, finished_step, outside_step, try_step};
 
 #[path = "stand_teach.rs"]
 mod teach;
-use teach::{differently_button, taught_finished_step, teach_jogs, teach_step, TEACH_STEPS};
+use teach::{differently_link, taught_finished_step, teach_jogs, teach_step, TEACH_STEPS};
 
-#[path = "stand_reach.rs"]
-mod reach;
-use reach::{held_view, reach_step};
+#[path = "stand_pictures.rs"]
+mod pictures;
+use pictures::{layout, match_step, which_motor};
 
-/// What the sheet asks its thread to do.
+/// What Set Up asks its thread to do.
 #[derive(Debug, PartialEq)]
 enum Ask {
+    /// Which Motor: move this servo out and back.
     Show(u8),
-    KeepRoles(Roles),
+    /// Keep Which Motor's two answers.
+    KeepMotors([setup::Answer; 2]),
     Hold {
         role: Role,
         step_deg: f64,
-        speed: Speed,
     },
     Match,
-    /// Check: turn this servo 45° from rest.
-    Check(Role),
-    /// What the user saw its Check move do.
-    Seen(Role, Seen),
+    /// Try It: move to this pose of [`setup::try_poses`].
+    Try(usize),
     Copy(StandId),
-    /// Keep the limits and come back to rest.
-    Finish(StandLimits, PositionNames),
+    /// Keep the reference limits and come back to rest.
+    Finish(PositionNames),
     /// Read whether the stand is still outside its limits.
     Outside,
-    /// My Stand Is Built Differently: teach it from where it stands.
+    /// My stand is built differently: teach it from where it stands.
     BuiltDifferently,
     /// Save Here: keep where the stand stands as this position.
     Teach(Position),
     /// Finish a stand built differently: keep its limits, put each seam
     /// in its gap.
     FinishTaught(PositionNames),
-    /// The person answered how the stand's kept cable wind stands.
-    ConfirmWind(WindChoice),
-    /// The person jogged the stand to 6 down (or where teaching started),
-    /// the tilt cable unwound.
-    ConfirmZero,
-    /// The person jogged the rotation slowly until the tilt cable is just
-    /// taut: keep that as its reach that way (#3099).
-    Reach,
-    /// The sheet comes to the Reach step (true) or leaves it (Norm 201).
-    ReachStep(bool),
 }
 
 /// What the thread answers: the stand opened (its two servos), or the
 /// last ask done. Before it opens, whether a stand set up before stands
-/// outside its limits, the stands it may copy and the limits it keeps;
-/// after every ask, where the servos are from rest.
+/// outside its limits and the stands it may copy; after every ask, where
+/// the servos are from rest.
 enum Answer {
     Opened(Result<[u8; 2], String>),
     Done(Result<(), String>),
-    Kept {
-        copies: Vec<StandId>,
-        limits: Option<StandLimits>,
-    },
-    /// Whether the stand was taught position by position before: the
-    /// sheet opens with My Stand Is Built Differently chosen.
+    /// Which Motor's move, and the way the servo's counts went.
+    Shown(Result<i32, String>),
+    /// The stand set up already on the same bus IDs, if any.
+    Twin(Option<StandId>),
+    /// Whether the stand was taught position by position before: Set Up
+    /// opens with My stand is built differently chosen.
     WasTaught(bool),
     Outside(Result<Option<String>, String>),
-    Copied(Result<Copied, String>),
+    Copied(Result<Roles, String>),
     Finished(Result<Vec<String>, String>),
     At(Option<[f64; 2]>),
     /// The positions to teach, each saved or not yet.
     Taught(Vec<TaughtRow>),
-    /// What the person is asked of the kept cable winds, and each one
-    /// that isn't known, if any (#3099).
-    Winds(Option<WindQuestion>, Option<String>),
-    /// The rotation's reach recorded so far, anticlockwise then
-    /// clockwise from 6D.
-    Reached(Result<[Option<f64>; 2], String>),
-    /// Where the software holds the stand, rotation then tilt from 6 down
-    /// with their full turns, if it is known or waits for a confirm;
-    /// what to do while the rotation is wound a full turn or more; and
-    /// whether the rotation's jogs are guarded (Norm 201).
-    Held {
-        angles: Option<[f64; 2]>,
-        wound: Option<String>,
-        guarded: bool,
-        /// On the Reach step at the edge of the jog, why it goes no
-        /// further (Hugh 178).
-        edge: Option<String>,
-    },
 }
 
 /// What the thread is doing now.
@@ -136,9 +107,8 @@ enum Busy {
     Keeping,
     Jogging,
     Matching,
-    Checking(Role),
-    /// Back to rest after the user said what the Check move did.
-    Returning(Role, Seen),
+    /// Try It moving to its pose `n`.
+    Trying(usize),
     Copying,
     Finishing,
     Looking,
@@ -146,38 +116,29 @@ enum Busy {
     Starting,
     /// Saving where the stand stands as this position.
     Saving(Position),
-    Confirming,
-    Reaching,
-    /// Coming to this step, the Reach step's guard set as it needs.
-    Entering(Step),
 }
 
-/// The sheet's step.
+/// Set Up's step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     /// A stand set up before stands outside its limits: jog it back.
     Outside,
-    /// Showing the servo at this index of the two, and asking what it did.
-    Motors(usize),
+    /// Which Motor, for the servo at this index of the two.
+    WhichMotor(usize),
     Match,
-    /// Both zeros kept: Check, Reach and Limits come next.
-    Matched,
-    /// Check's move of the servo at this index of [`CHECKS`].
-    Check(usize),
-    /// The rotation jogged slowly each way until the tilt cable is just
-    /// taut, and its reach kept.
-    Reach,
-    Limits,
+    /// Try It: moving to pose `n` of [`setup::try_poses`], or at 3 asking
+    /// whether the stand moved the same way.
+    TryIt(usize),
     /// A stand built differently: jog to each position and save it.
     Teach,
     /// The limits kept: set up.
     Finished,
 }
 
-/// The steps as the sheet's header names them.
-const STEPS: [&str; 5] = ["Motors", "Match", "Check", "Reach", "Limits"];
+/// The steps as the header names them (Hugh 189 on #3219).
+const STEPS: [&str; 3] = ["Which Motor", "Match", "Try It"];
 
-/// What holds a jog: a button (by role and way) or an arrow key.
+/// What holds a jog: a handle (by role and way) or an arrow key.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum By {
     Button,
@@ -192,111 +153,65 @@ struct Held {
     by: By,
 }
 
-/// One stand's Set Up sheet.
+/// One stand's Set Up.
 pub(crate) struct StandSetup {
+    /// The station's name, after Set Up in the header.
     title: String,
-    /// The stand, once the sheet opened it.
+    /// The stand, once Set Up opened it.
     id: Option<StandId>,
     servos: Option<[u8; 2]>,
     step: Step,
-    did: [Option<Did>; 2],
+    /// The way each servo's counts went in its last Which Motor move.
+    ways: [Option<i32>; 2],
+    /// The first servo's answer, until the second is picked.
+    first: Option<setup::Answer>,
+    /// When the last Which Motor move ended: it moves again
+    /// [`SHOW_AGAIN`] later.
+    shown_at: Option<Instant>,
+    /// When the Which Motor move running now started: the pictures swing
+    /// with it.
+    showing_since: Option<Instant>,
     asks: Sender<Ask>,
     answers: Receiver<Answer>,
     /// Set to stop a held jog.
     stop: Arc<AtomicBool>,
     busy: Option<Busy>,
     fault: Option<String>,
-    /// The fault is Motors' move refused, not a jog's (Walter 211 on
-    /// #3145): the answers wait for a move that went.
-    show_refused: bool,
-    jog_step: f64,
-    speed: Speed,
     held: Option<Held>,
     drawing: Option<StandDrawing>,
-    /// The drawing's height now: stepped down to fit a short window.
-    drawing_h: f32,
+    /// Which Motor's four pictures, in [`Saw::ALL`]'s order.
+    tiles: Vec<StandDrawing>,
     /// Both servos' angles from rest after Match, rotation then tilt.
     angles: Option<[f64; 2]>,
-    /// The limits as typed or set here.
-    ends: Ends,
-    /// The stands set up already, to copy from.
-    copies: Vec<StandId>,
+    /// The stand set up already on the same bus IDs: its motors are
+    /// copied (Hugh 189 on #3219).
+    twin: Option<StandId>,
+    /// The stand whose motors were copied, once they were.
+    copied: Option<StandId>,
     /// Why the stand stands outside its limits, while it does.
     outside: Option<String>,
     /// What the limits kept miss, once finished; or, for a stand built
     /// differently, the positions not taught.
     missed: Vec<String>,
-    /// My Stand Is Built Differently chosen: Motors leads to Teach.
+    /// My stand is built differently chosen: Which Motor leads to Teach.
     differently: bool,
     /// The positions to teach, each saved or not yet.
     taught: Vec<TaughtRow>,
-    /// What the person is asked to confirm of the kept cable wind, until
-    /// they do (#3099).
-    confirm: Option<WindQuestion>,
-    /// Each kept cable wind that isn't known, and what to do (Walter 205).
-    not_known: Option<String>,
-    /// The rotation's reach, anticlockwise then clockwise from 6D, as
-    /// far as it is recorded (#3099).
-    pub(super) reach: [Option<f64>; 2],
-    /// Where the software holds the stand, rotation then tilt, with their
-    /// full turns: drawn and read back for the person to compare.
-    held_at: Option<[f64; 2]>,
-    /// What to do while the rotation is wound a full turn or more.
-    wound: Option<String>,
-    /// The rotation's jogs are guarded: Slow, and steps of at most 1°.
-    guarded: bool,
-    /// On the Reach step at the edge of the jog, why it goes no further.
-    edge: Option<String>,
-    /// The held state drawn ([`held_view`]), seen from behind on the right.
-    held_drawing: Option<StandDrawing>,
 }
-
-/// The sheet's width, and the drawing's heights in it: the tallest that
-/// lets the whole sheet fit the window, else the shortest.
-const SETUP_W: f32 = 460.0;
-const DRAWING_H: [f32; 4] = [340.0, 280.0, 220.0, 160.0];
-/// Room kept between the sheet and the window's top and bottom edges.
-const SHEET_ROOM: f32 = 12.0;
-
-/// The words of the Motors answers, as #3030 gives them.
-const DIDS: [(Did, &str); 3] = [
-    (Did::Tilted, "Tilted the Watch"),
-    (Did::Turned, "Turned It on Its Dial"),
-    (Did::Nothing, "Nothing Moved"),
-];
-
-const MATCH_WORDS: &str = "Jog the stand until it looks like the drawing: the silver tube \
-     upright, the cradle level below it, the crown in the clamp, the dial toward you with 12 at \
-     the top, and the tilt cable unwound.";
-
-/// The words once It Matches keeps the zeros; `zero` is 6D as the user
-/// names positions.
-fn matched_words(zero: &str) -> String {
-    format!("{zero} is kept as angle 0 for both servos. Check, Reach and Limits come next.")
-}
-
-fn check_hint(zero: &str) -> String {
-    format!("Move each servo 45° from {zero} in turn, to see it goes the way the drawing shows")
-}
-
-const KEYS_WORDS: &str = "Arrow keys jog too. Space stops.";
-
-const COPY_HINT: &str = "Take which servo does what, and which way each turns, from a stand \
-     built the same; its limits fill in Limits. Match and Check still run.";
 
 const CLOSE_HINT: &str = "Stop setting up this stand. What it has kept stays kept.";
 const DONE_HINT: &str = "Close Set Up. The stand is set up.";
 
-/// The thread that holds the stand's controller while the sheet is open.
+/// The thread that holds the stand's controller while Set Up is open.
 fn run(
     id: StandId,
-    (name, names): (String, PositionNames),
+    name: String,
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
     stop: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
-    let mut s = match SetUp::open(&id, names) {
+    let mut s = match SetUp::open(&id) {
         Ok(s) => s,
         Err(e) => {
             let _ = answers.send(Answer::Opened(Err(e)));
@@ -307,81 +222,42 @@ fn run(
     // Before anything moves: a stand set up before is read, and one in
     // its gap is jogged back first (#3030, After power-off).
     let _ = answers.send(Answer::Outside(s.outside(&name)));
-    let _ = answers.send(Answer::Kept {
-        copies: s.copies(),
-        limits: s.kept_limits(),
-    });
+    let _ = answers.send(Answer::Twin(s.twin()));
     let _ = answers.send(Answer::WasTaught(s.is_taught()));
-    let _ = answers.send(Answer::Winds(s.wind_question(), s.wind_not_known()));
-    let kept = s.kept_reach().map_or([None; 2], |r| r.map(Some));
-    let _ = answers.send(Answer::Reached(Ok(kept)));
     let _ = answers.send(Answer::Opened(Ok(s.servos())));
     ctx.request_repaint();
-    let _ = answers.send(held(&s));
-    let mut at = (s.angles(), s.held_angles());
-    loop {
-        // Waiting for the person, the stand is read every tick, so a hand
-        // turn is followed through every full turn (#3099).
-        let ask = match asks.recv_timeout(setup::FOLLOW_EVERY) {
-            Ok(ask) => ask,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Err(e) = s.tick() {
-                    applog::info(&format!("stand set up: {e}"));
-                }
-                if (s.angles(), s.held_angles()) != at {
-                    at = (s.angles(), s.held_angles());
-                    if answers.send(Answer::At(at.0)).is_err() || answers.send(held(&s)).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                continue;
+    let mut at = s.angles();
+    while let Ok(ask) = asks.recv() {
+        // The picture moves with the stand through a hold or a Try It
+        // move (Walter 211 on #3145).
+        let mut seen = |s: &mut SetUp| {
+            let now = s.angles();
+            if now != at {
+                at = now;
+                let _ = answers.send(Answer::At(at));
+                ctx.request_repaint();
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         let answer = match ask {
-            Ask::Show(bus_id) => Answer::Done(s.show(bus_id)),
-            Ask::KeepRoles(r) => Answer::Done(s.keep_roles(r)),
-            Ask::Hold {
-                role,
-                step_deg,
-                speed,
-            } => {
-                // The picture moves with the stand through the hold
-                // (Walter 211 on #3145).
-                let seen = |s: &SetUp| {
-                    if (s.angles(), s.held_angles()) != at {
-                        at = (s.angles(), s.held_angles());
-                        let _ = answers.send(Answer::At(at.0));
-                        let _ = answers.send(held(s));
-                        ctx.request_repaint();
-                    }
-                };
-                Answer::Done(s.hold_seen(role, step_deg, speed, &stop, seen))
-            }
+            Ask::Show(bus_id) => Answer::Shown(s.show(bus_id)),
+            Ask::KeepMotors(a) => Answer::Done(s.keep_motors(a)),
+            Ask::Hold { role, step_deg } => Answer::Done(s.hold_seen(role, step_deg, &stop, seen)),
             Ask::Match => Answer::Done(s.matched()),
-            Ask::Check(role) => Answer::Done(s.check(role)),
-            Ask::Seen(role, seen) => Answer::Done(s.seen(role, seen)),
+            Ask::Try(n) => {
+                let pose = setup::try_poses()[n.min(setup::TRY_MOVES - 1)];
+                Answer::Done(s.go_to_seen(pose, &stop, &mut seen))
+            }
             Ask::Copy(from) => Answer::Copied(s.copy_from(&from)),
-            Ask::Finish(limits, names) => Answer::Finished(s.finish(limits, names)),
+            Ask::Finish(names) => Answer::Finished(s.finish(StandLimits::REFERENCE, names)),
             Ask::Outside => Answer::Outside(s.outside(&name)),
             Ask::BuiltDifferently => Answer::Done(s.built_differently()),
             Ask::Teach(p) => Answer::Done(s.teach(p)),
             Ask::FinishTaught(names) => Answer::Finished(s.finish_taught(names)),
-            Ask::ConfirmWind(choice) => Answer::Done(s.confirm_wind_as(&choice)),
-            Ask::ConfirmZero => Answer::Done(s.confirm_zero()),
-            Ask::Reach => Answer::Reached(s.reach_here()),
-            Ask::ReachStep(on) => {
-                s.reach_step(on);
-                Answer::Done(Ok(()))
-            }
         };
-        at = (s.angles(), s.held_angles());
+        at = s.angles();
         if answers.send(answer).is_err()
-            || answers.send(Answer::At(s.angles())).is_err()
-            || answers.send(held(&s)).is_err()
+            || answers.send(Answer::At(at)).is_err()
             || answers.send(Answer::Taught(s.taught())).is_err()
-            || (answers.send(Answer::Winds(s.wind_question(), s.wind_not_known()))).is_err()
         {
             break;
         }
@@ -390,49 +266,21 @@ fn run(
     // Dropping `s` switches the torque off where the stand is.
 }
 
-/// Where the software holds the stand, and what goes with it.
-fn held(s: &SetUp) -> Answer {
-    Answer::Held {
-        angles: s.held_angles(),
-        wound: s.wound_warning(),
-        guarded: s.guarded(Role::Rotation),
-        edge: s.reach_edge_words(),
-    }
-}
-
-/// The words for a Motors answer that gives no roles.
-fn roles_fault_words(f: RolesFault) -> String {
-    match f {
-        RolesFault::NothingMoved(id) => format!(
-            "The servo on bus ID {id} didn't move. Check its cable and power, then move them \
-             again."
-        ),
-        RolesFault::Same => "Both servos did the same, but one should tilt the watch and the \
-                             other turn it on its dial. Move them again and watch each."
-            .into(),
-    }
-}
-
 impl StandSetup {
-    /// Open stand `id`, titled `title`: the thread opens its controller
-    /// now.
-    fn open(
-        ctx: &egui::Context,
-        id: StandId,
-        title: String,
-        (name, names): (String, PositionNames),
-    ) -> StandSetup {
+    /// Open stand `id` for the station `title`: the thread opens its
+    /// controller now.
+    fn open(ctx: &egui::Context, id: StandId, title: String, name: String) -> StandSetup {
         let (mut sheet, asked, answered) = StandSetup::new(title);
         sheet.id = Some(id.clone());
         let (stop, ctx) = (Arc::clone(&sheet.stop), ctx.clone());
         std::thread::Builder::new()
             .name("stand set up".into())
-            .spawn(move || run(id, (name, names), asked, answered, stop, ctx))
+            .spawn(move || run(id, name, asked, answered, stop, ctx))
             .ok();
         sheet
     }
 
-    /// A sheet opening, and the thread's ends of its two channels.
+    /// Set Up opening, and the thread's ends of its two channels.
     fn new(title: String) -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
         let (asks, asked) = mpsc::channel();
         let (answered, answers) = mpsc::channel();
@@ -440,55 +288,53 @@ impl StandSetup {
             title,
             id: None,
             servos: None,
-            step: Step::Motors(0),
-            did: [None, None],
+            step: Step::WhichMotor(0),
+            ways: [None, None],
+            first: None,
+            shown_at: None,
+            showing_since: None,
             asks,
             answers,
             stop: Arc::new(AtomicBool::new(false)),
             busy: Some(Busy::Opening),
             fault: None,
-            show_refused: false,
-            jog_step: JOG_STEPS_DEG[1],
-            speed: Speed::Medium,
             held: None,
             drawing: None,
-            drawing_h: DRAWING_H[0],
+            tiles: Vec::new(),
             angles: None,
-            // The reference stand's limits until a stand's own are kept
-            // (plan #3198, step 1).
-            ends: Ends::from(StandLimits::REFERENCE),
-            copies: Vec::new(),
+            twin: None,
+            copied: None,
             outside: None,
             missed: Vec::new(),
             differently: false,
             taught: Vec::new(),
-            confirm: None,
-            not_known: None,
-            reach: [None; 2],
-            held_at: None,
-            wound: None,
-            guarded: false,
-            edge: None,
-            held_drawing: None,
         };
         (sheet, asked, answered)
     }
 
     fn ask(&mut self, ask: Ask, busy: Busy) {
         self.fault = None;
-        self.show_refused = false;
         match self.asks.send(ask) {
             Ok(()) => self.busy = Some(busy),
             Err(_) => self.fault = Some("The stand's controller closed.".into()),
         }
     }
 
-    /// Show servo `n` of the two.
+    /// Which Motor for servo `n` of the two: move it out and back.
     fn show(&mut self, n: usize) {
-        self.step = Step::Motors(n);
+        self.step = Step::WhichMotor(n);
         if let Some(ids) = self.servos {
             self.ask(Ask::Show(ids[n]), Busy::Showing(ids[n]));
+            self.showing_since = Some(Instant::now());
         }
+    }
+
+    /// Which Motor from the start: both answers forgotten.
+    fn ask_again(&mut self) {
+        self.ways = [None, None];
+        self.first = None;
+        self.copied = None;
+        self.show(0);
     }
 
     /// Take in what the thread answered.
@@ -498,17 +344,18 @@ impl StandSetup {
             match a {
                 Answer::Opened(Ok(ids)) => {
                     self.servos = Some(ids);
-                    // An outside stand is jogged back before Motors moves.
-                    match self.step {
-                        Step::Outside => self.busy = None,
+                    // An outside stand is jogged back before Which Motor
+                    // moves; a twin's motors are copied.
+                    match (self.step, self.twin.clone()) {
+                        (Step::Outside, _) => self.busy = None,
+                        (_, Some(twin)) if !self.differently => {
+                            self.ask(Ask::Copy(twin), Busy::Copying)
+                        }
                         _ => self.show(0),
                     }
                 }
-                Answer::Kept { copies, limits } => {
-                    self.copies = copies;
-                    if let Some(l) = limits {
-                        self.ends = Ends::from(l);
-                    }
+                Answer::Twin(twin) => {
+                    self.twin = twin;
                     self.busy = was;
                 }
                 Answer::Outside(Ok(words)) => {
@@ -520,13 +367,24 @@ impl StandSetup {
                         self.busy = was;
                     }
                 }
-                Answer::Outside(Err(e)) | Answer::Copied(Err(e)) | Answer::Finished(Err(e)) => {
-                    self.refusal(&e)
+                Answer::Outside(Err(e)) | Answer::Finished(Err(e)) => self.refusal(&e),
+                Answer::Copied(Err(e)) => {
+                    self.refusal(&e);
+                    self.show(0);
                 }
-                Answer::Copied(Ok(c)) => {
-                    self.ends = Ends::from(c.limits);
-                    self.did = [None, None];
+                Answer::Copied(Ok(_)) => {
+                    self.copied = self.twin.clone();
                     self.step = Step::Match;
+                }
+                Answer::Shown(Ok(way)) => {
+                    if let Step::WhichMotor(n) = self.step {
+                        self.ways[n] = Some(way);
+                    }
+                    self.shown_at = Some(Instant::now());
+                }
+                Answer::Shown(Err(e)) => {
+                    self.refusal(&e);
+                    self.shown_at = None;
                 }
                 Answer::Finished(Ok(missed)) => {
                     self.missed = missed;
@@ -544,40 +402,10 @@ impl StandSetup {
                     self.taught = rows;
                     self.busy = was;
                 }
-                Answer::Winds(question, not_known) => {
-                    self.confirm = question;
-                    self.not_known = not_known;
-                    self.busy = was;
-                }
-                Answer::Reached(Ok(reach)) => {
-                    self.reach = reach;
-                    self.busy = if was == Some(Busy::Reaching) {
-                        None
-                    } else {
-                        was
-                    };
-                    self.fault = None;
-                }
-                Answer::Reached(Err(e)) => self.refusal(&e),
-                Answer::Held {
-                    angles,
-                    wound,
-                    guarded,
-                    edge,
-                } => {
-                    self.held_at = angles;
-                    self.wound = wound;
-                    self.guarded = guarded;
-                    self.edge = edge;
-                    self.busy = was;
-                }
                 Answer::Opened(Err(e)) => {
                     self.fault = Some(format!("Couldn't open the stand: {e}."))
                 }
-                Answer::Done(Err(e)) => {
-                    self.refusal(&e);
-                    self.show_refused = matches!(was, Some(Busy::Showing(_)));
-                }
+                Answer::Done(Err(e)) => self.refused(was, &e),
                 Answer::Done(Ok(())) => self.done(was),
             }
         }
@@ -589,6 +417,15 @@ impl StandSetup {
         self.fault = Some(format!("{}.", capital(e.trim_end_matches('.'))));
     }
 
+    /// `was` refused: say why. A Try It move refused stops Try It where
+    /// it is, so the person can answer No.
+    fn refused(&mut self, was: Option<Busy>, e: &str) {
+        self.refusal(e);
+        if let Some(Busy::Trying(_)) = was {
+            self.step = Step::TryIt(setup::TRY_MOVES);
+        }
+    }
+
     /// The thread finished `was`: on to what comes next.
     fn done(&mut self, was: Option<Busy>) {
         match was {
@@ -596,74 +433,79 @@ impl StandSetup {
                 self.ask(Ask::BuiltDifferently, Busy::Starting)
             }
             Some(Busy::Keeping) => self.step = Step::Match,
-            // Built differently, the reach is recorded before teaching.
-            Some(Busy::Starting) => self.enter(Step::Reach),
-            Some(Busy::Matching) => self.step = Step::Matched,
+            Some(Busy::Starting) => self.step = Step::Teach,
+            Some(Busy::Matching) => self.try_it(0),
+            // Stopped (Escape), it asks at once.
+            Some(Busy::Trying(n))
+                if n + 1 < setup::TRY_MOVES && !self.stop.load(Ordering::Relaxed) =>
+            {
+                self.try_it(n + 1)
+            }
+            Some(Busy::Trying(_)) => self.step = Step::TryIt(setup::TRY_MOVES),
             Some(Busy::Jogging) if self.step == Step::Outside => {
                 self.ask(Ask::Outside, Busy::Looking)
             }
-            Some(Busy::Returning(role, seen)) => self.returned(role, seen),
-            Some(Busy::Confirming) => self.confirm = None,
-            Some(Busy::Entering(step)) => self.step = step,
             _ => {}
         }
     }
 
-    /// Check's move `n` of [`CHECKS`].
-    fn check(&mut self, n: usize) {
-        self.step = Step::Check(n);
-        let role = CHECKS[n];
-        self.ask(Ask::Check(role), Busy::Checking(role));
-    }
-
-    /// The user said what Check's move of `role` did: back to rest.
-    fn seen(&mut self, role: Role, seen: Seen) {
-        if self.busy.is_none() {
-            self.ask(Ask::Seen(role, seen), Busy::Returning(role, seen));
+    /// Try It's move to its pose `n`. It is seen from the front, so the
+    /// drawing turns back to its own view (Walter 227 on #3223).
+    fn try_it(&mut self, n: usize) {
+        self.step = Step::TryIt(n);
+        if let Some(d) = &mut self.drawing {
+            d.turn_home();
         }
+        self.stop.store(false, Ordering::Relaxed);
+        self.ask(Ask::Try(n), Busy::Trying(n));
     }
 
-    /// Back at rest after a Check move: Yes goes on, the other way repeats
-    /// the move (its direction flipped), Something Else goes back to
-    /// Motors.
-    fn returned(&mut self, role: Role, seen: Seen) {
-        let n = CHECKS.iter().position(|r| *r == role).unwrap_or(0);
-        match seen {
-            Seen::Yes if n + 1 < CHECKS.len() => self.check(n + 1),
-            Seen::Yes => self.enter(Step::Reach),
-            Seen::OtherWay => self.check(n),
-            Seen::SomethingElse => {
-                self.did = [None, None];
-                self.show(0);
-            }
-        }
-    }
-
-    /// Come to `step`: on the Reach step the rotation's jog is guarded and
-    /// goes out to its reach; off it, it stays inside (Norm 201).
-    fn enter(&mut self, step: Step) {
-        self.ask(Ask::ReachStep(step == Step::Reach), Busy::Entering(step));
-    }
-
-    /// What the user saw servo `n` do.
-    fn answered(&mut self, n: usize, did: Did) {
-        if self.refused() {
+    /// The person tapped picture `saw` for servo `n`.
+    fn picked(&mut self, n: usize, saw: Saw) {
+        let (Some(ids), Some(way)) = (self.servos, self.ways[n]) else {
+            return;
+        };
+        if self.busy.is_some() {
             return;
         }
-        self.did[n] = Some(did);
-        let Some(ids) = self.servos else { return };
-        if n == 0 {
-            self.show(1);
-            return;
-        }
-        let answers = [0, 1].map(|k| (ids[k], self.did[k].unwrap_or(Did::Nothing)));
-        match setup::roles(answers) {
-            Ok(r) => self.ask(Ask::KeepRoles(r), Busy::Keeping),
-            Err(f) => {
-                self.did = [None, None];
-                self.fault = Some(roles_fault_words(f));
-                self.show_refused = true;
+        let answer = setup::Answer {
+            bus_id: ids[n],
+            way,
+            saw,
+        };
+        match (n, self.first) {
+            (0, _) => {
+                self.first = Some(answer);
+                self.show(1);
             }
+            (_, Some(first)) => self.ask(Ask::KeepMotors([first, answer]), Busy::Keeping),
+            _ => self.ask_again(),
+        }
+    }
+
+    /// The pictures Which Motor offers for servo `n`: all four for the
+    /// first; for the second, the two of the role left.
+    fn offered(&self, n: usize) -> Vec<Saw> {
+        let taken = (n > 0)
+            .then_some(self.first)
+            .flatten()
+            .map(|a| a.saw.role());
+        (Saw::ALL.into_iter())
+            .filter(|s| Some(s.role()) != taken)
+            .collect()
+    }
+
+    /// While no picture is picked, the servo moves again
+    /// [`SHOW_AGAIN`] after its last move.
+    fn show_again(&mut self, now: Instant) {
+        let Step::WhichMotor(n) = self.step else {
+            return;
+        };
+        let due = self
+            .shown_at
+            .is_some_and(|t| now.duration_since(t) >= SHOW_AGAIN);
+        if due && self.busy.is_none() && self.fault.is_none() {
+            self.show(n);
         }
     }
 
@@ -673,19 +515,8 @@ impl StandSetup {
             return;
         }
         self.stop.store(false, Ordering::Relaxed);
-        if self.guarded {
-            guard_jogs(self);
-        }
-        let step_deg = sign * self.jog_step;
-        let speed = self.speed;
-        self.ask(
-            Ask::Hold {
-                role,
-                step_deg,
-                speed,
-            },
-            Busy::Jogging,
-        );
+        let step_deg = sign * TAP_DEG;
+        self.ask(Ask::Hold { role, step_deg }, Busy::Jogging);
         self.held = Some(Held { role, sign, by });
     }
 
@@ -695,18 +526,13 @@ impl StandSetup {
         self.held = None;
     }
 
-    /// Motors' answers gave no roles (or a servo couldn't move): only
-    /// Move Them Again goes on, from the first servo.
-    fn refused(&self) -> bool {
-        self.show_refused && self.did.iter().all(Option::is_none)
-    }
-
+    /// A held jog or a Try It move is running: Escape stops it first.
     fn moving(&self) -> bool {
-        self.busy == Some(Busy::Jogging)
+        matches!(self.busy, Some(Busy::Jogging) | Some(Busy::Trying(_)))
     }
 }
 
-/// However the sheet goes (Settings closing too), a held jog stops.
+/// However Set Up goes (Settings closing too), a held jog stops.
 impl Drop for StandSetup {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -809,10 +635,18 @@ impl TimegrapherApp {
         // A stand a look has named goes by that name; one only kept,
         // named by no look yet, is just "Stand" (#3044 keeps names).
         let named = self.stand_name(&id).unwrap_or_else(|| "Stand".into());
-        let title = format!("Set Up {named} · {}", self.station_title(i));
-        applog::info(&format!("{title}: {}", id.detail()));
-        let names = self.position_names;
-        self.stands.setup = Some(StandSetup::open(ctx, id, title, (named, names)));
+        let title = self.station_title(i);
+        applog::info(&format!("Set Up {named} · {title}: {}", id.detail()));
+        self.stands.setup = Some(StandSetup::open(ctx, id, title, named));
+    }
+
+    /// Whose motors Set Up copied, named as the user knows it (Hugh 193
+    /// on #3234): the station whose stand it is, else the stand's name.
+    fn copied_name(&self, id: &StandId) -> String {
+        match (0..self.stations.len()).find(|&i| self.stations[i].stand.as_ref() == Some(id)) {
+            Some(i) => self.station_title(i),
+            None => self.stand_name(id).unwrap_or_else(|| id.detail()),
+        }
     }
 
     /// The name the last look gave stand `id`, if it found it.
@@ -821,14 +655,6 @@ impl TimegrapherApp {
             .flat_map(|f| f.stands.iter())
             .find(|s| s.id == *id)
             .map(|s| s.name.clone())
-    }
-
-    /// The stands Copy From Another Stand offers, by name where a look
-    /// named them, else by their controller and bus IDs.
-    fn copy_names(&self, copies: &[StandId]) -> Vec<(StandId, String)> {
-        (copies.iter())
-            .map(|c| (c.clone(), self.stand_name(c).unwrap_or_else(|| c.detail())))
-            .collect()
     }
 
     /// Stand `id` is set up now, or no longer: its row says so without
@@ -845,60 +671,51 @@ impl TimegrapherApp {
         }
     }
 
-    /// The Set Up sheet, over Settings, while open.
+    /// Set Up, over the whole window, while open.
     pub(super) fn stand_setup_dialog(&mut self, ctx: &egui::Context) {
         let names = self.position_names;
-        let copies = match &self.stands.setup {
-            Some(s) => self.copy_names(&s.copies),
+        let copied = match &self.stands.setup {
+            Some(s) => (s.copied.as_ref()).map(|c| self.copied_name(c)),
             None => return,
         };
         let Some(s) = &mut self.stands.setup else {
             return;
         };
         s.poll();
-        if s.busy.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(50));
-        }
+        s.show_again(Instant::now());
+        // Which Motor's pictures move, and its next move waits on time.
+        ctx.request_repaint_after(Duration::from_millis(50));
         let mut close = false;
-        let modal = theme::sheet(egui::Id::new("set up a stand")).show(ctx, |ui| {
-            ui.set_width(SETUP_W);
-            ui.spacing_mut().item_spacing.y = 6.0;
-            ui.label(RichText::new(&s.title).font(theme::semibold(16.0)));
-            steps_line(ui, s.step, s.differently);
-            ui.add_space(4.0);
-            confirm_line(ui, s, names);
-            match s.step {
-                Step::Outside => outside_step(ui, s, names),
-                Step::Motors(n) => motors(ui, s, n, &copies),
-                Step::Match => match_step(ui, s, names),
-                Step::Matched => matched(ui, s, names),
-                Step::Check(n) => check_step(ui, s, n, names),
-                Step::Reach => reach_step(ui, s, names),
-                Step::Limits => limits_step(ui, s, names),
-                Step::Teach => teach_step(ui, s, names),
-                Step::Finished if s.differently => taught_finished_step(ui, s),
-                Step::Finished => finished_step(ui, s, names),
-            }
-            if let Some(f) = &s.fault {
-                let words = RichText::new(f)
-                    .size(12.0)
-                    .color(theme::pal(ui).text_secondary);
-                ui.add(egui::Label::new(words).wrap());
-            }
-            ui.add_space(6.0);
-            close = setup_buttons(ui, s);
-        });
-        // A short window: the drawing steps down until the sheet fits.
-        if matches!(s.step, Step::Match | Step::Check(_) | Step::Reach) || confirm_drawn(s) {
-            let chrome = modal.response.rect.height() - s.drawing_h;
-            let room = ctx.content_rect().height() - 2.0 * SHEET_ROOM - chrome;
-            s.drawing_h = (DRAWING_H.into_iter())
-                .find(|h| *h <= room)
-                .unwrap_or(DRAWING_H[DRAWING_H.len() - 1]);
-        }
-        // The press on Set Up… lifts Settings to the top on the frame the
-        // sheet first shows, so the sheet is kept above it; but not above
-        // its own Copy menu while that is open.
+        let window = ctx.content_rect();
+        let inner = window.shrink(inset(window.width()));
+        let frame = egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(20));
+        let room = inner.size() - frame.total_margin().sum();
+        let modal = theme::sheet(egui::Id::new("set up a stand"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_min_size(room);
+                ui.set_max_size(room);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                close = header(ui, s, room.x);
+                ui.add_space(6.0);
+                match s.step {
+                    Step::Outside => outside_step(ui, s, names),
+                    Step::WhichMotor(n) => which_motor(ui, s, n),
+                    Step::Match => match_step(ui, s, names, copied.as_deref()),
+                    Step::TryIt(n) => try_step(ui, s, n, names),
+                    Step::Teach => teach_step(ui, s, names),
+                    Step::Finished if s.differently => taught_finished_step(ui, s),
+                    Step::Finished => finished_step(ui, s),
+                }
+                if let Some(f) = &s.fault {
+                    let words = RichText::new(f)
+                        .size(13.0)
+                        .color(theme::pal(ui).text_secondary);
+                    ui.add(egui::Label::new(words).wrap());
+                }
+            });
+        // The press on Set Up… lifts Settings to the top on the frame Set
+        // Up first shows, so Set Up is kept above it.
         if !egui::Popup::is_any_open(ctx) {
             ctx.move_to_top(modal.response.layer_id);
         }
@@ -913,10 +730,7 @@ impl TimegrapherApp {
         let finished = (s.step == Step::Finished).then(|| s.id.clone()).flatten();
         // Closed while teaching, the stand is kept as being taught, so not
         // set up, though it was before (Walter 189).
-        let teaching = s.step == Step::Teach
-            || s.busy == Some(Busy::Starting)
-            || (s.differently
-                && (s.step == Step::Reach || matches!(s.busy, Some(Busy::Entering(_)))));
+        let teaching = s.step == Step::Teach || s.busy == Some(Busy::Starting);
         let left = (close && teaching).then(|| s.id.clone()).flatten();
         if close {
             s.let_go();
@@ -931,263 +745,121 @@ impl TimegrapherApp {
     }
 }
 
-/// Asked when the sheet opens, while the person hasn't answered (#3099,
-/// Norm 192 section 3): the kept cable wind agrees with where the servos
-/// read, but another turn is within reach, so the person compares the
-/// stand with the held state drawn and read back, and says which it is;
-/// or jogs it to 6 down (on a stand built differently, to where teaching
-/// started) and says so. While the rotation's cable wind isn't known, its
-/// jogs here are guarded (Norm 201): no one turns a servo by hand. In
-/// order (Hugh 177 section 4): the held state drawn, its read-back, core's
-/// question, the guarded jogs, then the answers.
-fn confirm_line(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
-    if s.confirm.is_none() && s.not_known.is_none() {
-        return;
+/// The room between Set Up and the window's edges, for a window `w`
+/// points wide (Hugh 189 on #3219): 32 pt, 14 pt at 1000, 10 pt at 800.
+fn inset(w: f32) -> f32 {
+    match w {
+        w if w >= WIDE => 32.0,
+        w if w >= NARROW => 14.0,
+        _ => 10.0,
     }
-    // The held state, its read-back, then the question just above its
-    // answers (Hugh 177 section 4).
-    if confirm_drawn(s) {
-        held_view(ui, s, names);
-    }
-    if let Some(words) = s.not_known.clone() {
-        ui.add(egui::Label::new(words).wrap());
-    }
-    let idle = s.busy.is_none() && s.servos.is_some();
-    let choices = s.confirm.clone().map_or(Vec::new(), |q| {
-        ui.add(egui::Label::new(q.words).wrap());
-        q.choices
-    });
-    if s.guarded && !jogs_shown(s.step) {
-        let jogs = match s.differently {
-            true => teach_jogs(),
-            false => jogs(names),
-        };
-        jog_controls(ui, s, &jogs[..1]);
-    }
-    ui.horizontal_wrapped(|ui| {
-        // Each answer a button (Walter 205): for the rotation, each turn
-        // within its reach.
-        for choice in choices {
-            if ui
-                .add_enabled(idle, theme::secondary(ui, &choice.label))
-                .on_hover_text("Go on from this cable wind")
-                .clicked()
-            {
-                s.ask(Ask::ConfirmWind(choice), Busy::Confirming);
-            }
-        }
-        // Hugh 169: a stand built differently goes back to where teaching
-        // started, not to 6D.
-        let (unwound, place) = match s.differently {
-            true => (
-                "It's Where Teaching Started, Cable Unwound".to_string(),
-                "where teaching started".to_string(),
-            ),
-            false => {
-                let rest = setup::rest_name(names);
-                (format!("It's at {rest}, Cable Unwound"), rest)
-            }
-        };
-        if ui
-            .add_enabled(idle, theme::secondary(ui, &unwound))
-            .on_hover_text(format!(
-                "You jogged it back to {place}, with the tilt cable wrapped round nothing"
-            ))
-            .clicked()
-        {
-            s.ask(Ask::ConfirmZero, Busy::Confirming);
-        }
-    });
-    ui.add_space(4.0);
 }
 
-/// The held state is drawn over the question: while it waits for the
-/// person's confirm, on a step with no drawing of its own.
-fn confirm_drawn(s: &StandSetup) -> bool {
-    s.confirm.is_some()
-        && s.held_at.is_some()
-        && !matches!(s.step, Step::Match | Step::Check(_) | Step::Reach)
-}
+/// Below this width the step bar says "Step 2 of 3", and Match puts its
+/// words under the drawing.
+const NARROW: f32 = 900.0;
 
-/// Whether `step` shows the jog controls itself.
-fn jogs_shown(step: Step) -> bool {
-    matches!(
-        step,
-        Step::Outside | Step::Match | Step::Reach | Step::Limits | Step::Teach
-    )
-}
+/// From this window width up, the pictures' side column is wide, and
+/// Match names the keys and its handles.
+const WIDE: f32 = 1400.0;
 
-/// The steps across the top, the one shown in the text colour, those
-/// done in the secondary, those to come faint. Between Match and Check,
-/// and while an outside stand is jogged back, none is current. A stand
-/// built `differently` has Motors and Teach.
-fn steps_line(ui: &mut egui::Ui, step: Step, differently: bool) {
+/// The header: Set Up and the station's name, the step bar in the middle,
+/// Close (or Done) at the right, `w` wide. True when Close or Done is
+/// pressed.
+fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
     let pal = theme::pal(ui);
-    let steps: &[&str] = match differently {
-        true => &TEACH_STEPS,
-        false => &STEPS,
-    };
-    let (at, current) = match step {
+    let mut pressed = false;
+    let row = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(Vec2::new(w, 34.0), row, |ui| {
+        ui.label(RichText::new("Set Up").font(theme::semibold(20.0)));
+        ui.label(RichText::new(&s.title).size(16.0).color(pal.text_secondary));
+        let steps: &[&str] = match s.differently {
+            true => &TEACH_STEPS,
+            false => &STEPS,
+        };
+        let (at, current) = step_at(s.step, steps.len());
+        let bar = steps_bar(steps, at, current, w < NARROW, pal);
+        let rest = ui.available_width();
+        ui.allocate_ui_with_layout(
+            Vec2::new(rest, 34.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let finished = s.step == Step::Finished;
+                let (b, hint) = match finished {
+                    true => (theme::primary(ui, "Done"), DONE_HINT),
+                    false => (theme::secondary(ui, "Close"), CLOSE_HINT),
+                };
+                pressed = ui.add(b).on_hover_text(hint).clicked();
+                let room = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(room, 34.0),
+                    egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                    |ui| ui.label(bar),
+                );
+            },
+        );
+    });
+    pressed
+}
+
+/// Where `step` stands in the bar of `count` steps: its index, and
+/// whether it is current (none is while an outside stand is jogged back,
+/// nor once finished).
+fn step_at(step: Step, count: usize) -> (usize, bool) {
+    match step {
         Step::Outside => (0, false),
-        Step::Motors(_) => (0, true),
-        Step::Match => (1, true),
-        Step::Reach if differently => (1, true),
-        Step::Teach => (2, true),
-        Step::Matched => (2, false),
-        Step::Check(_) => (2, true),
-        Step::Reach => (3, true),
-        Step::Limits => (4, true),
-        Step::Finished => (steps.len(), false),
-    };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for (k, name) in steps.iter().enumerate() {
-            if k > 0 {
-                ui.label(RichText::new("·").color(pal.text_tertiary));
-            }
-            let text = RichText::new(*name).size(12.5);
-            let text = match k.cmp(&at) {
-                std::cmp::Ordering::Less => text.color(pal.text_secondary),
-                std::cmp::Ordering::Equal if current => {
-                    text.font(theme::semibold(12.5)).color(pal.text)
-                }
-                _ => text.color(pal.text_tertiary),
-            };
-            ui.label(text);
-        }
-    });
+        Step::WhichMotor(_) => (0, true),
+        Step::Match | Step::Teach => (1, true),
+        Step::TryIt(_) => (2, true),
+        Step::Finished => (count, false),
+    }
 }
 
-/// Motors: servo `n` moving, or what did it do.
-fn motors(ui: &mut egui::Ui, s: &mut StandSetup, n: usize, copies: &[(StandId, String)]) {
-    let Some(ids) = s.servos else {
-        let words = match s.busy {
-            Some(Busy::Opening) => "Opening the stand's controller…",
-            _ => "The stand's controller didn't open.",
+/// The step bar: `1  Which Motor  2  Match  3  Try It`, done and current
+/// in the accent, to come in light grey; `narrow`, "Step 2 of 3".
+fn steps_bar(
+    steps: &[&str],
+    at: usize,
+    current: bool,
+    narrow: bool,
+    pal: &theme::Palette,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let fmt = |c: Color32, strong: bool| egui::TextFormat {
+        font_id: match strong {
+            true => theme::semibold(14.0),
+            false => egui::FontId::proportional(14.0),
+        },
+        color: c,
+        ..Default::default()
+    };
+    if narrow {
+        let n = (at + 1).min(steps.len());
+        job.append(
+            &format!("Step {n} of {}", steps.len()),
+            0.0,
+            fmt(pal.accent, true),
+        );
+        return job;
+    }
+    for (k, name) in steps.iter().enumerate() {
+        let reached = k < at || (k == at && current);
+        let c = match reached {
+            true => pal.accent,
+            false => pal.text_tertiary,
         };
-        ui.label(words);
-        return;
-    };
-    let id = ids[n];
-    match s.busy {
-        Some(Busy::Showing(_)) => {
-            ui.label(format!(
-                "Servo on bus ID {id} is moving now, a few degrees each way."
-            ));
+        if k > 0 {
+            job.append("      ", 0.0, fmt(c, false));
         }
-        Some(Busy::Keeping) => {
-            ui.label("Keeping which servo does what…");
-        }
-        _ if s.refused() => {}
-        _ => {
-            ui.label(format!(
-                "Servo on bus ID {id} moved a few degrees each way. What did it do?"
-            ));
-        }
+        job.append(&format!("{}  ", k + 1), 0.0, fmt(c, true));
+        job.append(name, 0.0, fmt(c, k == at && current));
     }
-    let idle = s.busy.is_none();
-    let answerable = idle && !s.refused();
-    let mut pick = None;
-    ui.horizontal_wrapped(|ui| {
-        for (did, words) in DIDS {
-            if ui
-                .add_enabled(answerable, egui::Button::new(words))
-                .clicked()
-            {
-                pick = Some(did);
-            }
-        }
-    });
-    if let Some(did) = pick {
-        s.answered(n, did);
-    }
-    let (again, hint) = match s.refused() {
-        true => (
-            "Move Them Again",
-            "Move both servos again, one at a time, a few degrees each way",
-        ),
-        false => (
-            "Move It Again",
-            "Move the servo again, a few degrees each way",
-        ),
-    };
-    if ui
-        .add_enabled(idle, theme::secondary(ui, again))
-        .on_hover_text(hint)
-        .clicked()
-    {
-        s.show(if s.refused() { 0 } else { n });
-    }
-    differently_button(ui, s);
-    if !s.differently {
-        copy_menu(ui, s, copies);
-    }
+    job
 }
 
-/// Copy From Another Stand…, when a stand is set up already: its roles
-/// and directions now, its limits for Limits; Match and Check still run.
-fn copy_menu(ui: &mut egui::Ui, s: &mut StandSetup, copies: &[(StandId, String)]) {
-    if copies.is_empty() {
-        return;
-    }
-    let idle = s.busy.is_none();
-    let mut pick = None;
-    ui.add_enabled_ui(idle, |ui| {
-        ui.menu_button("Copy From Another Stand…", |ui| {
-            for (id, name) in copies {
-                if ui.button(name).clicked() {
-                    pick = Some(id.clone());
-                    ui.close();
-                }
-            }
-        })
-        .response
-        .on_hover_text(COPY_HINT);
-    });
-    if let Some(from) = pick {
-        s.ask(Ask::Copy(from), Busy::Copying);
-    }
-}
-
-/// Match: the drawing, the jog controls and It Matches.
-fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
-    let rest_name = setup::rest_name(names);
-    let pal = theme::pal(ui);
-    let words = RichText::new(MATCH_WORDS)
-        .size(12.5)
-        .color(pal.text_secondary);
-    ui.add(egui::Label::new(words).wrap());
-    let rest = setup::rest_pose();
-    let pose = Pose {
-        rotation_deg: rest.rotation_deg,
-        tilt_deg: rest.tilt_deg,
-    };
-    let drawing = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
-    let size = Vec2::new(SETUP_W, s.drawing_h);
-    drawing.show(ui, pose, size).on_hover_text(format!(
-        "The stand at {rest_name}. Drag to turn the view; double-click to turn it back."
-    ));
-    jog_controls(ui, s, &jogs(names));
-    let idle = s.busy.is_none();
-    if ui
-        .add_enabled(idle, theme::primary(ui, "It Matches"))
-        .on_hover_text(format!(
-            "Keep where both servos are now as {rest_name}, angle 0 for both servos"
-        ))
-        .clicked()
-    {
-        s.ask(Ask::Match, Busy::Matching);
-    }
-}
-
-/// The jog buttons named by `jogs`, step and speed, and the arrow keys of
-/// those roles. While the rotation's jogs are guarded (Norm 201), only the
-/// steps up to 1° and Slow are offered.
+/// The jog buttons named by `jogs` and the arrow keys of those roles:
+/// for Teach and for a stand outside its limits.
 fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
-    let pal = theme::pal(ui);
-    if s.guarded {
-        guard_jogs(s);
-    }
     jog_keys(ui, s, jogs);
     for (role, name, ways) in jogs {
         let role = *role;
@@ -1195,67 +867,27 @@ fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
             ui.add_sized([70.0, 20.0], egui::Label::new(*name));
             for (k, (words, hint)) in ways.iter().enumerate() {
                 let sign = if k == 0 { -1.0 } else { 1.0 };
-                jog_button(ui, s, role, sign, words, hint);
+                let button = egui::Button::new(*words).min_size(Vec2::new(32.0, 20.0));
+                jog_held(ui, s, role, sign, button, hint);
             }
         });
     }
-    ui.horizontal(|ui| {
-        ui.add_sized([70.0, 20.0], egui::Label::new("Step"));
-        let offered: &[f64] = match s.guarded {
-            true => &GUARDED_STEPS_DEG,
-            false => &JOG_STEPS_DEG,
-        };
-        let steps: Vec<(u32, String)> = (offered.iter())
-            .map(|d| ((d * 10.0).round() as u32, format!("{d}°")))
-            .collect();
-        let mut tenths = (s.jog_step * 10.0).round() as u32;
-        let choices: Vec<(u32, &str, &str)> = (steps.iter())
-            .map(|(t, w)| (*t, w.as_str(), "How far one press turns the servo"))
-            .collect();
-        if theme::segmented(ui, &mut tenths, &choices) {
-            s.jog_step = f64::from(tenths) / 10.0;
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.add_sized([70.0, 20.0], egui::Label::new("Speed"));
-        let hint = "How fast a held button or arrow key keeps it moving";
-        let all = [
-            (Speed::Slow, "Slow", hint),
-            (Speed::Medium, "Medium", hint),
-            (Speed::Fast, "Fast", hint),
-        ];
-        // Toward a taut cable, Slow only (Norm 201).
-        let offered = match s.guarded {
-            true => &all[..1],
-            false => &all[..],
-        };
-        theme::segmented(ui, &mut s.speed, offered);
-    });
-    let keys = RichText::new(KEYS_WORDS)
+    let keys = RichText::new("Arrow keys move it too. Space stops.")
         .size(12.0)
-        .color(pal.text_secondary);
+        .color(theme::pal(ui).text_secondary);
     ui.label(keys);
 }
 
-/// Guarded jogs (Norm 201): a step larger than 1° becomes 1°, and the
-/// speed Slow.
-fn guard_jogs(s: &mut StandSetup) {
-    if !GUARDED_STEPS_DEG.contains(&s.jog_step) {
-        s.jog_step = GUARDED_STEPS_DEG[GUARDED_STEPS_DEG.len() - 1];
-    }
-    s.speed = Speed::Slow;
-}
-
-/// A jog button: pressed, the stand moves a step; held, it keeps moving
+/// A jog `button`: pressed, the stand moves a step; held, it keeps moving
 /// until let go.
-fn jog_button(
+fn jog_held(
     ui: &mut egui::Ui,
     s: &mut StandSetup,
     role: Role,
     sign: f64,
-    words: &str,
+    button: egui::Button,
     hint: &str,
-) {
+) -> egui::Response {
     // Marked while this role and way moves, whether a button or a key
     // holds it; let go here only when the button holds it.
     let marked = s.held.is_some_and(|h| h.role == role && h.sign == sign);
@@ -1263,11 +895,7 @@ fn jog_button(
     let free = s.busy.is_none() || marked;
     // Sensed as a drag too: a press held past egui's longest click
     // (0.8 s) is still down on the button (Walter 183).
-    let button = egui::Button::new(words)
-        // At least 32 × 20, so a one-glyph button is a fair target.
-        .min_size(Vec2::new(32.0, 20.0))
-        .selected(marked)
-        .sense(egui::Sense::click_and_drag());
+    let button = button.selected(marked).sense(egui::Sense::click_and_drag());
     let resp = ui.add_enabled(free, button).on_hover_text(hint);
     let down = resp.is_pointer_button_down_on();
     // A tap whose press and release land in one frame is never down: it
@@ -1282,6 +910,7 @@ fn jog_button(
     {
         s.let_go();
     }
+    resp
 }
 
 /// The arrow keys of the roles in `jogs` jog while held; Space stops.
@@ -1313,40 +942,14 @@ fn jog_keys(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
     }
 }
 
-/// After It Matches: Check starts on a press, so nothing moves on its own.
-fn matched(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
-    let zero = setup::rest_name(names);
-    ui.label(matched_words(&zero));
-    let idle = s.busy.is_none();
-    if ui
-        .add_enabled(idle, theme::primary(ui, "Check"))
-        .on_hover_text(check_hint(&zero))
-        .clicked()
-    {
-        s.check(0);
-    }
-}
-
-/// Close, at the bottom right. True when pressed.
-fn setup_buttons(ui: &mut egui::Ui, s: &StandSetup) -> bool {
-    let words = match s.step {
-        Step::Finished => "Done",
-        _ => "Close",
+/// The stand drawn at `pose`, `size` points, in `ui`.
+fn drawing(ui: &mut egui::Ui, s: &mut StandSetup, pose: setup::Pose, size: Vec2) -> egui::Response {
+    let pose = Pose {
+        rotation_deg: pose.rotation_deg,
+        tilt_deg: pose.tilt_deg,
     };
-    let w = ui.available_width();
-    let row = egui::Layout::right_to_left(egui::Align::Center);
-    ui.allocate_ui_with_layout(Vec2::new(w, 34.0), row, |ui| {
-        let b = match s.step {
-            Step::Finished => theme::primary(ui, words),
-            _ => theme::secondary(ui, words),
-        };
-        let hint = match s.step {
-            Step::Finished => DONE_HINT,
-            _ => CLOSE_HINT,
-        };
-        ui.add(b).on_hover_text(hint).clicked()
-    })
-    .inner
+    let d = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
+    d.show(ui, pose, size)
 }
 
 #[cfg(test)]

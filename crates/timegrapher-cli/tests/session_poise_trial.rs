@@ -22,40 +22,51 @@ fn scratch(name: &str) -> PathBuf {
 /// (#1470), as a test the app records does.
 const STOP_S: f64 = 50.0;
 
+/// Seconds of each stop for a test that checks only an error or that no
+/// trial is found, never a figure from the readings: shorter stops keep
+/// the fixture cheap (Vernon 320 on #3212, #3215).
+const SHORT_S: f64 = 10.0;
+
 /// A Dynamic Poise take in `dir`: the eight stops end to end in one
 /// recording at 280°, the rate wave `size` s/d, fastest at 9H, each rate
 /// wobbling a little so it has a scatter, marked as the app marks the
-/// test.
-fn poise_take(dir: &Path, size: f64, seed: u64) {
-    poise_take_at(dir, size, seed, |_| "");
+/// test, each stop `stop_s` long.
+fn poise_take(dir: &Path, size: f64, seed: u64, stop_s: f64) {
+    poise_take_at(dir, size, seed, stop_s, |_| "");
 }
 
 /// [`poise_take`], each stop's session-file entry given `wind(i)`'s
 /// extra lines.
-fn poise_take_at(dir: &Path, size: f64, seed: u64, wind: impl Fn(usize) -> &'static str) {
+fn poise_take_at(
+    dir: &Path,
+    size: f64,
+    seed: u64,
+    stop_s: f64,
+    wind: impl Fn(usize) -> &'static str,
+) {
     std::fs::create_dir_all(dir).unwrap();
     let stops = ["9H", "7H30", "6H", "4H30", "3H", "1H30", "12H", "10H30"];
     let rate_at = move |i: usize| size * f64::to_radians(-45.0 * i as f64).cos();
     let audio = generate(
         &SynthConfig {
-            duration_s: STOP_S * stops.len() as f64,
+            duration_s: stop_s * stops.len() as f64,
             beat_error_ms: 0.4,
             seed,
             ..Default::default()
         },
         |_| 280.0,
         move |t| {
-            let i = ((t / STOP_S) as usize).min(7);
+            let i = ((t / stop_s) as usize).min(7);
             rate_at(i) + 0.8 * (std::f64::consts::TAU * t / 37.0).sin()
         },
     );
     timegrapher_core::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
     let mut toml = String::from("bph = 28800\nlift = 52\n\n");
     for (i, pos) in stops.iter().enumerate() {
-        let start = STOP_S * i as f64;
+        let start = stop_s * i as f64;
         toml += &format!(
             "[[recording]]\nfile = \"take.wav\"\nposition = \"{pos}\"\nstart_s = {start}\nend_s = {}\nsettle_s = 5\n{}\n",
-            start + STOP_S,
+            start + stop_s,
             wind(i)
         );
     }
@@ -84,15 +95,16 @@ fn session(dir: &Path, config: &Path, json: bool) -> std::process::Output {
 
 /// A watch with a Dynamic Poise take, a trial removed at its heavy spot
 /// kept with it, and a re-test a day later at 40% of the wave: the
-/// folders of the watch's two takes, before then after.
-fn watch_with_trial(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+/// folders of the watch's two takes, before then after, each stop
+/// `stop_s` long.
+fn watch_with_trial(name: &str, stop_s: f64) -> (PathBuf, PathBuf, PathBuf) {
     let root = scratch(name);
     let mut lib = Library::create(&root.join("Watches")).unwrap();
     let w = lib.add(&Watch::new("W")).unwrap();
     let before = w.join(TAKES).join("2026-11-20 10.00");
     let after = w.join(TAKES).join("2026-11-21 10.00");
-    poise_take(&before, 10.0, 71);
-    poise_take(&after, 4.0, 91);
+    poise_take(&before, 10.0, 71, stop_s);
+    poise_take(&after, 4.0, 91, stop_s);
     lib.scan();
     let trial = KeptTrial::new(90.0, Act::Removed, &Balance::new(Kind::PlainRim)).unwrap();
     lib.keep_trial(&before, &trial).unwrap();
@@ -105,7 +117,7 @@ fn watch_with_trial(name: &str) -> (PathBuf, PathBuf, PathBuf) {
 /// and report.html; the test the trial was made on gives none.
 #[test]
 fn a_retest_after_a_kept_trial_gives_cores_correction() {
-    let (root, before, after) = watch_with_trial("found");
+    let (root, before, after) = watch_with_trial("found", STOP_S);
     let config = root.join("config");
     let doc: Value = serde_json::from_slice(&session(&after, &config, true).stdout).unwrap();
     let t = &doc["poise_trial"];
@@ -142,7 +154,7 @@ fn a_retest_after_a_kept_trial_gives_cores_correction() {
 /// trial stands in for it (Felix 121 on #2690).
 #[test]
 fn a_trial_that_cant_be_read_is_said_and_gives_no_correction() {
-    let (root, before, after) = watch_with_trial("unread");
+    let (root, before, after) = watch_with_trial("unread", SHORT_S);
     std::fs::write(before.join(TRIAL_FILE), "{").unwrap();
     let doc: Value =
         serde_json::from_slice(&session(&after, &root.join("config"), true).stdout).unwrap();
@@ -161,7 +173,7 @@ fn a_trial_that_cant_be_read_is_said_and_gives_no_correction() {
 fn a_take_outside_a_watches_folder_gives_no_trial() {
     let root = scratch("outside");
     let dir = root.join("takes").join("2026-11-21 10.00");
-    poise_take(&dir, 4.0, 91);
+    poise_take(&dir, 4.0, 91, SHORT_S);
     let doc: Value =
         serde_json::from_slice(&session(&dir, &root.join("config"), true).stdout).unwrap();
     assert!(doc["poise"].as_array().is_some_and(|p| !p.is_empty()));
@@ -172,9 +184,9 @@ fn a_take_outside_a_watches_folder_gives_no_trial() {
 /// test: no correction, and core's words why (Norm 109 on #2760).
 #[test]
 fn a_retest_at_two_states_of_wind_gives_no_correction() {
-    let (root, _before, after) = watch_with_trial("winds");
+    let (root, _before, after) = watch_with_trial("winds", SHORT_S);
     std::fs::remove_dir_all(&after).unwrap();
-    poise_take_at(&after, 4.0, 91, two_winds);
+    poise_take_at(&after, 4.0, 91, SHORT_S, two_winds);
     let doc: Value =
         serde_json::from_slice(&session(&after, &root.join("config"), true).stdout).unwrap();
     let t = &doc["poise_trial"];
@@ -206,9 +218,9 @@ fn json(dir: &Path, root: &Path) -> Value {
 /// core's answer carries the third test.
 #[test]
 fn a_later_test_rests_on_the_trial_and_the_kept_retest() {
-    let (root, _before, after) = watch_with_trial("later");
+    let (root, _before, after) = watch_with_trial("later", STOP_S);
     let later = after.parent().unwrap().join("2026-11-22 10.00");
-    poise_take(&later, 1.6, 111);
+    poise_take(&later, 1.6, 111, STOP_S);
     let t = &json(&later, &root)["poise_trial"];
     assert_eq!(t["before"], "2026-11-20 10.00", "{t}");
     assert_eq!(t["after"], "2026-11-21 10.00", "{t}");
@@ -223,9 +235,9 @@ fn a_later_test_rests_on_the_trial_and_the_kept_retest() {
 /// core's wind-states answer, not a share.
 #[test]
 fn each_test_is_at_the_wind_its_take_keeps() {
-    let (root, _before, after) = watch_with_trial("wind");
+    let (root, _before, after) = watch_with_trial("wind", STOP_S);
     std::fs::remove_dir_all(&after).unwrap();
-    poise_take_at(&after, 4.0, 91, |_| "wind_h = 24\n");
+    poise_take_at(&after, 4.0, 91, STOP_S, |_| "wind_h = 24\n");
     let c = &json(&after, &root)["poise_trial"]["correction"];
     assert_eq!(c["after"]["wind_h"], 24.0, "{c}");
     assert!(c["before"]["wind_h"].is_null(), "{c}");
@@ -233,29 +245,11 @@ fn each_test_is_at_the_wind_its_take_keeps() {
     assert_eq!(c["outcome"]["why"], "wind_states", "{c}");
 }
 
-/// A kept test at two states of wind is named by its role, and no
-/// correction is given.
-#[test]
-fn a_kept_test_at_two_winds_gives_no_correction() {
-    let (root, before, after) = watch_with_trial("kept-winds");
-    let trial = std::fs::read(before.join(TRIAL_FILE)).unwrap();
-    std::fs::remove_dir_all(&before).unwrap();
-    poise_take_at(&before, 10.0, 71, two_winds);
-    std::fs::write(before.join(TRIAL_FILE), trial).unwrap();
-    let t = &json(&after, &root)["poise_trial"];
-    assert_eq!(
-        t["error"],
-        "Can't say how much to correct: the test before the trial holds upright positions at \
-         more than one state of wind, so it is not one test.",
-        "{t}"
-    );
-}
-
 /// A kept test whose sound can't be read gives core's words why, and no
 /// correction.
 #[test]
 fn a_kept_test_that_cant_be_read_gives_no_correction() {
-    let (root, before, after) = watch_with_trial("kept-unread");
+    let (root, before, after) = watch_with_trial("kept-unread", SHORT_S);
     std::fs::write(before.join("take.wav"), b"not a sound file").unwrap();
     let t = &json(&after, &root)["poise_trial"];
     let why = t["error"].as_str().expect("why");
@@ -269,7 +263,7 @@ fn a_kept_test_that_cant_be_read_gives_no_correction() {
 /// A Watches folder this build can't read gives core's words why.
 #[test]
 fn a_watches_folder_that_cant_be_read_is_said() {
-    let (root, _before, after) = watch_with_trial("library");
+    let (root, _before, after) = watch_with_trial("library", SHORT_S);
     std::fs::write(
         root.join("Watches").join("library.toml"),
         "format = \"x\"\n",

@@ -1,5 +1,6 @@
-//! Set Up's Motors and Match steps on a simulated controller: the roles
-//! come from what the user saw, jogs go the way the user sees them, a
+//! Set Up's Which Motor and Match steps on a simulated controller: the
+//! roles and directions come from the pictures the user tapped, jogs go
+//! the way the user sees them, a
 //! held jog stops when let go and at a limit, and Match keeps where each
 //! servo reads as its zero.
 
@@ -104,71 +105,156 @@ fn let_go_when(
     (stop, let_go)
 }
 
-/// Counts in one tick of a held jog at [`Speed::Fast`].
-fn fast_tick() -> u16 {
-    crate::stand::geometry::counts_of(Speed::Fast.tick_deg()).round() as u16
+/// Counts in one tick of a held jog.
+fn tick() -> u16 {
+    crate::stand::geometry::counts_of(HOLD_TICK_DEG).round() as u16
+}
+
+/// Hugh 189 on #3219: each picture tapped gives its servo's role, and
+/// with the way its counts went, its direction.
+#[test]
+fn which_motors_answers_give_each_servos_role_and_direction() {
+    let p = scratch("answers");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    let answer = |bus_id, way, saw| Answer { bus_id, way, saw };
+    // The servo on 2 went up its counts and looked anticlockwise; the one
+    // on 1 went down its counts and the clamp went away.
+    s.keep_motors([
+        answer(HIGH, 1, Saw::Anticlockwise),
+        answer(LOW, -1, Saw::ClampAway),
+    ])
+    .unwrap();
+    assert_eq!(s.kept_roles(), Some(PROTOTYPE));
+    let k = StandStore::load_from(&p).unwrap().stands[0].clone();
+    assert_eq!(k.rotation.direction, Some(Direction::Reversed));
+    assert_eq!(k.tilt.direction, Some(Direction::Forward));
+    // Taken the other way round, and the other ways.
+    s.keep_motors([
+        answer(LOW, 1, Saw::Clockwise),
+        answer(HIGH, 1, Saw::ClampAway),
+    ])
+    .unwrap();
+    let k = StandStore::load_from(&p).unwrap().stands[0].clone();
+    assert_eq!((k.rotation.bus_id, k.tilt.bus_id), (LOW, HIGH));
+    assert_eq!(k.rotation.direction, Some(Direction::Forward));
+    assert_eq!(k.tilt.direction, Some(Direction::Reversed));
+    // Two pictures of one role give no roles, and keep nothing new.
+    assert!(s
+        .keep_motors([
+            answer(LOW, 1, Saw::Clockwise),
+            answer(HIGH, 1, Saw::Anticlockwise),
+        ])
+        .is_err());
+    assert_eq!(
+        StandStore::load_from(&p).unwrap().stands[0].rotation.bus_id,
+        LOW
+    );
 }
 
 #[test]
-fn the_roles_come_from_what_each_servo_did() {
-    use Did::*;
-    assert_eq!(roles([(LOW, Tilted), (HIGH, Turned)]), Ok(PROTOTYPE));
-    assert_eq!(
-        roles([(LOW, Turned), (HIGH, Tilted)]),
-        Ok(Roles {
-            rotation: LOW,
-            tilt: HIGH
-        })
+fn a_direction_changed_forgets_the_limits_kept_under_the_old_one() {
+    // Norm 227 on #3234: a stand set up before whose rotation now answers
+    // the other way. Its old limits would leave the seam inside them, so
+    // they go; the tilt, the same way as before, keeps its own.
+    let p = scratch("flip");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    let answer = |bus_id, way, saw| Answer { bus_id, way, saw };
+    let toward = answer(HIGH, 1, Saw::ClampToward);
+    s.keep_motors([answer(LOW, 1, Saw::Clockwise), toward])
+        .unwrap();
+    s.keep(|k| k.keep_limits(&StandLimits::REFERENCE)).unwrap();
+    s.keep_motors([answer(LOW, 1, Saw::Anticlockwise), toward])
+        .unwrap();
+    let k = StandStore::load_from(&p).unwrap().stands[0].clone();
+    assert_eq!(k.rotation.direction, Some(Direction::Reversed));
+    assert_eq!(k.rotation.limits_deg, None);
+    assert_eq!(k.tilt.limits_deg, Some(StandLimits::REFERENCE.tilt));
+}
+
+/// Vernon 329 on #3234: the tilt picked first, the rotation second,
+/// still gives each servo its own role.
+#[test]
+fn which_motor_with_the_tilt_picked_first() {
+    let p = scratch("tilt-first");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    let answer = |bus_id, way, saw| Answer { bus_id, way, saw };
+    s.keep_motors([
+        answer(LOW, 1, Saw::ClampToward),
+        answer(HIGH, 1, Saw::Clockwise),
+    ])
+    .unwrap();
+    assert_eq!(s.kept_roles(), Some(PROTOTYPE));
+}
+
+/// Vernon 329 on #3234: a held − jog ticks the − way, further than its
+/// first tap.
+#[test]
+fn a_held_jog_the_minus_way_ticks_that_way() {
+    let p = scratch("hold-minus");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    let start = position(&bus, HIGH);
+    let tap = crate::stand::geometry::counts_of(TAP_DEG).round() as u16;
+    let (stop, let_go) = let_go_when(
+        &bus,
+        HIGH,
+        move |at| at + tap + 2 * tick() < start,
+        Duration::ZERO,
     );
+    s.hold(Role::Rotation, -TAP_DEG, &stop).unwrap();
+    let_go.join().unwrap();
+    assert!(position(&bus, HIGH) + tap < start, "below the tap");
+}
+
+/// The pictures: two per role, each swinging its own way from 6D.
+#[test]
+fn which_motors_pictures_swing_each_way_of_each_role() {
+    let roles: Vec<Role> = Saw::ALL.iter().map(|s| s.role()).collect();
     assert_eq!(
-        roles([(LOW, Tilted), (HIGH, Tilted)]),
-        Err(RolesFault::Same)
+        roles,
+        [Role::Rotation, Role::Rotation, Role::Tilt, Role::Tilt]
     );
-    assert_eq!(
-        roles([(LOW, Turned), (HIGH, Turned)]),
-        Err(RolesFault::Same)
-    );
-    assert_eq!(
-        roles([(LOW, Tilted), (HIGH, Nothing)]),
-        Err(RolesFault::NothingMoved(HIGH))
-    );
-    assert_eq!(
-        roles([(LOW, Nothing), (HIGH, Nothing)]),
-        Err(RolesFault::NothingMoved(LOW))
-    );
+    assert_eq!(Saw::Clockwise.pose().rotation_deg, PICTURE_SWING_DEG);
+    assert_eq!(Saw::Anticlockwise.pose().rotation_deg, -PICTURE_SWING_DEG);
+    assert_eq!(Saw::ClampToward.pose().tilt_deg, PICTURE_SWING_DEG);
+    assert_eq!(Saw::ClampAway.pose().tilt_deg, -PICTURE_SWING_DEG);
+    assert_eq!(Saw::ClampAway.pose().rotation_deg, 0.0);
 }
 
 #[test]
-fn motors_turns_one_servo_each_way_and_back_with_the_torque_off() {
+fn which_motor_turns_one_servo_out_and_back_one_way_with_the_torque_off() {
     let p = scratch("show");
     let (bus, mut s) = set_up([2048, 1000], &p);
-    s.show(HIGH).unwrap();
+    assert_eq!(s.show(HIGH), Ok(1), "up its counts");
     assert_eq!(position(&bus, HIGH), 1000, "back where it started");
     assert_eq!(position(&bus, LOW), 2048, "the other servo never moved");
     assert!(torque_off(&bus));
-    // It went both ways: four goals, up then back, down then back.
+    // It went one way only: out up its counts, then back.
     let goals = goals(&bus, HIGH);
-    assert!(goals.iter().any(|g| *g > 1000) && goals.iter().any(|g| *g < 1000));
+    assert!(goals.iter().any(|g| *g > 1000) && goals.iter().all(|g| *g >= 1000));
     assert!(s.show(7).is_err(), "only this stand's servos");
+    // Up its counts would pass the seam: it goes down them, and says so.
+    let p = scratch("show-seam");
+    let (bus, mut s) = set_up([2048, 4090], &p);
+    assert_eq!(s.show(HIGH), Ok(-1));
+    assert_eq!(position(&bus, HIGH), 4090);
 }
 
 #[test]
 fn a_jog_waits_for_the_roles_then_goes_the_way_the_user_sees() {
     let p = scratch("jog");
     let (bus, mut s) = set_up([2048, 2048], &p);
-    assert!(s.jog(Role::Rotation, 5.0).is_err(), "Motors first");
+    assert!(s.jog(Role::Rotation, 5.0).is_err(), "Which Motor first");
     assert_eq!(position(&bus, HIGH), 2048, "nothing moved");
     s.keep_roles(PROTOTYPE).unwrap();
     assert_eq!(s.kept_roles(), Some(PROTOTYPE));
-    // Not checked yet: rising counts are clockwise. No zero kept, so
-    // the rotation's cable wind isn't known: a step of 1° at most
-    // (Norm 202, #3147).
-    assert!(s.jog(Role::Rotation, 5.0).is_err(), "guarded before Match");
+    // Not checked yet: rising counts are clockwise.
     assert!(s.jog(Role::Rotation, 1.0).unwrap());
     assert_eq!(position(&bus, HIGH), 2048 + 11);
     assert_eq!(position(&bus, LOW), 2048, "the tilt servo never moved");
-    // A servo Check found reversed jogs down its counts for the same
-    // button.
+    // A servo Which Motor found reversed jogs down its counts for the
+    // same button.
     StandStore::update_at(&p, |st| {
         st.stands[0].tilt.direction = Some(Direction::Reversed);
         Ok(())
@@ -218,14 +304,23 @@ fn roles_kept_again_keep_each_servos_settings_and_taught_counts() {
 fn match_keeps_where_each_servo_reads_as_its_zero() {
     let p = scratch("match");
     let (bus, mut s) = set_up([300, 3900], &p);
-    assert!(s.matched().is_err(), "Motors first");
+    assert!(s.matched().is_err(), "Which Motor first");
     s.keep_roles(PROTOTYPE).unwrap();
-    // Guarded before Match (#3147): steps of 1° at most.
     s.jog(Role::Rotation, 1.0).unwrap();
+    // The shaft counts Match finds each servo at.
+    let shaft = |id: u8| (position(&bus, id) + bus.bus().offset(id).unwrap()) % 4096;
+    let (rotation, tilt) = (shaft(HIGH), shaft(LOW));
     s.matched().unwrap();
     let kept = &StandStore::load_from(&p).unwrap().stands[0];
+    // Match centres both servos' seams for the reference limits (Norm 216
+    // on #3198): each zero names the shaft count it was matched at, and
+    // reads now where the servo does.
+    let zero_shaft =
+        |zero: Option<u16>, id: u8| (zero.unwrap() + bus.bus().offset(id).unwrap()) % 4096;
+    assert_eq!(zero_shaft(kept.rotation.zero, HIGH), rotation);
+    assert_eq!(zero_shaft(kept.tilt.zero, LOW), tilt);
     assert_eq!(kept.rotation.zero, Some(position(&bus, HIGH)));
-    assert_eq!(kept.tilt.zero, Some(300));
+    assert_eq!(kept.tilt.zero, Some(position(&bus, LOW)));
     assert_eq!(kept.rotation.direction, Some(Direction::Forward));
     assert_eq!(kept.tilt.direction, Some(Direction::Forward));
     // A direction already checked stays.
@@ -245,9 +340,7 @@ fn a_short_press_makes_one_step() {
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     let stop = AtomicBool::new(true);
-    // On the tilt: the rotation's jogs before Match are guarded, at Slow
-    // only (#3147).
-    s.hold(Role::Tilt, -1.0, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, -1.0, &stop).unwrap();
     assert_eq!(position(&bus, LOW), 2048 - 11);
 }
 
@@ -256,15 +349,14 @@ fn a_held_jog_moves_on_until_let_go() {
     let p = scratch("hold");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let tick = fast_tick();
+    let tick = tick();
     // Let go once the bus shows two ticks past the 0.1° step: counted
     // ticks, not wall time (#3138).
-    // On the tilt: the rotation's jogs before Match are guarded (#3147).
     let (stop, let_go) = let_go_when(&bus, LOW, move |at| at > 2048 + 2 * tick, Duration::ZERO);
-    s.hold(Role::Tilt, 0.1, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, 0.1, &stop).unwrap();
     let_go.join().unwrap();
     let moved = position(&bus, LOW) - 2048;
-    // One 0.1° step, then ticks of 4° until let go: a few ticks at most.
+    // One 0.1° step, then ticks of 1° until let go: a few ticks at most.
     assert!(moved > tick, "kept moving after the first step: {moved}");
     assert!(moved < 10 * tick, "stopped when let go: {moved}");
     assert!(torque_off(&bus));
@@ -286,9 +378,7 @@ fn a_held_jog_stops_at_a_limit() {
     .unwrap();
     s.bench.reload(&p);
     let stop = AtomicBool::new(false);
-    // No cable wind is kept: the rotation's held jog is guarded, at Slow
-    // (Norm 201).
-    s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap();
+    s.hold(Role::Rotation, 1.0, &stop).unwrap();
     let at = position(&bus, HIGH);
     assert_eq!(at, 2048 + 23, "stopped at the limit, never past it");
 }
@@ -299,10 +389,12 @@ fn a_held_jog_that_would_pass_the_seam_is_refused() {
     let (bus, mut s) = set_up([2048, 4090], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     let stop = AtomicBool::new(false);
-    // At Slow: before Match the rotation's held jog is guarded (#3147),
-    // so Fast would be refused for that, not for the seam.
-    let e = s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap_err();
-    assert!(e.contains("encoder's seam"), "{e}");
+    let e = s.hold(Role::Rotation, 1.0, &stop).unwrap_err();
+    assert_eq!(
+        e,
+        "The rotation goes no further this way: past here the stand can't tell its angle. \
+         Press Anticlockwise to go back."
+    );
     assert!(position(&bus, HIGH) <= 4095);
     assert!(torque_off(&bus));
 }
@@ -311,13 +403,6 @@ fn a_held_jog_that_would_pass_the_seam_is_refused() {
 fn the_drawn_pose_is_the_rest_pose() {
     let p = rest_pose();
     assert_eq!((p.tilt_deg, p.rotation_deg), (0.0, 0.0));
-}
-
-#[test]
-fn the_speeds_rise_and_each_tick_stays_inside_one_step() {
-    let ticks: Vec<f64> = Speed::ALL.iter().map(|s| s.tick_deg()).collect();
-    assert!(ticks.windows(2).all(|w| w[0] < w[1]));
-    assert!(ticks.iter().all(|t| *t > 0.0 && *t <= JOG_STEPS_DEG[3]));
 }
 
 #[test]
@@ -360,9 +445,8 @@ fn a_press_let_go_before_the_hold_delay_makes_one_step() {
     s.keep_roles(PROTOTYPE).unwrap();
     // Let go a quarter of the delay after the bus shows the first step,
     // which is when the hold's delay starts (#3138).
-    // On the tilt: the rotation's jogs before Match are guarded (#3147).
     let (stop, let_go) = let_go_when(&bus, LOW, |at| at != 2048, HOLD_DELAY / 4);
-    s.hold(Role::Tilt, 1.0, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, 1.0, &stop).unwrap();
     let_go.join().unwrap();
     assert_eq!(position(&bus, LOW), 2048 + 11, "one step, no ticks");
 }
@@ -372,49 +456,141 @@ fn a_held_jog_the_other_way_ticks_on_that_way() {
     let p = scratch("down");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let tick = fast_tick();
+    let tick = tick();
     // Let go once the bus shows two ticks below the first step (#3138).
-    // On the tilt: the rotation's jogs before Match are guarded (#3147).
     let (stop, let_go) = let_go_when(&bus, LOW, move |at| at < 2048 - 11 - tick, Duration::ZERO);
-    s.hold(Role::Tilt, -1.0, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, -1.0, &stop).unwrap();
     let_go.join().unwrap();
     assert!(position(&bus, LOW) < 2048 - 11, "on below the first step");
 }
 
-/// Norm 202, #3147: before the first Match no zero is kept, so nothing of
-/// the rotation's cable wind is known. Its jogs are guarded as when a
-/// kept wind is lost: Slow only, steps of 1° at most, and a step into a
-/// taut cable stops with the torque off. The tilt winds no cable round a
-/// part and isn't guarded.
+/// Norm 216 on plan #3198: no step recentres a servo, so before Match a
+/// jog that would cross the encoder's seam is refused and moves nothing,
+/// on either servo.
 #[test]
-fn before_the_first_match_the_rotation_jogs_guarded() {
-    use crate::stand::bench::STALLED_WORDS;
-    let p = scratch("first-guarded");
+fn before_match_a_jog_across_the_seam_is_refused_and_moves_nothing() {
+    let p = scratch("first-seam");
+    let (bus, mut s) = set_up([4, 4090], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    let sent = bus.bus().sent().len();
+    // Before Match too, in words, naming the button back (Hugh 190 on
+    // #3221).
+    let e = s.jog(Role::Rotation, 1.0).unwrap_err();
+    assert_eq!(
+        e,
+        "The rotation goes no further this way: past here the stand can't tell its angle. \
+         Press Anticlockwise to go back."
+    );
+    let e = s.jog(Role::Tilt, -1.0).unwrap_err();
+    assert_eq!(
+        e,
+        "The tilt goes no further this way: past here the stand can't tell its angle. Press \
+         Clamp Toward You to go back."
+    );
+    assert_eq!(position(&bus, HIGH), 4090, "nothing moved");
+    assert_eq!(position(&bus, LOW), 4, "nothing moved");
+    let goals_sent = (bus.bus().sent()[sent..].iter())
+        .filter(|p| p[4] == 0x03 && p[5] == 42)
+        .count();
+    assert_eq!(goals_sent, 0, "no goal sent");
+}
+
+/// #3222: a real servo can stop a count or two short of a small goal and
+/// read as not moved. A held jog (a slow one was 0.2° a tick, about 2
+/// counts; now one rate, 1°) still moves on until let go, before Match and after, on the servo that does
+/// so here: it stops 2 counts short of every goal.
+#[test]
+fn a_held_jog_moves_on_a_servo_that_stops_short() {
+    for matched in [false, true] {
+        let p = scratch(&format!("short-{matched}"));
+        let (bus, mut s) = set_up([2048, 2048], &p);
+        s.keep_roles(PROTOTYPE).unwrap();
+        if matched {
+            s.matched().unwrap();
+        }
+        bus.bus().set_short(HIGH, 2);
+        let start = position(&bus, HIGH);
+        let (stop, let_go) = let_go_when(
+            &bus,
+            HIGH,
+            move |at| at.abs_diff(start) > 40,
+            Duration::ZERO,
+        );
+        s.hold(Role::Rotation, 0.1, &stop).unwrap();
+        let_go.join().unwrap();
+        let moved = position(&bus, HIGH).abs_diff(start);
+        assert!(moved > 40, "matched {matched}: moved {moved} counts");
+        assert!(torque_off(&bus));
+    }
+}
+
+/// Norm 222 on #3221: the carry is capped, not the tick, so a held jog
+/// still turns its whole tick each time (one rate since Vernon 329 on
+/// #3234).
+#[test]
+fn a_held_jog_keeps_its_pace() {
+    let p = scratch("fast-pace");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    assert!(s.guarded(Role::Rotation));
-    assert!(!s.guarded(Role::Tilt));
-    let stop = AtomicBool::new(true);
-    for speed in [Speed::Medium, Speed::Fast] {
-        let e = s.hold(Role::Rotation, 1.0, speed, &stop).unwrap_err();
-        assert!(e.contains("Slow only"), "{e}");
-    }
-    assert!(s
-        .jog(Role::Rotation, 15.0)
-        .unwrap_err()
-        .contains("at most 1°"));
-    assert_eq!(position(&bus, HIGH), 2048, "nothing moved");
-    // A tilt cable taut half a degree on: the step stops, torque off.
-    bus.bus().set_cable_stop(HIGH, 2048 + 6, 1);
-    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
-    assert!(
-        position(&bus, HIGH) <= 2048 + 6,
-        "never past the taut cable"
-    );
-    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
-    // The tilt jogs as before.
-    assert!(s.jog(Role::Tilt, 5.0).unwrap());
-    // Once matched, the wind is known (0 here) and the rotation goes free.
     s.matched().unwrap();
-    assert!(!s.guarded(Role::Rotation));
+    let tick = tick();
+    let start = position(&bus, HIGH);
+    // Match's centring sends goals too: only the hold's are counted.
+    let from = goals(&bus, HIGH).len();
+    let (stop, let_go) = let_go_when(&bus, HIGH, move |at| at > start + 4 * tick, Duration::ZERO);
+    s.hold(Role::Rotation, 0.1, &stop).unwrap();
+    let_go.join().unwrap();
+    let sent = goals(&bus, HIGH)[from..].to_vec();
+    // Each move writes its goal where it stands first, then the goal: the
+    // steps between goals that differ are the 0.1° press, then a whole
+    // tick each.
+    let steps: Vec<u16> = (sent.windows(2).map(|w| w[1].abs_diff(w[0])))
+        .filter(|d| *d != 0)
+        .collect();
+    assert!(steps.len() >= 3, "{sent:?}");
+    // A tick of 1° is 11.4 counts: each step is that, to the count.
+    let exact = crate::stand::geometry::counts_of(HOLD_TICK_DEG);
+    assert!(
+        steps[1..]
+            .iter()
+            .all(|d| (f64::from(*d) - exact).abs() < 1.0),
+        "{steps:?} for a tick of {exact}"
+    );
+}
+
+/// Vernon 321 on #3221: what a held jog carries is capped. A servo that
+/// stops 30 counts short of every goal (more than a tick and
+/// HOLD_OWED_DEG) is never sent a goal further than a tick and the cap
+/// from where it reads, so it can't lunge when it frees. Let go once the
+/// bus shows 20 goals, not after a time: a slow runner fits fewer ticks
+/// in one (macOS CI, #3226).
+#[test]
+fn a_held_jogs_carry_is_capped() {
+    let p = scratch("carry-cap");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    bus.bus().set_short(HIGH, 30);
+    // Match's centring sends goals too: only the hold's are counted.
+    let from = goals(&bus, HIGH).len();
+    let stop = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&stop);
+    let watched = bus.clone();
+    let let_go = std::thread::spawn(move || {
+        let since = Instant::now();
+        while goals(&watched, HIGH).len() < from + 20 && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        later.store(true, Ordering::Relaxed);
+    });
+    s.hold(Role::Rotation, 0.1, &stop).unwrap();
+    let_go.join().unwrap();
+    let most = crate::stand::geometry::counts_of(HOLD_TICK_DEG + HOLD_OWED_DEG).ceil();
+    // Each move writes its goal where the servo reads first, then the goal.
+    let sent = goals(&bus, HIGH)[from..].to_vec();
+    assert!(sent.len() >= 20, "{sent:?}");
+    for pair in sent.chunks(2).filter(|c| c.len() == 2) {
+        let ask = f64::from(pair[1].abs_diff(pair[0]));
+        assert!(ask <= most, "a goal {ask} counts on, past {most}: {sent:?}");
+    }
 }

@@ -97,8 +97,6 @@ fn the_zero_reads_zero_and_the_direction_sets_the_sign() {
     assert_eq!(fwd.reading(928), Reading::Inside { deg: 90.0 });
     assert_eq!(rev.reading(928), Reading::Inside { deg: -90.0 });
     assert_eq!(rev.reading(4000 - 1024), Reading::Inside { deg: 90.0 });
-    assert_eq!(Direction::Forward.flipped(), Direction::Reversed);
-    assert_eq!(Direction::Reversed.flipped(), Direction::Forward);
 }
 
 /// #3030 "Tests asked for": a planned move never crosses the gap. From
@@ -695,7 +693,7 @@ fn the_reference_limits_put_the_seam_between_two_stops() {
     assert_eq!(FINEST_STOP_DEG, 22.5);
     assert_eq!(ROTATION_SEAM_DEG, 191.25);
     assert_eq!(ROTATION_LIMITS_DEG, [-163.75, 186.25]);
-    assert_eq!(TILT_LIMITS_DEG, [-90.0, 90.0]);
+    assert_eq!(TILT_LIMITS_DEG, [-95.0, 95.0]);
     let [low, high] = ROTATION_LIMITS_DEG;
     assert_eq!(360.0 - (high - low), MIN_GAP_DEG);
     assert!(Limits::new(low, high).is_ok());

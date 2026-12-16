@@ -252,7 +252,9 @@ fn starts_positive_from_the_first_seconds(bph: u32, be: f64, named_by: [f64; 2])
 /// `lead_s` of a low noise, half the watch's own noise floor, as an open
 /// microphone hears before the watch is set on the stand (Norm on #3045):
 /// `named_by` counts from the recording's start, and before it nothing is
-/// checked; from it, every beat error given is positive.
+/// checked; from it, every beat error given is positive. Live is still fed
+/// and read every second; the saved take is read only from the file's
+/// `named_by` on.
 fn starts_positive_after(lead_s: f64, bph: u32, be: f64, named_by: [f64; 2]) {
     let watch = generate(
         &SynthConfig {
@@ -298,6 +300,11 @@ fn starts_positive_after(lead_s: f64, bph: u32, be: f64, named_by: [f64; 2]) {
     for (k, second) in audio.samples.chunks(fs).enumerate() {
         feed(&mut live, second);
         check(1, k + 1, &live);
+        // After a lead, the file's check takes any reading before its
+        // `named_by`, so the saved take is not read there (Norm on #3212).
+        if lead_s > 0.0 && ((k + 1) as f64) < named_by[0] {
+            continue;
+        }
         let log = crate::stream::analyze_samples(
             &audio.samples[..(k + 1) * fs],
             audio.sample_rate,

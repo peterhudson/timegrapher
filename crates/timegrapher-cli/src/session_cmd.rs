@@ -925,7 +925,9 @@ fn long_run_of(
         Some(&c.base.join(&e.file)),
         &read.log,
         read.clock.as_ref(),
-        &read.breaks,
+        // Cut at its settling's end, as a take read whole is
+        // ([`whole_take_run`]) and as the app cuts the take it opens (#3218).
+        &read.reading_breaks(),
         &session::with_holes(&read.masked, &read.holes()),
         &positions_listed(c),
         read.kept.is_none(),

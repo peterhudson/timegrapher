@@ -29,6 +29,10 @@ const CLOSE_STROKE: f32 = 1.3;
 const DOT_R: f32 = 3.5;
 /// The room the live dot takes before a bench tab's name.
 const DOT_W: f32 = 10.0;
+/// A station's icon on its tab (#3225), and the room it takes with the
+/// gap before the name.
+const ICON: f32 = 14.0;
+const ICON_W: f32 = 18.0;
 /// A tab's padding either side of what it holds.
 const TAB_PAD: f32 = 10.0;
 /// How near the even share of a cut name is found, points.
@@ -258,7 +262,7 @@ impl TimegrapherApp {
         let whole: Vec<f32> = names.iter().map(|t| w(t)).collect();
         let floor: Vec<f32> = names.iter().map(|t| w(&cut_name(t, 0.0, &w))).collect();
         let close = if n > 1 { CLOSE_W } else { 0.0 };
-        let around = TAB_PAD * 2.0 + DOT_W + close + ui.spacing().item_spacing.x;
+        let around = TAB_PAD * 2.0 + DOT_W + ICON_W + close + ui.spacing().item_spacing.x;
         let rest = ui
             .ctx()
             .data(|d| d.get_temp::<f32>(egui::Id::new(REST_ID)))
@@ -329,8 +333,10 @@ impl TimegrapherApp {
         )
     }
 
-    /// Bench `i`'s tab: the live dot while it listens, its name, and on
-    /// hover a × where it can close. Returns what was pressed on it.
+    /// Bench `i`'s tab: the live dot while it listens, its station's icon
+    /// in its colour, its name, and on hover a × where it can close. On
+    /// show, a station's tab is tinted its colour (#3225). Returns what
+    /// was pressed on it.
     fn bench_tab(
         &self,
         ui: &mut egui::Ui,
@@ -340,7 +346,11 @@ impl TimegrapherApp {
         closable: bool,
     ) -> Option<TabPress> {
         let p = theme::pal(ui);
-        let running = self.bench_at(i).running();
+        let b = self.bench_at(i);
+        let running = b.running();
+        // A take's own tab is no station's: no icon, no colour.
+        let station = (!b.take_only).then_some(b.station);
+        let colour = station.map(|s| self.station_colour(ui, s));
         let font = match picked {
             true => theme::semibold(12.5),
             false => egui::FontId::proportional(12.5),
@@ -348,8 +358,9 @@ impl TimegrapherApp {
         let color = if picked { p.text } else { p.text_secondary };
         let galley = ui.painter().layout_no_wrap(name.to_string(), font, color);
         let dot = if running { DOT_W } else { 0.0 };
+        let icon = if station.is_some() { ICON_W } else { 0.0 };
         let close = if closable { CLOSE_W } else { 0.0 };
-        let w = TAB_PAD * 2.0 + dot + galley.size().x + close;
+        let w = TAB_PAD * 2.0 + dot + icon + galley.size().x + close;
         let (rect, tab) = ui.allocate_exact_size(Vec2::new(w, TAB_H), egui::Sense::click());
         let x_rect = egui::Rect::from_min_size(
             egui::pos2(rect.right() - TAB_PAD - CLOSE_W, rect.top()),
@@ -360,9 +371,10 @@ impl TimegrapherApp {
         let hovered = tab.hovered() || x.as_ref().is_some_and(egui::Response::hovered);
         let painter = ui.painter();
         if picked || hovered {
-            let fill = match picked {
-                true => p.raised,
-                false => p.control_hover,
+            let fill = match (picked, colour) {
+                (true, Some(c)) => stations::tab_tint(ui, c),
+                (true, None) => p.raised,
+                (false, _) => p.control_hover,
             };
             painter.rect_filled(
                 rect,
@@ -374,6 +386,14 @@ impl TimegrapherApp {
         if running {
             painter.circle_filled(egui::pos2(left + DOT_R, rect.center().y), DOT_R, p.live);
             left += DOT_W;
+        }
+        if let (Some(s), Some(c)) = (station, colour) {
+            let at = egui::Rect::from_min_size(
+                egui::pos2(left, rect.center().y - ICON / 2.0),
+                Vec2::splat(ICON),
+            );
+            crate::icons::draw(painter, at, self.station_icon(s), c);
+            left += ICON_W;
         }
         let top = rect.center().y - galley.size().y / 2.0;
         painter.galley(egui::pos2(left, top), galley, color);

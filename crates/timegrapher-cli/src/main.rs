@@ -85,6 +85,16 @@ fn parse_positive(text: &str) -> Result<f64, String> {
 fn parse_non_negative(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::at_least(number(text)?, 0.0)
 }
+/// `stand read --for`: seconds to keep reading, above 0 and at most
+/// core's `MAX_READ_FOR_S`.
+fn parse_read_for(text: &str) -> Result<f64, String> {
+    use timegrapher_core::stand::bench::MAX_READ_FOR_S;
+    let s = parse_positive(text)?;
+    if s > MAX_READ_FOR_S {
+        return Err(format!("must be at most {MAX_READ_FOR_S} seconds"));
+    }
+    Ok(s)
+}
 /// A signed figure: finite.
 fn parse_finite(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::finite(number(text)?)
@@ -947,6 +957,14 @@ enum StandAction {
         /// Look for servos on every bus ID, 0 to 253 (about 25 s).
         #[arg(long, conflicts_with = "ids")]
         all_ids: bool,
+        /// With --for: read again every MS milliseconds (1 to 60000), as
+        /// a log: one line per read, each with its time since the first.
+        #[arg(long, value_name = "MS", requires = "for_s", value_parser = clap::value_parser!(u32).range(1..=i64::from(timegrapher_core::stand::bench::MAX_READ_EVERY_MS)))]
+        every: Option<u32>,
+        /// With --every: how long to keep reading, seconds (above 0, at
+        /// most 3600).
+        #[arg(long = "for", value_name = "S", value_parser = parse_read_for, requires = "every")]
+        for_s: Option<f64>,
         #[command(flatten)]
         which: StandController,
     },
@@ -1022,27 +1040,6 @@ enum StandAction {
         /// How many times, half a second apart.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=i64::from(timegrapher_core::stand::bench::MAX_WIGGLES)))]
         times: u32,
-        #[command(flatten)]
-        which: StandController,
-    },
-    /// The tilt cable's wind: how far each matched stand's rotation has
-    /// turned from 6 down through every full turn, clockwise as seen from
-    /// the front positive. Until it is known, a stand's moves wait and its
-    /// rotation jogs only guarded steps of at most 1°; the tilt jogs as
-    /// ever. Moves nothing.
-    Wind {
-        /// One of the stand's servos' bus IDs, when several stands on the
-        /// controller are matched.
-        #[arg(long)]
-        id: Option<u8>,
-        /// The cable wind you see, degrees: one of those listed to
-        /// confirm (the tilt cable shows the full turns).
-        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite, conflicts_with = "at_6_down")]
-        confirm: Option<f64>,
-        /// You jogged the rotation back to 6 down (at most 1° a step),
-        /// the tilt cable wrapped round nothing: the cable wind is 0.
-        #[arg(long = "at-6-down")]
-        at_6_down: bool,
         #[command(flatten)]
         which: StandController,
     },
@@ -1658,14 +1655,22 @@ fn table_command(c: Command) -> Result<(), String> {
 /// `stand`: its action and the controller it names.
 fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
     use stand_cmd::Action;
-    use timegrapher_core::stand::bench::WindConfirm;
     let (a, which) = match action {
         StandAction::List => (Action::List, None),
         StandAction::Read {
             ids,
             all_ids,
+            every,
+            for_s,
             which,
-        } => (Action::Read { ids, all_ids }, which.controller),
+        } => (
+            Action::Read {
+                ids,
+                all_ids,
+                log: every.zip(for_s),
+            },
+            which.controller,
+        ),
         StandAction::Jog { id, deg, which } => (Action::Jog { id, deg }, which.controller),
         StandAction::Move {
             position,
@@ -1690,19 +1695,6 @@ fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
         StandAction::SetBusId { id, to, which } => (Action::SetBusId { id, to }, which.controller),
         StandAction::Wiggle { id, times, which } => {
             (Action::Wiggle { id, times }, which.controller)
-        }
-        StandAction::Wind {
-            id,
-            confirm,
-            at_6_down,
-            which,
-        } => {
-            let how = match (confirm, at_6_down) {
-                (Some(deg), _) => WindConfirm::Seen(deg),
-                (None, true) => WindConfirm::AtRest,
-                (None, false) => WindConfirm::Show,
-            };
-            (Action::Wind { how, id }, which.controller)
         }
     };
     stand_cmd::run(a, which.as_deref(), json)
@@ -1972,12 +1964,25 @@ pub fn clock_json(ppm: f64, from: &str, card_rate: Option<f64>) -> serde_json::V
 
 #[cfg(feature = "live")]
 fn run_devices(json: bool) -> Result<(), String> {
+    use timegrapher_core::capture::{kept_id, kept_mic_sure};
     let devs = timegrapher_core::capture::list()?;
     if json {
+        // Each input with the id a station keeps it by (#3220) and
+        // whether that id surely names it.
+        let rows: Vec<serde_json::Value> = devs
+            .iter()
+            .map(|d| {
+                let mut row = serde_json::to_value(d).unwrap_or_default();
+                let key = kept_id(&d.id);
+                row["sure"] = kept_mic_sure(&devs, &key, &[]).into();
+                row["kept_id"] = key.into();
+                row
+            })
+            .collect();
         return output::print(
             "devices",
             serde_json::json!({ "host": timegrapher_core::capture::host() }),
-            &serde_json::json!({ "devices": devs }),
+            &serde_json::json!({ "devices": rows }),
         );
     }
     if devs.is_empty() {
@@ -1990,6 +1995,12 @@ fn run_devices(json: bool) -> Result<(), String> {
             if d.is_default { "  (default)" } else { "" }
         );
         println!("    id {}", d.id);
+        let key = kept_id(&d.id);
+        if key != d.id {
+            println!("    kept as {key}");
+        } else if !kept_mic_sure(&devs, &key, &[]) {
+            println!("    kept by a name another input shares");
+        }
         for c in &d.supported {
             let rate = if c.min_sample_rate == c.max_sample_rate {
                 format!("{} Hz", c.min_sample_rate)

@@ -105,14 +105,21 @@ fn a_watch_after_a_long_noise_lead_reads_as_the_watch_with_the_lead_named() {
 /// the rate. With the rate set too, as the guess is the same.
 #[test]
 fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
-    let cases = [
+    lead_ends_where_the_watch_starts(&[
         (18_000, 49.0, 5),
         (18_000, 60.0, 5),
         (18_000, 60.0, 21),
         (19_800, 60.0, 5),
         (19_800, 60.0, 9),
         (19_800, 49.0, 5),
-        // Seeds the fix was not tuned on.
+    ]);
+}
+
+/// [`a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts`] on
+/// seeds the fix was not tuned on (main only, Norm 218 on #3207).
+#[test]
+fn a_noise_lead_before_a_slower_watch_on_untuned_seeds_on_main() {
+    lead_ends_where_the_watch_starts(&[
         (18_000, 60.0, 101),
         (18_000, 75.0, 404),
         (19_800, 60.0, 202),
@@ -122,16 +129,23 @@ fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
         (18_000, 60.0, 707),
         (19_800, 60.0, 808),
         (21_600, 60.0, 909),
-    ];
+    ]);
+}
+
+/// Each `(bph, noise_s, seed)` case of
+/// [`a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts`].
+fn lead_ends_where_the_watch_starts(cases: &[(u32, f64, u64)]) {
     // The watch alone, and its reading, are the same for every case at
-    // one rate: made once per rate. The cases run over the machine's
-    // cores.
-    let alone: Vec<(u32, Audio, f64)> = on_every_core(&[18_000, 19_800, 21_600], |&bph| {
+    // one rate: made once per rate in the cases. The cases run over the
+    // machine's cores.
+    let mut rates: Vec<u32> = cases.iter().map(|c| c.0).collect();
+    rates.dedup();
+    let alone: Vec<(u32, Audio, f64)> = on_every_core(&rates, |&bph| {
         let alone = watch_at(bph, 60.0);
         let want = analyze(&alone, &AnalysisConfig::default()).summary;
         (bph, alone, want.rate_s_per_day.unwrap())
     });
-    on_every_core(&cases, |&(bph, noise_s, seed)| {
+    on_every_core(cases, |&(bph, noise_s, seed)| {
         let what = format!("{bph} bph after {noise_s} s of noise ({seed})");
         let (_, alone, w) = alone.iter().find(|a| a.0 == bph).unwrap();
         let led = noise_before(noise_s, alone, seed);
@@ -311,9 +325,23 @@ fn an_entrys_lead_is_counted_from_its_own_start() {
 /// 3019 found a jump in the noise taken as the watch's start (3012),
 /// 3031 to 3039 a watch read at the noise's rate (3034), and 3071 to
 /// 3079 and 3091 to 3099, at 120 s and one per rate at 60 to 90 s,
-/// passed.
+/// passed. Pull requests run the seeds built on and the two that caught
+/// a fault; the rest run on main only (Norm 218 on #3207).
 #[test]
 fn a_long_noise_lead_does_not_set_the_rate() {
+    long_lead_sets_no_rate(true);
+}
+
+/// [`a_long_noise_lead_does_not_set_the_rate`] on its seeds that passed
+/// when first run (main only).
+#[test]
+fn a_long_noise_lead_does_not_set_the_rate_on_main() {
+    long_lead_sets_no_rate(false);
+}
+
+/// The cases of [`a_long_noise_lead_does_not_set_the_rate`] whose seed is
+/// one built on or one that caught a fault (`kept`), or the rest.
+fn long_lead_sets_no_rate(kept: bool) {
     // The seeds the lead work was built on keep the bounds read off them.
     let mut cases = vec![
         (14_400, 120.0, 5, 141.5),
@@ -332,6 +360,7 @@ fn a_long_noise_lead_does_not_set_the_rate() {
             cases.extend((0..3).map(|k| (bph, 120.0, first + 3 * i as u64 + k, bound(120.0))));
         }
     }
+    cases.retain(|c| [5, 33, 3012, 3034].contains(&c.2) == kept);
     // The watch alone, and its reading, are the same for every case at
     // one rate: made once per rate. The cases run over the machine's cores.
     let alone: Vec<(u32, Audio, f64)> = on_every_core(&[14_400, 18_000, 19_800], |&bph| {
@@ -368,13 +397,28 @@ fn a_long_noise_lead_does_not_set_the_rate() {
 /// lead: guessing again (#1423) gives the noise a second chance.
 #[test]
 fn stand_noise_alone_is_no_watch_when_guessed_again() {
+    noise_alone_is_no_watch(&[3021]);
+}
+
+/// [`stand_noise_alone_is_no_watch_when_guessed_again`] on seeds 3022 and
+/// 3023 (main only, Norm 218 on #3207).
+#[test]
+fn stand_noise_alone_is_no_watch_when_guessed_again_on_main() {
+    noise_alone_is_no_watch(&[3022, 3023]);
+}
+
+/// Stand noise of 60 s and 180 s drawn from each of `seeds`, alone.
+fn noise_alone_is_no_watch(seeds: &[u64]) {
     let none = Audio {
         samples: Vec::new(),
         sample_rate: watch_at(28_800, 1.0).sample_rate,
     };
     // The cases, in the same order, run over the machine's cores.
-    let cases = [60.0, 180.0].map(|noise_s| [3021, 3022, 3023].map(|seed| (noise_s, seed)));
-    on_every_core(cases.as_flattened(), |&(noise_s, seed)| {
+    let cases: Vec<(f64, u64)> = [60.0, 180.0]
+        .into_iter()
+        .flat_map(|noise_s| seeds.iter().map(move |&seed| (noise_s, seed)))
+        .collect();
+    on_every_core(&cases, |&(noise_s, seed)| {
         let what = format!("{noise_s} s of noise ({seed})");
         let got = analyze(
             &noise_before(noise_s, &none, seed),
@@ -393,15 +437,29 @@ fn stand_noise_alone_is_no_watch_when_guessed_again() {
 /// 3115 a read at twice the rate that heard a watch at half the share.
 /// 3121 to 3130 were run once after the share was compared first, and
 /// 3131 to 3140 after its expected count and standard error were set
-/// right for shares near 1.
+/// right for shares near 1. Pull requests run the watch with no noise and
+/// the seeds that found the faults; 3121 to 3140 run on main only (Norm 218
+/// on #3207).
 #[test]
 fn a_read_at_a_harmonic_loses_to_the_watchs_own_rate() {
+    let noises = (3101..=3105).chain(3111..=3115);
+    harmonic_loses(std::iter::once(None).chain(noises.map(Some)).collect());
+}
+
+/// [`a_read_at_a_harmonic_loses_to_the_watchs_own_rate`] on seeds 3121 to
+/// 3140 (main only).
+#[test]
+fn a_read_at_a_harmonic_loses_to_the_watchs_own_rate_on_main() {
+    harmonic_loses((3121..=3140).map(Some).collect());
+}
+
+/// [`a_read_at_a_harmonic_loses_to_the_watchs_own_rate`] under each of
+/// `seeds`' noise (`None`: no noise).
+fn harmonic_loses(seeds: Vec<Option<u64>>) {
     // Each watch, and its read at its own rate, serve both of its
     // harmonics: made once per rate and noise. The watch alone is the
     // same under every noise, so it is made once per rate. The jobs run
     // over the machine's cores.
-    let noises = (3101..=3105).chain(3111..=3115).chain(3121..=3140);
-    let seeds: Vec<Option<u64>> = std::iter::once(None).chain(noises.map(Some)).collect();
     let watches = [(18_000, [12_000, 36_000]), (28_800, [14_400, 21_600])]
         .map(|(bph, wrongs)| (bph, wrongs, watch_at(bph, 60.0)));
     let jobs: Vec<(u32, [u32; 2], &Audio, Option<u64>)> = (watches.iter())

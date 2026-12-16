@@ -412,8 +412,10 @@ fn each_position_reads_only_its_own_seconds_of_the_take() {
         if opened {
             app.reserve_cycle_card();
             assert_eq!(app.bench.take.position, Position::DialUp);
+            // The session's own runs of Dial Up: none.
+            let session = &app.bench.session;
             assert!(
-                app.current_runs().read.is_empty(),
+                session.current_runs(Position::DialUp).read.is_empty(),
                 "the session holds Dial Up"
             );
         }
@@ -617,4 +619,156 @@ fn a_cycled_runs_steadiness_wait_counts_after_each_settle() {
         silent.steady_wait(),
         "Needs 5 minutes of beats, counted after each Settle; none heard so far."
     );
+}
+
+/// Distributions names the one position it counts when the take has
+/// positions; a run turned through positions counts every position's
+/// readings, so it names none (Hugh 181 on #3167).
+#[test]
+fn a_cycled_runs_distributions_name_no_one_position() {
+    let rate = SeriesKind::Rate;
+    let mut app = super::tests::silent(19);
+    app.bench.session.listen();
+    app.set_position(Position::CrownLeft);
+    assert!(!app.bench.session.stretches().is_empty(), "no move noted");
+    assert_eq!(app.dist_title(rate), "Rate \u{b7} Crown Left only");
+    cycled(&mut app, 200.0);
+    assert_eq!(app.dist_title(rate), "Rate");
+}
+
+/// Distributions on a run turned through positions counts every visit
+/// after its Settle under the title "Rate": live, and just after Stop
+/// moves the card to the last visit's position, the same readings
+/// (Walter 217, Hugh 183 on #3179); none from a turn or its Settle
+/// (#3180).
+#[test]
+fn a_stopped_cycled_runs_distributions_count_every_visit() {
+    let rate = SeriesKind::Rate;
+    let (seconds, turn_s, step_s) = (600.0, 50.0, 300.0);
+    let mut app = stepped(
+        seconds,
+        turn_s,
+        &[(turn_s, Some(12.0)), (seconds, Some(12.0))],
+    );
+    let mut t = reserve::finished_run(3);
+    t.results = None;
+    let mut c = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, turn_s).unwrap();
+    c.turned(step_s, step_s + 3.0);
+    t.cycle = Some(c);
+    app.bench.test.reserve = Some(t);
+    let pal = crate::theme::palette(false);
+    let count = |app: &mut TimegrapherApp| {
+        app.update_dist_readings(None);
+        app.hist_values(rate, false, pal).0.len()
+    };
+    // The 2 s values, as the pane reads them (Vernon 304).
+    let twos = |app: &mut TimegrapherApp| {
+        app.refresh_rate_2s();
+        app.hist_values(rate, true, pal).0.len()
+    };
+    let live = count(&mut app);
+    let live_2s = twos(&mut app);
+    assert_eq!(app.dist_title(rate), "Rate");
+    // The readings of the measured visits, every Average Over: two
+    // visits, at most one part-filled reading lost from each (Norm 210).
+    let measured = (step_s - (turn_s + 20.0)) + (seconds - (step_s + 23.0));
+    let most = (measured / app.bench.take.average_s).ceil() as usize;
+    assert!(
+        live + 2 >= most && live <= most,
+        "{live} readings of at most {most}"
+    );
+    // Two visits, at most two 2 s windows lost at each end (Vernon 304).
+    let most_2s = (measured / 2.0).ceil() as usize;
+    assert!(
+        live_2s + 2 * 2 >= most_2s && live_2s <= most_2s,
+        "{live_2s} 2 s values of at most {most_2s}"
+    );
+    // Stopped: the card names the last visit's position, as
+    // `reserve_stand_ends` sets it.
+    app.bench.take.position = Position::DialUp;
+    assert_eq!(app.dist_title(rate), "Rate");
+    assert_eq!(count(&mut app), live);
+    assert_eq!(twos(&mut app), live_2s, "2 s values, stopped");
+    // Kept and opened: the pane first reads the take before the run's
+    // results come to light, then the kept visits, and counts what it
+    // counted live (Walter 217).
+    // Opened in the position the session names, which spans every visit.
+    app.bench.test.reserve = None;
+    app.bench.take.position = Position::CrownLeft;
+    let whole = count(&mut app);
+    assert!(whole > live, "{whole} before its visits, {live} live");
+    let mut t = reserve::finished_run(3);
+    let mut c = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, turn_s).unwrap();
+    c.turned(step_s, step_s + 3.0);
+    let mut r = t.results.take().unwrap();
+    c.keep(&mut r);
+    t.results = Some(r);
+    t.cycle = None;
+    app.bench.test.reserve = Some(t);
+    assert_eq!(app.dist_title(rate), "Rate");
+    assert_eq!(count(&mut app), live, "opened; {whole} before its visits");
+    assert_eq!(twos(&mut app), live_2s, "2 s values, opened");
+}
+
+/// A kept cycled run opened from its folder, as the app opens a take,
+/// with no position marked in its session: Distributions counts only its
+/// measured visits, as it did live (Walter 217 on #3179).
+#[test]
+fn an_opened_cycled_runs_distributions_count_its_measured_visits() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let dir = std::env::temp_dir().join(format!("tg-opened-cycle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let seconds = 300.0;
+    let cfg = SynthConfig {
+        duration_s: seconds,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |t| 290.0 - 10.0 * t / seconds, |_| 0.0);
+    let wav = dir.join("run.wav");
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    // Dial Up from the start, a turn at 100 s, Dial Down from 103 s.
+    let mut t = reserve::finished_run(1);
+    let mut c = Cycle::start(&[Core::CH, Core::H6], 20.0, 60.0, 0.0).unwrap();
+    c.turned(100.0, 103.0);
+    let mut r = t.results.take().unwrap();
+    c.keep(&mut r);
+    timegrapher_core::power_reserve::write(&dir, &r).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(&wav);
+    let start = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && start.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    app.refresh_trend();
+    assert!(app.reserve_visits().is_some(), "the run's visits");
+    assert!(
+        app.bench.session.stretches().is_empty(),
+        "no position marked"
+    );
+    let rate = SeriesKind::Rate;
+    assert_eq!(app.dist_title(rate), "Rate");
+    app.update_dist_readings(None);
+    let n = app
+        .hist_values(rate, false, crate::theme::palette(false))
+        .0
+        .len();
+    let measured = (100.0 - 20.0) + (seconds - 123.0);
+    let most = (measured / app.bench.take.average_s).ceil() as usize;
+    // Two measured visits, at most one part-filled reading lost from
+    // each (Norm 210); one visit alone would fall far short.
+    assert!(n + 2 >= most && n <= most, "{n} readings of at most {most}");
+    app.refresh_rate_2s();
+    let n = app
+        .hist_values(rate, true, crate::theme::palette(false))
+        .0
+        .len();
+    let most = (measured / 2.0).ceil() as usize;
+    assert!(
+        n + 2 * 2 >= most && n <= most,
+        "{n} 2 s values of at most {most}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -64,11 +64,6 @@ fn bench(bus: &SharedSim, stands: Vec<StandSettings>, store: Option<PathBuf>) ->
         stands,
         store,
         store_error: None,
-        wound: Vec::new(),
-        confirms: Vec::new(),
-        guarded: false,
-        stalls: Vec::new(),
-        slow_writes: std::time::Duration::ZERO,
     }
 }
 
@@ -815,7 +810,7 @@ fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
     assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
     b.wiggle(None, 1).unwrap();
     assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
-    // A sway and a free step after a turn: every speed they write is the
+    // A nudge and a free step after a turn: every speed they write is the
     // top (Vernon 261).
     let speeds_after = |bus: &SharedSim, from: usize| -> Vec<Vec<u8>> {
         bus.bus().sent()[from..]
@@ -826,10 +821,11 @@ fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
     };
     b.move_to(Target::Position("3H"), None).unwrap();
     let from = bus.bus().sent().len();
-    let m = b.sway(ROTATION).unwrap();
-    assert_eq!(m.moves.len(), 4, "both ways out and back");
+    let (m, way) = b.nudge(ROTATION).unwrap();
+    assert_eq!(m.moves.len(), 2, "out and back");
+    assert_eq!(way, 1, "the way its counts rise");
     let speeds = speeds_after(&bus, from);
-    assert_eq!(speeds.len(), 4, "{speeds:?}");
+    assert_eq!(speeds.len(), 2, "{speeds:?}");
     assert!(speeds.iter().all(|s| s == &[0, 0]), "{speeds:?}");
     let p = scratch("free-step-speed");
     StandStore::update_at(&p, |s| {
@@ -896,4 +892,44 @@ fn a_move_whose_leg_misses_leaves_both_torques_off() {
     );
     assert_eq!(bus.bus().torque_on(TILT), Some(false));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
+
+/// `stand list`'s `told_apart` (#3220, Vernon 324 on #3227): a board
+/// whose stand is kept by a port's name is in doubt, on Linux, while
+/// another stand in the store is on a serial-less board; sure alone, and
+/// sure when its own stands are kept under both its old and new keys.
+#[test]
+fn list_says_when_a_board_kept_by_port_name_is_in_doubt() {
+    let board = ControllerInfo {
+        port: "/dev/ttyUSB0".into(),
+        key: ControllerKey::UsbPort("1-2".into()),
+        product: None,
+        usb_ids: Some((0x1a86, 0x55d3)),
+    };
+    let infos = [board.clone()];
+    let store_of = |keys: &[ControllerKey]| {
+        let mut store = StandStore::default();
+        for k in keys {
+            store.set(StandSettings::new(k.clone(), ROTATION, TILT));
+        }
+        store
+    };
+    let (old, other) = (
+        ControllerKey::Port("/dev/ttyUSB0".into()),
+        ControllerKey::Port("/dev/ttyUSB1".into()),
+    );
+    let linux = cfg!(target_os = "linux");
+    let with_other = store_of(&[old.clone(), other.clone()]);
+    assert_eq!(told_apart(&infos, &board, &with_other), !linux);
+    assert!(told_apart(
+        &infos,
+        &board,
+        &store_of(std::slice::from_ref(&old))
+    ));
+    let both_keys = store_of(&[old.clone(), board.key.clone()]);
+    assert!(told_apart(&infos, &board, &both_keys));
+    // Both keys beside another serial-less stand: the old one is in doubt,
+    // so the board is, though its new key is sure (Vernon 324).
+    let both_and_other = store_of(&[old, board.key.clone(), other]);
+    assert_eq!(told_apart(&infos, &board, &both_and_other), !linux);
 }
