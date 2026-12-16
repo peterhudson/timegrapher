@@ -145,7 +145,7 @@ fn a_stand_moves_only_connected_and_never_while_listening() {
     app.stands.finding = Some(found_rx);
     assert_eq!(
         app.stand_move_refused(1),
-        Some("Wait for the look for stands to finish")
+        Some("Wait while the app looks for stands")
     );
     app.stands.finding = None;
     // The bench's station listening.

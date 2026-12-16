@@ -205,7 +205,9 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
     finish(&mut app);
     assert_eq!(
         states(&app)[0],
-        State::Heard(Heard::Fault("Couldn't listen on Station 2.".into()))
+        State::Heard(Heard::Fault(
+            "Couldn't listen on Station 2's microphone.".into()
+        ))
     );
 }
 
@@ -251,7 +253,8 @@ fn two_stands_heard_on_one_microphone_pair_with_neither() {
     );
 }
 
-/// With no free microphone, Find moves nothing and the tile says so.
+/// With no free microphone, Find moves nothing: the tiles stay as they
+/// were, Find Pairs is greyed, and one line under it says why.
 #[test]
 fn find_needs_a_free_microphone() {
     fn never(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
@@ -263,10 +266,18 @@ fn find_needs_a_free_microphone() {
     app.stations[2].mic = None;
     app.find_pairs(&[0]);
     assert!(!app.stands.find.running());
-    assert_eq!(
-        states(&app)[0],
-        State::Heard(Heard::Fault("No free microphone to listen on.".into()))
+    assert_eq!(states(&app), [State::Ready, State::Ready]);
+    let ctx = crate::app::tests::themed();
+    let mut text = String::new();
+    for _ in 0..2 {
+        let out = ctx.run(crate::app::tests::screen(), |ctx| app.pairing_screen(ctx));
+        text = crate::app::tests::painted_text(&out);
+    }
+    assert!(
+        text.contains("No free microphone to listen on. Plug one in, or stop a station listening."),
+        "{text}"
     );
+    assert_eq!(text.matches("No free microphone").count(), 1, "{text}");
 }
 
 /// Find's thread ends before a stand has answered: its tile says so and
@@ -279,7 +290,7 @@ fn find_stopped_before_a_stand_moved_says_so() {
     let mut app = three(["mic-a", "mic-b", "mic-c"], broken);
     app.find_pairs(&[0, 1]);
     finish(&mut app);
-    let stopped = State::Heard(Heard::Fault("Find stopped before it moved.".into()));
+    let stopped = State::Heard(Heard::Fault("Find stopped before this stand moved.".into()));
     assert_eq!(states(&app), [stopped.clone(), stopped]);
 }
 

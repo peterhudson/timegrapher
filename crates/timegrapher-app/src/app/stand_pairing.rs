@@ -131,7 +131,9 @@ const FIND_PAIRS_HINT: &str =
 const PAIR_HINT: &str = "Keep each stand with the station whose microphone heard it";
 const PAIR_SET_UP_HINT: &str =
     "Keep each stand with the station whose microphone heard it, then set up each new pair in turn";
-const PICK_HINT: &str = "Pick this stand's station in Settings › Stations, from its Stand menu";
+const PICK_HINT: &str =
+    "Keep the stands heard, then pick this stand's station by hand in Settings › Stations";
+const NO_MIC: &str = "No free microphone to listen on. Plug one in, or stop a station listening.";
 
 impl TimegrapherApp {
     /// List the ports every [`LIST_EVERY_S`], and open the pairing screen
@@ -230,7 +232,8 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s pair is sure: its stand and microphone are kept by
-    /// where they are plugged in from now on.
+    /// where they are plugged in from now on, and every other stand on its
+    /// board by its new key too.
     fn keep_pair(&mut self, i: usize) {
         self.stations[i].kept_as = None;
         let Some(id) = self.stations[i].stand.clone() else {
@@ -243,7 +246,13 @@ impl TimegrapherApp {
                     self.station_title(i),
                     new.detail()
                 ));
-                self.stations[i].stand = Some(new);
+                // Every station on that board moves with it, as the
+                // stands' file does (Felix 67).
+                for s in &mut self.stations {
+                    if let Some(moved) = s.stand.as_ref().and_then(|k| k.kept_again(&id, &new)) {
+                        s.stand = Some(moved);
+                    }
+                }
             }
             Ok(None) => {}
             Err(e) => applog::info(&format!("stand not kept again: {e}")),
@@ -291,7 +300,7 @@ impl TimegrapherApp {
             });
         }
         if let [only] = tiles.as_mut_slice() {
-            let mics = self.find_mics(&[]);
+            let mics = self.find_mics(&[], true);
             if let ([(mic, _)], None) = (mics.as_slice(), only.check) {
                 only.state = State::Heard(Heard::On(mic.clone()));
             }
@@ -307,22 +316,44 @@ impl TimegrapherApp {
             .filter_map(|&k| tiles.get(k))
             .map(|t| t.id.clone())
             .collect();
-        let checking: Vec<StandId> = (tiles.iter())
-            .filter(|t| t.check.is_some())
-            .map(|t| t.id.clone())
-            .collect();
-        let mics = self.find_mics(&checking);
+        let mics = self.pairing_mics();
         if mics.is_empty() {
-            for &k in which {
-                self.stands.pairing.tiles[k].state =
-                    State::Heard(Heard::Fault("No free microphone to listen on.".into()));
-            }
             return;
         }
         for &k in which {
             self.stands.pairing.tiles[k].state = State::Finding;
         }
         self.find_microphones(stands, mics);
+    }
+
+    /// The microphones Find would listen on now: every free one, with the
+    /// microphones of the stations whose pair a tile checks.
+    fn pairing_mics(&self) -> Vec<(Mic, String)> {
+        let checking: Vec<StandId> = (self.stands.pairing.tiles.iter())
+            .filter(|t| t.check.is_some())
+            .map(|t| t.id.clone())
+            .collect();
+        self.find_mics(&checking, false)
+    }
+
+    /// Pick by Hand: keep the stands heard, then open Settings › Stations
+    /// to pick the rest from each station's Stand menu.
+    pub(super) fn pick_by_hand(&mut self) {
+        self.pair_heard(false);
+        self.open_settings(Tab::Stations);
+    }
+
+    /// The screen's title: what the tiles are, or why there are none.
+    pub(super) fn pairing_title(&self) -> String {
+        let n = self.stands.pairing.tiles.len();
+        let found = (self.stands.found.iter()).any(|f| !f.stands.is_empty());
+        match n {
+            _ if self.stands.finding.is_some() => "Looking for stands…".into(),
+            0 if found => "Every stand plugged in is paired".into(),
+            0 => "No stand found".into(),
+            1 => "Stand to pair".into(),
+            n => format!("{n} stands to pair"),
+        }
     }
 
     /// Find's answer for stand `id`.
@@ -443,10 +474,7 @@ impl TimegrapherApp {
             Some(Act::NotNow) => self.stands.pairing.open = false,
             Some(Act::FindPairs(which)) => self.find_pairs(&which),
             Some(Act::StopAndFind(i, k)) => self.stop_and_find(i, k),
-            Some(Act::PickByHand) => {
-                self.stands.pairing.open = false;
-                self.open_settings(Tab::Stations);
-            }
+            Some(Act::PickByHand) => self.pick_by_hand(),
             Some(Act::Pair { set_up }) => self.pair_heard(set_up),
             None => {}
         }
@@ -459,10 +487,7 @@ impl TimegrapherApp {
         let looking = self.stands.finding.is_some();
         let finding = self.stands.find.running();
         let n = self.stands.pairing.tiles.len();
-        let title = match n {
-            1 => "Stand plugged in".to_string(),
-            n => format!("{n} stands plugged in"),
-        };
+        let title = self.pairing_title();
         ui.horizontal(|ui| {
             ui.label(RichText::new(title).font(theme::semibold(20.0)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -481,25 +506,30 @@ impl TimegrapherApp {
         let headline = |ui: &mut egui::Ui, words: &str| {
             ui.label(RichText::new(words).size(17.0));
         };
-        if looking {
-            headline(ui, "Looking for stands…");
-        } else if finding {
+        if finding {
             headline(ui, "Finding which microphone hears each stand…");
             let sub = "One stand wiggles at a time while every free microphone listens.";
             ui.label(RichText::new(sub).size(13.0).color(pal.text_secondary));
-        } else if n == 0 {
-            headline(ui, "Every stand found is paired.");
         } else if !ready.is_empty() {
+            let no_mic = self.pairing_mics().is_empty();
+            let ask = match self.stands.pairing.tiles.as_slice() {
+                [only] => format!("Find which microphone hears {}?", only.name),
+                _ => "Find which microphone hears each stand?".into(),
+            };
             ui.horizontal(|ui| {
-                headline(ui, "Find which microphone hears each stand?");
+                headline(ui, &ask);
                 if ui
-                    .add(theme::primary(ui, "Find Pairs"))
+                    .add_enabled(!no_mic, theme::primary(ui, "Find Pairs"))
                     .on_hover_text(FIND_PAIRS_HINT)
+                    .on_disabled_hover_text(NO_MIC)
                     .clicked()
                 {
                     act = Some(Act::FindPairs(ready.clone()));
                 }
             });
+            if no_mic {
+                ui.label(RichText::new(NO_MIC).size(13.0).color(pal.text_secondary));
+            }
         }
         let grid_h = ui.available_height() - 60.0;
         egui::ScrollArea::vertical()
@@ -658,11 +688,12 @@ impl TimegrapherApp {
             State::Ready => match t.check {
                 Some(i) => quiet(
                     ui,
-                    &format!("Kept by {}: Find Pairs checks it.", self.station_title(i)),
+                    &format!("Kept by {}. Find Pairs checks it.", self.station_title(i)),
                 ),
                 None => quiet(ui, "Not paired yet."),
             },
             State::Finding if moving => quiet(ui, "Wiggling…"),
+            State::Finding if self.stands.find.answered(&t.id) => quiet(ui, "Wiggled"),
             State::Finding => quiet(ui, "Waiting"),
             State::Listening(i) => {
                 quiet(ui, &format!("{} is listening.", self.station_title(*i)));
@@ -704,9 +735,11 @@ impl TimegrapherApp {
                 };
                 quiet(ui, words);
                 ui.horizontal(|ui| {
+                    let can = !self.pairing_mics().is_empty();
                     if ui
-                        .add(theme::secondary(ui, "Wiggle Again"))
+                        .add_enabled(can, theme::secondary(ui, "Wiggle Again"))
                         .on_hover_text(FIND_PAIRS_HINT)
+                        .on_disabled_hover_text(NO_MIC)
                         .clicked()
                     {
                         act = Some(Act::FindPairs(vec![k]));

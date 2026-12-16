@@ -111,6 +111,17 @@ impl StandId {
             controller_words(&self.controller)
         )
     }
+
+    /// This stand once its board `from` is kept as `to` (#3220,
+    /// [`keep_again`]): its own bus IDs on `to`'s board, if it is on the
+    /// same board as `from`. Every stand on that board moves with it, as
+    /// [`super::store::StandStore::rekey`] moves them in the stands' file.
+    pub fn kept_again(&self, from: &StandId, to: &StandId) -> Option<StandId> {
+        (self.controller == from.controller).then(|| StandId {
+            controller: to.controller.clone(),
+            bus_ids: self.bus_ids,
+        })
+    }
 }
 
 /// The stands on the controllers `infos`: those the stands' settings
@@ -319,12 +330,8 @@ fn listed_in(infos: &[ControllerInfo], kept: &[StandId], linux: bool) -> Listed 
         if controller_of(infos, id).is_none() {
             return Kept::Missing;
         }
-        // Every other station's key, never this one's own (Michael 17 on
-        // #3220).
-        let others: Vec<ControllerKey> = (kept.iter())
-            .map(|k| k.controller.clone())
-            .filter(|k| *k != id.controller)
-            .collect();
+        // Every other station's key (told_apart_on leaves out this one's own).
+        let others: Vec<ControllerKey> = kept.iter().map(|k| k.controller.clone()).collect();
         match told_apart_on(infos, &id.controller, &others, linux) {
             true => Kept::Sure,
             false => Kept::Unsure,

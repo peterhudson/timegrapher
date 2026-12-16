@@ -159,7 +159,7 @@ impl TimegrapherApp {
         } else if self.stands.finding.is_some() {
             // A look opens every controller, and a port opens for one at a
             // time (Vernon 239).
-            Some("Wait for the look for stands to finish")
+            Some("Wait while the app looks for stands")
         } else if self.stands.find.running() {
             Some("Wait for Find to finish")
         } else {

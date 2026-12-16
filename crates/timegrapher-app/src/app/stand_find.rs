@@ -86,6 +86,15 @@ impl Finds {
         run.stands.get(k)
     }
 
+    /// Whether Find has moved stand `id` and heard it out, this run.
+    pub(super) fn answered(&self, id: &StandId) -> bool {
+        let Some(run) = self.running.as_ref() else {
+            return false;
+        };
+        let k = run.stands.iter().position(|s| s == id);
+        k.and_then(|k| run.got.get(k)).is_some_and(Option::is_some)
+    }
+
     #[cfg(test)]
     pub(super) fn with(finder: Finder) -> Finds {
         Finds {
@@ -98,13 +107,15 @@ impl Finds {
 impl TimegrapherApp {
     /// The microphones Find listens on for the stands `checking` (kept
     /// already, and being checked), with their input ids: each station's
-    /// that is free, then each offered that no station has.
-    pub(super) fn find_mics(&self, checking: &[StandId]) -> Vec<(Mic, String)> {
+    /// that is free, then each offered that no station has. With
+    /// `listening`, a station listening counts as free too: pairing one
+    /// stand with the one microphone moves nothing and listens on nothing.
+    pub(super) fn find_mics(&self, checking: &[StandId], listening: bool) -> Vec<(Mic, String)> {
         let stations = (0..self.stations.len()).filter_map(|i| {
             let s = &self.stations[i];
             let free = s.stand.as_ref().is_none_or(|id| checking.contains(id));
             let mic = self.station_mic(i)?;
-            (free && !s.cradle && !self.station_listening(i))
+            (free && !s.cradle && (listening || !self.station_listening(i)))
                 .then(|| (Mic::Station(i), mic.to_string()))
         });
         let offered = (capture::choices(&self.bench.recording.devices).into_iter())
@@ -228,9 +239,14 @@ impl TimegrapherApp {
                 Some(Err(FindFault::Listen { input, detail })) => {
                     let mic = names.get(*input).map_or("a microphone", String::as_str);
                     applog::info(&format!("find {}: {mic}: {detail}", stand(id)));
-                    Heard::Fault(format!("Couldn't listen on {mic}."))
+                    match run.mics.get(*input) {
+                        Some(Mic::Station(_)) => {
+                            Heard::Fault(format!("Couldn't listen on {mic}'s microphone."))
+                        }
+                        _ => Heard::Fault(format!("Couldn't listen on {mic}.")),
+                    }
                 }
-                None => Heard::Fault("Find stopped before it moved.".into()),
+                None => Heard::Fault("Find stopped before this stand moved.".into()),
             })
             .collect()
     }

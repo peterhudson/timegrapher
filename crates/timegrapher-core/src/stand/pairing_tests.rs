@@ -369,3 +369,14 @@ fn listing_says_which_kept_stands_are_sure_and_whether_one_is_unkept() {
     assert_eq!(listed_in(&[], &[], true), Listed::default());
     assert!(listed_in(&both, &[], true).unkept);
 }
+
+/// A stand moves to its board's new key with the stand kept again, keeping
+/// its own bus IDs; a stand on another board doesn't (Felix 67 on #3235).
+#[test]
+fn every_stand_on_a_board_kept_again_moves_with_it() {
+    let id = |n: usize, a: u8, b: u8| StandId::new(ControllerKey::Sim(n), a, b);
+    let (from, to) = (id(1, 1, 2), id(7, 1, 2));
+    assert_eq!(id(1, 3, 4).kept_again(&from, &to), Some(id(7, 3, 4)));
+    assert_eq!(from.kept_again(&from, &to), Some(to.clone()));
+    assert_eq!(id(2, 3, 4).kept_again(&from, &to), None);
+}
