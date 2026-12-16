@@ -411,3 +411,58 @@ fn wide() -> egui::RawInput {
         ..Default::default()
     }
 }
+
+static QUICK_ASKED: Mutex<Vec<(StandId, Vec<String>)>> = Mutex::new(Vec::new());
+
+/// Two stands, and the only microphone in a Quick Listen: Find Pairs stops
+/// it, then asks both stands on that microphone (Hugh 194 on #3235).
+#[test]
+fn find_pairs_stops_a_quick_listen_then_finds() {
+    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+        QUICK_ASKED
+            .lock()
+            .unwrap()
+            .push((id.clone(), mics.to_vec()));
+        Ok(heard_on(id, mics))
+    }
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.stands.find = Finds::with(finder);
+    let base = std::env::temp_dir().join(format!("otg-app-pairing-quick-{}", std::process::id()));
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.recording.quick_listen = true;
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    assert!(!painted(&mut app).contains("No free microphone"));
+    app.find_pairs(&[0, 1]);
+    assert!(!app.station_listening(0), "the Quick Listen stopped");
+    finish(&mut app);
+    let mic = vec!["mic-a".to_string()];
+    assert_eq!(
+        *QUICK_ASKED.lock().unwrap(),
+        [(sim_stand(1), mic.clone()), (sim_stand(2), mic)]
+    );
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The same with a watch's take: nothing stops, Find Pairs is greyed, and
+/// the line says why (Hugh 194 on #3235).
+#[test]
+fn a_watchs_take_is_never_stopped_for_find() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    let base = std::env::temp_dir().join(format!("otg-app-pairing-take-{}", std::process::id()));
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.recording.quick_listen = false;
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    let text = painted(&mut app);
+    assert!(
+        text.contains("No free microphone to listen on. Plug one in, or stop a watch's take."),
+        "{text}"
+    );
+    app.find_pairs(&[0, 1]);
+    assert!(app.station_listening(0), "the take goes on");
+    assert!(!app.stands.find.running());
+    assert_eq!(app.stands.pairing.tiles[0].state, State::Ready);
+    let _ = std::fs::remove_dir_all(base);
+}

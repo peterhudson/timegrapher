@@ -107,21 +107,30 @@ impl Finds {
 impl TimegrapherApp {
     /// The microphones Find listens on for the stands `checking` (kept
     /// already, and being checked), with their input ids: each station's
-    /// that is free, then each offered that no station has. With
-    /// `listening`, a station listening counts as free too: pairing one
-    /// stand with the one microphone moves nothing and listens on nothing.
+    /// that is free, then each offered that no station has. A station in a
+    /// Quick Listen counts as free: Find Pairs stops it first, as its sound
+    /// goes without a question (Hugh 194). With `listening`, a watch's
+    /// take counts too: pairing one stand with the one microphone moves
+    /// nothing and listens on nothing.
     pub(super) fn find_mics(&self, checking: &[StandId], listening: bool) -> Vec<(Mic, String)> {
         let stations = (0..self.stations.len()).filter_map(|i| {
             let s = &self.stations[i];
             let free = s.stand.as_ref().is_none_or(|id| checking.contains(id));
             let mic = self.station_mic(i)?;
-            (free && !s.cradle && (listening || !self.station_listening(i)))
+            (free && !s.cradle && (listening || !self.station_taking(i)))
                 .then(|| (Mic::Station(i), mic.to_string()))
         });
         let offered = (capture::choices(&self.bench.recording.devices).into_iter())
             .filter(|c| self.mic_held_by(&c.id, usize::MAX).is_none())
             .map(|c| (Mic::Free(c.id.clone()), c.id));
         stations.chain(offered).collect()
+    }
+
+    /// Whether station `i` is listening to a watch: a take Find never
+    /// stops. A Quick Listen isn't one.
+    pub(super) fn station_taking(&self, i: usize) -> bool {
+        self.bench_of_station(i)
+            .is_some_and(|b| b.running() && !b.recording.quick_listen)
     }
 
     /// Why no station may start to listen now, if it may not: Find has

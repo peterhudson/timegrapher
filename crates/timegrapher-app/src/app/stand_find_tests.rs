@@ -274,7 +274,7 @@ fn find_needs_a_free_microphone() {
         text = crate::app::tests::painted_text(&out);
     }
     assert!(
-        text.contains("No free microphone to listen on. Plug one in, or stop a station listening."),
+        text.contains("No free microphone to listen on. Plug one in, or stop a watch's take."),
         "{text}"
     );
     assert_eq!(text.matches("No free microphone").count(), 1, "{text}");

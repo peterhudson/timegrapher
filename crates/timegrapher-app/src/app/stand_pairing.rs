@@ -127,13 +127,14 @@ impl Pairing {
 const NOT_NOW_HINT: &str = "Close this until the next launch or the next stand plugged in. \
                             Settings › Stations › Find Stands opens it again.";
 const FIND_PAIRS_HINT: &str =
-    "Wiggle each stand a few degrees and back, one at a time, while every free microphone listens";
+    "Wiggle each stand a few degrees and back, one at a time, while every \
+     free microphone listens. A Quick Listen stops first; a watch's take goes on.";
 const PAIR_HINT: &str = "Keep each stand with the station whose microphone heard it";
 const PAIR_SET_UP_HINT: &str =
     "Keep each stand with the station whose microphone heard it, then set up each new pair in turn";
 const PICK_HINT: &str =
     "Keep the stands heard, then pick this stand's station by hand in Settings › Stations";
-const NO_MIC: &str = "No free microphone to listen on. Plug one in, or stop a station listening.";
+const NO_MIC: &str = "No free microphone to listen on. Plug one in, or stop a watch's take.";
 
 impl TimegrapherApp {
     /// List the ports every [`LIST_EVERY_S`], and open the pairing screen
@@ -288,7 +289,7 @@ impl TimegrapherApp {
                 None => None,
             };
             let state = match check {
-                Some(i) if self.station_listening(i) => State::Listening(i),
+                Some(i) if self.station_taking(i) => State::Listening(i),
                 _ => State::Ready,
             };
             tiles.push(Tile {
@@ -319,6 +320,12 @@ impl TimegrapherApp {
         let mics = self.pairing_mics();
         if mics.is_empty() {
             return;
+        }
+        // A Quick Listen on a microphone Find listens on stops first.
+        for (m, _) in &mics {
+            if let Mic::Station(i) = *m {
+                self.stop_listening_for(i);
+            }
         }
         for &k in which {
             self.stands.pairing.tiles[k].state = State::Finding;
@@ -365,15 +372,20 @@ impl TimegrapherApp {
 
     /// Stop station `i` listening, then find its stand's microphone.
     fn stop_and_find(&mut self, i: usize, k: usize) {
+        self.stop_listening_for(i);
+        if !self.station_listening(i) {
+            self.find_pairs(&[k]);
+        }
+    }
+
+    /// Stop station `i` listening, if it is.
+    fn stop_listening_for(&mut self, i: usize) {
         for b in 0..self.bench_count() {
             self.with_bench(b, |app| {
                 if app.bench.listens_for(i) && app.bench.running() {
                     app.stop();
                 }
             });
-        }
-        if !self.station_listening(i) {
-            self.find_pairs(&[k]);
         }
     }
 
