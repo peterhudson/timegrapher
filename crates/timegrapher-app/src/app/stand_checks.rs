@@ -214,7 +214,6 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
             }
         });
     jog_controls(ui, s, &jogs(names));
-    super::reach::reach_summary(ui, s, &rest);
     let limits = s.ends.limits();
     let said = match limits.map(|l| reach(&l, names)) {
         None => vec!["Type a number of degrees for each limit.".to_string()],

@@ -465,7 +465,11 @@ fn at_rest_the_numerals_read_12_3_6_9_the_right_way_round() {
 fn the_stand_turns_with_the_hand_when_dragged() {
     let size = [400, 300];
     let target = [-15.0, -45.0, dims::h() - 60.0];
-    for view in [FRONT_RIGHT, FROM_BEHIND_RIGHT] {
+    let behind = View {
+        yaw_deg: 140.0,
+        pitch_deg: 25.0,
+    };
+    for view in [FRONT_RIGHT, behind] {
         let eye = Camera::new(view, size).eye;
         let toward = unit([eye[0] - target[0], eye[1] - target[1], 0.0]);
         let at = |k: f64| [0, 1, 2].map(|j| target[j] + k * toward[j]);
@@ -509,6 +513,18 @@ fn the_stand_fills_the_drawing_at_any_size() {
         let span = (hi[small] + 1 - lo[small]) as f64 / size[small] as f64;
         assert!(span >= 0.75, "{size:?}: the stand spans {span:.2}");
         assert!(lo[0] > 0 && lo[1] > 0, "{size:?}: cut at the edge {lo:?}");
+        // Centred: the margins either side, and above and below, alike
+        // (Vernon 322 on #3223).
+        let (left, right) = (lo[0] as f64, (size[0] - 1 - hi[0]) as f64);
+        let (top, bottom) = (lo[1] as f64, (size[1] - 1 - hi[1]) as f64);
+        assert!(
+            (left - right).abs() <= 3.0,
+            "{size:?}: {left} left, {right} right"
+        );
+        assert!(
+            (top - bottom).abs() <= 3.0,
+            "{size:?}: {top} above, {bottom} below"
+        );
         assert!(
             hi[0] + 1 < size[0] && hi[1] + 1 < size[1],
             "{size:?}: {hi:?}"

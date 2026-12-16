@@ -486,4 +486,12 @@ fn the_drawing_takes_most_of_a_big_window_and_the_sheet_fits_a_small_one() {
         assert!(d.x >= SETUP_W && d.y >= DRAWING_MIN_H, "{window:?}: {d:?}");
         assert!((d + chrome).y <= window.y, "{window:?}: {d:?}");
     }
+    // Too short for the sheet's rows: the drawing keeps its least size
+    // (Vernon 322 on #3223).
+    let d = drawing_fit(Vec2::new(800.0, 400.0), chrome);
+    assert_eq!(d, Vec2::new(SETUP_W, DRAWING_MIN_H));
+    // Tall and narrow: no taller than its shape allows.
+    let d = drawing_fit(Vec2::new(800.0, 1440.0), chrome);
+    assert!(d.y <= d.x * DRAWING_TALL, "{d:?}");
+    assert!(d.y < 1000.0, "{d:?}");
 }

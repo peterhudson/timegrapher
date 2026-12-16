@@ -110,8 +110,9 @@ the one inside its limits, and a read-back names the angle it took:
 - **12D** is the one upright position whose two angles (+180° and −180°)
   are both within half a turn of 6D, so either can be inside a stand's
   limits; they wind the cables in opposite directions. Always say which:
-  "12D at +180°". For Dial Up and Dial Down, say which way by giving both
-  angles.
+  "12D at +180°". On the reference stand's limits (−163.75° to +186.25°,
+  plan #3198) only +180° is inside. For Dial Up and Dial Down, say which
+  way by giving both angles.
 - **Park** is where the stand waits when it is not in use: **DU at
   rotation +90°, tilt +90°** (#3125). Park is not 6D. 6D stays both
   servos' angle 0, the pose where the tilt cable is unwound, and the pose
@@ -143,7 +144,7 @@ cable".
   tilt cable is short and springy and is the one at risk.
 - **Reach**: how far the rotation can go each way from 6D, with the tilt
   cable unwound at 6D, before the tilt cable is taut. It is a fact about
-  the stand, found while following. On the reference stand it is about
+  the stand, measured on the bench. On the reference stand it is about
   **340° clockwise and 340° anticlockwise** from 6D, so about 680° from
   one end to the other: almost a full turn each way.
 - **Reach is not limits.** The rotation's limits (section 5b) are chosen
@@ -158,20 +159,23 @@ cable".
   it** (the owner, 10 Dec, #3099): the cables stay wound through a
   restart, a crash and power off. Software can know it from a servo's
   count only inside set limits (less than a full turn) and only if
-  nothing turned the stand while not followed (a hand move, a move while
-  off); otherwise only by following every move (section 7, step 6). **The
+  nothing turned the stand while the app wasn't reading it (a hand move,
+  a move while off), which the person's check against the drawing before
+  the first move covers. **The
   requirement:** if the cable wind is ever not known, nothing moves until a
   person unwinds the stand by eye to 6D with the tilt cable wrapped round
   nothing, and the stand is told it is at 6D. A guessed cable wind is
   never used.
-- **Today, until #3099 lands, nothing keeps the cable wind.** `timegrapher
-  stand read` and the app work out a set-up servo's angle from one count,
-  placed inside its limits; only a reading in the gap stops a move. So a
-  stand turned a full turn by hand, or while the app was not following it,
-  reads as unwound and moves wound. After any hand move or power off, an
-  agent treats the cable wind as not known and follows the requirement
-  above, and a person checks by eye that the stand is at 6D with the tilt
-  cable wrapped round nothing before the first move.
+- **Plan #3198 (the owner, 14 Dec): no turn is counted or kept.** Set Up
+  puts each servo's encoder seam in the gap between its limits, and no
+  move crosses it (the rotation's at +191.25°, its limits −163.75° to
+  +186.25°), so one count gives each angle and the tilt cable is never
+  wound a full turn. `timegrapher stand read` and the app place a set-up
+  servo's angle from one count inside its limits; a reading in the gap
+  stops a move. A stand turned by hand or while off can still read as
+  unwound and be wound, so after any hand move or power off a person
+  checks by eye that the stand is at 6D with the tilt cable wrapped round
+  nothing before the first move.
 - Words: the **cable wind**; the tilt cable is **wound** (+ clockwise,
   − anticlockwise, with full turns) or **unwound**; it **pulls** or is
   **taut**; it is **wrapped round** the riser or the controller cable; it
