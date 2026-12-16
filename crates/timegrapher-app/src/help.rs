@@ -145,8 +145,8 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      it from a recording's clock log), the readings are put on it while listening (see \
      Reading It)."
             .into(),
-        "- Settings > Quartz Correction lists each input's. Until then the rate \
-     is read on the card's clock alone, as tg reads it."
+        "- Settings > Stations > Quartz Correction lists each input's. Until then \
+     the rate is read on the card's clock alone, as tg reads it."
             .into(),
         "## Reading It".into(),
         "- While listening, the big figure is put on the recording's own clock, as it would \
@@ -256,7 +256,7 @@ pub const LISTEN: &[&str] = &[
      Listening goes on, and it is saved into that watch as it goes.",
     "- Save: keeps what is on show in one of your watches or in a folder.",
     "- Headphones: hear the microphone, on the output and at the volume set in Settings > \
-     Stations > Hearing.",
+     General > Headphones.",
     "- Average: how many seconds of beats each reading is worked out over. Longer is \
      steadier, shorter follows changes sooner.",
 ];

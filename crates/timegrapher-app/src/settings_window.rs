@@ -1,12 +1,11 @@
-//! The Settings window: what isn't about the watch on show, in
-//! categories down a sidebar as the Mac's System Settings has them.
-//! General holds the app's own preferences. Stations holds each
-//! station's name and microphone (#1862, #3030), the level of the one
-//! listening and the output it is heard on. Quartz Correction holds each
-//! input's kept clock error with Forget beside it, from the same file
-//! `timegrapher clock list` and `clock forget` use. Watches Folder holds
-//! where the watches and their takes are kept. Calibres holds the calibre
-//! table and the user's custom calibres.
+//! The Settings window: what isn't about the watch on show, filling
+//! the window as Set Up does, its three pages in tabs across the top
+//! (#3240). General holds the app's own preferences, the headphones and
+//! the Watches folder. Stations holds each station's name and microphone
+//! (#1862, #3030), the level of the one listening, and each input's kept
+//! clock error with Forget beside it, from the same file `timegrapher
+//! clock list` and `clock forget` use. Calibres holds the calibre table
+//! and the user's custom calibres.
 
 use crate::theme::{self, Icon};
 use eframe::egui::{self, RichText, Vec2};
@@ -17,33 +16,33 @@ use timegrapher_core::figure_text::{base_digits, pm_text, true_minus};
 use timegrapher_core::library::Library;
 use timegrapher_core::library::{length_text, size_text};
 
-/// The window's categories.
+/// The window's pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     General,
     Stations,
-    QuartzCorrection,
-    WatchesFolder,
     Calibres,
 }
 
 impl Tab {
-    /// The category's name as the app's settings keep it.
+    /// The page's name as the app's settings keep it.
     pub fn key(self) -> &'static str {
         match self {
             Tab::General => "general",
             Tab::Stations => "stations",
-            Tab::QuartzCorrection => "quartz_correction",
-            Tab::WatchesFolder => "watches_folder",
             Tab::Calibres => "calibres",
         }
     }
 
-    /// The category kept as `key`; General for one unknown. Stations was
-    /// Microphone before it held several (#1862).
+    /// The page kept as `key`; General for one unknown. Stations was
+    /// Microphone before it held several (#1862); Quartz Correction and
+    /// Watches Folder were pages of their own before their groups moved
+    /// to Stations and General (#3240).
     pub fn from_key(key: &str) -> Tab {
-        if key == "microphone" {
-            return Tab::Stations;
+        match key {
+            "microphone" | "quartz_correction" => return Tab::Stations,
+            "watches_folder" => return Tab::General,
+            _ => {}
         }
         TABS.iter()
             .map(|t| t.0)
@@ -52,34 +51,21 @@ impl Tab {
     }
 }
 
-/// The sidebar's categories, in order, each with its icon, name and hover.
-pub const TABS: [(Tab, Icon, &str, &str); 5] = [
+/// The tabs, in order, each with its icon, name and hover.
+pub const TABS: [(Tab, Icon, &str, &str); 3] = [
     (
         Tab::General,
         Icon::Settings,
         "General",
-        "How the app looks, whether it asks about updates, listening when the app opens, \
-         Keep Awake and Stop With No Beat",
+        "How the app looks, how positions are named, listening, the headphones and the folder \
+         your watches are kept in",
     ),
     (
         Tab::Stations,
         Icon::Microphone,
         "Stations",
-        "Each station's name and microphone, Add Station, the input level and peak of the \
-         one listening, and the output you hear it on",
-    ),
-    (
-        Tab::QuartzCorrection,
-        Icon::TwoClocks,
-        "Quartz Correction",
-        "Each input's quartz clock error, timed against the computer's while you listen, with \
-         Forget",
-    ),
-    (
-        Tab::WatchesFolder,
-        Icon::WatchBox,
-        "Watches Folder",
-        "The folder your watches and their takes are kept in",
+        "Each station's name and microphone, Add Station, the input level of the one listening, \
+         and each input's kept quartz clock",
     ),
     (
         Tab::Calibres,
@@ -89,74 +75,69 @@ pub const TABS: [(Tab, Icon, &str, &str); 5] = [
     ),
 ];
 
-/// Where a sidebar row's name starts, past its icon.
-pub(crate) const SIDEBAR_NAME_X: f32 = 36.0;
+/// A tab's name's size in [`tab_bar`].
+const TAB_NAME_PT: f32 = 15.0;
 
-/// A sidebar row's names' size.
-const SIDEBAR_NAME_PT: f32 = 13.5;
+/// A tab's height in [`tab_bar`].
+const TAB_H: f32 = 30.0;
 
-/// The sidebar's width: at least `least`, and wide enough for its longest
-/// name whole, with the room before it after it too (#2965).
-pub fn sidebar_w(ui: &egui::Ui, least: f32) -> f32 {
-    let font = egui::FontId::proportional(SIDEBAR_NAME_PT);
-    TABS.iter()
-        .map(|t| {
-            ui.fonts_mut(|f| {
-                f.layout_no_wrap(t.2.to_string(), font.clone(), egui::Color32::WHITE)
-                    .size()
-                    .x
-            })
-        })
-        .fold(least, |w, name| {
-            w.max(SIDEBAR_NAME_X + name + SIDEBAR_NAME_X / 2.0)
-        })
-}
-
-/// The sidebar: each category with its icon and name, the one picked in
-/// the accent colour. True when another was picked.
-pub fn sidebar(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
+/// The tabs as one segmented control, each with its icon: the one picked
+/// raised. Whether another was picked, and how wide it is.
+pub fn tab_bar(ui: &mut egui::Ui, tab: &mut Tab) -> (bool, f32) {
     let pal = theme::pal(ui);
     let mut changed = false;
-    for &(t, icon, name, hint) in TABS.iter() {
-        let (rect, r) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), egui::Sense::click());
-        let picked = *tab == t;
-        r.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, picked, name)
+    let r = egui::Frame::new()
+        .fill(pal.control)
+        .corner_radius(egui::CornerRadius::same(theme::CONTROL_RADIUS + 1))
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for &(t, icon, name, hint) in TABS.iter() {
+                    if tab_segment(ui, (icon, name, hint), *tab == t) && *tab != t {
+                        *tab = t;
+                        changed = true;
+                    }
+                }
+            });
         });
-        let r = r.on_hover_text(hint);
-        if picked {
-            ui.painter().rect_filled(rect, 6.0, pal.accent);
-        } else if r.hovered() {
-            ui.painter().rect_filled(rect, 6.0, pal.control_hover);
-        }
-        let (ink, text) = if picked {
-            (pal.on_accent, pal.on_accent)
-        } else {
-            (pal.text_secondary, pal.text)
-        };
-        let square = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 18.0, rect.center().y),
-            Vec2::splat(18.0),
-        );
-        crate::icons::draw(ui.painter(), square, icon, ink);
-        let galley = ui.painter().layout_no_wrap(
-            name.to_string(),
-            egui::FontId::proportional(SIDEBAR_NAME_PT),
-            text,
-        );
-        let at = egui::pos2(
-            rect.left() + SIDEBAR_NAME_X,
-            rect.center().y - galley.size().y / 2.0,
-        );
-        ui.painter().with_clip_rect(rect).galley(at, galley, text);
-        if r.clicked() && !picked {
-            *tab = t;
-            changed = true;
-        }
-        ui.add_space(2.0);
+    (changed, r.response.rect.width())
+}
+
+/// One of [`tab_bar`]'s segments, raised when `picked`: true when
+/// clicked.
+fn tab_segment(ui: &mut egui::Ui, (icon, name, hint): (Icon, &str, &str), picked: bool) -> bool {
+    let pal = theme::pal(ui);
+    let font = match picked {
+        true => theme::semibold(TAB_NAME_PT),
+        false => egui::FontId::proportional(TAB_NAME_PT),
+    };
+    let ink = if picked { pal.text } else { pal.text_secondary };
+    let galley = ui.painter().layout_no_wrap(name.to_string(), font, ink);
+    let icon_w = 18.0;
+    let w = 14.0 + icon_w + 6.0 + galley.size().x + 16.0;
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, TAB_H), egui::Sense::click());
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, picked, name)
+    });
+    let r = r.on_hover_text(hint);
+    let radius = egui::CornerRadius::same(theme::CONTROL_RADIUS - 1);
+    if picked {
+        ui.painter().rect_filled(rect, radius, pal.raised);
+    } else if r.hovered() {
+        ui.painter().rect_filled(rect, radius, pal.control_hover);
     }
-    changed
+    let square = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0 + icon_w / 2.0, rect.center().y),
+        Vec2::splat(icon_w),
+    );
+    crate::icons::draw(ui.painter(), square, icon, ink);
+    let at = egui::pos2(
+        square.right() + 6.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(at, galley, ink);
+    r.clicked()
 }
 
 pub const QUARTZ_HELP: &[&str] = &[
@@ -241,7 +222,7 @@ pub fn library_section(
 ) -> Option<LibraryAction> {
     let pal = theme::pal(ui);
     let mut act = None;
-    theme::group(ui, "Watches Folder", None, |g| {
+    theme::wide_group(ui, "Watches Folder", Some(LIBRARY_HELP), |g| {
         let Some(root) = root else {
             g.row(
                 "No Home Folder",
@@ -262,8 +243,12 @@ pub fn library_section(
             return;
         };
         let path = root.display().to_string();
-        g.row(
-            "Location",
+        let name = root
+            .file_name()
+            .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+        g.icon_row(
+            Icon::WatchBox,
+            &name,
             theme::Caption::Text(&path),
             if chosen {
                 "The folder you chose"
@@ -324,7 +309,7 @@ pub fn library_section(
     act
 }
 
-/// What the Watches folder holds, "2 watches, 5 takes, 7.8 MB", and the
+/// What the Watches folder holds, "2 watches · 5 takes · 7.8 MB", and the
 /// row's hover: its size a dash, and the hover saying why, while a take
 /// records into it ([`crate::size_wait::size_or_wait`], #2039).
 fn held_words(l: &Library, writing: Option<&Path>) -> (String, String) {
@@ -334,7 +319,7 @@ fn held_words(l: &Library, writing: Option<&Path>) -> (String, String) {
             size_text(l.bytes())
         });
     let held = format!(
-        "{}, {}, {size}",
+        "{} · {} · {size}",
         count(l.watches.len(), "watch", "watches"),
         count(takes, "take", "takes"),
     );
@@ -658,7 +643,7 @@ mod tests {
             .unwrap();
         let into = root.join("Pepsi").join("takes").join("2026-11-19 06.50");
         let (held, hover) = held_words(&l, Some(into.as_path()));
-        assert_eq!(held, "1 watch, 0 takes, —");
+        assert_eq!(held, "1 watch · 0 takes · —");
         assert_eq!(
             hover,
             "What the Watches folder holds. Its size is given once the take being recorded \
@@ -667,7 +652,10 @@ mod tests {
         let elsewhere = std::env::temp_dir().join("tg-elsewhere/take");
         for writing in [None, Some(elsewhere.as_path())] {
             let (held, hover) = held_words(&l, writing);
-            assert_eq!(held, format!("1 watch, 0 takes, {}", size_text(l.bytes())));
+            assert_eq!(
+                held,
+                format!("1 watch · 0 takes · {}", size_text(l.bytes()))
+            );
             assert_eq!(hover, "What the Watches folder holds.");
         }
         drop(l);

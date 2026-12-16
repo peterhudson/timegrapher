@@ -334,7 +334,13 @@ impl TimegrapherApp {
         let refused = self.listen_refused();
         let h = self.hidden_index(i);
         self.swap_bench(h);
-        let was = self.hidden.remove(h);
+        let mut was = self.hidden.remove(h);
+        // The headphones are one choice for the app, and only the station
+        // on show is heard: they move to it, the one left falls silent,
+        // and they open on the one now shown (#3240).
+        let mut ears = std::mem::take(&mut was.recording.hearing);
+        ears.let_go();
+        self.bench.recording.hearing = ears;
         let back = match self.shown_at < i {
             true => self.shown_at,
             false => self.shown_at - 1,

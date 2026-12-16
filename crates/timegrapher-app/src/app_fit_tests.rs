@@ -1,7 +1,7 @@
-//! Settings shows its words whole and fits the window (#2965): warnings
-//! wrap, no page scrolls on a screen 1080 pt high or more, Quartz
-//! Correction is a page of its own, and the other sentences cut with "…"
-//! wrap in room kept for them.
+//! Settings shows its words whole and fits the window (#2965, #3240):
+//! warnings wrap, it fills the window as Set Up does, its three tabs keep
+//! the pages kept before them, and the other sentences cut with "…" wrap
+//! in room kept for them.
 
 use super::tests::{painted_text, themed};
 use super::*;
@@ -27,6 +27,34 @@ fn settings_at(
     let mut out = None;
     for _ in 0..3 {
         out = Some(ctx.run(sized(w, h), |ctx| app.settings_window(ctx)));
+    }
+    out.unwrap()
+}
+
+/// [`settings_at`], the page scrolled to its foot.
+fn settings_scrolled_at(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    tab: Tab,
+    (w, h): (f32, f32),
+) -> egui::FullOutput {
+    app.settings_tab = Some(tab);
+    let mid = egui::pos2(w / 2.0, h / 2.0);
+    let scroll = vec![
+        egui::Event::PointerMoved(mid),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, -10_000.0),
+            modifiers: Default::default(),
+        },
+    ];
+    let mut out = None;
+    for events in [Vec::new(), scroll, Vec::new(), Vec::new(), Vec::new()] {
+        let input = egui::RawInput {
+            events,
+            ..sized(w, h)
+        };
+        out = Some(ctx.run(input, |ctx| app.settings_window(ctx)));
     }
     out.unwrap()
 }
@@ -91,114 +119,86 @@ fn the_automatic_gain_warning_is_shown_whole() {
     let ctx = themed();
     for screen in [(2560.0, 1440.0), (1000.0, 800.0), (800.0, 600.0)] {
         let mut app = with_agc();
-        let out = settings_at(&mut app, &ctx, Tab::Stations, screen);
+        // The page scrolls on a small screen (#3240): to its foot first.
+        let out = settings_scrolled_at(&mut app, &ctx, Tab::Stations, screen);
         let (_, g) = galley_of(&out, AGC_WARNING);
         assert!(whole(&g), "cut at {screen:?}");
         assert!(g.rows.len() > 1, "on one line at {screen:?}: {g:?}");
     }
 }
 
-/// Spec test 2: on a screen 1080 pt high or more, no Settings page
-/// scrolls, Stations with its Automatic Gain warning and Quartz
-/// Correction with six inputs kept included.
+/// Spec test 2 (#2965): on a screen 1080 pt high or more, General
+/// doesn't scroll; Stations, Quartz Correction with six inputs kept now
+/// under it (#3240), draws them all.
 /// Calibres is its table, which scrolls inside itself as a list.
 #[test]
-fn no_settings_page_scrolls_on_a_1080_screen() {
+fn general_fits_a_1080_screen_and_stations_lists_every_kept_clock() {
     let ctx = themed();
     for screen in [(2560.0, 1440.0), (1920.0, 1080.0)] {
-        for tab in [
-            Tab::General,
-            Tab::Stations,
-            Tab::QuartzCorrection,
-            Tab::WatchesFolder,
-        ] {
-            let mut app = with_agc();
-            six_kept(&mut app);
-            let _ = settings_at(&mut app, &ctx, tab, screen);
-            let fit = ctx
-                .data(|d| {
-                    d.get_temp::<settings_pane::SettingsFit>(egui::Id::new(
-                        settings_pane::SETTINGS_FIT,
-                    ))
-                })
-                .unwrap();
-            assert!(
-                fit.content_h <= fit.room_h,
-                "{tab:?} scrolls at {screen:?}: {fit:?}"
-            );
-            assert!(fit.content_h > 100.0, "{tab:?} drew nothing: {fit:?}");
-        }
+        let mut app = with_agc();
+        six_kept(&mut app);
+        let _ = settings_at(&mut app, &ctx, Tab::General, screen);
+        let fit = ctx
+            .data(|d| {
+                d.get_temp::<settings_pane::SettingsFit>(egui::Id::new(settings_pane::SETTINGS_FIT))
+            })
+            .unwrap();
+        assert!(
+            fit.content_h <= fit.room_h,
+            "General scrolls at {screen:?}: {fit:?}"
+        );
+        assert!(fit.content_h > 100.0, "General drew nothing: {fit:?}");
     }
-    // Quartz Correction's six rows are drawn, on its own page.
     let mut app = with_agc();
     six_kept(&mut app);
-    let out = settings_at(&mut app, &ctx, Tab::QuartzCorrection, (1920.0, 1080.0));
+    let out = settings_at(&mut app, &ctx, Tab::Stations, (2560.0, 1440.0));
     let text = painted_text(&out);
     for i in 1..=6 {
         assert!(text.contains(&format!("USB Microphone {i}")), "{text}");
     }
 }
 
-/// Spec test 3: the sidebar lists five pages in order, Quartz Correction
-/// after Microphone; each is kept under its own key, and a key kept
-/// before it was a page still opens its page.
+/// #3240 spec test: three tabs, General, Stations, Calibres; each kept
+/// under its own key, and the keys of the pages that went open the page
+/// their group went to: Quartz Correction's Stations, Watches Folder's
+/// General.
 #[test]
-fn quartz_correction_is_a_page_after_microphone() {
+fn three_tabs_and_the_old_pages_keys_open_their_groups_page() {
     let names: Vec<&str> = settings_window::TABS.iter().map(|t| t.2).collect();
-    assert_eq!(
-        names,
-        [
-            "General",
-            "Stations",
-            "Quartz Correction",
-            "Watches Folder",
-            "Calibres"
-        ]
-    );
-    assert_eq!(Tab::from_key("quartz_correction"), Tab::QuartzCorrection);
+    assert_eq!(names, ["General", "Stations", "Calibres"]);
+    assert_eq!(Tab::from_key("quartz_correction"), Tab::Stations);
+    assert_eq!(Tab::from_key("watches_folder"), Tab::General);
     assert_eq!(Tab::from_key("microphone"), Tab::Stations);
     for t in settings_window::TABS {
         assert_eq!(Tab::from_key(t.0.key()), t.0);
     }
-    // Microphone holds the input, its level and Hearing; Quartz
-    // Correction is on its own page, under its title alone, and its name
-    // in the sidebar is whole.
+    // Kept as a key, the page it opens is drawn: not a blank one.
     let ctx = themed();
-    let mut app = with_agc();
-    six_kept(&mut app);
-    let out = settings_at(&mut app, &ctx, Tab::Stations, (1920.0, 1080.0));
-    let text = painted_text(&out);
-    for group in ["Level", "Hearing"] {
-        assert!(text.lines().any(|l| l == group), "{group}: {text}");
+    for (key, group) in [
+        ("quartz_correction", "Quartz Correction"),
+        ("watches_folder", "Watches Folder"),
+    ] {
+        let mut app = with_agc();
+        app.settings_last = Tab::from_key(key);
+        app.open_settings(app.settings_last);
+        let tab = app.settings_tab.unwrap();
+        let out = settings_at(&mut app, &ctx, tab, (1920.0, 1080.0));
+        let text = painted_text(&out);
+        assert!(text.lines().any(|l| l == group), "{key}: {text}");
     }
-    assert!(!text.contains("USB Microphone 1"), "{text}");
-    // Whole: not cut by the sidebar's edge either.
-    let side = out
-        .shapes
-        .iter()
-        .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == "Quartz Correction" => Some((
-                t.pos.x + t.galley.size().x,
-                c.clip_rect.right(),
-                whole(&t.galley),
-            )),
-            _ => None,
-        })
-        .unwrap();
-    assert!(side.2 && side.0 <= side.1, "cut by the sidebar: {side:?}");
-    // With the room before it after it too (Vernon 202).
-    assert!(
-        side.1 - side.0 >= settings_window::SIDEBAR_NAME_X / 2.0 - 0.5,
-        "no room after the sidebar's longest name: {side:?}"
-    );
-    let out = settings_at(&mut app, &ctx, Tab::QuartzCorrection, (1920.0, 1080.0));
-    let titles = galleys(&out)
-        .into_iter()
-        .filter(|(_, g)| g.text() == "Quartz Correction")
-        .count();
-    // The sidebar's name and the page's title: no second title over the
-    // group.
-    assert_eq!(titles, 2, "{}", painted_text(&out));
+    // Stations keeps the level of the one listening; the headphones went
+    // to General.
+    let mut app = with_agc();
+    let text = painted_text(&settings_at(
+        &mut app,
+        &ctx,
+        Tab::Stations,
+        (1920.0, 1080.0),
+    ));
+    assert!(text.lines().any(|l| l == "Level"), "{text}");
+    assert!(!text.lines().any(|l| l == "Headphones"), "{text}");
+    let text = painted_text(&settings_at(&mut app, &ctx, Tab::General, (1920.0, 1080.0)));
+    assert!(text.lines().any(|l| l == "Headphones"), "{text}");
 }
 
 /// Spec test 5, Power Reserve: the line before a run is whole at a
@@ -302,31 +302,50 @@ fn the_sheets_failure_is_said_whole() {
     }
 }
 
-/// The page's room on a screen `(w, h)`, at General.
-fn page_room(ctx: &egui::Context, screen: (f32, f32)) -> f32 {
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let _ = settings_at(&mut app, ctx, Tab::General, screen);
-    ctx.data(|d| {
-        d.get_temp::<settings_pane::SettingsFit>(egui::Id::new(settings_pane::SETTINGS_FIT))
-    })
-    .unwrap()
-    .room_h
+/// #3240 spec test: on every tab, Settings fills the window less the
+/// inset Set Up keeps ([`theme::inset`]) at 2560 x 1440, 1000 x 700 and
+/// 800 x 600.
+#[test]
+fn settings_fills_the_window_less_set_ups_inset() {
+    let ctx = themed();
+    for (w, h) in [(2560.0, 1440.0), (1000.0, 700.0), (800.0, 600.0)] {
+        for t in settings_window::TABS {
+            let mut app = with_agc();
+            let _ = settings_at(&mut app, &ctx, t.0, (w, h));
+            let rect = ctx
+                .memory(|m| m.area_rect(egui::Id::new("settings")))
+                .unwrap_or_else(|| panic!("no window at {w}"));
+            let want = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))
+                .shrink(theme::inset(w));
+            assert!(
+                (rect.min - want.min).length() < 1.5 && (rect.max - want.max).length() < 1.5,
+                "{:?} at {w} x {h}: {rect:?}, not {want:?}",
+                t.0
+            );
+        }
+    }
 }
 
-/// The Settings window is 860 pt tall at most (#2965): on a 1920 x 1080
-/// screen it is 860, and on one 800 high the screen less 64, 736, so the
-/// page's room differs by their difference (Vernon 202).
+/// #3240 spec test: each Position Names tile shows the watch crown up in
+/// its own naming, the name whole, with the words under it.
 #[test]
-fn the_settings_window_is_860_tall_at_most() {
+fn each_position_names_tile_names_crown_up_in_its_naming() {
     let ctx = themed();
-    let tall = page_room(&ctx, (1920.0, 1080.0));
-    let short = page_room(&ctx, (1920.0, 800.0));
-    assert!(
-        ((tall - short) - (860.0 - 736.0)).abs() < 1.0,
-        "{tall} at 1080, {short} at 800"
-    );
-    // A taller screen gives no more.
-    assert!((page_room(&ctx, (2560.0, 1440.0)) - tall).abs() < 1.0);
+    for (w, h) in [(2560.0, 1440.0), (800.0, 600.0)] {
+        let mut app = with_agc();
+        let out = settings_at(&mut app, &ctx, Tab::General, (w, h));
+        for (name, title, under) in [
+            ("Crown Up", "Crown", "Where the crown points"),
+            ("3 Up", "Hour Up", "The hour at the top (Witschi)"),
+            ("9 Down", "Hour Down", "The hour at the bottom"),
+            ("Pendant Up", "Pendant", "Where the pendant points"),
+        ] {
+            for text in [name, title, under] {
+                let (_, g) = galley_of(&out, text);
+                assert!(whole(&g) && g.rows.len() == 1, "{text} cut at {w}");
+            }
+        }
+    }
 }
 
 /// Stacked plots in a `w` by `h` region: which are drawn, and the note's

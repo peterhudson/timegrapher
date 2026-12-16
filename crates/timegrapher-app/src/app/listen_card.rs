@@ -220,43 +220,8 @@ impl TimegrapherApp {
     /// and both its `codes` under it, centred between the title and the
     /// buttons.
     fn position_lines(&mut self, ui: &mut egui::Ui, rows: &CardRows, pic: egui::Rect, codes: &str) {
-        let pal = theme::pal(ui);
         let here = self.shown_position();
-        // Typed angles have no picture: their name takes its room too.
-        let x = if here.is_typed() {
-            pic.left()
-        } else {
-            pic.right() + theme::GAP
-        };
-        let fig = egui::Rect::from_x_y_ranges(
-            x..=rows.inner.right(),
-            rows.title.bottom()..=rows.controls.top(),
-        );
-        // Each folds onto another line where it is wider than the room,
-        // never cut; typed angles' name at its own fixed size (Hugh 180).
-        let pt = if here.is_typed() {
-            TYPED_NAME_PT
-        } else {
-            POSITION_NAME_PT
-        };
-        let painter = ui.painter();
-        let codes = painter.layout(
-            codes.to_string(),
-            egui::FontId::proportional(12.0),
-            pal.text_secondary,
-            fig.width(),
-        );
-        let name = painter.layout(
-            here.name_in(self.position_names).to_string(),
-            theme::semibold(pt),
-            pal.text,
-            fig.width(),
-        );
-        let high = name.size().y + codes.size().y;
-        let top = egui::pos2(fig.left(), (fig.center().y - high / 2.0).max(fig.top()));
-        let name_h = name.size().y;
-        painter.galley(top, name, pal.text);
-        painter.galley(top + Vec2::new(0.0, name_h), codes, pal.text_secondary);
+        paint_position_lines(ui, rows, pic, (here, self.position_names), codes);
     }
 
     /// The Current Position card at 10: the title row across the card,
@@ -702,7 +667,7 @@ impl TimegrapherApp {
     }
 
     /// The headphones icon: a click hears the microphone on the output
-    /// and at the volume set in Settings > Stations > Hearing, or
+    /// and at the volume set in Settings > General > Headphones, or
     /// stops it (#2236).
     fn headphones(&mut self, ui_b: &mut egui::Ui) {
         let pal = theme::pal(ui_b);
@@ -2890,6 +2855,106 @@ fn card_fact(ui: &mut egui::Ui, label: &str, value: String, why: &str, w: f32) {
 /// the common code is Witschi's.
 /// The codes the card gives a position: Crown's with Witschi's beside
 /// it, "CU · 3H", as before; another choice's alone, "9D" (#1994).
+/// The Current Position card's name at 6 for `here` in `names`, beside
+/// the picture `pic`, and its `codes` under it, centred between the title
+/// and the buttons: the card's, and each Position Names preview's in
+/// Settings (#3240).
+fn paint_position_lines(
+    ui: &egui::Ui,
+    rows: &CardRows,
+    pic: egui::Rect,
+    (here, names): (Position, super::position::Names),
+    codes: &str,
+) {
+    let pal = theme::pal(ui);
+    // Typed angles have no picture: their name takes its room too.
+    let x = if here.is_typed() {
+        pic.left()
+    } else {
+        pic.right() + theme::GAP
+    };
+    let fig = egui::Rect::from_x_y_ranges(
+        x..=rows.inner.right(),
+        rows.title.bottom()..=rows.controls.top(),
+    );
+    // Each folds onto another line where it is wider than the room,
+    // never cut; typed angles' name at its own fixed size (Hugh 180).
+    let pt = if here.is_typed() {
+        TYPED_NAME_PT
+    } else {
+        POSITION_NAME_PT
+    };
+    let painter = ui.painter();
+    let codes = painter.layout(
+        codes.to_string(),
+        egui::FontId::proportional(12.0),
+        pal.text_secondary,
+        fig.width(),
+    );
+    let name = painter.layout(
+        here.name_in(names).to_string(),
+        theme::semibold(pt),
+        pal.text,
+        fig.width(),
+    );
+    let high = name.size().y + codes.size().y;
+    let top = egui::pos2(fig.left(), (fig.center().y - high / 2.0).max(fig.top()));
+    let name_h = name.size().y;
+    painter.galley(top, name, pal.text);
+    painter.galley(top + Vec2::new(0.0, name_h), codes, pal.text_secondary);
+}
+
+/// The Current Position card at 6 in `card`, showing the watch crown up
+/// in `names`, drawn as the card is ([`paint_position_lines`], the
+/// watch's picture, the six buttons) but not to be pressed: Settings'
+/// Position Names preview (Hugh 197 on #3240).
+pub(super) fn position_preview(ui: &egui::Ui, card: egui::Rect, names: super::position::Names) {
+    let pal = theme::pal(ui);
+    let painter = ui.painter();
+    painter.rect_filled(card, egui::CornerRadius::same(theme::CARD_RADIUS), pal.card);
+    let rows = CardRows::of(card);
+    let here = Position::CrownUp;
+    painter.text(
+        rows.title.left_center(),
+        egui::Align2::LEFT_CENTER,
+        "Current Position",
+        theme::semibold(13.0),
+        pal.text_secondary,
+    );
+    let mid = (rows.title.bottom() + rows.controls.top()) / 2.0;
+    let pic = egui::Rect::from_min_size(
+        egui::pos2(rows.inner.left(), mid - POSITION_PIC / 2.0),
+        Vec2::splat(POSITION_PIC),
+    );
+    if let Some(lying) = here.lying() {
+        crate::icons::watch(painter, pic, lying, pal.positions, pal.text, pal.card);
+    }
+    paint_position_lines(ui, &rows, pic, (here, names), &position_codes(here, names));
+    let track = rows.controls;
+    let radius = egui::CornerRadius::same(theme::CONTROL_RADIUS);
+    painter.rect_filled(track, radius, pal.control);
+    let w = (track.width() - 4.0) / Position::ALL.len() as f32;
+    for (n, p) in Position::ALL.into_iter().enumerate() {
+        let r = egui::Rect::from_min_size(
+            egui::pos2(track.left() + 2.0 + w * n as f32, track.top() + 2.0),
+            Vec2::new(w, track.height() - 4.0),
+        )
+        .shrink2(Vec2::new(1.0, 0.0));
+        let on = p == here;
+        if on {
+            let r1 = egui::CornerRadius::same(theme::CONTROL_RADIUS - 1);
+            painter.rect_filled(r, r1, pal.positions);
+        }
+        painter.text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            p.code_in(names),
+            egui::FontId::proportional(12.0),
+            if on { theme::ON_TEAL } else { pal.text },
+        );
+    }
+}
+
 fn position_codes(p: Position, names: super::position::Names) -> String {
     // Typed angles' name is the line above: the angles alone (Hugh 180).
     if let Position::Typed(t) = p {

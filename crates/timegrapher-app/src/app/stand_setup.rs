@@ -687,7 +687,7 @@ impl TimegrapherApp {
         ctx.request_repaint_after(Duration::from_millis(50));
         let mut close = false;
         let window = ctx.content_rect();
-        let inner = window.shrink(inset(window.width()));
+        let inner = window.shrink(theme::inset(window.width()));
         let frame = egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(20));
         let room = inner.size() - frame.total_margin().sum();
         let modal = theme::sheet(egui::Id::new("set up a stand"))
@@ -745,23 +745,13 @@ impl TimegrapherApp {
     }
 }
 
-/// The room between Set Up and the window's edges, for a window `w`
-/// points wide (Hugh 189 on #3219): 32 pt, 14 pt at 1000, 10 pt at 800.
-fn inset(w: f32) -> f32 {
-    match w {
-        w if w >= WIDE => 32.0,
-        w if w >= NARROW => 14.0,
-        _ => 10.0,
-    }
-}
-
 /// Below this width the step bar says "Step 2 of 3", and Match puts its
 /// words under the drawing.
-const NARROW: f32 = 900.0;
+const NARROW: f32 = theme::SHEET_NARROW;
 
 /// From this window width up, the pictures' side column is wide, and
 /// Match names the keys and its handles.
-const WIDE: f32 = 1400.0;
+const WIDE: f32 = theme::SHEET_WIDE;
 
 /// The header: Set Up and the station's name, the step bar in the middle,
 /// Close (or Done) at the right, `w` wide. True when Close or Done is

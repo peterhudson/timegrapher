@@ -361,8 +361,7 @@ impl TimegrapherApp {
     }
 
     /// Settings › Stations: each station's group, Add Station, then the
-    /// level of the one listening and Hearing (#2236). Quartz Correction is
-    /// a page of its own (#2965).
+    /// level of the one listening. The headphones are General's (#3240).
     pub(super) fn stations_page(&mut self, ui: &mut egui::Ui) {
         self.refresh_gain();
         self.poll_stands(ui.ctx());
@@ -402,7 +401,6 @@ impl TimegrapherApp {
         if self.shown_station().is_some() {
             self.level_group(ui);
         }
-        self.hearing_group(ui);
     }
 
     /// Station `i`'s Name row: its name, and beside it its colour.

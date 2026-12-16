@@ -82,6 +82,26 @@ pub const ON_TEAL: Color32 = Color32::from_rgb(0x1d, 0x1d, 0x1f);
 /// (core's [`core_palette::SHEET_BACKDROP_ALPHA`], Hugh on #2045).
 pub const SHEET_BACKDROP: Color32 = Color32::from_black_alpha(core_palette::SHEET_BACKDROP_ALPHA);
 
+/// The room between a sheet that fills the window (Set Up, Settings)
+/// and the window's edges, for a window `w` points wide (Hugh 189 on
+/// #3219): 32 pt from [`SHEET_WIDE`], 14 pt from [`SHEET_NARROW`], else
+/// 10 pt. One rule, so the two never differ (Hugh 197 on #3240).
+pub fn inset(w: f32) -> f32 {
+    match w {
+        w if w >= SHEET_WIDE => 32.0,
+        w if w >= SHEET_NARROW => 14.0,
+        _ => 10.0,
+    }
+}
+
+/// Below this window width a full-window sheet's header folds: Set Up's
+/// step bar says "Step 2 of 3", Settings leaves its title out.
+pub const SHEET_NARROW: f32 = 900.0;
+
+/// From this window width up, a full-window sheet keeps its widest
+/// margin.
+pub const SHEET_WIDE: f32 = 1400.0;
+
 /// A sheet with id `id`, over [`SHEET_BACKDROP`].
 pub fn sheet(id: egui::Id) -> egui::Modal {
     egui::Modal::new(id).backdrop_color(SHEET_BACKDROP)
@@ -706,7 +726,7 @@ pub const LABEL_W: f32 = 92.0;
 pub const GROUP_W: f32 = 560.0;
 
 /// A settings row's height, without a caption that wraps.
-pub const GROUP_ROW_H: f32 = 40.0;
+pub const GROUP_ROW_H: f32 = 48.0;
 
 /// What sits under a settings row's name: its caption, or a message about
 /// the setting in the caption's place. Each is shown whole, wrapping.
@@ -752,16 +772,22 @@ pub fn middle_cut(ui: &Ui, text: &str, font: &egui::FontId, w: f32) -> String {
     cut(lo)
 }
 
+/// A settings row's name's size, and its caption's (Hugh 197 on #3240).
+pub const ROW_NAME_PT: f32 = 15.0;
+pub const CAPTION_PT: f32 = 13.0;
+
 /// A settings row's name, with its hover, and its caption under it.
 fn name_and_caption(ui: &mut Ui, label: &str, caption: Caption, hint: &str) {
     let p = pal(ui);
     ui.spacing_mut().item_spacing.y = 1.0;
-    ui.add(egui::Label::new(RichText::new(label).size(13.5).color(p.text)).wrap())
+    ui.add(egui::Label::new(RichText::new(label).size(ROW_NAME_PT).color(p.text)).wrap())
         .on_hover_text(hint);
     match caption {
         Caption::None => {}
         Caption::Text(t) => {
-            ui.add(egui::Label::new(RichText::new(t).size(11.5).color(p.text_secondary)).wrap());
+            ui.add(
+                egui::Label::new(RichText::new(t).size(CAPTION_PT).color(p.text_secondary)).wrap(),
+            );
         }
         Caption::Alert(kind, t) => {
             // Whole, wrapping as a caption does, its icon level with the
@@ -771,7 +797,8 @@ fn name_and_caption(ui: &mut Ui, label: &str, caption: Caption, hint: &str) {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                 alert_icon(ui.painter(), rect.translate(Vec2::new(0.0, 1.0)), kind, p);
                 ui.add(
-                    egui::Label::new(RichText::new(t).size(11.5).color(p.text_secondary)).wrap(),
+                    egui::Label::new(RichText::new(t).size(CAPTION_PT).color(p.text_secondary))
+                        .wrap(),
                 );
             });
         }
@@ -806,7 +833,11 @@ pub fn group_title(
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(GROUP_ICON), Sense::hover());
             crate::icons::draw(ui.painter(), rect, icon, c);
         }
-        ui.label(RichText::new(title).size(12.0).color(p.text_secondary));
+        ui.label(
+            RichText::new(title)
+                .font(display(GROUP_TITLE_PT))
+                .color(p.text),
+        );
         if let Some(h) = help_text {
             help(ui, title, h);
         }
@@ -814,13 +845,37 @@ pub fn group_title(
 }
 
 /// A group title's icon ([`group_title`]).
-const GROUP_ICON: f32 = 14.0;
+const GROUP_ICON: f32 = 18.0;
+
+/// A settings row's icon ([`Group::icon_row`]).
+const ROW_ICON: f32 = 20.0;
+
+/// A group title's size (Hugh 197 on #3240).
+pub const GROUP_TITLE_PT: f32 = 19.0;
 
 /// A [`group`]'s rounded panel and rows, for a group whose title line is
 /// drawn by its caller (one that opens and closes, say).
 pub fn group_panel<R>(ui: &mut Ui, add: impl FnOnce(&mut Group<'_>) -> R) -> R {
-    let p = pal(ui);
     let w = ui.available_width().min(GROUP_W);
+    group_panel_w(ui, w, add)
+}
+
+/// A [`group`] across the room it is given, not held to [`GROUP_W`]:
+/// Settings' General page lays its own columns (#3240).
+pub fn wide_group<R>(
+    ui: &mut Ui,
+    title: &str,
+    help_text: Option<&[&str]>,
+    add: impl FnOnce(&mut Group<'_>) -> R,
+) -> R {
+    group_title(ui, title, None, help_text);
+    let w = ui.available_width();
+    group_panel_w(ui, w, add)
+}
+
+/// A [`group_panel`] `w` wide.
+fn group_panel_w<R>(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Group<'_>) -> R) -> R {
+    let p = pal(ui);
     // A step off the window it sits on: lighter in the dark theme, the
     // window's grey on a white one in the light.
     let fill = if ui.visuals().dark_mode {
@@ -878,6 +933,30 @@ impl Group<'_> {
         hint: &str,
         control: impl FnOnce(&mut Ui) -> R,
     ) -> R {
+        self.marked_row(None, label, caption, hint, control)
+    }
+
+    /// A [`Group::row`] led by `icon`, in the text's colour (Settings'
+    /// General page, Hugh 197 on #3240).
+    pub fn icon_row<R>(
+        &mut self,
+        icon: Icon,
+        label: &str,
+        caption: Caption,
+        hint: &str,
+        control: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        self.marked_row(Some(icon), label, caption, hint, control)
+    }
+
+    fn marked_row<R>(
+        &mut self,
+        mark: Option<Icon>,
+        label: &str,
+        caption: Caption,
+        hint: &str,
+        control: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
         self.next();
         let ui = &mut *self.ui;
         let w = ui.available_width();
@@ -904,15 +983,23 @@ impl Group<'_> {
                 }
                 let out = r.inner;
                 ui.add_space(8.0);
-                ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    // A name alone sits level with its control.
-                    ui.add_space(if matches!(caption, Caption::None) {
-                        11.0
-                    } else {
-                        6.0
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some(icon) = mark {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(ROW_ICON), Sense::hover());
+                        crate::icons::draw(ui.painter(), rect, icon, pal(ui).text);
+                        ui.add_space(4.0);
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        // A name alone sits level with its control.
+                        ui.add_space(if matches!(caption, Caption::None) {
+                            11.0
+                        } else {
+                            6.0
+                        });
+                        name_and_caption(ui, label, caption, hint);
+                        ui.add_space(6.0);
                     });
-                    name_and_caption(ui, label, caption, hint);
-                    ui.add_space(6.0);
                 });
                 out
             },
