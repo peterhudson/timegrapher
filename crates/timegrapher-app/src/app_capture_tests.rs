@@ -489,6 +489,57 @@ fn a_fast_feed_keeps_all_its_sound() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// At a stop while the figures are read as a file, the Tick Tock Profile
+/// shown is the one core cut from that read's beats, not live's own
+/// (#3197), also when the sound ends seconds before the stop.
+#[test]
+fn a_stop_shows_the_profile_of_its_read() {
+    let (mut app, base) = save_failure_fixture("stopped-profile");
+    let tx = queued_capture(&mut app, &base);
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    // 8 s of quiet after the watch, as when Stop comes a while after it.
+    let mut sound = watch.samples.clone();
+    sound.resize(sound.len() + 8 * 48_000, 0.0);
+    let blocks = sound.chunks(960).count();
+    for (k, c) in sound.chunks(960).enumerate() {
+        tx.send(Event::Audio(timegrapher_core::capture::Block {
+            samples: c.to_vec(),
+            at: std::time::UNIX_EPOCH + Duration::from_millis(2000 + 20 * k as u64),
+        }))
+        .unwrap();
+    }
+    let (mut taken, deadline) = (0, Instant::now() + Duration::from_secs(60));
+    while taken < blocks {
+        taken += app.poll_for(Duration::from_millis(20));
+        assert!(Instant::now() < deadline, "took {taken} of {blocks} blocks");
+    }
+    app.pause();
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert!(live.reads_as_file());
+    let medians = |p: &[Option<timegrapher_core::profile::TickProfile>; 2]| {
+        p.iter()
+            .map(|s| s.as_ref().map(|s| s.median.clone()))
+            .collect::<Vec<_>>()
+    };
+    let settled = medians(live.tick_profiles());
+    assert!(
+        settled.iter().all(Option::is_some),
+        "no Profile at the stop"
+    );
+    // What the pane draws, at the strip's newest edge.
+    let shown = app.profiles_at(app.strip_end_s()).profiles;
+    assert_eq!(medians(&shown), settled, "not the stopped read's Profile");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 fn block(ms: u64) -> Event {
     Event::Audio(timegrapher_core::capture::Block {
         samples: vec![0.0; 960],

@@ -789,7 +789,7 @@ fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
         assert!(missed.is_empty(), "{missed:?}");
         let k = kept(&p);
         assert_eq!(k.rotation.limits_deg, Some([-163.75, 186.25]));
-        assert_eq!(k.tilt.limits_deg, Some([-90.0, 90.0]));
+        assert_eq!(k.tilt.limits_deg, Some([-95.0, 95.0]));
         // The angle raw count 0 stands at: the seam.
         let seam = |servo: &StandSettings, role: Role| {
             let sv = match role {
@@ -811,18 +811,19 @@ fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
 }
 
 /// Walter 224 on #3205: a held Fast tilt jog on Limits ran to +308°.
-/// Norm 216 on #3198: after Match the tilt's jogs stop at ±90°, its
-/// reference limits, and a held jog either way rests there, torque off.
+/// Norm 216 on #3198: after Match the tilt's jogs stop at its reference
+/// limits, ±95° since #3209, and a held jog either way rests there,
+/// torque off.
 #[test]
-fn a_held_fast_tilt_jog_stops_at_90_degrees() {
+fn a_held_fast_tilt_jog_stops_at_95_degrees() {
     for way in [1.0, -1.0] {
         let p = scratch(&format!("tilt-held-{way}"));
         let (bus, mut s) = checked([2048, 2048], &p);
         let stop = AtomicBool::new(false);
         let (edge, back) = if way > 0.0 {
-            ("+90°", "Clamp Away From You")
+            ("+95°", "Clamp Away From You")
         } else {
-            ("−90°", "Clamp Toward You")
+            ("−95°", "Clamp Toward You")
         };
         let words = format!(
             "The tilt goes no further this way: {edge} is as far as it tilts. Press {back} to go \
@@ -833,7 +834,7 @@ fn a_held_fast_tilt_jog_stops_at_90_degrees() {
             Err(words.clone())
         );
         let deg = s.angles().unwrap()[1];
-        assert!((deg - 90.0 * way).abs() < 0.1, "{way}: {deg}");
+        assert!((deg - 95.0 * way).abs() < 0.1, "{way}: {deg}");
         assert_eq!(s.jog(Role::Tilt, 15.0 * way), Err(words), "no further");
         assert!(s.jog(Role::Tilt, -way).unwrap(), "back in goes");
         assert!(torque_off(&bus));

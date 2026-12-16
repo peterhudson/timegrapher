@@ -28,7 +28,8 @@ pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
 /// failed. A guard, not a measurement: over twice a whole turn at
 /// [`TURN_DEG_PER_S`], the slowest a move goes, so a move of most of a
 /// turn has room to speed up and slow down. Set Up's jogs go at the
-/// servo's top speed ([`Pace::Top`]).
+/// servo's top speed ([`Pace::Top`]). The longest move on the bench took
+/// 11.8 s (#3199).
 pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most a turn between positions turns a servo in a second, degrees
@@ -58,8 +59,8 @@ pub(crate) const REPLY_TRIES: u32 = 3;
 /// How long a servo whose torque has just gone off is read, until two
 /// readings [`ARRIVAL_POLL`] apart agree: a tilt servo under a watch head
 /// sags (#3059: about 10 counts), so the count it rests on is read after,
-/// not at arrival. A guard, not a measurement: the bench session is to
-/// time a real sag.
+/// not at arrival. A guard: on the reference stand the tilt sagged 0 to
+/// 1 count at dial up and dial down, and none over 30 s (bench, #3199).
 pub(crate) const SAG_WAIT: Duration = Duration::from_millis(500);
 
 /// How far from its goal a servo may stop, under torque, and have

@@ -19,8 +19,8 @@
 //! alone, exactly as before.
 
 use crate::beats::{
-    detect_carried, drop_offset, median_template, median_window, track_peaks, Beat, DROP_BLOCK_S,
-    DROP_SNAP_S, PASS1_GATE_S, PRE_S,
+    detect_carried, drop_looking_back, drop_offset, median_template, median_window, track_peaks,
+    Beat, DROP_BLOCK_S, DROP_SNAP_S, PASS1_GATE_S, POST_S, PRE_S, SIDE_SOUND_GAP_S,
 };
 use crate::dsp::correlate;
 use crate::escapement::Escapement;
@@ -50,6 +50,23 @@ const SIDE_TEMPLATE_MAX: usize = 1000;
 pub struct Template {
     pub shared: Vec<f32>,
     pub sides: Option<Sides>,
+    /// Where pass 1 took a side's drop from an earlier group of sounds than
+    /// the one its drop rule picked ([`crate::beats::drop_looking_back`]):
+    /// how long after the template's drop the picked sound lies, seconds,
+    /// one value for each side that did, in no side's order. Every read on
+    /// the template tracks its beats on [`Template::track`] and leaves the
+    /// sound each value puts after them out of where each side's drop is
+    /// picked ([`crate::beats::onto_the_drop`]), never moving a beat onto
+    /// another sound for it, so a read live and a saved one decide alike
+    /// (#3197).
+    pub late: Vec<f64>,
+    /// Where pass 1 found a late sound (`late`), the template the beats
+    /// are tracked on: the same windows as `shared`, running on to the
+    /// latest late sound and [`crate::beats::POST_S`] past it, so the
+    /// tracking matches the late sound where it lies and lines the beats
+    /// up on the drop before it (Norm on #3206). The figures are read on
+    /// `shared`. None where there is no late sound.
+    pub track: Option<Vec<f32>>,
 }
 
 /// A template both sides share, with none of their own.
@@ -58,6 +75,8 @@ impl From<Vec<f32>> for Template {
         Template {
             shared,
             sides: None,
+            late: Vec::new(),
+            track: None,
         }
     }
 }
@@ -89,16 +108,7 @@ impl Template {
         off: f64,
         carried: Option<crate::beats::Carried>,
     ) -> (Vec<Beat>, Option<f32>, Option<crate::beats::Carried>) {
-        detect_carried(
-            env,
-            fs,
-            bph,
-            &self.shared,
-            self.sides.as_ref(),
-            level,
-            off,
-            carried,
-        )
+        detect_carried(env, fs, bph, self, level, off, carried)
     }
 }
 
@@ -115,16 +125,45 @@ pub struct Detected {
     pub(crate) line: Option<crate::beats::Carried>,
 }
 
+/// The template to track beats on past the latest of `late`
+/// ([`Template::track`]), from the windows at `times`; None with no late
+/// sound.
+fn tracking(env: &[f32], fs: f64, times: &[f64], late: &[f64]) -> Option<Vec<f32>> {
+    let l = late.iter().copied().reduce(f64::max)?;
+    median_window(env, fs, times, PRE_S, l + POST_S)
+}
+
 /// Find every beat ([`crate::beats::detect`]) of a take read for
 /// `escapement`: on a co-axial the last pass is read again with each
 /// side's own template ([`side_templates`]), cut from its beats.
 pub fn detect_for(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Detected {
-    let done = |beats, shared, level, line| Detected {
+    detect_looking_back(env, fs, bph, escapement, true)
+}
+
+/// [`detect_for`] without looking back from the drop for an earlier group
+/// of sounds (`late` empty), as on its first seconds live builds its
+/// template: a decision on a few seconds of beats is not one to make
+/// (Norm on #3206). From the template built again on the first chunk on,
+/// live looks back as a file does.
+pub(crate) fn detect_for_first_seconds(
+    env: &[f32],
+    fs: f64,
+    bph: u32,
+    escapement: Escapement,
+) -> Detected {
+    detect_looking_back(env, fs, bph, escapement, false)
+}
+
+fn detect_looking_back(
+    env: &[f32],
+    fs: f64,
+    bph: u32,
+    escapement: Escapement,
+    look_back: bool,
+) -> Detected {
+    let done = |beats, template, level, line| Detected {
         beats,
-        template: Template {
-            shared,
-            sides: None,
-        },
+        template,
         level,
         line,
     };
@@ -132,9 +171,8 @@ pub fn detect_for(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Det
     let beat = 3600.0 / bph as f64;
     // Pass 1: maxima, used only to build the template.
     let (coarse, _) = track_peaks(env, fs, beat, Some(PASS1_GATE_S), None);
-    let mut sample = Vec::new();
     let heard_any = coarse.iter().any(|c| c.1 > 0.0);
-    for side in 0..2 {
+    let sides = [0, 1].map(|side| {
         // A maximum of nothing is no beat: in digital silence pass 1 still
         // follows the beat, and a template built on its picks there would
         // be a template of silence (#782). Sound that is all silence keeps
@@ -146,14 +184,30 @@ pub fn detect_for(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Det
             .filter(|c| c.1 > 0.0 || !heard_any)
             .map(|c| c.0)
             .collect();
-        sample.extend(on_the_drop(env, fs, times));
-    }
+        on_the_drop(env, fs, times, 2.0 * beat)
+    });
+    let back = if look_back {
+        looking_back([&sides[0].2, &sides[1].2])
+    } else {
+        [None, None]
+    };
+    let late: Vec<f64> = back.iter().flatten().copied().collect();
+    let sample: Vec<f64> = (sides.iter().zip(back))
+        .flat_map(|((times, drop, _), b)| times.iter().map(move |t| t + drop - b.unwrap_or(0.0)))
+        .collect();
     // Sound too short for a beat's window has no template, so no beats:
     // an empty template, never one of NaN (#1210).
-    let Some(template) = median_template(env, fs, &sample) else {
-        return done(Vec::new(), Vec::new(), None, None);
+    let Some(shared) = median_template(env, fs, &sample) else {
+        return done(Vec::new(), Template::from(Vec::new()), None, None);
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, None, 0.0, None);
+    let track = tracking(env, fs, &sample, &late);
+    let template = Template {
+        shared,
+        sides: None,
+        late,
+        track,
+    };
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, None);
     // Pass 2 lines the beats up more closely than the maxima did, so a
     // template rebuilt from its beats is sharper for the final pass. It is
     // the watch's sound, so it is cut from every beat the track took as
@@ -168,45 +222,75 @@ pub fn detect_for(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Det
     if sample.len() < 10 {
         return done(beats, template, level, line);
     }
-    let Some(template) = median_template(env, fs, &sample) else {
+    let Some(shared) = median_template(env, fs, &sample) else {
         return done(beats, template, level, line);
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, None, 0.0, line);
+    let track = tracking(env, fs, &sample, &template.late);
+    let template = Template {
+        shared,
+        track,
+        ..template
+    };
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, line);
     let sides = escapement
         .is_co_axial()
         .then(|| side_templates(env, fs, &beats));
     let Some(sides) = sides.flatten() else {
         return done(beats, template, level, line);
     };
-    let (beats, level, line) =
-        detect_carried(env, fs, bph, &template, Some(&sides), None, 0.0, line);
-    Detected {
-        beats,
-        template: Template {
-            shared: template,
-            sides: Some(sides),
-        },
-        level,
-        line,
-    }
+    let template = Template {
+        sides: Some(sides),
+        ..template
+    };
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, line);
+    done(beats, template, level, line)
 }
 
 /// A side's beat times `times`, at most [`SIDE_TEMPLATE_MAX`] of them
-/// spread through the sound, each moved onto the side's drop: where
+/// spread through the sound, with where their drop lies after each: where
 /// [`drop_offset`] finds it on the median of their windows, as wide before
-/// as after. Fewer than 3 are left where they are.
-fn on_the_drop(env: &[f32], fs: f64, times: Vec<f64>) -> Vec<f64> {
+/// as after (0 for fewer than 3), seconds, and the earlier groups looked
+/// for back from there at `osc_period_s` ([`drop_looking_back`]).
+fn on_the_drop(
+    env: &[f32],
+    fs: f64,
+    times: Vec<f64>,
+    osc_period_s: f64,
+) -> (Vec<f64>, f64, Vec<(f64, bool)>) {
     let step = (times.len() / SIDE_TEMPLATE_MAX).max(1);
     let times: Vec<f64> = times.into_iter().step_by(step).collect();
     let origin = (PRE_S * fs).round() as usize;
-    let drop = if times.len() >= 3 {
-        median_window(env, fs, &times, PRE_S, PRE_S)
-            .and_then(|wide| drop_offset(&wide, fs, origin))
-            .unwrap_or(0.0)
-    } else {
-        0.0
+    let picked = (times.len() >= 3)
+        .then(|| median_window(env, fs, &times, PRE_S, PRE_S))
+        .flatten()
+        .and_then(|wide| drop_offset(&wide, fs, origin));
+    let groups = picked.map_or(Vec::new(), |d| {
+        drop_looking_back(env, fs, &times, d, osc_period_s)
+    });
+    (times, picked.unwrap_or(0.0), groups)
+}
+
+/// How far back each side's drop moves onto an earlier group of sounds
+/// ([`crate::beats::earlier_drops`]), seconds, decided once for both
+/// sides, as they share one template: a side whose earliest group that
+/// leads, and the other side onto its own earliest group that leads or,
+/// failing one, that lies within half of [`crate::beats::SIDE_SOUND_GAP_S`]
+/// of the leading side's distance back, the same late sound after each
+/// side's drop. Both move or neither does: never one side alone (Norm on
+/// #3206).
+fn looking_back(groups: [&[(f64, bool)]; 2]) -> [Option<f64>; 2] {
+    let lead = groups.map(|g| g.iter().find(|x| x.1).map(|x| x.0));
+    let follow = |side: usize, l: f64| {
+        (groups[side].iter())
+            .find(|x| (x.0 - l).abs() <= SIDE_SOUND_GAP_S / 2.0)
+            .map(|x| x.0)
     };
-    times.iter().map(|t| t + drop).collect()
+    match lead {
+        [Some(a), Some(b)] => [Some(a), Some(b)],
+        [Some(a), None] => follow(1, a).map_or([None, None], |b| [Some(a), Some(b)]),
+        [None, Some(b)] => follow(0, b).map_or([None, None], |a| [Some(a), Some(b)]),
+        [None, None] => [None, None],
+    }
 }
 
 /// Each side's template ([`median_template`]), cut from the beats the track
