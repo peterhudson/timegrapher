@@ -228,20 +228,20 @@ pub struct Document {
     pub url: String,
 }
 
-/// "Spec sheet · PDF": a document's kind and its file's format, as the
-/// app's Calibres detail captions it (Hugh on #3242).
-pub fn document_caption(d: &Document) -> String {
-    match d.file.rsplit_once('.') {
-        Some((_, ext)) if !ext.is_empty() => {
-            format!(
-                "{}{}{}",
-                d.kind,
-                calibre_specs::SPECS_SEPARATOR,
-                ext.to_uppercase()
-            )
-        }
-        _ => d.kind.clone(),
-    }
+/// A document's name as the app's Calibres detail links it: its kind and
+/// the calibre's name without its maker, "Spec sheet, HZ2B00A", since a
+/// mirrored file's own name can be a maker's hash (Hugh on #3242).
+pub fn document_title(d: &Document, c: &Calibre) -> String {
+    format!("{}, {}", d.kind, short_name(&c.maker, &c.calibre).trim())
+}
+
+/// A document's format from its file's extension, "PDF", or `None` when
+/// the file has none.
+pub fn document_format(d: &Document) -> Option<String> {
+    d.file
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_uppercase())
+        .filter(|ext| !ext.is_empty())
 }
 
 /// One relation: "Clone of" and the calibres, the first

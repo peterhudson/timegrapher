@@ -96,9 +96,13 @@ fn photo_tile(
 ) {
     let pal = theme::pal(ui);
     let ctx = ui.ctx().clone();
-    ui.painter().rect_filled(rect, 6.0, pal.control);
     let mut why = None;
-    match photos.photo(&ctx, a) {
+    let photo = photos.photo(&ctx, a);
+    if !matches!(photo, Photo::Ready(_)) {
+        // Grey while it comes, so nothing moves; none behind it once here.
+        ui.painter().rect_filled(rect, 6.0, pal.control);
+    }
+    match photo {
         Photo::Ready(tex) => {
             let size = tex.size_vec2();
             let scale = (rect.width() / size.x).min(rect.height() / size.y);
@@ -113,12 +117,7 @@ fn photo_tile(
         Photo::Failed(e) => why = Some(e.clone()),
         Photo::Loading | Photo::Offline => {}
     }
-    let rights = photos
-        .copyright(&ctx, a)
-        .map_or(calibre_page::HEADINGS.picture_caption.to_string(), |c| {
-            format!("© {c}")
-        });
-    let mut hover = format!("{}. {rights}. Click to open the full picture.", p.kind);
+    let mut hover = photo_hover(&p.kind, photos.copyright(&ctx, a).as_deref());
     if let Some(e) = why {
         hover += &format!("\nIt couldn't be fetched: {e}");
     }
@@ -187,13 +186,15 @@ pub(super) fn documents_part(ui: &mut egui::Ui, c: &Calibre) {
         for d in &documents {
             g.whole(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let r = ui.link(&d.file);
-                ui.label(
-                    RichText::new(calibre_page::document_caption(d))
-                        .size(CAPTION_SIZE)
-                        .color(pal.text_secondary),
-                );
-                let r = r.on_hover_text(format!("Open in your browser: {}", d.url));
+                let r = ui.link(calibre_page::document_title(d, c));
+                if let Some(format) = calibre_page::document_format(d) {
+                    ui.label(
+                        RichText::new(format)
+                            .size(CAPTION_SIZE)
+                            .color(pal.text_secondary),
+                    );
+                }
+                let r = r.on_hover_text(format!("{}: open in your browser\n{}", d.file, d.url));
                 if r.clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(&d.url));
                 }
@@ -235,5 +236,27 @@ pub(super) fn sources_and_notes(ui: &mut egui::Ui, c: &Calibre) {
     }
     if let Some(n) = &c.notes {
         ui.add(egui::Label::new(RichText::new(n).small().color(pal.text_tertiary)).wrap());
+    }
+}
+
+/// A photo's hover: what it shows and whose it is.
+fn photo_hover(kind: &str, holder: Option<&str>) -> String {
+    let rights = holder.map_or(calibre_page::HEADINGS.picture_caption.to_string(), |c| {
+        format!("© {c}")
+    });
+    // A holder such as "Co." already ends its sentence.
+    let rights = rights.trim_end_matches('.');
+    format!("{kind}. {rights}. Click to open the full picture.")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_holder_ending_in_a_full_stop_gets_no_second_one() {
+        let h = super::photo_hover("Movement", Some("Hangzhou Watch Co."));
+        assert_eq!(
+            h,
+            "Movement. © Hangzhou Watch Co. Click to open the full picture."
+        );
     }
 }

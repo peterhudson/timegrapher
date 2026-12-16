@@ -786,20 +786,26 @@ fn a_clone_is_marked_once() {
     assert_eq!(marked(find("VR3135").unwrap(), "VR3135"), "VR3135 (clone)");
 }
 
-/// A document's caption names its kind and its file's format, or its kind
-/// alone when the file has no extension (#3242).
+/// A document is linked by its kind and the calibre's name, never a
+/// hashed file name, with its format under it, or none when the file has
+/// no extension (#3242).
 #[test]
-fn a_documents_caption_names_its_format() {
+fn a_document_is_named_by_its_kind_and_calibre() {
     let d = |file: &str| Document {
         kind: "Spec sheet".into(),
         file: file.into(),
         url: String::new(),
     };
+    let c = find("Hangzhou HZ2B00A").unwrap();
     assert_eq!(
-        document_caption(&d("Catalogue2024_ENG.pdf")),
-        "Spec sheet · PDF"
+        document_title(&d("ABUIABA9GAAg8rWZ0QYoxfDc5wY.pdf"), c),
+        "Spec sheet, HZ2B00A"
     );
-    assert_eq!(document_caption(&d("drawing.Jpg")), "Spec sheet · JPG");
-    assert_eq!(document_caption(&d("sheet")), "Spec sheet");
-    assert_eq!(document_caption(&d("sheet.")), "Spec sheet");
+    assert_eq!(
+        document_format(&d("Catalogue2024_ENG.pdf")).as_deref(),
+        Some("PDF")
+    );
+    assert_eq!(document_format(&d("drawing.Jpg")).as_deref(), Some("JPG"));
+    assert_eq!(document_format(&d("sheet")), None);
+    assert_eq!(document_format(&d("sheet.")), None);
 }

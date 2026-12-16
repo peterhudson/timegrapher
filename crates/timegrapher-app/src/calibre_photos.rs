@@ -209,18 +209,18 @@ const STOPPED: &str = "Its fetching stopped part way.";
 fn run(job: &Job, fetch: &dyn Fn(&str) -> Result<Vec<u8>, FetchError>, dir: Option<&Path>) -> Done {
     match job {
         Job::Photo(url) => {
-            let got = kept_or_fetched(url, "jpg", fetch, dir, |bytes| {
+            let small = |bytes: Vec<u8>| {
                 // Kept made small, as a JPEG: a click opens the full one.
                 let img = photos::decode_bytes(&bytes, PHOTO_PX)?;
                 jpeg(&img)
-            })
-            .and_then(|kept| photos::decode_bytes(&kept, PHOTO_PX).map_err(FetchError::Failed));
+            };
+            let read = |kept: Vec<u8>| photos::decode_bytes(&kept, PHOTO_PX);
+            let got = kept_or_fetched(url, "jpg", fetch, dir, small, read);
             Done::Photo(url.clone(), got)
         }
         Job::Source(url) => {
-            let got = kept_or_fetched(url, "json", fetch, dir, Ok)
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok());
+            let text = |b: Vec<u8>| String::from_utf8(b).map_err(|e| e.to_string());
+            let got = kept_or_fetched(url, "json", fetch, dir, Ok, text).ok();
             Done::Source(url.clone(), got)
         }
     }
@@ -229,22 +229,29 @@ fn run(job: &Job, fetch: &dyn Fn(&str) -> Result<Vec<u8>, FetchError>, dir: Opti
 /// The bytes kept for `url`, or fetched, turned into what is kept by
 /// `keep`, and written to the cache (a cache that can't be written is
 /// left out).
-fn kept_or_fetched(
+fn kept_or_fetched<T>(
     url: &str,
     ext: &str,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, FetchError>,
     dir: Option<&Path>,
     keep: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String>,
-) -> Result<Vec<u8>, FetchError> {
+    read: impl Fn(Vec<u8>) -> Result<T, String>,
+) -> Result<T, FetchError> {
     let file = dir.map(|d| kept_file(d, url, ext));
-    if let Some(bytes) = file.as_deref().and_then(|f| std::fs::read(f).ok()) {
-        return Ok(bytes);
+    if let Some(f) = file.as_deref() {
+        if let Ok(bytes) = std::fs::read(f) {
+            match read(bytes) {
+                Ok(got) => return Ok(got),
+                // A damaged copy goes, so the fetch below can heal it.
+                Err(_) => drop(std::fs::remove_file(f)),
+            }
+        }
     }
     let bytes = keep(fetch(url)?).map_err(FetchError::Failed)?;
     if let Some(f) = file {
         let _ = write_once(&f, &bytes);
     }
-    Ok(bytes)
+    read(bytes).map_err(FetchError::Failed)
 }
 
 /// Where the copy of `url` is kept: named by the address, the only thing
@@ -354,6 +361,25 @@ mod tests {
         let mut again = CalibrePhotos::with(fetch, Some(dir.clone()));
         assert_eq!(settled(&mut again, &ctx, &asset()), "ready");
         assert_eq!(calls.load(Ordering::SeqCst), 1, "fetched again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A kept photo that no longer reads is fetched once more and kept
+    /// whole again.
+    #[test]
+    fn a_damaged_kept_photo_is_fetched_once_more() {
+        let dir = std::env::temp_dir().join(format!("otg-calibre-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = egui::Context::default();
+        let url = calibres::asset_url(&asset());
+        std::fs::write(kept_file(&dir, &url, "jpg"), b"not a picture").unwrap();
+        let (fetch, calls) = counting();
+        let mut p = CalibrePhotos::with(fetch, Some(dir.clone()));
+        assert_eq!(settled(&mut p, &ctx, &asset()), "ready");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let kept = std::fs::read(kept_file(&dir, &url, "jpg")).unwrap();
+        assert!(photos::decode_bytes(&kept, PHOTO_PX).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

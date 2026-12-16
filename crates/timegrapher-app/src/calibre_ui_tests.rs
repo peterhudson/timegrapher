@@ -1494,8 +1494,9 @@ fn the_detail_shows_specs_and_documents_and_leaves_out_empty_parts() {
         assert!(has("Specs"), "{size:?}: {seen:?}");
         assert!(has("26 jewels"), "{size:?}: {seen:?}");
         assert!(has("Documents"), "{size:?}: {seen:?}");
-        assert!(has("Catalogue2024_ENG.pdf"), "{size:?}: {seen:?}");
-        assert!(has("Spec sheet · PDF"), "{size:?}: {seen:?}");
+        assert!(has("Spec sheet, SW200-1"), "{size:?}: {seen:?}");
+        assert!(has("PDF"), "{size:?}: {seen:?}");
+        assert!(!has("Catalogue2024_ENG.pdf"), "{size:?}: {seen:?}");
         c.selected = Some("ETA 2834-2".into());
         let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
         let has = |t: &str| seen.iter().any(|(s, _)| s == t);
@@ -1555,7 +1556,7 @@ fn a_document_opens_its_address() {
     let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
     let at = seen
         .iter()
-        .find(|(s, _)| s == "Catalogue2024_ENG.pdf")
+        .find(|(s, _)| s == "Spec sheet, SW200-1")
         .map(|(_, r)| r.center())
         .unwrap();
     let press = |pressed| egui::Event::PointerButton {
