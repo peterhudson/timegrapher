@@ -2530,79 +2530,70 @@ Average Over) stays on the readings' cards, beside what it sets.
 
 **Set Up a stand.** Set Up… on a station's Stand row (#3030; every
 direction, pose and angle in the words of
-[stand-vocabulary.md](stand-vocabulary.md)) opens a sheet over Settings,
-titled with the stand and the station ("Set Up Stand A · Station 1"),
-one at a time. Its thread opens the stand's controller at once and holds
-it until the sheet closes, when the servos' torque goes off where the
-stand is; every move is core's (`stand::setup`), and nothing moves
-until a button asks; the servos move only under power, from the jogs,
-and no text asks anyone to turn a servo or the head by hand (Norm 201 on
-#3099). Its steps are named across the top, **Motors · Match · Check ·
-Limits** (or **Motors · Teach**), the one under way in
-the text colour, those done in the secondary, those to come faint.
-**Motors** moves each servo a few degrees each way in turn ("Servo on
-bus ID 1 is moving now, a few degrees each way.") and asks what it did:
-**Tilted the Watch**, **Turned It on Its Dial** or **Nothing Moved**,
-with **Move It Again**; two answers that give no roles (a servo that
-didn't move, or both the same) say why and leave only **Move Them
-Again**. **Copy From Another Stand…**, once a stand is set up, takes that
-stand's roles and directions now and its limits for Limits; Match and
-Check still run. **My Stand Is Built Differently** (a toggle) makes
-Motors lead to Teach. **Match** draws the reference stand at 6D (in the
-user's Position Names setting), to scale from the dimensioned model on
-#3030, with the rotation-to-tilt lead in one fixed green shape between
-its two ports so you know which lead to look at (nothing simulated, plan
-#3198): out of the top of the tilt servo and arching over to the
-rotation servo's top and down its back, as on the owner's stand
-(#3216); the rotation winds it smoothly round the axis on a cylinder
-in front of the rotation servo, so it never folds back. The drawing is as big as the window lets it be: as tall as the
-sheet's other rows leave room for, and up to 1.4 times as wide (at 2560
-× 1440 about 1530 × 1080 points), never under 460 × 160, and the stand
-fills 85% of it across its narrower way, framed again at each view,
-on the desk's colour with no horizon. The view turns
-with the hand on a drag (the stand's near side follows it) and back on
-a double-click; the stand is jogged until it matches
-and **It Matches** keeps where both servos are as their 0°. **Jog**: a
-row per servo, Rotation (**Anticlockwise**, **Clockwise**) and Tilt
-(**Clamp Away From You**, **Clamp Toward You**); **Step** 0.1°, 1°, 5° or
-15° a press; **Speed** Slow, Medium or Fast for a button or arrow key
-held, which keeps moving until let go (← and → the rotation, ↑ and ↓ the
-tilt; Space stops). **Check** turns the rotation 45° clockwise, as seen
-from the front, then the tilt 45° clamp toward you, the drawing showing
-where each should be, and asks: **Yes** goes on; **It Went the Other
-Way** turns it back, flips that servo's direction and moves it again;
-**Something Else** goes back to Motors. Check's drawing starts from the
-home view, whatever Match's was dragged to. Each Yes puts that servo's
-encoder seam where the reference limits want it (the rotation's at
-+191.25°, between two of the 16 poise stops; the tilt's at 180°) and
-turns it back to 6D; the last goes on to Limits. **Limits** keeps each servo's two
-ends, each a field typed in degrees from 6D or filled by its **Set
-Here** from where the servo is now (**Now**), with the jog rows; under
-them core's reach check names each position and Dynamic Poise stop the
-limits miss, or says "These limits reach every position and poise
-stop."; **Finish** (greyed until all four are numbers the reach check
-takes) keeps them, puts each servo's encoder seam in the middle of its
-gap and turns the stand back to 6D; the sheet then says it is set up and
-**Close** becomes **Done**. Match recentres both servos where they
-stand, moving nothing, so each seam lies half a turn from 6D. After
-Match, jogs go freely past any limits kept before, along each servo's
-counts (the tilt's only out to ±95°, its reference limits), but no
-jog in Set Up crosses a seam: one that would is refused
-and moves nothing (plan #3198), so one reading of each servo gives its
-angle and no turn is counted. Each servo's limits span less than a full
-turn, leaving a gap of at least 10° (`MIN_GAP_DEG`), because the app
-reads one turn of the encoder. **Teach**, for a stand
-built differently: the jog rows' buttons are **−** and **+**, by the
-angle the rows show; a row per position (the ten, in the user's Position
-Names setting), each **Saved** with both servos' angles or **Not yet**,
-with **Save Here**; **Finish**, once one is saved, keeps them. A stand
-taught this way doesn't turn the watch in a test yet: a test begun on it
-says the stand can't turn the watch and goes on by hand. A stand set up
-before that now reads outside its limits opens on that first: core's
-words naming the button that brings it back, the jog rows, then "It is
-back between its limits." and **Go On to Motors**. Close, or Settings closing, ends the
-sheet and keeps what was done; the stands' settings file is written as
-each step is answered.
+[stand-vocabulary.md](stand-vocabulary.md)) opens Set Up over the whole
+window (#3219, Hugh 189's spec), inset 32 points, 14 at 1000 wide and 10
+at 800. Its header says **Set Up** and the station's name, the steps
+across the middle, **1 Which Motor · 2 Match · 3 Try It** (or **Which
+Motor · Teach**), those done and the one under way in the accent, those to
+come light grey ("Step 2 of 3" below 900 points wide), and **Close** at
+the top right. Its thread opens the stand's controller at once and holds
+it until Set Up closes, when the servos' torque goes off where the stand
+is; every move is core's (`stand::setup`), the servos move only under
+power, and no text asks anyone to turn a servo or the head by hand (Norm
+201 on #3099). **Which Motor** moves one servo out and back, and again
+every few seconds until a picture is picked: "This stand moved one motor
+out and back. Which did it look like?" over four drawings of the stand,
+each swinging the way it names (**Turned clockwise**, **Turned
+anticlockwise**, **Clamp came toward you**, **Clamp went away from
+you**). A tap gives that servo its role and direction; the second servo
+then moves, with only its role's two pictures. Under them, **Nothing
+Moved** (says to check the motor's cable and power), **Move It Again**,
+and the link **My stand is built differently**, which leads to Teach
+after Which Motor. A stand on the same bus IDs as one already set up
+starts at Match with its motors copied ("Motors copied from Stand A.")
+and **Ask me instead** to go back to Which Motor. **Match** draws the
+reference stand at 6D (in the user's Position Names setting), to scale
+from the dimensioned model on #3030, with the rotation-to-tilt lead in
+one fixed green shape between its two ports (out of the top of the tilt
+servo and arching over to the rotation servo's top and down its back, as
+on the owner's stand, #3216), as big as the window lets it be beside a
+side column 520 points wide at 1400 and over, 280 below (under 900, the
+words go under the drawing). The view turns with a drag and back on a
+double-click. The column says "Make your stand look like this", with
+three points to look at (silver tube upright; dial toward you, 12 at the
+top; lead not wrapped round anything), "Hold an arrow to move it. Let go
+to stop.", the keys at 1400 and over, and **It Looks Like This**. Hold
+handles on the drawing move the stand: the turn's on the left, "Turn on
+its dial", the tilt's at the top right, "Clamp away from you" and "Clamp
+toward you"; a tap moves 1°, a hold keeps moving until let go (← and →
+the rotation, ↑ and ↓ the tilt; Space stops). Under the drawing: "For a
+perfect match, lay a phone level on the cradle." It Looks Like This keeps
+where both servos are as their 0°, recentres each so its encoder seam
+lies where the reference limits want it (the rotation's at +191.25°,
+between two of the 16 poise stops; the tilt's at 180°), and moves back
+to 0°; jogs never
+cross a seam (one that would is refused and moves nothing, plan #3198),
+so one reading of each servo gives its angle and no turn is counted.
+**Try It** turns the stand to 4:30 down, tilts the clamp 45° toward you,
+then brings it back to 6D, the drawing following the stand with a
+caption for each move; then "Did your stand move the same way?": **Yes,
+the Same Way** keeps the reference limits (rotation −163.75° to
++186.25°, tilt ±95°), puts each servo's seam in the middle of its gap
+and says "This stand is set up." with **Done**; **No** turns the
+servos' torque off and goes back to Which Motor. Each servo's limits
+span less than a full turn, leaving a gap of at least 10°
+(`MIN_GAP_DEG`), because the app reads one turn of the encoder.
+**Teach**, for a stand built differently: jog rows (**−** and **+** by
+the angle the rows show, held to keep moving); a row per position (the
+ten, in the user's Position Names setting), each **Saved** with both
+servos' angles or **Not yet**, with **Save Here**; **Finish**, once one
+is saved, keeps them. A stand taught this way doesn't turn the watch in a
+test yet: a test begun on it says the stand can't turn the watch and
+goes on by hand. A stand set up before that now reads outside its limits
+opens on that first: core's words naming the button that brings it
+back, the jog rows, then "It is back between its limits." and **Go On
+to Which Motor**. Close, or Settings closing, ends Set Up and keeps what
+was done; the stands' settings file is written as each step is answered.
 
 **The Watches folder.** The watches and their takes are kept in one
 folder, `Timegrapher Data` in the home folder unless another is chosen:

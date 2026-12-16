@@ -91,113 +91,93 @@ one when there is none to hand.
 
 ## Set Up
 
-**Set Up…** opens a sheet over Settings, titled with the stand and the
-station ("Set Up Stand A · Station 1"). Its steps are across the top:
-**Motors · Match · Check · Limits**. **Close** leaves at any step
-and keeps what is done. Whenever the sheet closes, the servos' torque
-goes off where the stand is.
+**Set Up…** opens Set Up over the whole window. Its header says **Set
+Up** and the station's name, with the steps across the middle, **1
+Which Motor · 2 Match · 3 Try It**: those done and the one under way in
+the accent colour, those to come light grey. In a narrow window it says
+"Step 2 of 3" instead. **Close**, at the top right, leaves at any step
+and keeps what is done. Whenever Set Up closes, the servos' torque goes
+off where the stand is.
 
-**The servos move only from the jog buttons.** Never turn the head or a
-servo by hand, even with the power off. Only the two manual joints are
-turned by hand.
+**The servos move only from the app.** Never turn the head or a servo by
+hand, even with the power off. Only the two manual joints are turned by
+hand.
 
-### 1. Motors
+### 1. Which Motor
 
-![The Set Up sheet at Motors, asking what the second servo did, marks 1 to 7](images/stand-setup-motors.png)
+![Set Up at Which Motor: four pictures of the stand, each moving one way, marks 1 to 6](images/stand-setup-which-motor.png)
 
 | Mark | Part | What it does |
 | --- | --- | --- |
-| 1 | The title | The stand and the station. |
-| 2 | The steps | The step under way stands out; those done are grey, those to come faint. |
-| 3 | The question | Which servo just moved, by its bus ID. |
-| 4 | The answers | **Tilted the Watch**, **Turned It on Its Dial** or **Nothing Moved**. |
-| 5 | **Move It Again** | Moves the same servo again, a few degrees each way. |
-| 6 | **My Stand Is Built Differently** | For a stand not built like the drawing (below). |
-| 7 | **Close** | Leaves Set Up, keeping what is done. |
+| 1 | The steps | Which Motor is under way. |
+| 2 | The question | What the real stand just did. |
+| 3 | The pictures | Each moves the drawing one way. Tap the one that moved like your stand. |
+| 4 | **Nothing Moved** | Says to check the motor's cable and power. |
+| 5 | **Move It Again** | Moves the same motor out and back again now. |
+| 6 | **My stand is built differently** | For a stand not built like the drawing (below). |
 
-The app moves each servo a few degrees each way in turn, and asks what
-it did. That tells it which servo is the rotation servo and which is
-the tilt servo.
+The stand moves one motor a little way out and back, and again every
+few seconds until you pick. Watch the real stand, then tap the picture
+that moved the same way: **Turned clockwise**, **Turned anticlockwise**,
+**Clamp came toward you** or **Clamp went away from you**. That tells
+the app which motor turns the watch on its dial, which tilts it, and
+which way each goes. The other motor moves next, with only its two
+pictures.
 
-- **Nothing Moved** asks you to check the cable and power and press
-  **Move Them Again**. The same answer for both servos asks you to move
-  them again and watch each.
-- **Copy From Another Stand…** shows once a stand is set up: it takes
-  that stand's servos and directions now, and its limits for the Limits
-  step. Match and Check still run, because each servo horn sits at its
-  own angle. Use it for a second stand built the same way.
-- **My Stand Is Built Differently** is for a stand not built like the
-  drawing: after Motors, you teach it each position instead (below).
+A second stand on the same bus IDs as one already set up starts at
+Match with its motors copied ("Motors copied from Stand A."). **Ask me
+instead** goes back to Which Motor.
 
 ### 2. Match
 
-![The Set Up sheet at Match: the drawing of the reference stand at 6D, the jog rows, Step, Speed and It Matches, marks 1 to 7](images/stand-setup-match.png)
+![Set Up at Match: the reference stand at 6 down with its arrows, and the column beside it, marks 1 to 4](images/stand-setup-match.png)
 
 | Mark | Part | What it does |
 | --- | --- | --- |
-| 1 | The steps | Match is under way, Motors done. |
-| 2 | The drawing | The reference stand at 6D, as big as the window lets it be, with the green rotation-to-tilt lead leaving the top of the tilt servo. |
-| 3 | The jog rows | Each servo's two ways (below). |
-| 4 | **Step** | How far one press turns the servo. |
-| 5 | **Speed** | How fast a button or arrow key held down keeps it moving. |
-| 6 | **It Matches** | Keeps where both servos are as their 0°. |
-| 7 | **Close** | Leaves Set Up, keeping what is done. |
+| 1 | The drawing | The reference stand at 6 down, as big as the window lets it be. |
+| 2 | The turn arrows | Hold one to turn the watch on its dial. |
+| 3 | The tilt arrows | Hold one to tilt the clamp toward you or away from you. |
+| 4 | **It Looks Like This** | Keeps where both motors are as rest, then tries it. |
 
-The sheet draws the reference stand at 6D. Jog the real stand until it
-looks like the drawing: the silver tube upright, the cradle level below
-it, the crown in the clamp, the dial toward you with 12 at the top. Then
-press **It Matches**: the app keeps that pose as both servos' 0°.
+Make your stand look like the drawing: the silver tube upright, the dial
+toward you with 12 at the top, and the lead not wrapped round anything.
+For a perfect match, lay a phone level on the cradle.
 
-- **Drag** the drawing to turn the view: the stand turns with your hand.
-  **Double-click** turns it back.
-- **Jog:** each servo has a row of two buttons, its two ways: Rotation
-  **Anticlockwise** and **Clockwise**; Tilt **Clamp Away From You** and
-  **Clamp Toward You**.
-- **Step:** **0.1°**, **1°**, **5°** or **15°**, how far one press turns
-  the servo.
-- **Speed:** **Slow**, **Medium** or **Fast**, for a button or arrow key
-  held down, which keeps the servo moving until you let go.
-- **Keys:** the → key jogs the rotation clockwise and the ← key
-  anticlockwise; the ↑ key tilts the clamp toward you and the ↓ key away
-  from you. **Space** stops.
+- **Hold an arrow** to move the stand, and let go to stop. A tap moves
+  it 1°.
+- **Keys:** → and ← turn the watch on its dial; ↑ tilts the clamp toward
+  you and ↓ away from you. **Space** stops.
+- **Drag** the drawing to turn the view; **double-click** turns it back.
 
-### 3. Check
+Then press **It Looks Like This**.
 
-Press **Check**. The rotation servo turns the watch 45° clockwise, and
-the drawing shows where it should be. Answer:
+### 3. Try It
 
-- **Yes**: it went as the drawing shows.
-- **It Went the Other Way**: it turns back, takes that as this servo's
-  way, and moves again.
-- **Something Else**: back to Motors.
+![Set Up at Try It: the drawing following the stand, and the question, marks 1 to 3](images/stand-setup-try-it.png)
 
-After **Yes**, the tilt servo does the same, 45° clamp toward you: at
-6 down the dial turns to face your left. Each **Yes** also turns that
-servo a little and back to 6 down, to put its encoder's seam where no
-move crosses it. After the tilt's **Yes**, Limits comes next.
+| Mark | Part | What it does |
+| --- | --- | --- |
+| 1 | The drawing | Follows the real stand, with what it is doing now. |
+| 2 | **Yes, the Same Way** | Keeps the stand's limits. The stand is set up. |
+| 3 | **No** | Goes back to Which Motor. |
 
-### 4. Limits
+The stand turns to 4:30 down, tilts the clamp toward you, then comes
+back to 6 down, and the drawing moves with it. If your stand moved the
+same way, press **Yes, the Same Way**: Set Up says "This stand is set
+up." and **Done** closes it. **No** turns the motors' torque off and goes
+back to Which Motor.
 
-The limits are the farthest each servo may turn, each way, from 6D.
-
-- **Jog** each servo to where you want a limit and press that limit's
-  **Set Here**, or type the angle. **Now** shows where the servo is.
-- Under the table the app says which positions or Dynamic Poise stops
-  the limits miss, or "These limits reach every position and poise
-  stop."
-- **Finish** keeps the limits and turns the stand back to 6D. The sheet
-  says it is set up, and **Done** closes it.
-
-Each servo's two limits span less than a full turn, with a gap of at
-least 10° between them that the stand never enters. The reference
-stand's are −163.75° to +186.25° for the rotation and ±95° for the tilt:
-enough for every position and the 16 Dynamic Poise stops, with 5° to
-spare past dial up and dial down.
+The stand's limits are the farthest each servo may turn, each way, from
+6 down: −163.75° to +186.25° for the rotation and ±95° for the tilt.
+That reaches every position and the 16 Dynamic Poise stops, with 5° to
+spare past dial up and dial down. Each servo's two limits span less than
+a full turn, with a gap of at least 10° between them that the stand
+never enters.
 
 ### A Stand Built Differently
 
-With **My Stand Is Built Differently** chosen, Motors leads to
-**Teach**, instead of Match, Check and Limits. The angles are from where
+With **My stand is built differently** chosen, Which Motor leads to
+**Teach**, instead of Match and Try It. The angles are from where
 teaching started, and each servo jogs up to about half a turn each way
 from there.
 
@@ -214,7 +194,7 @@ from there.
 If a stand set up before is now outside its limits, probably turned by
 hand while off, Set Up… opens on that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
-Motors** sets the stand up again from the start.
+Which Motor** sets the stand up again from the start.
 
 ## Why the Stand Never Turns a Full Turn
 

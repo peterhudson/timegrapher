@@ -1,4 +1,4 @@
-//! Set Up's Try It step and Finish, Copy From Another Stand and the
+//! Set Up's Try It step and Finish, copying a twin stand and the
 //! outside-limits check (#3030, #3219); Which Motor and Match are the
 //! parent module's.
 
@@ -59,11 +59,14 @@ pub fn rest_name(names: PositionNames) -> String {
     REST.short_in(names)
 }
 
+/// How many moves Try It makes: out, tilted, and back.
+pub const TRY_MOVES: usize = 3;
+
 /// Try It's poses in turn (Hugh 189 on #3219): the rotation
 /// [`TRY_DEG`] clockwise from 6D, to 4:30 down; then the tilt [`TRY_DEG`]
 /// its + way, the clamp toward you; then back to 6D. The drawing shows
 /// each as the stand reaches it.
-pub fn try_poses() -> [Pose; 3] {
+pub fn try_poses() -> [Pose; TRY_MOVES] {
     let rest = rest_pose();
     let turned = Pose {
         rotation_deg: rest.rotation_deg + TRY_DEG,
@@ -76,14 +79,18 @@ pub fn try_poses() -> [Pose; 3] {
     [turned, tilted, rest]
 }
 
+/// Where Try It turns the stand first, positions named in `names`: "4:30
+/// Down (4:30D)" in Hour Down names.
+pub fn try_turn_name(names: PositionNames) -> String {
+    // Turned clockwise by r, the dial's hour −r is at the top.
+    crate::position_names::hour_at_top_in(-try_poses()[0].rotation_deg, names)
+}
+
 /// The caption while Try It moves to its pose `n` of [`try_poses`],
 /// positions named in `names`: "Turning to 4:30 Down (4:30D)…".
 pub fn try_words(n: usize, names: PositionNames) -> String {
-    let pose = try_poses()[n.min(2)];
-    // Turned clockwise by r, the dial's hour −r is at the top.
-    let top = crate::position_names::hour_at_top_in(-pose.rotation_deg, names);
     match n {
-        0 => format!("Turning to {top}…"),
+        0 => format!("Turning to {}…", try_turn_name(names)),
         1 => "Tilting the clamp toward you…".into(),
         _ => format!("Coming back to {}…", REST.words_in(names)),
     }
@@ -338,6 +345,17 @@ impl SetUp {
     /// not from what each step was asked (Norm 173). A step whose way
     /// passes the seam is refused ([`Bench::free_step`]).
     fn free_counts(&mut self, role: Role, counts: i32) -> Result<(), String> {
+        self.free_counts_seen(role, counts, &mut |_| {})
+    }
+
+    /// [`SetUp::free_counts`], calling `seen` after each step, so Try It's
+    /// drawing moves with the stand.
+    fn free_counts_seen(
+        &mut self,
+        role: Role,
+        counts: i32,
+        seen: &mut dyn FnMut(&mut SetUp),
+    ) -> Result<(), String> {
         let id = self.bus_id(role)?;
         let goal = self.read_from_zero(role)? + counts;
         let most = counts_of(MAX_UNSET_JOG_DEG).round() as i32;
@@ -351,6 +369,7 @@ impl SetUp {
                 break;
             }
             self.bench.free_step(id, left.clamp(-most, most))?;
+            seen(self);
             if self.read_from_zero(role)? == at {
                 break;
             }
@@ -426,7 +445,18 @@ impl SetUp {
     /// Try It: move the stand to `pose` from wherever it is after Match,
     /// in free steps. Back to 6D the tilt goes first, so the rotation
     /// turns level; out, the rotation first, as a test's turn does.
-    pub fn go_to(&mut self, pose: Pose) -> Result<(), String> {
+    #[cfg(test)]
+    pub(crate) fn go_to(&mut self, pose: Pose) -> Result<(), String> {
+        self.go_to_seen(pose, |_| {})
+    }
+
+    /// [`SetUp::go_to`], calling `seen` after each step, so the drawing
+    /// follows the stand (Hugh 189 on #3219).
+    pub fn go_to_seen(
+        &mut self,
+        pose: Pose,
+        mut seen: impl FnMut(&mut SetUp),
+    ) -> Result<(), String> {
         self.since_match()?;
         let order = match pose.tilt_deg == 0.0 {
             true => [Role::Tilt, Role::Rotation],
@@ -439,13 +469,14 @@ impl SetUp {
             };
             let sign = self.direction(role)?.sign();
             let at = self.read_from_zero(role)?;
-            self.free_counts(role, sign * counts_of(to).round() as i32 - at)?;
+            self.free_counts_seen(role, sign * counts_of(to).round() as i32 - at, &mut seen)?;
         }
         Ok(())
     }
 
     /// The limits kept for this stand, if it has both.
-    pub fn kept_limits(&self) -> Option<StandLimits> {
+    #[cfg(test)]
+    pub(crate) fn kept_limits(&self) -> Option<StandLimits> {
         let s = self.kept()?;
         Some(StandLimits {
             rotation: s.rotation.limits_deg?,
@@ -499,10 +530,9 @@ impl SetUp {
         Ok(missed)
     }
 
-    /// The other stands kept on this computer that are set up: Copy From
-    /// Another Stand offers these, and Which Motor copies one on the same
-    /// bus IDs at once (#3219).
-    pub fn copies(&self) -> Vec<StandId> {
+    /// The other stands kept on this computer that are set up, for
+    /// [`SetUp::twin`].
+    fn copies(&self) -> Vec<StandId> {
         let Ok(st) = StandStore::load_from(&self.store) else {
             return Vec::new();
         };
@@ -512,7 +542,13 @@ impl SetUp {
             .collect()
     }
 
-    /// Copy From Another Stand: keep `from`'s roles and directions for
+    /// The stand set up already on the same bus IDs as this one, if any:
+    /// Which Motor copies its motors at once (Hugh 189 on #3219).
+    pub fn twin(&self) -> Option<StandId> {
+        (self.copies().into_iter()).find(|c| c.bus_ids == self.id.bus_ids)
+    }
+
+    /// Copy a twin: keep `from`'s roles and directions for
     /// this stand's servos, its lower bus ID's for this lower one. The
     /// zeros aren't copied (Match runs), nor are the limits (Finish keeps
     /// the reference limits). Gives the roles, by this stand's bus IDs.

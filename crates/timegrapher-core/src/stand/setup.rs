@@ -4,14 +4,15 @@
 //! **Match** jogs the stand until it matches the drawn rest pose and keeps
 //! that as both servos' zeros; **Try It** turns the stand to 4:30 down,
 //! tilts it and brings it back, and Yes keeps the reference limits
-//! (Finish). **Copy From Another Stand** takes the roles and directions
-//! of a stand already set up; Match and Try It still run, because each
-//! servo horn sits at its own angle.
+//! (Finish). A stand on the same bus IDs as one already set up copies
+//! that stand's roles and directions (its twin); Match and Try It still
+//! run, because each servo horn sits at its own angle.
 //!
 //! **Match** is the person's eye confirmation that the stand is at 6D
 //! with its lead unwound: where each servo reads is kept as its zero, and
 //! each servo's seam is then centred for the reference limits, so it lies
-//! in their gap (Norm 216 on #3198). Nothing moves.
+//! in their gap (Norm 216 on #3198), and each is brought back to where
+//! it was matched.
 //!
 //! **The seam is Set Up's bound** (Norm 216 on #3198). After Match, jogs
 //! go freely along each servo's raw counts, whatever limits it kept
