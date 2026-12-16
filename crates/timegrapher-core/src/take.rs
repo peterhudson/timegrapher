@@ -639,8 +639,9 @@ pub fn reading_cuts(breaks: &[Break], changes: &[f64], settles: &[(f64, f64)]) -
 
 /// `breaks` with a cut of no gap at each of [`reading_cuts`] where no
 /// break already is: what a reading over a whole take or entry, such as a
-/// long take's hours, is cut by. The one place the app's opened take, a
-/// take read whole and an entry read on its own get their cuts (#3218).
+/// long take's hours, is cut by: where `session`'s take read whole and
+/// entry read alone get their cuts (#3218). The app adds the same
+/// [`reading_cuts`] through its live engine's breaks.
 pub fn reading_breaks(breaks: &[Break], changes: &[f64], settles: &[(f64, f64)]) -> Vec<Break> {
     breaks::with_jumps(breaks.to_vec(), &reading_cuts(breaks, changes, settles))
 }
