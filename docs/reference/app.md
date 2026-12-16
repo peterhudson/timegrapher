@@ -21,8 +21,14 @@ Where today's app differs from them, the app changes.
 
 The row under the menus holds the tabs: **Watches**, then a tab for each
 station's bench, named for its station (Station 1, or the name given in
-Settings › Stations), then **+**. A bench listening or playing a recording
-has a dot before its name; its hover says what it listens to. A bench is
+Settings › Stations), then **+**. A station's tab shows its icon in its
+colour before its name, and the tab on show is tinted that colour. Each
+station's colour is picked in Settings › Stations (eight, named for
+electrical tape, so a stand can wear its tab's); a new station takes the
+first no station has. Its icon is a mic stand with servos once a servo
+stand is paired, else its Kind there: Mic Stand or Cradle Mic. A bench
+listening or playing a recording has a dot before its icon; its hover
+says what it listens to. A bench is
 the take on its microphone or opened: the readings cards and the panes.
 Watches is your watches and their takes (below). The app always opens on
 the first station's bench. Ctrl+1 and Ctrl+2 (Cmd+1 and Cmd+2 on a Mac)
