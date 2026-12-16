@@ -466,3 +466,21 @@ fn a_watchs_take_is_never_stopped_for_find() {
     assert_eq!(app.stands.pairing.tiles[0].state, State::Ready);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// One microphone in a Quick Listen, one stand: Pair and Set Up stops the
+/// Quick Listen and opens Set Up (Walter 231 on #3235).
+#[test]
+fn pair_and_set_up_stops_a_quick_listen_to_set_up() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    let base = std::env::temp_dir().join(format!("otg-app-pairing-setup-{}", std::process::id()));
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.recording.quick_listen = true;
+    app.stands.pairing.open = true;
+    app.stands_found(found(1));
+    app.pair_heard(true);
+    app.set_up_next(&egui::Context::default());
+    assert!(!app.station_listening(0), "the Quick Listen stopped");
+    assert!(app.stands.setup.is_some(), "Set Up opened");
+    let _ = std::fs::remove_dir_all(base);
+}

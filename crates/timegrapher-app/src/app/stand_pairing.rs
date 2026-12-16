@@ -437,7 +437,8 @@ impl TimegrapherApp {
     }
 
     /// Pair and Set Up: once Set Up has closed, open it for the next stand
-    /// newly paired. Settings closed ends the turn.
+    /// newly paired, stopping its station's Quick Listen first. Settings
+    /// closed ends the turn.
     pub(super) fn set_up_next(&mut self, ctx: &egui::Context) {
         if self.settings_tab.is_none() {
             self.stands.pairing.set_up_next.clear();
@@ -450,6 +451,11 @@ impl TimegrapherApp {
         if let Some(i) =
             (0..self.stations.len()).find(|&i| self.stations[i].stand.as_ref() == Some(&id))
         {
+            // A Quick Listen stops first, as for Find Pairs; a watch's take
+            // goes on, and Set Up says so (Walter 231, Hugh 194).
+            if !self.station_taking(i) {
+                self.stop_listening_for(i);
+            }
             self.set_up_stand(ctx, i);
         }
     }
