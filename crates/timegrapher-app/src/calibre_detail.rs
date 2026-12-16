@@ -11,6 +11,8 @@ use timegrapher_core::calibres::Calibre;
 
 /// The Specs' figures.
 const SPECS_SIZE: f32 = 15.0;
+/// A caption in the full-window pages (Hugh on #3242).
+const CAPTION_SIZE: f32 = 13.0;
 
 /// The list's Specs for `c`: beat rate, lift angle and escape wheel, then
 /// jewels, size and power reserve, when it was made and what it does,
@@ -66,7 +68,11 @@ pub(super) fn documents_part(ui: &mut egui::Ui, c: &Calibre) {
             g.whole(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 let r = ui.link(&d.file);
-                ui.label(RichText::new(&d.kind).size(11.5).color(pal.text_secondary));
+                ui.label(
+                    RichText::new(calibre_page::document_caption(d))
+                        .size(CAPTION_SIZE)
+                        .color(pal.text_secondary),
+                );
                 let r = r.on_hover_text(format!("Open in your browser: {}", d.url));
                 if r.clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(&d.url));

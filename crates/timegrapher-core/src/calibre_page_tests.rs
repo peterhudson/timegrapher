@@ -785,3 +785,21 @@ fn a_clone_is_marked_once() {
     assert_eq!(marked(find("Jinghe JH8002").unwrap(), "JH8002"), "JH8002");
     assert_eq!(marked(find("VR3135").unwrap(), "VR3135"), "VR3135 (clone)");
 }
+
+/// A document's caption names its kind and its file's format, or its kind
+/// alone when the file has no extension (#3242).
+#[test]
+fn a_documents_caption_names_its_format() {
+    let d = |file: &str| Document {
+        kind: "Spec sheet".into(),
+        file: file.into(),
+        url: String::new(),
+    };
+    assert_eq!(
+        document_caption(&d("Catalogue2024_ENG.pdf")),
+        "Spec sheet · PDF"
+    );
+    assert_eq!(document_caption(&d("drawing.Jpg")), "Spec sheet · JPG");
+    assert_eq!(document_caption(&d("sheet")), "Spec sheet");
+    assert_eq!(document_caption(&d("sheet.")), "Spec sheet");
+}

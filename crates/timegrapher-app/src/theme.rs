@@ -1591,8 +1591,8 @@ mod tests {
         });
     }
 
-    /// Every character the calibre table shows has a glyph in every text
-    /// family, so none is drawn as a box. A new character fails here:
+    /// Every character the calibre table and its Specs line show has a
+    /// glyph in every text family, so none is drawn as a box. A new character fails here:
     /// rerun assets/fonts/cjk_subset.py.
     #[test]
     fn every_character_in_the_calibre_data_has_a_glyph() {
@@ -1606,6 +1606,9 @@ mod tests {
             {
                 text.push_str(s);
             }
+            // The Specs line's words come from core's code, not the data
+            // (#3242).
+            text.extend(timegrapher_core::calibre_specs::specs_line(c));
         }
         let mut chars: Vec<char> = text.chars().filter(|ch| !ch.is_control()).collect();
         chars.sort_unstable();

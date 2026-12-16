@@ -197,6 +197,8 @@ const WIDE_ROOM: f32 = 1500.0;
 const TITLE_SIZE: f32 = 24.0;
 /// The room between the table and the calibre beside it.
 const DETAIL_GAP: f32 = 28.0;
+/// The rows the table shows at least when the calibre is under it.
+const STACKED_ROWS: f32 = 5.0;
 /// The table's share of the height when the calibre is under it.
 const TABLE_SHARE: f32 = 0.4;
 /// A line of the table.
@@ -884,7 +886,9 @@ impl Calibres {
             })
             .inner
         } else {
-            let table_h = (room.y * TABLE_SHARE).max(ROW_H * 5.0);
+            // At least five rows under the heading, inside the card.
+            let least = ROW_H * (STACKED_ROWS + 1.0) + 2.0 * f32::from(theme::CARD_PADDING) + 8.0;
+            let table_h = (room.y * TABLE_SHARE).max(least);
             let down = egui::Layout::top_down(egui::Align::Min);
             let picks = ui
                 .allocate_ui_with_layout(Vec2::new(room.x, table_h), down, |ui| {

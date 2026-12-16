@@ -228,6 +228,22 @@ pub struct Document {
     pub url: String,
 }
 
+/// "Spec sheet · PDF": a document's kind and its file's format, as the
+/// app's Calibres detail captions it (Hugh on #3242).
+pub fn document_caption(d: &Document) -> String {
+    match d.file.rsplit_once('.') {
+        Some((_, ext)) if !ext.is_empty() => {
+            format!(
+                "{}{}{}",
+                d.kind,
+                calibre_specs::SPECS_SEPARATOR,
+                ext.to_uppercase()
+            )
+        }
+        _ => d.kind.clone(),
+    }
+}
+
 /// One relation: "Clone of" and the calibres, the first
 /// [`RELATED_SHOWN`] named and "+n more" for the rest. A relation stored
 /// on this row cites its source; one read off the other rows ("Cloned
