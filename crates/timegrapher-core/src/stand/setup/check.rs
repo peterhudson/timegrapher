@@ -151,6 +151,14 @@ pub struct StandLimits {
 }
 
 impl StandLimits {
+    /// The reference stand's limits (plan #3198, step 1): the rotation
+    /// −163.75° to +186.25°, its seam at +191.25° between two poise stops,
+    /// and the tilt −90° to +90°.
+    pub const REFERENCE: StandLimits = StandLimits {
+        rotation: crate::stand::geometry::ROTATION_LIMITS_DEG,
+        tilt: crate::stand::geometry::TILT_LIMITS_DEG,
+    };
+
     pub fn of(&self, role: Role) -> [f64; 2] {
         match role {
             Role::Rotation => self.rotation,

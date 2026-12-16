@@ -85,6 +85,10 @@ pub(super) struct DistKey {
     pub(super) rev: Revision,
     pub(super) position: Position,
     pub(super) average: u64,
+    /// A run turned through positions: how many visits, and their times
+    /// summed (bits), so its readings are read again when its visits come
+    /// to light or change, as on an opened take (Walter 217 on #3179).
+    pub(super) visits: Option<(usize, u64)>,
 }
 
 /// Something read for the Distributions pane: what it was read for, how

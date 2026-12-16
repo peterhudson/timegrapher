@@ -85,6 +85,16 @@ fn parse_positive(text: &str) -> Result<f64, String> {
 fn parse_non_negative(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::at_least(number(text)?, 0.0)
 }
+/// `stand read --for`: seconds to keep reading, above 0 and at most
+/// core's `MAX_READ_FOR_S`.
+fn parse_read_for(text: &str) -> Result<f64, String> {
+    use timegrapher_core::stand::bench::MAX_READ_FOR_S;
+    let s = parse_positive(text)?;
+    if s > MAX_READ_FOR_S {
+        return Err(format!("must be at most {MAX_READ_FOR_S} seconds"));
+    }
+    Ok(s)
+}
 /// A signed figure: finite.
 fn parse_finite(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::finite(number(text)?)
@@ -947,6 +957,14 @@ enum StandAction {
         /// Look for servos on every bus ID, 0 to 253 (about 25 s).
         #[arg(long, conflicts_with = "ids")]
         all_ids: bool,
+        /// With --for: read again every MS milliseconds (1 to 60000), as
+        /// a log: one line per read, each with its time since the first.
+        #[arg(long, value_name = "MS", requires = "for_s", value_parser = clap::value_parser!(u32).range(1..=i64::from(timegrapher_core::stand::bench::MAX_READ_EVERY_MS)))]
+        every: Option<u32>,
+        /// With --every: how long to keep reading, seconds (above 0, at
+        /// most 3600).
+        #[arg(long = "for", value_name = "S", value_parser = parse_read_for, requires = "every")]
+        for_s: Option<f64>,
         #[command(flatten)]
         which: StandController,
     },
@@ -1664,8 +1682,17 @@ fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
         StandAction::Read {
             ids,
             all_ids,
+            every,
+            for_s,
             which,
-        } => (Action::Read { ids, all_ids }, which.controller),
+        } => (
+            Action::Read {
+                ids,
+                all_ids,
+                log: every.zip(for_s),
+            },
+            which.controller,
+        ),
         StandAction::Jog { id, deg, which } => (Action::Jog { id, deg }, which.controller),
         StandAction::Move {
             position,

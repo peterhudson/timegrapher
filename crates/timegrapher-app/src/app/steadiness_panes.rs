@@ -583,17 +583,11 @@ impl TimegrapherApp {
     }
 
     /// The stretches a watch was heard in that the steadiness tests read:
-    /// in the position the watch is in now ([`Self::heard_runs`]), or, for
-    /// a run-down turned through positions, what the run reads of the
-    /// whole take ([`cycle::measured`]), since the position now names only
-    /// its last visit and the take notes only the run's first move
-    /// (Vernon 297, Norm 207 on #3163).
+    /// [`Self::heard_runs`], the position now's runs or, for a run-down
+    /// turned through positions, its measured visits whichever position
+    /// the card names (Vernon 297, Norm 207 on #3163; Vernon 304 on #3179).
     fn steady_heard(&self) -> Vec<(f64, f64)> {
-        let Some(visits) = self.reserve_visits() else {
-            return self.heard_runs().read;
-        };
-        let heard = self.heard();
-        heard.within(&cycle::measured(visits, heard.end_s))
+        self.heard_runs().read
     }
 
     /// What a steadiness run reads: the log, its cuts and the clock it is
@@ -603,7 +597,7 @@ impl TimegrapherApp {
     /// tests and positions alike; any other take as the position now's
     /// runs ([`Self::steady_read`]), the `clock` dropped when they are
     /// `joined`, as a joined log is on it.
-    fn steady_input(
+    pub(super) fn steady_input(
         &self,
         visits: Option<Vec<timegrapher_core::power_reserve::Visit>>,
         clock: Option<timegrapher_core::clock::ClockFit>,
@@ -671,17 +665,23 @@ impl TimegrapherApp {
         );
     }
 
+    /// The one position the take is read in, its runs joined, when the
+    /// take has positions (#1528); `None` when it is read whole: a take
+    /// with no moves, or a run-down turned through positions on a stand,
+    /// which counts every position's readings on the take's own time
+    /// (#3163, #3167). What the Steadiness and Distributions panes name.
+    pub(super) fn counted_position(&self) -> Option<Position> {
+        (!self.bench.session.stretches().is_empty() && self.reserve_visits().is_none())
+            .then_some(self.bench.take.position)
+    }
+
     /// A Steadiness pane's status line: what its answer was tested over,
     /// in beats heard, not sound (#2451); nothing while the first run is
     /// under way; else what the tests wait for.
     pub(super) fn steady_status(&self) -> String {
-        // A run-down turned through positions is read whole.
-        let whole = self.bench.session.stretches().is_empty() || self.reserve_visits().is_some();
-        let of = if whole {
-            String::new()
-        } else {
-            format!("{} ", self.bench.take.position.name_in(self.position_names))
-        };
+        let of = self.counted_position().map_or_else(String::new, |p| {
+            format!("{} ", p.name_in(self.position_names))
+        });
         match self.bench.results.steady.as_ref().map(|s| s.1.heard_s) {
             Some(u) => format!("Tested over {} of {of}beats", length_text(u)),
             None if self.bench.results.steady_job.is_some() => String::new(),
@@ -693,8 +693,7 @@ impl TimegrapherApp {
     /// time is the take's span, the strip's; a position's stretches joined
     /// end to end are on a clock of their own, named on the axis (#1256).
     pub(super) fn steady_opts(&self, view: steady::View) -> steady::Opts {
-        // A run-down turned through positions is read on the take's clock.
-        let joined = !self.bench.session.stretches().is_empty() && self.reserve_visits().is_none();
+        let joined = self.counted_position();
         steady::Opts {
             periods_db: self.bench.panes_view.periods_db,
             fft_timing: self.bench.panes_view.fft_timing,
@@ -702,8 +701,8 @@ impl TimegrapherApp {
             wheels: self.bench.panes_view.show_marks.wheels.on(view),
             meshes: self.bench.panes_view.show_marks.meshes.on(view),
             info: self.bench.panes_view.steady_info.on(view),
-            take_span: self.take_span().filter(|_| !joined),
-            joined_in: joined.then(|| self.bench.take.position.code()),
+            take_span: self.take_span().filter(|_| joined.is_none()),
+            joined_in: joined.map(|p| p.code()),
         }
     }
 }
