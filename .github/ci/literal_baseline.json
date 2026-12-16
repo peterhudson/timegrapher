@@ -90,7 +90,7 @@
     "crates/timegrapher-app/src/app/stand_drawing.rs": {
      "bounds": 10,
      "comparisons": 9,
-     "constants": 55,
+     "constants": 56,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/stations.rs": {
@@ -301,7 +301,7 @@
    "total": {
     "bounds": 109,
     "comparisons": 92,
-    "constants": 118,
+    "constants": 119,
     "defaults": 2
    }
   },

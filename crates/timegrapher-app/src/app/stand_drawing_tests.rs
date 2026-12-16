@@ -484,3 +484,35 @@ fn the_stand_turns_with_the_hand_when_dragged() {
         assert!(Camera::new(lower, size).eye[2] > eye[2], "{view:?}");
     }
 }
+
+/// The stand fills the drawing (Hugh 189 on #3223): at 6 down from the
+/// home view its parts span at least 75% of the drawing's smaller side,
+/// in the big window's drawing and at the least size, and stay inside it.
+#[test]
+fn the_stand_fills_the_drawing_at_any_size() {
+    let m = Model::reference();
+    let desk = Color32::from_rgb(200, 201, 202);
+    let ground = Ground { bg: desk, desk };
+    let shadow = scale(desk, 0.55);
+    for size in [[1530, 1080], [460, 160]] {
+        let image = draw(&scene(&m, rest()), FRONT_RIGHT, size, ground);
+        let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
+        for (k, p) in image.pixels.iter().enumerate() {
+            if *p != desk && *p != shadow {
+                let xy = [k % size[0], k / size[0]];
+                for i in 0..2 {
+                    lo[i] = lo[i].min(xy[i]);
+                    hi[i] = hi[i].max(xy[i]);
+                }
+            }
+        }
+        let small = usize::from(size[1] < size[0]);
+        let span = (hi[small] + 1 - lo[small]) as f64 / size[small] as f64;
+        assert!(span >= 0.75, "{size:?}: the stand spans {span:.2}");
+        assert!(lo[0] > 0 && lo[1] > 0, "{size:?}: cut at the edge {lo:?}");
+        assert!(
+            hi[0] + 1 < size[0] && hi[1] + 1 < size[1],
+            "{size:?}: {hi:?}"
+        );
+    }
+}

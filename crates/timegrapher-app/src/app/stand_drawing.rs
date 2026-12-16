@@ -906,8 +906,14 @@ struct Camera {
     right: V3,
     up: V3,
     focal: f64,
+    /// The pixel the line of sight falls on.
+    at: [f64; 2],
     size: [usize; 2],
 }
+
+/// How much of the drawing's room the stand fills, across its narrower
+/// way (Hugh 189 on #3223: the pixels go to what is matched).
+const FILL: f64 = 0.85;
 
 impl Camera {
     fn new(view: View, size: [usize; 2]) -> Camera {
@@ -929,8 +935,38 @@ impl Camera {
             right,
             up,
             focal: size[0].min(size[1]) as f64 * ZOOM,
+            at: [size[0] as f64 / 2.0, size[1] as f64 * 0.52],
             size,
         }
+    }
+
+    /// The camera zoomed and moved across so that `tris` fill [`FILL`] of
+    /// the image across their narrower way, centred: the eye stays where
+    /// the view puts it, so a drag still turns the stand, and the stand
+    /// stays framed whichever way it is turned.
+    fn fitted(mut self, tris: &[Tri]) -> Camera {
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in tris.iter().flat_map(|t| t.p) {
+            let d = sub(p, self.eye);
+            let z = dot(d, self.fwd);
+            if z > 1.0 {
+                let uv = [dot(d, self.right) / z, dot(d, self.up) / z];
+                for i in 0..2 {
+                    lo[i] = lo[i].min(uv[i]);
+                    hi[i] = hi[i].max(uv[i]);
+                }
+            }
+        }
+        if lo[0] >= hi[0] || lo[1] >= hi[1] {
+            return self;
+        }
+        let (w, h) = (self.size[0] as f64, self.size[1] as f64);
+        self.focal = FILL * (w / (hi[0] - lo[0])).min(h / (hi[1] - lo[1]));
+        self.at = [
+            w / 2.0 - self.focal * (lo[0] + hi[0]) / 2.0,
+            h / 2.0 + self.focal * (lo[1] + hi[1]) / 2.0,
+        ];
+        self
     }
 
     /// The pixel `p` falls on, and its inverse depth; `None` behind the eye.
@@ -938,10 +974,9 @@ impl Camera {
         let d = sub(p, self.eye);
         let z = dot(d, self.fwd);
         (z > 1.0).then(|| {
-            let (w, h) = (self.size[0] as f64, self.size[1] as f64);
             [
-                w / 2.0 + self.focal * dot(d, self.right) / z,
-                h * 0.52 - self.focal * dot(d, self.up) / z,
+                self.at[0] + self.focal * dot(d, self.right) / z,
+                self.at[1] - self.focal * dot(d, self.up) / z,
                 1.0 / z,
             ]
         })
@@ -1061,7 +1096,7 @@ pub(crate) struct Ground {
 /// Draw `tris` (world mm) from `view` into an image `size` pixels wide
 /// and high: the desk, the parts' shadows on it, then the parts.
 pub(crate) fn draw(tris: &[Tri], view: View, size: [usize; 2], ground: Ground) -> egui::ColorImage {
-    let cam = Camera::new(view, size);
+    let cam = Camera::new(view, size).fitted(tris);
     let mut cv = Canvas::new(size, ground.bg);
     const DESK: f64 = 1500.0;
     const TILES: usize = 12;
@@ -1194,8 +1229,10 @@ impl StandDrawing {
             pose,
             view: self.view,
             size: [px(rect.width()), px(rect.height())],
+            // Behind the desk, the desk's own colour: no far edge shows
+            // as a horizon at any size or view (Hugh 189 on #3223).
             ground: Ground {
-                bg: pal.card,
+                bg: pal.control,
                 desk: pal.control,
             },
         };

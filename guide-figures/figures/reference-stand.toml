@@ -1,7 +1,7 @@
 # Chapter 3d: the reference stand as the Set Up sheet draws it at 6D,
 # for a simulated stand (OTG_SIM_STAND): the Match step's drawing alone.
 output = "reference-stand.png"
-crop = [642, 270, 590, 500]
+crop = [513, 182, 896, 638]
 
 actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 411, 168], ["sleep", 3], ["click", 700, 510], ["sleep", 5], ["click", 867, 353], ["sleep", 6], ["click", 730, 488], ["sleep", 6], ["click", 868, 488], ["sleep", 8], ["drag", 900, 560, 1050, 560], ["sleep", 3]]
 

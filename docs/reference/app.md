@@ -2556,7 +2556,9 @@ its two ports so you know which lead to look at (nothing simulated, plan
 rotation servo's top and down its back, as on the owner's stand
 (#3216). The drawing is as big as the window lets it be: as tall as the
 sheet's other rows leave room for, and up to 1.4 times as wide (at 2560
-× 1440 about 1530 × 1080 points), never under 460 × 160. The view turns
+× 1440 about 1530 × 1080 points), never under 460 × 160, and the stand
+fills 85% of it across its narrower way, framed again at each view,
+on the desk's colour with no horizon. The view turns
 with the hand on a drag (the stand's near side follows it) and back on
 a double-click; the stand is jogged until it matches
 and **It Matches** keeps where both servos are as their 0°. **Jog**: a
