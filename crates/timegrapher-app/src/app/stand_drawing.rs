@@ -683,16 +683,17 @@ const LEAD_OUT: f64 = 8.0;
 const LEAD_ARC_R: f64 = 28.0;
 const LEAD_ARC_Y: f64 = 22.0;
 /// Where the lead comes in to the tilt servo's port: this far out along
-/// the port's way out (−X), mm.
+/// the port's way out (+X), mm.
 const LEAD_IN: f64 = 15.0;
 
 /// The lead's two ports, written with Y toward the user, as the model
 /// has them: the rotation servo's second port, at its back (level 0; the
-/// lead leaves it along −Y), and the tilt servo's port, on its side
-/// (level 1; the lead leaves it along −X).
+/// lead leaves it along −Y), and the tilt servo's port, on the side that
+/// is its top at 6 down (level 1; the lead leaves it along +X, up, as on
+/// the owner's stand, #3216).
 fn lead_port_points() -> [V3; 2] {
     use dims::*;
-    [[-5.0, -16.0, r() + 21.23], [-16.0, 45.5, h() + 5.0]]
+    [[-5.0, -16.0, r() + 21.23], [16.0, 45.5, h() + 5.0]]
 }
 
 /// The lead's two ends at `pose`, each a point and the way the lead
@@ -705,26 +706,29 @@ pub(crate) fn lead_ports(pose: Pose) -> [(V3, V3); 2] {
         let out = pose.place(flip([p[0] + n[0], p[1] + n[1], p[2] + n[2]]), lv);
         (at, unit(sub(out, at)))
     };
-    [end(p0, [0.0, -1.0, 0.0], 0), end(p1, [-1.0, 0.0, 0.0], 1)]
+    [end(p0, [0.0, -1.0, 0.0], 0), end(p1, [1.0, 0.0, 0.0], 1)]
 }
 
 /// The lead's centre line at `pose`, in one fixed shape with no state and
-/// nothing solved: out of the rotation servo's port at its back, round
-/// its side and forward (fixed, level 0), round the rotation axis on an
-/// arc as the rotation winds it, then forward and in to the tilt servo's
-/// port (turning with the rotation, level 1). Points every 2 mm or less.
+/// nothing solved: out of the rotation servo's port at its back, up and
+/// forward over its top (fixed, level 0), round the rotation axis on an
+/// arc as the rotation winds it, then forward and down in to the tilt
+/// servo's port on its top (turning with the rotation, level 1). At 6
+/// down, unwound, it arches over from one servo's top to the other's, as
+/// on the owner's stand (#3216). Points every 2 mm or less.
 pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
     use dims::*;
     let h = h();
     let [port0, port1] = lead_port_points();
-    let in_at = [port1[0] - LEAD_IN, port1[2] - h];
-    // The arc's ends, from the axis (x, z): toward the rotation port, and
-    // toward where the lead comes in to the tilt port.
+    let in_at = [port1[0] + LEAD_IN, port1[2] - h];
+    // The arc's ends, from the axis (x, z): straight above it, where the
+    // lead comes over the rotation servo's top, and toward where it comes
+    // in to the tilt port.
     let on_arc = |x: f64, z: f64| {
         let k = LEAD_ARC_R / x.hypot(z);
         [x * k, z * k]
     };
-    let a0 = on_arc(-LEAD_ARC_R, port0[2] - h);
+    let a0 = [0.0, LEAD_ARC_R];
     let a1 = on_arc(in_at[0], in_at[1]);
     let w0 = |p: V3| pose.place(flip(p), 0);
     let w1 = |p: V3| pose.place(flip(p), 1);
@@ -823,6 +827,16 @@ impl Pose {
 pub(crate) struct View {
     pub yaw_deg: f64,
     pub pitch_deg: f64,
+}
+
+/// `view` after a drag by `d` points: the stand turns with the hand, as
+/// if held, so its near side follows a drag left or right (#3216) and
+/// its top comes toward the eye on a drag down.
+pub(crate) fn dragged(view: View, d: Vec2) -> View {
+    View {
+        yaw_deg: view.yaw_deg - f64::from(d.x) * 0.4,
+        pitch_deg: (view.pitch_deg + f64::from(d.y) * 0.3).clamp(-5.0, 80.0),
+    }
 }
 
 /// From the front, a little to the right and above, as the user sits at
@@ -1135,9 +1149,7 @@ impl StandDrawing {
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         if resp.dragged() {
-            let d = resp.drag_delta();
-            self.view.yaw_deg += f64::from(d.x) * 0.4;
-            self.view.pitch_deg = (self.view.pitch_deg + f64::from(d.y) * 0.3).clamp(-5.0, 80.0);
+            self.view = dragged(self.view, resp.drag_delta());
         }
         if resp.double_clicked() {
             self.view = self.home;

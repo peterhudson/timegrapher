@@ -90,7 +90,7 @@ pub(super) fn held_view(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNa
     };
     let drawing = (s.held_drawing)
         .get_or_insert_with(|| StandDrawing::from_view(ui.ctx(), FROM_BEHIND_RIGHT));
-    let size = Vec2::new(SETUP_W, s.drawing_h);
+    let size = s.drawing_size;
     let pose = Pose {
         rotation_deg,
         tilt_deg,

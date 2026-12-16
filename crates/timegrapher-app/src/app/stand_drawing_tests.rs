@@ -158,7 +158,7 @@ fn the_lead_ends_at_its_ports_at_every_stop_and_at_the_limits() {
         assert!(dot(last, nb) > 0.99, "{p:?}: {last:?}");
         // The tilt servo's port turns with the rotation, so it is where
         // the rotation puts its point (level 1).
-        let port = p.place(flip([-16.0, 45.5, dims::h() + 5.0]), 1);
+        let port = p.place(flip([16.0, 45.5, dims::h() + 5.0]), 1);
         assert!(near(b, port), "{p:?}");
     }
 }
@@ -457,4 +457,30 @@ fn at_rest_the_numerals_read_12_3_6_9_the_right_way_round() {
     let bottom = group(&|d| d[2] < -8.0);
     let (b0, b1) = span(&bottom, 0);
     assert!(b1 - b0 < 4.0, "not one glyph at 6: {b0}..{b1}");
+}
+
+/// A drag turns the stand with the hand (#3216): dragged right, the side
+/// nearest the eye goes right on the screen and the far side left; dragged
+/// down, the eye rises over the top.
+#[test]
+fn the_stand_turns_with_the_hand_when_dragged() {
+    let size = [400, 300];
+    let target = [-15.0, -45.0, dims::h() - 60.0];
+    for view in [FRONT_RIGHT, FROM_BEHIND_RIGHT] {
+        let eye = Camera::new(view, size).eye;
+        let toward = unit([eye[0] - target[0], eye[1] - target[1], 0.0]);
+        let at = |k: f64| [0, 1, 2].map(|j| target[j] + k * toward[j]);
+        let x = |v: View, p: V3| Camera::new(v, size).project(p).unwrap()[0];
+        let turned = dragged(view, Vec2::new(10.0, 0.0));
+        assert!(
+            x(turned, at(60.0)) > x(view, at(60.0)),
+            "{view:?}: near side"
+        );
+        assert!(
+            x(turned, at(-60.0)) < x(view, at(-60.0)),
+            "{view:?}: far side"
+        );
+        let lower = dragged(view, Vec2::new(0.0, 10.0));
+        assert!(Camera::new(lower, size).eye[2] > eye[2], "{view:?}");
+    }
 }

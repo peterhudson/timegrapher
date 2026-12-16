@@ -126,7 +126,7 @@ pub(super) fn check_step(ui: &mut egui::Ui, s: &mut StandSetup, n: usize, names:
         tilt_deg: to.tilt_deg,
     };
     let drawing = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
-    let size = Vec2::new(SETUP_W, s.drawing_h);
+    let size = s.drawing_size;
     drawing.show(ui, pose, size).on_hover_text(
         "Where the stand should be now. Drag to turn the view; double-click to turn it back.",
     );
