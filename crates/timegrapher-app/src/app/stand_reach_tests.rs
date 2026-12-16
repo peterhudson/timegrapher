@@ -366,3 +366,25 @@ fn the_confirm_prompt_puts_the_question_just_above_its_answers() {
     let button = y("It's at CR, Cable Unwound");
     assert!(read < asked && asked < button, "{read} {asked} {button}");
 }
+
+/// On Reach with the held state not known, no drawing shows, so the
+/// sheet stays its own width and doesn't grow frame by frame toward the
+/// window's size (Vernon 322 on #3223); once known, the drawing takes
+/// the room.
+#[test]
+fn reach_with_no_held_state_keeps_the_sheet_its_own_size() {
+    let (mut s, _asked, _answer) = at_reach();
+    s.held_at = None;
+    let mut app = app_with(s);
+    let size = Vec2::new(2560.0, 1440.0);
+    let (_, sheet, _) = drawn(&mut app, size);
+    assert!(sheet.width() < SETUP_W + 60.0, "{sheet:?}");
+    let first = sheet;
+    let (_, again, _) = drawn(&mut app, size);
+    assert_eq!(again.size(), first.size(), "the sheet grew");
+    let (mut s, _asked, _answer) = at_reach();
+    s.drawing_size = Vec2::new(SETUP_W, DRAWING_MIN_H);
+    let mut app = app_with(s);
+    let (_, sheet, _) = drawn(&mut app, size);
+    assert!(sheet.width() > 1000.0, "{sheet:?}");
+}

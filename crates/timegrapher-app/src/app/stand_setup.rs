@@ -882,8 +882,7 @@ impl TimegrapherApp {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         let mut close = false;
-        let drawn =
-            matches!(s.step, Step::Match | Step::Check(_) | Step::Reach) || confirm_drawn(s);
+        let drawn = drawing_shown(s);
         let width = match drawn {
             true => s.drawing_size.x,
             false => SETUP_W,
@@ -1025,6 +1024,18 @@ fn confirm_line(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
         }
     });
     ui.add_space(4.0);
+}
+
+/// Whether the sheet shows a drawing now, so it is sized to the window:
+/// Match's and Check's always; Reach's and the confirm's only while the
+/// held state is known, since without it nothing is drawn (Vernon 322 on
+/// #3223).
+fn drawing_shown(s: &StandSetup) -> bool {
+    match s.step {
+        Step::Match | Step::Check(_) => true,
+        Step::Reach => s.held_at.is_some(),
+        _ => confirm_drawn(s),
+    }
 }
 
 /// The held state is drawn over the question: while it waits for the

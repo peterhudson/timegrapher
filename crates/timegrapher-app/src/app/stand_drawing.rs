@@ -676,21 +676,22 @@ impl Model {
 const LEAD_R: f64 = 2.5;
 /// How far the lead runs straight out of the rotation servo's port, mm.
 const LEAD_OUT: f64 = 8.0;
-/// The lead's way round the rotation axis: an arc this far from the axis
-/// (clear of every part that turns with the rotation, which reach 21 mm)
-/// in the plane this far toward the user (between the rotation servo's
-/// front face, 16, and the next part that turns, 26), mm.
+/// The lead's way round the rotation axis: on a cylinder this far from
+/// the axis (clear of every part that turns with the rotation, which
+/// reach 21 mm), winding round it between these two distances toward the
+/// user (from just in front of the rotation servo's front face, 16, to
+/// well short of the tilt port, at 45.5, so it bends in gently), mm.
 const LEAD_ARC_R: f64 = 28.0;
-const LEAD_ARC_Y: f64 = 22.0;
+const LEAD_WRAP: [f64; 2] = [18.5, 30.0];
 
 /// The lead's two ports, written with Y toward the user, as the model
 /// has them: the rotation servo's second port, at its back (level 0; the
 /// lead leaves it along −Y), and the tilt servo's port, on the side that
-/// is its top at 6 down (level 1; the lead leaves it along +X, up, as on
-/// the owner's stand, #3216).
+/// is its top at 6 down, at the middle of that face (level 1; the lead
+/// leaves it along +X, up, as on the owner's stand, #3216).
 fn lead_port_points() -> [V3; 2] {
     use dims::*;
-    [[-5.0, -16.0, r() + 21.23], [16.0, 45.5, h() + 5.0]]
+    [[-5.0, -16.0, r() + 21.23], [16.0, 45.5, h()]]
 }
 
 /// The lead's two ends at `pose`, each a point and the way the lead
@@ -708,80 +709,77 @@ pub(crate) fn lead_ports(pose: Pose) -> [(V3, V3); 2] {
 
 /// The lead's centre line at `pose`, in one fixed shape with no state and
 /// nothing solved: out of the rotation servo's port at its back, up and
-/// forward over its top (fixed, level 0), round the rotation axis on an
-/// arc as the rotation winds it, then forward and down in to the tilt
+/// forward over its top (fixed, level 0), then on a cylinder round the
+/// rotation axis, winding as the rotation winds it, and in to the tilt
 /// servo's port on its top (turning with the rotation, level 1). At 6
-/// down, unwound, it arches over from one servo's top to the other's, as
-/// on the owner's stand (#3216). Points every 2 mm or less.
+/// down it is unwound: one arch in one plane from one servo's top to the
+/// other's, as on the owner's stand (#3216). It winds on the cylinder
+/// smoothly, leaving the run over the top and coming to the run in along
+/// them, so it has no corner and never folds back. Points every 2 mm or
+/// less.
 pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
     use dims::*;
     let h = h();
+    let r = LEAD_ARC_R;
     let [port0, port1] = lead_port_points();
-    // Where the lead comes in to the tilt servo's port, out along the
-    // port's way out (+X): on the arc's circle, so it runs straight on
-    // from the arc's end to there with no step.
-    let in_z = port1[2] - h;
-    let in_at = [(LEAD_ARC_R * LEAD_ARC_R - in_z * in_z).sqrt(), in_z];
-    // The arc's ends, from the axis (x, z): straight above it, where the
-    // lead comes over the rotation servo's top, and toward where it comes
-    // in to the tilt port.
-    let on_arc = |x: f64, z: f64| {
-        let k = LEAD_ARC_R / x.hypot(z);
-        [x * k, z * k]
-    };
-    let a0 = [0.0, LEAD_ARC_R];
-    let a1 = on_arc(in_at[0], in_at[1]);
     let w0 = |p: V3| pose.place(flip(p), 0);
     let w1 = |p: V3| pose.place(flip(p), 1);
+    // Out of the rotation port, up behind the servo to straight above the
+    // axis, and forward over its top to where the wrap starts.
     let mut corners = vec![
         w0(port0),
         w0([port0[0], port0[1] - LEAD_OUT, port0[2]]),
-        w0([a0[0], port0[1] - LEAD_OUT, h + a0[1]]),
+        w0([0.0, port0[1] - LEAD_OUT, h + r]),
+        w0([0.0, LEAD_WRAP[0], h + r]),
     ];
-    // The arc, in the world: its angle about the axis from the fixed end
-    // to the end that turns. At rest it takes the short way; the rotation
-    // winds it on from there, as the lead winds.
+    // The wrap, in the world: its angle about the axis from the fixed end
+    // to the end that turns, unwound at rest; the rotation winds it on
+    // from there, as the lead winds.
     let angle = |p: V3| (p[2] - h).atan2(p[0]);
-    let (start, end) = (
-        w0([a0[0], LEAD_ARC_Y, h + a0[1]]),
-        w1([a1[0], LEAD_ARC_Y, h + a1[1]]),
-    );
+    let start = corners[3];
+    let wrap_end = [r, LEAD_WRAP[1], h];
     let rest = timegrapher_core::stand::setup::rest_pose().rotation_deg;
     let at_rest = Pose {
         rotation_deg: rest,
         tilt_deg: pose.tilt_deg,
     };
-    let end_at_rest = at_rest.place(flip([a1[0], LEAD_ARC_Y, h + a1[1]]), 1);
     let pi = std::f64::consts::PI;
-    let short = (angle(end_at_rest) - angle(start) + pi).rem_euclid(2.0 * pi) - pi;
-    let sweep = short - (pose.rotation_deg - rest).to_radians();
-    let from = angle(start);
-    // Where the arc goes on at angle `t`: a unit long, or shorter on a
-    // short arc, so a bend's pull along it reaches no further than half
-    // the arc and the lead doesn't swing out before it.
-    let pull = (sweep.abs() * LEAD_ARC_R / LEAD_BEND).min(1.0);
-    let tangent = |t: f64| {
-        let s = sweep.signum() * pull;
-        [-t.sin() * s, 0.0, t.cos() * s]
-    };
-    // Onto the arc and off it, the lead bends on a curve that meets the
-    // arc along it (a cubic Bézier), so no corner shows where they join.
-    let onto = corners[corners.len() - 1];
-    let into = along(start, onto, bend_reach(start, onto));
-    corners.extend(bend(into, start, tangent(from), true));
-    let n = (sweep.abs() * LEAD_ARC_R / 2.0).ceil().max(1.0) as usize;
+    let unwound = angle(at_rest.place(flip(wrap_end), 1)) - angle(start);
+    let unwound = (unwound + pi).rem_euclid(2.0 * pi) - pi;
+    let sweep = unwound - (pose.rotation_deg - rest).to_radians();
+    let (from, end) = (angle(start), w1(wrap_end));
+    // Along the axis evenly, round it on a smooth step: no turn at either
+    // end, so the wrap leaves one straight run and joins the next along
+    // them. Its steps are kept to 1.5 mm at the steepest.
+    let (y0, y1) = (start[1], end[1]);
+    let n = ((sweep.abs() * r * 1.5 + (y1 - y0).abs()) / 1.5)
+        .ceil()
+        .max(1.0) as usize;
     for i in 1..n {
-        let t = from + sweep * i as f64 / n as f64;
-        corners.push([LEAD_ARC_R * t.cos(), start[1], h + LEAD_ARC_R * t.sin()]);
+        let t = i as f64 / n as f64;
+        let a = from + sweep * t * t * (3.0 - 2.0 * t);
+        corners.push([r * a.cos(), y0 + (y1 - y0) * t, h + r * a.sin()]);
     }
-    let in_point = w1([in_at[0], port1[1], h + in_at[1]]);
-    let off = along(end, in_point, bend_reach(end, in_point));
-    corners.extend(bend(off, end, tangent(from + sweep), false));
-    corners.extend([in_point, w1(port1)]);
-    // Its bends off the arc rounded, as a lead bends: out of the rotation
-    // port, over that servo's top and down into the tilt port.
-    let last = corners.len() - 2;
-    let corners = rounded(&corners, &[1, 2, last]);
+    corners.push(end);
+    // From the wrap's end, on along the axis and round in to the tilt
+    // port along its way out, on one curve (a cubic Bézier).
+    let port = w1(port1);
+    let k = LEAD_BEND;
+    let p1 = [end[0], end[1] + k * (y1 - y0).signum(), end[2]];
+    let p2 = w1([port1[0] + k, port1[1], port1[2]]);
+    corners.extend((1..=24).map(|i| {
+        let t = f64::from(i) / 24.0;
+        let u = 1.0 - t;
+        [0, 1, 2].map(|j| {
+            u * u * u * end[j]
+                + 3.0 * u * u * t * p1[j]
+                + 3.0 * u * t * t * p2[j]
+                + t * t * t * port[j]
+        })
+    }));
+    // Its bends rounded, as a lead bends: out of the rotation port and
+    // over that servo's top.
+    let corners = rounded(&corners, &[1, 2]);
     // Every straight piece cut to 2 mm or less.
     let mut path = vec![corners[0]];
     for w in corners.windows(2) {
@@ -808,42 +806,6 @@ fn along(a: V3, b: V3, k: f64) -> V3 {
 fn bend_reach(c: V3, o: V3) -> f64 {
     let d = sub(o, c);
     (LEAD_BEND / dot(d, d).sqrt()).min(0.5)
-}
-
-/// The bend between `straight`, a point on a straight piece, and `on`,
-/// an end of the arc, where the arc runs along `tangent`: its points in
-/// order, from `straight` to `on` when `onto`, else from `on` to
-/// `straight`. It leaves the straight piece along it and meets the arc
-/// along the arc. In sixteen pieces: it turns tighter than a corner's.
-fn bend(straight: V3, on: V3, tangent: V3, onto: bool) -> Vec<V3> {
-    let d = sub(on, straight);
-    let k = dot(d, d).sqrt() / 2.0;
-    let (p0, p1, p2, p3) = match onto {
-        true => (
-            straight,
-            along(straight, on, 0.5),
-            [0, 1, 2].map(|j| on[j] - tangent[j] * k),
-            on,
-        ),
-        false => (
-            on,
-            [0, 1, 2].map(|j| on[j] + tangent[j] * k),
-            along(straight, on, 0.5),
-            straight,
-        ),
-    };
-    (0..=16)
-        .map(|i| {
-            let t = f64::from(i) / 16.0;
-            let u = 1.0 - t;
-            [0, 1, 2].map(|j| {
-                u * u * u * p0[j]
-                    + 3.0 * u * u * t * p1[j]
-                    + 3.0 * u * t * t * p2[j]
-                    + t * t * t * p3[j]
-            })
-        })
-        .collect()
 }
 
 /// `corners` with each one at `bends` made a curve: from [`LEAD_BEND`]

@@ -2554,7 +2554,8 @@ user's Position Names setting), to scale from the dimensioned model on
 its two ports so you know which lead to look at (nothing simulated, plan
 #3198): out of the top of the tilt servo and arching over to the
 rotation servo's top and down its back, as on the owner's stand
-(#3216). The drawing is as big as the window lets it be: as tall as the
+(#3216); the rotation winds it smoothly round the axis on a cylinder
+in front of the rotation servo, so it never folds back. The drawing is as big as the window lets it be: as tall as the
 sheet's other rows leave room for, and up to 1.4 times as wide (at 2560
 × 1440 about 1530 × 1080 points), never under 460 × 160, and the stand
 fills 85% of it across its narrower way, framed again at each view,
@@ -2566,12 +2567,12 @@ row per servo, Rotation (**Anticlockwise**, **Clockwise**) and Tilt
 (**Clamp Away From You**, **Clamp Toward You**); **Step** 0.1°, 1°, 5° or
 15° a press; **Speed** Slow, Medium or Fast for a button or arrow key
 held, which keeps moving until let go (← and → the rotation, ↑ and ↓ the
-tilt; Space stops). **Check** (its drawing turned back to the home view, whatever Match's was
-dragged to, as its question is from the front) turns the rotation 45° clockwise, as seen
+tilt; Space stops). **Check** turns the rotation 45° clockwise, as seen
 from the front, then the tilt 45° clamp toward you, the drawing showing
 where each should be, and asks: **Yes** goes on; **It Went the Other
 Way** turns it back, flips that servo's direction and moves it again;
-**Something Else** goes back to Motors. **Reach** (#3099) draws the
+**Something Else** goes back to Motors. Check's drawing starts from the
+home view, whatever Match's was dragged to. **Reach** (#3099) draws the
 stand as the software holds it (`held_view`, the one place the held
 state is drawn), from behind on the right (yaw 140°, pitch 25°, back to
 that on a double-click), and reads it back under the drawing in core's
