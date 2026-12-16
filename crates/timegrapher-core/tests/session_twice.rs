@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use timegrapher_core::audio::write_wav;
 use timegrapher_core::confidence::Reading;
+use timegrapher_core::cores::on_every_core;
 use timegrapher_core::session::{self, Position, PositionRow};
 use timegrapher_core::stream::{analyze_file, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -118,13 +119,29 @@ fn a_stop_read_twice_keeps_its_pm() {
 /// inside 12H's first visit and one inside 6H over a knock: every stop read keeps both
 /// ±s, and 12H's figures read twice fall within 1.96 ± of their centre
 /// over the seeds in at least 10 of 12 (about 95% each).
+///
+/// A knock masked by hand stays out of every stop's ± (#1624): with
+/// [`MASKS`] over a knock, each row's amplitude and beat error ± are
+/// within 15% of the same take's with no knock, seeds 1 to 6. A pool cut
+/// by no masks at all reads the knock and widens the 3H, 6H and 9H ±s by
+/// up to 83%.
+///
+/// Both checks read the same 24 takes (seeds 1 to 12, steady and
+/// knocked), each made and analysed once, side by side (Norm on #3212).
 #[test]
 fn a_stop_read_twice_covers_on_null_and_gapped_seeds() {
+    let cases: Vec<(u64, bool)> = (1..=12u64)
+        .flat_map(|seed| [(seed, false), (seed, true)])
+        .collect();
+    let logs = on_every_core(&cases, |&(seed, bumped)| take(seed, bumped));
+    let log = |seed: u64, bumped: bool| {
+        let i = cases.iter().position(|&c| c == (seed, bumped)).unwrap();
+        &logs[i]
+    };
     for masked in [vec![], MASKS.to_vec()] {
         let mut read = Vec::new();
         for seed in 1..=12u64 {
-            let log = take(seed, !masked.is_empty());
-            let twice = rows(&log, &masked, Position::H12);
+            let twice = rows(log(seed, !masked.is_empty()), &masked, Position::H12);
             for r in &twice {
                 let Some(m) = &r.measurement else { continue };
                 let c = m.confidence.expect("a watch heard");
@@ -147,18 +164,9 @@ fn a_stop_read_twice_covers_on_null_and_gapped_seeds() {
             );
         }
     }
-}
-
-/// A knock masked by hand stays out of every stop's ± (#1624): with
-/// [`MASKS`] over a knock, each row's amplitude and beat error ± are
-/// within 15% of the same take's with no knock, seeds 1 to 6. A pool cut
-/// by no masks at all reads the knock and widens the 3H, 6H and 9H ±s by
-/// up to 83%.
-#[test]
-fn a_knock_masked_by_hand_stays_out_of_every_stops_pm() {
     for seed in 1..=6u64 {
-        let quiet = rows(&take(seed, false), &MASKS, Position::H12);
-        let knocked = rows(&take(seed, true), &MASKS, Position::H12);
+        let quiet = rows(log(seed, false), &MASKS, Position::H12);
+        let knocked = rows(log(seed, true), &MASKS, Position::H12);
         for p in [Position::H12, Position::H3, Position::H6, Position::H9] {
             let (a, b, ..) = pms(&quiet, p);
             let (c, d, ..) = pms(&knocked, p);

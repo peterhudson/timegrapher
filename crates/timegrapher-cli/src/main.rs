@@ -1043,27 +1043,6 @@ enum StandAction {
         #[command(flatten)]
         which: StandController,
     },
-    /// The tilt cable's wind: how far each matched stand's rotation has
-    /// turned from 6 down through every full turn, clockwise as seen from
-    /// the front positive. Until it is known, a stand's moves wait and its
-    /// rotation jogs only guarded steps of at most 1°; the tilt jogs as
-    /// ever. Moves nothing.
-    Wind {
-        /// One of the stand's servos' bus IDs, when several stands on the
-        /// controller are matched.
-        #[arg(long)]
-        id: Option<u8>,
-        /// The cable wind you see, degrees: one of those listed to
-        /// confirm (the tilt cable shows the full turns).
-        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite, conflicts_with = "at_6_down")]
-        confirm: Option<f64>,
-        /// You jogged the rotation back to 6 down (at most 1° a step),
-        /// the tilt cable wrapped round nothing: the cable wind is 0.
-        #[arg(long = "at-6-down")]
-        at_6_down: bool,
-        #[command(flatten)]
-        which: StandController,
-    },
 }
 
 #[derive(Subcommand)]
@@ -1676,7 +1655,6 @@ fn table_command(c: Command) -> Result<(), String> {
 /// `stand`: its action and the controller it names.
 fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
     use stand_cmd::Action;
-    use timegrapher_core::stand::bench::WindConfirm;
     let (a, which) = match action {
         StandAction::List => (Action::List, None),
         StandAction::Read {
@@ -1717,19 +1695,6 @@ fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
         StandAction::SetBusId { id, to, which } => (Action::SetBusId { id, to }, which.controller),
         StandAction::Wiggle { id, times, which } => {
             (Action::Wiggle { id, times }, which.controller)
-        }
-        StandAction::Wind {
-            id,
-            confirm,
-            at_6_down,
-            which,
-        } => {
-            let how = match (confirm, at_6_down) {
-                (Some(deg), _) => WindConfirm::Seen(deg),
-                (None, true) => WindConfirm::AtRest,
-                (None, false) => WindConfirm::Show,
-            };
-            (Action::Wind { how, id }, which.controller)
         }
     };
     stand_cmd::run(a, which.as_deref(), json)
@@ -1999,12 +1964,25 @@ pub fn clock_json(ppm: f64, from: &str, card_rate: Option<f64>) -> serde_json::V
 
 #[cfg(feature = "live")]
 fn run_devices(json: bool) -> Result<(), String> {
+    use timegrapher_core::capture::{kept_id, kept_mic_sure};
     let devs = timegrapher_core::capture::list()?;
     if json {
+        // Each input with the id a station keeps it by (#3220) and
+        // whether that id surely names it.
+        let rows: Vec<serde_json::Value> = devs
+            .iter()
+            .map(|d| {
+                let mut row = serde_json::to_value(d).unwrap_or_default();
+                let key = kept_id(&d.id);
+                row["sure"] = kept_mic_sure(&devs, &key, &[]).into();
+                row["kept_id"] = key.into();
+                row
+            })
+            .collect();
         return output::print(
             "devices",
             serde_json::json!({ "host": timegrapher_core::capture::host() }),
-            &serde_json::json!({ "devices": devs }),
+            &serde_json::json!({ "devices": rows }),
         );
     }
     if devs.is_empty() {
@@ -2017,6 +1995,12 @@ fn run_devices(json: bool) -> Result<(), String> {
             if d.is_default { "  (default)" } else { "" }
         );
         println!("    id {}", d.id);
+        let key = kept_id(&d.id);
+        if key != d.id {
+            println!("    kept as {key}");
+        } else if !kept_mic_sure(&devs, &key, &[]) {
+            println!("    kept by a name another input shares");
+        }
         for c in &d.supported {
             let rate = if c.min_sample_rate == c.max_sample_rate {
                 format!("{} Hz", c.min_sample_rate)

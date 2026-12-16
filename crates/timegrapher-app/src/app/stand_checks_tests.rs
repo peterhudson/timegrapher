@@ -44,8 +44,24 @@ fn matched() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
     (s, asked, answer)
 }
 
+/// Check asks what the move did as seen from the front, so its drawing
+/// starts from the drawing's own view, however Match's was turned
+/// (Walter 227 on #3223).
 #[test]
-fn check_moves_rotation_then_tilt_then_reach_then_limits() {
+fn check_draws_from_the_home_view_whatever_match_was_turned_to() {
+    let (mut s, _asked, _answer) = matched();
+    let ctx = egui::Context::default();
+    let mut drawing = StandDrawing::new(&ctx);
+    let home = drawing.view();
+    drawing.drag(Vec2::new(200.0, 40.0));
+    assert_ne!(drawing.view(), home);
+    s.drawing = Some(drawing);
+    s.check(0);
+    assert_eq!(s.drawing.as_ref().map(StandDrawing::view), Some(home));
+}
+
+#[test]
+fn check_moves_rotation_then_tilt_then_limits() {
     let (mut s, asked, answer) = matched();
     s.check(0);
     assert_eq!(asks(&asked), vec![Ask::Check(Role::Rotation)]);
@@ -61,16 +77,8 @@ fn check_moves_rotation_then_tilt_then_reach_then_limits() {
     done(&mut s, &answer);
     s.seen(Role::Tilt, Seen::Yes);
     done(&mut s, &answer);
-    // Then the Reach step (#3099, Norm 201), and Limits after it.
-    assert_eq!(
-        asks(&asked),
-        vec![Ask::Seen(Role::Tilt, Seen::Yes), Ask::ReachStep(true)]
-    );
-    done(&mut s, &answer);
-    assert_eq!((s.step, s.busy), (Step::Reach, None));
-    s.enter(Step::Limits);
-    assert_eq!(asks(&asked), vec![Ask::ReachStep(false)]);
-    done(&mut s, &answer);
+    // Then Limits: no Reach step (plan #3198).
+    assert_eq!(asks(&asked), vec![Ask::Seen(Role::Tilt, Seen::Yes)]);
     assert_eq!((s.step, s.busy), (Step::Limits, None));
 }
 
@@ -165,7 +173,7 @@ fn a_new_sheet_starts_from_the_reference_limits() {
         s.ends.text[0],
         ["−163.75".to_string(), "186.25".to_string()]
     );
-    assert_eq!(s.ends.text[1], ["−90".to_string(), "90".to_string()]);
+    assert_eq!(s.ends.text[1], ["−95".to_string(), "95".to_string()]);
     let limits = s.ends.limits();
     assert_eq!(limits, Some(StandLimits::REFERENCE));
     assert!(reach(&limits.unwrap(), PositionNames::Crown).is_ok());
@@ -287,6 +295,37 @@ fn check_and_limits_fit_a_short_window() {
             small.contains_rect(sheet),
             "{step:?}: {sheet:?} in {small:?}"
         );
+    }
+}
+
+/// Check's drawing is sized to the window as Match's is: after a big
+/// window, a smaller one still holds the whole sheet (Vernon 322 on
+/// #3223).
+#[test]
+fn check_follows_the_window_down_after_a_big_one() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, _answer) = matched();
+    s.step = Step::Check(0);
+    app.stands.setup = Some(s);
+    let mut sheet = egui::Rect::NOTHING;
+    for size in [Vec2::new(2560.0, 1440.0), Vec2::new(1000.0, 700.0)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+            sheet = ctx
+                .memory(|m| m.area_rect(egui::Id::new("set up a stand")))
+                .expect("the sheet is shown");
+        }
+        if size.x > 2000.0 {
+            assert!(sheet.width() > 1000.0, "{sheet:?}: not sized to the window");
+        } else {
+            assert!(screen.contains_rect(sheet), "{sheet:?} in {screen:?}");
+        }
     }
 }
 

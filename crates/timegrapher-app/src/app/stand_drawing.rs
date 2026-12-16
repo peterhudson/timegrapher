@@ -676,23 +676,22 @@ impl Model {
 const LEAD_R: f64 = 2.5;
 /// How far the lead runs straight out of the rotation servo's port, mm.
 const LEAD_OUT: f64 = 8.0;
-/// The lead's way round the rotation axis: an arc this far from the axis
-/// (clear of every part that turns with the rotation, which reach 21 mm)
-/// in the plane this far toward the user (between the rotation servo's
-/// front face, 16, and the next part that turns, 26), mm.
+/// The lead's way round the rotation axis: on a cylinder this far from
+/// the axis (clear of every part that turns with the rotation, which
+/// reach 21 mm), winding round it between these two distances toward the
+/// user (from just in front of the rotation servo's front face, 16, to
+/// well short of the tilt port, at 45.5, so it bends in gently), mm.
 const LEAD_ARC_R: f64 = 28.0;
-const LEAD_ARC_Y: f64 = 22.0;
-/// Where the lead comes in to the tilt servo's port: this far out along
-/// the port's way out (−X), mm.
-const LEAD_IN: f64 = 15.0;
+const LEAD_WRAP: [f64; 2] = [18.5, 30.0];
 
 /// The lead's two ports, written with Y toward the user, as the model
 /// has them: the rotation servo's second port, at its back (level 0; the
-/// lead leaves it along −Y), and the tilt servo's port, on its side
-/// (level 1; the lead leaves it along −X).
+/// lead leaves it along −Y), and the tilt servo's port, on the side that
+/// is its top at 6 down, at the middle of that face (level 1; the lead
+/// leaves it along +X, up, as on the owner's stand, #3216).
 fn lead_port_points() -> [V3; 2] {
     use dims::*;
-    [[-5.0, -16.0, r() + 21.23], [-16.0, 45.5, h() + 5.0]]
+    [[-5.0, -16.0, r() + 21.23], [16.0, 45.5, h()]]
 }
 
 /// The lead's two ends at `pose`, each a point and the way the lead
@@ -705,59 +704,82 @@ pub(crate) fn lead_ports(pose: Pose) -> [(V3, V3); 2] {
         let out = pose.place(flip([p[0] + n[0], p[1] + n[1], p[2] + n[2]]), lv);
         (at, unit(sub(out, at)))
     };
-    [end(p0, [0.0, -1.0, 0.0], 0), end(p1, [-1.0, 0.0, 0.0], 1)]
+    [end(p0, [0.0, -1.0, 0.0], 0), end(p1, [1.0, 0.0, 0.0], 1)]
 }
 
 /// The lead's centre line at `pose`, in one fixed shape with no state and
-/// nothing solved: out of the rotation servo's port at its back, round
-/// its side and forward (fixed, level 0), round the rotation axis on an
-/// arc as the rotation winds it, then forward and in to the tilt servo's
-/// port (turning with the rotation, level 1). Points every 2 mm or less.
+/// nothing solved: out of the rotation servo's port at its back, up and
+/// forward over its top (fixed, level 0), then on a cylinder round the
+/// rotation axis, winding as the rotation winds it, and in to the tilt
+/// servo's port on its top (turning with the rotation, level 1). At 6
+/// down it is unwound: one arch in one plane from one servo's top to the
+/// other's, as on the owner's stand (#3216). It winds on the cylinder
+/// smoothly, leaving the run over the top and coming to the run in along
+/// them, so it has no corner and never folds back. Points every 2 mm or
+/// less.
 pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
     use dims::*;
     let h = h();
+    let r = LEAD_ARC_R;
     let [port0, port1] = lead_port_points();
-    let in_at = [port1[0] - LEAD_IN, port1[2] - h];
-    // The arc's ends, from the axis (x, z): toward the rotation port, and
-    // toward where the lead comes in to the tilt port.
-    let on_arc = |x: f64, z: f64| {
-        let k = LEAD_ARC_R / x.hypot(z);
-        [x * k, z * k]
-    };
-    let a0 = on_arc(-LEAD_ARC_R, port0[2] - h);
-    let a1 = on_arc(in_at[0], in_at[1]);
     let w0 = |p: V3| pose.place(flip(p), 0);
     let w1 = |p: V3| pose.place(flip(p), 1);
+    // Out of the rotation port, up behind the servo to straight above the
+    // axis, and forward over its top to where the wrap starts.
     let mut corners = vec![
         w0(port0),
         w0([port0[0], port0[1] - LEAD_OUT, port0[2]]),
-        w0([a0[0], port0[1] - LEAD_OUT, h + a0[1]]),
-        w0([a0[0], LEAD_ARC_Y, h + a0[1]]),
+        w0([0.0, port0[1] - LEAD_OUT, h + r]),
+        w0([0.0, LEAD_WRAP[0], h + r]),
     ];
-    // The arc, in the world: its angle about the axis from the fixed end
-    // to the end that turns. At rest it takes the short way; the rotation
-    // winds it on from there, as the lead winds.
+    // The wrap, in the world: its angle about the axis from the fixed end
+    // to the end that turns, unwound at rest; the rotation winds it on
+    // from there, as the lead winds.
     let angle = |p: V3| (p[2] - h).atan2(p[0]);
-    let (start, end) = (
-        w0([a0[0], LEAD_ARC_Y, h + a0[1]]),
-        w1([a1[0], LEAD_ARC_Y, h + a1[1]]),
-    );
+    let start = corners[3];
+    let wrap_end = [r, LEAD_WRAP[1], h];
     let rest = timegrapher_core::stand::setup::rest_pose().rotation_deg;
     let at_rest = Pose {
         rotation_deg: rest,
         tilt_deg: pose.tilt_deg,
     };
-    let end_at_rest = at_rest.place(flip([a1[0], LEAD_ARC_Y, h + a1[1]]), 1);
     let pi = std::f64::consts::PI;
-    let short = (angle(end_at_rest) - angle(start) + pi).rem_euclid(2.0 * pi) - pi;
-    let sweep = short - (pose.rotation_deg - rest).to_radians();
-    let from = angle(start);
-    let n = (sweep.abs() * LEAD_ARC_R / 2.0).ceil().max(1.0) as usize;
+    let unwound = angle(at_rest.place(flip(wrap_end), 1)) - angle(start);
+    let unwound = (unwound + pi).rem_euclid(2.0 * pi) - pi;
+    let sweep = unwound - (pose.rotation_deg - rest).to_radians();
+    let (from, end) = (angle(start), w1(wrap_end));
+    // Along the axis evenly, round it on a smooth step: no turn at either
+    // end, so the wrap leaves one straight run and joins the next along
+    // them. Its steps are kept to 1.5 mm at the steepest.
+    let (y0, y1) = (start[1], end[1]);
+    let n = ((sweep.abs() * r * 1.5 + (y1 - y0).abs()) / 1.5)
+        .ceil()
+        .max(1.0) as usize;
     for i in 1..n {
-        let t = from + sweep * i as f64 / n as f64;
-        corners.push([LEAD_ARC_R * t.cos(), start[1], h + LEAD_ARC_R * t.sin()]);
+        let t = i as f64 / n as f64;
+        let a = from + sweep * t * t * (3.0 - 2.0 * t);
+        corners.push([r * a.cos(), y0 + (y1 - y0) * t, h + r * a.sin()]);
     }
-    corners.extend([end, w1([in_at[0], port1[1], h + in_at[1]]), w1(port1)]);
+    corners.push(end);
+    // From the wrap's end, on along the axis and round in to the tilt
+    // port along its way out, on one curve (a cubic Bézier).
+    let port = w1(port1);
+    let k = LEAD_BEND;
+    let p1 = [end[0], end[1] + k * (y1 - y0).signum(), end[2]];
+    let p2 = w1([port1[0] + k, port1[1], port1[2]]);
+    corners.extend((1..=24).map(|i| {
+        let t = f64::from(i) / 24.0;
+        let u = 1.0 - t;
+        [0, 1, 2].map(|j| {
+            u * u * u * end[j]
+                + 3.0 * u * u * t * p1[j]
+                + 3.0 * u * t * t * p2[j]
+                + t * t * t * port[j]
+        })
+    }));
+    // Its bends rounded, as a lead bends: out of the rotation port and
+    // over that servo's top.
+    let corners = rounded(&corners, &[1, 2]);
     // Every straight piece cut to 2 mm or less.
     let mut path = vec![corners[0]];
     for w in corners.windows(2) {
@@ -769,6 +791,45 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
         }
     }
     path
+}
+
+/// How far back from a corner the lead's bend starts, at most, mm.
+const LEAD_BEND: f64 = 10.0;
+
+/// The point `k` of the way from `a` to `b`.
+fn along(a: V3, b: V3, k: f64) -> V3 {
+    [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * k)
+}
+
+/// How far from the corner `c` toward `o` a bend starts: [`LEAD_BEND`],
+/// at most half the piece, as a fraction of it.
+fn bend_reach(c: V3, o: V3) -> f64 {
+    let d = sub(o, c);
+    (LEAD_BEND / dot(d, d).sqrt()).min(0.5)
+}
+
+/// `corners` with each one at `bends` made a curve: from [`LEAD_BEND`]
+/// before it (at most half the piece) to as far after it, drawn toward
+/// the corner (a quadratic Bézier), in eight pieces.
+fn rounded(corners: &[V3], bends: &[usize]) -> Vec<V3> {
+    let mut out = Vec::with_capacity(corners.len() + 8 * bends.len());
+    for (i, &c) in corners.iter().enumerate() {
+        if !bends.contains(&i) || i == 0 || i + 1 == corners.len() {
+            out.push(c);
+            continue;
+        }
+        let (prev, next) = (corners[i - 1], corners[i + 1]);
+        let (from, to) = (
+            along(c, prev, bend_reach(c, prev)),
+            along(c, next, bend_reach(c, next)),
+        );
+        for k in 0..=8 {
+            let t = f64::from(k) / 8.0;
+            let (u, v) = (along(from, c, t), along(c, to, t));
+            out.push(along(u, v, t));
+        }
+    }
+    out
 }
 
 /// Everything drawn at `pose`: the stand's parts and the lead.
@@ -825,6 +886,16 @@ pub(crate) struct View {
     pub pitch_deg: f64,
 }
 
+/// `view` after a drag by `d` points: the stand turns with the hand, as
+/// if held, so its near side follows a drag left or right (#3216) and
+/// its top comes toward the eye on a drag down.
+pub(crate) fn dragged(view: View, d: Vec2) -> View {
+    View {
+        yaw_deg: view.yaw_deg - f64::from(d.x) * 0.4,
+        pitch_deg: (view.pitch_deg + f64::from(d.y) * 0.3).clamp(-5.0, 80.0),
+    }
+}
+
 /// From the front, a little to the right and above, as the user sits at
 /// the stand matching it: the dial and the servo stack both show (the
 /// model's spec asks for front-right, yaw ~52°, pitch ~22°; nearer the
@@ -835,14 +906,6 @@ pub(crate) const FRONT_RIGHT: View = View {
 };
 const YAW: f64 = 30.0;
 const PITCH: f64 = 16.0;
-
-/// From behind, on the user's right, and above: the held state drawn for
-/// the person to compare, where the tilt cable shows (Hugh 177 on #3099;
-/// from the front the silver tube hides it).
-pub(crate) const FROM_BEHIND_RIGHT: View = View {
-    yaw_deg: 140.0,
-    pitch_deg: 25.0,
-};
 
 /// The eye's distance from what it looks at, mm, and the lens's zoom (as
 /// a fraction of the image's smaller side): the preview's.
@@ -859,8 +922,14 @@ struct Camera {
     right: V3,
     up: V3,
     focal: f64,
+    /// The pixel the line of sight falls on.
+    at: [f64; 2],
     size: [usize; 2],
 }
+
+/// How much of the drawing's room the stand fills, across its narrower
+/// way (Hugh 189 on #3223: the pixels go to what is matched).
+const FILL: f64 = 0.85;
 
 impl Camera {
     fn new(view: View, size: [usize; 2]) -> Camera {
@@ -882,8 +951,38 @@ impl Camera {
             right,
             up,
             focal: size[0].min(size[1]) as f64 * ZOOM,
+            at: [size[0] as f64 / 2.0, size[1] as f64 * 0.52],
             size,
         }
+    }
+
+    /// The camera zoomed and moved across so that `tris` fill [`FILL`] of
+    /// the image across their narrower way, centred: the eye stays where
+    /// the view puts it, so a drag still turns the stand, and the stand
+    /// stays framed whichever way it is turned.
+    fn fitted(mut self, tris: &[Tri]) -> Camera {
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in tris.iter().flat_map(|t| t.p) {
+            let d = sub(p, self.eye);
+            let z = dot(d, self.fwd);
+            if z > 1.0 {
+                let uv = [dot(d, self.right) / z, dot(d, self.up) / z];
+                for i in 0..2 {
+                    lo[i] = lo[i].min(uv[i]);
+                    hi[i] = hi[i].max(uv[i]);
+                }
+            }
+        }
+        if lo[0] >= hi[0] || lo[1] >= hi[1] {
+            return self;
+        }
+        let (w, h) = (self.size[0] as f64, self.size[1] as f64);
+        self.focal = FILL * (w / (hi[0] - lo[0])).min(h / (hi[1] - lo[1]));
+        self.at = [
+            w / 2.0 - self.focal * (lo[0] + hi[0]) / 2.0,
+            h / 2.0 + self.focal * (lo[1] + hi[1]) / 2.0,
+        ];
+        self
     }
 
     /// The pixel `p` falls on, and its inverse depth; `None` behind the eye.
@@ -891,10 +990,9 @@ impl Camera {
         let d = sub(p, self.eye);
         let z = dot(d, self.fwd);
         (z > 1.0).then(|| {
-            let (w, h) = (self.size[0] as f64, self.size[1] as f64);
             [
-                w / 2.0 + self.focal * dot(d, self.right) / z,
-                h * 0.52 - self.focal * dot(d, self.up) / z,
+                self.at[0] + self.focal * dot(d, self.right) / z,
+                self.at[1] - self.focal * dot(d, self.up) / z,
                 1.0 / z,
             ]
         })
@@ -1014,7 +1112,7 @@ pub(crate) struct Ground {
 /// Draw `tris` (world mm) from `view` into an image `size` pixels wide
 /// and high: the desk, the parts' shadows on it, then the parts.
 pub(crate) fn draw(tris: &[Tri], view: View, size: [usize; 2], ground: Ground) -> egui::ColorImage {
-    let cam = Camera::new(view, size);
+    let cam = Camera::new(view, size).fitted(tris);
     let mut cv = Canvas::new(size, ground.bg);
     const DESK: f64 = 1500.0;
     const TILES: usize = 12;
@@ -1130,17 +1228,32 @@ impl StandDrawing {
         }
     }
 
+    /// The view now, for tests.
+    #[cfg(test)]
+    pub(crate) fn view(&self) -> View {
+        self.view
+    }
+
+    /// The view after a drag by `d`, as [`Self::show`] turns it, for tests.
+    #[cfg(test)]
+    pub(crate) fn drag(&mut self, d: Vec2) {
+        self.view = dragged(self.view, d);
+    }
+
+    /// Turn the view back to where it started, as a double click does.
+    pub(crate) fn turn_home(&mut self) {
+        self.view = self.home;
+    }
+
     /// The stand at `pose`, `size` points, in `ui`; dragging turns the
     /// view, a double click turns it back.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         if resp.dragged() {
-            let d = resp.drag_delta();
-            self.view.yaw_deg += f64::from(d.x) * 0.4;
-            self.view.pitch_deg = (self.view.pitch_deg + f64::from(d.y) * 0.3).clamp(-5.0, 80.0);
+            self.view = dragged(self.view, resp.drag_delta());
         }
         if resp.double_clicked() {
-            self.view = self.home;
+            self.turn_home();
         }
         let ppp = ui.ctx().pixels_per_point();
         let px = |v: f32| ((v * ppp).round() as usize).max(2);
@@ -1149,8 +1262,10 @@ impl StandDrawing {
             pose,
             view: self.view,
             size: [px(rect.width()), px(rect.height())],
+            // Behind the desk, the desk's own colour: no far edge shows
+            // as a horizon at any size or view (Hugh 189 on #3223).
             ground: Ground {
-                bg: pal.card,
+                bg: pal.control,
                 desk: pal.control,
             },
         };
