@@ -380,3 +380,33 @@ fn every_stand_on_a_board_kept_again_moves_with_it() {
     assert_eq!(from.kept_again(&from, &to), Some(to.clone()));
     assert_eq!(id(2, 3, 4).kept_again(&from, &to), None);
 }
+
+/// Kept again, a stand's board is re-keyed in the stands' settings file
+/// too, every stand on it, the others left as they are; a store with no
+/// stand on that board isn't written (Vernon 330 on #3235).
+#[test]
+fn keeping_a_stand_again_rekeys_the_stands_file() {
+    let dir = std::env::temp_dir().join(format!("otg-keep-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("stands.json");
+    let only_a = [usb_board("/dev/ttyUSB0", "1-2")];
+    let old = StandId::new(tty("/dev/ttyUSB0"), 1, 2);
+    let new_key = ControllerKey::UsbPort("1-2".into());
+    // No file: nothing written, the new id given.
+    let kept = keep_again_at(&only_a, &old, Some(&p)).unwrap();
+    assert_eq!(kept, Some(StandId::new(new_key.clone(), 1, 2)));
+    assert!(!p.exists());
+    StandStore::update_at(&p, |s| {
+        s.set(StandSettings::new(old.controller.clone(), 2, 1));
+        s.set(StandSettings::new(old.controller.clone(), 4, 3));
+        s.set(StandSettings::new(tty("/dev/ttyUSB1"), 2, 1));
+        Ok(())
+    })
+    .unwrap();
+    keep_again_at(&only_a, &old, Some(&p)).unwrap();
+    let store = StandStore::load_from(&p).unwrap();
+    let kept: Vec<&ControllerKey> = store.stands.iter().map(|s| &s.controller).collect();
+    assert_eq!(kept, [&new_key, &new_key, &tty("/dev/ttyUSB1")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

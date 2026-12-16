@@ -351,18 +351,27 @@ fn listed_in(infos: &[ControllerInfo], kept: &[StandId], linux: bool) -> Listed 
 /// it stays as it is.
 pub fn keep_again(id: &StandId) -> Result<Option<StandId>, String> {
     let infos = port::list().map_err(|e| e.to_string())?;
-    let Some(to) = key_again(&infos, id) else {
+    keep_again_at(&infos, id, super::store::path().as_deref())
+}
+
+/// [`keep_again`] on the controllers `infos`, with the stands' settings
+/// at `path`.
+fn keep_again_at(
+    infos: &[ControllerInfo],
+    id: &StandId,
+    path: Option<&std::path::Path>,
+) -> Result<Option<StandId>, String> {
+    let Some(to) = key_again(infos, id) else {
         return Ok(None);
     };
-    let (path, store, unreadable) = load_store();
-    if let Some(e) = unreadable {
-        return Err(e);
-    }
-    if let Some(p) = path.filter(|_| store.stands.iter().any(|s| s.controller == id.controller)) {
-        StandStore::update_at(&p, |s| {
-            s.rekey(&id.controller, &to);
-            Ok(())
-        })?;
+    if let Some(p) = path {
+        let store = StandStore::load_from(p)?;
+        if store.stands.iter().any(|s| s.controller == id.controller) {
+            StandStore::update_at(p, |s| {
+                s.rekey(&id.controller, &to);
+                Ok(())
+            })?;
+        }
     }
     Ok(Some(StandId {
         controller: to,

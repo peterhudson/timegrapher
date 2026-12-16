@@ -38,13 +38,12 @@ impl TimegrapherApp {
     pub(super) fn stations_kept(&self) -> Vec<Station> {
         let mut kept = self.stations.clone();
         for (i, s) in kept.iter_mut().enumerate() {
-            s.mic = self
-                .station_mic(i)
-                .map(|m| match s.kept_as.as_deref() == Some(m) {
+            s.mic = self.station_mic(i).map(|m| {
+                match self.stands.pairing.read_mics.iter().any(|r| r == m) {
                     true => m.to_string(),
                     false => capture::kept_id(m),
-                });
-            s.kept_as = None;
+                }
+            });
             if let Some(b) = self.bench_of_station(i) {
                 s.panes = Some(b.panes_view.kept());
             }
@@ -102,9 +101,9 @@ impl TimegrapherApp {
             }],
             false => kept,
         };
-        for s in &mut self.stations {
-            s.kept_as = s.mic.clone();
-        }
+        self.stands.pairing.read_mics = (self.stations.iter())
+            .filter_map(|s| s.mic.clone())
+            .collect();
         // Kept before colours (#3225): each takes the next, in order.
         for i in 0..self.stations.len() {
             if self.stations[i].colour.is_none() {
@@ -251,17 +250,13 @@ impl TimegrapherApp {
     /// A new station, as [`Self::add_station`] names and colours it, on
     /// microphone `mic`: its place.
     pub(super) fn add_station_on(&mut self, mic: Option<String>) -> usize {
-        let n = (1..)
-            .find(|n| {
-                let name = Station::named(*n).name;
-                !(0..self.stations.len()).any(|j| self.station_title(j) == name)
-            })
-            .unwrap_or(1);
+        let titles: Vec<String> = (0..self.stations.len())
+            .map(|j| self.station_title(j))
+            .collect();
         let new = self.stations.len();
         self.stations.push(Station {
             mic,
-            colour: Some(Tape::next(&self.stations)),
-            ..Station::named(n)
+            ..next_station(&titles, &self.stations)
         });
         applog::info(&format!("station added: {}", self.station_title(new)));
         new
@@ -594,6 +589,19 @@ const KINDS: [&str; 2] = ["Mic Stand", "Cradle Mic"];
 /// The Kind menu's width, measured to hold the wider of its words with
 /// its arrow, so the group's width never changes with the pick (Walter
 /// 228).
+/// The station added after `stations`, shown as `titles`: the first
+/// "Station N" no station is shown as, in the next colour. Add Station and
+/// the pairing screen's new stations both name theirs by it (#3220).
+pub(super) fn next_station(titles: &[String], stations: &[Station]) -> Station {
+    let n = (1..)
+        .find(|n| !titles.contains(&Station::named(*n).name))
+        .unwrap_or(1);
+    Station {
+        colour: Some(Tape::next(stations)),
+        ..Station::named(n)
+    }
+}
+
 fn kind_w(ui: &egui::Ui) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let s = ui.spacing();

@@ -20,6 +20,7 @@ use super::stand_find::{Heard, Mic};
 use super::*;
 use crate::settings::Tape;
 use std::time::Instant;
+use timegrapher_core::capture::InputDevice;
 use timegrapher_core::stand::pairing::{self, Kept, Listed, StandId, LIST_EVERY_S};
 
 /// The pairing screen, and what decides when it opens.
@@ -31,6 +32,11 @@ pub(crate) struct Pairing {
     /// Keeps a sure stand by its board's own key: [`pairing::keep_again`],
     /// another in tests.
     rekey: fn(&StandId) -> Result<Option<StandId>, String>,
+    /// Lists the inputs again, so a microphone plugged in since is offered:
+    /// [`recording::inputs::list`], none in tests unless given.
+    inputs: fn() -> Option<Vec<InputDevice>>,
+    /// When the inputs were last listed while the screen is open.
+    inputs_at: Option<Instant>,
     /// When the ports were last listed.
     listed_at: Option<Instant>,
     /// The ports listed last; `None` before the first listing (launch).
@@ -44,6 +50,11 @@ pub(crate) struct Pairing {
     pub(super) tiles: Vec<Tile>,
     /// The stands Pair and Set Up still has to set up, in turn.
     set_up_next: Vec<StandId>,
+    /// The microphones as the settings kept them, while no Check or sure
+    /// launch has said a station's is surely that one (#3220): each is
+    /// written back as it was. Any other is written by where it is
+    /// plugged in ([`capture::kept_id`]).
+    pub(super) read_mics: Vec<String>,
 }
 
 impl Default for Pairing {
@@ -62,12 +73,19 @@ impl Default for Pairing {
             } else {
                 pairing::keep_again
             },
+            inputs: if cfg!(test) {
+                || None
+            } else {
+                || recording::inputs::list().ok()
+            },
+            inputs_at: None,
             listed_at: None,
             ports: None,
             asked: false,
             checks: Vec::new(),
             tiles: Vec::new(),
             set_up_next: Vec::new(),
+            read_mics: Vec::new(),
         }
     }
 }
@@ -203,7 +221,7 @@ impl TimegrapherApp {
         let Some(mic) = self.station_mic(i) else {
             return false;
         };
-        if self.stations[i].kept_as.as_deref() != Some(mic) {
+        if !self.stands.pairing.read_mics.iter().any(|r| r == mic) {
             return false;
         }
         let others: Vec<&str> = (0..self.stations.len())
@@ -236,7 +254,7 @@ impl TimegrapherApp {
     /// where they are plugged in from now on, and every other stand on its
     /// board by its new key too.
     fn keep_pair(&mut self, i: usize) {
-        self.stations[i].kept_as = None;
+        self.mic_sure(i);
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
@@ -260,6 +278,14 @@ impl TimegrapherApp {
         }
     }
 
+    /// Station `i`'s microphone is surely the one it has: written by where
+    /// it is plugged in from now on.
+    fn mic_sure(&mut self, i: usize) {
+        if let Some(m) = self.station_mic(i).map(str::to_string) {
+            self.stands.pairing.read_mics.retain(|r| *r != m);
+        }
+    }
+
     /// Open the pairing screen and look for the stands.
     pub(super) fn open_pairing(&mut self) {
         let listed = self.listed();
@@ -268,6 +294,7 @@ impl TimegrapherApp {
         p.open = true;
         p.checks = checks;
         p.tiles.clear();
+        self.relist_inputs();
         self.look_for_stands();
     }
 
@@ -317,6 +344,7 @@ impl TimegrapherApp {
             .filter_map(|&k| tiles.get(k))
             .map(|t| t.id.clone())
             .collect();
+        self.relist_inputs();
         let mics = self.pairing_mics();
         if mics.is_empty() {
             return;
@@ -335,12 +363,28 @@ impl TimegrapherApp {
 
     /// The microphones Find would listen on now: every free one, with the
     /// microphones of the stations whose pair a tile checks.
-    fn pairing_mics(&self) -> Vec<(Mic, String)> {
-        let checking: Vec<StandId> = (self.stands.pairing.tiles.iter())
+    pub(super) fn pairing_mics(&self) -> Vec<(Mic, String)> {
+        let tiles = &self.stands.pairing.tiles;
+        let checking: Vec<StandId> = (tiles.iter())
             .filter(|t| t.check.is_some())
             .map(|t| t.id.clone())
             .collect();
-        self.find_mics(&checking, false)
+        // A microphone another tile was heard on is that tile's: Wiggle
+        // Again never pairs two stands with it (Vernon 330).
+        let held = |m: &Mic| (tiles.iter()).any(|t| t.state == State::Heard(Heard::On(m.clone())));
+        (self.find_mics(&checking, false).into_iter())
+            .filter(|(m, _)| !held(m))
+            .collect()
+    }
+
+    /// List the inputs again, so a microphone plugged in since is offered
+    /// (Vernon 330): as the screen opens, before Find, and every
+    /// [`LIST_EVERY_S`] while it is open and Find isn't listening.
+    fn relist_inputs(&mut self) {
+        self.stands.pairing.inputs_at = Some(Instant::now());
+        if let Some(devices) = (self.stands.pairing.inputs)() {
+            self.inputs_listed(devices);
+        }
     }
 
     /// Pick by Hand: keep the stands heard, then open Settings › Stations
@@ -411,7 +455,7 @@ impl TimegrapherApp {
                 continue;
             }
             self.pair_found(i, &t.id);
-            self.stations[i].kept_as = None;
+            self.mic_sure(i);
             fresh.push(t.id);
         }
         self.stands.pairing.open = false;
@@ -466,6 +510,12 @@ impl TimegrapherApp {
             return;
         }
         self.poll_stands(ctx);
+        let every = Duration::from_secs_f64(LIST_EVERY_S);
+        let due = (self.stands.pairing.inputs_at).is_none_or(|t| t.elapsed() >= every);
+        if due && !self.stands.find.running() {
+            self.relist_inputs();
+            ctx.request_repaint_after(every);
+        }
         let window = ctx.content_rect();
         let inner = window.shrink(if window.width() >= WIDE { 32.0 } else { 12.0 });
         let frame = egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(20));
@@ -624,24 +674,17 @@ impl TimegrapherApp {
 
     /// The names Pair gives the new stations, in turn: "Station N" by the
     /// first numbers no station is shown as.
-    fn new_station_names(&self) -> std::vec::IntoIter<(String, Tape)> {
+    pub(super) fn new_station_names(&self) -> std::vec::IntoIter<(String, Tape)> {
         let mut taken: Vec<String> = (0..self.stations.len())
             .map(|j| self.station_title(j))
             .collect();
-        let mut colours: Vec<Station> = self.stations.clone();
+        let mut added: Vec<Station> = self.stations.clone();
         let mut out = Vec::new();
         for _ in 0..self.stands.pairing.tiles.len() {
-            let n = (1..)
-                .find(|n| !taken.contains(&Station::named(*n).name))
-                .unwrap_or(1);
-            let name = Station::named(n).name;
-            let tape = Tape::next(&colours);
-            taken.push(name.clone());
-            colours.push(Station {
-                colour: Some(tape),
-                ..Station::named(n)
-            });
-            out.push((name, tape));
+            let s = super::stations::next_station(&taken, &added);
+            taken.push(s.name.clone());
+            out.push((s.name.clone(), s.colour.unwrap_or(Tape::ALL[0])));
+            added.push(s);
         }
         out.into_iter()
     }

@@ -177,7 +177,6 @@ impl TimegrapherApp {
             .collect();
         for (i, id) in found {
             *self.station_mic_mut(i) = Some(id);
-            self.stations[i].kept_as = None;
         }
         let there = self
             .bench

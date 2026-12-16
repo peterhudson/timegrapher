@@ -6,6 +6,7 @@ use crate::app::stand_find::tests::{finish, heard_on, on};
 use crate::app::stand_find::Finds;
 use crate::app::stand_row::tests::{sim_stand, two_found};
 use crate::app::tests::{painted_text, queued_capture, themed};
+use crate::settings::Tape;
 use std::sync::Mutex;
 use timegrapher_core::capture::InputDevice;
 use timegrapher_core::stand::find::Finding;
@@ -37,9 +38,9 @@ fn app_with(
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.recording.devices_listed = true;
     app.bench.recording.device = mic.map(Into::into);
-    app.stations[0].kept_as = mic.map(Into::into);
     app.stations[0].stand = stand;
     app.stands.pairing = Pairing::with(lister, rekey);
+    app.stands.pairing.read_mics = mic.map(Into::into).into_iter().collect();
     app
 }
 
@@ -49,6 +50,18 @@ fn tick(app: &mut TimegrapherApp) {
     app.stands.finding = None;
     app.stands.pairing.listed_at = None;
     app.pairing_tick(&egui::Context::default());
+}
+
+/// A USB microphone on card `Mic{n}`.
+fn usb(n: usize) -> InputDevice {
+    InputDevice {
+        id: format!("alsa:hw:CARD=Mic{n},DEV=0"),
+        name: format!("Mic{n}"),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    }
 }
 
 fn never(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
@@ -129,7 +142,7 @@ fn one_microphone_and_one_stand_pair_with_no_move() {
     assert!(!app.stands.find.running());
     app.pair_heard(false);
     assert_eq!(app.stations[0].stand, Some(sim_stand(1)));
-    assert_eq!(app.stations[0].kept_as, None, "sure now");
+    assert!(app.stands.pairing.read_mics.is_empty(), "sure now");
 }
 
 /// The one microphone listening (Listen When the App Opens) still takes
@@ -191,7 +204,7 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
     app.pair_heard(false);
     assert_eq!(*CHECK_KEPT.lock().unwrap(), [sim_stand(1)]);
     assert_eq!(app.stations[0].stand, Some(sim_stand(1)));
-    assert_eq!(app.stations[0].kept_as, None);
+    assert!(app.stands.pairing.read_mics.is_empty());
 }
 
 /// A station listening keeps its stand unmoved: its Check tile says so,
@@ -218,14 +231,6 @@ fn a_station_listening_is_not_moved() {
 /// A microphone no station has that hears a stand gets a new station.
 #[test]
 fn a_microphone_no_station_has_gets_a_new_station() {
-    let usb = |n: usize| InputDevice {
-        id: format!("alsa:hw:CARD=Mic{n},DEV=0"),
-        name: format!("Mic{n}"),
-        manufacturer: None,
-        is_default: false,
-        default_config: None,
-        supported: Vec::new(),
-    };
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
     app.bench.recording.devices = vec![usb(1), usb(2)];
     // The microphones heard_on pairs each stand with: none is a station's.
@@ -254,7 +259,14 @@ fn a_microphone_no_station_has_gets_a_new_station() {
     app.stands_found(found(2));
     app.find_pairs(&[0, 1]);
     finish(&mut app);
+    // The names and colours the tiles show are the ones Pair gives.
+    let shown: Vec<(String, Tape)> = app.new_station_names().collect();
+    assert_eq!(shown[0].0, "Station 2");
     app.pair_heard(false);
+    assert_eq!(
+        [&shown[0], &shown[1]].map(|(n, t)| (n.clone(), Some(*t))),
+        [1, 2].map(|i| (app.stations[i].name.clone(), app.stations[i].colour))
+    );
     assert_eq!(app.stations.len(), 3);
     assert_eq!(app.stations[1].stand, Some(sim_stand(1)));
     assert_eq!(app.stations[2].stand, Some(sim_stand(2)));
@@ -483,4 +495,223 @@ fn pair_and_set_up_stops_a_quick_listen_to_set_up() {
     assert!(!app.station_listening(0), "the Quick Listen stopped");
     assert!(app.stands.setup.is_some(), "Set Up opened");
     let _ = std::fs::remove_dir_all(base);
+}
+
+static PLUGGED: Mutex<Vec<InputDevice>> = Mutex::new(Vec::new());
+
+/// A USB microphone plugged in while the screen is open is offered: the
+/// inputs are listed again (Vernon 330 on #3235).
+#[test]
+fn a_microphone_plugged_in_while_the_screen_is_open_is_offered() {
+    let mut app = app_with(None, None, |_| Listed::default(), |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    app.stands.pairing.inputs = || Some(PLUGGED.lock().unwrap().clone());
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    painted(&mut app);
+    assert!(app.pairing_mics().is_empty());
+    PLUGGED.lock().unwrap().push(usb(1));
+    app.stands.pairing.inputs_at = None;
+    painted(&mut app);
+    let ids: Vec<String> = app.pairing_mics().into_iter().map(|(_, id)| id).collect();
+    assert_eq!(ids, ["alsa:hw:CARD=Mic1,DEV=0"]);
+}
+
+/// Always hears the stand on the first microphone offered.
+fn first(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+    Ok(Finding::Paired(timegrapher_core::stand::find::Pairing {
+        input: 0,
+        rise_db: 7.0,
+        chance_db: 1.1,
+        next: None,
+    }))
+}
+
+/// Wiggle Again never pairs a second stand with a microphone another tile
+/// was heard on: a free one or a station's (Vernon 330 on #3235).
+#[test]
+fn wiggle_again_leaves_out_a_microphone_another_tile_heard() {
+    let mut app = app_with(None, None, |_| Listed::default(), |_| Ok(None));
+    app.bench.recording.devices = vec![usb(1), usb(2)];
+    app.stands.find = Finds::with(first);
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    let x = Mic::Free("alsa:hw:CARD=Mic1,DEV=0".into());
+    app.pairing_heard(&sim_stand(1), Heard::On(x));
+    app.pairing_heard(&sim_stand(2), Heard::CouldntTell);
+    app.find_pairs(&[1]);
+    finish(&mut app);
+    assert_eq!(
+        app.stands.pairing.tiles[1].state,
+        State::Heard(Heard::On(Mic::Free("alsa:hw:CARD=Mic2,DEV=0".into())))
+    );
+
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.add_station_on(Some("mic-b".into()));
+    app.stands.find = Finds::with(first);
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    app.pairing_heard(&sim_stand(1), Heard::On(Mic::Station(0)));
+    app.pairing_heard(&sim_stand(2), Heard::CouldntTell);
+    app.find_pairs(&[1]);
+    finish(&mut app);
+    assert_eq!(
+        app.stands.pairing.tiles[1].state,
+        State::Heard(Heard::On(Mic::Station(1)))
+    );
+}
+
+static TWIN_KEPT: Mutex<Vec<StandId>> = Mutex::new(Vec::new());
+
+/// A stand surely its own, but its microphone a card kept by number
+/// beside another station's: the pair is unsure, so the screen opens with
+/// a Check tile and the launch doesn't keep it again (Vernon 330).
+#[test]
+fn a_sure_stand_with_an_unsure_microphone_is_a_check() {
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: false,
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    fn rekey(id: &StandId) -> Result<Option<StandId>, String> {
+        TWIN_KEPT.lock().unwrap().push(id.clone());
+        Ok(None)
+    }
+    let card = |n: usize| InputDevice {
+        id: format!("alsa:hw:CARD={n},DEV=0"),
+        name: "USB Audio".into(),
+        ..usb(n)
+    };
+    let mut app = app_with(
+        Some("alsa:hw:CARD=1,DEV=0"),
+        Some(sim_stand(1)),
+        sure,
+        rekey,
+    );
+    app.bench.recording.devices = vec![card(1), card(2)];
+    app.add_station_on(Some("alsa:hw:CARD=2,DEV=0".into()));
+    app.stands
+        .pairing
+        .read_mics
+        .push("alsa:hw:CARD=2,DEV=0".into());
+    assert!(app.mic_unsure(0));
+    tick(&mut app);
+    assert!(app.stands.pairing.open);
+    assert!(TWIN_KEPT.lock().unwrap().is_empty(), "not kept at launch");
+    app.stands_found(found(1));
+    assert_eq!(app.stands.pairing.tiles[0].check, Some(0));
+}
+
+/// A Check tile is never paired at once, even with one free microphone.
+#[test]
+fn a_check_tile_is_never_paired_at_once() {
+    let mut app = app_with(
+        Some("mic-a"),
+        Some(sim_stand(1)),
+        |_| Listed::default(),
+        |_| Ok(None),
+    );
+    app.stands.pairing.open = true;
+    app.stands.pairing.checks = vec![sim_stand(1)];
+    app.stands_found(found(1));
+    let tile = &app.stands.pairing.tiles[0];
+    assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
+}
+
+/// A cradle's microphone is never offered to Find: nothing sits it on a
+/// stand.
+#[test]
+fn a_cradles_microphone_is_not_offered() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    let c = app.add_station_on(Some("mic-c".into()));
+    app.stations[c].cradle = true;
+    let mics: Vec<Mic> = app
+        .find_mics(&[], false)
+        .into_iter()
+        .map(|(m, _)| m)
+        .collect();
+    assert_eq!(mics, [Mic::Station(0)]);
+}
+
+/// Pair and Set Up sets up the first tile's stand first, then the next.
+#[test]
+fn pair_and_set_up_takes_the_stands_in_tile_order() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.add_station_on(Some("mic-b".into()));
+    app.stands.pairing.open = true;
+    app.stands_found(two_found());
+    app.pairing_heard(&sim_stand(1), Heard::On(Mic::Station(1)));
+    app.pairing_heard(&sim_stand(2), Heard::On(Mic::Station(0)));
+    app.pair_heard(true);
+    app.set_up_next(&egui::Context::default());
+    assert_eq!(
+        app.stands.pairing.set_up_next,
+        [sim_stand(2)],
+        "Stand A first"
+    );
+}
+
+static LISTED_OPEN: Mutex<usize> = Mutex::new(0);
+
+/// While the screen is open, the ports aren't listed.
+#[test]
+fn the_ports_are_not_listed_while_the_screen_is_open() {
+    fn counted(kept: &[StandId]) -> Listed {
+        *LISTED_OPEN.lock().unwrap() += 1;
+        nothing_listed(kept)
+    }
+    let mut app = app_with(None, None, counted, |_| Ok(None));
+    app.stands.pairing.open = true;
+    tick(&mut app);
+    assert_eq!(*LISTED_OPEN.lock().unwrap(), 0);
+}
+
+/// Stop and Find on a watch's take stops it, then finds its stand.
+#[test]
+fn stop_and_find_stops_the_take_then_finds() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: false,
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
+    app.stands.find = Finds::with(|id, mics| Ok(heard_on(id, mics)));
+    let base = std::env::temp_dir().join(format!("otg-app-pairing-stop-{}", std::process::id()));
+    let _tx = queued_capture(&mut app, &base);
+    tick(&mut app);
+    app.stands_found(found(1));
+    assert_eq!(app.stands.pairing.tiles[0].state, State::Listening(0));
+    app.stop_and_find(0, 0);
+    assert!(!app.station_listening(0));
+    finish(&mut app);
+    assert_eq!(
+        app.stands.pairing.tiles[0].state,
+        State::Heard(Heard::On(Mic::Station(0)))
+    );
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A microphone read from the settings is unsure until a pair says so,
+/// and written back exactly as it was read until then.
+#[test]
+fn a_microphone_read_back_is_kept_as_read_until_sure() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.add_station_on(Some("alsa:hw:CARD=X,DEV=0".into()));
+    let kept = app.settings();
+    let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+    back.apply_settings(kept);
+    assert!(back
+        .stands
+        .pairing
+        .read_mics
+        .iter()
+        .any(|m| m == "alsa:hw:CARD=X,DEV=0"));
+    assert_eq!(
+        back.stations_kept()[1].mic.as_deref(),
+        Some("alsa:hw:CARD=X,DEV=0")
+    );
 }

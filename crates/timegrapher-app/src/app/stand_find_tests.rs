@@ -120,9 +120,12 @@ fn each_stand_goes_to_the_station_that_hears_it_on_pair() {
         app.stations.iter().all(|s| s.stand.is_none()),
         "not before Pair"
     );
+    // Stand B picked on Station 2 meanwhile, from its Stand menu.
+    app.stations[1].stand = Some(sim_stand(2));
     app.pair_heard(false);
     assert_eq!(app.stations[2].stand, Some(sim_stand(1)));
     assert_eq!(app.stations[0].stand, Some(sim_stand(2)));
+    assert_eq!(app.stations[1].stand, None, "one stand, one station");
     assert!(!app.stands.pairing.open);
     // Kept with the settings, as a stand picked from the menu is.
     let kept = app.stations_kept();
