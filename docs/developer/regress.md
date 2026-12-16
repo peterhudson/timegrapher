@@ -167,7 +167,7 @@ parsed is an error and is not replaced.
 
 The `regress (engine)` job in `.github/workflows/ci.yml` checks out the public
 corpus at the full commit in its `CORPUS_REVISION` setting, currently
-`5b68061691ce0249b1ce499f5dbb883d74364df5`. It verifies the checkout's actual
+`646bb479d91561b3624a27224b472cd6c36b93fe`. It verifies the checkout's actual
 commit and records that commit, the engine revision and `corpus.json`'s SHA-256
 in the job log and summary before fetching audio. New corpus commits therefore
 do not silently change an existing engine revision's CI inputs.

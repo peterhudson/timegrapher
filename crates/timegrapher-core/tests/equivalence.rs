@@ -20,7 +20,7 @@ use timegrapher_core::longterm::LongConfig;
 use timegrapher_core::measure::{Caveat, NoWatchReason};
 use timegrapher_core::periodicity::standard_wheels;
 use timegrapher_core::session::{self, Measurement};
-use timegrapher_core::stream::{analyze_file, BeatLog, StreamConfig};
+use timegrapher_core::stream::{analyze_file, analyze_samples, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The regress margins: what counts as the same reading.
@@ -399,6 +399,169 @@ fn live_matches_analyze_on_real_takes() {
         assert_none(&what, missing(&r, &m));
         assert_none(&what, live_vs_session(&r, &m));
     }
+}
+
+/// The reporter's NH35 of #3197, whose beats each have a sound louder
+/// than the drop after them, at its lift of 53°, as recorded (96 kHz) and
+/// resampled here to 48 kHz and 44.1 kHz (in memory; Felix on #3206):
+/// pushed live with its figures read as a file, as the app's screen shows
+/// them until the template is built again, opened (its log replayed) and
+/// saved (`session`), the whole take reads the same figures within the
+/// regress margins, and its amplitude, both sides joined, reads 250° to
+/// 290° in each, with the beats steady (jitter under 120 µs, the rate of
+/// each 10 s within 2 s/d of the whole take's); each side reads steady in
+/// its 2 s windows, all but a few; and stopped, the Tick Tock Profile
+/// reads each side as the cards do. Where the drop is is decided once for
+/// both sides by the first pass and carried to every later read, so live
+/// and a saved read decide it alike (Norm on #3197 and #3206). At 34 s
+/// the take ends before the template is built again. Runs where
+/// `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn live_opened_and_saved_read_the_nh35_alike() {
+    for path in corpus_takes(&["nh35_DU_34s"]) {
+        let a = load(&path).unwrap();
+        for rate in [a.sample_rate, 48_000, 44_100] {
+            let what = format!("{} at {rate} Hz", path.display());
+            let samples = resample(&a.samples, a.sample_rate, rate);
+            nh35_reads_alike(&what, &samples, rate, |cfg| {
+                if rate == a.sample_rate {
+                    analyze_file(&path, cfg, |_| {}).unwrap()
+                } else {
+                    analyze_samples(&samples, rate, cfg)
+                }
+            });
+        }
+    }
+}
+
+/// [`live_opened_and_saved_read_the_nh35_alike`] for the NH35's sound
+/// `samples` at `rate`, read saved by `saved`.
+fn nh35_reads_alike(
+    what: &str,
+    samples: &[f32],
+    rate: u32,
+    saved: impl Fn(&StreamConfig) -> BeatLog,
+) {
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.amplitude.lift_deg = 53.0;
+    let mut live = LiveAnalyzer::new(rate, cfg.clone()).with_figures_as_file();
+    let mut own = LiveAnalyzer::new(rate, cfg);
+    for (k, c) in samples.chunks(rate as usize / 10).enumerate() {
+        live.push(c);
+        own.push(c);
+        // Live's own beats steady, on its template from the first seconds,
+        // which doesn't look back (Norm on #3206), and no card blanked.
+        if k >= 150 && k % 50 == 0 {
+            let t = k / 10;
+            let jitter = own.reading(10.0).jitter_us;
+            let jitter = jitter.unwrap_or_else(|| panic!("{what}: live's own jitter at {t} s"));
+            assert!(
+                jitter < 120.0,
+                "{what}: live's own jitter {jitter} µs at {t} s"
+            );
+            let shown = live.reading(10.0).amplitude_deg;
+            assert!(shown.is_some(), "{what}: no amplitude card at {t} s");
+        }
+    }
+    assert!(live.reads_as_file(), "{what}: the figures read as a file");
+    // Stopped, the Tick Tock Profile is cut from the read the stopped
+    // figures come from, so it reads each side as they do, not on live's
+    // own template from the first seconds (Norm on #3206).
+    let mut stopped = live.clone();
+    stopped.settle();
+    for p in stopped.tick_profiles() {
+        let d = p.as_ref().and_then(|p| p.amplitude_deg);
+        let d = d.unwrap_or_else(|| panic!("{what}: the stopped profile reads"));
+        assert!((265.0..305.0).contains(&d), "{what}: stopped profile {d}");
+    }
+    let mut scfg = StreamConfig::default();
+    scfg.analysis.amplitude.lift_deg = 53.0;
+    let log = saved(&scfg);
+    let opened = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+    let end = live.reading(log.duration_s).time_s;
+    let from = live.breaks().iter().chain(&log.jumps).copied();
+    let from = from.filter(|&b| b < end).fold(0.0, f64::max);
+    let m = session::measure(&log, None, from, end);
+    let what = format!("{what} over {from:.2} to {end:.2} s");
+    for (how, r) in [
+        ("live", live.reading_at(end, end - from)),
+        ("opened", opened.reading_at(end, end - from)),
+    ] {
+        eprintln!(
+            "{what}: {how} amplitude {:?} against saved {:?}, jitter {:?} µs",
+            r.amplitude_deg, m.amplitude_deg, r.jitter_us
+        );
+        assert_none(&format!("{what}, {how}"), missing(&r, &m));
+        assert_none(&format!("{what}, {how}"), live_vs_session(&r, &m));
+        let amp = r.amplitude_deg.unwrap();
+        assert!((250.0..290.0).contains(&amp), "{what}, {how}: {amp}");
+        let jitter = r.jitter_us.unwrap();
+        assert!(jitter < 120.0, "{what}, {how}: jitter {jitter} µs");
+    }
+    // The beats steady: the rate of each 10 s near the whole take's, not
+    // split between two sounds (Walter on #3206).
+    let whole = opened.reading_at(end, end - from).rate_s_per_day.unwrap();
+    for t in (2..=(end / 5.0) as usize).map(|k| 5.0 * k as f64) {
+        let r = opened.reading_at(t, 10.0).rate_s_per_day;
+        let r = r.unwrap_or_else(|| panic!("{what}: a rate to {t} s"));
+        assert!(
+            (r - whole).abs() <= 2.0,
+            "{what}: {r} s/d to {t} s against {whole}"
+        );
+    }
+    // Each side reads steady wherever it reads, and each is withheld in
+    // at most 3 of the 2 s windows whole in the take, where its drop is
+    // not apart from the sound before it: withheld there, not misread
+    // (Norm on #3206).
+    let wins = log.amplitude_windows.iter();
+    let whole: Vec<_> = wins.filter(|w| w.end_s <= log.duration_s).collect();
+    let read = |w: &&timegrapher_core::amplitude::AmplitudeWindow| [w.even_deg, w.odd_deg];
+    for d in whole.iter().flat_map(read).flatten() {
+        assert!((265.0..305.0).contains(&d), "{what}: {whole:?}");
+    }
+    for side in 0..2 {
+        let withheld = whole.iter().filter(|w| read(w)[side].is_none()).count();
+        assert!(
+            withheld <= 3,
+            "{what}: side {side} withheld in {withheld}: {whole:?}"
+        );
+    }
+}
+
+/// `x` at `from` Hz resampled to `to` Hz, in memory: each output sample a
+/// windowed-sinc sum of the input about its time, low-passed below the
+/// lower rate's Nyquist. The same input always gives the same output.
+fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to {
+        return x.to_vec();
+    }
+    let step = from as f64 / to as f64;
+    // Cut-off, cycles per input sample, and the window's half-width in
+    // input samples: 16 cycles of the cut-off either side.
+    let fc = 0.5 * (1.0 / step).min(1.0);
+    let half = (16.0 / fc).ceil() as i64;
+    let n = (x.len() as f64 / step).floor() as usize;
+    (0..n)
+        .map(|j| {
+            let t = j as f64 * step;
+            let k0 = t.floor() as i64;
+            let sum: f64 = (k0 - half + 1..=k0 + half)
+                .filter(|&k| k >= 0 && (k as usize) < x.len())
+                .map(|k| {
+                    let d = t - k as f64;
+                    let a = 2.0 * fc * d;
+                    let sinc = if a == 0.0 {
+                        1.0
+                    } else {
+                        (std::f64::consts::PI * a).sin() / (std::f64::consts::PI * a)
+                    };
+                    let w = 0.5 + 0.5 * (std::f64::consts::PI * d / half as f64).cos();
+                    x[k as usize] as f64 * 2.0 * fc * sinc * w
+                })
+                .sum();
+            sum as f32
+        })
+        .collect()
 }
 
 /// The rate and amplitude that a running watch's live reading or file

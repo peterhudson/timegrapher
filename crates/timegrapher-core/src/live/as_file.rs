@@ -422,6 +422,50 @@ impl LiveAnalyzer {
     }
 }
 
+impl LiveAnalyzer {
+    /// The Tick Tock Profile cut from the beats of the read of everything
+    /// heard, over the profile span to its end, as the stopped figures are
+    /// read: for a stop, so the Profile and the cards beside it read one
+    /// sound (#3197). Live's own template is built from its first few
+    /// seconds and can sit its beats a little off a lumpy drop until it is
+    /// built again; the read's beats are the saved take's. Nothing once
+    /// the figures are live's own.
+    pub(super) fn profiles_from_read(&mut self) {
+        let Some(v) = self.figures() else {
+            return;
+        };
+        let Some(bph) = v.bph() else {
+            return;
+        };
+        let to = v.settled_to;
+        let beat = 3600.0 / bph as f64;
+        let from = to - self.profile_span();
+        // Only the span's sound, with a little either side for the
+        // beats' windows, as a profile worked out from a recording is.
+        let a = ((from - 0.05).max(0.0) * self.fs) as usize;
+        let b = (((to + 0.05) * self.fs) as usize).min(self.as_file.heard.len());
+        let beats: Vec<_> = (v.beats().iter())
+            .filter(|b| b.time >= from && b.time < to)
+            .map(|x| Beat {
+                time: x.time - a as f64 / self.fs,
+                ..*x
+            })
+            .collect();
+        let own = crate::timing::own_beat_period_s(v.beats(), bph);
+        let guides = v.profile_guides_at(to);
+        let win = v.profile_window_at(to, beat);
+        let profiles = crate::profile::profiles_from_audio(
+            &self.as_file.heard[a.min(b)..b],
+            self.fs,
+            &beats,
+            2.0 * own,
+            &self.cfg.analysis,
+            (guides, win),
+        );
+        self.profiles = profiles;
+    }
+}
+
 /// Live's listening state, `own`, with the read's figures, `read`: its
 /// rate, beat error and amplitude with their ±, scatter, the beats and span
 /// behind them, its time, whether it waits for 10 s heard (#2333), and its
