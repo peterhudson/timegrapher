@@ -85,6 +85,8 @@ pub struct Calibres {
     /// The table's rows by name, kept with what they were sorted from so a
     /// frame that changes nothing doesn't sort every calibre again.
     table_rows: std::cell::RefCell<Option<(TableKey, RowNames)>>,
+    /// The selected calibre's photos, fetched as it is shown (#3240).
+    photos: photos::CalibrePhotos,
 }
 
 /// The table's rows by name: whether custom, and the name.
@@ -325,6 +327,7 @@ impl Calibres {
             manager_rate: None,
             rate_preset: None,
             table_rows: Default::default(),
+            photos: Default::default(),
         }
     }
 
@@ -1806,7 +1809,7 @@ impl Calibres {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(left_w, 0.0), down, |ui| {
                     ui.set_width(left_w);
-                    self.about_parts(ui, &name, table, out);
+                    self.about_parts(ui, &name, table, true, out);
                 });
                 ui.add_space(DETAIL_GAP);
                 let rest = ui.available_width();
@@ -1816,7 +1819,7 @@ impl Calibres {
                 });
             });
         } else {
-            self.about_parts(ui, &name, table, out);
+            self.about_parts(ui, &name, table, false, out);
             self.train_parts(ui, &name, table, out);
         }
         // What can be done with it, at the foot.
@@ -1863,17 +1866,22 @@ impl Calibres {
         out.name = name;
     }
 
-    /// What the calibre is: the list's Specs, or a custom calibre's own
-    /// boxes.
+    /// What the calibre is: the list's photos and Specs, or a custom
+    /// calibre's own boxes; `wide` for the large photo's size.
     fn about_parts(
         &mut self,
         ui: &mut egui::Ui,
         name: &str,
         table: Option<&'static Calibre>,
+        wide: bool,
         out: &mut Managed,
     ) {
         match table {
-            Some(c) => specs_part(ui, c),
+            Some(c) => {
+                self.photos.showing(name);
+                photos_part(ui, &mut self.photos, c, wide);
+                specs_part(ui, c);
+            }
             None => {
                 ui.label(theme::caption("Calibre"));
                 out.change = self.custom_editor(ui, name, "manager");
@@ -2946,7 +2954,10 @@ fn star(painter: &egui::Painter, c: egui::Pos2, r: f32, ink: egui::Color32) {
 
 #[path = "calibre_detail.rs"]
 mod detail;
-use detail::{documents_part, sources_and_notes, specs_part};
+use detail::{documents_part, photos_part, sources_and_notes, specs_part};
+
+#[path = "calibre_photos.rs"]
+mod photos;
 
 #[cfg(test)]
 #[path = "calibre_ui_tests.rs"]

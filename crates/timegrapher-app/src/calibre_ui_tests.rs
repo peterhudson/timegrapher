@@ -1610,3 +1610,45 @@ fn the_stacked_table_keeps_five_rows() {
         .count();
     assert!(rows >= 5, "{rows} rows: {seen:?}");
 }
+
+/// With no network and no copy, a calibre's photos give one line in their
+/// place, and nothing under them moves; a calibre with no photo has no
+/// Photos part (#3240). Tests are offline.
+#[test]
+fn offline_photos_say_so_without_moving_the_specs() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.selected = Some("Miyota 8215".into());
+    c.search = "8215".into();
+    let size = (2560.0, 1440.0);
+    let specs_at = |seen: &[(String, egui::Rect)]| {
+        seen.iter()
+            .find(|(s, _)| s == "Specs")
+            .map(|(_, r)| r.top())
+            .unwrap()
+    };
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    let before = specs_at(&seen);
+    let mut offline = false;
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+        if seen.iter().any(|(s, _)| s == detail::PHOTOS_OFFLINE) {
+            assert_eq!(specs_at(&seen), before, "the Specs moved");
+            offline = true;
+            break;
+        }
+    }
+    assert!(offline, "no offline line");
+    // No photo: nothing for it, the Specs straight under the name.
+    c.selected = Some("ETA 2834-2".into());
+    c.search = "2834-2".into();
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == detail::PHOTOS_OFFLINE));
+    assert!(
+        specs_at(&seen) < before - 100.0,
+        "{} vs {before}",
+        specs_at(&seen)
+    );
+}

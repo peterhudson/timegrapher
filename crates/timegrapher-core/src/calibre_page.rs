@@ -647,7 +647,7 @@ pub fn files(c: &Calibre, title: &str) -> (Vec<Picture>, Vec<Document>) {
     let mut pictures = Vec::new();
     let mut documents = Vec::new();
     for a in &c.assets {
-        if a.kind.starts_with("photo") {
+        if calibres::is_picture(a) {
             pictures.push(Picture {
                 kind: capitalised(&a.kind),
                 url: asset_url(a),

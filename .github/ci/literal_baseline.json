@@ -135,6 +135,18 @@
      "constants": 1,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/calibre_detail.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
+    "crates/timegrapher-app/src/calibre_photos.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/calibre_ui.rs": {
      "bounds": 5,
      "comparisons": 0,
@@ -295,7 +307,7 @@
    "total": {
     "bounds": 110,
     "comparisons": 91,
-    "constants": 117,
+    "constants": 119,
     "defaults": 2
    }
   },
