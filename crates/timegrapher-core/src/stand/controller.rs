@@ -185,7 +185,7 @@ pub(crate) enum Pace {
     Turn,
     /// The servo's top speed: Set Up's steps of a few degrees (jog, free
     /// step, sway, wiggle), whose own pace comes from how often they step
-    /// ([`super::setup::Speed`]).
+    /// ([`super::setup::HOLD_DEG_PER_S`]).
     Top,
 }
 

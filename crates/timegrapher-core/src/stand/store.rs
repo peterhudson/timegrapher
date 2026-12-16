@@ -77,6 +77,16 @@ pub(crate) struct ServoSettings {
 }
 
 impl ServoSettings {
+    /// Keep `direction`. Another way mirrors every angle, so the limits
+    /// kept under the old one would leave the seam inside them: they are
+    /// forgotten, and Finish keeps new ones (Norm 227 on #3234).
+    pub(crate) fn set_direction(&mut self, direction: Option<Direction>) {
+        if self.direction != direction {
+            self.limits_deg = None;
+        }
+        self.direction = direction;
+    }
+
     /// A servo known only by its bus ID.
     pub(crate) fn new(bus_id: u8) -> Self {
         ServoSettings {

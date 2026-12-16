@@ -1,28 +1,26 @@
-//! Set Up, variant A (#3030, S7a and S7b): tell which servo does what
-//! (Motors), jog the stand until it matches the drawn rest pose and keep
-//! that as both servos' zeros (Match), confirm which way each servo turns
-//! (Check), then keep the limits each servo's cables allow (Limits).
-//! **Copy From Another Stand** takes the roles and directions of a stand
-//! already set up, and its limits for the Limits step; Match and Check
-//! still run, because each servo horn sits at its own angle.
+//! Set Up in three pictures (#3219, Hugh 189's spec): **Which Motor**
+//! turns each servo out and back in turn and the person taps the picture
+//! that moved the same way, which gives its role and its direction;
+//! **Match** jogs the stand until it matches the drawn rest pose and keeps
+//! that as both servos' zeros; **Try It** turns the stand to 4:30 down,
+//! tilts it and brings it back, and Yes keeps the reference limits
+//! (Finish). A stand on the same bus IDs as one already set up copies
+//! that stand's roles and directions (its twin); Match and Try It still
+//! run, because each servo horn sits at its own angle.
 //!
 //! **Match** is the person's eye confirmation that the stand is at 6D
-//! with the tilt cable unwound: where each servo reads is kept as its
-//! zero, and each servo is then recentred where it stands, so its
-//! encoder's seam lies half a turn from 6D (Norm 216 on #3198). Nothing
-//! moves.
+//! with its lead unwound: where each servo reads is kept as its zero, and
+//! each servo's seam is then centred for the reference limits, so it lies
+//! in their gap (Norm 216 on #3198), and each is brought back to where
+//! it was matched.
 //!
-//! **The seam is Set Up's bound** (Norm 216 on #3198). After Match, Check
-//! and Limits jog freely along each servo's raw counts, whatever limits it
-//! kept before, but a step whose way passes the encoder's seam is refused
-//! and moves nothing. So no free jog winds on past a turn, and a reading
-//! has one angle: its counts from the zero. **Check**, once a servo's
-//! direction is seen, centres its seam for the reference limits
-//! ([`StandLimits::REFERENCE`]): the rotation's goes to +191.25°, between
-//! two poise stops, the tilt's stays at 180°.
-//! **Finish** keeps the limits, which must lie inside the reach, puts each
-//! servo's seam in the middle of its gap, and brings the stand back to
-//! rest.
+//! **The seam is Set Up's bound** (Norm 216 on #3198). After Match, jogs
+//! go freely along each servo's raw counts, whatever limits it kept
+//! before, but a step whose way passes the encoder's seam is refused and
+//! moves nothing. So no free jog winds on past a turn, and a reading has
+//! one angle: its counts from the zero. **Finish** keeps the limits,
+//! which must lie inside the reach, puts each servo's seam in the middle
+//! of its gap, and brings the stand back to rest.
 //!
 //! Every move goes through the stand's [`Bench`], so it starts from where
 //! the servo is, ends with its torque off, keeps inside the limits of a
@@ -30,12 +28,11 @@
 //! is signed the way the user sees it: + turns the watch clockwise as you
 //! look at the dial (rotation), or the tilt's + way (toward dial up at 3D,
 //! the dial turned to face your left at 6D). A servo whose direction Set
-//! Up hasn't checked yet is taken as [`Direction::Forward`]; Check (S7b)
-//! flips it if the stand went the other way.
+//! Up hasn't been given yet is taken as [`Direction::Forward`].
 //!
-//! The store is written when Motors is answered (the roles, or a copy's
-//! roles and directions), when the stand matches (the zeros), when Check
-//! flips a direction, when a free step recentres a servo, and at Finish
+//! The store is written when Which Motor is answered (the roles and
+//! directions, or a copy's), when the stand matches (the zeros, and the
+//! seams' centring), when a free step recentres a servo, and at Finish
 //! (the limits, and the zeros the seam's centring moves).
 
 use std::path::PathBuf;
@@ -49,19 +46,27 @@ use super::store::{ServoSettings, StandId, StandSettings, StandStore};
 
 pub use super::geometry::Role;
 
-/// Set Up's jog steps, degrees (#3030, Jog: 0.1° · 1° · 5° · 15°). The
-/// largest is the most a servo not set up may jog at once
-/// ([`super::bench::MAX_UNSET_JOG_DEG`]).
-pub const JOG_STEPS_DEG: [f64; 4] = [0.1, 1.0, 5.0, 15.0];
+/// How far a tap of a jog handle turns a servo, degrees (Hugh 189 on
+/// #3219: "A tap nudges 1°").
+pub const TAP_DEG: f64 = 1.0;
 
-// A held jog's steps stay inside the largest step a servo not set up takes.
-const _: () = assert!(JOG_STEPS_DEG[3] <= super::bench::MAX_UNSET_JOG_DEG);
+/// How fast a held jog handle or arrow key keeps the stand moving,
+/// degrees per second (Hugh 189 on #3219: one speed, no Speed row; Norm
+/// 227 kept it). Each tick of a held jog is a move that waits to arrive
+/// and switches the torque off, so on a real stand this is the most it
+/// goes; a tick takes longer when the servo does.
+pub const HOLD_DEG_PER_S: f64 = 10.0;
+
+/// How long after a Which Motor move the servo moves again, while the
+/// person hasn't picked a picture (Hugh 189 on #3219: "every few
+/// seconds").
+pub const SHOW_AGAIN: Duration = Duration::from_secs(3);
 
 /// How long a jog button is held before the stand keeps moving: a press
 /// shorter than this makes one step.
 pub const HOLD_DELAY: Duration = Duration::from_millis(400);
 
-/// How often a held jog moves on: each tick it jogs the speed's degrees
+/// How often a held jog moves on: each tick it jogs [`HOLD_DEG_PER_S`]
 /// per second times this.
 pub const HOLD_TICK: Duration = Duration::from_millis(100);
 
@@ -73,54 +78,90 @@ pub const HOLD_OWED_DEG: f64 = 1.0;
 /// How often a held jog looks whether it was let go while it waits.
 const STOP_POLL: Duration = Duration::from_millis(10);
 
-/// The jog speeds while a button is held (#3030, Jog: Slow · Medium ·
-/// Fast), degrees per second. Each tick of a held jog is a move that
-/// waits to arrive and switches the torque off, so on a real stand these
-/// are the most it goes; a tick takes longer when the servo does.
+/// The degrees one tick of a held jog turns.
+pub const HOLD_TICK_DEG: f64 = HOLD_DEG_PER_S * HOLD_TICK.as_secs_f64();
+
+// A tap and a held tick each stay inside the most a servo not set up
+// may jog at once.
+const _: () = assert!(TAP_DEG <= super::bench::MAX_UNSET_JOG_DEG);
+const _: () = assert!(HOLD_TICK_DEG <= super::bench::MAX_UNSET_JOG_DEG);
+
+/// What a Which Motor picture shows the servo that just moved do, as
+/// seen from the front (#3219): the person taps the one that looks like
+/// the real stand, which gives the servo's role and its direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Speed {
-    Slow,
-    Medium,
-    Fast,
+pub enum Saw {
+    Clockwise,
+    Anticlockwise,
+    ClampToward,
+    ClampAway,
 }
 
-/// Slow, about the smallest step a tick can make visibly.
-const SLOW_DEG_PER_S: f64 = 2.0;
-const MEDIUM_DEG_PER_S: f64 = 10.0;
-/// Fast: under the largest jog step a tick, so a servo not set up keeps
-/// to its one-step limit.
-const FAST_DEG_PER_S: f64 = 40.0;
+/// How far a Which Motor picture swings out from 6D, degrees: more than
+/// the real move's 5° (`WIGGLE_DEG`), so a small picture shows which way
+/// it goes.
+pub const PICTURE_SWING_DEG: f64 = 20.0;
 
-// A tick at Fast stays inside the largest step a servo not set up takes.
-const _: () = assert!(FAST_DEG_PER_S * HOLD_TICK.as_secs_f64() <= JOG_STEPS_DEG[3]);
+impl Saw {
+    /// The pictures in the order Which Motor shows them.
+    pub const ALL: [Saw; 4] = [
+        Saw::Clockwise,
+        Saw::Anticlockwise,
+        Saw::ClampToward,
+        Saw::ClampAway,
+    ];
 
-impl Speed {
-    pub const ALL: [Speed; 3] = [Speed::Slow, Speed::Medium, Speed::Fast];
-
-    /// The most it turns a servo in a second, degrees.
-    pub fn deg_per_s(self) -> f64 {
+    /// The role of a servo that did this.
+    pub fn role(self) -> Role {
         match self {
-            Speed::Slow => SLOW_DEG_PER_S,
-            Speed::Medium => MEDIUM_DEG_PER_S,
-            Speed::Fast => FAST_DEG_PER_S,
+            Saw::Clockwise | Saw::Anticlockwise => Role::Rotation,
+            Saw::ClampToward | Saw::ClampAway => Role::Tilt,
         }
     }
 
-    /// The degrees one tick of a held jog turns.
-    pub fn tick_deg(self) -> f64 {
-        self.deg_per_s() * HOLD_TICK.as_secs_f64()
+    /// The jogs' sign of this way: + is clockwise, or the clamp toward
+    /// you (see the module's header).
+    fn sign(self) -> i32 {
+        match self {
+            Saw::Clockwise | Saw::ClampToward => 1,
+            Saw::Anticlockwise | Saw::ClampAway => -1,
+        }
+    }
+
+    /// The picture's caption (Hugh 189 on #3219).
+    pub fn words(self) -> &'static str {
+        match self {
+            Saw::Clockwise => "Turned clockwise",
+            Saw::Anticlockwise => "Turned anticlockwise",
+            Saw::ClampToward => "Clamp came toward you",
+            Saw::ClampAway => "Clamp went away from you",
+        }
+    }
+
+    /// The pose the picture swings out to from 6D, and back.
+    pub fn pose(self) -> Pose {
+        rest_pose().swung(self.role(), f64::from(self.sign()) * PICTURE_SWING_DEG)
     }
 }
 
-/// What the user saw a servo do on the Motors step.
+/// One Which Motor answer: the servo that moved, the way its raw counts
+/// went ([`SetUp::show`]), and the picture the person tapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Did {
-    /// "Tilted the Watch": the tilt servo.
-    Tilted,
-    /// "Turned It on Its Dial": the rotation servo.
-    Turned,
-    /// "Nothing Moved".
-    Nothing,
+pub struct Answer {
+    pub bus_id: u8,
+    pub way: i32,
+    pub saw: Saw,
+}
+
+impl Answer {
+    /// The direction the answer gives the servo: rising counts went the
+    /// way the picture shows, or the other.
+    fn direction(self) -> Direction {
+        match self.way.signum() == self.saw.sign() {
+            true => Direction::Forward,
+            false => Direction::Reversed,
+        }
+    }
 }
 
 /// Which bus ID plays which role.
@@ -140,29 +181,9 @@ impl Roles {
     }
 }
 
-/// Why the Motors answers give no roles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RolesFault {
-    /// The servo on this bus ID didn't move: it isn't connected or powered.
-    NothingMoved(u8),
-    /// Both servos did the same.
-    Same,
-}
-
-/// The roles the Motors answers give: one servo tilted the watch and the
-/// other turned it on its dial (#3030, Set Up step 1).
-pub fn roles(answers: [(u8, Did); 2]) -> Result<Roles, RolesFault> {
-    if let Some((id, _)) = answers.iter().find(|(_, d)| *d == Did::Nothing) {
-        return Err(RolesFault::NothingMoved(*id));
-    }
-    match answers {
-        [(r, Did::Turned), (t, Did::Tilted)] | [(t, Did::Tilted), (r, Did::Turned)] => Ok(Roles {
-            rotation: r,
-            tilt: t,
-        }),
-        _ => Err(RolesFault::Same),
-    }
-}
+/// The two roles, in the order Set Up names them: the rotation, then the
+/// tilt.
+pub const ROLES: [Role; 2] = [Role::Rotation, Role::Tilt];
 
 /// The pose the Match drawing shows: the rest pose, 6D, as core's
 /// positions give it ([`ways`] of [`REST`]).
@@ -170,6 +191,23 @@ pub fn roles(answers: [(u8, Did); 2]) -> Result<Roles, RolesFault> {
 pub struct Pose {
     pub tilt_deg: f64,
     pub rotation_deg: f64,
+}
+
+impl Pose {
+    /// This pose with `role`'s servo `deg` further its + way: a Which
+    /// Motor picture's swing, and Try It's turn and tilt.
+    pub(crate) fn swung(self, role: Role, deg: f64) -> Pose {
+        match role {
+            Role::Rotation => Pose {
+                rotation_deg: self.rotation_deg + deg,
+                ..self
+            },
+            Role::Tilt => Pose {
+                tilt_deg: self.tilt_deg + deg,
+                ..self
+            },
+        }
+    }
 }
 
 /// The rest pose Match asks the stand to match.
@@ -234,7 +272,8 @@ impl SetUp {
         ])
     }
 
-    /// The two servos' bus IDs, lower first: Motors moves them in turn.
+    /// The two servos' bus IDs, lower first: Which Motor moves them in
+    /// turn.
     pub fn servos(&self) -> [u8; 2] {
         self.id.bus_ids
     }
@@ -245,7 +284,7 @@ impl SetUp {
         s.get(&self.id).cloned()
     }
 
-    /// The roles kept from an earlier Motors step, if any.
+    /// The roles kept from an earlier Which Motor, if any.
     #[cfg(test)]
     fn kept_roles(&self) -> Option<Roles> {
         self.kept().map(|s| Roles {
@@ -254,13 +293,33 @@ impl SetUp {
         })
     }
 
-    /// Motors: turn the servo on `bus_id` a few degrees each way in turn
-    /// and back, so the user can say what it did.
-    pub fn show(&mut self, bus_id: u8) -> Result<(), String> {
+    /// Which Motor: turn the servo on `bus_id` a few degrees out and back
+    /// one way ([`Bench::nudge`]), so the person can say what it did.
+    /// Gives the way its raw counts went, for the [`Answer`].
+    pub fn show(&mut self, bus_id: u8) -> Result<i32, String> {
         if !self.id.bus_ids.contains(&bus_id) {
             return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
         }
-        self.bench.sway(bus_id).map(|_| ())
+        self.bench.nudge(bus_id).map(|(_, way)| way)
+    }
+
+    /// Keep Which Motor's two answers: each servo's role and direction.
+    /// Refused when both answers name the same role.
+    pub fn keep_motors(&mut self, answers: [Answer; 2]) -> Result<(), String> {
+        let [a, b] = answers;
+        let (r, t) = match (a.saw.role(), b.saw.role()) {
+            (Role::Rotation, Role::Tilt) => (a, b),
+            (Role::Tilt, Role::Rotation) => (b, a),
+            _ => return Err("one servo turns the watch on its dial and the other tilts it".into()),
+        };
+        self.keep_roles(Roles {
+            rotation: r.bus_id,
+            tilt: t.bus_id,
+        })?;
+        self.keep(|kept| {
+            kept.rotation.set_direction(Some(r.direction()));
+            kept.tilt.set_direction(Some(t.direction()));
+        })
     }
 
     /// Keep `roles`. Each servo keeps what Set Up learnt of it before
@@ -308,7 +367,7 @@ impl SetUp {
             s.set(new);
             Ok(())
         })?;
-        // The stand matches again before Check and Limits, or is taught
+        // The stand matches again before Try It, or is taught
         // again.
         self.matched = false;
         self.teaching = false;
@@ -329,10 +388,10 @@ impl SetUp {
         Ok(())
     }
 
-    /// The kept settings, refused before Motors has kept the roles.
+    /// The kept settings, refused before Which Motor has kept the roles.
     fn roles_kept(&self) -> Result<StandSettings, String> {
         self.kept()
-            .ok_or_else(|| "tell which servo does what first (Motors)".into())
+            .ok_or_else(|| "tell which motor does what first (Which Motor)".into())
     }
 
     /// Jog the servo that plays `role` by `step_deg` the way the user sees
@@ -351,8 +410,8 @@ impl SetUp {
             Role::Tilt => &s.tilt,
         };
         // A servo set up jogs in the stand's frame; one not set up along
-        // its counts, which its direction (as checked, or as taken until
-        // Check) turns into the user's way.
+        // its counts, which its direction (as Which Motor gave it, or
+        // Forward until then) turns into the user's way.
         let step = match servo.axis(role) {
             Some(axis) => {
                 let raw = self.bench.raw(servo.bus_id)?;
@@ -375,16 +434,10 @@ impl SetUp {
     }
 
     /// A jog button pressed: one step of `step_deg`, then while it is held
-    /// past [`HOLD_DELAY`], on at `speed` a tick at a time until `stop` is
+    /// past [`HOLD_DELAY`], on [`HOLD_TICK_DEG`] a tick at a time until `stop` is
     /// set, the servo stops at a limit, or a move is refused (then why).
-    pub fn hold(
-        &mut self,
-        role: Role,
-        step_deg: f64,
-        speed: Speed,
-        stop: &AtomicBool,
-    ) -> Result<(), String> {
-        self.hold_seen(role, step_deg, speed, stop, |_| {})
+    pub fn hold(&mut self, role: Role, step_deg: f64, stop: &AtomicBool) -> Result<(), String> {
+        self.hold_seen(role, step_deg, stop, |_| {})
     }
 
     /// [`SetUp::hold`], calling `seen` after each step and each wait, so
@@ -394,7 +447,6 @@ impl SetUp {
         &mut self,
         role: Role,
         step_deg: f64,
-        speed: Speed,
         stop: &AtomicBool,
         mut seen: impl FnMut(&mut SetUp),
     ) -> Result<(), String> {
@@ -407,18 +459,17 @@ impl SetUp {
             }
             std::thread::sleep(STOP_POLL);
         }
-        let tick = speed.tick_deg().copysign(step_deg);
         let id = self.bus_id(role)?;
         // What the hold has asked for and the servo hasn't turned yet
         // (#3222): a real servo can stop a count or two short of a small
         // goal, so a tick of 2 counts may turn nothing. The next tick asks
         // for its own tick and that, the carry at most HOLD_OWED_DEG, so
-        // every speed keeps its pace (Norm 222).
+        // the hold keeps its pace (Norm 222).
         let mut owed = 0.0_f64;
         let mut moving = moved;
         while moving && !stop.load(Ordering::Relaxed) {
             let started = Instant::now();
-            let ask = tick.abs() + owed;
+            let ask = HOLD_TICK_DEG + owed;
             let before = self.bench.raw(id)?;
             moving = self.jog(role, ask.copysign(step_deg))?;
             let turned = i32::from(self.bench.raw(id)?) - i32::from(before);
@@ -431,11 +482,12 @@ impl SetUp {
         Ok(())
     }
 
-    /// Match: the person sees the stand at the rest pose with the tilt
-    /// cable unwound, so keep where each servo reads as its zero, then
-    /// recentre each where it stands, so its seam lies half a turn from 6D
-    /// and Check's moves never meet it (Norm 216 on #3198). Nothing moves.
-    /// A servo whose direction isn't checked yet is kept as
+    /// Match: the person sees the stand at the rest pose with its lead
+    /// unwound, so keep where each servo reads as its zero, then centre
+    /// each servo's seam for the reference limits
+    /// ([`StandLimits::REFERENCE`], Norm 216 on #3198): the rotation's at
+    /// +191.25°, between two poise stops, the tilt's at 180°, and bring
+    /// each back to where it was matched. A servo whose direction Which Motor hasn't given is kept as
     /// [`Direction::Forward`], the way its jogs were labelled. From here
     /// jogs are free inside the seam (see the module's header).
     pub fn matched(&mut self) -> Result<(), String> {
@@ -452,9 +504,20 @@ impl SetUp {
             kept.taught.clear();
             kept.teaching = false;
         })?;
-        self.recentre_both(&s)?;
         self.matched = true;
         self.teaching = false;
+        for role in ROLES {
+            let id = self.bus_id(role)?;
+            let centred = (self.bench).centre_within(id, StandLimits::REFERENCE.of(role));
+            // Centring may leave the servo off where it was matched: back
+            // to 6D, its zero.
+            if let Err(e) = centred.and_then(|()| self.back(role)) {
+                // A zero forgotten on the way leaves nothing to count
+                // from: Set Up goes back to Match.
+                self.matched = false;
+                return Err(e);
+            }
+        }
         Ok(())
     }
 

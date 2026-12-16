@@ -566,16 +566,16 @@ fn at_rest_the_lead_runs_over_the_top_without_a_sideways_step() {
 
 /// A lead can't pass through itself: no two points of it more than 3
 /// diameters apart along it come within 2 diameters of each other, at
-/// every stop, both limits, tilt 0 and ±90, and both Check poses (Hugh
-/// 191 on #3223).
+/// every stop, both limits, tilt 0 and ±90, Try It's poses and Which
+/// Motor's pictures (Hugh 191 on #3223).
 #[test]
 fn the_lead_never_folds_back() {
-    use timegrapher_core::stand::setup::{check_pose, Role};
+    use timegrapher_core::stand::setup::{try_poses, Saw};
     let d = 2.0 * LEAD_R;
     let mut poses = vec![rest()];
     poses.extend(stop_poses());
-    for role in [Role::Rotation, Role::Tilt] {
-        let c = check_pose(role);
+    let pictures = Saw::ALL.map(Saw::pose);
+    for c in try_poses().into_iter().chain(pictures) {
         poses.push(Pose {
             rotation_deg: c.rotation_deg,
             tilt_deg: c.tilt_deg,

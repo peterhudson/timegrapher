@@ -55,7 +55,7 @@ behind or from the side.
 To a user, a servo is named by what it does (rotation servo, tilt
 servo), never by number. The **bus ID** (the number a servo answers to on
 the cable) is named only where the user must tell two servos apart in
-Set Up's Motors step or in the CLI.
+Set Up's Which Motor step or in the CLI.
 
 ## 3. The two axes and their signs
 

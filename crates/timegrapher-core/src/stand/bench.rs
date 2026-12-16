@@ -941,38 +941,33 @@ impl Bench {
         Ok(self.moved(None, 0, vec![row]))
     }
 
-    /// Turn the servo on `id` [`WIGGLE_DEG`] one way and back, then the
-    /// other way and back (Set Up's Motors step, #3030: "moving now, a few
-    /// degrees each way"), aiming back at the count it started on, its
-    /// torque off. Each way is a jog, so it keeps inside the limits of a
-    /// servo set up. A way that would pass the seam is left out, as a wiggle
-    /// leaves it out; it is refused only if no way is left.
-    pub fn sway(&mut self, id: u8) -> Result<Moved, String> {
-        let mut rows = Vec::new();
+    /// Turn the servo on `id` [`WIGGLE_DEG`] out and back one way, aiming
+    /// back at the count it started on, its torque off (Set Up's Which
+    /// Motor, #3219): the way its counts rise, or where that passes the
+    /// seam or a limit, the other. Gives the moves and the way its raw
+    /// counts went out, +1 or −1, which with what the person saw gives the
+    /// servo's direction. Each way is a jog, so it keeps inside the limits
+    /// of a servo set up; refused only if neither way can go.
+    pub fn nudge(&mut self, id: u8) -> Result<(Moved, i32), String> {
         let mut refused = None;
         for step in [WIGGLE_DEG, -WIGGLE_DEG] {
-            // A way that passes the seam is left out, as a wiggle leaves
-            // it out: the other way still shows what the servo does.
             let (start, out) = self.plan_jog_across(id, step)?;
-            if out.crosses_seam {
+            if out.crosses_seam || out.travel_counts == 0 {
                 let (_, axis) = self.axis(id);
                 refused = Some(seam_refusal(id, axis.as_ref(), start, step));
                 continue;
             }
             let row = self.make(id, start, &out, Pace::Top)?;
             let end = row.to_raw;
-            rows.push(row);
             let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
             if back.crosses_seam {
                 let (_, axis) = self.axis(id);
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
-            rows.push(self.make(id, end, &back, Pace::Top)?);
+            let rows = vec![row, self.make(id, end, &back, Pace::Top)?];
+            return Ok((self.moved(None, 0, rows), out.travel_counts.signum()));
         }
-        match (rows.is_empty(), refused) {
-            (true, Some(why)) => Err(why),
-            _ => Ok(self.moved(None, 0, rows)),
-        }
+        Err(refused.unwrap_or_else(|| format!("servo on bus ID {id} can't move either way")))
     }
 
     /// Recentre the servo on `id` where it stands, and move what the
