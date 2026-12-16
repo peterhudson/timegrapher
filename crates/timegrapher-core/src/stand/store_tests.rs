@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::stand::geometry::Reading;
-use crate::stand::wind::{Kept, NotKnownWhy};
 
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("otg-stands-{name}-{}", std::process::id()));
@@ -364,58 +363,31 @@ fn taught_raw_counts_from_an_older_store_turn_into_counts_from_the_zero() {
     assert_eq!(StandStore::load_from(&p).unwrap(), st);
 }
 
-/// The cable wind kept per servo (Norm 192, section 3) round-trips, and
-/// the store refuses a state that can't be.
+/// A store written while turns were counted (before plan #3198) still
+/// opens: its cable winds and reach are read, dropped, and never
+/// written again.
 #[test]
-fn the_cable_wind_is_kept_and_checked() {
+fn a_store_with_cable_winds_still_opens_and_drops_them() {
     let d = scratch("wind");
     let p = d.join(STORE_FILE);
-    let mut s = set_up();
-    s.rotation.keep_wind(4500, Some([4500, 5000]));
-    s.tilt.lose_wind(NotKnownWhy::Disagrees);
-    s.reach_deg = Some([340.0, 335.0]);
+    let s = set_up();
     StandStore::update_at(&p, |st| {
         st.set(s.clone());
         Ok(())
     })
     .unwrap();
-    let back = StandStore::load_from(&p).unwrap();
-    assert_eq!(back.stands[0], s);
-    assert_eq!(
-        back.stands[0].rotation.kept_wind(),
-        Ok(Kept {
-            counts: 4500,
-            moving: Some([4500, 5000])
-        })
-    );
-    assert_eq!(back.stands[0].tilt.kept_wind(), Err(NotKnownWhy::Disagrees));
-    assert_eq!(
-        StandSettings::new(urt2(), 2, 1).rotation.kept_wind(),
-        Err(NotKnownWhy::NeverSet)
-    );
-    type Break = Box<dyn Fn(&mut StandSettings)>;
-    let bad: [(&str, Break); 4] = [
-        (
-            "kept, no counts",
-            Box::new(|s| s.rotation.wind_counts = None),
-        ),
-        (
-            "not known, no reason",
-            Box::new(|s| s.tilt.not_known_why = None),
-        ),
-        (
-            "a move, not known",
-            Box::new(|s| s.tilt.moving = Some([0, 1])),
-        ),
-        ("reach", Box::new(|s| s.reach_deg = Some([-1.0, 340.0]))),
-    ];
-    for (what, change) in bad {
-        let mut b = s.clone();
-        change(&mut b);
-        let r = StandStore::update_at(&p, |st| {
-            st.set(b);
-            Ok(())
-        });
-        assert!(r.is_err(), "{what}");
+    let mut old: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+    let stand = &mut old["stands"][0];
+    stand["reach_deg"] = serde_json::json!([340.0, 335.0]);
+    stand["rotation"]["wind_counts"] = serde_json::json!(4500);
+    stand["rotation"]["moving"] = serde_json::json!([4500, 5000]);
+    stand["tilt"]["not_known_why"] = serde_json::json!("disagrees");
+    fs::write(&p, serde_json::to_string_pretty(&old).unwrap()).unwrap();
+    assert_eq!(StandStore::load_from(&p).unwrap().stands[0], s);
+    StandStore::update_at(&p, |_| Ok(())).unwrap();
+    let written = fs::read_to_string(&p).unwrap();
+    for gone in ["reach_deg", "wind_counts", "moving", "not_known_why"] {
+        assert!(!written.contains(gone), "{gone}: {written}");
     }
 }

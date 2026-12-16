@@ -6,29 +6,20 @@
 //! already set up, and its limits for the Limits step; Match and Check
 //! still run, because each servo horn sits at its own angle.
 //!
-//! **Following** (#3099, [`super::wind`]). While Set Up is open the
-//! controller follows both servos, torque on or off, through every full
-//! turn: the sheet calls [`SetUp::tick`] each
-//! [`super::controller::ARRIVAL_POLL`] while it waits for the person, so a
-//! hand turn is followed too. Every angle Set Up shows or keeps, and the
-//! cable wind kept in the store, comes from that, never from where a move
-//! ended (Norm 192): from 6D, a hand turn to 370° reads 370°, not 10°.
+//! **Match** is the person's eye confirmation that the stand is at 6D
+//! with the tilt cable unwound: where each servo reads is kept as its
+//! zero, and each servo is then recentred where it stands, so its
+//! encoder's seam lies half a turn from 6D (Norm 216 on #3198). Nothing
+//! moves.
 //!
-//! **Match** is the person's eye confirmation that the stand is at 6D with
-//! the tilt cable unwound: it sets both cable winds to 0. Where the cable
-//! wind is followed and lies nearer a whole turn than 0, Match is refused
-//! and the person unwinds the stand first.
-//!
-//! **After Match**, Check, Reach and Limits jog freely: whatever limits a
-//! servo kept before, along its raw counts. A step whose way passes the
-//! encoder's seam recentres that servo first; the store's zero moves with
-//! it, so no angle moves. A free jog of the rotation stops
-//! [`super::wind::REACH_MARGIN_DEG`] inside the reach recorded each way, or
-//! before any is recorded, at Check's move and one jog step
-//! ([`SetUp::free_reach`]). **Reach** is recorded on the Reach step by
-//! powered jogs (Norm 201): the person jogs the rotation slowly each way,
-//! its steps guarded ([`SetUp::guarded`]), until the tilt cable is just
-//! taut.
+//! **The seam is Set Up's bound** (Norm 216 on #3198). After Match, Check
+//! and Limits jog freely along each servo's raw counts, whatever limits it
+//! kept before, but a step whose way passes the encoder's seam is refused
+//! and moves nothing. So no free jog winds on past a turn, and a reading
+//! has one angle: its counts from the zero. **Check**, once a servo's
+//! direction is seen, centres its seam for the reference limits
+//! ([`StandLimits::REFERENCE`]): the rotation's goes to +191.25°, between
+//! two poise stops, the tilt's stays at 180°.
 //! **Finish** keeps the limits, which must lie inside the reach, puts each
 //! servo's seam in the middle of its gap, and brings the stand back to
 //! rest.
@@ -55,8 +46,6 @@ use super::bench::{load_store, Bench};
 use super::geometry::{ways, Direction, REST};
 use super::port;
 use super::store::{ServoSettings, StandId, StandSettings, StandStore};
-use super::wind::{turns_off, wind_words, NotKnownWhy};
-use crate::position_names::PositionNames;
 
 pub use super::geometry::Role;
 
@@ -65,23 +54,8 @@ pub use super::geometry::Role;
 /// ([`super::bench::MAX_UNSET_JOG_DEG`]).
 pub const JOG_STEPS_DEG: [f64; 4] = [0.1, 1.0, 5.0, 15.0];
 
-// A guarded step is at least a Slow tick and no more than the 1° jog
-// step (Norm 201 on #3099).
-const _: () =
-    assert!(super::controller::GUARDED_STEP_MAX_DEG >= SLOW_DEG_PER_S * HOLD_TICK.as_secs_f64());
-const _: () = assert!(super::controller::GUARDED_STEP_MAX_DEG <= JOG_STEPS_DEG[1]);
-
-/// The jog steps offered where the rotation's jogs are guarded (Norm 201
-/// on #3099): those of [`JOG_STEPS_DEG`] no larger than a guarded step.
-pub const GUARDED_STEPS_DEG: [f64; 2] = [JOG_STEPS_DEG[0], JOG_STEPS_DEG[1]];
-const _: () = assert!(GUARDED_STEPS_DEG[1] <= super::controller::GUARDED_STEP_MAX_DEG);
-
 // A held jog's steps stay inside the largest step a servo not set up takes.
 const _: () = assert!(JOG_STEPS_DEG[3] <= super::bench::MAX_UNSET_JOG_DEG);
-
-/// How often the sheet calls [`SetUp::tick`] while it waits for the
-/// person, so a hand turn is followed (#3099).
-pub const FOLLOW_EVERY: Duration = super::controller::ARRIVAL_POLL;
 
 /// How long a jog button is held before the stand keeps moving: a press
 /// shorter than this makes one step.
@@ -90,6 +64,11 @@ pub const HOLD_DELAY: Duration = Duration::from_millis(400);
 /// How often a held jog moves on: each tick it jogs the speed's degrees
 /// per second times this.
 pub const HOLD_TICK: Duration = Duration::from_millis(100);
+
+/// The most a held jog carries into its next tick of what the servo
+/// hasn't turned (#3222): a servo that turns nothing tick after tick is
+/// never asked for more than its tick and this.
+pub const HOLD_OWED_DEG: f64 = 1.0;
 
 /// How often a held jog looks whether it was let go while it waits.
 const STOP_POLL: Duration = Duration::from_millis(10);
@@ -202,69 +181,6 @@ pub fn rest_pose() -> Pose {
     }
 }
 
-/// Why the jogs wait for the person's confirm when a servo stopped being
-/// followed; `rest` is 6 down as the user names positions.
-fn not_followed(rest: &str) -> String {
-    format!(
-        "the stand wasn't followed for a moment, so its cable wind isn't known: jog the rotation \
-         back to {rest} the way it came, with the tilt cable wrapped round nothing, then say so"
-    )
-}
-
-/// What to do once the rotation's cable wind of stand `s` isn't known,
-/// `why` core's words for it: jog back to `rest` (6D as the user names
-/// positions), or where teaching started, then press Set Up's button for
-/// it. Set Up's own line, and with `in_set_up` a test's refused turn, which
-/// says where (Hugh 180 on #3143): one set of words, so the two can't drift.
-pub(crate) fn wind_lost_words(why: &str, s: &StandSettings, rest: &str, in_set_up: bool) -> String {
-    let (place, button) = match s.taught_way() {
-        true => (
-            "where teaching started".to_string(),
-            "It's Where Teaching Started, Cable Unwound".to_string(),
-        ),
-        false => (rest.to_string(), format!("It's at {rest}, Cable Unwound")),
-    };
-    let jog = match in_set_up {
-        true => "In Set Up, jog",
-        false => "Jog",
-    };
-    format!(
-        "The tilt cable's wind isn't known ({why}). {jog} the rotation back to {place} the way it \
-         came, with the tilt cable wrapped round nothing, then press {button}."
-    )
-}
-
-/// What Set Up asks of a kept cable wind as it opens (#3099).
-#[derive(Clone, Debug, PartialEq)]
-pub struct WindQuestion {
-    /// The question, one sentence.
-    pub words: String,
-    /// The answers, a button each.
-    pub choices: Vec<WindChoice>,
-}
-
-/// One answer to a [`WindQuestion`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct WindChoice {
-    /// The button's words.
-    pub label: String,
-    /// The rotation's cable wind it confirms, counts from the zero.
-    rotation: Option<i32>,
-}
-
-/// A rotation's cable wind of `deg` as a button, its full turns named:
-/// "160° Anticlockwise", "370° Clockwise (1 full turn and 10°)".
-fn choice_label(deg: f64) -> String {
-    let shown = deg.round();
-    let way = if shown < 0.0 {
-        "Anticlockwise"
-    } else {
-        "Clockwise"
-    };
-    let size = shown.abs();
-    format!("{size}° {way}{}", super::wind::turns_words(size))
-}
-
 /// One stand's Set Up: its controller open, its two servos, and the store
 /// it writes. Dropped, its controller switches the torque off on every
 /// servo it drove.
@@ -273,34 +189,20 @@ pub struct SetUp {
     id: StandId,
     store: PathBuf,
     /// Matched (or teaching started) in this sheet: the jogs are free,
-    /// and the angles are the cable winds followed from there.
+    /// inside the seam.
     matched: bool,
-    /// Matched in this sheet until following lapsed: the person's
-    /// confirm of where the stand is takes it up again, so the jogs are
-    /// free as they were (Walter 211 on #3145).
-    lapsed: bool,
     /// My Stand Is Built Differently pressed: positions are taught.
     teaching: bool,
-    /// The rotation's reach recorded in this sheet so far, anticlockwise
-    /// then clockwise, until both ways are kept.
-    reaching: [Option<f64>; 2],
-    /// On the Reach step: the rotation jogs slowly out to
-    /// [`REACH_JOG_MAX_DEG`] on a side not recorded yet ([`SetUp::reach_step`]).
-    reach_step: bool,
-    /// How the user names positions, for 6D in Set Up's words (Hour Down
-    /// until [`SetUp::open`] is told).
-    names: PositionNames,
 }
 
 impl SetUp {
-    /// Open the controller of stand `id`, wherever it is plugged in now,
-    /// its words naming positions in `names`, the user's Position Names.
+    /// Open the controller of stand `id`, wherever it is plugged in now.
     /// Refused when the stands' settings can't be read (they would be
     /// written over) or there is no settings folder.
-    pub fn open(id: &StandId, names: PositionNames) -> Result<SetUp, String> {
+    pub fn open(id: &StandId) -> Result<SetUp, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = (infos.iter())
-            .find(|i| i.key == id.controller)
+            .find(|i| i.has(&id.controller))
             .ok_or_else(|| format!("{} isn't connected", id.detail()))?;
         let (p, _, unreadable) = load_store();
         if let Some(e) = unreadable {
@@ -308,73 +210,28 @@ impl SetUp {
         }
         let store = p.ok_or("there is no settings folder")?;
         let bench = Bench::open(Some(&info.port))?;
-        let mut s = SetUp::on(bench, id.clone(), store);
-        s.names = names;
-        Ok(s)
+        Ok(SetUp::on(bench, id.clone(), store))
     }
 
     fn on(mut bench: Bench, id: StandId, store: PathBuf) -> SetUp {
-        // Set Up rules its own moves while a cable wind isn't known: the
-        // Match step's jogs go, Check, Reach and Finish wait (Norm 195).
-        bench.guarded = false;
         bench.reload(&store);
-        bench.follow_stands();
-        let mut s = SetUp {
+        SetUp {
             bench,
             id,
             store,
             matched: false,
-            lapsed: false,
             teaching: false,
-            reaching: [None; 2],
-            reach_step: false,
-            names: PositionNames::HourDown,
-        };
-        s.follow_both();
-        s
+        }
     }
 
-    /// Follow both servos from here (the roles aside: both bus IDs).
-    fn follow_both(&mut self) {
-        let ids = self.id.bus_ids;
-        self.bench.ctl_follow(&ids);
-    }
-
-    /// While the sheet waits for the person: read both servos, so a hand
-    /// turn is followed, and keep any cable wind that moved. The sheet
-    /// calls it each [`super::controller::ARRIVAL_POLL`]. While a stand
-    /// built differently is taught, its limits widen to hold where it
-    /// stands ([`SetUp::widen_here`]).
-    pub fn tick(&mut self) -> Result<(), String> {
-        self.bench.tick()?;
-        if self.teaching && self.matched {
-            self.widen_here()?;
-        }
-        Ok(())
-    }
-
-    /// The cable winds followed, counts from each zero, rotation then
-    /// tilt: refused before Match, and when either is no longer followed
-    /// (then Set Up goes back to Match).
-    fn followed_counts(&mut self) -> Result<[i32; 2], String> {
-        if !self.matched {
-            return Err("match the stand to the drawing first (Match)".into());
-        }
-        let s = self.roles_kept()?;
-        let ids = [s.rotation.bus_id, s.tilt.bus_id];
-        for id in ids {
-            if self.bench.wind(id).is_none() {
-                let _ = self.bench.raw(id);
-            }
-        }
-        match (self.bench.wind(ids[0]), self.bench.wind(ids[1])) {
-            (Some(r), Some(t)) => Ok([r, t]),
-            _ => {
-                self.lapsed = self.matched;
-                self.matched = false;
-                Err(not_followed(&self.rest()))
-            }
-        }
+    /// Both servos' counts from their zeros now, rotation then tilt, each
+    /// from one reading ([`ServoSettings::counts_from_zero`]): refused before
+    /// Match.
+    fn counts_now(&mut self) -> Result<[i32; 2], String> {
+        Ok([
+            self.read_from_zero(Role::Rotation)?,
+            self.read_from_zero(Role::Tilt)?,
+        ])
     }
 
     /// The two servos' bus IDs, lower first: Motors moves them in turn.
@@ -403,46 +260,7 @@ impl SetUp {
         if !self.id.bus_ids.contains(&bus_id) {
             return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
         }
-        let rotation = self.roles_kept().ok().map(|k| k.rotation.bus_id);
-        if rotation == Some(bus_id) && self.rotation_not_known() {
-            return self.guarded_sway(bus_id);
-        }
         self.bench.sway(bus_id).map(|_| ())
-    }
-
-    /// Motors' sway of the rotation while its cable wind isn't known
-    /// (Walter 211 on #3145, Norm 201 case 5): no planned move, but
-    /// guarded steps of [`GUARDED_STEP_MAX_DEG`] out to
-    /// [`super::bench::WIGGLE_DEG`] each way and back, each stopped at a
-    /// stall. A way that can't start (the seam) is left out, as the sway
-    /// leaves it out; refused only if neither way moved.
-    fn guarded_sway(&mut self, id: u8) -> Result<(), String> {
-        use super::controller::GUARDED_STEP_MAX_DEG as STEP;
-        let steps = (super::bench::WIGGLE_DEG / STEP).round() as usize;
-        let mut refused = None;
-        let mut swayed = false;
-        for way in [STEP, -STEP] {
-            let mut out = 0;
-            for _ in 0..steps {
-                match self.bench.guarded_jog(id, way) {
-                    Ok(m) if m.any_moved() => out += 1,
-                    Ok(_) => break,
-                    Err(e) if out == 0 && self.bench.stalled(id).is_none() => {
-                        refused = Some(e);
-                        break;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            for _ in 0..out {
-                self.bench.guarded_jog(id, -way)?;
-            }
-            swayed |= out > 0;
-        }
-        match (swayed, refused) {
-            (false, Some(e)) => Err(e),
-            _ => Ok(()),
-        }
     }
 
     /// Keep `roles`. Each servo keeps what Set Up learnt of it before
@@ -471,9 +289,6 @@ impl SetUp {
                 let swapped = o.rotation.bus_id != roles.rotation;
                 new.taught = o.taught;
                 new.teaching = o.teaching;
-                // How far the tilt cable lets the stand turn is the stand's,
-                // whichever servo turns it.
-                new.reach_deg = o.reach_deg;
                 if swapped {
                     for t in &mut new.taught {
                         if let Some(c) = &mut t.counts {
@@ -496,7 +311,6 @@ impl SetUp {
         // The stand matches again before Check and Limits, or is taught
         // again.
         self.matched = false;
-        self.lapsed = false;
         self.teaching = false;
         Ok(())
     }
@@ -525,10 +339,6 @@ impl SetUp {
     /// it (see the module's header). Whether it moved: a servo at a limit
     /// doesn't.
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
-        let guarded = self.guarded(role);
-        if guarded {
-            super::bench::guarded_size(step_deg)?;
-        }
         if self.matched {
             if self.teaching {
                 self.widen(role, step_deg)?;
@@ -552,40 +362,16 @@ impl SetUp {
             }
             None => {
                 let d = servo.direction.unwrap_or(Direction::Forward);
-                step_deg * f64::from(d.sign())
+                let step = step_deg * f64::from(d.sign());
+                let present = self.bench.raw(servo.bus_id)?;
+                let counts = super::geometry::counts_of(step).round() as i32;
+                if super::geometry::raw_move(present, counts).crosses_seam {
+                    return Err(check::seam_stop_words(role, step_deg, s.taught_way()));
+                }
+                step
             }
         };
-        let moved = match guarded {
-            true => self.bench.guarded_jog(servo.bus_id, step)?,
-            false => self.bench.jog(servo.bus_id, step)?,
-        };
-        Ok(moved.any_moved())
-    }
-
-    /// Whether a jog of the servo playing `role` is guarded (Norm 201 on
-    /// #3099): the rotation on the Reach step, or while its kept cable
-    /// wind isn't known. It steps at most
-    /// [`super::controller::GUARDED_STEP_MAX_DEG`], held
-    /// at [`Speed::Slow`] only, and stops at a stall.
-    pub fn guarded(&self, role: Role) -> bool {
-        role == Role::Rotation && (self.reach_step || self.rotation_not_known())
-    }
-
-    /// The rotation's cable wind isn't known, a confirm waiting included,
-    /// or no zero is kept yet: by the rule the CLI's jogs go by
-    /// ([`Bench::rotation_guarded`], Norm 204 on #3143, Norm 202).
-    fn rotation_not_known(&self) -> bool {
-        self.roles_kept()
-            .is_ok_and(|s| self.bench.rotation_guarded(&s.rotation))
-    }
-
-    /// `servo` has a zero kept, but its cable wind is neither known nor
-    /// waiting for the person's confirm: when the not-known words show
-    /// (Vernon 290 on #3145). Not shown while the question is open, though
-    /// the jogs are guarded then too ([`Self::guarded`]).
-    fn wind_lost(&self, servo: &ServoSettings) -> bool {
-        let id = servo.bus_id;
-        servo.zero.is_some() && self.bench.wind(id).is_none() && self.bench.to_confirm(id).is_none()
+        Ok(self.bench.jog(servo.bus_id, step)?.any_moved())
     }
 
     /// A jog button pressed: one step of `step_deg`, then while it is held
@@ -610,12 +396,8 @@ impl SetUp {
         step_deg: f64,
         speed: Speed,
         stop: &AtomicBool,
-        mut seen: impl FnMut(&SetUp),
+        mut seen: impl FnMut(&mut SetUp),
     ) -> Result<(), String> {
-        // Toward a taut cable only at Slow (Norm 201).
-        if self.guarded(role) && speed != Speed::Slow {
-            return Err("here a held jog goes at Slow only".into());
-        }
         let moved = self.jog(role, step_deg)?;
         seen(self);
         let pressed = Instant::now();
@@ -624,54 +406,42 @@ impl SetUp {
                 return Ok(());
             }
             std::thread::sleep(STOP_POLL);
-            self.bench.tick()?;
         }
         let tick = speed.tick_deg().copysign(step_deg);
+        let id = self.bus_id(role)?;
+        // What the hold has asked for and the servo hasn't turned yet
+        // (#3222): a real servo can stop a count or two short of a small
+        // goal, so a tick of 2 counts may turn nothing. The next tick asks
+        // for its own tick and that, the carry at most HOLD_OWED_DEG, so
+        // every speed keeps its pace (Norm 222).
+        let mut owed = 0.0_f64;
         let mut moving = moved;
         while moving && !stop.load(Ordering::Relaxed) {
             let started = Instant::now();
-            moving = self.jog(role, tick)?;
+            let ask = tick.abs() + owed;
+            let before = self.bench.raw(id)?;
+            moving = self.jog(role, ask.copysign(step_deg))?;
+            let turned = i32::from(self.bench.raw(id)?) - i32::from(before);
+            owed = (ask - check::deg_of_counts(turned.abs())).clamp(0.0, HOLD_OWED_DEG);
             seen(self);
             if let Some(rest) = HOLD_TICK.checked_sub(started.elapsed()) {
-                self.bench.wait(rest);
+                std::thread::sleep(rest);
             }
         }
         Ok(())
     }
 
     /// Match: the person sees the stand at the rest pose with the tilt
-    /// cable unwound, so keep where each servo reads as its zero and both
-    /// cable winds as 0. Refused where a servo's cable wind is followed and
-    /// lies nearer a whole turn than 0 (Norm 192). A servo whose direction
-    /// isn't checked yet is kept as [`Direction::Forward`], the way its
-    /// jogs were labelled. From here jogs are free (see the module's
-    /// header).
+    /// cable unwound, so keep where each servo reads as its zero, then
+    /// recentre each where it stands, so its seam lies half a turn from 6D
+    /// and Check's moves never meet it (Norm 216 on #3198). Nothing moves.
+    /// A servo whose direction isn't checked yet is kept as
+    /// [`Direction::Forward`], the way its jogs were labelled. From here
+    /// jogs are free inside the seam (see the module's header).
     pub fn matched(&mut self) -> Result<(), String> {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
-        // Refused on the rotation's full turns only: the tilt winds no
-        // cable round a part, so Match sets it to 0 wherever it reads
-        // (Norm 192's follow-up ruling on #3099). A cable wind waiting
-        // for the person's confirm is the best knowledge there is: Match
-        // takes it like a followed one, so a wound turn isn't forgotten
-        // while the question is open (Vernon 276), in words that don't
-        // say to unwind it: it may have been unwound by hand already
-        // (Hugh 169).
-        let id = s.rotation.bus_id;
-        let (counts, waits) = match self.bench.wind(id) {
-            Some(c) => (Some(c), false),
-            None => (self.bench.to_confirm(id), true),
-        };
-        if let Some(deg) =
-            (counts.and_then(|c| s.rotation.angle_of(c))).filter(|d| turns_off(*d) != 0)
-        {
-            return Err(if waits {
-                check::waiting_words(deg)
-            } else {
-                check::wound_words(deg, &self.rest())
-            });
-        }
         self.keep(|kept| {
             for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
                 servo.zero = Some(raw);
@@ -682,136 +452,20 @@ impl SetUp {
             kept.taught.clear();
             kept.teaching = false;
         })?;
-        self.bench.set_wind_at(s.rotation.bus_id, 0, rotation)?;
-        self.bench.set_wind_at(s.tilt.bus_id, 0, tilt)?;
+        self.recentre_both(&s)?;
         self.matched = true;
-        self.lapsed = false;
         self.teaching = false;
         Ok(())
     }
-}
 
-impl SetUp {
-    /// What the person is asked of the rotation's kept cable wind when the
-    /// sheet opens (Norm 192, section 3, case 3): it agrees with its
-    /// reading, but another turn is within reach. Only the tilt cable shows
-    /// the turns, so they pick how it is wound from every turn within reach
-    /// (Walter 205), in one sentence (Hugh 169). The tilt is never asked
-    /// about (Norm 192's follow-up ruling). None with nothing to ask.
-    pub fn wind_question(&self) -> Option<WindQuestion> {
-        let s = self.roles_kept().ok()?;
-        let rest = self.angles_from_stand(&s);
-        let rid = s.rotation.bus_id;
-        let deg = (self.bench.to_confirm(rid)).and_then(|c| s.rotation.angle_of(c))?;
-        let choices = (self.bench.wind_choices(rid).into_iter())
-            .filter_map(|c| {
-                let d = s.rotation.angle_of(c)?;
-                Some(WindChoice {
-                    label: choice_label(d),
-                    rotation: Some(c),
-                })
-            })
-            .collect();
-        Some(WindQuestion {
-            words: format!(
-                "Set Up last saw the rotation at {}. Only the tilt cable shows the full turns: how \
-                 is it wound?",
-                wind_words(deg, &rest)
-            ),
-            choices,
-        })
-    }
-
-    /// The rotation's cable wind, when it isn't known as the sheet opens,
-    /// and what to do (Walter 205): None when it is known or waits for a
-    /// confirm. The tilt is never not known for moves (Norm 192's
-    /// follow-up ruling), so it is never told.
-    pub fn wind_not_known(&self) -> Option<String> {
-        let s = self.roles_kept().ok()?;
-        let servo = &s.rotation;
-        if !self.wind_lost(servo) {
-            return None;
-        }
-        let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
-        Some(wind_lost_words(why.words(), &s, &self.rest(), false))
-    }
-
-    /// Where the rotation's angles are from on stand `s`: 6D, or where
-    /// teaching started on a stand built differently.
-    fn angles_from_stand(&self, s: &StandSettings) -> String {
-        match s.taught_way() {
-            true => "where teaching started".to_string(),
-            false => self.rest(),
-        }
-    }
-
-    /// 6D as the user names positions.
-    fn rest(&self) -> String {
-        check::rest_name(self.names)
-    }
-
-    /// Where the rotation's angles are from: 6D, or where teaching started.
-    fn angles_from(&self) -> String {
-        match self.teaching {
-            true => "where teaching started".to_string(),
-            false => self.rest(),
-        }
-    }
-
-    /// The person picked `choice` of [`SetUp::wind_question`]: each cable
-    /// wind asked about is known from here.
-    pub fn confirm_wind_as(&mut self, choice: &WindChoice) -> Result<(), String> {
-        let s = self.roles_kept()?;
-        if let Some(c) = choice.rotation {
-            self.bench.confirm_wind_as(s.rotation.bus_id, c)?;
-        }
-        self.confirm_wind()
-    }
-
-    /// The person confirmed the stand looks as [`SetUp::wind_question`]
-    /// first says: each cable wind is known from here.
-    pub fn confirm_wind(&mut self) -> Result<(), String> {
-        let s = self.roles_kept()?;
+    /// Recentre both servos of stand `s` where they stand: each seam goes
+    /// half a turn from here, and each kept zero moves with it. A recentre
+    /// whose answer went missing forgets the zero (Felix 38), so the stand
+    /// is matched again.
+    fn recentre_both(&mut self, s: &StandSettings) -> Result<(), String> {
         for id in [s.rotation.bus_id, s.tilt.bus_id] {
-            if self.bench.to_confirm(id).is_some() {
-                self.bench.confirm_wind(id)?;
-            }
+            self.bench.recentre(id)?;
         }
-        self.take_up_match(&s);
-        Ok(())
-    }
-
-    /// After a confirm: a stand matched in this sheet before following
-    /// lapsed is matched again once both cable winds are known.
-    fn take_up_match(&mut self, s: &StandSettings) {
-        let known = [s.rotation.bus_id, s.tilt.bus_id]
-            .iter()
-            .all(|&id| self.bench.wind(id).is_some());
-        if self.lapsed && known {
-            self.matched = true;
-            self.lapsed = false;
-        }
-    }
-
-    /// The person jogged the stand to 6 down (or, on a stand built
-    /// differently, to where teaching started), with the tilt cable
-    /// wrapped round nothing, and confirms it: each cable wind is 0. Each
-    /// reading must lie within [`WIND_AGREE_DEG`] of its zero, give or take
-    /// whole turns; if not, the kept zero is stale, and the stand is
-    /// matched again instead (Norm 192, section 3).
-    pub fn confirm_zero(&mut self) -> Result<(), String> {
-        let s = self.roles_kept()?;
-        if s.rotation.zero.is_none() || s.tilt.zero.is_none() {
-            return Err("match the stand to the drawing first (Match)".into());
-        }
-        self.bench.confirm_zero(&s).map_err(|e| match e {
-            super::bench::ConfirmZero::Off(role) => format!(
-                "the {} doesn't read as it did there: match the stand again (Match)",
-                check::role_words(role).to_lowercase()
-            ),
-            super::bench::ConfirmZero::Failed(why) => why,
-        })?;
-        self.take_up_match(&s);
         Ok(())
     }
 }
@@ -824,11 +478,3 @@ pub use teach::*;
 #[cfg(test)]
 #[path = "setup_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "setup/follow_tests.rs"]
-mod follow_tests;
-
-#[cfg(test)]
-#[path = "setup/reach_tests.rs"]
-mod reach_tests;
