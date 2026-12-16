@@ -49,13 +49,14 @@ const SHORT_MARGIN: f64 = 50.0;
 
 /// Where a 10 s reading live as it came, or stopped, parts from the
 /// watch's own rate while the reading opened has it, for every gap of
-/// the issue starting at `start`: 0.5 to 8 s, Auto and set, noise seeds
-/// 1 to 4. A reading off by more than its margin parts; one opened off
-/// too (#2720) is not held here. Also whether every take read the watch
-/// again at its end, live and stopped.
-fn partings(snr_db: f64, start: f64) -> Vec<String> {
+/// the issue starting at `start`: 0.5 to 8 s, Auto and set, on the noise
+/// `seeds` (#2780's acceptance: 1 to 4; seed 1 on pull requests, 2 to 4 on
+/// main only, Norm 218 on #3207). A reading off by more than its margin
+/// parts; one opened off too (#2720) is not held here. Also whether every
+/// take read the watch again at its end, live and stopped.
+fn partings(snr_db: f64, start: f64, seeds: &[u64]) -> Vec<String> {
     let mut out = Vec::new();
-    for seed in 1..=4 {
+    for &seed in seeds {
         for len in [0.5, 1.0, 2.0, 3.5, 5.0, 8.0] {
             for bph in [None, Some(28_800)] {
                 let gap = (start, start + len);
@@ -124,37 +125,73 @@ fn partings(snr_db: f64, start: f64) -> Vec<String> {
 
 #[test]
 fn a_loud_watch_back_from_a_silence_late_in_a_take_reads_its_own_rate() {
-    let p = partings(30.0, 15.0);
+    let p = partings(30.0, 15.0, &[1]);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+#[test]
+fn a_loud_watch_back_from_a_silence_late_in_a_take_reads_its_own_rate_seeds_2_to_4_on_main() {
+    let p = partings(30.0, 15.0, &[2, 3, 4]);
     assert!(p.is_empty(), "{p:#?}");
 }
 
 #[test]
 fn a_loud_watch_back_from_a_silence_early_in_a_take_reads_its_own_rate() {
-    let p = partings(30.0, 3.0);
+    let p = partings(30.0, 3.0, &[1]);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+#[test]
+fn a_loud_watch_back_from_a_silence_early_in_a_take_reads_its_own_rate_seeds_2_to_4_on_main() {
+    let p = partings(30.0, 3.0, &[2, 3, 4]);
     assert!(p.is_empty(), "{p:#?}");
 }
 
 #[test]
 fn a_watch_at_20_db_back_from_a_silence_late_in_a_take_reads_its_own_rate() {
-    let p = partings(20.0, 15.0);
+    let p = partings(20.0, 15.0, &[1]);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+#[test]
+fn a_watch_at_20_db_back_from_a_silence_late_in_a_take_reads_its_own_rate_seeds_2_to_4_on_main() {
+    let p = partings(20.0, 15.0, &[2, 3, 4]);
     assert!(p.is_empty(), "{p:#?}");
 }
 
 #[test]
 fn a_watch_at_20_db_back_from_a_silence_early_in_a_take_reads_its_own_rate() {
-    let p = partings(20.0, 3.0);
+    let p = partings(20.0, 3.0, &[1]);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+#[test]
+fn a_watch_at_20_db_back_from_a_silence_early_in_a_take_reads_its_own_rate_seeds_2_to_4_on_main() {
+    let p = partings(20.0, 3.0, &[2, 3, 4]);
     assert!(p.is_empty(), "{p:#?}");
 }
 
 #[test]
 fn a_watch_at_16_db_back_from_a_silence_late_in_a_take_reads_its_own_rate() {
-    let p = partings(16.0, 15.0);
+    let p = partings(16.0, 15.0, &[1]);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+#[test]
+fn a_watch_at_16_db_back_from_a_silence_late_in_a_take_reads_its_own_rate_seeds_2_to_4_on_main() {
+    let p = partings(16.0, 15.0, &[2, 3, 4]);
     assert!(p.is_empty(), "{p:#?}");
 }
 
 #[test]
 fn a_watch_at_16_db_back_from_a_silence_early_in_a_take_reads_its_own_rate() {
-    let p = partings(16.0, 3.0);
+    let p = partings(16.0, 3.0, &[1]);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+#[test]
+fn a_watch_at_16_db_back_from_a_silence_early_in_a_take_reads_its_own_rate_seeds_2_to_4_on_main() {
+    let p = partings(16.0, 3.0, &[2, 3, 4]);
     assert!(p.is_empty(), "{p:#?}");
 }
 
