@@ -138,6 +138,7 @@ fn take(name: &str, notes: Option<&str>) -> Take {
         wind_h: None,
         notes: notes.map(Into::into),
         plan_run: None,
+        stand_notes: Vec::new(),
     }
 }
 

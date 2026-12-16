@@ -150,6 +150,7 @@ impl Marks<'_> {
                 .map(|t| file_of(t))
                 .collect(),
         )?;
+        let flagged = Flagged::of(tables.iter().filter(|t| (self.listed)(*t)).map(|t| t as _));
         let mut out = toml_edit::ArrayOfTables::new();
         let mut done = false;
         for t in tables.iter() {
@@ -173,6 +174,7 @@ impl Marks<'_> {
                     }
                 }
                 place_position(&mut e, p);
+                flagged.set(&mut e, p);
                 self.set(&mut e);
                 out.push(e);
             }
@@ -206,6 +208,12 @@ impl Marks<'_> {
                 .map(|t| file_of(t))
                 .collect(),
         )?;
+        let flagged = Flagged::of(
+            (entries.iter())
+                .filter_map(|v| v.as_inline_table())
+                .filter(|t| (self.listed)(*t))
+                .map(|t| t as _),
+        );
         let mut out = toml_edit::Array::new();
         let mut done = false;
         for v in entries.iter() {
@@ -220,12 +228,62 @@ impl Marks<'_> {
             for p in positions {
                 let mut e = t.clone();
                 place_position(&mut e, p);
+                flagged.set(&mut e, p);
                 self.set(&mut e);
                 out.push(e);
             }
         }
         *entries = out;
         Ok(changed)
+    }
+}
+
+/// The stretches a motorised stand flagged in a take's entries, before
+/// their positions are put in place: each start, end and the stand's
+/// note (#3053).
+struct Flagged(Vec<(Option<f64>, Option<f64>, String)>);
+
+impl Flagged {
+    fn of<'t>(entries: impl Iterator<Item = &'t dyn toml_edit::TableLike>) -> Flagged {
+        let num = |t: &dyn toml_edit::TableLike, k: &str| {
+            let v = t.get(k)?;
+            v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
+        };
+        Flagged(
+            entries
+                .filter_map(|t| {
+                    let note = t.get("stand_note")?.as_str()?.to_string();
+                    Some((num(t, "start_s"), num(t, "end_s"), note))
+                })
+                .collect(),
+        )
+    }
+
+    /// A stretch's entry keeps the stand's notes on every flagged stretch
+    /// it overlaps, whatever position it is painted now, and none else:
+    /// a note was on that sound, not on whatever the first entry said, and
+    /// painting never makes a flagged reading read as clean (Felix 60).
+    fn set(
+        &self,
+        t: &mut dyn toml_edit::TableLike,
+        (start, end, _): &(Option<f64>, Option<f64>, String),
+    ) {
+        let (a, b) = (
+            start.unwrap_or(f64::NEG_INFINITY),
+            end.unwrap_or(f64::INFINITY),
+        );
+        let notes = timegrapher_core::session::distinct_notes(
+            (self.0.iter())
+                .filter(|(s, e, _)| {
+                    a < e.unwrap_or(f64::INFINITY) && s.unwrap_or(f64::NEG_INFINITY) < b
+                })
+                .map(|(.., n)| n.as_str()),
+        );
+        // Each once, one to a line, as core reads them back.
+        match notes.is_empty() {
+            false => t.insert("stand_note", toml_edit::value(notes.join("\n"))),
+            true => t.remove("stand_note"),
+        };
     }
 }
 
@@ -273,3 +331,7 @@ fn set_recorded(doc: &mut toml_edit::DocumentMut, recorded: &[RecordedPosition])
     }
     doc.insert("recorded", toml_edit::Item::ArrayOfTables(out));
 }
+
+#[cfg(test)]
+#[path = "session_marks_tests.rs"]
+mod tests;

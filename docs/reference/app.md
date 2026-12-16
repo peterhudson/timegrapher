@@ -448,8 +448,14 @@ under it its calibre, beat rate, lift angle and added fields, with
   corrections or the user's calibres change, not at every scan; it is
   read with the take's own settings, never the Bench's. Its take is
   known by
-  `poise-test.json` beside its sound. Rows show **Analysis Only**, **Incomplete**
-  or **On Show** after the date when it is one. A take still being
+  `poise-test.json` beside its sound. Rows show **Stand Fault** (a
+  reading a motorised stand flagged, #3053), **Analysis Only**,
+  **Incomplete** or **On Show** after the date when it is one, Stand
+  Fault always first. Tags that don't fit after the date are left out
+  whole, from the last, never cut with "…"; Stand Fault is never left
+  out, as the date is cut first to show it (Hugh 186). A Stand Fault
+  take's hover gives the stand's notes after its Beat Error lines, a
+  Dynamic Poise Test's too. A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after
   Started, as its library entry holds only its first write; its hover
   says they come once it stops, and it is read then (#2027). Nothing is inserted
@@ -461,7 +467,8 @@ under it its calibre, beat rate, lift angle and added fields, with
 - **A test plan's takes** sit under one row of their own (#3062): ⏵
   and when the plan started, with "Running · 2 of 5 steps done",
   "Stopped · 2 of 5 steps done" or "2 of 5 steps done" after it (nothing
-  once it finished); the plan's name in Position, whole (wrapped when
+  once it finished), and, closed, **Stand Fault** before those when one
+  of its takes has it (#3053); its tags give way whole as a take's do; the plan's name in Position, whole (wrapped when
   long); dim dashes for Length and the figures, which are each step's
   own; and the size of its takes ("—" while a step records). Its hover gives each step as the Test
   Plan pane words it. A click shows its takes under it (⏷), in step
@@ -1120,7 +1127,11 @@ null when not known), `settle_s` and `measure_s` (the test's settling and
 measuring in each position, seconds), and `positions`: one entry per
 position in the order measured, with `position` (DU, DD, CD, CL, CU or
 CR, as in `session.toml`), `rate_s_per_day`, `amplitude_deg` and
-`beat_error_ms` (a size), each null when not measured. Files saved before
+`beat_error_ms` (a size), each null when not measured, and `stand_note`
+only on a reading a motorised stand flagged (#3053), core's note as the
+test showed it; that note shows under the saved table, under the Full
+Wind table of a test set against it, and in the take's hover in Watches.
+Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the
 full-wind test began, to a tenth) and `against` (the full-wind test's
@@ -1411,8 +1422,14 @@ rotates first, then tilts, and leaving them tilts back first; a servo
 within 1° of where it is to go isn't driven. Both servos are read as each
 measurement starts and ends, and a reading either moved more than 1°
 during, left its limits during, or couldn't be read back after, gets
-core's note under the test's table (in Info for the Dynamic Poise), not
-yet kept with the take (#3053). Stop Test, the test's end, quitting or a
+core's note under the test's table (in Info for the Dynamic Poise). The
+note is kept with the take, as `stand_note` on that position's entry in
+its `session.toml` and on its row in `positions-test.json` (#3053):
+opened again, the take shows it under This Take, under a saved 24 hour
+half's or My List's table, and in the Dynamic Poise's Info; a test set
+against it (24 Hours After, Compare With a file or a take) shows it under
+the Full Wind table; and saving the take's positions again keeps it on
+every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
 failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, taught position by position, a stop
 outside its limits, its controller gone), the step panel says "The stand
