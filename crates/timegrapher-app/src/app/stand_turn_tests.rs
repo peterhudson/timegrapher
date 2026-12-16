@@ -672,6 +672,36 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     assert_eq!(*log.lock().unwrap(), [first.as_str(), "start"]);
 }
 
+/// Stop Test pressed after a reading's start is asked and before the
+/// stand's refusal comes in: the person's Stop, so the status bar blames
+/// no stand (Vernon 333 on #3238).
+#[test]
+fn stop_test_before_a_refused_start_comes_in_blames_no_stand() {
+    let log = Log::default();
+    let stand = Fake {
+        refuse_start: Some("more than 2° off".into()),
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "stop-refused-start");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    let mut t = 100.0;
+    while !log.lock().unwrap().iter().any(|l| l == "start") {
+        assert!(t < 102.0, "no reading start was asked");
+        t += 0.05;
+        app.follow_stand_at(Some(t));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The refusal is on its way, not yet taken in.
+    app.stop_test();
+    follow_until(&mut app, t, |a| a.bench.test.stand.is_none());
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
+    assert!(
+        !said.contains("The stand couldn't turn the watch"),
+        "{said}"
+    );
+}
+
 /// Plan #3198 step 3: a stand not confirmed since the app last lost
 /// track of it reads where it is and waits for the person, turning
 /// nothing; Yes confirms it and the turn asked meanwhile goes ahead.
