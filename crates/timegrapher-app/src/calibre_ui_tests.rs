@@ -952,14 +952,20 @@ fn the_lift_column_fits_the_not_supported_tag() {
         egui::CentralPanel::default().show(ctx, |ui| min = lift_min_w(ui));
     });
     assert!(min > NUMBER_PAD);
-    for w in [440.0, 700.0, 1200.0] {
-        let plain = col_widths(w, 0.0);
-        let widened = col_widths(w, min);
+    for (w, jewels) in [
+        (440.0, false),
+        (700.0, false),
+        (1200.0, false),
+        (1200.0, true),
+    ] {
+        let plain = col_widths(w, 0.0, jewels);
+        let widened = col_widths(w, min, jewels);
         assert!(widened[3] >= min, "{w}");
         assert_eq!(widened[0], plain[0]);
         assert_eq!(widened[2], plain[2]);
         assert_eq!(widened[4], plain[4]);
-        let sum = |c: [f32; 5]| c.iter().sum::<f32>();
+        assert_eq!(widened[5], plain[5]);
+        let sum = |c: [f32; COL_N]| c.iter().sum::<f32>();
         assert!((sum(widened) - sum(plain)).abs() < 1e-3, "{w}");
     }
 }
@@ -1435,4 +1441,145 @@ fn escape_in_a_number_box_puts_back_what_it_had() {
         let got = frame(Typing::key(ended, egui::Modifiers::NONE));
         assert_eq!(got, out, "{typed:?} then {ended:?}");
     }
+}
+
+/// Every text drawn by Manage Calibres in a window `w` by `h`, with where
+/// it is, over `frames` frames; `events` go in the last.
+fn texts_at(
+    ctx: &egui::Context,
+    c: &mut Calibres,
+    (w, h): (f32, f32),
+    events: Vec<egui::Event>,
+) -> (Vec<(String, egui::Rect)>, egui::FullOutput) {
+    let mut out = None;
+    for i in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
+            events: if i == 2 { events.clone() } else { vec![] },
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                c.contents(ui, "", "test");
+            });
+        }));
+    }
+    let out = out.unwrap();
+    let texts = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    (texts, out)
+}
+
+/// The calibre selected shows its Specs, from the list's jewels, and its
+/// maker's documents, at 2560 and 800 wide; a row with no files leaves
+/// the Documents part out rather than saying it has none (#3240).
+#[test]
+fn the_detail_shows_specs_and_documents_and_leaves_out_empty_parts() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for size in [(2560.0, 1440.0), (800.0, 1400.0)] {
+        let mut c = Calibres::in_memory();
+        c.selected = Some("Sellita SW200-1".into());
+        let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+        let has = |t: &str| seen.iter().any(|(s, _)| s == t);
+        assert!(has("Specs"), "{size:?}: {seen:?}");
+        assert!(has("26 jewels"), "{size:?}: {seen:?}");
+        assert!(has("Documents"), "{size:?}: {seen:?}");
+        assert!(has("Catalogue2024_ENG.pdf"), "{size:?}: {seen:?}");
+        assert!(has("Spec sheet"), "{size:?}: {seen:?}");
+        c.selected = Some("ETA 2834-2".into());
+        let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+        let has = |t: &str| seen.iter().any(|(s, _)| s == t);
+        assert!(has("Specs"), "{size:?}: {seen:?}");
+        assert!(!has("Documents"), "{size:?}: {seen:?}");
+        // No Specs figure for jewels (a source's name may hold the word).
+        let jewels = |s: &str| {
+            s.split(timegrapher_core::calibre_specs::SPECS_SEPARATOR)
+                .any(|p| p.ends_with(" jewels"))
+        };
+        assert!(!seen.iter().any(|(s, _)| jewels(s)), "{size:?}: {seen:?}");
+    }
+}
+
+/// Wide, the calibre sits beside the table and the table shows Jewels;
+/// at 1000, the calibre is under the table and Jewels goes, with any sort
+/// on it (#3240).
+#[test]
+fn the_detail_goes_beside_the_table_only_when_wide() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.selected = Some("Sellita SW200-1".into());
+    c.search = "SW200-1".into();
+    let at = |seen: &[(String, egui::Rect)], t: &str| {
+        seen.iter()
+            .find(|(s, _)| s == t)
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("no {t}: {seen:?}"))
+    };
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(seen.iter().any(|(s, _)| s == "Jewels"), "{seen:?}");
+    let (head, specs) = (at(&seen, "Maker"), at(&seen, "Specs"));
+    assert!(specs.left() > head.left() + 600.0, "{head:?} {specs:?}");
+    assert!(specs.top() < head.bottom() + 120.0, "{head:?} {specs:?}");
+    c.sort = (Col::Jewels, true);
+    let (seen, _) = texts_at(&ctx, &mut c, (1000.0, 700.0), vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == "Jewels"), "{seen:?}");
+    assert_eq!(c.sort, (Col::Maker, false));
+    let (head, specs) = (at(&seen, "Maker"), at(&seen, "Specs"));
+    assert!(specs.top() > head.bottom(), "{head:?} {specs:?}");
+    assert!(
+        (specs.left() - head.left()).abs() < 60.0,
+        "{head:?} {specs:?}"
+    );
+}
+
+/// A click on a document opens its mirrored file in the browser, at the
+/// address core gives it (#3240).
+#[test]
+fn a_document_opens_its_address() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.selected = Some("Sellita SW200-1".into());
+    let size = (2560.0, 1440.0);
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    let at = seen
+        .iter()
+        .find(|(s, _)| s == "Catalogue2024_ENG.pdf")
+        .map(|(_, r)| r.center())
+        .unwrap();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    texts_at(&ctx, &mut c, size, vec![egui::Event::PointerMoved(at)]);
+    texts_at(&ctx, &mut c, size, vec![press(true)]);
+    let (_, out) = texts_at(&ctx, &mut c, size, vec![press(false)]);
+    let sw = calibres::all()
+        .iter()
+        .find(|k| k.calibre == "Sellita SW200-1")
+        .unwrap();
+    let want = calibres::asset_url(sw.assets.iter().find(|a| a.kind == "spec sheet").unwrap());
+    let opened: Vec<String> = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![want]);
 }

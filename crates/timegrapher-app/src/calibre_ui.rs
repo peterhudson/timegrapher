@@ -18,7 +18,7 @@ use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use timegrapher_core::calibre_page::{self, figure_words, source_parts};
+use timegrapher_core::calibre_page::{self, figure_words};
 use timegrapher_core::calibre_store::{
     Catalog, CustomCalibre, CustomWheel, Entry, Origin, Slot, UserCalibres,
 };
@@ -60,7 +60,7 @@ pub struct Calibres {
     /// The column the table is sorted on, and whether reversed.
     sort: (Col, bool),
     /// Each column's funnel: the values it shows, or `None` for all.
-    funnels: [Option<std::collections::BTreeSet<String>>; 5],
+    funnels: [Option<std::collections::BTreeSet<String>>; COL_N],
     /// What is typed in the funnel open.
     funnel_search: String,
     /// What the funnel open ticks, kept to the column's filter on OK.
@@ -93,7 +93,7 @@ type RowNames = Vec<(bool, String)>;
 /// What the table's rows depend on.
 #[derive(Clone, PartialEq)]
 struct TableKey {
-    funnels: [Option<std::collections::BTreeSet<String>>; 5],
+    funnels: [Option<std::collections::BTreeSet<String>>; COL_N],
     search: String,
     sort: (Col, bool),
     short_added: Vec<String>,
@@ -108,11 +108,12 @@ enum Col {
     Calibre,
     BeatRate,
     LiftAngle,
+    Jewels,
     Short,
 }
 
 /// The table's columns, each with its heading and what it shows.
-const COLS: [(Col, &str, &str); 5] = [
+const COLS: [(Col, &str, &str); 6] = [
     (
         Col::Maker,
         "Maker",
@@ -125,6 +126,12 @@ const COLS: [(Col, &str, &str); 5] = [
         "Lift Angle (°)",
         "The lift angle, in degrees",
     ),
+    // Only on a page wide enough for it (WIDE_ROOM, #3240).
+    (
+        Col::Jewels,
+        "Jewels",
+        "Jewels, as the calibre's source states them",
+    ),
     // Headed by a star alone, to keep the column narrow.
     (
         Col::Short,
@@ -133,17 +140,21 @@ const COLS: [(Col, &str, &str); 5] = [
     ),
 ];
 
+/// How many columns the table has, Jewels among them.
+const COL_N: usize = COLS.len();
+
 /// The widths of the table's columns in `w`: the facts' columns as wide
 /// as their headings, the Short List's as its star and funnel, maker and
 /// name sharing the rest. The Lift Angle column is at least `lift_min`
 /// wide, for the not-supported tag (#1872), the room taken from the
-/// Calibre column.
-fn col_widths(w: f32, lift_min: f32) -> [f32; 5] {
-    let facts = [118.0, 108.0, 44.0];
+/// Calibre column. Jewels has no width unless `jewels` (#3240).
+fn col_widths(w: f32, lift_min: f32, jewels: bool) -> [f32; COL_N] {
+    let jewels = if jewels { 76.0 } else { 0.0 };
+    let facts = [118.0, 108.0, jewels, 44.0];
     let rest = (w - facts.iter().sum::<f32>()).max(160.0);
     let lift = facts[1].max(lift_min);
     let calibre = (rest * 0.5 - (lift - facts[1])).max(CALIBRE_MIN_W);
-    [rest * 0.5, calibre, facts[0], lift, facts[2]]
+    [rest * 0.5, calibre, facts[0], lift, facts[2], facts[3]]
 }
 
 /// The least width of the Lift Angle column: the not-supported tag at its
@@ -178,11 +189,16 @@ struct Adding {
     period: String,
 }
 
-/// The least width the selected calibre's details need beside the table, in
-/// their card: room for a wheel's row with Add and Cancel.
-const DETAILS_W: f32 = 360.0;
-/// The least width the table takes beside the details.
-const TABLE_MIN_W: f32 = 440.0;
+/// The page width from which the calibre selected sits beside the table
+/// and the table shows Jewels: a window 1600 wide less Settings' insets
+/// (#3240).
+const WIDE_ROOM: f32 = 1500.0;
+/// The calibre's name over its details.
+const TITLE_SIZE: f32 = 24.0;
+/// The room between the table and the calibre beside it.
+const DETAIL_GAP: f32 = 28.0;
+/// The table's share of the height when the calibre is under it.
+const TABLE_SHARE: f32 = 0.4;
 /// A line of the table.
 const ROW_H: f32 = 28.0;
 /// A number's right edge, this far in from its column's, under the end
@@ -726,11 +742,10 @@ impl Calibres {
             .is_some_and(|keep| keep.len() == 1 && keep.contains(rate))
     }
 
-    /// Each wheel's turn with where it comes from, blanks to fill in,
-    /// another wheel by name, and the table's sources and notes. `place`
-    /// keeps the boxes apart from the same calibre's shown elsewhere. True
-    /// when a wheel's period changed.
-    fn wheels_and_sources(&mut self, ui: &mut egui::Ui, name: &str, place: &str) -> bool {
+    /// Each wheel's turn with where it comes from, blanks to fill in, and
+    /// another wheel by name. `place` keeps the boxes apart from the same
+    /// calibre's shown elsewhere. True when a wheel's period changed.
+    fn wheels_part(&mut self, ui: &mut egui::Ui, name: &str, place: &str) -> bool {
         let pal = theme::pal(ui);
         let Some(e) = self.find(name) else {
             return false;
@@ -739,10 +754,6 @@ impl Calibres {
         let slots = catalog.slots(e);
         let train = catalog.train(e);
         let counts = catalog.train_input(e);
-        let table = match e {
-            Entry::Table(c) => Some(c),
-            Entry::Custom(_) => None,
-        };
         let shown: Vec<_> = slots
             .iter()
             .map(|s| {
@@ -784,9 +795,7 @@ impl Calibres {
         );
         ui.add_space(12.0);
         let counted = teeth_and_leaves(ui, &counts, place, name);
-        if let Some(c) = table {
-            sources_and_notes(ui, c);
-        }
+        ui.add_space(12.0);
         if edits.is_empty() && counted.is_empty() {
             return false;
         }
@@ -832,66 +841,63 @@ impl Calibres {
         // One search over the table with the count beside it, and the
         // page's one action at the right. The column filters stay for
         // picking values.
+        let wide = ui.available_width() >= WIDE_ROOM;
+        if !wide {
+            // Jewels shows only wide: a narrower window drops its filter
+            // and sort with it, so no hidden column hides rows.
+            self.funnels[Col::Jewels as usize] = None;
+            if self.sort.0 == Col::Jewels {
+                self.sort = (Col::Maker, false);
+            }
+        }
         let rows = self.search_bar(ui);
         ui.add_space(6.0);
-        // The details beside it keep room for a wheel's row, with Clear.
-        let room = ui.available_width();
-        // Too narrow for both side by side, the table fills the room and
-        // the calibre selected takes its place, with the way back.
-        let narrow = room < TABLE_MIN_W + DETAILS_W;
-        // A calibre the search or a filter hides isn't shown beside the
+        // A calibre the search or a filter hides isn't shown with the
         // rows that are.
         let shown = self
             .selected
             .as_ref()
             .is_some_and(|n| rows.iter().any(|(_, r)| r == n));
-        let chosen = shown
-            && self
-                .selected
-                .as_ref()
-                .is_some_and(|n| self.find(n).is_some());
-        let table_w = if narrow {
-            room
-        } else {
-            (room * 0.62).min(room - DETAILS_W).max(TABLE_MIN_W)
-        };
-        if narrow && chosen {
-            if ui
-                .button("‹ All Calibres")
-                .on_hover_text("Back to the table of calibres")
-                .clicked()
-            {
-                self.selected = None;
-                return;
-            }
-            ui.add_space(4.0);
-            let h = ui.available_height();
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(room, h), egui::Sense::hover());
-            self.details_card(ui, rect, (current, version, shown), out);
-            return;
-        }
-        let (toggles, select) = ui
-            .horizontal_top(|ui| {
-                let h = ui.available_height();
+        let room = ui.available_size();
+        let ctx = (current, version, shown, wide);
+        // Wide, the table at the left and the calibre selected beside it
+        // (0.9 to 1.4); narrower, the calibre under the table (#3240).
+        let (toggles, select) = if wide {
+            let table_w = (room.x - DETAIL_GAP) * 0.9 / 2.3;
+            ui.horizontal_top(|ui| {
                 let down = egui::Layout::top_down(egui::Align::Min);
                 let picks = ui
-                    .allocate_ui_with_layout(Vec2::new(table_w, h), down, |ui| {
-                        ui.set_min_size(Vec2::new(table_w, h));
-                        self.table_card(ui, &rows, current)
+                    .allocate_ui_with_layout(Vec2::new(table_w, room.y), down, |ui| {
+                        ui.set_min_size(Vec2::new(table_w, room.y));
+                        self.table_card(ui, &rows, current, true)
                     })
                     .inner;
-                if narrow {
-                    return picks;
-                }
-                ui.add_space(8.0);
-                // The details sit in a card level with the table's, and never
-                // widen the window: what doesn't fit is cut off at its edge.
-                let (rect, _) = ui
-                    .allocate_exact_size(Vec2::new(ui.available_width(), h), egui::Sense::hover());
-                self.details_card(ui, rect, (current, version, shown), out);
+                ui.add_space(DETAIL_GAP);
+                // The details sit in a card level with the table's, and
+                // never widen the window.
+                let (rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), room.y),
+                    egui::Sense::hover(),
+                );
+                self.details_card(ui, rect, ctx, out);
                 picks
             })
-            .inner;
+            .inner
+        } else {
+            let table_h = (room.y * TABLE_SHARE).max(ROW_H * 5.0);
+            let down = egui::Layout::top_down(egui::Align::Min);
+            let picks = ui
+                .allocate_ui_with_layout(Vec2::new(room.x, table_h), down, |ui| {
+                    ui.set_min_size(Vec2::new(room.x, table_h));
+                    self.table_card(ui, &rows, current, false)
+                })
+                .inner;
+            ui.add_space(8.0);
+            let h = ui.available_height();
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(room.x, h), egui::Sense::hover());
+            self.details_card(ui, rect, ctx, out);
+            picks
+        };
         for (name, on) in toggles {
             self.set_short(&name, on);
         }
@@ -957,12 +963,13 @@ impl Calibres {
     }
 
     /// The selected calibre in full, in a card filling `rect` and cut off
-    /// at its edge; `shown` is whether the table shows it.
+    /// at its edge; `shown` is whether the table shows it, `wide` whether
+    /// the page is wide.
     fn details_card(
         &mut self,
         ui: &mut egui::Ui,
         rect: egui::Rect,
-        (current, version, shown): (&str, &str, bool),
+        (current, version, shown, wide): (&str, &str, bool, bool),
         out: &mut Managed,
     ) {
         let pal = theme::pal(ui);
@@ -974,7 +981,9 @@ impl Calibres {
             crate::theme::scroll(egui::ScrollArea::vertical())
                 .id_salt("manage details")
                 .auto_shrink([false, false])
-                .show(ui, |ui| self.details(ui, current, version, shown, out));
+                .show(ui, |ui| {
+                    self.details(ui, (current, version, shown, wide), out)
+                });
         });
     }
 
@@ -985,13 +994,14 @@ impl Calibres {
         ui: &mut egui::Ui,
         rows: &RowNames,
         current: &str,
+        wide: bool,
     ) -> (Vec<(String, bool)>, Option<String>) {
         let pal = theme::pal(ui);
         let mut toggles: Vec<(String, bool)> = Vec::new();
         let mut select: Option<String> = None;
         theme::card().fill(pal.card).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            let widths = col_widths(ui.available_width(), lift_min_w(ui));
+            let widths = col_widths(ui.available_width(), lift_min_w(ui), wide);
             self.table_head(ui, &widths);
             ui.separator();
             if rows.is_empty() {
@@ -1080,6 +1090,7 @@ impl Calibres {
             Col::LiftAngle => e
                 .lift_angle_deg()
                 .map_or(NOT_GIVEN.into(), |l| fields::plain(l).to_string()),
+            Col::Jewels => jewels(e).map_or(NOT_GIVEN.into(), |j| j.to_string()),
             Col::Short => match e {
                 Entry::Table(c) if self.in_short(c) => "Starred".into(),
                 _ => "Not Starred".into(),
@@ -1180,6 +1191,7 @@ impl Calibres {
         let blank = |e: &Entry<'_>| match self.sort.0 {
             Col::BeatRate => e.bph().is_none(),
             Col::LiftAngle => e.lift_angle_deg().is_none(),
+            Col::Jewels => jewels(*e).is_none(),
             _ => false,
         };
         let by = match self.sort.0 {
@@ -1190,6 +1202,7 @@ impl Calibres {
                 .lift_angle_deg()
                 .partial_cmp(&b.lift_angle_deg())
                 .unwrap_or(std::cmp::Ordering::Equal),
+            Col::Jewels => jewels(*a).cmp(&jewels(*b)),
             Col::Short => short(a).cmp(&short(b)),
         };
         let by = if self.sort.1 { by.reverse() } else { by };
@@ -1278,14 +1291,16 @@ impl Calibres {
 
     /// The headings: a click sorts on one, a second click reverses it;
     /// each has a funnel to pick the values it shows.
-    fn table_head(&mut self, ui: &mut egui::Ui, widths: &[f32; 5]) {
+    fn table_head(&mut self, ui: &mut egui::Ui, widths: &[f32; COL_N]) {
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(widths.iter().sum(), ROW_H), egui::Sense::hover());
         let mut x = rect.left();
         for (i, w) in widths.iter().enumerate() {
             let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(*w, ROW_H));
             x += w;
-            self.head_cell(ui, i, cell);
+            if *w > 0.0 {
+                self.head_cell(ui, i, cell);
+            }
         }
     }
 
@@ -1416,7 +1431,7 @@ impl Calibres {
     /// and on the short list's, reset it.
     fn funnel_sorts(&mut self, ui: &mut egui::Ui, col: Col, title: &str) {
         let (up, down) = match col {
-            Col::BeatRate | Col::LiftAngle => {
+            Col::BeatRate | Col::LiftAngle | Col::Jewels => {
                 ("Sort Smallest to Largest", "Sort Largest to Smallest")
             }
             Col::Short => ("Sort Starred First", "Sort Starred Last"),
@@ -1604,7 +1619,7 @@ impl Calibres {
         &self,
         ui: &mut egui::Ui,
         e: Entry<'_>,
-        widths: &[f32; 5],
+        widths: &[f32; COL_N],
         current: &str,
         toggles: &mut Vec<(String, bool)>,
     ) -> bool {
@@ -1627,7 +1642,8 @@ impl Calibres {
             match (col, e) {
                 (Col::Short, Entry::Table(c)) => self.short_star(ui, c, cell, toggles),
                 (Col::Short, Entry::Custom(_)) => {}
-                (Col::BeatRate | Col::LiftAngle, _) => number_cell(ui, e, col, cell),
+                _ if cell.width() <= 0.0 => {}
+                (Col::BeatRate | Col::LiftAngle | Col::Jewels, _) => number_cell(ui, e, col, cell),
                 _ => self.text_cell(ui, e, col, cell, current),
             }
         }
@@ -1723,16 +1739,15 @@ impl Calibres {
             .galley(at, galley, ink);
     }
 
-    /// The calibre selected in Manage Calibres, in full, read top to
-    /// bottom: what it is, its own facts when it is yours, its wheels, where
-    /// the figures come from, and at the foot what can be done with it.
-    /// `shown` says the calibre selected is among the rows shown.
+    /// The calibre selected in Manage Calibres, in full: what it is, its
+    /// Specs or its own facts when it is yours, its wheels, documents and
+    /// where the figures come from, and at the foot what can be done with
+    /// it. `shown` says the calibre selected is among the rows shown;
+    /// `wide`, that its parts go in two columns.
     fn details(
         &mut self,
         ui: &mut egui::Ui,
-        current: &str,
-        version: &str,
-        shown: bool,
+        (current, version, shown, wide): (&str, &str, bool, bool),
         out: &mut Managed,
     ) {
         let pal = theme::pal(ui);
@@ -1752,6 +1767,7 @@ impl Calibres {
         };
         let Some(e) = self.find(&name) else { return };
         let custom = e.is_custom();
+        // The name alone, large: what it is follows in its parts.
         let mut title = match e {
             Entry::Table(c) => calibre_page::title(c),
             Entry::Custom(_) => label(e),
@@ -1759,12 +1775,13 @@ impl Calibres {
         if name == current {
             title += "  (this watch)";
         }
-        // The name alone: every fact in the row stays in the row.
-        ui.label(RichText::new(title).strong().size(15.0));
-        if let Entry::Table(c) = e {
-            if let Some(aka) = calibre_page::also_known_as(c) {
-                ui.label(RichText::new(aka).small().color(pal.text_tertiary));
-            }
+        ui.label(RichText::new(title).font(theme::display(TITLE_SIZE)));
+        let table = match e {
+            Entry::Table(c) => Some(c),
+            Entry::Custom(_) => None,
+        };
+        if let Some(aka) = table.and_then(calibre_page::also_known_as) {
+            ui.label(RichText::new(aka).color(pal.text_secondary));
         }
         // Its escapement, when not a Swiss lever: how a co-axial is read
         // (#2313), or that it isn't measured yet (#1872), with where that
@@ -1776,13 +1793,28 @@ impl Calibres {
                 .on_hover_text(said.hover);
         }
         let share = Catalog::new(&self.user).contribution_url(e, version);
-        ui.add_space(10.0);
-        if custom {
-            ui.label(theme::caption("Calibre"));
-            out.change = self.custom_editor(ui, &name, "manager");
-            ui.add_space(10.0);
+        ui.add_space(14.0);
+        // Wide, what the calibre is at the left and its wheels, files and
+        // sources at the right; narrower, one under the other (#3240).
+        if wide {
+            let left_w = (ui.available_width() - DETAIL_GAP) * 0.45;
+            let down = egui::Layout::top_down(egui::Align::Min);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(left_w, 0.0), down, |ui| {
+                    ui.set_width(left_w);
+                    self.about_parts(ui, &name, table, out);
+                });
+                ui.add_space(DETAIL_GAP);
+                let rest = ui.available_width();
+                ui.allocate_ui_with_layout(Vec2::new(rest, 0.0), down, |ui| {
+                    ui.set_width(rest);
+                    self.train_parts(ui, &name, table, out);
+                });
+            });
+        } else {
+            self.about_parts(ui, &name, table, out);
+            self.train_parts(ui, &name, table, out);
         }
-        out.change.wheels |= self.wheels_and_sources(ui, &name, "manager");
         // What can be done with it, at the foot.
         ui.add_space(12.0);
         ui.separator();
@@ -1825,6 +1857,40 @@ impl Calibres {
             self.selected = Some(n.clone());
         }
         out.name = name;
+    }
+
+    /// What the calibre is: the list's Specs, or a custom calibre's own
+    /// boxes.
+    fn about_parts(
+        &mut self,
+        ui: &mut egui::Ui,
+        name: &str,
+        table: Option<&'static Calibre>,
+        out: &mut Managed,
+    ) {
+        match table {
+            Some(c) => specs_part(ui, c),
+            None => {
+                ui.label(theme::caption("Calibre"));
+                out.change = self.custom_editor(ui, name, "manager");
+                ui.add_space(10.0);
+            }
+        }
+    }
+
+    /// The calibre's wheels, then the list's documents and sources.
+    fn train_parts(
+        &mut self,
+        ui: &mut egui::Ui,
+        name: &str,
+        table: Option<&'static Calibre>,
+        out: &mut Managed,
+    ) {
+        out.change.wheels |= self.wheels_part(ui, name, "manager");
+        if let Some(c) = table {
+            documents_part(ui, c);
+            sources_and_notes(ui, c);
+        }
     }
 
     /// A custom calibre's name, maker, beat rate and lift angle.
@@ -1991,7 +2057,15 @@ fn lift_tag(x: Option<&calibres::Escapement>) -> Option<&'static str> {
         .map(|_| calibres::Escapement::TAG)
 }
 
-/// A beat rate or lift angle in `cell`, right-aligned so the digits line
+/// The jewels the table's row states, never a custom calibre's.
+fn jewels(e: Entry<'_>) -> Option<u16> {
+    match e {
+        Entry::Table(c) => c.jewels.as_ref().map(|j| j.value),
+        Entry::Custom(_) => None,
+    }
+}
+
+/// A beat rate, lift angle or jewels in `cell`, right-aligned so the digits line
 /// up; a dim dash where the list gives nothing.
 fn number_cell(ui: &egui::Ui, e: Entry<'_>, col: Col, cell: egui::Rect) {
     let pal = theme::pal(ui);
@@ -2010,6 +2084,7 @@ fn number_cell(ui: &egui::Ui, e: Entry<'_>, col: Col, cell: egui::Rect) {
     }
     let value = match col {
         Col::BeatRate => e.bph().map(|b| b.to_string()),
+        Col::Jewels => jewels(e).map(|j| j.to_string()),
         _ => e.lift_angle_deg().map(|l| fields::plain(l).to_string()),
     };
     let (text, ink) = match value {
@@ -2051,7 +2126,7 @@ fn head_layout(
             .x
     };
     // A number's heading ends over its numbers, its ▾ just after.
-    let numeric = matches!(col, Col::BeatRate | Col::LiftAngle);
+    let numeric = matches!(col, Col::BeatRate | Col::LiftAngle | Col::Jewels);
     let after = cell.left() + 4.0 + title_w + sort_w;
     let funnel_x = if numeric {
         cell.right() - 9.0
@@ -2060,8 +2135,10 @@ fn head_layout(
     };
     let funnel =
         egui::Rect::from_center_size(egui::pos2(funnel_x, cell.center().y), Vec2::splat(15.0));
+    // A number's title ends a point inside the part a click sorts on, so
+    // its last letter is never under that part's clip.
     let title_x = if numeric {
-        (funnel.left() - 2.0 - sort_w - title_w).max(cell.left() + 4.0)
+        (funnel.left() - 3.0 - sort_w - title_w).max(cell.left() + 4.0)
     } else {
         cell.left() + 4.0
     };
@@ -2431,42 +2508,6 @@ fn add_wheel_row(
 
 /// The table's sources for a calibre, each linked where it can be, and
 /// its notes.
-fn sources_and_notes(ui: &mut egui::Ui, c: &Calibre) {
-    let pal = theme::pal(ui);
-    if !c.sources.is_empty() {
-        let title = calibre_page::sources_heading(&c.confidence);
-        theme::group(ui, &title, None, |g| {
-            for s in &c.sources {
-                let (name, url, says) = source_parts(s);
-                g.whole(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    match &url {
-                        Some(u) => {
-                            ui.hyperlink_to(format!("{name} ↗"), u).on_hover_text(u);
-                        }
-                        None => {
-                            ui.add(egui::Label::new(name.as_str()).wrap());
-                        }
-                    }
-                    if !says.is_empty() {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(says.as_str())
-                                    .size(11.5)
-                                    .color(pal.text_secondary),
-                            )
-                            .wrap(),
-                        );
-                    }
-                });
-            }
-        });
-    }
-    if let Some(n) = &c.notes {
-        ui.add(egui::Label::new(RichText::new(n).small().color(pal.text_tertiary)).wrap());
-    }
-}
-
 /// The menu's list as it is drawn: the calibre picked this frame, if any
 /// ("" for Not Set), and the keys over the list (↑/↓, Enter).
 struct Picked {
@@ -2898,6 +2939,10 @@ fn star(painter: &egui::Painter, c: egui::Pos2, r: f32, ink: egui::Color32) {
         ));
     }
 }
+
+#[path = "calibre_detail.rs"]
+mod detail;
+use detail::{documents_part, sources_and_notes, specs_part};
 
 #[cfg(test)]
 #[path = "calibre_ui_tests.rs"]

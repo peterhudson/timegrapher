@@ -624,8 +624,10 @@ fn related_lines(c: &Calibre, inv: &Inverses, cite: &mut Numbered) -> Vec<Relate
     lines
 }
 
-/// The pictures and documents of `c`, from its mirrored files.
-fn files(c: &Calibre, title: &str) -> (Vec<Picture>, Vec<Document>) {
+/// The pictures and documents of `c`, from its mirrored files; `title`
+/// is the calibre's [`title`], for the pictures' alt text. The app's
+/// Calibres detail shows the same ones (#3240).
+pub fn files(c: &Calibre, title: &str) -> (Vec<Picture>, Vec<Document>) {
     let mut pictures = Vec::new();
     let mut documents = Vec::new();
     for a in &c.assets {
