@@ -231,10 +231,11 @@ fn a_faint_impulse_of_a_dying_beat_keeps_the_drop() {
 
 /// A watch of two sides whose earlier groups stand at about 0.4 and 0.25
 /// of the late sound after them: a beat at 36,000 bph whose sounds ring
-/// into one group, the late sound 17 ms after each, on the sides of `on`.
-/// Its reading, and how far back pass 1 moved each side's drop
+/// into one group, the late sound 17 ms after each, on the sides of `on`,
+/// and on the weak side alone one `weak_at` seconds after each. Its
+/// reading, and how far back pass 1 moved each side's drop
 /// ([`timegrapher_core::templates::Template::late`]).
-fn uneven_sides(on: &[bool]) -> (timegrapher_core::Analysis, Vec<f64>) {
+fn uneven_sides(on: &[bool], weak_at: Option<f64>) -> (timegrapher_core::Analysis, Vec<f64>) {
     let mut cfg = SynthConfig {
         bph: 36000,
         impulse_at: 0.5,
@@ -248,7 +249,23 @@ fn uneven_sides(on: &[bool]) -> (timegrapher_core::Analysis, Vec<f64>) {
     for (s, gain) in cfg.sounds.iter_mut().zip([0.36, 0.6, 0.6]) {
         (s.gain, s.decay_s) = (gain, 0.0015);
     }
-    let audio = sound(&cfg, 270.0, &[(0.017, late)], 1.0, on);
+    let mut audio = sound(&cfg, 270.0, &[(0.017, late)], 1.0, on);
+    if let Some(at) = weak_at {
+        let quiet = SynthConfig {
+            snr_db: 300.0,
+            ..cfg
+        };
+        let more = sound(&quiet, 270.0, &[(at, late)], 1.0, &[false]);
+        let base = generate(&quiet, |_| 270.0, |_| 0.0);
+        for ((a, m), b) in audio
+            .samples
+            .iter_mut()
+            .zip(&more.samples)
+            .zip(&base.samples)
+        {
+            *a += m - b;
+        }
+    }
     let a = AnalysisConfig::default();
     let fs = audio.sample_rate as f64;
     let env = envelope(&audio.samples, fs, &a.envelope);
@@ -261,7 +278,7 @@ fn uneven_sides(on: &[bool]) -> (timegrapher_core::Analysis, Vec<f64>) {
 /// share one template, never the one side alone (Norm on #3206).
 #[test]
 fn a_side_too_faint_to_lead_follows_the_other() {
-    let (a, late) = uneven_sides(&[true, false]);
+    let (a, late) = uneven_sides(&[true, false], None);
     assert_eq!(late.len(), 2, "{late:?}");
     for side in sides_deg(&a) {
         assert!((side - 270.0).abs() < 5.0, "{side}");
@@ -273,6 +290,15 @@ fn a_side_too_faint_to_lead_follows_the_other() {
 /// (Norm on #3206).
 #[test]
 fn a_weak_side_without_the_late_sound_holds_both_back() {
-    let (_, late) = uneven_sides(&[true]);
+    let (_, late) = uneven_sides(&[true], None);
+    assert!(late.is_empty(), "{late:?}");
+}
+
+/// Where the weak side's late sound lies another distance after its drop
+/// than the leader's, the weak side has no group to follow with, so
+/// neither side moves (Norm on #3206; pins the follower's distance).
+#[test]
+fn a_weak_side_with_its_late_sound_elsewhere_holds_both_back() {
+    let (_, late) = uneven_sides(&[true], Some(0.012));
     assert!(late.is_empty(), "{late:?}");
 }
