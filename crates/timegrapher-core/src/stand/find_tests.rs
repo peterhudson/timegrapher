@@ -518,13 +518,9 @@ fn the_rules_edges_equal_is_never_enough() {
     );
 }
 
-/// The words: #3030's line when Find couldn't tell, and the log line.
+/// The log line gives the figures.
 #[test]
-fn the_words_say_which_stand_and_the_log_line_gives_the_figures() {
-    assert_eq!(
-        couldnt_tell_text("Stand B"),
-        "Couldn't tell which microphone hears Stand B. Use Wiggle."
-    );
+fn the_log_line_gives_the_figures() {
     let names = ["Mic 1", "Mic 2"];
     let f = decide(&[h(&[0.04; 6], 0.62), h(&[7.56; 6], 1.04)]);
     assert_eq!(

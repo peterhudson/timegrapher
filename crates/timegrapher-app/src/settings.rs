@@ -293,6 +293,12 @@ pub struct Station {
     /// Its microphone is a cradle, not on a stand (#3225): only its icon.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cradle: bool,
+    /// Its microphone as the settings kept it, while it is still that one
+    /// and no Check or sure launch has said it is surely that microphone
+    /// (#3220): it is written back as it was. Any other is written by
+    /// where it is plugged in ([`timegrapher_core::capture::kept_id`]).
+    #[serde(skip)]
+    pub kept_as: Option<String>,
 }
 
 /// A station's colour (#3225), named for common electrical tape so a
@@ -398,6 +404,7 @@ impl Station {
             panes: None,
             colour: None,
             cradle: false,
+            kept_as: None,
         }
     }
 }

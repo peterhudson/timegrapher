@@ -32,10 +32,19 @@ impl TimegrapherApp {
     /// with the microphone picked on it and its bench's panes (#1862,
     /// M7). The first station's panes are never in it: they are kept in
     /// the keys builds before per-bench layouts read ([`Self::first_panes`]).
+    /// A microphone is written by where it is plugged in
+    /// ([`capture::kept_id`]), unless it is still the one the settings
+    /// kept and nothing has said it surely is (#3220): then as it was.
     pub(super) fn stations_kept(&self) -> Vec<Station> {
         let mut kept = self.stations.clone();
         for (i, s) in kept.iter_mut().enumerate() {
-            s.mic = self.station_mic(i).map(str::to_string);
+            s.mic = self
+                .station_mic(i)
+                .map(|m| match s.kept_as.as_deref() == Some(m) {
+                    true => m.to_string(),
+                    false => capture::kept_id(m),
+                });
+            s.kept_as = None;
             if let Some(b) = self.bench_of_station(i) {
                 s.panes = Some(b.panes_view.kept());
             }
@@ -93,6 +102,9 @@ impl TimegrapherApp {
             }],
             false => kept,
         };
+        for s in &mut self.stations {
+            s.kept_as = s.mic.clone();
+        }
         // Kept before colours (#3225): each takes the next, in order.
         for i in 0..self.stations.len() {
             if self.stations[i].colour.is_none() {
@@ -231,6 +243,14 @@ impl TimegrapherApp {
     /// no station is shown as, on the first microphone listed that no station
     /// has, none when every one is taken or none are listed yet.
     pub(super) fn add_station(&mut self) {
+        let new = self.stations.len();
+        let mic = self.first_free_mic(new);
+        self.add_station_on(mic);
+    }
+
+    /// A new station, as [`Self::add_station`] names and colours it, on
+    /// microphone `mic`: its place.
+    pub(super) fn add_station_on(&mut self, mic: Option<String>) -> usize {
         let n = (1..)
             .find(|n| {
                 let name = Station::named(*n).name;
@@ -238,13 +258,13 @@ impl TimegrapherApp {
             })
             .unwrap_or(1);
         let new = self.stations.len();
-        let mic = self.first_free_mic(new);
         self.stations.push(Station {
             mic,
             colour: Some(Tape::next(&self.stations)),
             ..Station::named(n)
         });
         applog::info(&format!("station added: {}", self.station_title(new)));
+        new
     }
 
     /// Remove station `i`, unless a bench listens for it or it is the
@@ -393,10 +413,8 @@ impl TimegrapherApp {
             {
                 self.add_station();
             }
-            self.look_for_stands_button(ui);
-            self.find_button(ui);
+            self.find_stands_button(ui);
         });
-        self.look_caption(ui);
         ui.add_space(6.0);
         // The level is the input listened to: a take's own tab has none.
         if self.shown_station().is_some() {

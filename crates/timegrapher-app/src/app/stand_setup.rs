@@ -620,7 +620,7 @@ impl TimegrapherApp {
     pub(super) fn set_up_refused(&self, i: usize) -> Option<&'static str> {
         match &self.stands.setup {
             Some(_) => Some("Another stand is being set up"),
-            None => self.wiggle_refused(i),
+            None => self.stand_move_refused(i),
         }
     }
 

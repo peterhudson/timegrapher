@@ -166,6 +166,19 @@ impl TimegrapherApp {
     pub(super) fn inputs_listed(&mut self, devices: Vec<InputDevice>) {
         self.bench.recording.devices = devices;
         self.bench.recording.devices_listed = true;
+        // A microphone kept by where it is plugged in opens by its id now,
+        // and is sure (#3220).
+        let found: Vec<(usize, String)> = (0..self.stations.len())
+            .filter_map(|i| {
+                let m = self.station_mic(i)?;
+                let d = capture::kept_input(&self.bench.recording.devices, m)?;
+                (d.id != m).then(|| (i, d.id.clone()))
+            })
+            .collect();
+        for (i, id) in found {
+            *self.station_mic_mut(i) = Some(id);
+            self.stations[i].kept_as = None;
+        }
         let there = self
             .bench
             .recording

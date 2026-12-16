@@ -106,6 +106,7 @@ mod session_marks;
 mod settings_pane;
 mod stand_drawing;
 mod stand_find;
+mod stand_pairing;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
@@ -3007,6 +3008,8 @@ impl TimegrapherApp {
                 View::Watches => self.watches_view(ui),
             });
         self.settings_window(ctx);
+        self.pairing_tick(ctx);
+        self.pairing_screen(ctx);
         self.show_update_dialog(ctx);
     }
 }

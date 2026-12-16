@@ -1,0 +1,293 @@
+//! The pairing screen (#3220): when it opens on its own, what each tile
+//! says, and what Pair keeps. Find itself is `stand_find_tests.rs`'s.
+
+use super::*;
+use crate::app::stand_find::tests::{finish, heard_on, on};
+use crate::app::stand_find::Finds;
+use crate::app::stand_row::tests::{sim_stand, two_found};
+use crate::app::tests::{painted_text, queued_capture, themed};
+use std::sync::Mutex;
+use timegrapher_core::capture::InputDevice;
+use timegrapher_core::stand::find::Finding;
+use timegrapher_core::stand::find_run::FindFault;
+use timegrapher_core::stand::pairing::{Found, FoundStand};
+
+/// `n` stands found: Stand A on simulated controller 1, and so on.
+fn found(n: usize) -> Found {
+    let stand = |k: usize| FoundStand {
+        id: sim_stand(k),
+        name: format!("Stand {}", (b'A' + k as u8 - 1) as char),
+        detail: sim_stand(k).detail(),
+        set_up: false,
+    };
+    Found {
+        stands: (1..=n).map(stand).collect(),
+        ..Found::default()
+    }
+}
+
+/// One station, the bench's, on microphone `mic`, keeping `stand`; the
+/// ports listed by `lister`; the stands kept again by `rekey`.
+fn app_with(
+    mic: Option<&str>,
+    stand: Option<StandId>,
+    lister: fn(&[StandId]) -> Listed,
+    rekey: fn(&StandId) -> Result<Option<StandId>, String>,
+) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.devices_listed = true;
+    app.bench.recording.device = mic.map(Into::into);
+    app.stations[0].kept_as = mic.map(Into::into);
+    app.stations[0].stand = stand;
+    app.stands.pairing = Pairing::with(lister, rekey);
+    app
+}
+
+/// One tick of the listing, as the window draws, whenever it is due; a
+/// look the screen started is taken as ended.
+fn tick(app: &mut TimegrapherApp) {
+    app.stands.finding = None;
+    app.stands.pairing.listed_at = None;
+    app.pairing_tick(&egui::Context::default());
+}
+
+fn never(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+    panic!("Find ran")
+}
+
+static SURE_KEPT: Mutex<Vec<StandId>> = Mutex::new(Vec::new());
+
+/// At launch, with each kept stand surely the board it was kept as, the
+/// screen doesn't open, and the pair is kept by where it is plugged in.
+#[test]
+fn a_launch_with_every_pair_sure_opens_nothing_and_keeps_them_again() {
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: false,
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    fn rekey(id: &StandId) -> Result<Option<StandId>, String> {
+        SURE_KEPT.lock().unwrap().push(id.clone());
+        Ok(Some(sim_stand(7)))
+    }
+    let mut app = app_with(None, Some(sim_stand(1)), sure, rekey);
+    tick(&mut app);
+    assert!(!app.stands.pairing.open);
+    assert_eq!(*SURE_KEPT.lock().unwrap(), [sim_stand(1)]);
+    assert_eq!(
+        app.stations[0].stand,
+        Some(sim_stand(7)),
+        "kept by its new key"
+    );
+    tick(&mut app);
+    assert_eq!(
+        SURE_KEPT.lock().unwrap().len(),
+        1,
+        "kept again once, at launch"
+    );
+}
+
+static PORTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// A stand no station keeps, plugged in, opens the screen once. Not Now
+/// closes it until another stand is plugged in.
+#[test]
+fn an_unkept_stand_opens_the_screen_once_until_the_next_plug_in() {
+    fn unkept(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: PORTS.lock().unwrap().clone(),
+            unkept: true,
+            kept: vec![Kept::Missing; kept.len()],
+        }
+    }
+    *PORTS.lock().unwrap() = vec!["/dev/ttyACM0".into()];
+    let mut app = app_with(None, None, unkept, |_| Ok(None));
+    tick(&mut app);
+    assert!(app.stands.pairing.open, "opened at launch");
+    app.stands.pairing.open = false;
+    tick(&mut app);
+    tick(&mut app);
+    assert!(!app.stands.pairing.open, "Not Now holds");
+    PORTS.lock().unwrap().push("/dev/ttyACM1".into());
+    tick(&mut app);
+    assert!(app.stands.pairing.open, "opened on the plug-in");
+}
+
+/// One free microphone and one stand: paired at once, nothing moved.
+#[test]
+fn one_microphone_and_one_stand_pair_with_no_move() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    app.stands.pairing.open = true;
+    app.stands_found(found(1));
+    assert_eq!(
+        app.stands.pairing.tiles[0].state,
+        State::Heard(Heard::On(Mic::Station(0)))
+    );
+    assert!(!app.stands.find.running());
+    app.pair_heard(false);
+    assert_eq!(app.stations[0].stand, Some(sim_stand(1)));
+    assert_eq!(app.stations[0].kept_as, None, "sure now");
+}
+
+static CHECK_KEPT: Mutex<Vec<StandId>> = Mutex::new(Vec::new());
+
+/// A kept stand that may be a twin's shows as a Check tile and is never
+/// used silently; Find hearing it on its own station's microphone makes
+/// the pair sure, and it is kept again.
+#[test]
+fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into(), "/dev/ttyACM1".into()],
+            unkept: false,
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    fn rekey(id: &StandId) -> Result<Option<StandId>, String> {
+        CHECK_KEPT.lock().unwrap().push(id.clone());
+        Ok(None)
+    }
+    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+        Ok(heard_on(id, mics))
+    }
+    let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, rekey);
+    app.stands.find = Finds::with(finder);
+    tick(&mut app);
+    assert!(app.stands.pairing.open);
+    assert!(CHECK_KEPT.lock().unwrap().is_empty(), "not kept at launch");
+    app.stands_found(found(1));
+    let tile = &app.stands.pairing.tiles[0];
+    assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
+    app.find_pairs(&[0]);
+    finish(&mut app);
+    assert_eq!(
+        app.stands.pairing.tiles[0].state,
+        State::Heard(Heard::On(Mic::Station(0)))
+    );
+    app.pair_heard(false);
+    assert_eq!(*CHECK_KEPT.lock().unwrap(), [sim_stand(1)]);
+    assert_eq!(app.stations[0].stand, Some(sim_stand(1)));
+    assert_eq!(app.stations[0].kept_as, None);
+}
+
+/// A station listening keeps its stand unmoved: its Check tile says so,
+/// and Find Pairs leaves it.
+#[test]
+fn a_station_listening_is_not_moved() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: false,
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    let mut app = app_with(Some("mic-a"), Some(sim_stand(1)), unsure, |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    let base = std::env::temp_dir().join(format!("otg-app-pairing-{}", std::process::id()));
+    let _tx = queued_capture(&mut app, &base);
+    tick(&mut app);
+    app.stands_found(found(1));
+    assert_eq!(app.stands.pairing.tiles[0].state, State::Listening(0));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A microphone no station has that hears a stand gets a new station.
+#[test]
+fn a_microphone_no_station_has_gets_a_new_station() {
+    let usb = |n: usize| InputDevice {
+        id: format!("alsa:hw:CARD=Mic{n},DEV=0"),
+        name: format!("Mic{n}"),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.bench.recording.devices = vec![usb(1), usb(2)];
+    // The microphones heard_on pairs each stand with: none is a station's.
+    let ids: Vec<String> = app.find_mics(&[]).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(
+        ids,
+        [
+            "mic-a",
+            "alsa:hw:CARD=Mic1,DEV=0",
+            "alsa:hw:CARD=Mic2,DEV=0"
+        ]
+    );
+    fn by_card(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+        let n = crate::app::stand_find::tests::controller(id);
+        let renamed: Vec<String> = (mics.iter())
+            .map(|m| m.replace(&format!("alsa:hw:CARD=Mic{n},DEV=0"), &on(n)))
+            .collect();
+        Ok(heard_on(id, &renamed))
+    }
+    app.stands.find = Finds::with(by_card);
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    app.find_pairs(&[0, 1]);
+    finish(&mut app);
+    app.pair_heard(false);
+    assert_eq!(app.stations.len(), 3);
+    assert_eq!(app.stations[1].stand, Some(sim_stand(1)));
+    assert_eq!(app.stations[2].stand, Some(sim_stand(2)));
+    assert_eq!(
+        app.stations[1].mic.as_deref(),
+        Some("alsa:hw:CARD=Mic1,DEV=0")
+    );
+    assert_ne!(app.stations[1].colour, app.stations[2].colour);
+}
+
+/// Pair and Set Up opens Settings › Stations and sets up each stand newly
+/// paired, in turn.
+#[test]
+fn pair_and_set_up_queues_each_new_pair() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.add_station_on(Some("mic-b".into()));
+    app.stands.pairing.open = true;
+    app.stands_found(two_found());
+    app.pairing_heard(&sim_stand(1), Heard::On(Mic::Station(1)));
+    app.pairing_heard(&sim_stand(2), Heard::On(Mic::Station(0)));
+    app.pair_heard(true);
+    assert!(!app.stands.pairing.open);
+    assert_eq!(app.settings_tab, Some(Tab::Stations));
+    assert_eq!(app.stands.pairing.set_up_next, [sim_stand(1), sim_stand(2)]);
+}
+
+/// Any count of stands: the title counts them, and each has a tile.
+#[test]
+fn the_screen_takes_any_count_of_stands() {
+    for (n, title) in [
+        (1, "Stand plugged in"),
+        (2, "2 stands plugged in"),
+        (4, "4 stands plugged in"),
+    ] {
+        let mut app = app_with(None, None, |_| Listed::default(), |_| Ok(None));
+        app.stands.find = Finds::with(never);
+        app.stands.pairing.open = true;
+        app.stands_found(found(n));
+        let ctx = themed();
+        let mut text = String::new();
+        for _ in 0..2 {
+            let out = ctx.run(wide(), |ctx| app.pairing_screen(ctx));
+            text = painted_text(&out);
+        }
+        assert!(text.contains(title), "{n}: {text}");
+        assert_eq!(text.matches("Not paired yet.").count(), n, "{text}");
+        assert!(text.contains("Find Pairs"), "{text}");
+        assert!(text.contains("0 of"), "{text}");
+    }
+}
+
+/// A 2560 by 1440 window.
+fn wide() -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(2560.0, 1440.0),
+        )),
+        ..Default::default()
+    }
+}
