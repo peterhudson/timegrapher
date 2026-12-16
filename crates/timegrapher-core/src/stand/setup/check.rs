@@ -571,8 +571,8 @@ impl SetUp {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
-            kept.rotation.direction = other.rotation.direction;
-            kept.tilt.direction = other.tilt.direction;
+            kept.rotation.set_direction(other.rotation.direction);
+            kept.tilt.set_direction(other.tilt.direction);
             Ok(())
         })?;
         Ok(roles)

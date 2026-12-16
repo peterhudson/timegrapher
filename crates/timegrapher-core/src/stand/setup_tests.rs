@@ -153,6 +153,26 @@ fn which_motors_answers_give_each_servos_role_and_direction() {
 
 /// The pictures: two per role, each swinging its own way from 6D.
 #[test]
+fn a_direction_changed_forgets_the_limits_kept_under_the_old_one() {
+    // Norm 227 on #3234: a stand set up before whose rotation now answers
+    // the other way. Its old limits would leave the seam inside them, so
+    // they go; the tilt, the same way as before, keeps its own.
+    let p = scratch("flip");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    let answer = |bus_id, way, saw| Answer { bus_id, way, saw };
+    let toward = answer(HIGH, 1, Saw::ClampToward);
+    s.keep_motors([answer(LOW, 1, Saw::Clockwise), toward])
+        .unwrap();
+    s.keep(|k| k.keep_limits(&StandLimits::REFERENCE)).unwrap();
+    s.keep_motors([answer(LOW, 1, Saw::Anticlockwise), toward])
+        .unwrap();
+    let k = StandStore::load_from(&p).unwrap().stands[0].clone();
+    assert_eq!(k.rotation.direction, Some(Direction::Reversed));
+    assert_eq!(k.rotation.limits_deg, None);
+    assert_eq!(k.tilt.limits_deg, Some(StandLimits::REFERENCE.tilt));
+}
+
+#[test]
 fn which_motors_pictures_swing_each_way_of_each_role() {
     let roles: Vec<Role> = Saw::ALL.iter().map(|s| s.role()).collect();
     assert_eq!(

@@ -4,9 +4,9 @@ output = "stand-setup-which-motor.png"
 
 # 1 the steps, 2 the question, 3 the pictures, 4 Nothing Moved,
 # 5 Move It Again, 6 My stand is built differently.
-marks = []
+marks = [[1, 822, 139], [2, 750, 181], [3, 1455, 354], [4, 92, 612, 106, 546], [5, 355, 533], [6, 292, 562]]
 
-actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 411, 168], ["sleep", 3], ["click", 700, 510], ["sleep", 6]]
+actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 411, 168], ["sleep", 3], ["click", 700, 510], ["sleep", 5], ["click", 867, 353], ["sleep", 8]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 

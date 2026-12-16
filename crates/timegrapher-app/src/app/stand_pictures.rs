@@ -27,7 +27,7 @@ const GAP: f32 = 24.0;
 
 /// How Match and Try It lay out: the drawing `size`, then the words
 /// under it when `narrow`, else in a side column `column` wide. `under`
-/// is the room the drawing leaves below it in a wide window.
+/// is the room the drawing leaves below it for a line of its own.
 pub(super) struct Layout {
     pub(super) narrow: bool,
     pub(super) wide: bool,
@@ -45,7 +45,7 @@ pub(super) fn layout(ui: &egui::Ui, under: f32) -> Layout {
         false => COLUMN,
     };
     let size = match narrow {
-        true => Vec2::new(room.x, (room.y * NARROW_SHARE).max(NARROW_MIN_H)),
+        true => Vec2::new(room.x, (room.y * NARROW_SHARE - under).max(NARROW_MIN_H)),
         false => Vec2::new(room.x - column - GAP, room.y - under),
     };
     Layout {
@@ -236,7 +236,9 @@ fn match_drawing(ui: &mut egui::Ui, s: &mut StandSetup, size: Vec2, named: bool)
     let rest = setup::rest_pose();
     let resp = drawing(ui, s, rest, size)
         .on_hover_text("The stand at rest. Drag to turn the view; double-click to turn it back.");
-    handles(ui, s, resp.rect, named);
+    // In a child, so the handles leave the cursor under the drawing.
+    let mut on = ui.new_child(egui::UiBuilder::new().max_rect(resp.rect));
+    handles(&mut on, s, resp.rect, named);
     let pal = theme::pal(ui);
     ui.label(
         RichText::new(LEVEL_WORDS)

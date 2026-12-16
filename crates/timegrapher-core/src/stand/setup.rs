@@ -347,8 +347,8 @@ impl SetUp {
             tilt: t.bus_id,
         })?;
         self.keep(|kept| {
-            kept.rotation.direction = Some(r.direction());
-            kept.tilt.direction = Some(t.direction());
+            kept.rotation.set_direction(Some(r.direction()));
+            kept.tilt.set_direction(Some(t.direction()));
         })
     }
 
