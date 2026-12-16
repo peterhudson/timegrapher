@@ -96,11 +96,12 @@ fn kept_input_by<'a>(
 
 /// Whether the microphone kept as `kept` is surely the one listed in
 /// `devices` under it (#3220), given the ids `others` the other stations
-/// keep. Unsure where it is kept by a Linux card's name or number (both
-/// follow plug order) while another input offered has its name, or
+/// keep. Unsure where it is kept by a Linux card's name that finds a USB
+/// card now, or by a card's number (names of USB cards and all numbers
+/// follow plug order), while another input offered has its name, or
 /// another station keeps a card, by name, number or USB port path,
 /// plugged in or not: that card may hold this one's name now (Norm 224
-/// on #3227). Unsure too where
+/// on #3227). A built-in card kept by its name (`hw:CARD=PCH`) is sure. Unsure too where
 /// two inputs listed share the id (two microphones that report one serial
 /// number). Any other kept id, a USB port path, a macOS UID or a Windows
 /// endpoint id, is sure; so is one not listed now, which is missing, not
@@ -119,7 +120,14 @@ fn kept_mic_sure_by(
         return true;
     };
     let shared = devices.iter().filter(|o| o.id == d.id).count() > 1;
+    // A card's name is in doubt only when it finds a USB card now: ALSA
+    // names a PCI card from its driver (`PCH`), which no USB mic can take.
+    // A card's number is handed out in probe order across both, so it is
+    // in doubt whatever it finds (Norm 224 on #3227).
+    let by_number =
+        hw_parts(kept).is_some_and(|(card, _)| card.bytes().all(|b| b.is_ascii_digit()));
     let by_card = hw_parts(kept).is_some()
+        && (by_number || key(&d.id).starts_with(USB_PREFIX))
         && (named_twice(devices, &d.name)
             || others
                 .iter()
@@ -234,16 +242,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&after);
     }
 
-    /// A microphone kept by a Linux card's name is unsure while a twin is
-    /// offered, or while another station keeps a card, plugged in or not
-    /// (Norm 224 on #3227: that station's mic may hold this name now);
-    /// alone it is sure, and so is a card's number. Ids of other kinds, and
-    /// a microphone not listed, are sure.
+    /// A microphone kept by a Linux card's name that finds a USB card is
+    /// unsure while a twin is offered, or while another station keeps a
+    /// card, plugged in or not (Norm 224 on #3227: that station's mic may
+    /// hold this name now); alone it is sure. A built-in card kept by name
+    /// is sure; one kept by number is in doubt whatever it finds. Ids of
+    /// other kinds, and a microphone not listed, are sure.
     #[test]
     fn a_card_name_with_a_twin_is_unsure() {
-        let none = |_: &str| String::new();
+        // The PnP mics are USB cards; PCH (card 0) is built in.
+        let key = |id: &str| match hw_parts(id) {
+            Some((card, dev)) if card != "PCH" && card != "0" => {
+                format!("{USB_PREFIX}port-{card},DEV={dev}")
+            }
+            _ => id.to_string(),
+        };
         let sure = |devices: &[InputDevice], kept: &str, others: &[&str]| {
-            kept_mic_sure_by(devices, kept, others, none)
+            kept_mic_sure_by(devices, kept, others, key)
         };
         let (a, b) = ("alsa:hw:CARD=Device,DEV=0", "alsa:hw:CARD=Device_1,DEV=0");
         let twins = [dev(a, PNP), dev(b, PNP)];
@@ -274,6 +289,39 @@ mod tests {
         assert!(sure(&one, "alsa:hw:CARD=PCH,DEV=0", &[]));
         assert!(sure(&one, "alsa:hw:CARD=0,DEV=0", &[]));
         assert!(!sure(&one, "alsa:hw:CARD=0,DEV=0", &[b]));
+        // The built-in line-in kept by its name, beside a USB station:
+        // sure, so it is never asked again (Vernon 324 on #3227).
+        assert!(sure(
+            &one,
+            "alsa:hw:CARD=PCH,DEV=0",
+            &["alsa:usb:1-3,DEV=0"]
+        ));
+        assert!(sure(&one, "alsa:hw:CARD=PCH,DEV=0", &[b]));
+        // A USB mic kept as card 1 that now finds the built-in card at 1,
+        // beside another station: unsure (Norm 224).
+        let pci_at_1 = [dev("alsa:hw:CARD=1,DEV=0", pch)];
+        let pci = |id: &str| id.to_string();
+        assert!(!kept_mic_sure_by(
+            &pci_at_1,
+            "alsa:hw:CARD=1,DEV=0",
+            &[b],
+            pci
+        ));
+        assert!(!kept_mic_sure_by(
+            &pci_at_1,
+            "alsa:hw:CARD=1,DEV=0",
+            &["alsa:usb:1-3,DEV=0"],
+            pci
+        ));
+        // Card 0 that now finds a USB mic, beside another station: unsure.
+        let usb_at_0 = [dev("alsa:hw:CARD=0,DEV=0", PNP)];
+        let usb0 = |id: &str| format!("{USB_PREFIX}1-2,{id}");
+        assert!(!kept_mic_sure_by(
+            &usb_at_0,
+            "alsa:hw:CARD=0,DEV=0",
+            &[b],
+            usb0
+        ));
         let numbered = [
             dev("alsa:hw:CARD=1,DEV=0", PNP),
             dev("alsa:hw:CARD=2,DEV=0", PNP),
