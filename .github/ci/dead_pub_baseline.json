@@ -6,7 +6,6 @@
  "crates/timegrapher-core/src/library.rs::replace_take",
  "crates/timegrapher-core/src/live.rs::spaced_readings",
  "crates/timegrapher-core/src/live/as_file.rs::read_as_file_to",
- "crates/timegrapher-core/src/live/as_file.rs::reads_as_file",
  "crates/timegrapher-core/src/measure.rs::FROM_DROP",
  "crates/timegrapher-core/src/measure.rs::rate_se_over",
  "crates/timegrapher-core/src/profile.rs::kept_sound",
