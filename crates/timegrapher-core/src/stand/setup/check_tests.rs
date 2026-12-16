@@ -111,6 +111,45 @@ fn try_it_turns_tilts_and_comes_back() {
     assert!(torque_off(&bus));
 }
 
+/// Vernon 329 on #3234: Escape or Close during Try It stops the stand
+/// after the step it is making, short of the pose, torque off.
+#[test]
+fn a_try_it_move_stops_when_asked() {
+    let p = scratch("try-stop");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    let zero = kept(&p).rotation.zero.unwrap();
+    let stop = AtomicBool::new(false);
+    let mut steps = 0;
+    s.go_to_seen(try_poses()[0], &stop, |_| {
+        steps += 1;
+        stop.store(true, Ordering::Relaxed);
+    })
+    .unwrap();
+    assert_eq!(steps, 1, "one step, then stopped");
+    let at = position(&bus, HIGH);
+    assert!(
+        at > zero && at < zero + try_counts(),
+        "{at} short of the pose"
+    );
+    assert!(torque_off(&bus));
+}
+
+/// Vernon 329 on #3234: Set Up opened again on a stand set up before
+/// that rests at its rotation's high limit. The + way has no room, so
+/// Which Motor moves it the − way and says so; a way of 0 would read as
+/// Reversed whatever picture is tapped.
+#[test]
+fn which_motor_at_a_high_limit_moves_the_other_way() {
+    let p = scratch("show-at-limit");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    s.finish(StandLimits::REFERENCE, PositionNames::Crown)
+        .unwrap();
+    s.keep(|k| k.rotation.limits_deg = Some([-100.0, 0.0]))
+        .unwrap();
+    let sign = kept(&p).rotation.direction.unwrap().sign();
+    assert_eq!(s.show(HIGH), Ok(-sign));
+}
+
 #[test]
 fn try_it_waits_for_match() {
     let p = scratch("try-first");
@@ -555,7 +594,7 @@ fn try_its_poses_turn_then_tilt_then_come_back() {
     assert_eq!(try_poses(), [turned, tilted, rest]);
     assert_eq!(
         try_words(0, PositionNames::HourDown),
-        "Turning to 4:30 Down (4:30D)…"
+        "Turning to 4:30 Down…"
     );
     assert_eq!(
         try_words(1, PositionNames::HourDown),
@@ -836,7 +875,7 @@ fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
 /// limits, ±95° since #3209, and a held jog either way rests there,
 /// torque off.
 #[test]
-fn a_held_fast_tilt_jog_stops_at_95_degrees() {
+fn a_held_tilt_jog_stops_at_95_degrees() {
     for way in [1.0, -1.0] {
         let p = scratch(&format!("tilt-held-{way}"));
         let (bus, mut s) = matched([2048, 2048], &p);
@@ -850,10 +889,7 @@ fn a_held_fast_tilt_jog_stops_at_95_degrees() {
             "The tilt goes no further this way: {edge} is as far as it tilts. Press {back} to go \
              back."
         );
-        assert_eq!(
-            s.hold(Role::Tilt, way, Speed::Fast, &stop),
-            Err(words.clone())
-        );
+        assert_eq!(s.hold(Role::Tilt, way, &stop), Err(words.clone()));
         let deg = s.angles().unwrap()[1];
         assert!((deg - 95.0 * way).abs() < 0.1, "{way}: {deg}");
         assert_eq!(s.jog(Role::Tilt, 15.0 * way), Err(words), "no further");

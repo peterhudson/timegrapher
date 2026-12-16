@@ -602,6 +602,7 @@ fn each_step_says_what_to_do() {
         Step::WhichMotor(0),
         &[
             "This stand moved one motor out and back. Which did it look like?",
+            "Watch the real stand from the front: it moves again every few seconds until you pick.",
             "Turned clockwise",
             "Turned anticlockwise",
             "Clamp came toward you",
@@ -617,7 +618,7 @@ fn each_step_says_what_to_do() {
             "Make your stand look like this",
             "Silver tube upright",
             "Dial toward you, 12 at the top",
-            "Lead not wrapped round anything",
+            "Tilt cable not wrapped round anything",
             "Hold an arrow to move it. Let go to stop.",
             "Keys:  ← →  turn    ↑ ↓  tilt",
             "Turn on its dial",
@@ -662,4 +663,100 @@ fn the_step_bar_marks_where_set_up_is() {
     assert_eq!(colour("Try It"), pal.text_tertiary);
     let narrow = steps_bar(&STEPS, 1, true, true, &pal);
     assert_eq!(narrow.text, "Step 2 of 3");
+}
+
+/// The largest drawing a frame painted: the stand's picture, or its
+/// place-holder until the picture comes.
+fn drawing_rect(out: &egui::FullOutput) -> egui::Rect {
+    let mut best = egui::Rect::NOTHING;
+    for c in &out.shapes {
+        let r = match &c.shape {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => m.calc_bounds(),
+            // The place-holder's rounding: the window's own and the
+            // handles' differ.
+            egui::Shape::Rect(r) if r.corner_radius == egui::CornerRadius::same(6) => r.rect,
+            _ => continue,
+        };
+        if r.area() > best.area() || !best.is_positive() {
+            best = r;
+        }
+    }
+    best
+}
+
+/// Hugh 193 on #3234: at 1000 and 800 Match's handles leave the layout
+/// alone: the phone-level line lies under the drawing, and no word of
+/// the column or of the words under it touches the drawing; the
+/// handles' own words lie on it.
+#[test]
+fn match_words_keep_off_the_drawing_at_1000_and_800() {
+    let on = [
+        "Turn on its dial",
+        "Clamp away from you",
+        "Clamp toward you",
+    ];
+    for size in [Vec2::new(1000.0, 700.0), Vec2::new(800.0, 600.0)] {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (s, _asked, _answer) = at_match();
+        app.stands.setup = Some(s);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let mut out = None;
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.stand_setup_dialog(ctx)));
+        }
+        let out = out.unwrap();
+        let drawn = drawing_rect(&out);
+        assert!(drawn.width() > 300.0, "{size:?}: the drawing is {drawn:?}");
+        // A handle is a button with no words.
+        for (t, r) in texts(&out).into_iter().filter(|(t, _)| !t.is_empty()) {
+            if on.contains(&t.as_str()) {
+                assert!(drawn.contains_rect(r), "{size:?}: {t} on the drawing");
+            } else if t.starts_with("For a perfect match") {
+                assert!(r.top() >= drawn.bottom(), "{size:?}: {t} under {drawn:?}");
+            } else {
+                assert!(!drawn.intersects(r), "{size:?}: {t} at {r:?} on {drawn:?}");
+            }
+        }
+    }
+}
+
+/// Hugh 193 on #3234: each turning arrow's head points the way its arc
+/// ends moving: clockwise and anticlockwise both end going up.
+#[test]
+fn each_turn_arrows_head_points_along_its_arc() {
+    let c = egui::pos2(50.0, 50.0);
+    for way in [1.0, -1.0] {
+        let (arc, [a, tip, b]) = pictures::turn_arrow(c, 10.0, way);
+        let end = arc[arc.len() - 1];
+        let travel = end - arc[arc.len() - 2];
+        assert!((tip - end).dot(travel) > 0.0, "way {way}: the tip leads");
+        assert!(tip.y < end.y, "way {way}: the arc ends going up");
+        assert!((a - end).dot(travel).abs() < 0.01 && (b - end).dot(travel).abs() < 0.01);
+        // Clockwise as seen ends at 9 o'clock, anticlockwise at 3.
+        assert_eq!(end.x < c.x, way > 0.0, "way {way} ends at {end:?}");
+    }
+}
+
+/// Hugh 193 on #3234: the pictures swing out and back over the whole
+/// swing however soon the real move ends: a sim move that has ended is
+/// still at the far end half way through.
+#[test]
+fn the_pictures_swing_their_whole_way_after_a_quick_move() {
+    let (mut s, _asked, _answer) = StandSetup::new("t".into());
+    s.busy = None;
+    let quarter = std::time::Duration::from_secs_f32(pictures::SWING_S / 4.0);
+    let since = |q: u32| Some(std::time::Instant::now() - q * quarter);
+    s.showing_since = since(2);
+    assert_eq!(pictures::swing(&s), 1.0, "out at half way");
+    s.showing_since = since(1);
+    assert_eq!(pictures::swing(&s), 0.5);
+    s.showing_since = since(5);
+    assert_eq!(pictures::swing(&s), 0.0, "back, and still");
+    s.showing_since = None;
+    assert_eq!(pictures::swing(&s), 0.0);
 }

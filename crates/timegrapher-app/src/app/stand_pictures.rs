@@ -9,11 +9,12 @@ use super::*;
 
 /// How long a picture takes to swing out and back as the real servo
 /// moves, seconds: about the length of the real move.
-const SWING_S: f32 = 1.0;
+pub(super) const SWING_S: f32 = 1.0;
 
-/// The widest a Which Motor picture is drawn, points; it is 3 high for
-/// every 4 wide.
-const TILE_MAX_W: f32 = 320.0;
+/// Room Which Motor keeps under its pictures for their words, the
+/// buttons and the link, points; the pictures take the rest, 3 high for
+/// every 4 wide at most (Hugh 193 on #3234).
+const BELOW_TILES: f32 = 120.0;
 
 /// Match's side column at 1400 pt and over, and below.
 const COLUMN_WIDE: f32 = 520.0;
@@ -26,8 +27,7 @@ const NARROW_MIN_H: f32 = 160.0;
 const GAP: f32 = 24.0;
 
 /// How Match and Try It lay out: the drawing `size`, then the words
-/// under it when `narrow`, else in a side column `column` wide. `under`
-/// is the room the drawing leaves below it for a line of its own.
+/// under it when `narrow`, else in a side column `column` wide.
 pub(super) struct Layout {
     pub(super) narrow: bool,
     pub(super) wide: bool,
@@ -35,6 +35,8 @@ pub(super) struct Layout {
     pub(super) size: Vec2,
 }
 
+/// The [`Layout`] for the room left in `ui`, the drawing leaving `under`
+/// points below it for a line of its own.
 pub(super) fn layout(ui: &egui::Ui, under: f32) -> Layout {
     let window = ui.ctx().content_rect().width();
     let room = ui.available_size();
@@ -58,16 +60,23 @@ pub(super) fn layout(ui: &egui::Ui, under: f32) -> Layout {
 
 /// A handle's diameter on the drawing, points.
 const HANDLE: f32 = 44.0;
+/// The words under the turn handles, and beside the tilt handles.
+const TURN_WORDS: &str = "Turn on its dial";
+const TILT_WORDS: [&str; 2] = ["Clamp away from you", "Clamp toward you"];
 
 const WHICH_WORDS: &str = "This stand moved one motor out and back. Which did it look like?";
-const WATCH_WORDS: &str = "Watch the real stand: it moves again every few seconds until you pick.";
+/// For the second servo, so the first pick shows as taken (Hugh 193).
+const WHICH_AGAIN_WORDS: &str = "Now the other motor moved out and back. Which did it look like?";
+const WATCH_WORDS: &str =
+    "Watch the real stand from the front: it moves again every few seconds until you pick.";
+const NOTHING_HINT: &str = "Check the controller cable, the tilt cable and the controller's power";
 const OPENING_WORDS: &str = "Opening the stand's controller…";
 
 const MATCH_HEADLINE: &str = "Make your stand look like this";
 const MATCH_ITEMS: [&str; 3] = [
     "Silver tube upright",
     "Dial toward you, 12 at the top",
-    "Lead not wrapped round anything",
+    "Tilt cable not wrapped round anything",
 ];
 const HOLD_WORDS: &str = "Hold an arrow to move it. Let go to stop.";
 const KEYS_WORDS: &str = "Keys:  ← →  turn    ↑ ↓  tilt";
@@ -87,7 +96,11 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
         ui.label(RichText::new(words).size(16.0));
         return;
     }
-    ui.label(RichText::new(WHICH_WORDS).font(theme::semibold(20.0)));
+    let headline = match n {
+        0 => WHICH_WORDS,
+        _ => WHICH_AGAIN_WORDS,
+    };
+    ui.label(RichText::new(headline).font(theme::semibold(20.0)));
     ui.label(
         RichText::new(WATCH_WORDS)
             .size(14.0)
@@ -95,21 +108,21 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
     );
     ui.add_space(8.0);
     let offered = s.offered(n);
-    let gap = 16.0;
-    let count = offered.len() as f32;
-    let w = ((ui.available_width() - gap * (count - 1.0)) / count).min(TILE_MAX_W);
-    let size = Vec2::new(w, w * 0.75).floor();
+    let narrow = ui.ctx().content_rect().width() < NARROW;
+    let (rows, size) = tiles_size(ui.available_size(), offered.len(), narrow);
     let swing = swing(s);
     let ready = s.busy.is_none() && s.ways[n].is_some();
     let mut pick = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for saw in offered {
-            if tile(ui, s, saw, size, swing, ready) {
-                pick = Some(saw);
+    for row in offered.chunks(offered.len() / rows) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = TILE_GAP;
+            for saw in row {
+                if tile(ui, s, *saw, size, swing, ready) {
+                    pick = Some(*saw);
+                }
             }
-        }
-    });
+        });
+    }
     if let Some(saw) = pick {
         s.picked(n, saw);
     }
@@ -118,13 +131,13 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
     ui.horizontal(|ui| {
         if ui
             .add_enabled(idle, theme::secondary(ui, "Nothing Moved"))
-            .on_hover_text("The stand didn't move: check the motor's cable and its power")
+            .on_hover_text(NOTHING_HINT)
             .clicked()
         {
             let id = s.servos.map_or(0, |ids| ids[n]);
             s.fault = Some(format!(
-                "The motor on bus ID {id} didn't move. Check its cable and power, then press \
-                 Move It Again."
+                "The motor on bus ID {id} didn't move. Check the controller cable, the tilt \
+                 cable and the controller's power, then press Move It Again."
             ));
             s.shown_at = None;
         }
@@ -139,13 +152,30 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
     differently_link(ui, s);
 }
 
-/// How far the pictures are swung out now, 0 to 1: out and back once
-/// while the real servo moves, still otherwise.
-fn swing(s: &StandSetup) -> f64 {
-    let Some(since) = s
-        .showing_since
-        .filter(|_| matches!(s.busy, Some(Busy::Showing(_))))
-    else {
+/// The gap between Which Motor's pictures, points.
+const TILE_GAP: f32 = 16.0;
+
+/// How Which Motor lays out `count` pictures in `room`: in how many rows,
+/// and each picture's size. One row sharing the whole width, or below
+/// [`NARROW`] four in two rows of two; never taller than 3 for 4 wide,
+/// nor than the room under them leaves (Hugh 193 on #3234).
+fn tiles_size(room: Vec2, count: usize, narrow: bool) -> (usize, Vec2) {
+    let rows = match narrow && count == Saw::ALL.len() {
+        true => 2,
+        false => 1,
+    };
+    let across = (count / rows) as f32;
+    let w = (room.x - TILE_GAP * (across - 1.0)) / across;
+    let label = 26.0;
+    let high = (room.y - BELOW_TILES) / rows as f32 - label;
+    (rows, Vec2::new(w, (w * 0.75).min(high)).floor())
+}
+
+/// How far the pictures are swung out now, 0 to 1: out and back once over
+/// [`SWING_S`] from each Which Motor move's start, however soon the real
+/// move ends (Hugh 193 on #3234), still otherwise.
+pub(super) fn swing(s: &StandSetup) -> f64 {
+    let Some(since) = s.showing_since else {
         return 0.0;
     };
     let t = since.elapsed().as_secs_f32() / SWING_S;
@@ -215,30 +245,32 @@ pub(super) fn match_step(
     let at = layout(ui, GAP);
     if at.narrow {
         // The words go under the drawing.
-        match_drawing(ui, s, at.size, false);
-        match_words(ui, s, room, at.wide, copied);
+        match_drawing(ui, s, at.size, names);
+        match_words(ui, s, room, at.wide, copied, names);
         return;
     }
     let (size, column) = (at.size, at.column);
     ui.horizontal_top(|ui| {
-        ui.vertical(|ui| match_drawing(ui, s, size, at.wide));
+        ui.vertical(|ui| match_drawing(ui, s, size, names));
         ui.add_space(16.0);
         ui.vertical(|ui| {
             ui.set_width(column);
-            match_words(ui, s, column, at.wide, copied);
+            match_words(ui, s, column, at.wide, copied, names);
         });
     });
 }
 
-/// Match's drawing at 6D, `size`, with its four handles, and the line
-/// about a phone level under it. `named`, the handles' words beside them.
-fn match_drawing(ui: &mut egui::Ui, s: &mut StandSetup, size: Vec2, named: bool) {
+/// Match's drawing at 6D, `size`, with its four handles and their words,
+/// and the line about a phone level under it; 6D named in `names`.
+fn match_drawing(ui: &mut egui::Ui, s: &mut StandSetup, size: Vec2, names: PositionNames) {
     let rest = setup::rest_pose();
-    let resp = drawing(ui, s, rest, size)
-        .on_hover_text("The stand at rest. Drag to turn the view; double-click to turn it back.");
+    let at = setup::rest_words(names);
+    let resp = drawing(ui, s, rest, size).on_hover_text(format!(
+        "The stand at {at}. Drag to turn the view; double-click to turn it back."
+    ));
     // In a child, so the handles leave the cursor under the drawing.
     let mut on = ui.new_child(egui::UiBuilder::new().max_rect(resp.rect));
-    handles(&mut on, s, resp.rect, named);
+    handles(&mut on, s, resp.rect, names);
     let pal = theme::pal(ui);
     ui.label(
         RichText::new(LEVEL_WORDS)
@@ -248,15 +280,18 @@ fn match_drawing(ui: &mut egui::Ui, s: &mut StandSetup, size: Vec2, named: bool)
 }
 
 /// The four handles on the drawing in `rect`: two turn handles left of
-/// the middle, two tilt handles at the top right (Hugh 189 on #3219).
-fn handles(ui: &mut egui::Ui, s: &mut StandSetup, rect: egui::Rect, named: bool) {
+/// the middle, two tilt handles at the top right (Hugh 189 on #3219),
+/// each with its words at every width and its jog's hint, in `names`
+/// (Hugh 193 on #3234).
+fn handles(ui: &mut egui::Ui, s: &mut StandSetup, rect: egui::Rect, names: PositionNames) {
     let pal = theme::pal(ui);
     let d = Vec2::splat(HANDLE);
     let left = rect.left() + 20.0;
     let mid = rect.center().y - HANDLE / 2.0;
+    let [(_, _, [(_, acw), (_, cw)]), (_, _, [(_, away), (_, toward)])] = jogs(names);
     let turns = [
-        (Role::Rotation, -1.0, Glyph::Anticlockwise, ANTICLOCKWISE),
-        (Role::Rotation, 1.0, Glyph::Clockwise, CLOCKWISE),
+        (Role::Rotation, -1.0, Glyph::Anticlockwise, acw),
+        (Role::Rotation, 1.0, Glyph::Clockwise, cw),
     ];
     for (k, (role, sign, glyph, hint)) in turns.into_iter().enumerate() {
         let at = egui::pos2(left + k as f32 * (HANDLE + 10.0), mid);
@@ -267,35 +302,32 @@ fn handles(ui: &mut egui::Ui, s: &mut StandSetup, rect: egui::Rect, named: bool)
             role,
             sign,
             glyph,
-            hint,
+            &hint,
         );
     }
+    // On a backing of the drawing's own grey, so the words stay readable
+    // where they cross the stand in a small window.
     let words = |ui: &mut egui::Ui, at: egui::Pos2, align: egui::Align2, text: &str| {
-        ui.painter().text(
-            at,
-            align,
-            text,
-            egui::FontId::proportional(13.0),
-            pal.text_secondary,
-        );
+        let p = ui.painter();
+        let font = egui::FontId::proportional(13.0);
+        let galley = p.layout_no_wrap(text.to_string(), font, pal.text_secondary);
+        let r = align.anchor_size(at, galley.size());
+        p.rect_filled(r.expand(3.0), 4.0, pal.control.gamma_multiply(0.85));
+        p.galley(r.min, galley, pal.text_secondary);
     };
-    if named {
-        let under = egui::pos2(left + HANDLE + 5.0, mid + HANDLE + 8.0);
-        words(ui, under, egui::Align2::CENTER_TOP, "Turn on its dial");
-    }
+    let under = egui::pos2(left + HANDLE + 5.0, mid + HANDLE + 8.0);
+    words(ui, under, egui::Align2::CENTER_TOP, TURN_WORDS);
     let right = rect.right() - 20.0 - HANDLE;
     let tilts = [
-        (Role::Tilt, -1.0, Glyph::Away, "Clamp away from you"),
-        (Role::Tilt, 1.0, Glyph::Toward, "Clamp toward you"),
+        (Role::Tilt, -1.0, Glyph::Away, TILT_WORDS[0], away),
+        (Role::Tilt, 1.0, Glyph::Toward, TILT_WORDS[1], toward),
     ];
-    for (k, (role, sign, glyph, name)) in tilts.into_iter().enumerate() {
+    for (k, (role, sign, glyph, name, hint)) in tilts.into_iter().enumerate() {
         let at = egui::pos2(right, rect.top() + 20.0 + k as f32 * (HANDLE + 10.0));
         let r = egui::Rect::from_min_size(at, d);
-        handle(ui, s, r, role, sign, glyph, name);
-        if named {
-            let beside = egui::pos2(r.left() - 10.0, r.center().y);
-            words(ui, beside, egui::Align2::RIGHT_CENTER, name);
-        }
+        handle(ui, s, r, role, sign, glyph, &hint);
+        let beside = egui::pos2(r.left() - 10.0, r.center().y);
+        words(ui, beside, egui::Align2::RIGHT_CENTER, name);
     }
 }
 
@@ -319,8 +351,13 @@ fn handle(
     glyph: Glyph,
     hint: &str,
 ) {
+    // A round fill and a border at rest, so it reads as something to
+    // press and hold on the drawing's grey (Hugh 193 on #3234).
+    let pal = theme::pal(ui);
     let button = egui::Button::new("")
         .corner_radius(egui::CornerRadius::same((HANDLE / 2.0) as u8))
+        .fill(pal.window)
+        .stroke(egui::Stroke::new(1.0_f32, pal.separator))
         .min_size(rect.size());
     let resp = ui
         .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -343,21 +380,10 @@ fn paint_glyph(ui: &egui::Ui, rect: egui::Rect, glyph: Glyph) {
                 Glyph::Clockwise => 1.0,
                 _ => -1.0,
             };
-            // An arc of three quarters, from the top round, then a head.
-            let steps = 18;
-            let pts: Vec<egui::Pos2> = (0..=steps)
-                .map(|k| {
-                    let a = -std::f32::consts::FRAC_PI_2
-                        + way * 1.5 * std::f32::consts::PI * k as f32 / steps as f32;
-                    c + Vec2::new(a.cos(), a.sin()) * r
-                })
-                .collect();
-            let end = *pts.last().unwrap_or(&c);
-            p.add(egui::Shape::line(pts, stroke));
-            // The head points along the arc's way at its end: up or down.
-            let tip = end + Vec2::new(0.0, way * 6.0);
-            p.line_segment([end + Vec2::new(-5.0, 0.0), tip], stroke);
-            p.line_segment([end + Vec2::new(5.0, 0.0), tip], stroke);
+            let (arc, [a, tip, b]) = turn_arrow(c, r, way);
+            p.add(egui::Shape::line(arc, stroke));
+            p.line_segment([a, tip], stroke);
+            p.line_segment([b, tip], stroke);
         }
         Glyph::Away | Glyph::Toward => {
             let way = match glyph {
@@ -374,9 +400,37 @@ fn paint_glyph(ui: &egui::Ui, rect: egui::Rect, glyph: Glyph) {
     }
 }
 
+/// A turning arrow round `c`, radius `r`, as seen on the screen: an arc
+/// of three quarters from the top, clockwise for `way` 1 and
+/// anticlockwise for −1, and its head (a barb, the tip, a barb), the tip
+/// a step on along the way the arc ends moving (Hugh 193 on #3234).
+pub(super) fn turn_arrow(c: egui::Pos2, r: f32, way: f32) -> (Vec<egui::Pos2>, [egui::Pos2; 3]) {
+    let steps = 18;
+    let arc: Vec<egui::Pos2> = (0..=steps)
+        .map(|k| {
+            let a = -std::f32::consts::FRAC_PI_2
+                + way * 1.5 * std::f32::consts::PI * k as f32 / steps as f32;
+            c + Vec2::new(a.cos(), a.sin()) * r
+        })
+        .collect();
+    let end = arc[steps];
+    let along = (end - arc[steps - 1]).normalized();
+    let across = along.rot90();
+    let head = [end + across * 5.0, end + along * 6.0, end - across * 5.0];
+    (arc, head)
+}
+
 /// Match's column: what to make the stand look like, how to move it, and
-/// It Looks Like This, `w` wide in a window `window` wide.
-fn match_words(ui: &mut egui::Ui, s: &mut StandSetup, w: f32, wide: bool, copied: Option<&str>) {
+/// It Looks Like This, `w` wide; the keys only in a `wide` window; 6D
+/// named in `names`.
+fn match_words(
+    ui: &mut egui::Ui,
+    s: &mut StandSetup,
+    w: f32,
+    wide: bool,
+    copied: Option<&str>,
+    names: PositionNames,
+) {
     let pal = theme::pal(ui);
     ui.label(RichText::new(MATCH_HEADLINE).font(theme::semibold(20.0)));
     for (k, item) in MATCH_ITEMS.iter().enumerate() {
@@ -386,7 +440,7 @@ fn match_words(ui: &mut egui::Ui, s: &mut StandSetup, w: f32, wide: bool, copied
                     .font(theme::semibold(15.0))
                     .color(pal.accent),
             );
-            ui.label(RichText::new(*item).size(15.0));
+            ui.add(egui::Label::new(RichText::new(*item).size(15.0)).wrap());
         });
     }
     ui.add_space(6.0);
@@ -414,7 +468,10 @@ fn match_words(ui: &mut egui::Ui, s: &mut StandSetup, w: f32, wide: bool, copied
     let b = theme::primary(ui, "It Looks Like This").min_size(Vec2::new(w, 36.0));
     if ui
         .add_enabled(idle, b)
-        .on_hover_text("Keep where both motors are now as rest, then try it")
+        .on_hover_text(format!(
+            "Keep where both motors are now as {}, then try it",
+            setup::rest_words(names)
+        ))
         .clicked()
     {
         s.ask(Ask::Match, Busy::Matching);

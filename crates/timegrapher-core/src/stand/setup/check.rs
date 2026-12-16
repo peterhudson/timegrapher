@@ -59,6 +59,12 @@ pub fn rest_name(names: PositionNames) -> String {
     REST.short_in(names)
 }
 
+/// The rest pose named in full in `names`, as Set Up's words say it: "6
+/// Down" (Hugh 193 on #3234: never "rest").
+pub fn rest_words(names: PositionNames) -> String {
+    REST.words_in(names)
+}
+
 /// How many moves Try It makes: out, tilted, and back.
 pub const TRY_MOVES: usize = 3;
 
@@ -68,44 +74,32 @@ pub const TRY_MOVES: usize = 3;
 /// each as the stand reaches it.
 pub fn try_poses() -> [Pose; TRY_MOVES] {
     let rest = rest_pose();
-    let turned = Pose {
-        rotation_deg: rest.rotation_deg + TRY_DEG,
-        ..rest
-    };
-    let tilted = Pose {
-        tilt_deg: rest.tilt_deg + TRY_DEG,
-        ..turned
-    };
-    [turned, tilted, rest]
+    let turned = rest.swung(Role::Rotation, TRY_DEG);
+    [turned, turned.swung(Role::Tilt, TRY_DEG), rest]
 }
 
 /// Where Try It turns the stand first, positions named in `names`: "4:30
-/// Down (4:30D)" in Hour Down names.
+/// Down" in Hour Down names, with no code beside it, as "6 Down" is
+/// said on the same screen (Hugh 193 on #3234).
 pub fn try_turn_name(names: PositionNames) -> String {
+    use crate::position_names::{hour_at_top_in, hour_words, top_half_hours};
     // Turned clockwise by r, the dial's hour −r is at the top.
-    crate::position_names::hour_at_top_in(-try_poses()[0].rotation_deg, names)
+    let deg = -try_poses()[0].rotation_deg;
+    match names {
+        PositionNames::HourDown => hour_words(top_half_hours(deg) * 2, names),
+        _ => hour_at_top_in(deg, names),
+    }
 }
 
 /// The caption while Try It moves to its pose `n` of [`try_poses`],
-/// positions named in `names`: "Turning to 4:30 Down (4:30D)…".
+/// positions named in `names`: "Turning to 4:30 Down…".
 pub fn try_words(n: usize, names: PositionNames) -> String {
     match n {
         0 => format!("Turning to {}…", try_turn_name(names)),
         1 => "Tilting the clamp toward you…".into(),
-        _ => format!("Coming back to {}…", REST.words_in(names)),
+        _ => format!("Coming back to {}…", rest_words(names)),
     }
 }
-
-/// The largest jog step, degrees.
-const LARGEST_STEP_DEG: f64 = JOG_STEPS_DEG[JOG_STEPS_DEG.len() - 1];
-
-const _: () = {
-    let mut i = 0;
-    while i < JOG_STEPS_DEG.len() {
-        assert!(JOG_STEPS_DEG[i] <= LARGEST_STEP_DEG);
-        i += 1;
-    }
-};
 
 /// The most steps one free move takes: a whole turn in the largest steps,
 /// and some over for steps that stop short.
@@ -345,7 +339,7 @@ impl SetUp {
     /// not from what each step was asked (Norm 173). A step whose way
     /// passes the seam is refused ([`Bench::free_step`]).
     fn free_counts(&mut self, role: Role, counts: i32) -> Result<(), String> {
-        self.free_counts_seen(role, counts, &mut |_| {})
+        self.free_counts_seen(role, counts, &AtomicBool::new(false), &mut |_| {})
     }
 
     /// [`SetUp::free_counts`], calling `seen` after each step, so Try It's
@@ -354,6 +348,7 @@ impl SetUp {
         &mut self,
         role: Role,
         counts: i32,
+        stop: &AtomicBool,
         seen: &mut dyn FnMut(&mut SetUp),
     ) -> Result<(), String> {
         let id = self.bus_id(role)?;
@@ -365,7 +360,7 @@ impl SetUp {
         for _ in 0..MAX_FREE_STEPS {
             let at = self.read_from_zero(role)?;
             let left = goal - at;
-            if left == 0 {
+            if left == 0 || stop.load(Ordering::Relaxed) {
                 break;
             }
             self.bench.free_step(id, left.clamp(-most, most))?;
@@ -447,14 +442,17 @@ impl SetUp {
     /// turns level; out, the rotation first, as a test's turn does.
     #[cfg(test)]
     pub(crate) fn go_to(&mut self, pose: Pose) -> Result<(), String> {
-        self.go_to_seen(pose, |_| {})
+        self.go_to_seen(pose, &AtomicBool::new(false), |_| {})
     }
 
     /// [`SetUp::go_to`], calling `seen` after each step, so the drawing
     /// follows the stand (Hugh 189 on #3219).
+    /// Set `stop` and it stops after the step it is making (Escape or
+    /// Close, Vernon 329 on #3234).
     pub fn go_to_seen(
         &mut self,
         pose: Pose,
+        stop: &AtomicBool,
         mut seen: impl FnMut(&mut SetUp),
     ) -> Result<(), String> {
         self.since_match()?;
@@ -469,7 +467,8 @@ impl SetUp {
             };
             let sign = self.direction(role)?.sign();
             let at = self.read_from_zero(role)?;
-            self.free_counts_seen(role, sign * counts_of(to).round() as i32 - at, &mut seen)?;
+            let counts = sign * counts_of(to).round() as i32 - at;
+            self.free_counts_seen(role, counts, stop, &mut seen)?;
         }
         Ok(())
     }

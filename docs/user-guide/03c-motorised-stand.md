@@ -112,12 +112,12 @@ hand.
 | 1 | The steps | Which Motor is under way. |
 | 2 | The question | What the real stand just did. |
 | 3 | The pictures | Each moves the drawing one way. Tap the one that moved like your stand. |
-| 4 | **Nothing Moved** | Says to check the motor's cable and power. |
+| 4 | **Nothing Moved** | Says to check the controller cable, the tilt cable and the controller's power. |
 | 5 | **Move It Again** | Moves the same motor out and back again now. |
 | 6 | **My stand is built differently** | For a stand not built like the drawing (below). |
 
 The stand moves one motor a little way out and back, and again every
-few seconds until you pick. Watch the real stand, then tap the picture
+few seconds until you pick. Watch the real stand from the front, then tap the picture
 that moved the same way: **Turned clockwise**, **Turned anticlockwise**,
 **Clamp came toward you** or **Clamp went away from you**. That tells
 the app which motor turns the watch on its dial, which tilts it, and
@@ -137,10 +137,10 @@ instead** goes back to Which Motor.
 | 1 | The drawing | The reference stand at 6 down, as big as the window lets it be. |
 | 2 | The turn arrows | Hold one to turn the watch on its dial. |
 | 3 | The tilt arrows | Hold one to tilt the clamp toward you or away from you. |
-| 4 | **It Looks Like This** | Keeps where both motors are as rest, then tries it. |
+| 4 | **It Looks Like This** | Keeps where both motors are as 6 down, then tries it. |
 
 Make your stand look like the drawing: the silver tube upright, the dial
-toward you with 12 at the top, and the lead not wrapped round anything.
+toward you with 12 at the top, and the tilt cable not wrapped round anything.
 For a perfect match, lay a phone level on the cradle.
 
 - **Hold an arrow** to move the stand, and let go to stop. A tap moves

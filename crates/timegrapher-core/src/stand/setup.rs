@@ -46,21 +46,16 @@ use super::store::{ServoSettings, StandId, StandSettings, StandStore};
 
 pub use super::geometry::Role;
 
-/// Set Up's jog steps, degrees (#3030, Jog: 0.1° · 1° · 5° · 15°). The
-/// largest is the most a servo not set up may jog at once
-/// ([`super::bench::MAX_UNSET_JOG_DEG`]).
-pub const JOG_STEPS_DEG: [f64; 4] = [0.1, 1.0, 5.0, 15.0];
-
-// A held jog's steps stay inside the largest step a servo not set up takes.
-const _: () = assert!(JOG_STEPS_DEG[3] <= super::bench::MAX_UNSET_JOG_DEG);
-
 /// How far a tap of a jog handle turns a servo, degrees (Hugh 189 on
 /// #3219: "A tap nudges 1°").
 pub const TAP_DEG: f64 = 1.0;
 
-/// How fast a held jog handle or arrow key keeps the stand moving (Hugh
-/// 189 on #3219: one speed, no Speed row).
-pub const HOLD_SPEED: Speed = Speed::Medium;
+/// How fast a held jog handle or arrow key keeps the stand moving,
+/// degrees per second (Hugh 189 on #3219: one speed, no Speed row; Norm
+/// 227 kept it). Each tick of a held jog is a move that waits to arrive
+/// and switches the torque off, so on a real stand this is the most it
+/// goes; a tick takes longer when the servo does.
+pub const HOLD_DEG_PER_S: f64 = 10.0;
 
 /// How long after a Which Motor move the servo moves again, while the
 /// person hasn't picked a picture (Hugh 189 on #3219: "every few
@@ -71,7 +66,7 @@ pub const SHOW_AGAIN: Duration = Duration::from_secs(3);
 /// shorter than this makes one step.
 pub const HOLD_DELAY: Duration = Duration::from_millis(400);
 
-/// How often a held jog moves on: each tick it jogs the speed's degrees
+/// How often a held jog moves on: each tick it jogs [`HOLD_DEG_PER_S`]
 /// per second times this.
 pub const HOLD_TICK: Duration = Duration::from_millis(100);
 
@@ -83,44 +78,13 @@ pub const HOLD_OWED_DEG: f64 = 1.0;
 /// How often a held jog looks whether it was let go while it waits.
 const STOP_POLL: Duration = Duration::from_millis(10);
 
-/// The jog speeds while a button is held (#3030, Jog: Slow · Medium ·
-/// Fast), degrees per second. Each tick of a held jog is a move that
-/// waits to arrive and switches the torque off, so on a real stand these
-/// are the most it goes; a tick takes longer when the servo does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Speed {
-    Slow,
-    Medium,
-    Fast,
-}
+/// The degrees one tick of a held jog turns.
+pub const HOLD_TICK_DEG: f64 = HOLD_DEG_PER_S * HOLD_TICK.as_secs_f64();
 
-/// Slow, about the smallest step a tick can make visibly.
-const SLOW_DEG_PER_S: f64 = 2.0;
-const MEDIUM_DEG_PER_S: f64 = 10.0;
-/// Fast: under the largest jog step a tick, so a servo not set up keeps
-/// to its one-step limit.
-const FAST_DEG_PER_S: f64 = 40.0;
-
-// A tick at Fast stays inside the largest step a servo not set up takes.
-const _: () = assert!(FAST_DEG_PER_S * HOLD_TICK.as_secs_f64() <= JOG_STEPS_DEG[3]);
-
-impl Speed {
-    pub const ALL: [Speed; 3] = [Speed::Slow, Speed::Medium, Speed::Fast];
-
-    /// The most it turns a servo in a second, degrees.
-    pub fn deg_per_s(self) -> f64 {
-        match self {
-            Speed::Slow => SLOW_DEG_PER_S,
-            Speed::Medium => MEDIUM_DEG_PER_S,
-            Speed::Fast => FAST_DEG_PER_S,
-        }
-    }
-
-    /// The degrees one tick of a held jog turns.
-    pub fn tick_deg(self) -> f64 {
-        self.deg_per_s() * HOLD_TICK.as_secs_f64()
-    }
-}
+// A tap and a held tick each stay inside the most a servo not set up
+// may jog at once.
+const _: () = assert!(TAP_DEG <= super::bench::MAX_UNSET_JOG_DEG);
+const _: () = assert!(HOLD_TICK_DEG <= super::bench::MAX_UNSET_JOG_DEG);
 
 /// What a Which Motor picture shows the servo that just moved do, as
 /// seen from the front (#3219): the person taps the one that looks like
@@ -176,18 +140,7 @@ impl Saw {
 
     /// The pose the picture swings out to from 6D, and back.
     pub fn pose(self) -> Pose {
-        let rest = rest_pose();
-        let deg = f64::from(self.sign()) * PICTURE_SWING_DEG;
-        match self.role() {
-            Role::Rotation => Pose {
-                rotation_deg: rest.rotation_deg + deg,
-                ..rest
-            },
-            Role::Tilt => Pose {
-                tilt_deg: rest.tilt_deg + deg,
-                ..rest
-            },
-        }
+        rest_pose().swung(self.role(), f64::from(self.sign()) * PICTURE_SWING_DEG)
     }
 }
 
@@ -238,6 +191,23 @@ pub const ROLES: [Role; 2] = [Role::Rotation, Role::Tilt];
 pub struct Pose {
     pub tilt_deg: f64,
     pub rotation_deg: f64,
+}
+
+impl Pose {
+    /// This pose with `role`'s servo `deg` further its + way: a Which
+    /// Motor picture's swing, and Try It's turn and tilt.
+    pub(crate) fn swung(self, role: Role, deg: f64) -> Pose {
+        match role {
+            Role::Rotation => Pose {
+                rotation_deg: self.rotation_deg + deg,
+                ..self
+            },
+            Role::Tilt => Pose {
+                tilt_deg: self.tilt_deg + deg,
+                ..self
+            },
+        }
+    }
 }
 
 /// The rest pose Match asks the stand to match.
@@ -464,16 +434,10 @@ impl SetUp {
     }
 
     /// A jog button pressed: one step of `step_deg`, then while it is held
-    /// past [`HOLD_DELAY`], on at `speed` a tick at a time until `stop` is
+    /// past [`HOLD_DELAY`], on [`HOLD_TICK_DEG`] a tick at a time until `stop` is
     /// set, the servo stops at a limit, or a move is refused (then why).
-    pub fn hold(
-        &mut self,
-        role: Role,
-        step_deg: f64,
-        speed: Speed,
-        stop: &AtomicBool,
-    ) -> Result<(), String> {
-        self.hold_seen(role, step_deg, speed, stop, |_| {})
+    pub fn hold(&mut self, role: Role, step_deg: f64, stop: &AtomicBool) -> Result<(), String> {
+        self.hold_seen(role, step_deg, stop, |_| {})
     }
 
     /// [`SetUp::hold`], calling `seen` after each step and each wait, so
@@ -483,7 +447,6 @@ impl SetUp {
         &mut self,
         role: Role,
         step_deg: f64,
-        speed: Speed,
         stop: &AtomicBool,
         mut seen: impl FnMut(&mut SetUp),
     ) -> Result<(), String> {
@@ -496,13 +459,13 @@ impl SetUp {
             }
             std::thread::sleep(STOP_POLL);
         }
-        let tick = speed.tick_deg().copysign(step_deg);
+        let tick = HOLD_TICK_DEG.copysign(step_deg);
         let id = self.bus_id(role)?;
         // What the hold has asked for and the servo hasn't turned yet
         // (#3222): a real servo can stop a count or two short of a small
         // goal, so a tick of 2 counts may turn nothing. The next tick asks
         // for its own tick and that, the carry at most HOLD_OWED_DEG, so
-        // every speed keeps its pace (Norm 222).
+        // the hold keeps its pace (Norm 222).
         let mut owed = 0.0_f64;
         let mut moving = moved;
         while moving && !stop.load(Ordering::Relaxed) {

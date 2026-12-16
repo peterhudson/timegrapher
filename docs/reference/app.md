@@ -2542,15 +2542,19 @@ is; every move is core's (`stand::setup`), the servos move only under
 power, and no text asks anyone to turn a servo or the head by hand (Norm
 201 on #3099). **Which Motor** moves one servo out and back, and again
 every few seconds until a picture is picked: "This stand moved one motor
-out and back. Which did it look like?" over four drawings of the stand,
-each swinging the way it names (**Turned clockwise**, **Turned
+out and back. Which did it look like?" ("Now the other motor moved…" for
+the second) over four drawings of the stand sharing the width (two rows
+of two below 900 points), each swinging out and back over a second from
+each move's start, the way it names (**Turned clockwise**, **Turned
 anticlockwise**, **Clamp came toward you**, **Clamp went away from
 you**). A tap gives that servo its role and direction; the second servo
 then moves, with only its role's two pictures. Under them, **Nothing
-Moved** (says to check the motor's cable and power), **Move It Again**,
+Moved** (says to check the controller cable, the tilt cable and the
+controller's power), **Move It Again**,
 and the link **My stand is built differently**, which leads to Teach
 after Which Motor. A stand on the same bus IDs as one already set up
-starts at Match with its motors copied ("Motors copied from Stand A.")
+starts at Match with its motors copied, naming the station whose stand
+it is ("Motors copied from Station 2.")
 and **Ask me instead** to go back to Which Motor. **Match** draws the
 reference stand at 6D (in the user's Position Names setting), to scale
 from the dimensioned model on #3030, with the rotation-to-tilt lead in
@@ -2561,11 +2565,11 @@ side column 520 points wide at 1400 and over, 280 below (under 900, the
 words go under the drawing). The view turns with a drag and back on a
 double-click. The column says "Make your stand look like this", with
 three points to look at (silver tube upright; dial toward you, 12 at the
-top; lead not wrapped round anything), "Hold an arrow to move it. Let go
+top; tilt cable not wrapped round anything), "Hold an arrow to move it. Let go
 to stop.", the keys at 1400 and over, and **It Looks Like This**. Hold
-handles on the drawing move the stand: the turn's on the left, "Turn on
-its dial", the tilt's at the top right, "Clamp away from you" and "Clamp
-toward you"; a tap moves 1°, a hold keeps moving until let go (← and →
+handles on the drawing, round and filled, move the stand: the turn's on
+the left, "Turn on its dial", the tilt's at the top right, "Clamp away
+from you" and "Clamp toward you", their words at every width; a tap moves 1°, a hold keeps moving until let go (← and →
 the rotation, ↑ and ↓ the tilt; Space stops). Under the drawing: "For a
 perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam

@@ -58,7 +58,7 @@ fn try_it_draws_from_the_home_view_whatever_match_was_turned_to() {
 fn try_its_words_name_where_it_turns_as_the_user_does() {
     assert_eq!(
         try_text(PositionNames::HourDown),
-        "It turns to 4:30 Down (4:30D), tilts the clamp toward you, then comes back. The \
+        "It turns to 4:30 Down, tilts the clamp toward you, then comes back. The \
          picture moves with it."
     );
     assert!(try_text(PositionNames::HourUp).starts_with("It turns to 10H30 at the top,"));

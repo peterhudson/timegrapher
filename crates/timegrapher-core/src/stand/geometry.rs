@@ -143,14 +143,6 @@ impl Direction {
             Direction::Reversed => -1,
         }
     }
-
-    /// The other way: Set Up's Check flips a servo that went the other way.
-    pub(crate) fn flipped(self) -> Direction {
-        match self {
-            Direction::Forward => Direction::Reversed,
-            Direction::Reversed => Direction::Forward,
-        }
-    }
 }
 
 /// Why limits can't be used.

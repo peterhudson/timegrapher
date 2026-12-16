@@ -97,8 +97,6 @@ fn the_zero_reads_zero_and_the_direction_sets_the_sign() {
     assert_eq!(fwd.reading(928), Reading::Inside { deg: 90.0 });
     assert_eq!(rev.reading(928), Reading::Inside { deg: -90.0 });
     assert_eq!(rev.reading(4000 - 1024), Reading::Inside { deg: 90.0 });
-    assert_eq!(Direction::Forward.flipped(), Direction::Reversed);
-    assert_eq!(Direction::Reversed.flipped(), Direction::Forward);
 }
 
 /// #3030 "Tests asked for": a planned move never crosses the gap. From

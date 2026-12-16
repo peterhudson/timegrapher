@@ -34,7 +34,7 @@ use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
     self, Role, Roles, Saw, SetUp, StandLimits, TaughtRow, ANTICLOCKWISE, CLAMP_AWAY_FROM_YOU,
-    CLAMP_TOWARD_YOU, CLOCKWISE, HOLD_SPEED, SHOW_AGAIN, TAP_DEG,
+    CLAMP_TOWARD_YOU, CLOCKWISE, SHOW_AGAIN, TAP_DEG,
 };
 
 #[path = "stand_checks.rs"]
@@ -241,13 +241,11 @@ fn run(
         let answer = match ask {
             Ask::Show(bus_id) => Answer::Shown(s.show(bus_id)),
             Ask::KeepMotors(a) => Answer::Done(s.keep_motors(a)),
-            Ask::Hold { role, step_deg } => {
-                Answer::Done(s.hold_seen(role, step_deg, HOLD_SPEED, &stop, seen))
-            }
+            Ask::Hold { role, step_deg } => Answer::Done(s.hold_seen(role, step_deg, &stop, seen)),
             Ask::Match => Answer::Done(s.matched()),
             Ask::Try(n) => {
                 let pose = setup::try_poses()[n.min(setup::TRY_MOVES - 1)];
-                Answer::Done(s.go_to_seen(pose, &mut seen))
+                Answer::Done(s.go_to_seen(pose, &stop, &mut seen))
             }
             Ask::Copy(from) => Answer::Copied(s.copy_from(&from)),
             Ask::Finish(names) => Answer::Finished(s.finish(StandLimits::REFERENCE, names)),
@@ -437,7 +435,12 @@ impl StandSetup {
             Some(Busy::Keeping) => self.step = Step::Match,
             Some(Busy::Starting) => self.step = Step::Teach,
             Some(Busy::Matching) => self.try_it(0),
-            Some(Busy::Trying(n)) if n + 1 < setup::TRY_MOVES => self.try_it(n + 1),
+            // Stopped (Escape), it asks at once.
+            Some(Busy::Trying(n))
+                if n + 1 < setup::TRY_MOVES && !self.stop.load(Ordering::Relaxed) =>
+            {
+                self.try_it(n + 1)
+            }
             Some(Busy::Trying(_)) => self.step = Step::TryIt(setup::TRY_MOVES),
             Some(Busy::Jogging) if self.step == Step::Outside => {
                 self.ask(Ask::Outside, Busy::Looking)
@@ -453,6 +456,7 @@ impl StandSetup {
         if let Some(d) = &mut self.drawing {
             d.turn_home();
         }
+        self.stop.store(false, Ordering::Relaxed);
         self.ask(Ask::Try(n), Busy::Trying(n));
     }
 
@@ -522,8 +526,9 @@ impl StandSetup {
         self.held = None;
     }
 
+    /// A held jog or a Try It move is running: Escape stops it first.
     fn moving(&self) -> bool {
-        self.busy == Some(Busy::Jogging)
+        matches!(self.busy, Some(Busy::Jogging) | Some(Busy::Trying(_)))
     }
 }
 
@@ -635,6 +640,15 @@ impl TimegrapherApp {
         self.stands.setup = Some(StandSetup::open(ctx, id, title, named));
     }
 
+    /// Whose motors Set Up copied, named as the user knows it (Hugh 193
+    /// on #3234): the station whose stand it is, else the stand's name.
+    fn copied_name(&self, id: &StandId) -> String {
+        match (0..self.stations.len()).find(|&i| self.stations[i].stand.as_ref() == Some(id)) {
+            Some(i) => self.station_title(i),
+            None => self.stand_name(id).unwrap_or_else(|| id.detail()),
+        }
+    }
+
     /// The name the last look gave stand `id`, if it found it.
     fn stand_name(&self, id: &StandId) -> Option<String> {
         (self.stands.found.iter())
@@ -661,9 +675,7 @@ impl TimegrapherApp {
     pub(super) fn stand_setup_dialog(&mut self, ctx: &egui::Context) {
         let names = self.position_names;
         let copied = match &self.stands.setup {
-            Some(s) => {
-                (s.copied.as_ref()).map(|c| self.stand_name(c).unwrap_or_else(|| c.detail()))
-            }
+            Some(s) => (s.copied.as_ref()).map(|c| self.copied_name(c)),
             None => return,
         };
         let Some(s) = &mut self.stands.setup else {

@@ -5,7 +5,7 @@ output = "stand-setup-match.png"
 
 # 1 the drawing, 2 the turn arrows, 3 the tilt arrows,
 # 4 It Looks Like This.
-marks = [[1, 1000, 480], [2, 245, 580], [3, 1235, 238], [4, 1536, 422]]
+marks = [[1, 1000, 480], [2, 245, 580], [3, 1015, 238], [4, 1536, 422]]
 
 actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 411, 168], ["sleep", 3], ["click", 700, 510], ["sleep", 5], ["click", 867, 353], ["sleep", 8], ["click", 214, 286], ["sleep", 6], ["click", 214, 286], ["sleep", 10]]
 

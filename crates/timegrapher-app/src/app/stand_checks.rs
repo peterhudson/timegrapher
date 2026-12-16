@@ -92,7 +92,10 @@ fn try_words_column(ui: &mut egui::Ui, s: &mut StandSetup, n: usize, w: f32, nam
     let yes = theme::primary(ui, "Yes, the Same Way").min_size(Vec2::new(w, 36.0));
     if ui
         .add_enabled(idle, yes)
-        .on_hover_text("Keep the stand's limits and bring it back to rest")
+        .on_hover_text(format!(
+            "Keep the stand's limits and bring it back to {}",
+            setup::rest_words(names)
+        ))
         .clicked()
     {
         s.ask(Ask::Finish(names), Busy::Finishing);

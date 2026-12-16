@@ -105,9 +105,9 @@ fn let_go_when(
     (stop, let_go)
 }
 
-/// Counts in one tick of a held jog at [`Speed::Fast`].
-fn fast_tick() -> u16 {
-    crate::stand::geometry::counts_of(Speed::Fast.tick_deg()).round() as u16
+/// Counts in one tick of a held jog.
+fn tick() -> u16 {
+    crate::stand::geometry::counts_of(HOLD_TICK_DEG).round() as u16
 }
 
 /// Hugh 189 on #3219: each picture tapped gives its servo's role, and
@@ -151,7 +151,6 @@ fn which_motors_answers_give_each_servos_role_and_direction() {
     );
 }
 
-/// The pictures: two per role, each swinging its own way from 6D.
 #[test]
 fn a_direction_changed_forgets_the_limits_kept_under_the_old_one() {
     // Norm 227 on #3234: a stand set up before whose rotation now answers
@@ -172,6 +171,7 @@ fn a_direction_changed_forgets_the_limits_kept_under_the_old_one() {
     assert_eq!(k.tilt.limits_deg, Some(StandLimits::REFERENCE.tilt));
 }
 
+/// The pictures: two per role, each swinging its own way from 6D.
 #[test]
 fn which_motors_pictures_swing_each_way_of_each_role() {
     let roles: Vec<Role> = Saw::ALL.iter().map(|s| s.role()).collect();
@@ -304,7 +304,7 @@ fn a_short_press_makes_one_step() {
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     let stop = AtomicBool::new(true);
-    s.hold(Role::Tilt, -1.0, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, -1.0, &stop).unwrap();
     assert_eq!(position(&bus, LOW), 2048 - 11);
 }
 
@@ -313,14 +313,14 @@ fn a_held_jog_moves_on_until_let_go() {
     let p = scratch("hold");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let tick = fast_tick();
+    let tick = tick();
     // Let go once the bus shows two ticks past the 0.1° step: counted
     // ticks, not wall time (#3138).
     let (stop, let_go) = let_go_when(&bus, LOW, move |at| at > 2048 + 2 * tick, Duration::ZERO);
-    s.hold(Role::Tilt, 0.1, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, 0.1, &stop).unwrap();
     let_go.join().unwrap();
     let moved = position(&bus, LOW) - 2048;
-    // One 0.1° step, then ticks of 4° until let go: a few ticks at most.
+    // One 0.1° step, then ticks of 1° until let go: a few ticks at most.
     assert!(moved > tick, "kept moving after the first step: {moved}");
     assert!(moved < 10 * tick, "stopped when let go: {moved}");
     assert!(torque_off(&bus));
@@ -342,7 +342,7 @@ fn a_held_jog_stops_at_a_limit() {
     .unwrap();
     s.bench.reload(&p);
     let stop = AtomicBool::new(false);
-    s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap();
+    s.hold(Role::Rotation, 1.0, &stop).unwrap();
     let at = position(&bus, HIGH);
     assert_eq!(at, 2048 + 23, "stopped at the limit, never past it");
 }
@@ -353,7 +353,7 @@ fn a_held_jog_that_would_pass_the_seam_is_refused() {
     let (bus, mut s) = set_up([2048, 4090], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     let stop = AtomicBool::new(false);
-    let e = s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap_err();
+    let e = s.hold(Role::Rotation, 1.0, &stop).unwrap_err();
     assert_eq!(
         e,
         "The rotation goes no further this way: past here the stand can't tell its angle. \
@@ -367,13 +367,6 @@ fn a_held_jog_that_would_pass_the_seam_is_refused() {
 fn the_drawn_pose_is_the_rest_pose() {
     let p = rest_pose();
     assert_eq!((p.tilt_deg, p.rotation_deg), (0.0, 0.0));
-}
-
-#[test]
-fn the_speeds_rise_and_each_tick_stays_inside_one_step() {
-    let ticks: Vec<f64> = Speed::ALL.iter().map(|s| s.tick_deg()).collect();
-    assert!(ticks.windows(2).all(|w| w[0] < w[1]));
-    assert!(ticks.iter().all(|t| *t > 0.0 && *t <= JOG_STEPS_DEG[3]));
 }
 
 #[test]
@@ -417,7 +410,7 @@ fn a_press_let_go_before_the_hold_delay_makes_one_step() {
     // Let go a quarter of the delay after the bus shows the first step,
     // which is when the hold's delay starts (#3138).
     let (stop, let_go) = let_go_when(&bus, LOW, |at| at != 2048, HOLD_DELAY / 4);
-    s.hold(Role::Tilt, 1.0, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, 1.0, &stop).unwrap();
     let_go.join().unwrap();
     assert_eq!(position(&bus, LOW), 2048 + 11, "one step, no ticks");
 }
@@ -427,10 +420,10 @@ fn a_held_jog_the_other_way_ticks_on_that_way() {
     let p = scratch("down");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let tick = fast_tick();
+    let tick = tick();
     // Let go once the bus shows two ticks below the first step (#3138).
     let (stop, let_go) = let_go_when(&bus, LOW, move |at| at < 2048 - 11 - tick, Duration::ZERO);
-    s.hold(Role::Tilt, -1.0, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Tilt, -1.0, &stop).unwrap();
     let_go.join().unwrap();
     assert!(position(&bus, LOW) < 2048 - 11, "on below the first step");
 }
@@ -467,11 +460,11 @@ fn before_match_a_jog_across_the_seam_is_refused_and_moves_nothing() {
 }
 
 /// #3222: a real servo can stop a count or two short of a small goal and
-/// read as not moved. A held Slow jog (0.2° a tick, about 2 counts) still
-/// moves on until let go, before Match and after, on the servo that does
+/// read as not moved. A held jog (a slow one was 0.2° a tick, about 2
+/// counts; now one rate, 1°) still moves on until let go, before Match and after, on the servo that does
 /// so here: it stops 2 counts short of every goal.
 #[test]
-fn a_held_slow_jog_moves_on_a_servo_that_stops_short() {
+fn a_held_jog_moves_on_a_servo_that_stops_short() {
     for matched in [false, true] {
         let p = scratch(&format!("short-{matched}"));
         let (bus, mut s) = set_up([2048, 2048], &p);
@@ -487,7 +480,7 @@ fn a_held_slow_jog_moves_on_a_servo_that_stops_short() {
             move |at| at.abs_diff(start) > 40,
             Duration::ZERO,
         );
-        s.hold(Role::Rotation, 0.1, Speed::Slow, &stop).unwrap();
+        s.hold(Role::Rotation, 0.1, &stop).unwrap();
         let_go.join().unwrap();
         let moved = position(&bus, HIGH).abs_diff(start);
         assert!(moved > 40, "matched {matched}: moved {moved} counts");
@@ -495,24 +488,21 @@ fn a_held_slow_jog_moves_on_a_servo_that_stops_short() {
     }
 }
 
-/// Norm 222 on #3221: the carry is capped, not the tick, so a held Fast
-/// jog still turns its whole tick each time, more than 1°.
+/// Norm 222 on #3221: the carry is capped, not the tick, so a held jog
+/// still turns its whole tick each time (one rate since Vernon 329 on
+/// #3234).
 #[test]
-fn a_held_fast_jog_keeps_its_pace() {
+fn a_held_jog_keeps_its_pace() {
     let p = scratch("fast-pace");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     s.matched().unwrap();
-    let tick = fast_tick();
-    assert!(
-        f64::from(tick) > crate::stand::geometry::counts_of(1.0),
-        "a Fast tick is over 1°"
-    );
+    let tick = tick();
     let start = position(&bus, HIGH);
     // Match's centring sends goals too: only the hold's are counted.
     let from = goals(&bus, HIGH).len();
     let (stop, let_go) = let_go_when(&bus, HIGH, move |at| at > start + 4 * tick, Duration::ZERO);
-    s.hold(Role::Rotation, 0.1, Speed::Fast, &stop).unwrap();
+    s.hold(Role::Rotation, 0.1, &stop).unwrap();
     let_go.join().unwrap();
     let sent = goals(&bus, HIGH)[from..].to_vec();
     // Each move writes its goal where it stands first, then the goal: the
@@ -522,14 +512,18 @@ fn a_held_fast_jog_keeps_its_pace() {
         .filter(|d| *d != 0)
         .collect();
     assert!(steps.len() >= 3, "{sent:?}");
+    // A tick of 1° is 11.4 counts: each step is that, to the count.
+    let exact = crate::stand::geometry::counts_of(HOLD_TICK_DEG);
     assert!(
-        steps[1..].iter().all(|d| *d == tick),
-        "{steps:?} for a tick of {tick}"
+        steps[1..]
+            .iter()
+            .all(|d| (f64::from(*d) - exact).abs() < 1.0),
+        "{steps:?} for a tick of {exact}"
     );
 }
 
 /// Vernon 321 on #3221: what a held jog carries is capped. A servo that
-/// stops 30 counts short of every goal (more than a Slow tick and
+/// stops 30 counts short of every goal (more than a tick and
 /// HOLD_OWED_DEG) is never sent a goal further than a tick and the cap
 /// from where it reads, so it can't lunge when it frees. Let go once the
 /// bus shows 20 goals, not after a time: a slow runner fits fewer ticks
@@ -553,9 +547,9 @@ fn a_held_jogs_carry_is_capped() {
         }
         later.store(true, Ordering::Relaxed);
     });
-    s.hold(Role::Rotation, 0.1, Speed::Slow, &stop).unwrap();
+    s.hold(Role::Rotation, 0.1, &stop).unwrap();
     let_go.join().unwrap();
-    let most = crate::stand::geometry::counts_of(Speed::Slow.tick_deg() + HOLD_OWED_DEG).ceil();
+    let most = crate::stand::geometry::counts_of(HOLD_TICK_DEG + HOLD_OWED_DEG).ceil();
     // Each move writes its goal where the servo reads first, then the goal.
     let sent = goals(&bus, HIGH)[from..].to_vec();
     assert!(sent.len() >= 20, "{sent:?}");
