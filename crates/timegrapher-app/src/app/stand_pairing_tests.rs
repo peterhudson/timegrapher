@@ -615,6 +615,8 @@ fn a_check_tile_is_never_paired_at_once() {
     );
     app.stands.pairing.open = true;
     app.stands.pairing.checks = vec![sim_stand(1)];
+    // A free microphone on another station: still no pair without a Check.
+    app.add_station_on(Some("mic-b".into()));
     app.stands_found(found(1));
     let tile = &app.stands.pairing.tiles[0];
     assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
@@ -714,4 +716,91 @@ fn a_microphone_read_back_is_kept_as_read_until_sure() {
         back.stations_kept()[1].mic.as_deref(),
         Some("alsa:hw:CARD=X,DEV=0")
     );
+}
+
+/// The first "Station N" no station is shown as: Station 1 with none, or
+/// with a gap where Station 1 was removed.
+#[test]
+fn a_new_station_takes_the_first_free_number() {
+    use crate::app::stations::next_station;
+    assert_eq!(next_station(&[], &[]).name, "Station 1");
+    let shown = ["Station 2".to_string()];
+    assert_eq!(next_station(&shown, &[]).name, "Station 1");
+    let shown = ["Station 1".to_string(), "Station 2".to_string()];
+    assert_eq!(next_station(&shown, &[]).name, "Station 3");
+}
+
+/// The faded strength of the text `words` drawn on the screen.
+fn drawn_alpha(app: &mut TimegrapherApp, words: &str) -> u8 {
+    let ctx = themed();
+    let mut alpha = None;
+    for _ in 0..2 {
+        let out = ctx.run(wide(), |ctx| app.pairing_screen(ctx));
+        alpha = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                let colour = t.override_text_color.unwrap_or(t.fallback_color);
+                Some((colour.a() as f32 * t.opacity_factor) as u8)
+            }
+            _ => None,
+        });
+    }
+    alpha.unwrap_or_else(|| panic!("{words} not drawn"))
+}
+
+/// Wiggle Again is greyed when no microphone is free, here the only one
+/// held by the other tile, and not once one is (Vernon 330).
+#[test]
+fn wiggle_again_is_greyed_with_no_free_microphone() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    app.pairing_heard(&sim_stand(1), Heard::On(Mic::Station(0)));
+    app.pairing_heard(&sim_stand(2), Heard::CouldntTell);
+    assert!(app.pairing_mics().is_empty());
+    let greyed = drawn_alpha(&mut app, "Wiggle Again");
+    // A free microphone plugged in: the same button drawn plainly.
+    app.bench.recording.devices = vec![usb(1)];
+    assert!(!app.pairing_mics().is_empty());
+    let shown = drawn_alpha(&mut app, "Wiggle Again");
+    assert!(greyed < shown, "greyed {greyed}, shown {shown}");
+}
+
+static RELISTED: Mutex<usize> = Mutex::new(0);
+
+/// While Find listens, the inputs aren't listed again: the microphones it
+/// has open stay as they are (Vernon 330).
+#[test]
+fn the_inputs_are_not_listed_again_while_find_listens() {
+    fn slow(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(heard_on(id, mics))
+    }
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.stands.find = Finds::with(slow);
+    app.stands.pairing.inputs = || {
+        *RELISTED.lock().unwrap() += 1;
+        None
+    };
+    app.stands.pairing.open = true;
+    app.stands_found(found(2));
+    app.find_pairs(&[0, 1]);
+    assert!(app.stands.find.running());
+    let before = *RELISTED.lock().unwrap();
+    app.stands.pairing.inputs_at = None;
+    painted(&mut app);
+    assert_eq!(*RELISTED.lock().unwrap(), before);
+    finish(&mut app);
+}
+
+/// A take's microphone stays picked even if a listing leaves it out.
+#[test]
+fn a_takes_microphone_is_kept_through_a_listing_without_it() {
+    let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
+    app.stands.pairing.inputs = || Some(vec![usb(1)]);
+    let base = std::env::temp_dir().join(format!("otg-app-pairing-relist-{}", std::process::id()));
+    let _tx = queued_capture(&mut app, &base);
+    app.relist_inputs();
+    assert_eq!(app.bench.recording.device.as_deref(), Some("mic-a"));
+    let _ = std::fs::remove_dir_all(base);
 }

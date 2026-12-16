@@ -380,10 +380,16 @@ impl TimegrapherApp {
     /// List the inputs again, so a microphone plugged in since is offered
     /// (Vernon 330): as the screen opens, before Find, and every
     /// [`LIST_EVERY_S`] while it is open and Find isn't listening.
+    /// A take's microphone is never changed under it, even if a listing
+    /// leaves it out (Vernon 330).
     fn relist_inputs(&mut self) {
         self.stands.pairing.inputs_at = Some(Instant::now());
         if let Some(devices) = (self.stands.pairing.inputs)() {
+            let open = (self.bench.running()).then(|| self.bench.recording.device.clone());
             self.inputs_listed(devices);
+            if let Some(device) = open {
+                self.bench.recording.device = device;
+            }
         }
     }
 

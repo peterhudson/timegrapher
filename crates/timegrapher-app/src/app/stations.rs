@@ -586,9 +586,6 @@ const KIND_HINT: &str = "What the microphone sits in: its icon. A paired servo s
 /// The Kind menu's words: a stand, then a cradle ([`Station::cradle`]).
 const KINDS: [&str; 2] = ["Mic Stand", "Cradle Mic"];
 
-/// The Kind menu's width, measured to hold the wider of its words with
-/// its arrow, so the group's width never changes with the pick (Walter
-/// 228).
 /// The station added after `stations`, shown as `titles`: the first
 /// "Station N" no station is shown as, in the next colour. Add Station and
 /// the pairing screen's new stations both name theirs by it (#3220).
@@ -602,6 +599,9 @@ pub(super) fn next_station(titles: &[String], stations: &[Station]) -> Station {
     }
 }
 
+/// The Kind menu's width, measured to hold the wider of its words with
+/// its arrow, so the group's width never changes with the pick (Walter
+/// 228).
 fn kind_w(ui: &egui::Ui) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let s = ui.spacing();
