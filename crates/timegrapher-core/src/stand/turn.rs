@@ -141,9 +141,6 @@ pub(crate) enum TurnError {
     /// No reading is open to end, or none can start before the stand has
     /// turned the watch to a position.
     NoReading,
-    /// The rotation's cable wind isn't known, so nothing moves (#3099), or
-    /// it couldn't be kept: why, and what to do.
-    Wind(String),
     /// A servo wasn't where it was sent (Norm 200 on #3182). Both servos'
     /// torque is off.
     Missed(Miss),
@@ -205,7 +202,6 @@ impl std::fmt::Display for Worded<'_> {
             }
             TurnError::Reading => write!(f, "the stand doesn't move while a reading is taken"),
             TurnError::NoReading => write!(f, "no reading is being taken on this stand"),
-            TurnError::Wind(why) => write!(f, "{why}"),
             TurnError::Missed(miss) => write!(f, "{miss}"),
         }
     }
@@ -341,8 +337,7 @@ struct Start {
 
 /// One station's stand, turning the watch through a guided test.
 pub struct Turner {
-    /// The controller, following both servos and keeping the cable wind
-    /// (#3099).
+    /// The controller.
     bench: Bench,
     stand: Stand,
     tilt_id: u8,
@@ -369,18 +364,6 @@ impl Turner {
             reading: None,
             names: PositionNames::default(),
         }
-    }
-
-    /// The bench under this Turner, for a test to let time pass on.
-    #[cfg(test)]
-    pub(crate) fn bench_mut(&mut self) -> &mut Bench {
-        &mut self.bench
-    }
-
-    /// This Turner, naming positions in `names`, for a test.
-    #[cfg(test)]
-    pub(crate) fn in_names_of(self, names: PositionNames) -> Self {
-        Turner { names, ..self }
     }
 
     /// Open the controller of stand `id`, wherever it is plugged in now,
@@ -458,13 +441,6 @@ impl Turner {
         }
     }
 
-    /// While the test waits, read both servos so every turn is followed,
-    /// and keep the cable wind that moved (#3099): the test's thread calls
-    /// this each [`super::setup::FOLLOW_EVERY`].
-    pub fn tick(&mut self) -> Result<(), String> {
-        self.bench.tick()
-    }
-
     fn id(&self, role: Role) -> u8 {
         match role {
             Role::Tilt => self.tilt_id,
@@ -528,18 +504,6 @@ impl Turner {
     /// The moves to `stop`, made in order by [`ordered_move`]: the angles
     /// both servos read after, and the angles planned.
     fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
-        // Nothing moves while the rotation's cable wind isn't known (#3099,
-        // Norm 192's follow-up ruling: the rotation alone).
-        // Refused in Set Up's own words, after where (Hugh 180 on #3143).
-        let rest = super::setup::rest_name(self.names);
-        let lost = |why: &str| match self.bench.servo(self.rotation_id) {
-            Some((_, s)) => super::setup::wind_lost_words(why, s, &rest, true),
-            None => super::bench::say_so(&rest, "in Set Up")(why),
-        };
-        (self
-            .bench
-            .wind_refusal(self.rotation_id, &rest, "in Set Up", lost))
-        .map_err(TurnError::Wind)?;
         let tilt = self.bench.controller().read(self.tilt_id)?;
         let rotation = self.bench.controller().read(self.rotation_id)?;
         // Both read inside, and the limits reach a named position, before
@@ -552,11 +516,7 @@ impl Turner {
             tilt: self.tilt_id,
             rotation: self.rotation_id,
         };
-        let moved = (self
-            .bench
-            .kept_ordered_move(&self.stand, ids, [tilt, rotation], to))
-        .map_err(TurnError::Wind)?;
-        moved.map_err(|e| match e {
+        (self.bench.ordered_move(&self.stand, ids, to)).map_err(|e| match e {
             Refused::Plan(role, e) => match (stop.named(), e) {
                 (Some(p), e) => TurnError::Stand(stand_error(e, role, p, self.stand.axis(role))),
                 (_, PlanError::Unreachable { deg }) => {

@@ -1,9 +1,7 @@
 //! The stands set up on this computer: for each, which controller and
 //! which two servos it is, and what Set Up learnt about it (#3030): each
 //! servo's role, direction, zero and limits, and the positions taught by
-//! hand on a stand built differently, and the cable wind followed for
-//! each servo (#3099, [`super::wind`]): how far it has turned from its
-//! zero through every full turn, and whether that is known.
+//! hand on a stand built differently.
 //!
 //! The store is one file, `stands.json` in the settings folder (beside
 //! `clocks.json`), read whole and replaced whole: a change is read,
@@ -19,13 +17,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::feetech::MAX_ID;
-use super::geometry::{Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
+use super::geometry::{counts_of, Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
 use super::port::ControllerKey;
 use super::setup::StandLimits;
-use super::wind::{deg_in, whole_counts, Kept, NotKnownWhy, WindState};
 use crate::session::Position;
 
 /// The store's schema name.
@@ -33,6 +31,18 @@ pub(crate) const SCHEMA: &str = "timegrapher.stands/1";
 
 /// The store's file name in the settings folder.
 pub(crate) const STORE_FILE: &str = "stands.json";
+
+/// A field an older store kept and this one doesn't: whatever it held is
+/// read and dropped, so the file still opens and the settings compare
+/// equal to ones that never had it. Never written.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Dropped;
+
+impl<'de> Deserialize<'de> for Dropped {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        IgnoredAny::deserialize(d).map(|_| Dropped)
+    }
+}
 
 /// What Set Up knows of one servo. Everything but the bus ID is filled
 /// in step by step, so each may be missing until Set Up gets there.
@@ -49,33 +59,21 @@ pub(crate) struct ServoSettings {
     /// Low and high limits, degrees in the stand's frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) limits_deg: Option<[f64; 2]>,
-    /// The cable wind (#3099): signed counts from the zero, followed
-    /// through every turn, in the servo's own counts (the angle is its
-    /// direction's sign times these).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) wind_counts: Option<i32>,
-    /// Whether [`ServoSettings::wind_counts`] is known: kept (followed up
-    /// to the last write) or not known. None: never set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) wind: Option<WindState>,
-    /// Why the cable wind isn't known, while it isn't.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) not_known_why: Option<NotKnownWhy>,
-    /// A planned move under way when the cable wind was last kept: its
-    /// start and goal, counts from the zero. Written before the torque
-    /// goes on and cleared at arrival.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) moving: Option<[i32; 2]>,
-    /// The raw count the servo read as the last process let the port go
-    /// with its cable wind known and no move under way (Norm 204 on #3143):
-    /// the next open within [`super::wind::CARRY_GAP_MAX`], reading within
-    /// [`super::wind::WIND_AGREE_DEG`] of it, carries the wind on. Cleared
-    /// by every other write of the cable wind.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) released_raw: Option<u16>,
-    /// When it let the port go: wall-clock Unix seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) released_at: Option<f64>,
+    /// What a store written while the cable wind was followed (#3099,
+    /// taken out by plan #3198) kept of it: read so such a file still
+    /// opens, and never written again.
+    #[serde(default, skip_serializing)]
+    pub(crate) wind_counts: Dropped,
+    #[serde(default, skip_serializing)]
+    pub(crate) wind: Dropped,
+    #[serde(default, skip_serializing)]
+    pub(crate) not_known_why: Dropped,
+    #[serde(default, skip_serializing)]
+    pub(crate) moving: Dropped,
+    #[serde(default, skip_serializing)]
+    pub(crate) released_raw: Dropped,
+    #[serde(default, skip_serializing)]
+    pub(crate) released_at: Dropped,
 }
 
 impl ServoSettings {
@@ -86,58 +84,28 @@ impl ServoSettings {
             direction: None,
             zero: None,
             limits_deg: None,
-            wind_counts: None,
-            wind: None,
-            not_known_why: None,
-            moving: None,
-            released_raw: None,
-            released_at: None,
+            wind_counts: Dropped,
+            wind: Dropped,
+            not_known_why: Dropped,
+            moving: Dropped,
+            released_raw: Dropped,
+            released_at: Dropped,
         }
     }
 
-    /// The cable wind kept for this servo, or why it isn't known.
-    pub(crate) fn kept_wind(&self) -> Result<Kept, NotKnownWhy> {
-        match (self.wind, self.wind_counts) {
-            (Some(WindState::Kept), Some(counts)) => Ok(Kept {
-                counts,
-                moving: self.moving,
-            }),
-            (Some(WindState::NotKnown), _) => {
-                Err(self.not_known_why.unwrap_or(NotKnownWhy::NeverSet))
-            }
-            _ => Err(NotKnownWhy::NeverSet),
-        }
-    }
-
-    /// Keep the cable wind as followed: `counts` from the zero, with the
-    /// move under way, if any.
-    pub(crate) fn keep_wind(&mut self, counts: i32, moving: Option<[i32; 2]>) {
-        self.wind_counts = Some(counts);
-        self.wind = Some(WindState::Kept);
-        self.not_known_why = None;
-        self.moving = moving;
-        self.forget_release();
-    }
-
-    /// No carry from the last release any more ([`Self::released_raw`]).
-    pub(crate) fn forget_release(&mut self) {
-        self.released_raw = None;
-        self.released_at = None;
-    }
-
-    /// Keep the cable wind as not known, and why. The last counts kept
-    /// stay, for the person to see, but nothing goes by them.
-    pub(crate) fn lose_wind(&mut self, why: NotKnownWhy) {
-        self.wind = Some(WindState::NotKnown);
-        self.not_known_why = Some(why);
-        self.moving = None;
-        self.forget_release();
+    /// The counts from the zero that reading `raw` gives: the reading
+    /// less the zero, never taken round the turn. No move of a servo with
+    /// a zero crosses its encoder's seam (Set Up's free steps are refused
+    /// there, Norm 216 on #3198, and a set-up servo's seam is in its gap),
+    /// so this is its one place. None before a zero is kept.
+    pub(crate) fn counts_from_zero(&self, raw: u16) -> Option<i32> {
+        Some(i32::from(raw) - i32::from(self.zero?))
     }
 
     /// The servo's angle at `counts` from its zero, the way the user sees
     /// it, degrees; None before its direction is known.
     pub(crate) fn angle_of(&self, counts: i32) -> Option<f64> {
-        Some(deg_in(i64::from(self.direction?.sign() * counts)))
+        Some(f64::from(self.direction?.sign() * counts) * 360.0 / f64::from(COUNTS_PER_TURN))
     }
 
     /// The servo's geometry as `role`, once Set Up has given it a
@@ -169,30 +137,12 @@ impl ServoSettings {
         if let Some([low, high]) = self.limits_deg {
             Limits::new(low, high).map_err(|e| format!("{role} servo: limits {e:?}"))?;
         }
-        match (self.wind, self.wind_counts, self.not_known_why) {
-            (Some(WindState::Kept), None, _) => {
-                return Err(format!("{role} servo: a cable wind kept with no counts"))
-            }
-            (Some(WindState::Kept), _, Some(_)) | (None, _, Some(_)) => {
-                return Err(format!("{role} servo: a reason with a known cable wind"))
-            }
-            (Some(WindState::NotKnown), _, None) => {
-                return Err(format!(
-                    "{role} servo: a cable wind not known with no reason"
-                ))
-            }
-            _ => {}
-        }
-        if self.moving.is_some() && self.wind != Some(WindState::Kept) {
-            return Err(format!("{role} servo: a move kept with no cable wind"));
-        }
         Ok(())
     }
 }
 
-/// A position taught by hand (#3030 variant B): both servos' followed
-/// counts from their zeros (Norm 192 on #3099, section 4), so a position
-/// reached through an extra turn keeps that turn.
+/// A position taught by hand (#3030 variant B): both servos' counts from
+/// their zeros (Norm 192 on #3099, section 4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Taught {
@@ -232,12 +182,11 @@ pub(crate) struct StandSettings {
     /// position is saved (Hugh 154, Felix 43). Finish and Match clear it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) teaching: bool,
-    /// How far the rotation can turn from 6D, its tilt cable unwound,
-    /// before the cable is just taut: anticlockwise then clockwise, degrees
-    /// as positive numbers (Norm 192 on #3099, section 2). Recorded by Set
-    /// Up while a hand turns the stand, followed; never by a move.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) reach_deg: Option<[f64; 2]>,
+    /// The rotation's reach that a store written with the Reach step
+    /// (#3099, taken out by plan #3198) kept: read so such a file still
+    /// opens, and never written again.
+    #[serde(default, skip_serializing)]
+    reach_deg: Dropped,
 }
 
 /// Who a stand is: its controller and its two servos' bus IDs, lower ID
@@ -267,7 +216,7 @@ impl StandSettings {
             tilt: ServoSettings::new(tilt_id),
             taught: Vec::new(),
             teaching: false,
-            reach_deg: None,
+            reach_deg: Dropped,
         }
     }
 
@@ -353,7 +302,7 @@ impl StandSettings {
         ];
         let from = |axis: &Option<Axis>, raw: u16| match axis.as_ref()?.reading(raw) {
             super::geometry::Reading::Inside { deg } => {
-                Some(axis.as_ref()?.direction().sign() * whole_counts(deg))
+                Some(axis.as_ref()?.direction().sign() * counts_of(deg).round() as i32)
             }
             super::geometry::Reading::Outside { .. } => None,
         };
@@ -386,7 +335,6 @@ impl StandSettings {
             if servo.bus_id == bus_id {
                 servo.zero = None;
                 servo.limits_deg = None;
-                servo.lose_wind(NotKnownWhy::LostRead);
                 self.taught.clear();
             }
         }
@@ -394,7 +342,7 @@ impl StandSettings {
 
     /// The servo on `bus_id` was recentred: every count it reads moved by
     /// `shift`. Its zero moves with them, so every angle stays where it
-    /// was (Norm 164 on #3034); the cable wind and the positions taught,
+    /// was (Norm 164 on #3034); the positions taught,
     /// counted from the zero, don't move (Norm 192 on #3099). A servo not
     /// of this stand changes nothing.
     pub(crate) fn shift(&mut self, bus_id: u8, shift: i32) {
@@ -405,13 +353,6 @@ impl StandSettings {
                 servo.zero = servo.zero.map(moved);
             }
         }
-    }
-
-    /// The settings of the servo on `bus_id`, if it is this stand's.
-    pub(crate) fn servo_mut(&mut self, bus_id: u8) -> Option<&mut ServoSettings> {
-        [&mut self.rotation, &mut self.tilt]
-            .into_iter()
-            .find(|s| s.bus_id == bus_id)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -434,11 +375,6 @@ impl StandSettings {
                 return Err(format!("position {}: no counts", p.code()));
             }
             seen.push(p);
-        }
-        if let Some(reach) = self.reach_deg {
-            if !reach.iter().all(|r| r.is_finite() && *r > 0.0) {
-                return Err("the reach is not two positive angles".into());
-            }
         }
         Ok(())
     }
