@@ -163,10 +163,11 @@ impl TimegrapherApp {
             return;
         }
         g.row("Kind", theme::Caption::None, KIND_HINT, |ui| {
+            let w = kind_w(ui);
             let cradle = &mut self.stations[i].cradle;
             egui::ComboBox::from_id_salt(("station kind", i))
                 .selected_text(KINDS[usize::from(*cradle)])
-                .width(KIND_W)
+                .width(w)
                 .show_ui(ui, |ui| {
                     for (k, words) in KINDS.iter().enumerate() {
                         if theme::menu_item(ui, usize::from(*cradle) == k, *words).clicked() {
@@ -581,11 +582,25 @@ const SWATCH_RING: f32 = 2.0;
 const SWATCH_GAP: f32 = 4.0;
 const KIND_HINT: &str = "What the microphone sits in: its icon. A paired servo stand is drawn \
                          as one.";
-/// The Kind menu's width, room for either of its words: the group's
-/// width never changes with the pick.
-const KIND_W: f32 = 100.0;
 /// The Kind menu's words: a stand, then a cradle ([`Station::cradle`]).
 const KINDS: [&str; 2] = ["Mic Stand", "Cradle Mic"];
+
+/// The Kind menu's width, measured to hold the wider of its words with
+/// its arrow, so the group's width never changes with the pick (Walter
+/// 228).
+fn kind_w(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let s = ui.spacing();
+    let text = (KINDS.iter())
+        .map(|k| {
+            let g = ui
+                .painter()
+                .layout_no_wrap(k.to_string(), font.clone(), Color32::WHITE);
+            g.size().x
+        })
+        .fold(0.0, f32::max);
+    text + s.icon_spacing + s.icon_width + 2.0 * s.button_padding.x
+}
 
 /// Colour `t`'s swatch, ringed in the text colour where `on`.
 fn swatch(ui: &mut egui::Ui, t: Tape, on: bool) -> egui::Response {
@@ -944,6 +959,41 @@ mod tests {
         app.stations[1].mic = Some("alsa:pulse".into());
         assert!(!app.input_choices().iter().any(|c| c.id == "alsa:pulse"));
         assert_eq!(app.mic_label(1), "PulseAudio Sound Server (alsa:pulse)");
+    }
+
+    /// The Kind menu holds either word at one width: a station set to
+    /// Cradle Mic has its group as wide as one on Mic Stand, its rows
+    /// ending where the other's do (Walter 228 on #3228).
+    #[test]
+    fn the_kind_menu_is_one_width_whichever_is_picked() {
+        let ctx = themed();
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:a".into());
+        app.add_station();
+        app.stations[1].cradle = true;
+        app.settings_tab = Some(Tab::Stations);
+        let mut out = None;
+        for _ in 0..3 {
+            out = Some(ctx.run(screen(), |ctx| app.settings_window(ctx)));
+        }
+        let right = |words: &str| -> Vec<f32> {
+            (out.as_ref().unwrap().shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == words => {
+                        Some(t.pos.x + t.galley.size().x)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let (stand, cradle) = (right("Mic Stand"), right("Cradle Mic"));
+        assert_eq!((stand.len(), cradle.len()), (1, 1), "{stand:?} {cradle:?}");
+        let rescan = right("Rescan");
+        assert_eq!(rescan.len(), 2, "{rescan:?}");
+        assert!(
+            (rescan[0] - rescan[1]).abs() < 0.5,
+            "rows out of line: {rescan:?}"
+        );
     }
 
     /// The page: the bench's station, Add Station adding a group of its
