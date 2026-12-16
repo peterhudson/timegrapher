@@ -898,7 +898,7 @@ listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. If the stand stops turning the watch partway, the test goes on by hand only as far as its typed angles: their Start is greyed, and the panel says only the stand can turn the watch there. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
+Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1432,11 +1432,38 @@ the Full Wind table; and saving the take's positions again keeps it on
 every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
 failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, taught position by position, a stop
-outside its limits, its controller gone), the step panel says "The stand
-can't turn the watch for this test." and why, and the test goes on by
-hand; one not begun yet waits paused for the watch to be put in its
-first position. The Complication Test stays in one position and doesn't
-move the stand.
+outside its limits, its controller gone, a reading refused because a
+servo isn't at the position), nothing more moves and the test stops (#3146):
+before a position is measured, the status bar says "The Positions Test
+stopped before it began" (or "The Dynamic Poise Test …") over "The stand
+couldn't turn the watch: {why}.", and its take is thrown away with no
+question; after, it ends as Stop Test ends it, the positions measured
+keeping their rows, and says "The Positions Test stopped" over the same
+second line. Listening that stops under the test stops it the same way,
+the input's own error kept on the status bar. Under a plan the plan
+stops, saying why. The Complication Test stays in one position and
+doesn't move the stand.
+
+**Confirm once** (plan #3198 step 3, `app/stand_turn.rs`, core
+`stand::turn::Turner::confirmed`). Before a stand turns the watch for the
+first time since the app started or last lost track of it, for a test, a
+Run Down or a plan's Hold a Position, a sheet over the window asks "Does
+{station}'s stand match its drawing?" over the rigid drawing of the stand
+where its two servos read (drag to turn the view), then "• The stand is
+where the drawing shows it.", "• The silver tube and the cradle are
+locked.", "• The lead from the rotation servo to the tilt servo runs
+free." and "It might not ask again before the app restarts, so keep the
+silver tube and the cradle locked, even while you change the watch."
+**Yes, It Matches** turns it; the answer carries across tests and plans
+until the app restarts or loses track of the stand: its controller isn't
+found as it opens, a reply is lost, a move doesn't arrive, or a reading
+can't start at the position. A refusal made before anything moves (a
+stop beyond its limits) keeps it. **No, Open Set Up** turns nothing,
+stops what was to turn it as a failure would, saying "you said it
+doesn't match its drawing", and opens Settings › Stations, then Set Up…
+at Match once the station has stopped listening. If Set Up is refused
+for any other reason (the controller unplugged, say), it doesn't open
+later by itself.
 
 **Power Reserve.** The Power Reserve pane, a hidden tab beside the
 Positions Test to begin with (its icon a fuel gauge near empty), runs the
@@ -2615,8 +2642,8 @@ the angle the rows show, held to keep moving); a row per position (the
 ten, in the user's Position Names setting), each **Saved** with both
 servos' angles or **Not yet**, with **Save Here**; **Finish**, once one
 is saved, keeps them. A stand taught this way doesn't turn the watch in a
-test yet: a test begun on it says the stand can't turn the watch and
-goes on by hand. A stand set up before that now reads outside its limits
+test yet: a test begun on it stops before it begins, saying the stand
+can't turn the watch. A stand set up before that now reads outside its limits
 opens on that first: core's words naming the button that brings it
 back, the jog rows, then "It is back between its limits." and **Go On
 to Which Motor**. Close, or Settings closing, ends Set Up and keeps what

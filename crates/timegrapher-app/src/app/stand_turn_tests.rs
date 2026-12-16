@@ -76,6 +76,9 @@ struct Fake {
     /// Why a reading start is refused, as core's when a servo isn't at
     /// the position (Norm 200 on #3182).
     refuse_start: Option<String>,
+    /// Whether the person has said the stand matches its drawing: until
+    /// then it asks first (plan #3198 step 3).
+    confirmed: bool,
 }
 
 impl Drive for Fake {
@@ -116,7 +119,24 @@ impl Drive for Fake {
         self.log.lock().unwrap().push(format!("end {label}"));
         (self.noted.as_deref() == Some(label)).then(|| format!("{label}: the stand moved."))
     }
+    fn confirmed(&self) -> bool {
+        self.confirmed
+    }
+    fn pose(&mut self) -> Result<setup::Pose, String> {
+        self.log.lock().unwrap().push("read".into());
+        Ok(POSE)
+    }
+    fn confirm(&mut self) {
+        self.log.lock().unwrap().push("confirmed".into());
+        self.confirmed = true;
+    }
 }
+
+/// Where a [`Fake`] stand's servos read.
+const POSE: setup::Pose = setup::Pose {
+    tilt_deg: 0.0,
+    rotation_deg: 12.5,
+};
 
 /// A stop as the log names it: a position's code, typed angles' name.
 fn named(stop: &Stop) -> String {
@@ -134,6 +154,7 @@ fn fake(log: &Log) -> Fake {
         slow: None,
         hold: None,
         refuse_start: None,
+        confirmed: true,
     }
 }
 
@@ -332,10 +353,11 @@ fn a_note_goes_with_its_reading() {
     assert_eq!(t.stand_notes().count(), 0);
 }
 
-/// A turn that fails: its torque is off (core's), the test says why and
-/// goes on by hand, waiting for Start as with no stand.
+/// A turn that fails part way: its torque is off (core's), nothing more
+/// is asked of the stand, and the test ends as Stop Test ends it, the
+/// position measured keeping its row, saying why (Hugh 179 on #3146).
 #[test]
-fn a_stand_that_fails_leaves_the_test_to_the_hand() {
+fn a_stand_that_fails_part_way_stops_the_test() {
     let log = Log::default();
     let mut stand = fake(&log);
     stand.fail_at = Some(guided::ORDER[1].core());
@@ -346,39 +368,52 @@ fn a_stand_that_fails_leaves_the_test_to_the_hand() {
         app.follow_stand_at(Some(t));
     }
     follow_until(&mut app, 102.6, |a| a.bench.test.stand.is_none());
-    let phase = app.bench.test.guided.as_mut().unwrap().tick(103.0);
-    assert_eq!(phase, guided::Phase::Turn, "waits for Start");
+    assert!(!app.guided_running(), "the test ended");
     let t = test_of(&app);
-    assert_eq!(t.step, 0);
-    assert!(!t.stand_moving);
-    let (_, detail, _) = guided::phase_words(t, phase);
-    let by_hand = format!(
-        "Turn the watch to it, then press Start {} Measurement. Until then the strip marks it \
-         Not Used.",
-        t.step_code(1)
-    );
+    assert_eq!(t.readings_so_far().len(), 1, "step 0's row is kept");
     assert_eq!(
-        detail,
-        format!(
-            "The stand can't turn the watch for this test. The stand's tilt servo is outside its \
-             limits. {by_hand}"
+        app.message.as_ref().map(|m| m.0.as_str()),
+        Some(
+            "The Positions Test stopped\nThe stand couldn't turn the watch: the stand's tilt \
+             servo is outside its limits."
         )
     );
-    // By hand from here: nothing more is asked of the stand, and once
-    // Start is pressed the panel reads as a test with no stand (Hugh 148).
-    app.apply_guided_action(guided::Action::Next, 103.0);
-    let t = app.bench.test.guided.as_mut().unwrap();
-    assert_eq!(t.step, 1);
-    assert_eq!(t.stand_fault, None);
-    let phase = t.tick(103.1);
-    let (_, detail, _) = guided::phase_words(t, phase);
-    assert_eq!(detail, "Letting the watch settle, 1 s");
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    let label = test_of(&app).row_label(0);
+    let next = format!("turn {}", guided::ORDER[1].core().code());
+    assert_eq!(
+        *log.lock().unwrap(),
+        [first, "start".into(), format!("end {label}"), next]
+    );
 }
 
-/// A stand that can't be opened: the test, not begun, waits paused for
-/// the watch to be put in its first position by hand.
+/// The same in a Dynamic Poise: the words name it.
 #[test]
-fn a_stand_that_cant_open_leaves_the_test_paused_before_it_begins() {
+fn a_dynamic_poise_whose_stand_fails_says_so() {
+    let log = Log::default();
+    let test = guided::Test::poise().timed(0.5, 2.0);
+    let second = guided::POISE_ORDER[1].core();
+    let mut stand = fake(&log);
+    stand.fail_at = Some(second);
+    let (mut app, _gone) = bench_with(test, stand, "poise-fails");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for t in [100.0, 100.25, 101.0, 102.6] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 102.6, |a| a.bench.test.stand.is_none());
+    assert!(!app.guided_running());
+    let said = app.message.as_ref().map(|m| m.0.as_str()).unwrap_or("");
+    assert!(
+        said.starts_with("The Dynamic Poise Test stopped\n"),
+        "{said}"
+    );
+}
+
+/// A stand that can't be opened: nothing was measured, so the test stops
+/// before it begins, keeps no take and asks nothing, saying why (Hugh 179
+/// on #3146), the reason's own full stop not doubled (Hugh 183).
+#[test]
+fn a_stand_that_cant_open_stops_the_test_before_it_begins() {
     let dir = std::env::temp_dir().join(format!("otg-stand-turn-open-{}", std::process::id()));
     let mut app = synthetic(20.0, 0.0);
     app.bench.session.listen();
@@ -387,30 +422,20 @@ fn a_stand_that_cant_open_leaves_the_test_paused_before_it_begins() {
     let stop = Arc::new(AtomicBool::new(false));
     app.test_stand_turns(TestStand::with(stop, || {
         Err(
-            "its controller isn't connected (simulated controller 1, servos on bus IDs 1 and 2)"
+            "its controller isn't connected (simulated controller 1, servos on bus IDs 1 and 2)."
                 .into(),
         )
     }));
     follow_until(&mut app, 100.0, |a| a.bench.test.stand.is_none());
-    let t = app.bench.test.guided.as_mut().unwrap();
-    assert_eq!(t.tick(100.0), guided::Phase::Paused);
-    assert_eq!(t.began_s(), None);
-    let (_, detail, _) = guided::phase_words(t, guided::Phase::Paused);
+    assert!(app.bench.test.guided.is_none(), "no test remains");
+    assert_eq!(app.bench.test.test_keep, None, "no take to keep");
     assert_eq!(
-        detail,
-        format!(
-            "The stand can't turn the watch for this test. Its controller isn't connected \
-             (simulated controller 1, servos on bus IDs 1 and 2). Put the watch in {} by hand, \
-             then press Resume. Until then the strip marks the time Before Test.",
-            t.step_name(0)
+        app.message.as_ref().map(|m| m.0.as_str()),
+        Some(
+            "The Positions Test stopped before it began\nThe stand couldn't turn the watch: its \
+             controller isn't connected (simulated controller 1, servos on bus IDs 1 and 2)."
         )
     );
-    t.resume(110.0);
-    assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
-    assert_eq!(t.began_s(), Some(110.0));
-    // Before Test runs up to the start; nothing is marked Not Used.
-    let unused = t.unused(110.0);
-    assert_eq!(unused, vec![(0.0, 110.0, guided::BEFORE_TEST)]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -443,27 +468,66 @@ fn stop_test_stops_a_move_part_way() {
     }
     let first = format!("turn {}", guided::ORDER[0].core().code());
     assert_eq!(*log.lock().unwrap(), [first.as_str(), "stopped"]);
+    // The stand's "stopped" is the person's Stop, so the status bar
+    // blames no stand (Vernon 333 on #3238).
+    let began = Instant::now();
+    while app.bench.test.stand.is_some() {
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "the thread went on"
+        );
+        app.follow_stand_at(None);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
+    assert!(!said.contains("stand"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Listening that stops under a test (an input that failed) stops the
-/// stand too, and the test goes on by hand.
+/// stand and the test, and the stand adds nothing to the input's own
+/// words on the status bar (Hugh 179 on #3146).
 #[test]
 fn listening_stopped_stops_the_stand() {
     let log = Log::default();
     let test = guided::Test::new().timed(0.5, 2.0);
     let (mut app, _gone) = bench_with(test, fake(&log), "stopped");
     follow_until(&mut app, 100.0, |a| !moving(a));
+    app.message = None;
     app.bench.recording.capture = None;
     follow_until(&mut app, 100.5, |a| a.bench.test.stand.is_none());
-    let t = app.bench.test.guided.as_mut().unwrap();
-    assert_eq!(t.stand_fault.as_deref(), Some(LISTENING_STOPPED));
-    let phase = t.tick(100.5);
-    let (_, detail, _) = guided::phase_words(t, phase);
+    assert!(!app.guided_running());
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
+    assert!(!said.contains("stand"), "{said}");
+}
+
+/// Listening that stops while the sheet asks: the sheet goes at once,
+/// and the status bar keeps the input's own words, not "you said it
+/// doesn't match" (Vernon 333 on #3238).
+#[test]
+fn listening_stopped_while_the_sheet_asks_says_nothing_of_the_stand() {
+    let log = Log::default();
+    let stand = Fake {
+        confirmed: false,
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "confirm-stopped");
+    follow_until(&mut app, 100.0, |a| {
+        a.bench.test.stand.as_ref().is_some_and(TestStand::asking)
+    });
+    app.message = None;
+    app.bench.recording.capture = None;
+    app.follow_stand_at(Some(100.0));
+    assert!(app.asking_stand().is_none(), "the sheet goes");
+    follow_until(&mut app, 100.5, |a| a.bench.test.stand.is_none());
+    assert!(!app.guided_running());
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
     assert!(
-        detail.starts_with("The stand can't turn the watch for this test. Listening stopped. "),
-        "{detail}"
+        !said.contains("stand") && !said.contains("drawing"),
+        "{said}"
     );
+    assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned");
 }
 
 /// With no stand picked for the station, a test waits for the watch to
@@ -481,10 +545,10 @@ fn with_no_stand_the_user_turns_the_watch() {
 
 /// Through the app's own wiring: a Positions Test started on a station
 /// whose stand's controller isn't plugged in opens the stand as it
-/// begins, and the frames follow it, leaving the test paused before it
-/// begins with the stand's reason (Vernon 244 on #3052).
+/// begins, and the frames follow it, stopping the test before it begins
+/// with the stand's reason (Vernon 244 on #3052, Hugh 179 on #3146).
 #[test]
-fn a_test_on_a_station_whose_stand_isnt_plugged_in_waits_paused() {
+fn a_test_on_a_station_whose_stand_isnt_plugged_in_stops_before_it_begins() {
     let dir = std::env::temp_dir().join(format!("otg-stand-turn-wired-{}", std::process::id()));
     let mut app = synthetic(20.0, 0.0);
     let _tx = queued_capture(&mut app, &dir);
@@ -500,23 +564,21 @@ fn a_test_on_a_station_whose_stand_isnt_plugged_in_waits_paused() {
         app.poll();
         std::thread::sleep(Duration::from_millis(1));
     }
-    let t = app.bench.test.guided.as_mut().unwrap();
-    assert_eq!(t.tick(100.0), guided::Phase::Paused);
-    assert_eq!(t.began_s(), None);
-    let (_, detail, _) = guided::phase_words(t, guided::Phase::Paused);
+    assert!(app.bench.test.guided.is_none());
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
     assert!(
-        detail.starts_with(
-            "The stand can't turn the watch for this test. Its controller isn't connected ("
+        said.starts_with(
+            "The Positions Test stopped before it began\nThe stand couldn't turn the watch: its \
+             controller isn't connected ("
         ),
-        "{detail}"
+        "{said}"
     );
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The stand fails part way and the user presses Stop Test instead of
-/// Start: the finished test's words carry no stand reason (Vernon 244 on
-/// #3052).
+/// The stand fails part way: the finished test's words carry no stand
+/// reason, which is on the status bar alone (Vernon 244 on #3052).
 #[test]
 fn a_test_stopped_after_its_stand_failed_reads_as_finished() {
     let log = Log::default();
@@ -529,15 +591,12 @@ fn a_test_stopped_after_its_stand_failed_reads_as_finished() {
         app.follow_stand_at(Some(t));
     }
     follow_until(&mut app, 102.6, |a| a.bench.test.stand.is_none());
-    assert!(test_of(&app).stand_fault.is_some());
-    app.stop_test();
     let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.stand_fault, None);
     let phase = t.tick(104.0);
     assert_eq!(phase, guided::Phase::Finished);
     let (_, detail, _) = guided::phase_words(t, phase);
     assert!(!detail.contains("stand"), "{detail}");
-    t.stand_fault = None;
-    assert_eq!(detail, guided::phase_words(t, phase).1);
 }
 
 /// The stand's thread hands its stand whatever stop the test asks for
@@ -582,9 +641,9 @@ fn the_stands_thread_turns_to_any_stop() {
 
 /// A reading core refuses to start, as when a servo was knocked more
 /// than 2° off the position during the settle (Norm 200 on #3182): the
-/// stand stops, the step's measurement is given up, so no row and no
-/// Average takes it, and the step panel gives core's words. The test
-/// goes on by hand from Resume (Norm 212 and Walter 219 on #3185).
+/// stand stops, the step's measurement is given up, so nothing is kept
+/// against it (Norm 212 on #3185), and the test stops; as it is the
+/// first position, before it began, saying core's words (Hugh 179).
 #[test]
 fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     let log = Log::default();
@@ -601,29 +660,244 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
         app.follow_stand_at(Some(t));
     }
     follow_until(&mut app, 101.0, |a| a.bench.test.stand.is_none());
-    // Measured on to the end of the step's window: nothing is kept.
-    let t = app.bench.test.guided.as_mut().unwrap();
-    assert_eq!(t.tick(102.6), guided::Phase::Paused);
-    assert_eq!(t.step, 0);
-    assert!(t.stretches().is_empty(), "{:?}", t.stretches());
-    assert!(!t.needs_reading());
-    assert_eq!(t.stand_notes().count(), 0);
-    assert_eq!(t.stand_fault.as_deref(), Some(why));
-    let (_, detail, _) = guided::phase_words(t, guided::Phase::Paused);
-    assert!(
-        detail.starts_with(
-            "The stand can't turn the watch for this test. The stand's tilt servo is at +92.5°, \
-             more than 2° from +90° where this position holds it, so no reading starts. "
-        ),
-        "{detail}"
+    assert!(app.bench.test.guided.is_none(), "nothing kept");
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.clone()),
+        Some(format!(
+            "The Positions Test stopped before it began\nThe stand couldn't turn the watch: {why}."
+        ))
     );
     // Nothing more was asked of the stand: no reading was ended on it.
     let first = format!("turn {}", guided::ORDER[0].core().code());
     assert_eq!(*log.lock().unwrap(), [first.as_str(), "start"]);
-    // By hand from here: Resume settles and measures it again.
-    t.resume(110.0);
-    assert_eq!(t.stand_fault, None);
-    assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
+}
+
+/// Stop Test pressed after a reading's start is asked and before the
+/// stand's refusal comes in: the person's Stop, so the status bar blames
+/// no stand (Vernon 333 on #3238).
+#[test]
+fn stop_test_before_a_refused_start_comes_in_blames_no_stand() {
+    let log = Log::default();
+    let stand = Fake {
+        refuse_start: Some("more than 2° off".into()),
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "stop-refused-start");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    let mut t = 100.0;
+    while !log.lock().unwrap().iter().any(|l| l == "start") {
+        assert!(t < 102.0, "no reading start was asked");
+        t += 0.05;
+        app.follow_stand_at(Some(t));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The refusal is on its way, not yet taken in.
+    app.stop_test();
+    follow_until(&mut app, t, |a| a.bench.test.stand.is_none());
+    let said = app.message.as_ref().map_or("", |m| m.0.as_str());
+    assert!(
+        !said.contains("The stand couldn't turn the watch"),
+        "{said}"
+    );
+}
+
+/// Plan #3198 step 3: a stand not confirmed since the app last lost
+/// track of it reads where it is and waits for the person, turning
+/// nothing; Yes confirms it and the turn asked meanwhile goes ahead.
+#[test]
+fn an_unconfirmed_stand_asks_first_and_turns_on_yes() {
+    let log = Log::default();
+    let stand = Fake {
+        confirmed: false,
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "confirm-yes");
+    follow_until(&mut app, 100.0, |a| {
+        a.bench.test.stand.as_ref().is_some_and(TestStand::asking)
+    });
+    assert!(moving(&app), "the test waits");
+    assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned");
+    // The step panel says it waits for the person, not that it turns
+    // (Walter 233 on #3238).
+    let words = |a: &mut TimegrapherApp| {
+        let t = a.bench.test.guided.as_mut().unwrap();
+        let phase = t.tick(100.0);
+        (
+            guided::phase_words(t, phase).1,
+            guided::row_status(t, Some(phase)),
+        )
+    };
+    let first_name = test_of(&app).step_name(0);
+    assert_eq!(
+        words(&mut app),
+        (
+            format!(
+                "The stand turns the watch to {first_name} once you say it matches its drawing."
+            ),
+            Some("Waiting…")
+        )
+    );
+    assert!(app.asking_stand().is_some());
+    let s = app.bench.test.stand.as_mut().unwrap();
+    assert_eq!(s.asking.as_ref().map(|a| a.0), Some(POSE));
+    s.confirm(true);
+    assert!(app.asking_stand().is_none());
+    // After Yes, as the turn starts: turning, not waiting. The fake's turn
+    // may already be done, so look only while it still turns.
+    app.follow_stand_at(Some(100.0));
+    if moving(&app) {
+        assert_eq!(
+            words(&mut app),
+            (
+                format!(
+                    "The stand is turning the watch to {first_name}. It settles there, then is \
+                     measured."
+                ),
+                Some("Turning…")
+            )
+        );
+    }
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    assert_eq!(*log.lock().unwrap(), ["read", "confirmed", first.as_str()]);
+}
+
+/// No: the stand turns nothing, and the test stops before it begins,
+/// saying the person said the stand doesn't match its drawing.
+#[test]
+fn no_turns_nothing_and_stops_the_test() {
+    let log = Log::default();
+    let stand = Fake {
+        confirmed: false,
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "confirm-no");
+    follow_until(&mut app, 100.0, |a| {
+        a.bench.test.stand.as_ref().is_some_and(TestStand::asking)
+    });
+    app.bench.test.stand.as_mut().unwrap().confirm(false);
+    follow_until(&mut app, 100.0, |a| a.bench.test.stand.is_none());
+    assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned");
+    assert!(app.bench.test.guided.is_none());
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.as_str()),
+        Some(
+            "The Positions Test stopped before it began\nThe stand couldn't turn the watch: you \
+             said it doesn't match its drawing."
+        )
+    );
+}
+
+/// A stand already confirmed asks nothing: the thread turns at once.
+#[test]
+fn a_confirmed_stand_asks_nothing() {
+    let log = Log::default();
+    let (ask, asks) = mpsc::channel();
+    let (answer, answers) = mpsc::channel();
+    ask.send(Ask::Turn(StandPosition::H3.into())).unwrap();
+    drop(ask);
+    let stand = fake(&log);
+    run(move || Ok(Box::new(stand)), asks, answer);
+    assert_eq!(*log.lock().unwrap(), ["turn 3H"]);
+    assert_eq!(answers.iter().collect::<Vec<_>>(), [Answer::Arrived]);
+}
+
+/// The words a frame of the window drew.
+fn drawn(out: &egui::FullOutput) -> Vec<String> {
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The sheet asks over the drawing, lists the three checks and the
+/// hands-off line, and No opens Settings › Stations and waits there to
+/// open Set Up at Match on the station's stand (plan #3198 step 3).
+#[test]
+fn the_confirm_sheet_asks_three_things_and_no_opens_set_up() {
+    let log = Log::default();
+    let stand = Fake {
+        confirmed: false,
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "confirm-sheet");
+    follow_until(&mut app, 100.0, |a| {
+        a.bench.test.stand.as_ref().is_some_and(TestStand::asking)
+    });
+    let ctx = crate::app::tests::themed();
+    let station = app.bench.station;
+    let title = app.station_title(station);
+    // An egui sheet sizes itself on its first frame and draws on the next.
+    let _ = ctx.run(crate::app::tests::screen(), |ctx| {
+        app.stand_confirm_dialog(ctx)
+    });
+    let out = ctx.run(crate::app::tests::screen(), |ctx| {
+        app.stand_confirm_dialog(ctx)
+    });
+    let words = drawn(&out);
+    let want = [
+        format!("Does {title}'s stand match its drawing?"),
+        "• The stand is where the drawing shows it.".into(),
+        "• The silver tube and the cradle are locked.".into(),
+        "• The lead from the rotation servo to the tilt servo runs free.".into(),
+        "It might not ask again before the app restarts, so keep the silver tube and the \
+         cradle locked, even while you change the watch."
+            .into(),
+        "Yes, It Matches".into(),
+        "No, Open Set Up".into(),
+    ];
+    for w in &want {
+        assert!(words.contains(w), "{w} not in {words:?}");
+    }
+    let no = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "No, Open Set Up" => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        let input = egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(no),
+                egui::Event::PointerButton {
+                    pos: no,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ],
+            ..crate::app::tests::screen()
+        };
+        let _ = ctx.run(input, |ctx| app.stand_confirm_dialog(ctx));
+    }
+    assert_eq!(app.stands.set_up_again, Some(station));
+    assert_eq!(app.settings_tab, Some(Tab::Stations));
+    follow_until(&mut app, 100.0, |a| a.bench.test.stand.is_none());
+    assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned");
+}
+
+/// Set Up asked for by a No waits only for the station to stop
+/// listening; refused for anything else, it is dropped, so it never
+/// opens long after (Vernon 333 on #3238).
+#[test]
+fn set_up_after_a_no_waits_only_for_listening() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = crate::app::tests::themed();
+    // No stand picked for the station: "Pick a stand that is connected".
+    app.stands.set_up_again = Some(app.bench.station);
+    let _ = ctx.run(crate::app::tests::screen(), |ctx| {
+        app.stand_confirm_dialog(ctx)
+    });
+    assert_eq!(app.stands.set_up_again, None);
+    assert!(app.stands.setup.is_none());
 }
 
 /// A reading the stand flagged stays flagged once kept (#3053): its

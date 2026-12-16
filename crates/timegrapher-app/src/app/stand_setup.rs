@@ -195,6 +195,9 @@ pub(crate) struct StandSetup {
     missed: Vec<String>,
     /// My stand is built differently chosen: Which Motor leads to Teach.
     differently: bool,
+    /// Opened because the person said the stand doesn't match its
+    /// drawing: it goes straight to Match.
+    rematch: bool,
     /// The positions to teach, each saved or not yet.
     taught: Vec<TaughtRow>,
 }
@@ -307,6 +310,7 @@ impl StandSetup {
             outside: None,
             missed: Vec::new(),
             differently: false,
+            rematch: false,
             taught: Vec::new(),
         };
         (sheet, asked, answered)
@@ -348,6 +352,7 @@ impl StandSetup {
                     // moves; a twin's motors are copied.
                     match (self.step, self.twin.clone()) {
                         (Step::Outside, _) => self.busy = None,
+                        _ if self.rematch => self.step = Step::Match,
                         (_, Some(twin)) if !self.differently => {
                             self.ask(Ask::Copy(twin), Busy::Copying)
                         }
@@ -638,6 +643,16 @@ impl TimegrapherApp {
         let title = self.station_title(i);
         applog::info(&format!("Set Up {named} · {title}: {}", id.detail()));
         self.stands.setup = Some(StandSetup::open(ctx, id, title, named));
+    }
+
+    /// [`Self::set_up_stand`], going straight to Match once open: the
+    /// person said the stand doesn't match its drawing (plan #3198 step
+    /// 3). Which Motor's answers are kept already.
+    pub(super) fn set_up_stand_at_match(&mut self, ctx: &egui::Context, i: usize) {
+        self.set_up_stand(ctx, i);
+        if let Some(s) = self.stands.setup.as_mut() {
+            s.rematch = true;
+        }
     }
 
     /// Whose motors Set Up copied, named as the user knows it (Hugh 193
