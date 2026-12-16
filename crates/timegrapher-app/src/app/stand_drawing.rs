@@ -762,6 +762,10 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
         corners.push([LEAD_ARC_R * t.cos(), start[1], h + LEAD_ARC_R * t.sin()]);
     }
     corners.extend([end, w1([in_at[0], port1[1], h + in_at[1]]), w1(port1)]);
+    // Its bends off the arc rounded, as a lead bends: out of the rotation
+    // port, over that servo's top and down into the tilt port.
+    let last = corners.len() - 2;
+    let corners = rounded(&corners, &[1, 2, last]);
     // Every straight piece cut to 2 mm or less.
     let mut path = vec![corners[0]];
     for w in corners.windows(2) {
@@ -773,6 +777,35 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
         }
     }
     path
+}
+
+/// How far back from a corner the lead's bend starts, at most, mm.
+const LEAD_BEND: f64 = 10.0;
+
+/// `corners` with each one at `bends` made a curve: from [`LEAD_BEND`]
+/// before it (at most half the piece) to as far after it, drawn toward
+/// the corner (a quadratic Bézier), in eight pieces.
+fn rounded(corners: &[V3], bends: &[usize]) -> Vec<V3> {
+    let along = |a: V3, b: V3, k: f64| [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * k);
+    let mut out = Vec::with_capacity(corners.len() + 8 * bends.len());
+    for (i, &c) in corners.iter().enumerate() {
+        if !bends.contains(&i) || i == 0 || i + 1 == corners.len() {
+            out.push(c);
+            continue;
+        }
+        let (prev, next) = (corners[i - 1], corners[i + 1]);
+        let reach = |o: V3| {
+            let d = sub(o, c);
+            (LEAD_BEND / dot(d, d).sqrt()).min(0.5)
+        };
+        let (from, to) = (along(c, prev, reach(prev)), along(c, next, reach(next)));
+        for k in 0..=8 {
+            let t = f64::from(k) / 8.0;
+            let (u, v) = (along(from, c, t), along(c, to, t));
+            out.push(along(u, v, t));
+        }
+    }
+    out
 }
 
 /// Everything drawn at `pose`: the stand's parts and the lead.

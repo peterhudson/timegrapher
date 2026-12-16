@@ -2456,7 +2456,9 @@ a time, never while that station listens or a look runs; and **Set
 Up…**, which opens the Set Up sheet for the station's stand (Set Up a
 stand, below), refused as Wiggle is and while another stand is being
 set up, its hover saying why. The caption
-says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
+says "Not set up yet.", "Set up." (either followed, while the station
+listens, by "Stop Listen first: a stand doesn't move while its station
+listens.", so why both buttons are greyed shows without a hover, #3216), "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps
 its stand by its controller's USB serial number, or its port where the
@@ -2550,8 +2552,13 @@ Motors lead to Teach. **Match** draws the reference stand at 6D (in the
 user's Position Names setting), to scale from the dimensioned model on
 #3030, with the rotation-to-tilt lead in one fixed green shape between
 its two ports so you know which lead to look at (nothing simulated, plan
-#3198), the view turned by
-a drag and back by a double-click; the stand is jogged until it matches
+#3198): out of the top of the tilt servo and arching over to the
+rotation servo's top and down its back, as on the owner's stand
+(#3216). The drawing is as big as the window lets it be: as tall as the
+sheet's other rows leave room for, and up to 1.4 times as wide (at 2560
+× 1440 about 1530 × 1080 points), never under 460 × 160. The view turns
+with the hand on a drag (the stand's near side follows it) and back on
+a double-click; the stand is jogged until it matches
 and **It Matches** keeps where both servos are as their 0°. **Jog**: a
 row per servo, Rotation (**Anticlockwise**, **Clockwise**) and Tilt
 (**Clamp Away From You**, **Clamp Toward You**); **Step** 0.1°, 1°, 5° or
