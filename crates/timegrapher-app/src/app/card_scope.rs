@@ -185,6 +185,12 @@ impl TimegrapherApp {
             meter.hear(x);
             card.hear(*rate, x, whine_on);
         }
+        // What the headphones hear of it follows its Reduce USB Whine
+        // switch, as a bench's does (Hugh 198 on #3271).
+        if let Some(c) = &card.own {
+            c.set_usb_whine(whine_on);
+            c.set_usb_whine_ratio(card.scope.as_ref().and_then(Scope::whine_ratio));
+        }
     }
 
     /// The card the bench on show's sound goes to, and whether its Reduce

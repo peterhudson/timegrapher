@@ -414,6 +414,44 @@ fn a_stopped_bench_leaves_its_card_heard_by_its_own_listen() {
     assert!(app.bench.recording.hearing.playing());
 }
 
+/// `x` with the USB lines at 1 to 8 kHz, each `level` peak.
+fn whined(mut x: Vec<f32>, level: f64) -> Vec<f32> {
+    for (i, v) in x.iter_mut().enumerate() {
+        let t = i as f64 / 48_000.0;
+        let w: f64 = (1..=8)
+            .map(|k| level * (std::f64::consts::TAU * f64::from(k) * 1000.0 * t).sin())
+            .sum();
+        *v += w as f32;
+    }
+    x
+}
+
+/// A card's own listen is heard as its Reduce USB Whine switch says,
+/// following it when flipped, and the whine its scope found (Hugh 198 on
+/// #3271): filtered with the switch on, as it came with it off.
+#[test]
+fn a_cards_own_listen_is_heard_through_its_whine_switch() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    app.usb_whine_on = vec!["coreaudio:b".into()];
+    shown(&mut app, &ctx, 2);
+    let heard = |app: &TimegrapherApp, i| app.scopes.own(i).expect("listening").usb_whine();
+    assert_eq!(heard(&app, 1), (true, None), "on, still finding");
+    assert_eq!(heard(&app, 0), (false, None));
+    hear("coreaudio:b", &whined(watch(30.0), 0.003));
+    shown(&mut app, &ctx, 1);
+    let r = heard(&app, 1).1.expect("the whine found is followed");
+    assert!(heard(&app, 1).0 && r > 0.0);
+    // Flipped off: heard as it came.
+    app.usb_whine_on.clear();
+    shown(&mut app, &ctx, 1);
+    assert!(!heard(&app, 1).0);
+    // And on again.
+    app.usb_whine_on = vec!["coreaudio:b".into()];
+    shown(&mut app, &ctx, 1);
+    assert!(heard(&app, 1).0);
+}
+
 #[test]
 fn find_listening_lets_every_card_go() {
     let ctx = themed();
