@@ -23,8 +23,8 @@ pub fn decode(path: &Path, max: u32) -> Result<egui::ColorImage, String> {
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let img = if matches!(ext.as_str(), "heic" | "heif") {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         // `heic-rs` turns and mirrors it as the file says.
         let opts = heic_rs::DecodeOptions::default().with_layout(heic_rs::PixelLayout::Rgba8);
         let i = heic_rs::decode(&bytes, &opts).map_err(|e| e.to_string())?;
@@ -32,19 +32,36 @@ pub fn decode(path: &Path, max: u32) -> Result<egui::ColorImage, String> {
             .ok_or("the picture's size doesn't match its pixels")?;
         image::DynamicImage::ImageRgba8(rgba)
     } else {
-        use image::ImageDecoder;
-        let mut d = image::ImageReader::open(path)
-            .and_then(|r| r.with_guessed_format())
-            .map_err(|e| e.to_string())?
-            .into_decoder()
-            .map_err(|e| e.to_string())?;
-        let turn = d
-            .orientation()
-            .unwrap_or(image::metadata::Orientation::NoTransforms);
-        let mut img = image::DynamicImage::from_decoder(d).map_err(|e| e.to_string())?;
-        img.apply_orientation(turn);
-        img
+        turned(&bytes)?
     };
+    Ok(smaller(img, max))
+}
+
+/// A JPEG, PNG or TIFF photo held in `bytes` (a calibre's photo as
+/// fetched, #3240), made no larger than `max` pixels on its longer side,
+/// the right way up.
+pub fn decode_bytes(bytes: &[u8], max: u32) -> Result<egui::ColorImage, String> {
+    Ok(smaller(turned(bytes)?, max))
+}
+
+/// The picture in `bytes`, turned the way the camera says.
+fn turned(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder;
+    let mut d = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .into_decoder()
+        .map_err(|e| e.to_string())?;
+    let turn = d
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(d).map_err(|e| e.to_string())?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// `img` no larger than `max` pixels on its longer side, for egui.
+fn smaller(img: image::DynamicImage, max: u32) -> egui::ColorImage {
     // Made smaller, never larger.
     let small = if img.width() > max || img.height() > max {
         img.thumbnail(max, max)
@@ -52,10 +69,10 @@ pub fn decode(path: &Path, max: u32) -> Result<egui::ColorImage, String> {
         img
     }
     .to_rgba8();
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
+    egui::ColorImage::from_rgba_unmultiplied(
         [small.width() as usize, small.height() as usize],
         small.as_raw(),
-    ))
+    )
 }
 
 /// Where thumbnails are kept between starts: the system's cache folder for
@@ -99,6 +116,20 @@ fn thumbnail(path: &Path) -> Result<egui::ColorImage, String> {
         }
     }
     Ok(img)
+}
+
+/// What a worker thread has sent since the last look, and whether it has
+/// ended (#3240: the calibre photos' thread too).
+pub fn drain<T>(rx: &Receiver<T>) -> (Vec<T>, bool) {
+    let mut answers = Vec::new();
+    let gone = loop {
+        match rx.try_recv() {
+            Ok(a) => answers.push(a),
+            Err(mpsc::TryRecvError::Empty) => break false,
+            Err(mpsc::TryRecvError::Disconnected) => break true,
+        }
+    };
+    (answers, gone)
 }
 
 /// A photo's thumbnail as the screen has it.
@@ -164,14 +195,7 @@ impl Thumbs {
         let Some((_, rx)) = &self.work else {
             return;
         };
-        let mut answers = Vec::new();
-        let gone = loop {
-            match rx.try_recv() {
-                Ok(a) => answers.push(a),
-                Err(mpsc::TryRecvError::Empty) => break false,
-                Err(mpsc::TryRecvError::Disconnected) => break true,
-            }
-        };
+        let (answers, gone) = drain(rx);
         // The thread ended part way: what it was still to read failed.
         if gone {
             self.work = None;

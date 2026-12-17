@@ -145,19 +145,7 @@ pub fn published_release(
     user_agent: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<Release>, String> {
-    use ureq::tls::{RootCerts, TlsConfig};
-    // The system's own certificate store, so networks that inspect HTTPS
-    // with their own authority (offices, schools) work as in a browser.
-    let tls = TlsConfig::builder()
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .timeout_global(Some(timeout))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut resp = agent
+    let mut resp = agent(timeout)
         .get(LATEST_RELEASE_API)
         .header("User-Agent", user_agent)
         .header("Accept", "application/vnd.github+json")
@@ -177,6 +165,72 @@ pub fn published_release(
         .read_to_string()
         .map_err(|e| format!("could not read GitHub's reply: {e}"))?;
     parse_release(&body).map(Some)
+}
+
+/// The one HTTPS client: the system's own certificate store, so networks
+/// that inspect HTTPS with their own authority (offices, schools) work as
+/// in a browser; a status is an answer, not an error.
+#[cfg(feature = "update-check")]
+fn agent(timeout: std::time::Duration) -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig};
+    let tls = TlsConfig::builder()
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// How long a calibre file's fetch may take ([`fetch_file`]).
+pub const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The most of a calibre file [`fetch_file`] reads: the largest photo in
+/// the calibre files repository is under 5 MB.
+pub const FETCH_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Why a file couldn't be fetched: no way to the server (no network, no
+/// name lookup, refused, timed out), or the server's own answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchError {
+    Offline(String),
+    Failed(String),
+}
+
+/// Fetches the file at `url` (a calibre's photo or its `source.json` in
+/// the calibre files repository, #3240), at most `max_bytes` of it, with
+/// the same client as the release check. Nothing about the user is sent.
+#[cfg(feature = "update-check")]
+pub fn fetch_file(
+    url: &str,
+    user_agent: &str,
+    timeout: std::time::Duration,
+    max_bytes: u64,
+) -> Result<Vec<u8>, FetchError> {
+    let mut resp = agent(timeout)
+        .get(url)
+        .header("User-Agent", user_agent)
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Io(_)
+            | ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed => FetchError::Offline(e.to_string()),
+            e => FetchError::Failed(e.to_string()),
+        })?;
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Err(FetchError::Failed(format!(
+            "the server answered with status {status}"
+        )));
+    }
+    resp.body_mut()
+        .with_config()
+        .limit(max_bytes)
+        .read_to_vec()
+        .map_err(|e| FetchError::Failed(e.to_string()))
 }
 
 /// Checks whether a newer release than `current` is published.

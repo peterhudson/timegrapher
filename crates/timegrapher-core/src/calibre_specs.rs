@@ -97,7 +97,9 @@ fn hover(label: &str, source: &str) -> String {
 }
 
 fn diameter_text(d: &Diameter) -> Option<String> {
-    let lignes = d.lignes.as_ref().map(|l| format!("{l}‴"));
+    // In words, not the ‴ sign: the app's fonts have no glyph for it
+    // (Hugh on #3242).
+    let lignes = d.lignes.as_ref().map(|l| format!("{l} lignes"));
     match (d.mm.as_ref(), lignes) {
         (Some(mm), Some(l)) => Some(format!("{mm} mm ({l})")),
         (Some(mm), None) => Some(format!("{mm} mm")),
@@ -147,7 +149,7 @@ pub fn spec_parts(c: &Calibre) -> Vec<SpecPart> {
     parts
 }
 
-/// The Specs line ("25 jewels · 25.60 mm (11½‴) · 4.60 mm high · 38 h power
+/// The Specs line ("25 jewels · 25.60 mm (11½ lignes) · 4.60 mm high · 38 h power
 /// reserve"), or `None` when the row has none of its figures.
 pub fn specs_line(c: &Calibre) -> Option<String> {
     let parts = spec_parts(c);
@@ -321,7 +323,7 @@ mod tests {
         ));
         assert_eq!(
             specs_line(&c).as_deref(),
-            Some("25 jewels · 25.60 mm (11½‴) · 4.60 mm high · 38 h power reserve")
+            Some("25 jewels · 25.60 mm (11½ lignes) · 4.60 mm high · 38 h power reserve")
         );
         let hovers: Vec<_> = spec_parts(&c).into_iter().map(|p| p.hover).collect();
         assert_eq!(
@@ -334,7 +336,7 @@ mod tests {
     #[test]
     fn missing_figures_drop_out_and_nothing_is_converted() {
         let lignes = row(r#", "diameter": {"lignes": "11½", "source": "https://x"}"#);
-        assert_eq!(specs_line(&lignes).as_deref(), Some("11½‴"));
+        assert_eq!(specs_line(&lignes).as_deref(), Some("11½ lignes"));
         let mm = row(r#", "diameter": {"mm": "25.6", "source": "https://x"}"#);
         assert_eq!(specs_line(&mm).as_deref(), Some("25.6 mm"));
         assert_eq!(specs_line(&row("")), None);
