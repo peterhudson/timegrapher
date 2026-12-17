@@ -156,6 +156,15 @@ impl TimegrapherApp {
         if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
             return Some(plan::words::needs_full_wind_hover(i));
         }
+        // A fall with no full-wind visit before it, as its card says
+        // (Hugh 199 on #3272).
+        if let Some(p) = self.plan_picked() {
+            let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
+            let lacking = (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list));
+            if let Some(pos) = lacking {
+                return Some(plan::words::needs_reference(pos, self.position_names));
+            }
+        }
         // A Cycle through My List with no named position to turn to
         // (Hugh 167 on #3114).
         let cycles_list = |p: &plan::Plan| {

@@ -1567,3 +1567,28 @@ fn a_step_runs_with_its_own_settle_and_each_position() {
     assert_eq!(read(&b.app), (30.0, 90.0));
     assert_eq!(b.app.plan_timings(), (30.0, 90.0));
 }
+
+/// A Cycle until it has fallen, with no visit to its position within 2 h
+/// of the wind before it, greys Start Plan with its card's words (Hugh
+/// 199 on #3272).
+#[test]
+fn start_plan_is_greyed_for_a_fall_with_no_full_wind_visit() {
+    let plan = Plan {
+        name: "Late Fall".into(),
+        steps: vec![
+            Step::cycle(
+                RunDownPositions::One("CL".into()),
+                plan::Until::ForH { h: 30.0 },
+            ),
+            Step::cycle(
+                RunDownPositions::One("DU".into()),
+                plan::Until::FallenBy { deg: 70.0 },
+            ),
+        ],
+    };
+    let b = bench("late-fall", &[plan]);
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some("Needs a visit in DU within 2 h of the wind: add a step before it that visits DU.")
+    );
+}
