@@ -1871,3 +1871,168 @@ fn one_photo_had_shows_with_no_offline_line() {
     let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
     assert!(!seen.iter().any(|(s, _)| s == detail::PHOTOS_OFFLINE));
 }
+
+/// The page Settings gives Calibres in a `w` × `h` window: less its inset,
+/// its frame's 20 pt margin and stroke on each side, as `settings_window`
+/// draws it (#3240).
+fn settings_page_at(
+    ctx: &egui::Context,
+    c: &mut Calibres,
+    (w, h): (f32, f32),
+) -> (Vec<(String, egui::Rect)>, egui::Rect) {
+    let margin = theme::inset(w) + 21.0;
+    let mut page = egui::Rect::NOTHING;
+    let mut out = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(margin as i8)))
+                .show(ctx, |ui| {
+                    page = ui.max_rect();
+                    c.contents(ui, "", "test");
+                });
+        }));
+    }
+    let texts = out
+        .unwrap()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    (texts, page)
+}
+
+/// At Settings' own page in a 1600 window (1494 pt), the floors hold:
+/// the table at least its 630 when its columns want less, and the
+/// calibre's right column at least its 440 (Vernon on #3242).
+#[test]
+fn the_floors_hold_at_settings_page_in_a_1600_window() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    let size = (1600.0, 1000.0);
+    c.search = "ETA 2824-2".into();
+    c.selected = Some("ETA 2824-2".into());
+    let (seen, page) = settings_page_at(&ctx, &mut c, size);
+    assert!((page.width() - 1494.0).abs() < 1.0, "{page:?}");
+    assert!(seen.iter().any(|(s, _)| s == "Jewels"), "not wide");
+    let pad = f32::from(theme::CARD_PADDING);
+    // The calibre's title starts past the table, the gap and its card's
+    // padding.
+    let title = seen
+        .iter()
+        .filter(|(s, _)| s == "ETA 2824-2")
+        .map(|(_, r)| r.left())
+        .fold(f32::MIN, f32::max);
+    let table = title - pad - DETAIL_GAP - page.left();
+    // The spec's floors, written out so a changed constant fails here.
+    assert!(table >= 629.5, "table {table}");
+    c.search = "HZ2B00A".into();
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    let (seen, page) = settings_page_at(&ctx, &mut c, size);
+    // The right column starts where its caption does (a group's title
+    // sits a little in).
+    let start = seen
+        .iter()
+        .find(|(s, _)| s.starts_with("Each wheel's time"))
+        .map(|(_, r)| r.left())
+        .unwrap();
+    let right = page.right() - pad - start;
+    assert!(right >= 439.5, "right column {right}");
+}
+
+/// The Lift Angle column in the drawn table holds the not-supported tag
+/// whole, inside its own column (#1872).
+#[test]
+fn the_drawn_lift_column_holds_the_not_supported_tag() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    // A calibre of the user's own, a pin lever: read as a Swiss lever's,
+    // its lift angle said not supported.
+    let mut c = Calibres::in_memory();
+    c.user
+        .custom
+        .push(timegrapher_core::calibre_store::CustomCalibre {
+            name: "Bench Pin Lever".into(),
+            maker: None,
+            aliases: vec![],
+            bph: Some(18000),
+            lift_angle_deg: None,
+            escape_teeth: None,
+            escapement: calibres::Escapement::added_by_you("pin lever"),
+            wheels: vec![],
+            notes: None,
+        });
+    c.search = "Bench Pin Lever".into();
+    for size in [(2560.0, 1440.0), (1600.0, 1000.0), (1000.0, 700.0)] {
+        let (_, out) = texts_at(&ctx, &mut c, size, vec![]);
+        let tags: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == calibres::Escapement::TAG => {
+                    Some((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!tags.is_empty(), "{size:?}: no tag");
+        for (r, clip) in tags {
+            assert!(
+                clip.expand(0.5).contains_rect(r),
+                "{size:?}: {r:?} cut by {clip:?}"
+            );
+        }
+    }
+}
+
+/// A maker's name much longer than its calibre's takes the larger share
+/// of the names' room, measured from the maker's words, and reads whole
+/// (Vernon on #3242).
+#[test]
+fn a_long_maker_name_takes_the_larger_share() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    let longest = calibres::all()
+        .iter()
+        .max_by_key(|k| {
+            let e = Entry::Table(k);
+            c.cell(e, Col::Maker).chars().count() as i64 - calibre_words(e).chars().count() as i64
+        })
+        .unwrap();
+    let maker = c.cell(Entry::Table(longest), Col::Maker);
+    let rows: RowNames = vec![(false, longest.calibre.clone())];
+    let mut got = [0.0; 2];
+    let mut want = 0.0;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            got = c.names_w(ui, &rows);
+            want = ui
+                .painter()
+                .layout_no_wrap(
+                    maker.clone(),
+                    egui::FontId::proportional(CELL_SIZE),
+                    egui::Color32::PLACEHOLDER,
+                )
+                .size()
+                .x
+                + CELL_ROOM;
+        });
+    });
+    assert!((got[0] - want).abs() < 0.5, "{got:?} vs {want}");
+    assert!(got[0] > 1.5 * got[1], "{maker}: {got:?}");
+    c.search = longest.calibre.clone();
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(seen.iter().any(|(s, _)| *s == maker), "{maker}: {seen:?}");
+}

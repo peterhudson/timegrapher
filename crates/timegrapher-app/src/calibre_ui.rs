@@ -953,7 +953,9 @@ impl Calibres {
                         self.table_card(ui, &rows, current, true, fit)
                     })
                     .inner;
-                ui.add_space(DETAIL_GAP);
+                // The gap as `split` counts it: the spacing after the last part
+                // is part of it.
+                ui.add_space(DETAIL_GAP - ui.spacing().item_spacing.x);
                 // The details sit in a card level with the table's, and
                 // never widen the window.
                 let (rect, _) = ui.allocate_exact_size(
@@ -1239,9 +1241,6 @@ impl Calibres {
         rows
     }
 
-    /// The table's rows by name (custom or not, and the name), sorted
-    /// again only when a filter, the sort or the calibres
-    /// themselves changed since the last frame.
     /// The widest maker and calibre name among `rows`, as their cells
     /// show them, measured again only when the rows change: all the rows
     /// listed, not only those on screen, so nothing moves while
@@ -1272,6 +1271,9 @@ impl Calibres {
         w
     }
 
+    /// The table's rows by name (custom or not, and the name), sorted
+    /// again only when a filter, the sort or the calibres
+    /// themselves changed since the last frame.
     fn row_names(&self) -> RowNames {
         let key = TableKey {
             funnels: self.funnels.clone(),
@@ -1915,7 +1917,9 @@ impl Calibres {
                     ui.set_width(left_w);
                     self.about_parts(ui, &name, table, true, out);
                 });
-                ui.add_space(DETAIL_GAP);
+                // The gap as `split` counts it: the spacing after the last part
+                // is part of it.
+                ui.add_space(DETAIL_GAP - ui.spacing().item_spacing.x);
                 let rest = ui.available_width();
                 ui.allocate_ui_with_layout(Vec2::new(rest, 0.0), down, |ui| {
                     ui.set_width(rest);
@@ -2826,9 +2830,6 @@ fn label(e: Entry<'_>) -> String {
     }
 }
 
-/// What the list says about a calibre, for its line in the menu.
-/// A calibre's name for the table's Calibre column: without its maker in
-/// front when the Maker column already says it ("970" for A. Schild 970).
 /// A calibre's name as its Calibre cell shows it: without its maker's
 /// word, marked as a clone where it is one.
 fn calibre_words(e: Entry<'_>) -> String {
@@ -2838,6 +2839,8 @@ fn calibre_words(e: Entry<'_>) -> String {
     }
 }
 
+/// A calibre's name for the table's Calibre column: without its maker in
+/// front when the Maker column already says it ("970" for A. Schild 970).
 fn short_name<'a>(e: Entry<'a>) -> &'a str {
     match e {
         Entry::Table(c) => c
