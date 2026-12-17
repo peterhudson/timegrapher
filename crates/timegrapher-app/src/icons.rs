@@ -40,6 +40,7 @@ const ALL: [Icon; 93] = [
     Icon::Stop,
     Icon::Save,
     Icon::Headphones,
+    Icon::Pencil,
     Icon::DialUp,
     Icon::DialDown,
     Icon::CrownUp,
@@ -99,7 +100,6 @@ const ALL: [Icon; 93] = [
     Icon::IsoWalk,
     Icon::StillPaper,
     Icon::TimeOfDay,
-    Icon::Cradle,
     Icon::MicStand,
     Icon::ServoStand,
 ];
@@ -226,6 +226,9 @@ fn drawing(icon: Icon) -> &'static str {
         Icon::Headphones => {
             r#"<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="7" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.5"/>"#
         }
+        // A pencil, its point down to the left: a name you can change
+        // (#3258).
+        Icon::Pencil => r#"<path d="M16.5 3.5l4 4L8 20H4v-4z"/><path d="M14 6l4 4"/>"#,
         // The positions, the watch head on a timegrapher's stand: lying,
         // tilted so its top shows, the crystal's dome and 12 o'clock's
         // mark for dial up, the case back's ring and the dome below for
@@ -446,12 +449,7 @@ fn drawing(icon: Icon) -> &'static str {
         Icon::Highlighter => {
             r#"<path d="M15 3l6 6-8.5 8.5-6-6z"/><path d="M6.5 11.5L5 16l3 3 4.5-1.5"/><path d="M3 21.5h9" stroke-width="2.6"/>"#
         }
-        // A station's kind (#3225), in its colour. A grey cradle mic: the
-        // cradle, the watch's slot, the clamp under it and its cable.
-        Icon::Cradle => {
-            r#"<rect x="6" y="3" width="12" height="18" rx="2.2"/><rect x="10.5" y="5.5" width="3" height="7" rx="1"/><path d="M8.8 15v1.5a1.2 1.2 0 0 0 1.2 1.2h4a1.2 1.2 0 0 0 1.2-1.2V15"/><path d="M10 3c0-1.3-1.4-1.9-3.2-1.5"/>"#
-        }
-        // A mic stand: a base, a post, an arm and the watch hung from it.
+        // A station's icon (#3225), in its colour. A mic stand: a base, a post, an arm and the watch hung from it.
         Icon::MicStand => {
             r#"<path d="M4 21h16"/><path d="M18 21V4.5"/><path d="M18 4.5h-7"/><path d="M11 4.5v4"/><circle cx="11" cy="13.5" r="4.8"/><path d="M11 13.5v-2.4M11 13.5l1.7 1.1"/>"#
         }

@@ -120,6 +120,16 @@ pub(in crate::app) struct Headphones {
     /// The Output menu was open last frame.
     menu_open: bool,
     running: Option<Running>,
+    /// Where what is heard comes from ([`Self::hear_from`]).
+    from: Option<Heard>,
+}
+
+/// Where the headphones' sound comes from (#3258): a bench's microphone,
+/// by its tab, or a station card's own while Settings › Stations is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum Heard {
+    Bench(usize),
+    Card(usize),
 }
 
 impl Default for Headphones {
@@ -133,6 +143,7 @@ impl Default for Headphones {
             listed: false,
             menu_open: false,
             running: None,
+            from: None,
         }
     }
 }
@@ -240,6 +251,26 @@ impl Headphones {
     pub(in crate::app) fn set_output(&mut self, output: Option<String>) {
         if self.output != output {
             self.output = output;
+            self.running = None;
+        }
+    }
+
+    /// The headphones switched on or off: the Listen card's icon and a
+    /// selected station card's mark alike (#3258).
+    pub(in crate::app) fn switch(&mut self) {
+        self.on = !self.on;
+        crate::applog::info(if self.on {
+            "hearing the microphone"
+        } else {
+            "stopped hearing the microphone"
+        });
+    }
+
+    /// Hear from `from` from now (#3258): a different source lets go of
+    /// what is heard, so the next [`Self::tend`] opens on the new one.
+    pub(in crate::app) fn hear_from(&mut self, from: Option<Heard>) {
+        if self.from != from {
+            self.from = from;
             self.running = None;
         }
     }
