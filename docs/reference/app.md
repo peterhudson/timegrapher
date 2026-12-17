@@ -1740,7 +1740,7 @@ is read as heard. A take whose session file names no clock log is read
 on its USB lines, else on the correction kept for the input it was
 recorded on, as `timegrapher session` reads it, and the Rate's hover
 names which; with neither, it shows no True Clock. **Settings**,
-on its own **Quartz Correction** page (after Microphone), lists each input's kept clock, its own (its error in ppm
+in its **Quartz Correction** group on Stations (#3240), lists each input's kept clock, its own (its error in ppm
 and in s/d, the day it was measured, how, and over how long), with
 **Forget** beside it. The input listening is marked "(listening)", or named with "None kept" when it has none; when the only clock kept for its name can't be told to be its own, Settings says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
@@ -2444,21 +2444,31 @@ been published yet"). The request carries no account or identifier.
 ## Settings
 
 **The Settings window.** Edit > Settings… (Ctrl+, or Cmd+,) or the gear at
-the end of the pane icons opens it over the app. As the Mac's System
-Settings does, a sidebar down its left lists the categories, each with its
-icon and name, the one picked filled in the accent colour, and the picked
-category's name heads its settings on the right. Each page is in
-groups: a group's title in small grey type above a rounded panel no wider
-than 560 points, its rows apart by hairlines, each row's name at the left
-with a caption under it and its control at the right of the
-same row. A message about a setting (Keep Awake refused, an input's level
-that can't be set, the microphone reporting its automatic gain otherwise)
-takes that row's caption, with its warning mark. A caption or message is
-shown whole, wrapping, never cut with "…" (#2965). The window is the
-screen less a margin, at most 1100 by 860 points, so on a screen 1080
-points high or more no page scrolls; on a smaller screen a page too tall
-for it scrolls.
-**General**: Appearance (Auto, Light or Dark); **Listening**, with
+the end of the pane icons opens it over the app (#3240). It fills the
+window as Set Up does, less the same room at its edges (`theme::inset`:
+32 points from 1400 wide, 14 from 900, 10 below). Its header has
+**Settings** at the left (left out below 900 wide), the three pages as one
+segmented control in the middle, **General**, **Stations** and
+**Calibres**, each with its icon, and the page's "?" and **Done** at the
+right. Settings opens at the page left last; a page kept as Microphone or
+Quartz Correction opens Stations, one kept as Watches Folder opens
+General. Each page is in groups: a group's title (19 points) above a
+rounded panel, its rows apart by hairlines, each row's name (15 points) at
+the left with a one-line caption (13 points) under it and its control at
+the right of the same row. A message about a setting (Keep Awake refused,
+an input's level that can't be set, the microphone reporting its automatic
+gain otherwise) takes that row's caption, with its warning mark. A caption
+or message is shown whole, wrapping, never cut with "…" (#2965). A page
+taller than the window scrolls inside it.
+**General** is in two columns from 1600 wide (Appearance and Position
+Names at the left), one below. **Appearance** is three tiles, **Auto**,
+**Light** and **Dark**, each the app in miniature painted with that
+theme's own colours (Auto split corner to corner, light over dark); a
+click picks one, ringed in the accent colour. **Position Names** is four
+tiles, each the Current Position card showing the watch crown up in that
+naming ("Crown Up", "3 Up", "9 Down", "Pendant Up"), four across from 1000
+wide, two below; saved takes keep their codes whichever is picked.
+**Listening**, with
 **Listen When the App Opens**, on unless switched off, **Keep
 Awake**, and **Stop With No Beat** (#1934: a switch, on unless switched
 off, and a minutes box, 10 unless set, from 10 to 60, dimmed while the
@@ -2472,7 +2482,10 @@ No beat heard since 4 Dec 22:42." (`power_reserve::no_beat_stop_text`). A
 file opened or played through, a take that runs a Positions, Poise or
 Complication Test and a Power Reserve Test are never stopped this way;
 the tests keep their own rules. A change applies at once, during a take
-too; **After Saving**, with **Run After Saving a Take** (a command
+too; **Headphones**, with **Output** and **Volume** (one choice for the
+app: only the station on show is heard, and switching tab moves the
+hearing to the station now shown); **Watches Folder** (below); **More**,
+with Check for Updates at Start and **Run After Saving a Take** (a command
 of the user's own, empty unless set, run through the system's shell, `sh` or
 `cmd`, each time a save of a take is written with listening stopped: a
 Stop, Save…, Save As… or Save Again, not the saves of a take written into
@@ -2480,8 +2493,7 @@ its folder as it goes; the take's folder is its last argument, quoted, and
 is in `TIMEGRAPHER_TAKE`; the app doesn't wait for it and logs what it
 exits with, a failure included, only there, and it may outlive the app; on
 Windows, read the folder from `%TIMEGRAPHER_TAKE%` where its name may hold
-`%`, which `cmd` expands even in quotes); **Updates**, with
-Check for Updates at Start. **Stations** (#1862, #3030; Microphone
+`%`, which `cmd` expands even in quotes). **Stations** (#1862, #3030; Microphone
 before it held several, and a page kept as Microphone opens here): a
 station is one microphone and the watch on it. A group for each station,
 titled with its name: **Name** (a box, "Station 1" until changed; empty,
@@ -2567,13 +2579,10 @@ stations is written beside it unless there is one station alone, called
 by its number and with no stand. Then **Level**
 (**Input Level**, **Automatic Gain** with its warning in the caption, and
 **Peak** with its shaded band), for the station whose tab is on show, titled "Level:
-Station 1" once there are several; **Hearing** (**Output** and
-**Volume**, see Hearing the microphone). **Quartz
-Correction**, a page of its own after Stations (#2965): each input's
-kept clock as a row with Forget (see True Clock), under the page's title
-and its "?". **Watches Folder** (below) and **Calibres** (Manage Calibres,
-below). It opens at the
-category it was last left on, kept with the app's settings across
+Station 1" once there are several. Then **Quartz Correction**, with its
+"?" (#2965, on Stations since #3240): each input's kept clock as a row
+with Forget (see True Clock). **Calibres** (Manage Calibres, below). It
+opens at the page it was last left on, kept with the app's settings across
 restarts. **Done**, at the top right, Escape or a click outside closes it. What belongs to
 the take on show (its calibre, lift angle, beat rate, position and
 Average Over) stays on the readings' cards, beside what it sets.
@@ -2665,7 +2674,7 @@ takes while the app doesn't have the Watches folder open
 ([agent-interface.md](agent-interface.md#record)). Nothing in
 it records where it is, so it can be moved, synced or copied whole; a
 take with sound files missing is listed as incomplete and never changed.
-Settings' **Watches Folder** category shows where it is and how many watches and
+Settings' **Watches Folder** group, on General (#3240), shows where it is and how many watches and
 takes it holds and their size (a "—" while a take is recorded into it,
 its hover saying why, #2039), with **Show in Finder** (Explorer on
 Windows, File Manager on Linux), **Move Watches…** (into a folder picked,
@@ -2731,8 +2740,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   itself. Its hover names the output and the volume; while off it warns
   that speakers near the microphone are heard too, and while on with no
   microphone listening (before Listen, after Stop) it says the sound is
-  heard once listening starts. Settings under
-  Microphone, **Hearing**: **Output**, the system's own, then the others
+  heard once listening starts. Settings > General > **Headphones**:
+  **Output**, the system's own, then the others
   offered by the Microphone menu's rule (`capture::output_choices`, the
   same as `capture::choices`): on Linux the system default, named as the
   Microphone menu names it (`System default (via PulseAudio)`), and each
