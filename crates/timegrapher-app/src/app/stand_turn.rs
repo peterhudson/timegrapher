@@ -550,8 +550,9 @@ impl TimegrapherApp {
         // (Vernon 339 on #3237); any other refusal drops it, so Set Up
         // never opens long after (Vernon 333).
         if let Some(i) = self.stands.set_up_again {
+            let turning = self.card_turning_words();
             match self.set_up_refused(i) {
-                Some(stand_row::LISTENING | stand_row::CARD_TURNING) => {}
+                Some(r) if r == stand_row::LISTENING || turning.as_deref() == Some(&*r) => {}
                 refused => {
                     self.stands.set_up_again = None;
                     if refused.is_none() {

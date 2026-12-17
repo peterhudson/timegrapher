@@ -628,9 +628,9 @@ fn jogs(names: PositionNames) -> Jogs {
 impl TimegrapherApp {
     /// Why station `i`'s stand can't be set up now, if it can't: as for a
     /// wiggle, and one Set Up at a time.
-    pub(super) fn set_up_refused(&self, i: usize) -> Option<&'static str> {
+    pub(super) fn set_up_refused(&self, i: usize) -> stand_row::Refusal {
         match &self.stands.setup {
-            Some(_) => Some("Another stand is being set up"),
+            Some(_) => Some("Another stand is being set up".into()),
             None => self.stand_move_refused(i),
         }
     }

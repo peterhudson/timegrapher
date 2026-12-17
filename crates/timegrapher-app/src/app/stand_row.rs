@@ -77,10 +77,9 @@ fn set_up_hint(zero: &str) -> String {
 const FIND_STANDS_HINT: &str = "Look for motorised stands and find which microphone hears each, \
                                 by wiggling one at a time while the free microphones listen.";
 
-/// Why a stand move, Set Up or a look waits while the Current Position card's
-/// stand turns the watch: its port opens for one at a time (Hugh 195 on
-/// #3237).
-pub(super) const CARD_TURNING: &str = "Wait for the stand to stop turning the watch";
+/// Why a stand can't move now, or a look can't start: a fixed reason, or
+/// one naming a station.
+pub(super) type Refusal = Option<std::borrow::Cow<'static, str>>;
 
 impl TimegrapherApp {
     /// Look for stands, unless a look is running: a look opens every
@@ -161,23 +160,23 @@ impl TimegrapherApp {
 
     /// Why station `i`'s stand can't be moved now, if it can't: one stand
     /// moves at a time, and a station listening isn't moved (#3030).
-    pub(super) fn stand_move_refused(&self, i: usize) -> Option<&'static str> {
+    pub(super) fn stand_move_refused(&self, i: usize) -> Refusal {
         let found =
             (self.stations[i].stand.as_ref()).is_some_and(|id| self.found_stand(id).is_some());
         if !found {
-            Some("Pick a stand that is connected")
+            Some("Pick a stand that is connected".into())
         } else if self.station_listening(i) {
-            Some(LISTENING)
-        } else if self.card_turning() {
-            Some(CARD_TURNING)
+            Some(LISTENING.into())
+        } else if let Some(w) = self.card_turning_words() {
+            Some(w.into())
         } else if self.stands.setup.is_some() {
-            Some("Wait for Set Up to close")
+            Some("Wait for Set Up to close".into())
         } else if self.stands.finding.is_some() {
             // A look opens every controller, and a port opens for one at a
             // time (Vernon 239).
-            Some("Wait while the app looks for stands")
+            Some("Wait while the app looks for stands".into())
         } else if self.stands.find.running() {
-            Some("Wait for Find to finish")
+            Some("Wait for Find to finish".into())
         } else {
             None
         }
@@ -216,6 +215,17 @@ impl TimegrapherApp {
         }
     }
 
+    /// Why a stand move, Set Up or a look waits while a Current Position
+    /// card's stand turns the watch, naming that card's station: its port
+    /// opens for one at a time (Hugh 195 on #3237, Hugh 197 on #3246).
+    pub(super) fn card_turning_words(&self) -> Option<String> {
+        let b = self.benches().find(|b| b.test.card_turn.is_some())?;
+        Some(format!(
+            "Wait for {}'s stand to stop turning the watch",
+            self.station_title(b.station)
+        ))
+    }
+
     /// Whether the stations show their Stand rows: once a stand is found
     /// or a station keeps one. Without, the page is as it was before
     /// stands, with Look for Stands beside Add Station.
@@ -230,15 +240,15 @@ impl TimegrapherApp {
 
     /// Why a look can't start now, if it can't: one look at a time, and
     /// none while a stand moves (its port is open).
-    pub(super) fn look_refused(&self) -> Option<&'static str> {
+    pub(super) fn look_refused(&self) -> Refusal {
         if self.stands.finding.is_some() {
-            Some("Looking for stands now")
-        } else if self.card_turning() {
-            Some(CARD_TURNING)
+            Some("Looking for stands now".into())
+        } else if let Some(w) = self.card_turning_words() {
+            Some(w.into())
         } else if self.stands.setup.is_some() {
-            Some("Wait for Set Up to close")
+            Some("Wait for Set Up to close".into())
         } else if self.stands.find.running() {
-            Some("Wait for Find to finish")
+            Some("Wait for Find to finish".into())
         } else {
             None
         }
@@ -251,7 +261,7 @@ impl TimegrapherApp {
         if ui
             .add_enabled(refused.is_none(), theme::secondary(ui, "Find Stands"))
             .on_hover_text(FIND_STANDS_HINT)
-            .on_disabled_hover_text(refused.unwrap_or(FIND_STANDS_HINT))
+            .on_disabled_hover_text(refused.as_deref().unwrap_or(FIND_STANDS_HINT))
             .clicked()
         {
             self.open_pairing();
@@ -300,7 +310,7 @@ impl TimegrapherApp {
                 if ui
                     .add_enabled(set_up_off.is_none(), egui::Button::new("Set Up…"))
                     .on_hover_text(&hint)
-                    .on_disabled_hover_text(set_up_off.unwrap_or(&hint))
+                    .on_disabled_hover_text(set_up_off.as_deref().unwrap_or(&hint))
                     .clicked()
                 {
                     set_up = Some(ui.ctx().clone());
