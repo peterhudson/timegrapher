@@ -1680,3 +1680,43 @@ fn a_cycle_ends_when_its_visits_meet_its_until() {
     assert!(!hear_until(&mut b, 220, T0, |a| !a.reserve_running()));
     assert_eq!(b.app.plan_step(), Some(0));
 }
+
+/// A Cycle until Continue keeps cycling, its note on the pane and the
+/// status bar with Continue, until Continue is pressed: then it ends, its
+/// take kept, and the plan goes on (#3272: "I want until continue to stay
+/// in").
+#[test]
+fn a_cycle_until_continue_waits_for_continue() {
+    let mut cycle = Step::cycle(RunDownPositions::One("CH".into()), plan::Until::Continue);
+    if let Step::Cycle { note, .. } = &mut cycle {
+        *note = "Rewind it fully".into();
+    }
+    let plan = Plan {
+        name: "Rewind".into(),
+        steps: vec![cycle, Step::positions_test(Wind::FullWind)],
+    };
+    let mut b = bench("continue", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(!hear_until(&mut b, 60, T0, |a| !a.reserve_running()));
+    assert_eq!(
+        b.app.plan_waits(),
+        Some(("Step 1 waits: Rewind it fully".to_string(), true))
+    );
+    assert!(
+        b.app
+            .status_words()
+            .ends_with("Step 1 waits: Rewind it fully"),
+        "{}",
+        b.app.status_words()
+    );
+    b.app.plan_continue();
+    b.until_within(T0 + 60.0, "the cycle kept its take", 120, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    });
+    assert!(!b.run().steps[0].watch_stopped);
+    b.until(T0 + 60.0, "the next step began", |a| a.guided_running());
+    assert_eq!(b.app.plan_waits(), None);
+}

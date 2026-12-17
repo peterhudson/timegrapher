@@ -229,7 +229,10 @@ impl TimegrapherApp {
                     return;
                 }
                 if let Some(rows) = self.running_rows() {
-                    return running_body(ui, &rows, window_w);
+                    if running_body(ui, &rows, window_w) {
+                        self.plan_continue();
+                    }
+                    return;
                 }
                 let Some(p) = self.plan_picked() else {
                     ui.add(
@@ -290,6 +293,8 @@ pub(super) struct RunningRows {
     /// #3095).
     pub(super) stopped_why: Option<String>,
     pub(super) rows: Vec<StepRow>,
+    /// What the step under way waits for, and whether Continue ends it.
+    pub(super) waits: Option<(String, bool)>,
 }
 
 /// A step done, and the step running now.
@@ -346,14 +351,19 @@ impl TimegrapherApp {
         Some(RunningRows {
             title: words::running_title(&r.run, &r.watch),
             stopped_why: r.stopped_why().map(str::to_string),
+            waits: self.plan_waits(),
             rows,
         })
     }
 }
 
 /// The pane's body while a plan runs: its title line, then its rows.
-fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) {
+/// The running plan's title, why it stopped, what its step waits for with
+/// Continue where that ends it, and its rows; whether Continue was
+/// pressed.
+fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
     let pal = theme::pal(ui);
+    let mut pressed = false;
     ui.add(
         egui::Label::new(
             RichText::new(&rows.title)
@@ -365,12 +375,29 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) {
     if let Some(why) = &rows.stopped_why {
         ui.add(egui::Label::new(RichText::new(why).color(pal.bad)).wrap());
     }
+    if let Some((waits, continues)) = &rows.waits {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(waits).color(pal.text));
+            if *continues {
+                pressed = ui
+                    .add(theme::primary(ui, CONTINUE))
+                    .on_hover_text(CONTINUE_HINT)
+                    .clicked();
+            }
+        });
+    }
     ui.add_space(8.0);
     step_rows(ui, &rows.rows, window_w);
     // Its times move on by the second.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
+    pressed
 }
+
+/// The button that ends a Cycle until Continue, and its hover.
+pub(super) const CONTINUE: &str = "Continue";
+pub(super) const CONTINUE_HINT: &str = "End this step and go on with the plan";
 
 /// Whether the rows' states sit at their right: in a window
 /// [`STATE_BESIDE_MIN_W`] wide or wider, where the widest name and the

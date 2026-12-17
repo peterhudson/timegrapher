@@ -82,6 +82,8 @@ pub(super) struct Running {
     /// The Cycle under way's: its step, how many spans they were read
     /// from, and the reads, made again only when a span is added.
     pub(super) live_reads: Option<(usize, usize, Vec<plan::until::Read>)>,
+    /// Continue pressed on the Cycle step until Continue under way.
+    continued: Option<usize>,
 }
 
 impl Running {
@@ -241,6 +243,7 @@ impl TimegrapherApp {
             app_timings: None,
             reads: Vec::new(),
             live_reads: None,
+            continued: None,
             stop_ask: false,
         });
         self.plan_tick_at(now);
@@ -414,8 +417,9 @@ impl TimegrapherApp {
     /// any step; failing part way, the run goes on where it stopped.
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
         let reads = self.plan_reads(now);
-        let met = (self.bench.test.plan_run.as_ref())
-            .is_some_and(|r| plan::next(&r.run, now, &reads) == Next::End(i));
+        let met = (self.bench.test.plan_run.as_ref()).is_some_and(|r| {
+            plan::next(&r.run, now, &reads) == Next::End(i) || r.continued == Some(i)
+        });
         if met && self.reserve_running() {
             self.stop_listening();
         }
@@ -947,11 +951,43 @@ impl TimegrapherApp {
         }
     }
 
-    /// The status bar's words while a plan runs: core's, naming the step.
+    /// The status bar's words while a plan runs: core's, naming the step,
+    /// then what it waits for.
     pub(super) fn plan_status(&self) -> Option<String> {
         let i = self.plan_step()?;
         let r = self.bench.test.plan_run.as_ref()?;
-        Some(plan::words::status_bar(&r.run, &r.watch, i))
+        let status = plan::words::status_bar(&r.run, &r.watch, i);
+        Some(match self.plan_waits() {
+            Some((waits, _)) => format!("{status} · {waits}"),
+            None => status,
+        })
+    }
+
+    /// What the Cycle step under way waits for, in core's words ("Step 2
+    /// waits: the verticals average 196°, Poise starts at 190°"), and
+    /// whether it waits for Continue.
+    pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())?;
+        let live = r.live_reads.as_ref().map(|(_, _, v)| v.as_slice());
+        let reads: Vec<_> = r.reads.iter().chain(live.unwrap_or(&[])).copied().collect();
+        let names = self.position_names;
+        let words = plan::words::waiting(&r.run, i, &reads, plan_clock(), names)?;
+        let waits = r.run.plan.steps[i].until() == Some(plan::Until::Continue);
+        Some((words, waits && r.continued != Some(i)))
+    }
+
+    /// Continue: the Cycle step until Continue under way ends, and the
+    /// plan goes on.
+    pub(super) fn plan_continue(&mut self) {
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none());
+        let waits = i.and_then(|i| r.run.plan.steps[i].until()) == Some(plan::Until::Continue);
+        if waits {
+            r.continued = i;
+        }
     }
 
     /// Step `i`'s length where the app knows it before it ends: a guided
