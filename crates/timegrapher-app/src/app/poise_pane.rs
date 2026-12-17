@@ -49,6 +49,8 @@ const PICTURE_H: f32 = 300.0;
 /// points. The Dial and the Balance keep [`PICTURE_H`]: their names need
 /// the room.
 const PLOT_FLOOR: f32 = 270.0;
+/// The least gap between two of the plot's hour names, points.
+const HOUR_GAP: f32 = 6.0;
 const PICTURE_MIN_W: f32 = 320.0;
 /// The plot's height to its width at most, as in Hugh's spec.
 const PLOT_ASPECT: f32 = 0.5;
@@ -1303,7 +1305,7 @@ fn plot_hours(
                 .x
         })
         .fold(0.0, f32::max);
-    let crowded = widest + 6.0 > x(hour_step) - x(0.0);
+    let crowded = widest + HOUR_GAP > x(hour_step) - x(0.0);
     for i in 0..=n_hours {
         let deg = i as f64 * hour_step;
         let half = i % 2 == 1;
