@@ -67,6 +67,27 @@ fn a_tap_on_a_ticking_watch_is_heard_for_a_second_and_a_half() {
     assert!(!heard[block_at(6.7)], "let go after 1.5 s");
 }
 
+/// The synthetic watch with its loudest beat at the gain target.
+fn watch_at_target(seconds: f64) -> Vec<f32> {
+    let x = watch(seconds);
+    let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let to = 10f64.powf(crate::diagnose::TARGET_PEAK_DBFS / 20.0) as f32;
+    x.iter().map(|v| v * to / peak).collect()
+}
+
+#[test]
+fn a_full_scale_tap_on_a_watch_at_the_gain_target_is_heard() {
+    let mut x = watch_at_target(8.0);
+    let from = 5 * FS as usize;
+    for (k, v) in x[from..from + 960].iter_mut().enumerate() {
+        *v = if k % 2 == 0 { 1.0 } else { -1.0 };
+    }
+    let heard = heard_by_block(&x);
+    assert!(!heard[..block_at(5.0)].iter().any(|&h| h), "heard before it");
+    assert!(heard[block_at(5.02)], "the tap");
+    assert!(!heard_by_block(&watch_at_target(20.0)).iter().any(|&h| h), "the watch alone");
+}
+
 #[test]
 fn a_steady_ticking_watch_is_never_heard() {
     let heard = heard_by_block(&watch(20.0));

@@ -20,8 +20,11 @@ use crate::whine::{self, UsbWhine};
 use std::collections::VecDeque;
 
 /// A block's peak this far over the median of the last
-/// [`HEARD_MEDIAN_S`] of peaks is a tap, dB.
-pub const HEARD_OVER_DB: f64 = 12.0;
+/// [`HEARD_MEDIAN_S`] of peaks is a tap, dB. A watch set to
+/// [`crate::diagnose::TARGET_PEAK_DBFS`] leaves a tap 10 dB of room
+/// under full scale; at 6 dB Norm 235 found every tap on five real takes
+/// Heard and nothing else (12 caught 8 of 182, #3248).
+pub const HEARD_OVER_DB: f64 = 6.0;
 /// ... and at least this loud, dBFS, so a click in silence isn't one.
 pub const HEARD_FLOOR_DBFS: f64 = -30.0;
 /// The peaks a tap is judged against, seconds of sound before it.
@@ -192,7 +195,7 @@ impl Scope {
     /// Off reads the sound kept again at once; on starts the filter's
     /// first block now, the beat shown until then as it was.
     pub fn set_whine(&mut self, on: bool) {
-        if on == !self.whine.is_off() {
+        if on != self.whine.is_off() {
             return;
         }
         self.whine_from = self.taps.t;

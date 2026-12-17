@@ -2575,7 +2575,7 @@ its tab's own sound, its whine switch changing the beat and the
 headphones, not that take's readings; any other opens its microphone
 with no take and keeps nothing. Leaving the page, closing Settings or
 Find listening lets them go. **Heard**: when a station's microphone is
-tapped (a block's peak 12 dB or more over the median of the last 2 s of
+tapped (a block's peak 6 dB or more over the median of the last 2 s of
 peaks, each the loudest of half a second, and −30 dBFS or louder; core
 `station_scope::TapWatch`), its card gets a 3 point ring in the
 station's colour and a "Heard" tag beside its name, white on that
