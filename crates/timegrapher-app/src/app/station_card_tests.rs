@@ -322,6 +322,106 @@ fn the_selected_cards_headphones_mark_switches_the_headphones() {
     );
 }
 
+/// The colours drawn in the square `r`, text left out.
+fn inks(out: &egui::FullOutput, r: egui::Rect) -> Vec<egui::Color32> {
+    (out.shapes.iter())
+        .filter(|c| !matches!(c.shape, egui::Shape::Text(_)))
+        .filter(|c| r.contains_rect(c.shape.visual_bounding_rect()))
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Path(p) if p.stroke.width > 0.0 => match p.stroke.color {
+                egui::epaint::ColorMode::Solid(c) => Some(c),
+                _ => None,
+            },
+            egui::Shape::Path(p) => Some(p.fill),
+            egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+            egui::Shape::Circle(c) => Some(c.fill),
+            egui::Shape::Mesh(m) => m.vertices.first().map(|v| v.color),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The headphones mark is the accent while the headphones are on, and
+/// stays grey, headphones on or not, on a station with no microphone
+/// (#3258, Vernon 352's M7).
+#[test]
+fn the_headphones_mark_is_greyed_on_a_station_with_no_microphone() {
+    let ctx = themed();
+    let mut pal = None;
+    let _ = themed().run(Default::default(), |ctx| {
+        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| {
+            pal = Some((theme::pal(ui).accent, theme::pal(ui).text_tertiary));
+        });
+    });
+    let (accent, grey) = pal.unwrap();
+    let mut app = three();
+    app.bench.recording.hearing.on = true;
+    let size = (2560.0, 1440.0);
+    // Seconds on, so the sheet has faded in and draws its own colours.
+    let shown = |app: &mut TimegrapherApp| {
+        let mut out = None;
+        for t in 0..3 {
+            let input = egui::RawInput {
+                time: Some(f64::from(t)),
+                ..sized(size.0, size.1, vec![])
+            };
+            out = Some(ctx.run(input, |ctx| app.settings_window(ctx)));
+        }
+        out.unwrap()
+    };
+    let out = shown(&mut app);
+    let s = placed(&out, "Not listening")[0];
+    let mark = egui::Rect::from_center_size(
+        egui::pos2(s.right() + 8.0 + 7.0, s.center().y),
+        Vec2::splat(18.0),
+    );
+    let on = inks(&out, mark);
+    assert!(!on.is_empty() && on.iter().all(|&c| c == accent), "{on:?}");
+    app.bench.recording.device = None;
+    let out = shown(&mut app);
+    let off = inks(&out, mark);
+    assert!(!off.is_empty() && off.iter().all(|&c| c == grey), "{off:?}");
+}
+
+/// A press on something drawn over a card, such as another card's menu,
+/// doesn't select the card under it (#3258, Vernon 352's M5).
+#[test]
+fn a_press_on_a_menu_over_a_card_doesnt_select_it() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    assert_eq!(app.selected_card(), Some(0));
+    let at = placed(&out, "Not listening")[1].center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [
+        vec![egui::Event::PointerMoved(at)],
+        vec![press(true)],
+        vec![press(false)],
+    ] {
+        let _ = ctx.run(sized(size.0, size.1, e), |ctx| {
+            app.settings_window(ctx);
+            // A menu open over Station 2's card.
+            egui::Area::new(egui::Id::new("a menu"))
+                .order(egui::Order::Tooltip)
+                .fixed_pos(at - Vec2::splat(40.0))
+                .show(ctx, |ui| {
+                    ui.allocate_exact_size(Vec2::splat(80.0), egui::Sense::click());
+                });
+        });
+    }
+    assert_eq!(app.selected_card(), Some(0));
+    // Without it, the same press selects Station 2.
+    click(&mut app, &ctx, at, size);
+    assert_eq!(app.selected_card(), Some(1));
+}
+
 /// Show Every Input and Rescan are the microphone menu's last items, and
 /// no longer a row and a button of their own.
 #[test]

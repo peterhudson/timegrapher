@@ -164,12 +164,7 @@ impl TimegrapherApp {
         if let Some(done) = card.opening.as_ref().and_then(Away::answer) {
             card.opening = None;
             match done.and_then(|r| r) {
-                Ok(c) => {
-                    // What the headphones hear of it, filtered as its
-                    // switch says (#3258).
-                    c.set_usb_whine(whine_on);
-                    card.own = Some(c);
-                }
+                Ok(c) => card.own = Some(c),
                 Err(e) => card.fault = Some(e),
             }
         }

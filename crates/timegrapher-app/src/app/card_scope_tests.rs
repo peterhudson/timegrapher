@@ -365,6 +365,55 @@ fn the_headphones_hear_the_selected_card_and_go_back_on_done() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A station listening in a tab not on show: selecting its card hears
+/// that tab's bench, though the tab on show isn't listening (#3258,
+/// Vernon 352's M8).
+#[test]
+fn the_selected_card_hears_its_station_listening_in_another_tab() {
+    use super::recording::hearing::Heard;
+    let ctx = themed();
+    let mut app = bench_of_three();
+    assert_eq!(app.add_bench(1), Some(1));
+    let base = std::env::temp_dir().join(format!("otg-card-ears-tab-{}", std::process::id()));
+    app.with_bench(1, |a| {
+        a.reset_session(48000, "test".into());
+        a.bench.session.listen();
+        a.bench.session.recorder =
+            Some(Recorder::start(&base.join("live"), a.info("test", 48000, 16)).unwrap());
+        a.bench.recording.capture = Some(quiet_input(&base).0);
+    });
+    app.bench.recording.hearing.on = true;
+    shown(&mut app, &ctx, 2);
+    assert_eq!(app.selected_card(), Some(0));
+    app.select_card(1);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(1)));
+    assert!(
+        app.bench.recording.hearing.playing(),
+        "not hearing the tab's bench"
+    );
+    app.with_bench(1, |a| a.bench.recording.capture = None);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A station whose tab stopped listening is heard by its card's own
+/// listen, not its stopped bench (#3258, Vernon 352's M9).
+#[test]
+fn a_stopped_bench_leaves_its_card_heard_by_its_own_listen() {
+    use super::recording::hearing::Heard;
+    let ctx = themed();
+    let mut app = bench_of_three();
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    assert!(app.bench.session.mic() && !app.running());
+    app.bench.recording.hearing.on = true;
+    shown(&mut app, &ctx, 2);
+    assert!(app.scope_listening(0));
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Card(0)));
+    assert!(app.bench.recording.hearing.playing());
+}
+
 #[test]
 fn find_listening_lets_every_card_go() {
     let ctx = themed();

@@ -8,8 +8,8 @@
 //!
 //! A free microphone is a station's that isn't listening and has no
 //! stand (or has the stand being checked), or one offered that no station
-//! has. A cradle's isn't: nothing sits it on a stand. One stand moves at a
-//! time. Two stands heard loudest on one microphone pair with neither.
+//! has. One stand moves at a time. Two stands heard loudest on one
+//! microphone pair with neither.
 
 use super::*;
 use std::sync::mpsc::{self, Receiver};
