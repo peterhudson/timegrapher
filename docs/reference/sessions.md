@@ -39,7 +39,7 @@ open it in any web browser, or attach it to an email to send it.
 in the summary, `report.html` and the text reports as the app's
 Settings > General > Position Names does: `crown` (the default, "Crown
 Up (CU, 3H)"), `hour-up` ("3 Up (3H)"), `hour-down` by the hour at the
-bottom ("9 Down (9D)", "7:30 Down (7:30D)") or `pendant` ("Pendant Up
+bottom ("9 Down", "7:30 Down") or `pendant` ("Pendant Up
 (PU)"). `summary.json` and `session.toml` keep their codes whichever is
 chosen, and a session file takes every one of these names (#1994).
 
@@ -372,7 +372,7 @@ start_s = 600
 The upright stops between them are named by the hour at the top: the
 four 45° stops 1H30, 4H30, 7H30 and 10H30, and the stops of a 12 or 16
 stop Dynamic Poise test by the clock time to the quarter hour, such as
-1H or 12H45 (in words "1 Up", "12:45 Up"; Hour Down "7D", "6:45D"). A
+1H or 12H45 (in words "1 Up", "12:45 Up"; Hour Down "7 Down", "6:45 Down"). A
 reading's `position` in the JSON is that code. Such a stop counts in a
 test's poise wave at its own angle, never in the figures of the named
 positions.

@@ -46,9 +46,9 @@ fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, 
     found
 }
 
-/// In Hour Down the card's ten buttons read 9D … 4:30D, its name "Dial
+/// In Hour Down the card's ten buttons read 9 Down … 4:30 Down, its name "Dial
 /// Up" with "DU" and no crown code; every code is whole and clear of
-/// the next on its row, the longest, 10:30D, included (#1994's width
+/// the next on its row, the longest, 10:30 Down, included (#1994's width
 /// check), at the narrowest window that has buttons.
 #[test]
 fn the_card_names_positions_as_chosen_and_each_code_fits() {
@@ -78,9 +78,9 @@ fn the_card_names_positions_as_chosen_and_each_code_fits() {
             })
             .unwrap_or_else(|| panic!("{code}: {found:?}"))
     };
-    let six = ["DU", "DD", "9D", "3D", "12D", "6D"];
-    let four = ["7:30D", "10:30D", "1:30D", "4:30D"];
-    for (row, of) in [(&six[..], "9D"), (&four[..], "10:30D")] {
+    let six = ["DU", "DD", "9 Down", "3 Down", "12 Down", "6 Down"];
+    let four = ["7:30 Down", "10:30 Down", "1:30 Down", "4:30 Down"];
+    for (row, of) in [(&six[..], "9 Down"), (&four[..], "10:30 Down")] {
         for pair in row.windows(2) {
             let (a, b) = (at_row(pair[0], of), at_row(pair[1], of));
             assert!(
@@ -109,7 +109,7 @@ fn a_tables_rows_show_the_names_chosen() {
     assert_eq!(positions, "Crown Up (CU, 3H)");
     assert_eq!(
         Kind::Positions.shown_row(&positions, Names::HourDown),
-        "9 Down (9D)"
+        "9 Down"
     );
     assert_eq!(
         Kind::Positions.shown_row(&positions, Names::Crown),
@@ -117,10 +117,7 @@ fn a_tables_rows_show_the_names_chosen() {
     );
     let poise = Kind::Poise.row_label(P::H9);
     assert_eq!(poise, "Crown Down (9H)");
-    assert_eq!(
-        Kind::Poise.shown_row(&poise, Names::HourDown),
-        "3 Down (3D)"
-    );
+    assert_eq!(Kind::Poise.shown_row(&poise, Names::HourDown), "3 Down");
     assert_eq!(Kind::Poise.shown_row(&poise, Names::Crown), poise);
     assert_eq!(
         Kind::Positions.shown_row("Average", Names::Pendant),
@@ -153,7 +150,7 @@ fn the_strip_and_a_tests_words_follow_the_choice() {
 
 /// The lines under a table, written by core in Crown's labels, are drawn
 /// in the names chosen: in Hour Down the largest beat error and a drop
-/// note name "3 Down (3D)", and no "Crown" shows (Vernon on #1994).
+/// note name "3 Down", and no "Crown" shows (Vernon on #1994).
 #[test]
 fn the_lines_under_a_table_follow_the_choice() {
     let ctx = themed();
@@ -180,23 +177,23 @@ fn the_lines_under_a_table_follow_the_choice() {
         })
         .collect();
     assert!(
-        texts.contains(&"Largest beat error: 0.70 ms in 3 Down (3D).".to_string()),
+        texts.contains(&"Largest beat error: 0.70 ms in 3 Down.".to_string()),
         "{texts:?}"
     );
     assert!(
-        texts.contains(&"3 Down (3D), read from the drop, is left out.".to_string()),
+        texts.contains(&"3 Down, read from the drop, is left out.".to_string()),
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t.contains("Crown")), "{texts:?}");
 }
 
 /// The Compact Readings, the brush chip and a step's picture take their
-/// code from the choice: in Hour Down 1H30 is "7:30D" everywhere.
+/// code from the choice: in Hour Down 1H30 is "7:30 Down" everywhere.
 #[test]
 fn a_positions_code_in_hour_down_has_no_h() {
     for p in Position::TEN {
         let code = p.code_in(Names::HourDown);
         assert!(!code.contains('H'), "{p:?} {code}");
     }
-    assert_eq!(Position::Up1h30.code_in(Names::HourDown), "7:30D");
+    assert_eq!(Position::Up1h30.code_in(Names::HourDown), "7:30 Down");
 }

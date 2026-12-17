@@ -697,7 +697,7 @@ enum Command {
         json: bool,
         /// How the text, the HTML report and the text reports name the
         /// positions: crown (Crown Up, CU, 3H), hour-up (3 Up, 3H),
-        /// hour-down (9 Down, 9D) or pendant (Pendant Up, PU). The JSON
+        /// hour-down (9 Down) or pendant (Pendant Up, PU). The JSON
         /// keeps its codes.
         #[arg(long, value_parser = parse_position_names, default_value = "crown")]
         position_names: timegrapher_core::position_names::PositionNames,
@@ -988,15 +988,15 @@ enum StandAction {
     /// nothing moved, when a servo reads outside its limits or the target
     /// is out of reach.
     Move {
-        /// The position: DU, DD, 12D, 3D, 6D, 9D, a poise stop (1H30...),
-        /// or Witschi's names.
+        /// The position: DU, DD, "12 down", "3 down", "6 down", "9 down"
+        /// (or 12D, 3D, 6D, 9D), a poise stop (1H30...), or Witschi's names.
         #[arg(value_parser = parse_position, conflicts_with_all = ["tilt", "rotation"], required_unless_present_any = ["tilt", "rotation"])]
         position: Option<String>,
-        /// Tilt angle, degrees (0 at 6D, positive the way that brings the
+        /// Tilt angle, degrees (0 at 6 Down, positive the way that brings the
         /// clamp toward you).
         #[arg(long, allow_hyphen_values = true, value_parser = parse_finite)]
         tilt: Option<f64>,
-        /// Rotation angle, degrees (0 at 6D, positive clockwise as seen
+        /// Rotation angle, degrees (0 at 6 Down, positive clockwise as seen
         /// from the front).
         #[arg(long, allow_hyphen_values = true, value_parser = parse_finite)]
         rotation: Option<f64>,

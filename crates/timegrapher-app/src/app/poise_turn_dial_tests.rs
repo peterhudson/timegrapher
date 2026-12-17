@@ -144,9 +144,9 @@ fn each_stop_turned_to_is_drawn_at_the_top_with_its_words_upright() {
 }
 
 /// In Hour Down the case turns as in the other names, but each stop is
-/// drawn at the hour that names it: turned to a stop, its D name is the
+/// drawn at the hour that names it: turned to a stop, its Down name is the
 /// lowest and its dot straight below the middle, at the bottom of the
-/// watch (#3014: at 3D, "3D" beside the 3 o'clock, not the 9).
+/// watch (#3014: at 3 Down, "3 Down" beside the 3 o'clock, not the 9).
 #[test]
 fn in_hour_down_each_stop_turned_to_is_marked_at_the_bottom() {
     let pic = eight_points();
@@ -228,7 +228,7 @@ fn lit_name_at_crown(names: PositionNames, lit: Stop) -> egui::Rect {
         .unwrap_or_else(|| panic!("{name} drawn"))
 }
 
-/// In Hour Down the name at the crown, 3D, lit, sits where Crown's lit 3H
+/// In Hour Down the name at the crown, 3 Down, lit, sits where Crown's lit 3H
 /// does: past the crown and pushed out along the crown's spoke, never on
 /// it (Vernon 218 on #3016: placed by the hour it is drawn at, #3014).
 #[test]
@@ -241,8 +241,8 @@ fn in_hour_down_the_lit_name_at_the_crown_sits_where_crowns_does() {
     );
 }
 
-/// In Hour Down, turned to 3D (9H at the top), the pointer below the
-/// middle names 3D, the stop drawn there, and above it 9D (#3014).
+/// In Hour Down, turned to 3 Down (9H at the top), the pointer below the
+/// middle names 3 Down, the stop drawn there, and above it 9 Down (#3014).
 #[test]
 fn in_hour_down_the_pointer_names_the_stop_drawn_under_it() {
     let pic = eight_points();

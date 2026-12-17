@@ -693,7 +693,7 @@ fn lead_notes(
 
 /// Core's two rows on two tests ([`Comparison::heavy_rows`]), the
 /// heavy spot's place in the position names chosen: "6H at the top, …",
-/// or "12 Down (12D), …" in Hour Down (#2940).
+/// or "12 Down, …" in Hour Down (#2940).
 ///
 /// [`Comparison::heavy_rows`]: timegrapher_core::poise_compare::Comparison::heavy_rows
 fn compare_rows(
@@ -1021,8 +1021,8 @@ fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
 
 /// [`about_text`] with where the test begins and what each step names
 /// as `names` names the positions: "from 9H at the top" and "which hour
-/// to turn to the top", or in Hour Down, which has no H, "from 3 Down
-/// (3D)" and "which position to turn the watch to" (#2940).
+/// to turn to the top", or in Hour Down, which has no H, "from 3 Down"
+/// and "which position to turn the watch to" (#2940).
 fn about_text_in(
     settle_s: f64,
     measure_s: f64,
@@ -1283,7 +1283,7 @@ fn plot_hours(
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, pal.separator);
     let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
-    // The hours as the positions are named: "1H30", or "7:30D" (#2940).
+    // The hours as the positions are named: "1H30", or "7:30 Down" (#2940).
     let names = super::position::names(ui.ctx());
     let (n_hours, hour_step) = hours();
     for i in 0..=n_hours {
@@ -1544,7 +1544,7 @@ fn plot_wave(
 /// View's hover, then its Plot's and Dial's, in the position names
 /// chosen: by the hour at the top, the Dial's resting top named "12H"; in
 /// Hour Down, which has no H, by the hour at the bottom, the Dial's top
-/// named as the picture labels it, "6D" (#2940, Hugh 131). The Dial turns
+/// named as the picture labels it, "6 Down" (#2940, Hugh 131). The Dial turns
 /// the stop being read, or last read, to the top (#1993, Hugh 136), and in
 /// Hour Down marks it at the bottom (#3014).
 fn view_hints(names: super::position::Names) -> (&'static str, &'static str, String) {
@@ -1578,7 +1578,7 @@ fn poise_help(ctx: &egui::Context) -> &'static [&'static str] {
 }
 
 /// New Test's hover on the Dynamic Poise pane: where the test begins, in
-/// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
+/// the position names chosen (#1994): "9H at the top", or "3 Down"
 /// in Hour Down, which has no H. The step and count are the Stops picked.
 fn poise_new_test_hint(names: super::position::Names, count: u8) -> String {
     let first = help::poise_first_stop(names);
@@ -2155,21 +2155,20 @@ mod tests {
         let with_h: Vec<&String> = down.iter().filter(|t| has_h_code(t)).collect();
         assert!(with_h.is_empty(), "{with_h:?}");
         assert!(!down.iter().any(|t| t.contains("at the top")), "{down:?}");
-        assert!(down.iter().any(|t| t == "Fastest 12D"), "{down:?}");
+        assert!(down.iter().any(|t| t == "Fastest 12 Down"), "{down:?}");
         assert!(down.iter().any(|t| t == "Hour at the bottom"), "{down:?}");
         assert!(
-            down.iter().any(|t| t == "4:30D"),
+            down.iter().any(|t| t == "4:30 Down"),
             "the axis's hours: {down:?}"
         );
         assert!(
-            down.iter()
-                .any(|t| t.contains("fastest near 12 Down (12D)")),
+            down.iter().any(|t| t.contains("fastest near 12 Down")),
             "the fit's line: {down:?}"
         );
     }
 
     /// View's hovers name the Dial's top as its picture labels it: "12H
-    /// at the top", or "6D at the bottom" in Hour Down, with no H, where
+    /// at the top", or "6 Down" in Hour Down, with no H, where
     /// the stop is marked at the bottom (#3014); the Plot's by the hour at
     /// the bottom in Hour Down (Hugh 131 on #2972).
     #[test]
@@ -2179,7 +2178,7 @@ mod tests {
         assert_eq!(
             dial,
             "Rate round a watch face, turned so the stop being read, or last read, is at the \
-             bottom (6D when none is), further out when faster"
+             bottom (6 Down when none is), further out when faster"
         );
         assert_eq!(plot, "Rate along a line, the hour at the bottom across it");
         assert!(
@@ -2247,12 +2246,12 @@ mod tests {
             .collect();
         assert!(with_h.is_empty(), "{with_h:?}");
         assert!(
-            down.iter().any(|t| t.starts_with("10:30 Down (10:30D), ")),
+            down.iter().any(|t| t.starts_with("10:30 Down, ")),
             "the Heavy spot row: {down:?}"
         );
         assert!(
             down.iter()
-                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down (10:30D)")),
+                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down")),
             "Info's note: {down:?}"
         );
     }
@@ -2264,7 +2263,7 @@ mod tests {
         use super::super::position::Names;
         let down = about_text_in(20.0, 60.0, false, Names::HourDown, 8);
         assert!(!has_h_code(&down), "{down}");
-        assert!(down.contains("from 3 Down (3D), turning"), "{down}");
+        assert!(down.contains("from 3 Down, turning"), "{down}");
         assert!(
             down.contains("1. It says which position to turn the watch to.\n"),
             "{down}"
@@ -2330,7 +2329,7 @@ mod tests {
     }
 
     /// The pane's "?" follows the Position Names the window holds
-    /// (#2978): in Hour Down step 2 begins "from 3 Down (3D)", as the step
+    /// (#2978): in Hour Down step 2 begins "from 3 Down", as the step
     /// panel names the first stop; in Crown, as before.
     #[test]
     fn the_panes_help_follows_the_names_chosen() {
@@ -2345,8 +2344,8 @@ mod tests {
         set_names(&ctx, Names::HourDown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
-             12D, 10:30D, 9D, 7:30D, 6D and 4:30D."
+            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
+             12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down and 4:30 Down."
         );
         assert!(step(poise_help(&ctx)).starts_with(&format!(
             "2. With 8 Stops, turn the watch the same way round each time, from {}:",

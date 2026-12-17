@@ -2970,7 +2970,7 @@ fn paint_position_face(
 
 /// The codes the card gives a position: in Crown, its code with
 /// Witschi's beside it, "CL · 6H", or one, "1H30", where the common code
-/// is Witschi's; another choice's alone, "9D" (#1994).
+/// is Witschi's; another choice's alone, "9 Down" (#1994).
 fn position_codes(p: Position, names: super::position::Names) -> String {
     // Typed angles' name is the line above: the angles alone (Hugh 180).
     if let Position::Typed(t) = p {

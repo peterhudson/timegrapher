@@ -1489,7 +1489,7 @@ fn nuts_and_weights_are_named_in_the_dialog_and_the_count() {
 }
 
 /// In Hour Down the Balance view names the stop with 12 at the top by its
-/// hour at the bottom, "6D", and Record Trial…'s place by its own Hour
+/// hour at the bottom, "6 Down", and Record Trial…'s place by its own Hour
 /// Down name, with no H anywhere; Crown's as before (#2940).
 #[test]
 fn hour_down_names_the_balance_views_hours_with_no_h() {
@@ -1523,7 +1523,7 @@ fn hour_down_names_the_balance_views_hours_with_no_h() {
             .shapes;
     }
     let shown = texts(&shapes);
-    assert!(shown.iter().any(|t| t.0 == "6D"), "{shown:?}");
+    assert!(shown.iter().any(|t| t.0 == "6 Down"), "{shown:?}");
     assert!(!shown.iter().any(|t| h_code(&t.0)), "{shown:?}");
     let d = TrialDialog {
         take: std::path::PathBuf::new(),
@@ -1532,7 +1532,7 @@ fn hour_down_names_the_balance_views_hours_with_no_h() {
         back_deg: 45.0,
         act: Act::TurnedOut,
     };
-    assert_eq!(trial_place_in(&d, Names::HourDown), "10:30 Down (10:30D)");
+    assert_eq!(trial_place_in(&d, Names::HourDown), "10:30 Down");
     assert_eq!(trial_place_in(&d, Names::Crown), "4H30 at the top");
 }
 
@@ -1599,13 +1599,13 @@ fn hour_down_names_the_trial_and_two_test_words_with_no_h() {
         assert!(!h_code(n) && !n.contains("at the top"), "{n}");
     }
     assert!(
-        down[1].contains("Heavy spot hangs lowest in 10:30 Down (10:30D)"),
+        down[1].contains("Heavy spot hangs lowest in 10:30 Down"),
         "{}",
         down[1]
     );
     // The two-test facts box's place.
     let [(_, place), _] = super::super::compare_rows(&cmp, Names::HourDown);
-    assert!(place.starts_with("10:30 Down (10:30D), "), "{place}");
+    assert!(place.starts_with("10:30 Down, "), "{place}");
     let [(_, place), _] = super::super::compare_rows(&cmp, Names::Crown);
     assert!(place.starts_with("4H30 at the top, "), "{place}");
     // The Balance view's share hover.
@@ -1635,10 +1635,7 @@ fn hour_down_names_the_trial_and_two_test_words_with_no_h() {
         };
         drawn = texts(&ctx.run(raw, |ctx| app.trial_dialog(ctx)).shapes);
     }
-    assert!(
-        drawn.iter().any(|t| t.0 == "10:30 Down (10:30D)"),
-        "{drawn:?}"
-    );
+    assert!(drawn.iter().any(|t| t.0 == "10:30 Down"), "{drawn:?}");
     assert!(!drawn.iter().any(|t| h_code(&t.0)), "{drawn:?}");
 }
 

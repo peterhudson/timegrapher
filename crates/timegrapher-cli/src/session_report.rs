@@ -702,7 +702,7 @@ pub fn html(sn: &Session) -> String {
 }
 
 /// A position's code in a report's words: Witschi's in Crown, as before
-/// ("CH", "9H"); another choice's short name ("DU", "3D") (#1994).
+/// ("CH", "9H"); another choice's short name ("DU", "3 Down") (#1994).
 fn code_shown(p: Position, names: PositionNames) -> String {
     match names {
         PositionNames::Crown => p.code().to_string(),
@@ -956,10 +956,10 @@ mod tests {
     #[test]
     fn the_codes_and_the_di_row_follow_the_names_chosen() {
         use PositionNames::{Crown, HourDown};
-        assert_eq!(code_shown(Position::H3, HourDown), "9D");
-        assert_eq!(code_shown(Position::H1h30, HourDown), "7:30D");
+        assert_eq!(code_shown(Position::H3, HourDown), "9 Down");
+        assert_eq!(code_shown(Position::H1h30, HourDown), "7:30 Down");
         assert_eq!(code_shown(Position::H3, Crown), "3H");
-        assert!(indices_table(&[], HourDown).contains("12D minus DU, seconds per day"));
+        assert!(indices_table(&[], HourDown).contains("12 Down minus DU, seconds per day"));
         assert!(indices_table(&[], Crown).contains("6H minus CH, seconds per day"));
     }
 
@@ -1211,7 +1211,7 @@ mod tests {
         );
         assert!(page.contains(&esc(&c.text)));
         // In Hour Down the printed lines and the page name the heavy spot
-        // by the hour at the bottom, 9 Down (9D) for 3H, with no H; Crown's
+        // by the hour at the bottom, 9 Down for 3H, with no H; Crown's
         // as core wrote them (#2940, Vernon 203 on #2972).
         assert!(c.text.contains("with 3H at the top"), "{}", c.text);
         let lines = crate::session_cmd::poise_lines(&s);
@@ -1232,12 +1232,12 @@ mod tests {
             assert!(!h_code(l) && !l.contains("at the top"), "{l}");
         }
         assert!(
-            lines[0].contains("(nearest 3 Down (3D))"),
+            lines[0].contains("(nearest 3 Down)"),
             "a fit's line: {}",
             lines[0]
         );
         assert!(
-            lines[2].contains("Heavy spot hangs lowest in 9 Down (9D)"),
+            lines[2].contains("Heavy spot hangs lowest in 9 Down"),
             "the comparison's line: {}",
             lines[2]
         );
@@ -1247,10 +1247,7 @@ mod tests {
             .unwrap()..];
         let two = &two[..two.find("</p>").unwrap()];
         assert!(!h_code(two), "{two}");
-        assert!(
-            two.contains("Heavy spot hangs lowest in 9 Down (9D)"),
-            "{two}"
-        );
+        assert!(two.contains("Heavy spot hangs lowest in 9 Down"), "{two}");
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["poise_compare"]["outcome"]["outcome"], "agree");
         assert_eq!(v["poise_compare"]["text"], c.text.as_str());

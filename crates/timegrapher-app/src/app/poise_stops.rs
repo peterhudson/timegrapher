@@ -113,7 +113,7 @@ mod tests {
     }
 
     /// Each count's hover gives its spacing and its stops in the names
-    /// chosen: Hour Down names 12H45 by the hour at the bottom, 6:45D.
+    /// chosen: Hour Down names 12H45 by the hour at the bottom, 6:45 Down.
     #[test]
     fn each_counts_hover_lists_its_stops_in_the_names_chosen() {
         assert_eq!(
@@ -122,7 +122,7 @@ mod tests {
         );
         let down = stops_hint(16, position::Names::HourDown);
         assert!(down.starts_with("Every 22.5°, in this order: "), "{down}");
-        assert!(down.contains("6:45D"), "{down}");
+        assert!(down.contains("6:45 Down"), "{down}");
         assert!(!down.contains('H'), "{down}");
     }
 

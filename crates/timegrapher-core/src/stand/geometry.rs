@@ -15,13 +15,13 @@
 //! does its own modulo.
 //!
 //! **Angles** (#3030, "Angles to positions"). Rotation is degrees
-//! clockwise from the rest pose, 6D (dial toward you, 12 at the top), as
+//! clockwise from the rest pose, 6 Down (dial toward you, 12 at the top), as
 //! you look at the dial. Tilt is degrees about the tilt axis, 0 with the
 //! dial facing along the rotation axis; + is the way that turns the dial
-//! up when the stand is at 3D. The watch sits crown toward the clamp
+//! up when the stand is at 3 Down. The watch sits crown toward the clamp
 //! (#3030 variant A), so the tilt axis runs along the watch's 12–6 line:
-//! a tilt faces the dial up or down only where that line is level, at 3D
-//! and 9D (at 9D + turns it down). At 6D the same + turns the dial to
+//! a tilt faces the dial up or down only where that line is level, at 3 Down
+//! and 9 Down (at 9 Down + turns it down). At 6 Down the same + turns the dial to
 //! face the user's left. Each comes from a servo's raw count through its
 //! zero and direction.
 //!
@@ -60,13 +60,13 @@ const _: () = assert!(MIN_GAP_DEG > 2.0 * EDGE_SLACK_DEG);
 pub(crate) const FINEST_STOP_DEG: f64 =
     360.0 / crate::plan::POISE_STOPS[crate::plan::POISE_STOPS.len() - 1] as f64;
 
-/// Where the rotation's seam lies, degrees from 6D: halfway between the
+/// Where the rotation's seam lies, degrees from 6 Down: halfway between the
 /// 16-stop poise stops at +180° and +202.5°, so every 4, 8, 12 and 16
 /// stop and every named position is at least half a stop from it (Peter,
 /// 15 Dec 2026, plan #3198). The same point as −168.75°.
 pub(crate) const ROTATION_SEAM_DEG: f64 = 180.0 + FINEST_STOP_DEG / 2.0;
 
-/// The rotation's limits on the reference stand, degrees from 6D: the
+/// The rotation's limits on the reference stand, degrees from 6 Down: the
 /// turn but the [`MIN_GAP_DEG`] gap centred on [`ROTATION_SEAM_DEG`],
 /// −163.75° to +186.25° (plan #3198, step 1).
 pub(crate) const ROTATION_LIMITS_DEG: [f64; 2] = [
@@ -83,7 +83,7 @@ pub(crate) const TILT_LIMITS_DEG: [f64; 2] = [-95.0, 95.0];
 
 const DEG_PER_TURN: f64 = 360.0;
 
-/// The pose where both servos' angles are 0: 6D in Hour Down names, dial
+/// The pose where both servos' angles are 0: 6 Down in Hour Down names, dial
 /// toward you, 12 at the top, which is 12H in Witschi's naming
 /// (docs/reference/stand-vocabulary.md, section 4).
 pub(crate) const REST: Position = Position::H12;
@@ -95,7 +95,7 @@ pub enum Role {
     /// Servo 1, on the stand base: turns the watch about its dial axis.
     Rotation,
     /// Servo 2, carried by the rotation servo: tilts the watch about its
-    /// 12–6 line, between dial up and dial down from 3D or 9D.
+    /// 12–6 line, between dial up and dial down from 3 Down or 9 Down.
     Tilt,
 }
 
@@ -445,9 +445,9 @@ pub(crate) fn raw_jog(present: u16, step_deg: f64) -> Move {
     raw_move(present, counts_of(step).round() as i32)
 }
 
-/// A stand's two angles, degrees. Rotation is clockwise from 6D as you
-/// look at the dial. Tilt + turns the dial up at 3D, down at 9D, and to
-/// face the user's left at 6D: the tilt axis runs along the watch's 12–6
+/// A stand's two angles, degrees. Rotation is clockwise from 6 Down as you
+/// look at the dial. Tilt + turns the dial up at 3 Down, down at 9 Down, and to
+/// face the user's left at 6 Down: the tilt axis runs along the watch's 12–6
 /// line, the watch sitting crown toward the clamp.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Angles {
@@ -458,9 +458,9 @@ pub(crate) struct Angles {
 /// The ways a stand of the reference design (#3030 variant A) can hold
 /// the watch in `p`, best first; each is taken round the turn into the
 /// limits later. Upright, the rotation that brings `p`'s hour to the top
-/// from 6D. Lying, the watch is laid from an upright where its 12–6 line,
-/// the tilt axis, is level: from 3D by tilting + for dial up or − for
-/// dial down, else from 9D with the tilt reversed, since turned half
+/// from 6 Down. Lying, the watch is laid from an upright where its 12–6 line,
+/// the tilt axis, is level: from 3 Down by tilting + for dial up or − for
+/// dial down, else from 9 Down with the tilt reversed, since turned half
 /// round the same tilt faces the other way (math ruling on #3030).
 pub(crate) fn ways(p: Position) -> Vec<Angles> {
     // Typed angles are held as typed, the one way (#3062, A1d2): never
@@ -476,7 +476,7 @@ pub(crate) fn ways(p: Position) -> Vec<Angles> {
         Some(top) => vec![upright(top)],
         None => {
             let up = if p == Position::CH { 90.0 } else { -90.0 };
-            // 3D is 9H (9 at the top), 9D is 3H; both upright, tilt 0.
+            // 3 Down is 9H (9 at the top), 9 Down is 3H; both upright, tilt 0.
             let lay = |from: Position, tilt_deg: f64| Angles {
                 tilt_deg,
                 ..ways(from)[0]

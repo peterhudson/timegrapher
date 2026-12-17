@@ -581,7 +581,7 @@ pub(super) fn dial_grid(
 ) {
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, pal.separator);
-    // The hours as the positions are named: "12H", or "6D" (#2940).
+    // The hours as the positions are named: "12H", or "6 Down" (#2940).
     let chosen = super::position::names(painter.ctx());
     let (n_hours, hour_step) = hours();
     let names: Vec<(f64, std::sync::Arc<egui::Galley>)> = (0..n_hours)

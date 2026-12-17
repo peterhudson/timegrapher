@@ -54,7 +54,7 @@ pub const CLAMP_AWAY_FROM_YOU: &str = "Clamp Away From You";
 pub const CLAMP_TOWARD_YOU: &str = "Clamp Toward You";
 
 /// The name of the pose where both angles are 0, as the user names
-/// positions: 6D in Hour Down names, 12H in Hour Up.
+/// positions: 6 Down in Hour Down names, 12H in Hour Up.
 pub fn rest_name(names: PositionNames) -> String {
     REST.short_in(names)
 }
@@ -69,8 +69,8 @@ pub fn rest_words(names: PositionNames) -> String {
 pub const TRY_MOVES: usize = 3;
 
 /// Try It's poses in turn (Hugh 189 on #3219): the rotation
-/// [`TRY_DEG`] clockwise from 6D, to 4:30 down; then the tilt [`TRY_DEG`]
-/// its + way, the clamp toward you; then back to 6D. The drawing shows
+/// [`TRY_DEG`] clockwise from 6 Down, to 4:30 down; then the tilt [`TRY_DEG`]
+/// its + way, the clamp toward you; then back to 6 Down. The drawing shows
 /// each as the stand reaches it.
 pub fn try_poses() -> [Pose; TRY_MOVES] {
     let rest = rest_pose();
@@ -79,16 +79,11 @@ pub fn try_poses() -> [Pose; TRY_MOVES] {
 }
 
 /// Where Try It turns the stand first, positions named in `names`: "4:30
-/// Down" in Hour Down names, with no code beside it, as "6 Down" is
-/// said on the same screen (Hugh 193 on #3234).
+/// Down" in Hour Down names, as "6 Down" is said on the same screen
+/// (Hugh 193 on #3234).
 pub fn try_turn_name(names: PositionNames) -> String {
-    use crate::position_names::{hour_at_top_in, hour_words, top_half_hours};
     // Turned clockwise by r, the dial's hour −r is at the top.
-    let deg = -try_poses()[0].rotation_deg;
-    match names {
-        PositionNames::HourDown => hour_words(top_half_hours(deg) * 2, names),
-        _ => hour_at_top_in(deg, names),
-    }
+    crate::position_names::hour_at_top_in(-try_poses()[0].rotation_deg, names)
 }
 
 /// The caption while Try It moves to its pose `n` of [`try_poses`],
@@ -214,7 +209,7 @@ fn limits_stand(limits: &StandLimits) -> Result<Stand, String> {
     stand.ok_or_else(|| "the servos' roles are mixed up".into())
 }
 
-/// One position the limits miss, in words: "Rotation needs to reach 12D
+/// One position the limits miss, in words: "Rotation needs to reach 12 Down
 /// (180°). Your limits stop at +170°." The limit named is the one nearer
 /// the angle, and the angle is given on that side of it.
 fn unreached_words(u: &Unreached, names: PositionNames) -> String {
@@ -233,7 +228,7 @@ fn unreached_words(u: &Unreached, names: PositionNames) -> String {
 /// the limits can't be kept.
 pub fn reach(limits: &StandLimits, names: PositionNames) -> Result<Vec<String>, String> {
     let stand = limits_stand(limits)?;
-    // Finish ends at 6D, so limits that leave it out are refused before
+    // Finish ends at 6 Down, so limits that leave it out are refused before
     // anything is kept (Walter 187).
     for role in ROLES {
         let [low, high] = limits.of(role);
@@ -300,7 +295,7 @@ pub(super) fn deg_of_counts(counts: i32) -> f64 {
 }
 
 impl SetUp {
-    /// Refused before Match: Try It moves from 6D.
+    /// Refused before Match: Try It moves from 6 Down.
     fn since_match(&mut self) -> Result<(), String> {
         self.counts_now().map(|_| ())
     }
@@ -324,7 +319,7 @@ impl SetUp {
         }
     }
 
-    /// Both servos' angles from 6D after Match, rotation then tilt,
+    /// Both servos' angles from 6 Down after Match, rotation then tilt,
     /// degrees the way the user sees them, each from one reading: the seam
     /// bounds every free jog, so a reading has one angle. `None` before
     /// Match.
@@ -382,7 +377,7 @@ impl SetUp {
         .of(role))
     }
 
-    /// Turn the servo that plays `role` back to 6D, its zero.
+    /// Turn the servo that plays `role` back to 6 Down, its zero.
     pub(super) fn back(&mut self, role: Role) -> Result<(), String> {
         let at = self.read_from_zero(role)?;
         self.free_counts(role, -at)
@@ -438,7 +433,7 @@ impl SetUp {
     }
 
     /// Try It: move the stand to `pose` from wherever it is after Match,
-    /// in free steps. Back to 6D the tilt goes first, so the rotation
+    /// in free steps. Back to 6 Down the tilt goes first, so the rotation
     /// turns level; out, the rotation first, as a test's turn does.
     #[cfg(test)]
     pub(crate) fn go_to(&mut self, pose: Pose) -> Result<(), String> {
@@ -484,7 +479,7 @@ impl SetUp {
     }
 
     /// Finish: keep `limits`, put each servo's seam in the middle of its
-    /// gap, and bring the stand back to 6D. Refused, with nothing kept,
+    /// gap, and bring the stand back to 6 Down. Refused, with nothing kept,
     /// when the limits can't be kept or a servo now lies outside them.
     /// Gives the reach check's words for what the limits miss.
     pub fn finish(

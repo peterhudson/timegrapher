@@ -15,7 +15,7 @@ guide explains what each fact means and where it can mislead.
 2. [Your First Take](02-your-first-take.md): Quick Listen, from install to a saved take
 3. [Setting Up the Microphone](03-setting-up-the-microphone.md): stations, the input, the level, clipping, automatic gain and Quartz Correction
     - 3b. [Using a Weishi-Type Stand](03b-weishi-type-stand.md): the "1000" and "1900" stands' GX16 plug, the adapter cable, the input and the level
-    - 3c. [A Motorised Stand](03c-motorised-stand.md): the words for its directions, pairing it with a station, and Set Up: which servo does what, 6D, its ways and its limits
+    - 3c. [A Motorised Stand](03c-motorised-stand.md): the words for its directions, pairing it with a station, and Set Up: which servo does what, 6 Down, its ways and its limits
     - 3d. [The Reference Stand](03d-diy-reference-stand.md): the motorised stand the app draws, its parts, how it goes together and its cables
 
 **The App**

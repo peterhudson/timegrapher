@@ -259,8 +259,8 @@ pub(super) fn match_step(
     });
 }
 
-/// Match's drawing at 6D, `size`, with its four handles and their words,
-/// and the line about a phone level under it; 6D named in `names`.
+/// Match's drawing at 6 Down, `size`, with its four handles and their words,
+/// and the line about a phone level under it; 6 Down named in `names`.
 fn match_drawing(ui: &mut egui::Ui, s: &mut StandSetup, size: Vec2, names: PositionNames) {
     let rest = setup::rest_pose();
     let at = setup::rest_words(names);
@@ -420,7 +420,7 @@ pub(super) fn turn_arrow(c: egui::Pos2, r: f32, way: f32) -> (Vec<egui::Pos2>, [
 }
 
 /// Match's column: what to make the stand look like, how to move it, and
-/// It Looks Like This, `w` wide; the keys only in a `wide` window; 6D
+/// It Looks Like This, `w` wide; the keys only in a `wide` window; 6 Down
 /// named in `names`.
 fn match_words(
     ui: &mut egui::Ui,

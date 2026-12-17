@@ -182,8 +182,8 @@ impl Position {
         &labels[self.slot()]
     }
 
-    /// Its button code in `names` (#1994): "CU", "3H", "9D", "PU",
-    /// "7:30D". [`Position::code`] is Crown's, which ids and keys use.
+    /// Its button code in `names` (#1994): "CU", "3H", "9 Down", "PU",
+    /// "7:30 Down". [`Position::code`] is Crown's, which ids and keys use.
     pub fn code_in(self, names: Names) -> &'static str {
         &self.shown(names)[0]
     }
@@ -193,7 +193,7 @@ impl Position {
         &self.shown(names)[1]
     }
 
-    /// Core's label in `names`, "9 Down (9D)"; Crown's is
+    /// Core's label in `names`, "9 Down"; Crown's is
     /// [`Position::label`].
     pub fn label_in(self, names: Names) -> &'static str {
         &self.shown(names)[2]

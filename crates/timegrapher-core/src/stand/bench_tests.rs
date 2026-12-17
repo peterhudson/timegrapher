@@ -488,8 +488,8 @@ fn a_move_of_one_angle_with_the_other_servo_in_the_gap_moves_neither() {
 }
 
 /// The text names the position in the names it was typed in (stand
-/// vocabulary, section 4; Max 139 on #3098): `move 3D` says "3 Down
-/// (3D)", never Witschi's 9H; `move CD` keeps the Crown label. The JSON
+/// vocabulary, section 4; Max 139 on #3098): `move 3D` says "3 Down",
+/// never Witschi's 9H; `move CD` keeps the Crown label. The JSON
 /// keeps the code.
 #[test]
 fn a_move_to_a_position_names_it_as_it_was_typed() {
@@ -497,7 +497,7 @@ fn a_move_to_a_position_names_it_as_it_was_typed() {
     let mut b = bench(&bus, vec![stand()], None);
     let m = b.move_to(Target::Position("3D"), None).unwrap();
     let text = m.to_string();
-    assert!(text.contains("To 3 Down (3D):"), "{text}");
+    assert!(text.contains("To 3 Down:"), "{text}");
     assert!(!text.contains("9H"), "{text}");
     assert_eq!(m.position, Some("9H"));
     let m = b.move_to(Target::Position("CD"), None).unwrap();
@@ -506,9 +506,9 @@ fn a_move_to_a_position_names_it_as_it_was_typed() {
         text.contains(&format!("To {}:", Position::H9.display_label())),
         "{text}"
     );
-    // A refusal names it the same way: limits ±150° miss 12D.
+    // A refusal names it the same way: limits ±150° miss 12 Down.
     let e = b.move_to(Target::Position("12D"), None).unwrap_err();
-    assert!(e.contains("don't reach 12 Down (12D):"), "{e}");
+    assert!(e.contains("don't reach 12 Down:"), "{e}");
     assert!(!e.contains("6H"), "{e}");
 }
 
@@ -672,7 +672,7 @@ fn goals(bus: &SharedSim) -> Vec<(u8, u16)> {
 #[test]
 fn from_one_lying_way_to_the_other_the_tilt_comes_level_first() {
     // Norm 169: a tilt that reaches one side only (-5° to +95°) takes DD
-    // the 9D way (tilt +90, rotation -90). From DU (tilt +90, rotation
+    // the 9 Down way (tilt +90, rotation -90). From DU (tilt +90, rotation
     // +90), the rotation must turn only with the tilt level.
     let mut s = stand();
     s.tilt = servo(TILT, 2048, -5.0, 95.0);
@@ -732,7 +732,7 @@ fn a_move_whose_last_tilt_is_out_of_reach_moves_nothing_first() {
 
 #[test]
 fn a_move_reports_the_legs_it_did_not_drive_as_not_moved() {
-    // Vernon 237 (O9): 6D to 3D turns the rotation; the tilt, already at
+    // Vernon 237 (O9): 6 Down to 3 Down turns the rotation; the tilt, already at
     // 0, is there both times.
     let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
     let mut b = bench(&bus, vec![stand()], None);

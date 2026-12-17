@@ -546,7 +546,7 @@ timegrapher stand list                       controllers on this computer; seria
 timegrapher stand read                       each servo's raw count, torque, faults, role and angle; moves nothing
 timegrapher stand read --every 20 --for 10   the same, every 20 ms for 10 s; with --json one document per line, each with elapsed_ms
 timegrapher stand jog --id 2 5               one servo 5° (negative the other way), then torque off
-timegrapher stand move 3D                    a stand set up, to a position; or --tilt DEG --rotation DEG
+timegrapher stand move "3 down"              a stand set up, to a position ("3D" is taken too, never said: write "3 down"); or --tilt DEG --rotation DEG
 timegrapher stand release                    torque off on every servo answering
 timegrapher stand set-bus-id 1 2             servo on bus ID 1 now answers to 2 (one servo connected at a time)
 timegrapher stand wiggle --id 2 --times 3    a few degrees and back, to see or hear which servo it is

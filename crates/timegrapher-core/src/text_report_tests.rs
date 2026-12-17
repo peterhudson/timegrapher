@@ -301,7 +301,7 @@ fn the_poise_reports_words_name_hours_as_chosen() {
         down.split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("(nearest 12 Down (12D))"),
+            .contains("(nearest 12 Down)"),
         "6H at the top is 12 Down: {down}"
     );
 }

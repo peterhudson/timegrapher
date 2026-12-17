@@ -6,12 +6,15 @@
 //! |---|---|---|---|
 //! | Crown | DU, DD | CU, CL, CD, CR | 1H30 … |
 //! | Hour up (Witschi's) | CH, CB | 3H, 6H, 9H, 12H | 1H30 … |
-//! | Hour down | DU, DD | 9D, 12D, 3D, 6D | 7:30D … |
+//! | Hour down | DU, DD | 9 Down, 12 Down, 3 Down, 6 Down | 7:30 Down … |
 //! | Pendant | DU, DD | PU, PL, PD, PR | 1H30 … |
 //!
 //! Hour down names the hour at the bottom, the one opposite the hour at
-//! the top: crown up (3H) is 9D, and 1H30 is 7:30D. It has no H, which
-//! reads as "haut" (Peter's ruling on #1994).
+//! the top: crown up (3H) is 9 Down, and 1H30 is 7:30 Down. It has no H,
+//! which reads as "haut" (Peter's ruling on #1994), and no short code:
+//! "3D" reads as the 3D model, so a position is "3 Down" in words, short
+//! or long (Peter, 11 Dec 2026, #3137). "3D" is still taken as typed
+//! input (`stand move 3D`), never shown.
 
 use crate::session::Position;
 use serde::{Deserialize, Serialize};
@@ -25,7 +28,7 @@ pub enum PositionNames {
     Crown,
     /// 3 Up (3H): Witschi's, the hour at the top.
     HourUp,
-    /// 9 Down (9D): the hour at the bottom.
+    /// 9 Down: the hour at the bottom.
     HourDown,
     /// Pendant Up (PU): the older American adjusting names.
     Pendant,
@@ -89,7 +92,7 @@ impl PositionNames {
     /// `text`, a line core wrote with Crown's labels ("Crown Down (CD,
     /// 9H), read from the drop, is left out"; a Dynamic Poise line's
     /// "Crown Down (9H)"), with each position's label in these names
-    /// instead: "3 Down (3D), read from the drop, is left out". As it is
+    /// instead: "3 Down, read from the drop, is left out". As it is
     /// in Crown. For the lines under a table, as its rows are shown
     /// (Vernon on #1994).
     pub fn rename(self, text: &str) -> String {
@@ -127,14 +130,22 @@ pub(crate) fn bottom_quarters(quarters: usize) -> usize {
 }
 
 /// The short name of the hour at the top, `quarters` from 12, in
-/// `names`: Witschi's "1H30", "12H45"; in Hour Down the hour at the
-/// bottom, "7:30D", "6:45D", with no H. The one rule for an upright
-/// position's and a dial stop's hour name (Vernon 248 on #3067).
+/// `names`: Witschi's "1H30", "12H45"; in Hour Down its words, the hour
+/// at the bottom, "7:30 Down", as Hour Down has no short code (#3137).
+/// The one rule for an upright position's and a dial stop's hour name
+/// (Vernon 248 on #3067).
 pub(crate) fn hour_short(quarters: usize, names: PositionNames) -> String {
     match names {
-        PositionNames::HourDown => format!("{}D", clock_quarter(bottom_quarters(quarters))),
+        PositionNames::HourDown => hour_words(quarters, names),
         _ => quarter_code(quarters),
     }
+}
+
+/// Hour Down's typed code of the hour at the top, `quarters` from 12:
+/// "6D", "7:30D". Taken as input (`stand move 6D`), never shown: "3D"
+/// reads as the 3D model (#3137).
+fn hour_down_code(quarters: usize) -> String {
+    format!("{}D", clock_quarter(bottom_quarters(quarters)))
 }
 
 /// The hour at the top, `quarters` from 12, in words in `names`: "1:30
@@ -220,10 +231,11 @@ fn pendant(p: Position) -> Option<(&'static str, &'static str)> {
 
 impl Position {
     /// The label in the names `typed` is written in, for a line that
-    /// answers a position the user typed (`stand move 6D`): "6 Down (6D)"
-    /// for 6D, "12 Up (12H)" for 12H, "Crown Right (CR, 12H)" for CR.
+    /// answers a position the user typed (`stand move 6D`): "6 Down" for
+    /// 6 Down, "12 Up (12H)" for 12H, "Crown Right (CR, 12H)" for CR.
     /// A name no convention's short name or words match, ignoring case,
-    /// spaces and punctuation, gives [`Position::display_label`].
+    /// spaces and punctuation, nor Hour Down's typed code, gives
+    /// [`Position::display_label`].
     pub fn label_as_typed(self, typed: &str) -> String {
         let key = |t: &str| -> String {
             t.chars()
@@ -234,12 +246,18 @@ impl Position {
         let k = key(typed);
         PositionNames::ALL
             .into_iter()
-            .find(|n| key(&self.short_in(*n)) == k || key(&self.words_in(*n)) == k)
+            .find(|n| {
+                key(&self.short_in(*n)) == k
+                    || key(&self.words_in(*n)) == k
+                    || (*n == PositionNames::HourDown
+                        && !self.is_typed()
+                        && top_quarters(self).is_some_and(|q| key(&hour_down_code(q)) == k))
+            })
             .map_or_else(|| self.display_label(), |n| self.label_in(n))
     }
 
-    /// The short name in `names`: "CU", "3H", "9D", "PU"; "1H30" or
-    /// "7:30D" for a 45° stop; "DU" or (Hour Up) "CH" lying flat.
+    /// The short name in `names`: "CU", "3H", "9 Down", "PU"; "1H30" or
+    /// "7:30 Down" for a 45° stop; "DU" or (Hour Up) "CH" lying flat.
     /// Typed angles' own name in every choice.
     pub fn short_in(self, names: PositionNames) -> String {
         if self.is_typed() {
@@ -273,21 +291,29 @@ impl Position {
     }
 
     /// The label as the app and the text report show it in `names`: the
-    /// words with the short name, "9 Down (9D)". Crown keeps
+    /// words with the short name, "3 Up (3H)"; the words alone where they
+    /// are the short name, "9 Down" (#3137). Crown keeps
     /// [`Position::display_label`], "Crown Up (CU, 3H)", as before.
     /// Typed angles' own name in every choice.
     pub fn label_in(self, names: PositionNames) -> String {
         match names {
             _ if self.is_typed() => self.display_label(),
             PositionNames::Crown => self.display_label(),
-            n => format!("{} ({})", self.words_in(n), self.short_in(n)),
+            n => {
+                let (words, short) = (self.words_in(n), self.short_in(n));
+                if words == short {
+                    words
+                } else {
+                    format!("{words} ({short})")
+                }
+            }
         }
     }
 
     /// The label the Dynamic Poise table and report give a stop in
     /// `names`: by the hour at the top in Crown, "Crown Down (9H)", as its
     /// stand is turned ([`Position::label`], Hugh on #2128); another
-    /// choice's own label, "3 Down (3D)".
+    /// choice's own label, "3 Down".
     pub fn poise_label_in(self, names: PositionNames) -> String {
         match names {
             PositionNames::Crown => self.label(),
@@ -306,7 +332,7 @@ impl Position {
     }
 
     /// The position's other names, once each, for a hover: "Also: 3 Up,
-    /// 9 Down, Pendant Up, 9D, PU" for crown up in Crown; none where it
+    /// 9 Down, Pendant Up, 9 Down, PU" for crown up in Crown; none where it
     /// has no other. A name its label in `names` already holds, "3H" in
     /// "Crown Up (CU, 3H)", is not given again (Hugh on #1994).
     pub fn also_in(self, names: PositionNames) -> Option<String> {
@@ -333,7 +359,7 @@ pub(crate) fn also(shown: &[String], words: [String; 4], shorts: [String; 4]) ->
 
 impl crate::session::Finding {
     /// The finding with the position of its recording named in `names`:
-    /// "… in 1:30 Down (1:30D) (w_1H30.wav)"; Crown's as before, "… in
+    /// "… in 1:30 Down (w_1H30.wav)"; Crown's as before, "… in
     /// Crown Down (9H) (…)". Other findings as they are.
     pub fn named_in(&self, readings: &[crate::session::Reading], names: PositionNames) -> Self {
         let mut f = self.clone();
@@ -362,22 +388,18 @@ pub(crate) fn top_half_hours(deg: f64) -> usize {
 
 /// The hour at the top `deg` names, short, as the Dynamic Poise picture
 /// marks it in `names` (#2940): Witschi's "3H", or in Hour Down the hour
-/// at the bottom, "9D", which has no H.
+/// at the bottom in words, "9 Down", which has no H (#3137).
 pub fn hour_short_in(deg: f64, names: PositionNames) -> String {
     hour_short(top_half_hours(deg) * 2, names)
 }
 
 /// The hour at the top `deg` names, as the Dynamic Poise words say it in
-/// `names` (#2940): "3H at the top"; in Hour Down the hour at the bottom
-/// in full, "9 Down (9D)", and no "at the bottom" beside it, as the D says
-/// it (Hugh on #2940).
+/// `names` (#2940): "3H at the top"; in Hour Down the hour at the bottom,
+/// "9 Down", and no "at the bottom" beside it, as "Down" says it (Hugh on
+/// #2940).
 pub fn hour_at_top_in(deg: f64, names: PositionNames) -> String {
     match names {
-        PositionNames::HourDown => format!(
-            "{} ({})",
-            hour_words(top_half_hours(deg) * 2, names),
-            hour_short_in(deg, names)
-        ),
+        PositionNames::HourDown => hour_short_in(deg, names),
         _ => format!("{} at the top", hour_short_in(deg, names)),
     }
 }
@@ -388,9 +410,9 @@ impl PositionNames {
     /// position's label as [`PositionNames::rename`] gives it, and in Hour
     /// Down each hour at the top by its hour at the bottom, with no H
     /// (#2940, Hugh's ruling there). "Heavy spot hangs lowest with 6H at
-    /// the top" reads "Heavy spot hangs lowest in 12 Down (12D)"; "At 6H
-    /// the amplitude" reads "At 12 Down (12D) the amplitude"; "Fastest
-    /// 3H" reads "Fastest 9D". As it is in the other three.
+    /// the top" reads "Heavy spot hangs lowest in 12 Down"; "At 6H the
+    /// amplitude" reads "At 12 Down the amplitude"; "Fastest 3H" reads
+    /// "Fastest 9 Down". As it is in the other three.
     pub fn poise_text(self, text: &str) -> String {
         let text = self.rename(text);
         if self != PositionNames::HourDown {
@@ -410,10 +432,8 @@ impl PositionNames {
                     out.truncate(head.len());
                     out.push_str(" in ");
                 }
-                out.push_str(&hour_at_top_in(deg, self));
-            } else {
-                out.push_str(&hour_short_in(deg, self));
             }
+            out.push_str(&hour_at_top_in(deg, self));
             rest = after;
         }
         out.push_str(rest);

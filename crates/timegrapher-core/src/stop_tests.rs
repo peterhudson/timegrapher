@@ -13,32 +13,32 @@ use PositionNames::{Crown, HourDown, HourUp, Pendant};
 /// Crown, Hour Up and Pendant, and the label in Hour Down.
 const NEW: [(usize, &str, &str); 24] = [
     // 16 stops: 22.5° apart.
-    (3, "12:45 Up (12H45)", "6:45 Down (6:45D)"),
-    (9, "2:15 Up (2H15)", "8:15 Down (8:15D)"),
-    (15, "3:45 Up (3H45)", "9:45 Down (9:45D)"),
-    (21, "5:15 Up (5H15)", "11:15 Down (11:15D)"),
-    (27, "6:45 Up (6H45)", "12:45 Down (12:45D)"),
-    (33, "8:15 Up (8H15)", "2:15 Down (2:15D)"),
-    (39, "9:45 Up (9H45)", "3:45 Down (3:45D)"),
-    (45, "11:15 Up (11H15)", "5:15 Down (5:15D)"),
+    (3, "12:45 Up (12H45)", "6:45 Down"),
+    (9, "2:15 Up (2H15)", "8:15 Down"),
+    (15, "3:45 Up (3H45)", "9:45 Down"),
+    (21, "5:15 Up (5H15)", "11:15 Down"),
+    (27, "6:45 Up (6H45)", "12:45 Down"),
+    (33, "8:15 Up (8H15)", "2:15 Down"),
+    (39, "9:45 Up (9H45)", "3:45 Down"),
+    (45, "11:15 Up (11H15)", "5:15 Down"),
     // 12 stops: 30° apart.
-    (4, "1 Up (1H)", "7 Down (7D)"),
-    (8, "2 Up (2H)", "8 Down (8D)"),
-    (16, "4 Up (4H)", "10 Down (10D)"),
-    (20, "5 Up (5H)", "11 Down (11D)"),
-    (28, "7 Up (7H)", "1 Down (1D)"),
-    (32, "8 Up (8H)", "2 Down (2D)"),
-    (40, "10 Up (10H)", "4 Down (4D)"),
-    (44, "11 Up (11H)", "5 Down (5D)"),
+    (4, "1 Up (1H)", "7 Down"),
+    (8, "2 Up (2H)", "8 Down"),
+    (16, "4 Up (4H)", "10 Down"),
+    (20, "5 Up (5H)", "11 Down"),
+    (28, "7 Up (7H)", "1 Down"),
+    (32, "8 Up (8H)", "2 Down"),
+    (40, "10 Up (10H)", "4 Down"),
+    (44, "11 Up (11H)", "5 Down"),
     // Other quarter hours, on and off the half hours:
-    (1, "12:15 Up (12H15)", "6:15 Down (6:15D)"),
-    (2, "12:30 Up (12H30)", "6:30 Down (6:30D)"),
-    (5, "1:15 Up (1H15)", "7:15 Down (7:15D)"),
-    (7, "1:45 Up (1H45)", "7:45 Down (7:45D)"),
-    (10, "2:30 Up (2H30)", "8:30 Down (8:30D)"),
-    (11, "2:45 Up (2H45)", "8:45 Down (8:45D)"),
-    (13, "3:15 Up (3H15)", "9:15 Down (9:15D)"),
-    (14, "3:30 Up (3H30)", "9:30 Down (9:30D)"),
+    (1, "12:15 Up (12H15)", "6:15 Down"),
+    (2, "12:30 Up (12H30)", "6:30 Down"),
+    (5, "1:15 Up (1H15)", "7:15 Down"),
+    (7, "1:45 Up (1H45)", "7:45 Down"),
+    (10, "2:30 Up (2H30)", "8:30 Down"),
+    (11, "2:45 Up (2H45)", "8:45 Down"),
+    (13, "3:15 Up (3H15)", "9:15 Down"),
+    (14, "3:30 Up (3H30)", "9:30 Down"),
 ];
 
 /// On the half hours the quarter-hour code is exactly Witschi's
@@ -65,7 +65,7 @@ fn each_new_stop_is_named_in_all_four_choices() {
     }
     let s = Stop::Position(Position::at_quarters(3));
     assert_eq!(s.short_in(Crown), "12H45");
-    assert_eq!(s.short_in(HourDown), "6:45D");
+    assert_eq!(s.short_in(HourDown), "6:45 Down");
     assert_eq!(s.words_in(HourUp), "12:45 Up");
     assert_eq!(s.code().as_deref(), Some("12H45"));
 }
@@ -75,8 +75,8 @@ fn each_new_stop_is_named_in_all_four_choices() {
 #[test]
 fn a_dial_stops_hover_names_the_other_choices_once() {
     let s = Stop::Position(Position::at_quarters(3));
-    assert_eq!(s.also_in(Crown).as_deref(), Some("Also: 6:45 Down, 6:45D"));
-    assert_eq!(s.also_in(HourUp).as_deref(), Some("Also: 6:45 Down, 6:45D"));
+    assert_eq!(s.also_in(Crown).as_deref(), Some("Also: 6:45 Down"));
+    assert_eq!(s.also_in(HourUp).as_deref(), Some("Also: 6:45 Down"));
     assert_eq!(
         s.also_in(HourDown).as_deref(),
         Some("Also: 12:45 Up, 12H45")

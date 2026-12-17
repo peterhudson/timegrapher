@@ -207,7 +207,7 @@ fn a_held_jog_the_minus_way_ticks_that_way() {
     assert!(position(&bus, HIGH) + tap < start, "below the tap");
 }
 
-/// The pictures: two per role, each swinging its own way from 6D.
+/// The pictures: two per role, each swinging its own way from 6 Down.
 #[test]
 fn which_motors_pictures_swing_each_way_of_each_role() {
     let roles: Vec<Role> = Saw::ALL.iter().map(|s| s.role()).collect();

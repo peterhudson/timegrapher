@@ -209,7 +209,7 @@ impl LargestBeatError {
     }
 
     /// [`Self::words`] with its position named in `names` (#1994), "0.45
-    /// ms in 9 Down (9D)".
+    /// ms in 9 Down".
     pub fn words_in(self, names: crate::position_names::PositionNames) -> String {
         self.words_pm_in(None, names)
     }

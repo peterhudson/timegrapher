@@ -376,8 +376,8 @@ fn stand(rot: (f64, f64), tilt: (f64, f64)) -> Stand {
     .unwrap()
 }
 
-/// #3030's table: 6D at rest, 3D 90° clockwise, 12D 180°, 9D 90°
-/// anticlockwise, dial up and down from 3D by tilt ±90°.
+/// #3030's table: 6 Down at rest, 3 Down 90° clockwise, 12 Down 180°, 9 Down 90°
+/// anticlockwise, dial up and down from 3 Down by tilt ±90°.
 #[test]
 fn the_positions_sit_at_the_specs_angles() {
     let s = stand((-170.0, 180.0), (-100.0, 100.0));
@@ -387,10 +387,10 @@ fn the_positions_sit_at_the_specs_angles() {
         rotation_deg,
     };
     assert_eq!(REST, Position::H12);
-    assert_eq!(at(Position::H12), a(0.0, 0.0)); // 6D
-    assert_eq!(at(Position::H9), a(0.0, 90.0)); // 3D
-    assert_eq!(at(Position::H6), a(0.0, 180.0)); // 12D
-    assert_eq!(at(Position::H3), a(0.0, -90.0)); // 9D
+    assert_eq!(at(Position::H12), a(0.0, 0.0)); // 6 Down
+    assert_eq!(at(Position::H9), a(0.0, 90.0)); // 3 Down
+    assert_eq!(at(Position::H6), a(0.0, 180.0)); // 12 Down
+    assert_eq!(at(Position::H3), a(0.0, -90.0)); // 9 Down
     assert_eq!(at(Position::CH), a(90.0, 90.0));
     assert_eq!(at(Position::CB), a(-90.0, 90.0));
 }
@@ -420,7 +420,7 @@ fn rotations_follow_the_poses_turns() {
 }
 
 /// Where an angle can be reached two ways, the one inside the limits:
-/// 12D is +180° with room clockwise, −180° with room anticlockwise.
+/// 12 Down is +180° with room clockwise, −180° with room anticlockwise.
 #[test]
 fn a_position_is_taken_the_way_inside_the_limits() {
     let cw = stand((-85.0, 265.0), (-100.0, 100.0));
@@ -431,7 +431,7 @@ fn a_position_is_taken_the_way_inside_the_limits() {
     assert_eq!(acw.angles(Position::H3).unwrap().rotation_deg, -90.0);
 }
 
-/// Lying flat with 3D (rotation +90°) out of reach, from 9D (−90°) with
+/// Lying flat with 3 Down (rotation +90°) out of reach, from 9 Down (−90°) with
 /// the tilt reversed: turned half round, the same tilt faces the other
 /// way.
 #[test]
@@ -458,10 +458,10 @@ fn turned(v: [f64; 3], axis: [f64; 3], deg: f64) -> [f64; 3] {
 }
 
 /// Where the stand at `a` puts a direction fixed in the watch, given at
-/// rest (6D). Frame: +X to the user's right, +Y away from the user, +Z
-/// up; at 6D the dial faces −Y with 12 at +Z and the crown (3) at +X.
+/// rest (6 Down). Frame: +X to the user's right, +Y away from the user, +Z
+/// up; at 6 Down the dial faces −Y with 12 at +Z and the crown (3) at +X.
 /// The tilt turns first, about the watch's 12–6 line (+Z at rest), its +
-/// the way that faces the dial up at 3D; the rotation servo carries it
+/// the way that faces the dial up at 3 Down; the rotation servo carries it
 /// and turns clockwise as you look at the dial, about +Y.
 pub(crate) fn posed(a: Angles, v: [f64; 3]) -> [f64; 3] {
     let tilted = turned(v, [0.0, 0.0, -1.0], a.tilt_deg);
@@ -476,12 +476,12 @@ fn near(a: [f64; 3], b: [f64; 3]) -> bool {
 /// with the crown toward the clamp, each upright faces the user with its
 /// own hour at the top, DU faces the dial up and DD down. It fails on
 /// the old lying ways (rotation 0, which face the dial sideways) and on
-/// a 9D way whose tilt is not reversed.
+/// a 9 Down way whose tilt is not reversed.
 #[test]
 fn the_lying_ways_face_the_dial_up_and_down() {
     const DIAL: [f64; 3] = [0.0, -1.0, 0.0];
     const UP: [f64; 3] = [0.0, 0.0, 1.0];
-    // At rest: 6D faces the user, crown at the right, 12 at the top.
+    // At rest: 6 Down faces the user, crown at the right, 12 at the top.
     assert!(near(posed(ways(REST)[0], DIAL), DIAL));
     assert!(near(posed(ways(REST)[0], [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]));
     for p in Position::TEN {
@@ -511,8 +511,8 @@ fn the_lying_ways_face_the_dial_up_and_down() {
     }
 }
 
-/// Tilt to one side of level reaches both lying positions: from 3D with
-/// tilt up to +90°, from 3D and 9D with tilt down to −90°.
+/// Tilt to one side of level reaches both lying positions: from 3 Down with
+/// tilt up to +90°, from 3 Down and 9 Down with tilt down to −90°.
 #[test]
 fn one_side_of_tilt_reaches_both_lying_positions() {
     let rot = (-135.0, 180.0);
@@ -535,7 +535,7 @@ fn one_side_of_tilt_reaches_both_lying_positions() {
 }
 
 /// The reach check names each position the limits miss, the servo and
-/// the angle it needs: limits stopping at ±170° miss 12D (180°).
+/// the angle it needs: limits stopping at ±170° miss 12 Down (180°).
 #[test]
 fn the_reach_check_names_what_the_limits_miss() {
     let s = stand((-170.0, 170.0), (-100.0, 100.0));
@@ -560,7 +560,7 @@ fn the_reach_check_names_what_the_limits_miss() {
         [(Position::CH, Role::Tilt), (Position::CB, Role::Tilt)]
     );
     assert_eq!(missed[0].need_deg, 90.0);
-    // The owner's 315° of rotation from 6D reaches every stop.
+    // The owner's 315° of rotation from 6 Down reaches every stop.
     assert!(stand((-45.0, 270.0), (-90.0, 90.0)).unreached().is_empty());
 }
 

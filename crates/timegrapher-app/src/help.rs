@@ -694,7 +694,7 @@ pub fn poise_turn(names: Names) -> &'static str {
 
 /// The eight stops of a Dynamic Poise test as `names` names them, from
 /// where it begins: "from 9H at the top: 9H, 7H30 … and 10H30", or in Hour
-/// Down "from 3 Down (3D): 3D, 1:30D … and 4:30D".
+/// Down "from 3 Down: 3 Down, 1:30 Down … and 4:30 Down".
 fn poise_stops(names: Names) -> String {
     use timegrapher_core::position_names::hour_short_in;
     use timegrapher_core::session::Position;
@@ -713,7 +713,7 @@ fn poise_stops(names: Names) -> String {
 
 /// Where a Dynamic Poise test begins, the first of the stops in the order
 /// the test turns them, as the help, the pane's about text and New Test's
-/// hover name it: "9H at the top", or "3 Down (3D)" in Hour Down (core
+/// hover name it: "9H at the top", or "3 Down" in Hour Down (core
 /// `hour_at_top_in`, #2940).
 pub fn poise_first_stop(names: Names) -> String {
     use timegrapher_core::session::Position;
@@ -1201,8 +1201,8 @@ mod tests {
     fn the_dynamic_poise_help_names_hour_down_stops_as_the_pane_does() {
         let down = dynamic_poise(Names::HourDown);
         for line in [
-            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, 12D, \
-             10:30D, 9D, 7:30D, 6D and 4:30D.",
+            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
+             12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down and 4:30 Down.",
             "- The banner says which position to turn the watch to, and before the first is \
              in it gives the amplitude so far.",
             "- The picture has each rate at the hour that was at the bottom, with its ±.",

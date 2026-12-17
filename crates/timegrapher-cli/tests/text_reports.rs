@@ -597,7 +597,7 @@ fn a_second_session_into_one_folder_leaves_no_stale_report() {
 }
 
 /// With `--position-names hour-down` the CSV `session` writes names each
-/// row in Hour Down, "9 Down (9D)", with no crown name and no H (Vernon
+/// row in Hour Down, "9 Down", with no crown name and no H (Vernon
 /// on #1994).
 #[test]
 fn the_csv_names_positions_as_chosen() {
@@ -610,7 +610,7 @@ fn the_csv_names_positions_as_chosen() {
     }
     let doc = session_with(&dir, &toml, &["--position-names", "hour-down"]);
     let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
-    assert!(csv.contains("\n9 Down (9D),"), "{csv}");
+    assert!(csv.contains("\n9 Down,"), "{csv}");
     let rows: Vec<&str> = csv
         .lines()
         .filter_map(|l| l.split(',').next())
@@ -624,7 +624,7 @@ fn the_csv_names_positions_as_chosen() {
 
 /// With `--position-names hour-down` a Dynamic Poise session's reports
 /// (the text, the CSV and report.html) name no hour with an H: the fit's
-/// words say the hour at the bottom, "12 Down (12D)" for 6H at the top
+/// words say the hour at the bottom, "12 Down" for 6H at the top
 /// (#2940, Hugh's ruling there). Crown's keep the hour at the top.
 #[test]
 fn a_poise_sessions_reports_name_no_h_in_hour_down() {
@@ -660,12 +660,12 @@ fn a_poise_sessions_reports_name_no_h_in_hour_down() {
     for (name, t) in [("text", text), ("csv", csv)] {
         assert!(!h_code(t), "{name}: {t}");
         assert!(!t.contains("at the top"), "{name}: {t}");
-        assert!(flat(t).contains("(nearest 12 Down (12D))"), "{name}: {t}");
+        assert!(flat(t).contains("(nearest 12 Down)"), "{name}: {t}");
     }
     let poise = &html[html.find("<h3>Dynamic Poise").expect("a poise section")..];
     let poise = &poise[..poise.find("</p>").unwrap()];
     assert!(!h_code(poise), "{poise}");
-    assert!(poise.contains("12 Down (12D)"), "{poise}");
+    assert!(poise.contains("12 Down"), "{poise}");
 }
 
 /// A session holding typed angles (a My List test's stops, #3062 step

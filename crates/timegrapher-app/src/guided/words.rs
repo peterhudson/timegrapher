@@ -26,7 +26,7 @@ impl Kind {
     }
 
     /// A position's row label as shown in `names` (#1994): in Crown,
-    /// [`Kind::row_label`]; another choice's own, "9 Down (9D)". Core's
+    /// [`Kind::row_label`]; another choice's own, "9 Down". Core's
     /// labels, as its text report gives them.
     pub fn shown_label(self, p: session::Position, names: Names) -> String {
         match self {

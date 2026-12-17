@@ -520,8 +520,8 @@ fn jog_hints_say_as_seen_from_the_front_and_name_positions_as_the_user_does() {
     );
     assert_eq!(
         tilt[1].1,
-        "Tilt the watch so the clamp comes toward you (↑ key). At 6D the dial turns to face \
-         your left; at 3D, to face up."
+        "Tilt the watch so the clamp comes toward you (↑ key). At 6 Down the dial turns to face \
+         your left; at 3 Down, to face up."
     );
     let crown = jogs(PositionNames::Crown);
     assert!(

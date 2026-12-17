@@ -335,7 +335,7 @@ impl Position {
     }
 
     /// Any of Witschi's names, the common ones (DU, DD, CU, CD, CL, CR),
-    /// the pendant ones (PU, PD, PL, PR), the hour down ones (9D, 7:30D)
+    /// the pendant ones (PU, PD, PL, PR), the hour down ones (9 Down, 7:30 Down)
     /// or the words ("crown left", "9 down", "3 up"),
     /// ignoring case, spaces, hyphens and underscores.
     pub fn parse(s: &str) -> Option<Position> {
