@@ -90,7 +90,7 @@ fn no_name_shown_is_a_d_code() {
     for p in stops {
         for n in PositionNames::ALL {
             let mut shown = vec![p.short_in(n), p.words_in(n), p.label_in(n)];
-            shown.push(p.poise_label_in(n));
+            shown.extend([p.poise_label_in(n), p.tag_in(n)]);
             shown.extend(p.also_in(n));
             for s in shown {
                 assert!(!has_d_code(&s), "{p:?} in {n:?}: {s}");
@@ -105,6 +105,23 @@ fn no_name_shown_is_a_d_code() {
     assert_eq!(P::H6.short_in(HourDown), "12 Down");
     assert_eq!(P::parse("12D"), Some(P::H6));
     assert_eq!(P::H6.label_as_typed("12D"), "12 Down");
+}
+
+/// A strip stretch too narrow for its name is tagged with the hour alone
+/// in Hour Down upright, and with the short name everywhere else (Hugh
+/// 197 on #3254).
+#[test]
+fn a_narrow_stretch_is_tagged_by_the_hour_alone_in_hour_down() {
+    assert_eq!(P::H3.tag_in(HourDown), "9");
+    assert_eq!(P::H6.tag_in(HourDown), "12");
+    assert_eq!(P::H1h30.tag_in(HourDown), "7:30");
+    assert_eq!(P::CH.tag_in(HourDown), "DU");
+    assert_eq!(P::CB.tag_in(HourDown), "DD");
+    for p in P::TEN {
+        for n in [Crown, HourUp, Pendant] {
+            assert_eq!(p.tag_in(n), p.short_in(n), "{p:?} in {n:?}");
+        }
+    }
 }
 
 /// The label is the words with the short name, or the words alone where

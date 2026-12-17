@@ -333,7 +333,12 @@ fn names_tiles(ui: &mut egui::Ui, names: &mut Names) {
         .collect();
     let words: Vec<(&str, &str, &str)> = words.iter().map(|w| (w.0, w.1, w.2.as_str())).collect();
     let picked = Names::ALL.iter().position(|n| n == names).unwrap_or(0);
-    let h = theme::READINGS_CARD_H;
+    // As tall as the tallest card, its buttons wrapped (#3254).
+    let more = Names::ALL
+        .iter()
+        .map(|n| super::listen_card::six_rows_past(ui.painter(), super::POSITION_W, *n))
+        .fold(0.0, f32::max);
+    let h = theme::READINGS_CARD_H + more;
     // A tile is never wider than the card in it.
     let most_w = super::POSITION_W + 2.0 * TILE_GAP;
     let cols = names_columns(ui.available_width());

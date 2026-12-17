@@ -315,6 +315,19 @@ impl Position {
         (short != self.words_in(names)).then_some(short)
     }
 
+    /// The tag a stretch too narrow for its name shows in `names`: the
+    /// hour alone in Hour Down upright, "9", "7:30", as a bare hour can't
+    /// read as the 3D model and every Hour Down hour is "Down" (Hugh 197
+    /// on #3254); the short name elsewhere, "CU", "3H", "DU".
+    pub fn tag_in(self, names: PositionNames) -> String {
+        match top_quarters(self) {
+            Some(q) if names == PositionNames::HourDown && !self.is_typed() => {
+                clock_quarter(bottom_quarters(q))
+            }
+            _ => self.short_in(names),
+        }
+    }
+
     /// The label the Dynamic Poise table and report give a stop in
     /// `names`: by the hour at the top in Crown, "Crown Down (9H)", as its
     /// stand is turned ([`Position::label`], Hugh on #2128); another
@@ -337,7 +350,7 @@ impl Position {
     }
 
     /// The position's other names, once each, for a hover: "Also: 3 Up,
-    /// 9 Down, Pendant Up, 9 Down, PU" for crown up in Crown; none where it
+    /// 9 Down, Pendant Up, PU" for crown up in Crown; none where it
     /// has no other. A name its label in `names` already holds, "3H" in
     /// "Crown Up (CU, 3H)", is not given again (Hugh on #1994).
     pub fn also_in(self, names: PositionNames) -> Option<String> {

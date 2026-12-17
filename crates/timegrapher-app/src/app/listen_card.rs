@@ -104,8 +104,12 @@ impl TimegrapherApp {
     /// the picture centred on it need room between its title and its two
     /// rows of buttons (Hugh on #1745). Every card in the row takes it.
     pub(super) fn readings_card_h(&self, ctx: &egui::Context) -> f32 {
+        // Button rows past the card's own, as last drawn (#3254).
+        let more: f32 = ctx
+            .data(|d| d.get_temp(egui::Id::new(ROWS_PAST)))
+            .unwrap_or(0.0);
         if !self.card_ten() {
-            return theme::READINGS_CARD_H;
+            return theme::READINGS_CARD_H + more;
         }
         let name = ctx.fonts_mut(|f| f.row_height(&theme::semibold(POSITION_NAME_TEN_PT)));
         let text = name.max(POSITION_PIC_TEN);
@@ -118,7 +122,8 @@ impl TimegrapherApp {
             + past
             + text
             + 2.0 * POSITION_ROW_TEN
-            + 3.0 * POSITION_TEN_GAP;
+            + 3.0 * POSITION_TEN_GAP
+            + more;
         need.max(theme::READINGS_CARD_H)
     }
 
@@ -139,10 +144,28 @@ impl TimegrapherApp {
         };
         let pal = theme::pal(ui);
         let here = self.shown_position();
-        let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
+        let mut rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
         let settle = settle_hint(self.bench.session.settle_len());
         let codes = position_codes(here, self.position_names);
         let ten = self.card_ten();
+        // The six buttons' tracks, wrapped to more rows where their codes
+        // need it (Hugh 197 on #3254); the card's rows above them shift up.
+        let six = position_tracks(
+            rows.controls,
+            position_rows(
+                ui.painter(),
+                rows.controls.width(),
+                &Position::ALL,
+                self.position_names,
+            ),
+            POSITION_TEN_GAP,
+        );
+        if compact {
+            note_rows_past(ui, 0.0);
+        } else if !ten {
+            note_rows_past(ui, rows.controls.top() - six[0].top());
+            rows.controls = six[0].union(rows.controls);
+        }
         let side = if compact {
             POSITION_PIC_COMPACT
         } else if ten {
@@ -178,13 +201,14 @@ impl TimegrapherApp {
         self.position_caption(ui, rows.title);
         self.position_lines(ui, &rows, pic, &codes);
         // The six buttons, a segmented control across the card.
-        let track = rows.controls;
-        painter.rect_filled(
-            track,
-            egui::CornerRadius::same(theme::CONTROL_RADIUS),
-            pal.control,
-        );
-        let picked = self.position_buttons(ui, &[(track, &Position::ALL)], &settle);
+        for track in &six {
+            painter.rect_filled(
+                *track,
+                egui::CornerRadius::same(theme::CONTROL_RADIUS),
+                pal.control,
+            );
+        }
+        let picked = self.position_buttons(ui, &[(&six, &Position::ALL)], &settle);
         if let Some(p) = picked {
             if p != self.bench.take.position {
                 self.pick_position(p);
@@ -253,8 +277,22 @@ impl TimegrapherApp {
                 egui::pos2(rows.inner.right(), bottom),
             )
         };
-        let second = row(foot);
-        let first = row(second.top() - POSITION_TEN_GAP);
+        // Each set's rows, wrapped where their codes need it (Hugh 197 on
+        // #3254): the 45° stops at the foot, the six above them.
+        let width = rows.inner.width();
+        let lines = |ps: &[Position]| position_rows(ui.painter(), width, ps, self.position_names);
+        let (n_six, n_four) = (lines(&Position::ALL), lines(&Position::HALF_HOURS));
+        let fours = position_tracks(row(foot), n_four, POSITION_TEN_GAP);
+        let sixes = position_tracks(
+            row(fours[0].top() - POSITION_TEN_GAP),
+            n_six,
+            POSITION_TEN_GAP,
+        );
+        note_rows_past(
+            ui,
+            (n_six + n_four - 2) as f32 * (POSITION_ROW_TEN + POSITION_TEN_GAP),
+        );
+        let first = sixes[0];
         // The name and code on one line, centred between the title and the
         // buttons and clear of both by the gap between the buttons' two
         // rows; the card is tall enough for it ([`Self::readings_card_h`]).
@@ -314,16 +352,16 @@ impl TimegrapherApp {
         };
         painter.galley(at, name, pal.text);
         painter.galley(codes_at, codes, pal.text_secondary);
-        for track in [first, second] {
+        for track in sixes.iter().chain(&fours) {
             ui.painter().rect_filled(
-                track,
+                *track,
                 egui::CornerRadius::same(theme::CONTROL_RADIUS),
                 pal.control,
             );
         }
         let picked = self.position_buttons(
             ui,
-            &[(first, &Position::ALL), (second, &Position::HALF_HOURS)],
+            &[(&sixes, &Position::ALL), (&fours, &Position::HALF_HOURS)],
             settle,
         );
         if let Some(p) = picked {
@@ -444,7 +482,7 @@ impl TimegrapherApp {
         };
         ui.interact(code, ui.id().with("position code"), egui::Sense::hover())
             .on_hover_text(with_also(
-                with_codes(here.name_in(self.position_names), &codes),
+                super::position::with_codes(here.name_in(self.position_names), codes),
                 here.also_in(self.position_names),
             ));
         // The six or ten in one pop-up; their keys still pick them. Where
@@ -500,19 +538,19 @@ impl TimegrapherApp {
         }
     }
 
-    /// The position buttons across each of the Current Position card's
-    /// tracks, the positions given spread evenly along it, each with a bar
-    /// filling as that position is heard; the one clicked, where the
+    /// The position buttons across the Current Position card's tracks,
+    /// each set of positions spread evenly along its own tracks, each with
+    /// a bar filling as that position is heard; the one clicked, where the
     /// position can be set.
     fn position_buttons(
         &self,
         ui: &mut egui::Ui,
-        tracks: &[(egui::Rect, &[Position])],
+        sets: &[(&[egui::Rect], &[Position])],
         settle: &str,
     ) -> Option<Position> {
-        let buttons = tracks
+        let buttons = sets
             .iter()
-            .flat_map(|&(track, ps)| position_button_rects(track, ps));
+            .flat_map(|&(tracks, ps)| position_button_rects(tracks, ps));
         let mut picked = None;
         for (p, r) in buttons {
             if self.position_button(ui, p, r, settle) {
@@ -582,7 +620,7 @@ impl TimegrapherApp {
             let tip = format!(
                 "{} · key {}. {} heard, settled and not masked; the bar is full at Each \
                  Position's {} (Positions Test)",
-                with_codes(
+                super::position::with_codes(
                     p.name_in(self.position_names),
                     &position_codes(p, self.position_names).replace(" · ", ", ")
                 ),
@@ -2497,6 +2535,9 @@ fn compact_caption(ui: &mut egui::Ui, rect: egui::Rect, caption: &str) {
 /// The memory of how far the 10 card's title row, as drawn, runs past
 /// its row, points.
 const TITLE_PAST: &str = "position title past its row";
+/// The id of how much taller the position buttons' rows made the card
+/// than its own rows, points, as last drawn (Hugh 197 on #3254).
+const ROWS_PAST: &str = "position rows past the card's";
 
 /// The arrowless Wind box's hover, saying what a click does.
 const WIND_CLICK: &str = "Click to set the wind.";
@@ -2916,8 +2957,12 @@ pub(super) fn position_preview(ui: &egui::Ui, card: egui::Rect, names: super::po
     let pal = theme::pal(ui);
     let painter = ui.painter();
     painter.rect_filled(card, egui::CornerRadius::same(theme::CARD_RADIUS), pal.card);
-    let rows = CardRows::of(card);
+    let mut rows = CardRows::of(card);
     let here = Position::CrownUp;
+    // The six wrapped as the card wraps them (Hugh 197 on #3254).
+    let n = position_rows(painter, rows.controls.width(), &Position::ALL, names);
+    let tracks = position_tracks(rows.controls, n, POSITION_TEN_GAP);
+    rows.controls = tracks[0].union(rows.controls);
     painter.text(
         rows.title.left_center(),
         egui::Align2::LEFT_CENTER,
@@ -2934,10 +2979,11 @@ pub(super) fn position_preview(ui: &egui::Ui, card: egui::Rect, names: super::po
         crate::icons::watch(painter, pic, lying, pal.positions, pal.text, pal.card);
     }
     paint_position_lines(ui, &rows, pic, (here, names), &position_codes(here, names));
-    let track = rows.controls;
     let radius = egui::CornerRadius::same(theme::CONTROL_RADIUS);
-    painter.rect_filled(track, radius, pal.control);
-    for (p, r) in position_button_rects(track, &Position::ALL) {
+    for track in &tracks {
+        painter.rect_filled(*track, radius, pal.control);
+    }
+    for (p, r) in position_button_rects(&tracks, &Position::ALL) {
         let (fill, ink) = match p == here {
             true => (pal.positions, theme::ON_TEAL),
             false => (Color32::TRANSPARENT, pal.text),
@@ -2951,16 +2997,87 @@ pub(super) fn position_preview(ui: &egui::Ui, card: egui::Rect, names: super::po
     }
 }
 
-/// Each of `ps`' buttons along `track`, in turn: the card's and its
-/// preview's.
-fn position_button_rects(
-    track: egui::Rect,
+/// Keeps how much taller the position buttons' rows make the card,
+/// `past`, for [`TimegrapherApp::readings_card_h`], drawing again when it
+/// changes.
+fn note_rows_past(ui: &egui::Ui, past: f32) {
+    let id = egui::Id::new(ROWS_PAST);
+    if ui.data(|d| d.get_temp::<f32>(id)) != Some(past) {
+        ui.data_mut(|d| d.insert_temp(id, past));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// How much taller the six buttons' rows make a Current Position card
+/// `card_w` wide in `names` than its own rows, points: none where they fit
+/// one row (Hugh 197 on #3254).
+pub(super) fn six_rows_past(
+    painter: &egui::Painter,
+    card_w: f32,
+    names: super::position::Names,
+) -> f32 {
+    let width = card_w - 2.0 * f32::from(theme::CARD_PADDING);
+    let n = position_rows(painter, width, &Position::ALL, names);
+    (n - 1) as f32 * (theme::CONTROL_H + POSITION_TEN_GAP)
+}
+
+/// A position button's code size, points: never smaller (Hugh 197 on
+/// #3254).
+pub(super) const POSITION_CODE_PT: f32 = 12.0;
+/// Room each side of a position button's code, points.
+const POSITION_CODE_PAD: f32 = 6.0;
+
+/// How many rows `ps`' buttons take on a track `width` wide in `names`:
+/// one where every code fits its share at [`POSITION_CODE_PT`], as
+/// before; else as few as let the widest code fit, never set smaller, as
+/// Hour Down's "12 Down" needs (Hugh 197 on #3254).
+fn position_rows(
+    painter: &egui::Painter,
+    width: f32,
     ps: &[Position],
-) -> impl Iterator<Item = (Position, egui::Rect)> + '_ {
-    let w = (track.width() - 4.0) / ps.len() as f32;
+    names: super::position::Names,
+) -> usize {
+    let font = egui::FontId::proportional(POSITION_CODE_PT);
+    let widest = ps
+        .iter()
+        .map(|p| {
+            let code = p.code_in(names).to_string();
+            painter
+                .layout_no_wrap(code, font.clone(), Color32::WHITE)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let fits = |per_row: usize| widest + 2.0 * POSITION_CODE_PAD <= (width - 4.0) / per_row as f32;
+    (1..=ps.len())
+        .find(|&rows| fits(ps.len().div_ceil(rows)))
+        .unwrap_or(ps.len())
+}
+
+/// The tracks for `rows` rows of buttons, the last at `foot` and the
+/// others above it `gap` apart, top first.
+fn position_tracks(foot: egui::Rect, rows: usize, gap: f32) -> Vec<egui::Rect> {
+    (0..rows)
+        .rev()
+        .map(|i| foot.translate(Vec2::new(0.0, -(i as f32) * (foot.height() + gap))))
+        .collect()
+}
+
+/// Each of `ps`' buttons along `tracks` in turn, as many to a track as
+/// share them evenly, each the same width: the card's and its preview's.
+fn position_button_rects<'a>(
+    tracks: &'a [egui::Rect],
+    ps: &'a [Position],
+) -> impl Iterator<Item = (Position, egui::Rect)> + 'a {
+    let per_row = ps.len().div_ceil(tracks.len().max(1));
     ps.iter().enumerate().map(move |(n, &p)| {
+        let track = tracks[n / per_row];
+        let w = (track.width() - 4.0) / per_row as f32;
         let r = egui::Rect::from_min_size(
-            egui::pos2(track.left() + 2.0 + w * n as f32, track.top() + 2.0),
+            egui::pos2(
+                track.left() + 2.0 + w * (n % per_row) as f32,
+                track.top() + 2.0,
+            ),
             Vec2::new(w, track.height() - 4.0),
         )
         .shrink2(Vec2::new(1.0, 0.0));
@@ -2969,8 +3086,7 @@ fn position_button_rects(
 }
 
 /// A position button's face in `r`: its `fill`, and its `code` in `ink`
-/// centred at `code_y`, set smaller where it is wider than the button, as
-/// Hour Down's words are, "12 Down" (#3137).
+/// centred at `code_y`, at [`POSITION_CODE_PT`].
 fn paint_position_face(
     painter: &egui::Painter,
     r: egui::Rect,
@@ -2978,21 +3094,11 @@ fn paint_position_face(
     (code, ink, code_y): (&str, Color32, f32),
 ) {
     painter.rect_filled(r, egui::CornerRadius::same(theme::CONTROL_RADIUS - 1), fill);
-    let room = r.width() - 4.0;
-    let wide = painter
-        .layout_no_wrap(code.to_string(), egui::FontId::proportional(12.0), ink)
-        .size()
-        .x;
-    let pt = if wide > room {
-        12.0 * room / wide
-    } else {
-        12.0
-    };
     painter.text(
         egui::pos2(r.center().x, code_y),
         egui::Align2::CENTER_CENTER,
         code,
-        egui::FontId::proportional(pt),
+        egui::FontId::proportional(POSITION_CODE_PT),
         ink,
     );
 }
@@ -3011,16 +3117,6 @@ fn position_codes(p: Position, names: super::position::Names) -> String {
         p.code().to_string()
     } else {
         format!("{} · {}", p.code(), p.witschi())
-    }
-}
-
-/// A position's name with its codes after it, "Crown Up (CU · 3H)"; the
-/// name alone where it has none beside it, "9 Down" (#3137).
-fn with_codes(name: &str, codes: &str) -> String {
-    if codes.is_empty() {
-        name.to_string()
-    } else {
-        format!("{name} ({codes})")
     }
 }
 

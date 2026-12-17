@@ -219,7 +219,7 @@ The CLI's text names each limit as above: clockwise or anticlockwise
 `past_high_deg` and `short_of_low_deg` keep **high** for the clockwise or
 clamp-toward-you limit and **low** for the anticlockwise or
 clamp-away-from-you one. The CLI's `stand move` text names a position in
-the naming it was typed in (`move 6D` prints "To 6 Down", `move cr`
+the naming it was typed in (`move "6 down"` prints "To 6 Down", `move cr`
 prints "To Crown Right (CR, 12H)"), and JSON's `position` keeps its code.
 An agent gives a person the name in that person's Position Names setting
 (to the owner, the Hour Down name: 6 Down, 12 Down), never another code.
@@ -243,7 +243,7 @@ An agent gives a person the name in that person's Position Names setting
 | a limit, for where a hand move stopped | **how far it went**: an angle with its full turns |
 | count, raw, seam, zero (to a user) | an angle from 6 Down |
 | a position name in a style other than the person's Position Names setting (to the owner: 12H, CR and other non-Hour-Down names) | the name in their setting (to the owner: 6 Down, 3 Down, 12 Down, 9 Down, 7:30 Down …) |
-| 3D, 6D, 12D, 7:30D for a position ("3D" reads as the 3D model, #3137) | **3 Down, 6 Down, 12 Down, 7:30 Down**: in words, short or long. `stand move 6D` still takes it as typed input. |
+| 3D, 6D, 12D, 7:30D for a position ("3D" reads as the 3D model, #3137) | **3 Down, 6 Down, 12 Down, 7:30 Down**: in words, short or long. |
 | "turn the stand" for the tilt | **tilt** |
 | as you look at the dial, looking at the watch | **as seen from the front** |
 | Dial Left, Dial Right as the tilt's ways; arrows (← → ↑ ↓) as a direction | **the clamp comes toward you / goes away from you** for the tilt; **clockwise / anticlockwise, as seen from the front** for the rotation |

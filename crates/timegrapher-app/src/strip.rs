@@ -324,7 +324,8 @@ pub struct Extras<'a> {
     /// place of looking back, and a click brings one back.
     pub masking: bool,
     /// Every stretch of the take in one position, for the track: start,
-    /// end, the position's name and its code. One over the whole take
+    /// end, the position's name and the tag shown where the name won't
+    /// fit ("DU", "9"). One over the whole take
     /// while the watch stayed put.
     pub track: &'a [(f64, f64, &'a str, &'a str)],
     /// The stretches of the track that ended within their Settle: start
@@ -519,8 +520,8 @@ fn paint_density(
 }
 
 /// Write `name` along the stretch `seg` of the track `lane` from its start
-/// (`start_at` its start's place along the time), else `code` when the
-/// name doesn't fit, else nothing, in `color` on a small `plate`, so it
+/// (`start_at` its start's place along the time), else `code`, its tag,
+/// when the name doesn't fit, else nothing, in `color` on a small `plate`, so it
 /// reads the same on solid teal, faded teal or hatching. Turned a quarter,
 /// read from the top, when the track runs down.
 #[allow(clippy::too_many_arguments)]
@@ -1248,6 +1249,20 @@ impl Frame<'_> {
         })
     }
 
+    /// Over a stretch on the track: its position's name, so a stretch too
+    /// narrow for it, or for its tag, is still named (Hugh 197 on #3254).
+    fn stretch_at(&self, p: Pos2) -> Option<String> {
+        if !self.lane.contains(p) {
+            return None;
+        }
+        let t = self.g.time_at(p);
+        self.extras
+            .track
+            .iter()
+            .find(|s| t >= s.0 && t < s.1)
+            .map(|s| s.2.to_string())
+    }
+
     /// Over a painted stretch on the track: the time there.
     fn painted_at(&self, p: Pos2) -> Option<f64> {
         let t = self.g.time_at(p);
@@ -1369,7 +1384,8 @@ impl Frame<'_> {
     }
 
     /// Over a settle band on the track, what it is and how long, whatever
-    /// word fits it; over a painted stretch, the painting and the way back.
+    /// word fits it; over a painted stretch, the painting and the way back;
+    /// over any other stretch, its position's name.
     /// A right click on a painted stretch in the track's lane takes the
     /// painting off; anywhere else, on a masked stretch, it brings that
     /// back, Mask on or off.
@@ -1381,6 +1397,8 @@ impl Frame<'_> {
                 "Painted with the Position Brush. Right-click to remove the painting and bring \
                  back the positions recorded.",
             );
+        } else if let Some(name) = resp.hover_pos().and_then(|p| self.stretch_at(p)) {
+            resp.clone().on_hover_text_at_pointer(name);
         }
         input.hover_t = self.at(resp.hover_pos().filter(|p| self.g.r.contains(*p)));
         if resp.secondary_clicked() {
@@ -2575,6 +2593,86 @@ mod tests {
             }
         }
         assert!(names >= 1, "the position is named");
+    }
+
+    /// A stretch too narrow for its name shows its tag, the hour alone in
+    /// Hour Down ("9"); narrower still it shows nothing, and its hover
+    /// names it in words (Hugh 197 on #3254).
+    #[test]
+    fn a_narrow_stretch_is_tagged_or_named_on_hover() {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let view = StripView {
+            half_width_ms: 10.0,
+            span_s: 100.0,
+            horizontal: true,
+            still: false,
+            clock: false,
+        };
+        let track = [
+            (0.0, 40.0, "Crown Up (CU, 3H)", "CU"),
+            (40.0, 43.0, "9 Down", "9"),
+            (43.0, 44.0, "12 Down", "12"),
+            (44.0, f64::INFINITY, "6 Down", "6"),
+        ];
+        let extras = Extras {
+            track: &track,
+            ..Default::default()
+        };
+        let frame = |events: Vec<egui::Event>| {
+            let mut hover_t = None;
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 400.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let got = draw_strip(
+                            ui,
+                            &[],
+                            0.125,
+                            None,
+                            100.0,
+                            &view,
+                            &extras,
+                            Vec2::new(860.0, 360.0),
+                        );
+                        hover_t = got.hover_t;
+                    });
+                },
+            );
+            let texts: Vec<String> = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+            (texts, hover_t)
+        };
+        let texts = frame(vec![]).0;
+        let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
+        assert!(has(&texts, "9") && !has(&texts, "9 Down"), "{texts:?}");
+        assert!(!has(&texts, "12") && !has(&texts, "12 Down"), "{texts:?}");
+        // Where 43.5 s is, across the strip.
+        let moved = |x: f32, y: f32| egui::Event::PointerMoved(Pos2::new(x, y));
+        let x = (60..860)
+            .step_by(2)
+            .map(|x| x as f32)
+            .find(|&x| frame(vec![moved(x, 200.0)]).1.is_some_and(|t| t >= 43.5))
+            .expect("43.5 s is on the strip");
+        // Somewhere down the strip is the track: its hover names the stretch.
+        let named = (0..400).step_by(4).any(|y| {
+            frame(vec![moved(x, y as f32)]);
+            has(&frame(vec![moved(x, y as f32)]).0, "12 Down")
+        });
+        assert!(named, "the untagged stretch is named on hover");
     }
 
     /// A settle band says what it is in the word that fits it, and the

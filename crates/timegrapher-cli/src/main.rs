@@ -988,8 +988,8 @@ enum StandAction {
     /// nothing moved, when a servo reads outside its limits or the target
     /// is out of reach.
     Move {
-        /// The position: DU, DD, "12 down", "3 down", "6 down", "9 down"
-        /// (or 12D, 3D, 6D, 9D), a poise stop (1H30...), or Witschi's names.
+        /// The position: DU, DD, "12 down", "3 down", "6 down", "9 down", a
+        /// poise stop (1H30...), or Witschi's names.
         #[arg(value_parser = parse_position, conflicts_with_all = ["tilt", "rotation"], required_unless_present_any = ["tilt", "rotation"])]
         position: Option<String>,
         /// Tilt angle, degrees (0 at 6 Down, positive the way that brings the

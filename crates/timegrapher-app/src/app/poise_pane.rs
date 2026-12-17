@@ -1304,24 +1304,40 @@ fn plot_hours(
         let at = egui::pos2(x(deg), area.bottom() + 4.0);
         if lit == Some(deg.rem_euclid(360.0)) {
             let galley = painter.layout_no_wrap(hour_short_in(deg, names), small.clone(), ON_TEAL);
-            let min = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).min;
+            let min = inside(at.x, galley.size().x, area)
+                .anchor_size(at, galley.size())
+                .min;
             crate::position_lanes::lit_galley(painter, min, galley, pal);
         } else {
-            painter.text(
-                at,
-                egui::Align2::CENTER_TOP,
-                hour_short_in(deg, names),
-                small.clone(),
-                ink,
-            );
+            let galley = painter.layout_no_wrap(hour_short_in(deg, names), small.clone(), ink);
+            let min = inside(at.x, galley.size().x, area)
+                .anchor_size(at, galley.size())
+                .min;
+            painter.galley(min, galley, ink);
         }
     }
     // A dial stop being read, between the hours named: its own name, lit.
     if let Some((deg, name)) = lit.and_then(|d| Some((d, dial_stop_name(d, names)?))) {
         let at = egui::pos2(x(deg), area.bottom() + 4.0);
         let galley = painter.layout_no_wrap(name.to_owned(), small, ON_TEAL);
-        let min = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).min;
+        let min = inside(at.x, galley.size().x, area)
+            .anchor_size(at, galley.size())
+            .min;
         crate::position_lanes::lit_galley(painter, min, galley, pal);
+    }
+}
+
+/// Where a label `w` points wide, placed at `x` over or under the plot
+/// `area`, hangs from it so it stays inside: centred on it, else ending at
+/// it by the right edge, else starting at it by the left (Hugh 197 on
+/// #3254). Top-aligned; a label above the plot takes the side alone.
+fn inside(x: f32, w: f32, area: egui::Rect) -> egui::Align2 {
+    if x + w / 2.0 > area.right() {
+        egui::Align2::RIGHT_TOP
+    } else if x - w / 2.0 < area.left() {
+        egui::Align2::LEFT_TOP
+    } else {
+        egui::Align2::CENTER_TOP
     }
 }
 
@@ -1530,13 +1546,14 @@ fn plot_wave(
         let line = [egui::pos2(x(peak), area.top()), egui::pos2(x(peak), y(top))];
         fastest_line(painter, line, dashed, pal);
         if named {
-            painter.text(
-                egui::pos2(x(peak), area.top() - 2.0),
-                egui::Align2::CENTER_BOTTOM,
-                poise_picture::fastest_name_in(peak, super::position::names(painter.ctx())),
-                small.clone(),
-                pal.text,
-            );
+            let name = poise_picture::fastest_name_in(peak, super::position::names(painter.ctx()));
+            let galley = painter.layout_no_wrap(name, small.clone(), pal.text);
+            let at = egui::pos2(x(peak), area.top() - 2.0);
+            let [h, _] = inside(at.x, galley.size().x, area).0;
+            let min = egui::Align2([h, egui::Align::BOTTOM])
+                .anchor_size(at, galley.size())
+                .min;
+            painter.galley(min, galley, pal.text);
         }
     }
 }
@@ -2074,6 +2091,18 @@ mod tests {
     /// The texts `poise_body` draws for `case` with the positions named
     /// `names`, as Settings › General › Position Names sets them.
     fn case_texts_in(case: &Case<'_>, names: super::super::position::Names) -> Vec<String> {
+        case_shapes_in(case, names)
+            .into_iter()
+            .map(|(t, _, _)| t)
+            .collect()
+    }
+
+    /// Each text the pane draws for `case` in `names`, where it is drawn
+    /// and the rect it is clipped to.
+    fn case_shapes_in(
+        case: &Case<'_>,
+        names: super::super::position::Names,
+    ) -> Vec<(String, egui::Rect, egui::Rect)> {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         super::super::position::set_names(&ctx, names);
@@ -2100,10 +2129,51 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.visual_bounding_rect(),
+                    c.clip_rect,
+                )),
                 _ => None,
             })
             .collect()
+    }
+
+    /// In Hour Down the plot's end hours and a fastest hour at its end
+    /// read whole, inside the plot: "6 Down" right-aligned at the right
+    /// end, "Fastest 6 Down" turned to the marker's left (Walter 241, Hugh
+    /// 197 on #3254).
+    #[test]
+    fn the_plots_names_at_its_ends_stay_inside_it() {
+        use super::super::position::Names;
+        let mut stops = eight_stops();
+        for r in &mut stops {
+            let deg = r.position.top_deg().expect("upright");
+            r.measurement.rate_s_per_day = Some(30.0 * deg.to_radians().cos());
+        }
+        let case = Case::new([true; 3], Some(&stops));
+        for size in [Vec2::new(1600.0, 900.0), Vec2::new(900.0, 700.0)] {
+            let case = Case { size, ..case };
+            let shapes = case_shapes_in(&case, Names::HourDown);
+            let mut seen = 0;
+            for (t, r, clip) in &shapes {
+                if t == "6 Down" || t == "Fastest 6 Down" {
+                    seen += 1;
+                    assert!(
+                        clip.contains_rect(*r),
+                        "{t} cut at {size:?}: {r:?} in {clip:?}"
+                    );
+                }
+            }
+            assert!(
+                shapes.iter().any(|(t, _, _)| t == "Fastest 6 Down"),
+                "{shapes:?}"
+            );
+            assert!(
+                seen >= 3,
+                "both ends and the fastest at {size:?}: {shapes:?}"
+            );
+        }
     }
 
     /// Eight upright stops of a done take, fastest with 6H at the top, at

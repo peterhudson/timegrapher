@@ -614,7 +614,7 @@ fn the_csv_names_positions_as_chosen() {
     let rows: Vec<&str> = csv
         .lines()
         .filter_map(|l| l.split(',').next())
-        .filter(|c| c.contains(" Down (") || c.contains(" Up ("))
+        .filter(|c| c.ends_with(" Down") || c.contains(" Up ("))
         .collect();
     assert!(!rows.is_empty(), "{csv}");
     for r in rows {
