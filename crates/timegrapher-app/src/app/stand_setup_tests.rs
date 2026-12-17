@@ -846,3 +846,68 @@ fn motors_copied_from_names_the_station() {
     app.stations[0].stand = None;
     assert_ne!(app.copied_name(&twin), "Bench 2");
 }
+
+/// #3225 (Hugh 189's spec): Set Up's header shows the station's icon in
+/// its colour, then its name in the text colour, opened from the station.
+#[test]
+fn the_header_marks_the_station_in_its_colour() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.devices_listed = true;
+    app.add_station();
+    app.stands_found(crate::app::stand_row::tests::two_found());
+    app.stations[1].name = "Bench Left".into();
+    app.stations[1].colour = Some(crate::settings::Tape::Green);
+    app.stations[1].stand = Some(sim_stand(1));
+    app.set_up_stand(&ctx, 1);
+    let mut out = None;
+    let mut want = None;
+    // A second on, Set Up has faded in.
+    for t in 0..3 {
+        let input = egui::RawInput {
+            time: Some(t as f64),
+            ..screen()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            app.stand_setup_dialog(ctx);
+            egui::Area::new(egui::Id::new("colours")).show(ctx, |ui| {
+                want = Some((app.station_colour(ui, 1), theme::pal(ui).text));
+            });
+        }));
+    }
+    let (out, (green, text)) = (out.unwrap(), want.unwrap());
+    let colour = |s: &egui::Shape| match s {
+        egui::Shape::Path(p) => match p.stroke.color {
+            egui::epaint::ColorMode::Solid(c) if p.stroke.width > 0.0 => Some(c),
+            _ => Some(p.fill),
+        },
+        egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+        egui::Shape::Circle(c) => Some(c.stroke.color),
+        egui::Shape::Mesh(m) => m.vertices.first().map(|v| v.color),
+        _ => None,
+    };
+    let set_up = spot(&out, "Set Up");
+    let (name, at) = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Bench Left" => Some((
+                t.galley.job.sections[0].format.color,
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .expect("the station's name is in the header");
+    let icon: Vec<egui::Rect> = (out.shapes.iter())
+        .filter(|c| colour(&c.shape) == Some(green))
+        .map(|c| c.shape.visual_bounding_rect())
+        // The header's row: the pictures below may draw in green too.
+        .filter(|r| (r.center().y - at.center().y).abs() < 14.0)
+        .collect();
+    assert!(!icon.is_empty(), "no icon in the station's colour");
+    for r in &icon {
+        assert!(
+            r.left() > set_up.x && r.right() <= at.left(),
+            "the icon {r:?} sits between Set Up {set_up:?} and the name {at:?}"
+        );
+    }
+    assert_eq!(name, text, "the name is in the text colour");
+}

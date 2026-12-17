@@ -135,7 +135,12 @@ impl TimegrapherApp {
 
     /// Station `i`'s colour as drawn (#3225).
     pub(super) fn station_colour(&self, ui: &egui::Ui, i: usize) -> Color32 {
-        tape(ui, self.stations[i].colour.unwrap_or(Tape::ALL[0]))
+        tape(ui, self.station_tape(i))
+    }
+
+    /// Station `i`'s colour: Blue while none is kept (#3225).
+    pub(super) fn station_tape(&self, i: usize) -> Tape {
+        self.stations[i].colour.unwrap_or(Tape::ALL[0])
     }
 
     /// Station `i`'s eight colour swatches (#3225), in tape order.

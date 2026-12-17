@@ -25,6 +25,7 @@
 
 use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
+use crate::settings::Tape;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -157,6 +158,8 @@ struct Held {
 pub(crate) struct StandSetup {
     /// The station's name, after Set Up in the header.
     title: String,
+    /// The station's icon and colour, before its name (#3225).
+    mark: Option<(theme::Icon, Tape)>,
     /// The stand, once Set Up opened it.
     id: Option<StandId>,
     servos: Option<[u8; 2]>,
@@ -295,6 +298,7 @@ impl StandSetup {
         let (answered, answers) = mpsc::channel();
         let sheet = StandSetup {
             title,
+            mark: None,
             id: None,
             servos: None,
             step: Step::WhichMotor(0),
@@ -648,7 +652,9 @@ impl TimegrapherApp {
         let named = self.stand_name(&id).unwrap_or_else(|| "Stand".into());
         let title = self.station_title(i);
         applog::info(&format!("Set Up {named} · {title}: {}", id.detail()));
-        self.stands.setup = Some(StandSetup::open(ctx, id, title, named));
+        let mut s = StandSetup::open(ctx, id, title, named);
+        s.mark = Some((self.station_icon(i), self.station_tape(i)));
+        self.stands.setup = Some(s);
     }
 
     /// [`Self::set_up_stand`], going straight to Match once open: the
@@ -766,6 +772,9 @@ impl TimegrapherApp {
     }
 }
 
+/// The station's icon in the header, as on its tab.
+const MARK: f32 = 18.0;
+
 /// Below this width the step bar says "Step 2 of 3", and Match puts its
 /// words under the drawing.
 const NARROW: f32 = theme::SHEET_NARROW;
@@ -774,7 +783,8 @@ const NARROW: f32 = theme::SHEET_NARROW;
 /// Match names the keys and its handles.
 const WIDE: f32 = theme::SHEET_WIDE;
 
-/// The header: Set Up and the station's name, the step bar in the middle,
+/// The header: Set Up and the station's icon in its colour and name
+/// (#3225), the step bar in the middle,
 /// Close (or Done) at the right, `w` wide. True when Close or Done is
 /// pressed.
 fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
@@ -783,7 +793,11 @@ fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
     let row = egui::Layout::left_to_right(egui::Align::Center);
     ui.allocate_ui_with_layout(Vec2::new(w, 34.0), row, |ui| {
         ui.label(RichText::new("Set Up").font(theme::semibold(20.0)));
-        ui.label(RichText::new(&s.title).size(16.0).color(pal.text_secondary));
+        if let Some((icon, t)) = s.mark {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(MARK), egui::Sense::hover());
+            crate::icons::draw(ui.painter(), rect, icon, super::stations::tape(ui, t));
+        }
+        ui.label(RichText::new(&s.title).size(16.0).color(pal.text));
         let steps: &[&str] = match s.differently {
             true => &TEACH_STEPS,
             false => &STEPS,
