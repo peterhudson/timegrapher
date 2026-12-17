@@ -145,7 +145,7 @@ pub struct Settings {
     /// Settings > General > Position Names (#1994): how positions are
     /// named on screen. Saved takes keep their stable codes.
     pub position_names: timegrapher_core::position_names::PositionNames,
-    /// Settings > Stations > Hearing (#2236), kept beside the other
+    /// Settings > General > Headphones (#2236), kept beside the other
     /// settings.
     #[serde(flatten)]
     pub hearing: HearingSettings,
@@ -402,7 +402,7 @@ impl Station {
     }
 }
 
-/// Settings > Stations > Hearing as the settings keep it (#2236): the
+/// Settings > General > Headphones as the settings keep it (#2236): the
 /// output the microphone is heard on, by id (`None` is the system's own),
 /// and how loud, 0 to 1. Whether it is heard is not kept: the headphones
 /// icon is off each time the app starts.
