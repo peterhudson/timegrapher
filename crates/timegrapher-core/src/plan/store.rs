@@ -135,11 +135,33 @@ impl PlanStore {
         Ok(())
     }
 
+    /// A name no plan kept has: `base`, else "`base` 2", "`base` 3"…
+    pub fn free_name(&self, base: &str) -> String {
+        let base = base.trim();
+        (1..)
+            .map(|n| match n {
+                1 => base.to_string(),
+                _ => format!("{base} {n}"),
+            })
+            .find(|c| self.get(c).is_none())
+            .unwrap_or_default()
+    }
+
+    /// Duplicate: a copy of the plan called `name`, named as
+    /// [`super::words::copy_name`] names it, kept just after it; the
+    /// copy's name, or none where there is no such plan.
+    pub fn duplicate(&mut self, name: &str) -> Option<String> {
+        let at = self.plans.iter().position(|p| same_name(&p.name, name))?;
+        let mut copy = self.plans[at].clone();
+        copy.name = self.free_name(&super::words::copy_name(&copy.name));
+        let named = copy.name.clone();
+        self.plans.insert(at + 1, copy);
+        Some(named)
+    }
+
     /// Forget the plan called `name`; whether there was one. Its runs stay
     /// with their watches, each with its own copy of the plan.
-    // No Remove in the sheet yet: only its tests call it.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn remove(&mut self, name: &str) -> bool {
+    pub fn remove(&mut self, name: &str) -> bool {
         let before = self.plans.len();
         self.plans.retain(|p| !same_name(&p.name, name));
         self.plans.len() != before

@@ -239,6 +239,23 @@ pub fn plan_caption(plan: &Plan) -> String {
     format!("{n} {steps} · {ends}")
 }
 
+/// A plan New Plan makes is called this (then "New Plan 2"…).
+pub const NEW_PLAN_NAME: &str = "New Plan";
+
+/// What Duplicate calls a copy of the plan `name`: "Morning Check copy"
+/// (then "Morning Check copy 2"…).
+pub fn copy_name(name: &str) -> String {
+    format!("{} copy", name.trim())
+}
+
+/// Delete Plan…'s question, once: what goes and what stays.
+pub fn delete_question(name: &str) -> String {
+    format!(
+        "Delete the plan \"{}\"? Runs already made keep their own copy of it.",
+        name.trim()
+    )
+}
+
 /// A number as a field shows it: whole as "190", else to a tenth.
 fn num(x: f64) -> String {
     if x.fract() == 0.0 {

@@ -1004,3 +1004,30 @@ fn a_launch_finds_where_and_when_a_run_was_cut_and_the_take_under_way() {
     ran(&mut done, &[1.0, 2.0, 22.0, 25.0, 40.0]);
     assert_eq!(interrupted(&done, &[], at(41.0)), None);
 }
+
+#[test]
+fn duplicate_keeps_a_named_copy_after_the_plan_and_new_names_are_free() {
+    let plan = |name: &str| Plan {
+        name: name.into(),
+        steps: vec![Step::dynamic_poise(8)],
+    };
+    let mut s = PlanStore::default();
+    s.save(plan("Morning"), None).unwrap();
+    s.save(plan("Evening"), None).unwrap();
+    assert_eq!(s.duplicate("morning").as_deref(), Some("Morning copy"));
+    assert_eq!(s.duplicate("Morning").as_deref(), Some("Morning copy 2"));
+    let names: Vec<&str> = s.plans.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Morning", "Morning copy 2", "Morning copy", "Evening"]
+    );
+    assert_eq!(s.plans[1].steps, s.plans[0].steps);
+    assert_eq!(s.duplicate("Noon"), None);
+    assert_eq!(s.free_name(words::NEW_PLAN_NAME), "New Plan");
+    s.save(plan("new plan"), None).unwrap();
+    assert_eq!(s.free_name(words::NEW_PLAN_NAME), "New Plan 2");
+    assert_eq!(
+        words::delete_question("Morning"),
+        "Delete the plan \"Morning\"? Runs already made keep their own copy of it."
+    );
+}
