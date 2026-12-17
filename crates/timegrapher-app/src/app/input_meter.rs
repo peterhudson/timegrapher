@@ -11,6 +11,7 @@ use crate::away::Away;
 use std::time::Instant;
 use timegrapher_core::capture::Level;
 use timegrapher_core::mixer::{GainState, InputGain};
+use timegrapher_core::station_scope;
 
 /// The input's level meter, level control and automatic gain switch.
 pub(super) struct InputMeter {
@@ -38,7 +39,8 @@ pub(super) struct InputMeter {
 impl Default for InputMeter {
     fn default() -> Self {
         Self {
-            level: Level::default(),
+            // Nothing heard yet: the first block shows, not 0 dBFS held.
+            level: Level::of(&[]),
             level_at: Instant::now(),
             clipped_at: None,
             gain: None,
@@ -49,6 +51,23 @@ impl Default for InputMeter {
             gain_device: None,
             gain_error: None,
             agc_read: None,
+        }
+    }
+}
+
+impl InputMeter {
+    /// Take in a block of the input's sound: the meter shows its loudest
+    /// peak for [`station_scope::PEAK_S`], and when it last clipped.
+    pub(super) fn hear(&mut self, x: &[f32]) {
+        let l = Level::of(x);
+        if self.level_at.elapsed().as_secs_f64() > station_scope::PEAK_S
+            || l.peak_dbfs > self.level.peak_dbfs
+        {
+            self.level = l;
+            self.level_at = Instant::now();
+        }
+        if l.clipped_fraction > 0.0 {
+            self.clipped_at = Some(Instant::now());
         }
     }
 }
