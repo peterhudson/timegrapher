@@ -10,21 +10,70 @@
 //! stand (or has the stand being checked), or one offered that no station
 //! has. One stand moves at a time. Two stands heard loudest on one
 //! microphone pair with neither.
+//!
+//! While it listens, each microphone's level is kept on a meter of its
+//! own, as the station cards keep theirs, for the screen's Listening
+//! strip (#3220).
 
+use super::input_meter::InputMeter;
 use super::*;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
 use timegrapher_core::stand::find::{Detail, Finding};
 use timegrapher_core::stand::find_run::{self, FindFault};
 use timegrapher_core::stand::pairing::StandId;
 
 /// Which of the microphones (input ids, in order) hears a stand: core's
-/// [`find_run::find_stand`], another in tests.
-pub(super) type Finder = fn(&StandId, &[String]) -> Result<Finding, FindFault>;
+/// [`find_run::find_stand`], another in tests. It keeps each
+/// microphone's level on its meter in [`Peaks`] as it hears.
+pub(super) type Finder = fn(&StandId, &[String], &Peaks) -> Result<Finding, FindFault>;
+
+/// Each microphone's meter while Find listens, in the order Find listens
+/// on them.
+pub(super) type Peaks = Arc<Mutex<Vec<InputMeter>>>;
 
 /// Core's Find on this computer's microphones.
-fn find_stand(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
-    let mics: Vec<&str> = mics.iter().map(String::as_str).collect();
-    find_run::find_stand(id, &mics, |m| recording::inputs::open_input(Some(m), None))
+fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
+    find_stand_with(id, mics, peaks, |m| {
+        recording::inputs::open_input(Some(m), None)
+    })
+}
+
+/// Core's Find on the microphones `mics`, each opened by `open` and
+/// heard on its own meter in `peaks`, in the same order. A meter belongs
+/// to its microphone, so it carries on from one stand to the next.
+pub(super) fn find_stand_with(
+    id: &StandId,
+    mics: &[String],
+    peaks: &Peaks,
+    open: impl Fn(&str) -> Result<capture::Capture, String>,
+) -> Result<Finding, FindFault> {
+    let refs: Vec<&str> = mics.iter().map(String::as_str).collect();
+    find_run::find_stand(id, &refs, |m| {
+        let k = mics.iter().position(|x| x == m).unwrap_or(usize::MAX);
+        Ok(metered(open(m)?, peaks.clone(), k))
+    })
+}
+
+/// `c`, its sound passed on as it comes, each block heard by meter
+/// `peaks[k]` on the way ([`InputMeter::hear`]).
+pub(super) fn metered(mut c: capture::Capture, peaks: Peaks, k: usize) -> capture::Capture {
+    let (tx, rx) = mpsc::sync_channel(capture::QUEUE_BLOCKS);
+    let from = std::mem::replace(&mut c.rx, rx);
+    std::thread::spawn(move || {
+        for e in from {
+            if let capture::Event::Audio(b) = &e {
+                let mut p = peaks.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(m) = p.get_mut(k) {
+                    m.hear(&b.samples);
+                }
+            }
+            if tx.send(e).is_err() {
+                return;
+            }
+        }
+    });
+    c
 }
 
 /// A microphone Find listens on: a station's, or one offered that no
@@ -70,6 +119,7 @@ struct Running {
     ids: Vec<String>,
     /// Each microphone's name as Find began, for its words.
     names: Vec<String>,
+    peaks: Peaks,
     got: Vec<Option<Result<Finding, FindFault>>>,
 }
 
@@ -89,6 +139,7 @@ impl Finds {
             mics: Vec::new(),
             ids: Vec::new(),
             names: Vec::new(),
+            peaks: Peaks::default(),
             got: Vec::new(),
         };
         Finds {
@@ -102,6 +153,22 @@ impl Finds {
         let run = self.running.as_ref()?;
         let k = run.got.iter().take_while(|g| g.is_some()).count();
         run.stands.get(k)
+    }
+
+    /// Each microphone Find listens on, by name, with the peak its meter
+    /// shows (dBFS), once it has heard any: empty while Find isn't
+    /// running.
+    pub(super) fn levels(&self) -> Vec<(String, Option<f64>)> {
+        let Some(run) = self.running.as_ref() else {
+            return Vec::new();
+        };
+        let peaks = run.peaks.lock().unwrap_or_else(PoisonError::into_inner);
+        (run.names.iter().enumerate())
+            .map(|(k, n)| {
+                let m = peaks.get(k).filter(|m| m.level.samples > 0);
+                (n.clone(), m.map(|m| m.level.peak_dbfs))
+            })
+            .collect()
     }
 
     /// Whether Find has moved stand `id` and heard it out, this run.
@@ -175,9 +242,13 @@ impl TimegrapherApp {
         let finder = self.stands.find.finder;
         let asked = stands.clone();
         let heard_on = ids.clone();
+        let peaks: Peaks = Arc::new(Mutex::new(
+            ids.iter().map(|_| InputMeter::default()).collect(),
+        ));
+        let peaks2 = peaks.clone();
         std::thread::spawn(move || {
             for (k, id) in asked.iter().enumerate() {
-                if tx.send((k, finder(id, &heard_on))).is_err() {
+                if tx.send((k, finder(id, &heard_on, &peaks2))).is_err() {
                     return;
                 }
             }
@@ -189,6 +260,7 @@ impl TimegrapherApp {
             mics,
             ids,
             names,
+            peaks,
         });
     }
 
