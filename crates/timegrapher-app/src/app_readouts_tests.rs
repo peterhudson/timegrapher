@@ -96,12 +96,16 @@ fn the_usb_whine_choice_is_kept_per_input() {
     again.apply_settings(s);
     assert_eq!(again.usb_whine_on, vec!["hw:2,0".to_string()]);
     assert!(Settings::default().usb_whine_on.is_empty());
-    // The caption says when it is heard and read (Hugh 143 on #3028).
+    // One line on the face; when it is heard and read in the hover
+    // (Hugh 143 on #3028, Hugh 197 on #3246).
     assert_eq!(
         super::settings_pane::WHINE_WORDS,
+        "Lowers a USB stand's 1 kHz whine."
+    );
+    assert!(super::settings_pane::WHINE_HINT.ends_with(
         "Headphones hear the reduction once Listen finds the whine. Readings use it from the \
          next Listen."
-    );
+    ));
 }
 
 #[test]

@@ -388,8 +388,14 @@ fn set_up_is_one_stand_at_a_time_and_stops_wiggles_and_looks() {
     assert!(app.set_up_refused(0).is_some());
     let (s, _asked, _answer) = at_match();
     app.stands.setup = Some(s);
-    assert_eq!(app.set_up_refused(0), Some("Another stand is being set up"));
-    assert_eq!(app.look_refused(), Some("Wait for Set Up to close"));
+    assert_eq!(
+        app.set_up_refused(0).as_deref(),
+        Some("Another stand is being set up")
+    );
+    assert_eq!(
+        app.look_refused().as_deref(),
+        Some("Wait for Set Up to close")
+    );
 }
 
 /// The texts a frame drew, each with where it was drawn.

@@ -153,8 +153,8 @@ fn a_station_listening_is_left_out_and_nothing_else_runs() {
     app.find_pairs(&[1]);
     assert!(app.stands.find.running());
     let waits = Some("Wait for Find to finish");
-    assert_eq!(app.look_refused(), waits);
-    assert_eq!(app.stand_move_refused(2), waits);
+    assert_eq!(app.look_refused().as_deref(), waits);
+    assert_eq!(app.stand_move_refused(2).as_deref(), waits);
     assert_eq!(app.listen_refused().as_deref(), waits);
     finish(&mut app);
     assert_eq!(

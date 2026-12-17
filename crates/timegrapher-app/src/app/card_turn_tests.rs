@@ -275,20 +275,21 @@ fn the_card_and_the_stations_page_never_hold_the_stand_at_once() {
     let mut app = idle();
     let id = app.station().stand.clone().unwrap();
     app.stands.connected = Some(vec![found(&id)]);
-    assert_eq!(app.stand_move_refused(0), None);
+    assert_eq!(app.stand_move_refused(0).as_deref(), None);
     app.pick_position(Position::CrownDown);
     assert!(app.bench.test.card_turn.is_some(), "connected: it turns");
     assert!(
         app.repaint_every().is_some(),
         "drawn on as it turns, not listening"
     );
-    let waits = Some("Wait for the stand to stop turning the watch");
-    assert_eq!(app.stand_move_refused(0), waits);
-    assert_eq!(app.look_refused(), waits);
+    // Naming the station whose stand turns (Hugh 197 on #3246).
+    let waits = Some("Wait for Station 1's stand to stop turning the watch");
+    assert_eq!(app.stand_move_refused(0).as_deref(), waits);
+    assert_eq!(app.look_refused().as_deref(), waits);
     release.store(true, Ordering::Relaxed);
     follow_until_let_go(&mut app, None);
-    assert_eq!(app.stand_move_refused(0), None);
-    assert_eq!(app.look_refused(), None);
+    assert_eq!(app.stand_move_refused(0).as_deref(), None);
+    assert_eq!(app.look_refused().as_deref(), None);
     let (_tx, rx) = std::sync::mpsc::channel();
     app.stands.finding = Some(rx);
     app.pick_position(Position::CrownUp);

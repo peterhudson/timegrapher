@@ -113,6 +113,7 @@ mod stand_pairing;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
+mod station_card;
 mod stations;
 mod steadiness_panes;
 mod tabs;
@@ -704,6 +705,9 @@ const CLIPPING_WORDS: &str = "Clipping: lower the Input Level.";
 /// Automatic Gain's standing warning, beside its switch.
 const AGC_WARNING: &str = "Keep this off. It raises the level between ticks and lowers it on \
      each one, so the sound the readings come from keeps changing.";
+
+/// [`AGC_WARNING`] in one line, for a station's card (#3246).
+const AGC_SHORT: &str = "Keep this off for steady readings.";
 
 /// The Automatic Gain switch's hover, in Settings > Stations.
 const AGC_HINT: &str = "The microphone's own automatic gain, which raises its level between \
@@ -1661,6 +1665,9 @@ pub struct TimegrapherApp {
     /// draw nothing (#1830). A Positions Test's steps go on only while
     /// its bench shows.
     hidden: Vec<bench::Bench>,
+    /// Each station with no bench's microphone level, as last read for
+    /// its card in Settings › Stations (#3240), by its microphone.
+    idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
     /// Saved hours still WAVs being kept as FLAC, from start-up (#503):
     /// the library's, whichever bench shows.
     wav_keep: Option<library_folder::WavKeep>,
@@ -1851,6 +1858,7 @@ impl TimegrapherApp {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
+            idle_levels: Default::default(),
             wav_keep: None,
             library_moving: None,
             shown_at: 0,

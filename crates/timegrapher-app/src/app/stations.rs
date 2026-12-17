@@ -6,7 +6,7 @@
 //! listens for one station; the others are kept for their own benches
 //! (#1862 PR 6 on).
 
-use super::settings_pane::{WHINE_HINT, WHINE_WORDS};
+use super::station_card::{RESCAN, SHOW_EVERY_HINT, SHOW_EVERY_INPUT};
 use super::*;
 use crate::settings::Tape;
 
@@ -138,15 +138,8 @@ impl TimegrapherApp {
         tape(ui, self.stations[i].colour.unwrap_or(Tape::ALL[0]))
     }
 
-    /// Station `i`'s title line in Settings: its icon in its colour,
-    /// then its name (#3225).
-    fn station_title_line(&self, ui: &mut egui::Ui, i: usize) {
-        let mark = (self.station_icon(i), self.station_colour(ui, i));
-        theme::group_title(ui, &self.station_title(i), Some(mark), None);
-    }
-
     /// Station `i`'s eight colour swatches (#3225), in tape order.
-    fn station_swatches(&mut self, ui: &mut egui::Ui, i: usize) {
+    pub(super) fn station_swatches(&mut self, ui: &mut egui::Ui, i: usize) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SWATCH_GAP;
             for t in Tape::ALL {
@@ -154,30 +147,6 @@ impl TimegrapherApp {
                     self.stations[i].colour = Some(t);
                 }
             }
-        });
-    }
-
-    /// Station `i`'s Kind menu while no servo stand is paired: a paired
-    /// one is drawn as one (#3225).
-    fn station_kind_row(&mut self, g: &mut theme::Group<'_>, i: usize) {
-        if self.stations[i].stand.is_some() {
-            return;
-        }
-        g.row("Kind", theme::Caption::None, KIND_HINT, |ui| {
-            let w = kind_w(ui);
-            let cradle = &mut self.stations[i].cradle;
-            egui::ComboBox::from_id_salt(("station kind", i))
-                .selected_text(KINDS[usize::from(*cradle)])
-                .width(w)
-                .show_ui(ui, |ui| {
-                    for (k, words) in KINDS.iter().enumerate() {
-                        if theme::menu_item(ui, usize::from(*cradle) == k, *words).clicked() {
-                            *cradle = k == 1;
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(KIND_HINT)
         });
     }
 
@@ -271,6 +240,10 @@ impl TimegrapherApp {
         }
         applog::info(&format!("station removed: {}", self.station_title(i)));
         self.stations.remove(i);
+        // Each card's stand drawing moves with its station.
+        if i < self.stands.card_drawings.len() {
+            self.stands.card_drawings.remove(i);
+        }
         self.station_removed(i);
     }
 
@@ -279,9 +252,10 @@ impl TimegrapherApp {
         self.station_menu(ui, w, middle, self.bench.station);
     }
 
-    /// Station `station`'s microphone menu with Rescan after it, `w` wide;
-    /// a name too long for it cut in the middle where `middle`, else at
-    /// its end. A microphone another station has is greyed, with which.
+    /// Station `station`'s microphone menu, `w` wide; a name too long for
+    /// it cut in the middle where `middle`, else at its end. A microphone
+    /// another station has is greyed, with which. Show Every Input and
+    /// Rescan are its last items (#3240).
     pub(super) fn station_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool, station: usize) {
         let choices = self.input_choices();
         let listed = self.bench.recording.devices_listed;
@@ -292,297 +266,106 @@ impl TimegrapherApp {
             .collect();
         let before = self.station_mic(station).map(str::to_string);
         let mut pick = before.clone();
+        let mut every = self.bench.recording.all_inputs;
+        let mut rescan = false;
         let salt = match bench {
             true => "device".to_string(),
             false => format!("device {station}"),
         };
         let about = match bench {
             true => {
-                "The microphone to listen to. Show Every Input, below, lists every \
+                "The microphone to listen to. Show Every Input, in the menu, lists every \
                      device the system offers."
             }
             false => "The microphone this station's watch sits on.",
         };
         let mut opened = false;
-        let row = egui::vec2(w, ui.spacing().interact_size.y);
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                // Kept to the pane's width, the name cut short to fit: a
-                // combo box in a row is otherwise as wide as its words, and a
-                // long name (as macOS gives) widens the whole pane past its
-                // card. Rescan is laid first, from the right, so the box takes
-                // what is left of the row.
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                if ui
-                    .add(egui::Button::new("Rescan").wrap_mode(egui::TextWrapMode::Extend))
-                    .on_hover_text("Look for microphones again, after plugging one in")
-                    .clicked()
-                {
-                    self.rescan();
-                }
-                let full = sel.clone();
-                let box_w = ui.available_width().max(60.0);
-                // Cut in the middle where it can't show whole: similar
-                // devices often differ only at the end.
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let shown = if !middle {
-                    sel.clone()
-                } else {
-                    theme::middle_cut(
-                        ui,
-                        &sel,
-                        &font,
-                        box_w - 2.0 * ui.spacing().icon_width - 12.0,
-                    )
-                };
-                egui::ComboBox::from_id_salt(salt)
-                    .selected_text(shown)
-                    .width(box_w)
-                    .show_ui(ui, |ui| {
-                        opened = true;
-                        if !listed {
-                            ui.weak("Looking for microphones…");
+        // Kept to the card's width, the name cut short to fit: a combo box
+        // is otherwise as wide as its words, and a long name (as macOS
+        // gives) widens the whole card.
+        ui.scope(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            let box_w = w.max(60.0);
+            // Cut in the middle where it can't show whole: similar devices
+            // often differ only at the end.
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let shown = match middle {
+                false => sel.clone(),
+                true => theme::middle_cut(
+                    ui,
+                    &sel,
+                    &font,
+                    box_w - 2.0 * ui.spacing().icon_width - 12.0,
+                ),
+            };
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(shown)
+                .width(box_w)
+                .show_ui(ui, |ui| {
+                    opened = true;
+                    if !listed {
+                        ui.weak("Looking for microphones…");
+                    }
+                    for (c, held) in choices.iter().zip(&held) {
+                        let r = ui.add_enabled_ui(held.is_none(), |ui| {
+                            ui.selectable_value(&mut pick, Some(c.id.clone()), &c.label)
+                        });
+                        let r = match held {
+                            Some(by) => r
+                                .inner
+                                .on_disabled_hover_text(format!("{by} has this microphone")),
+                            None => r.inner,
+                        };
+                        if !c.detail.is_empty() {
+                            r.on_hover_text(&c.detail);
                         }
-                        for (c, held) in choices.iter().zip(&held) {
-                            let r = ui.add_enabled_ui(held.is_none(), |ui| {
-                                ui.selectable_value(&mut pick, Some(c.id.clone()), &c.label)
-                            });
-                            let r = match held {
-                                Some(by) => r
-                                    .inner
-                                    .on_disabled_hover_text(format!("{by} has this microphone")),
-                                None => r.inner,
-                            };
-                            if !c.detail.is_empty() {
-                                r.on_hover_text(&c.detail);
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(format!("{full}\n\n{about}"));
-            },
-        );
-        // Only a pick in the menu is written: Rescan in the row may have
-        // moved the bench's own meanwhile (#2733, Vernon 234).
+                    }
+                    ui.separator();
+                    if theme::menu_item(ui, every, SHOW_EVERY_INPUT)
+                        .on_hover_text(SHOW_EVERY_HINT)
+                        .clicked()
+                    {
+                        every = !every;
+                    }
+                    if theme::menu_item(ui, false, RESCAN)
+                        .on_hover_text("Look for microphones again, after plugging one in")
+                        .clicked()
+                    {
+                        rescan = true;
+                    }
+                })
+                .response
+                .on_hover_text(format!("{sel}\n\n{about}"));
+        });
+        // Only a pick in the menu is written: Rescan may have moved the
+        // bench's own meanwhile (#2733, Vernon 234).
         if pick != before {
             *self.station_mic_mut(station) = pick;
+        }
+        if every != self.bench.recording.all_inputs {
+            // One choice for every menu, whichever tab is on show.
+            for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+                b.recording.all_inputs = every;
+            }
+        }
+        if rescan {
+            self.rescan();
         }
         if opened && !listed {
             self.ensure_devices();
             ui.ctx().request_repaint();
         }
     }
-
-    /// Settings › Stations: each station's group, Add Station, then the
-    /// level of the one listening. The headphones are General's (#3240).
-    pub(super) fn stations_page(&mut self, ui: &mut egui::Ui) {
-        self.refresh_gain();
-        self.poll_stands(ui.ctx());
-        let mut remove = None;
-        // While Find listens, the stations stay as it found them: their
-        // microphones and stands, and none added or removed (Walter 218).
-        let finding = self.find_listens_why();
-        ui.add_enabled_ui(finding.is_none(), |ui| {
-            for i in 0..self.stations.len() {
-                // On a take's own tab every station is another's.
-                if Some(i) == self.shown_station() {
-                    self.bench_station_group(ui);
-                } else if self.other_station_group(ui, i) {
-                    remove = Some(i);
-                }
-            }
-        });
-        if let Some(i) = remove {
-            self.remove_station(i);
-        }
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(finding.is_none(), theme::secondary(ui, "Add Station"))
-                .on_hover_text(ADD_STATION_HINT)
-                .on_disabled_hover_text(finding.as_deref().unwrap_or(ADD_STATION_HINT))
-                .clicked()
-            {
-                self.add_station();
-            }
-            self.find_stands_button(ui);
-        });
-        ui.add_space(6.0);
-        // The level is the input listened to: a take's own tab has none.
-        if self.shown_station().is_some() {
-            self.level_group(ui);
-        }
-    }
-
-    /// Station `i`'s Name row: its name, and beside it its colour.
-    fn station_name_row(&mut self, g: &mut theme::Group<'_>, i: usize) {
-        let hint = Station::named(i + 1).name;
-        g.row("Name", theme::Caption::None, NAME_HINT, |ui| {
-            // The row lays its control in the width it took last frame:
-            // the box and the swatches ask for their own.
-            let n = Tape::ALL.len() as f32;
-            let swatches = n * SWATCH + (n - 1.0) * SWATCH_GAP + ui.spacing().item_spacing.x;
-            ui.set_min_width(STATION_NAME_W + swatches);
-            self.station_swatches(ui, i);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.stations[i].name)
-                    .hint_text(hint)
-                    .desired_width(STATION_NAME_W),
-            )
-            .on_hover_text(NAME_HINT)
-        });
-    }
-
-    /// The bench's station: its name, the microphone listened to, Reduce
-    /// USB Whine and Show Every Input.
-    fn bench_station_group(&mut self, ui: &mut egui::Ui) {
-        let input_fault = self.bench.recording.input_fault.clone();
-        let opening = self.opening_input();
-        let i = self.bench.station;
-        let stands = self.stands_shown();
-        self.station_title_line(ui, i);
-        theme::group_panel(ui, |g| {
-            self.station_name_row(g, i);
-            self.station_kind_row(g, i);
-            let hint = "The microphone to listen to. Show Every Input lists every device the \
-                        system offers.";
-            // The menu on its own line, the group's width, whatever the
-            // device: a long name moves nothing.
-            // An earlier failure isn't this opening's (#2733).
-            let caption = match &input_fault {
-                _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
-                Some(f) => theme::Caption::Alert(theme::Alert::Warning, f),
-                None => theme::Caption::Text(MIC_CAPTION),
-            };
-            g.row_under("Microphone", caption, hint, |ui| {
-                self.input_menu(ui, ui.available_width(), true);
-            });
-            if stands {
-                self.stand_row(g, i);
-            }
-            let key = Some(self.whine_key());
-            g.row(
-                "Reduce USB Whine",
-                theme::Caption::Text(WHINE_WORDS),
-                WHINE_HINT,
-                |ui| self.whine_control(ui, key),
-            );
-            let hint = "List every device the system offers in the microphone menu, with its id";
-            g.row(
-                "Show Every Input",
-                theme::Caption::Text("Lists every device the system offers, with its id."),
-                hint,
-                |ui| theme::switch(ui, &mut self.bench.recording.all_inputs).on_hover_text(hint),
-            );
-        });
-    }
-
-    /// Another station `i`: its name, its microphone, Reduce USB Whine for
-    /// that microphone, and Remove Station. True when Remove is pressed.
-    fn other_station_group(&mut self, ui: &mut egui::Ui, i: usize) -> bool {
-        let mut remove = false;
-        let stands = self.stands_shown();
-        self.station_title_line(ui, i);
-        theme::group_panel(ui, |g| {
-            self.station_name_row(g, i);
-            self.station_kind_row(g, i);
-            g.row_under(
-                "Microphone",
-                theme::Caption::Text(MIC_CAPTION),
-                OTHER_MIC_HINT,
-                |ui| self.station_menu(ui, ui.available_width(), true, i),
-            );
-            if stands {
-                self.stand_row(g, i);
-            }
-            let key = self.stations[i].mic.clone();
-            g.row(
-                "Reduce USB Whine",
-                theme::Caption::Text(WHINE_WORDS),
-                WHINE_HINT,
-                |ui| self.whine_control(ui, key),
-            );
-            g.whole(|ui| {
-                remove = ui
-                    .add(theme::secondary(ui, "Remove Station"))
-                    .on_hover_text(REMOVE_HINT)
-                    .clicked();
-            });
-        });
-        remove
-    }
-
-    /// The level of the input listening: Input Level, Automatic Gain where
-    /// the input has it, and Peak. Named for its station once there are
-    /// several.
-    fn level_group(&mut self, ui: &mut egui::Ui) {
-        let gain_error = self.bench.recording.meter.gain_error.clone();
-        let agc = self.agc_message();
-        let clipping = self.running() && self.clipping();
-        let title = match self.stations.len() {
-            1 => "Level".to_string(),
-            _ => format!("Level: {}", self.station_title(self.bench.station)),
-        };
-        theme::group(ui, &title, None, |g| {
-            g.row(
-                "Input Level",
-                match &gain_error {
-                    Some(e) => theme::Caption::Alert(theme::Alert::Bad, e),
-                    None => theme::Caption::Text("Set it so the peaks sit in the shaded band."),
-                },
-                LEVEL_HINT,
-                |ui| {
-                    self.level_control(ui, LEVEL_W);
-                },
-            );
-            if self.bench.recording.meter.agc_read.is_some() {
-                g.row(
-                    "Automatic Gain",
-                    theme::Caption::Alert(
-                        theme::Alert::Warning,
-                        agc.as_deref().unwrap_or(AGC_WARNING),
-                    ),
-                    AGC_HINT,
-                    |ui| {
-                        self.agc_control(ui);
-                    },
-                );
-            }
-            g.row(
-                "Peak",
-                if clipping {
-                    theme::Caption::Alert(theme::Alert::Warning, CLIPPING_WORDS)
-                } else {
-                    theme::Caption::Text(BAND_WORDS)
-                },
-                PEAK_HINT,
-                |ui| {
-                    self.peak_control(ui, LEVEL_W);
-                },
-            );
-        });
-    }
 }
 
 /// What a station's microphone is called while it has none to name: the
 /// microphone menu's prompt.
 pub(super) const CHOOSE_MIC: &str = "Choose a Microphone";
-/// The width of the Input Level slider and the Peak meter.
-const LEVEL_W: f32 = 240.0;
-
-/// The width of a station's Name box.
-const STATION_NAME_W: f32 = 240.0;
 /// A colour swatch's side, and its ring's width round the one picked.
 const SWATCH: f32 = 16.0;
 const SWATCH_RING: f32 = 2.0;
 /// The room between swatches.
 const SWATCH_GAP: f32 = 4.0;
-const KIND_HINT: &str = "What the microphone sits in: its icon. A paired servo stand is drawn \
-                         as one.";
-/// The Kind menu's words: a stand, then a cradle ([`Station::cradle`]).
-const KINDS: [&str; 2] = ["Mic Stand", "Cradle Mic"];
 
 /// The station added after `stations`, shown as `titles`: the first
 /// "Station N" no station is shown as, in the next colour. Add Station and
@@ -597,21 +380,10 @@ pub(super) fn next_station(titles: &[String], stations: &[Station]) -> Station {
     }
 }
 
-/// The Kind menu's width, measured to hold the wider of its words with
-/// its arrow, so the group's width never changes with the pick (Walter
-/// 228).
-fn kind_w(ui: &egui::Ui) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let s = ui.spacing();
-    let text = (KINDS.iter())
-        .map(|k| {
-            let g = ui
-                .painter()
-                .layout_no_wrap(k.to_string(), font.clone(), Color32::WHITE);
-            g.size().x
-        })
-        .fold(0.0, f32::max);
-    text + s.icon_spacing + s.icon_width + 2.0 * s.button_padding.x
+/// The eight colour swatches' width ([`TimegrapherApp::station_swatches`]).
+pub(super) fn swatches_w(_ui: &egui::Ui) -> f32 {
+    let n = Tape::ALL.len() as f32;
+    n * SWATCH + (n - 1.0) * SWATCH_GAP
 }
 
 /// Colour `t`'s swatch, ringed in the text colour where `on`.
@@ -657,25 +429,9 @@ pub(super) fn tab_tint(ui: &egui::Ui, c: Color32) -> Color32 {
     }
 }
 
-const NAME_HINT: &str = "What this station is called, and its colour on its tab. Empty, it is \
-                         called by its number.";
-
-/// Every station's Microphone caption: each station listens in its own
-/// bench's tab (#1862), so none is only kept for later.
-const MIC_CAPTION: &str = "The input the watch sits on.";
-
-const OTHER_MIC_HINT: &str =
-    "The microphone this station's watch sits on. A microphone another station has is \
-     greyed out.";
-
-const ADD_STATION_HINT: &str =
-    "Add a station for another watch, on the first microphone no station has yet";
-
-const REMOVE_HINT: &str = "Forget this station's name and microphone choice. Nothing recorded is \
-                           touched.";
-
 #[cfg(test)]
 mod tests {
+    use super::super::station_card::MIC_CAPTION;
     use super::*;
     use crate::app::tests::{painted_text, screen, themed};
 
@@ -852,10 +608,10 @@ mod tests {
     }
 
     /// Settings › Stations: a swatch pressed is the station's colour,
-    /// ringed; Kind is offered while no servo stand is paired, and goes
-    /// once one is (#3225).
+    /// ringed; the dots sit in its card's header, beside its name (#3225,
+    /// #3240).
     #[test]
-    fn a_swatch_picks_the_colour_and_kind_goes_once_a_stand_is_paired() {
+    fn a_swatch_picks_the_colour_on_its_stations_card() {
         let ctx = themed();
         let mut app = three();
         app.bench.recording.device = Some("coreaudio:a".into());
@@ -865,34 +621,30 @@ mod tests {
             let input = egui::RawInput { events, ..screen() };
             ctx.run(input, |ctx| app.settings_window(ctx))
         };
-        let kinds =
-            |out: &egui::FullOutput| painted_text(out).lines().filter(|l| *l == "Kind").count();
         let mut out = frame(&mut app, vec![]);
         for _ in 0..2 {
             out = frame(&mut app, vec![]);
         }
-        assert_eq!(kinds(&out), 2);
-        // Station 2's swatches sit on its Name row, the second: Green is
-        // the third.
+        // Station 2's dots sit level with its header's name: Green is the
+        // third.
         let name = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == "Name" => {
-                    Some(t.pos.y + t.galley.size().y / 2.0)
-                }
+                egui::Shape::Text(t) if t.galley.text() == "Station 2" => Some(t.pos.y),
                 _ => None,
             })
-            .nth(1)
-            .expect("Station 2's Name row");
+            .next()
+            .expect("Station 2's name");
         let mut swatches: Vec<egui::Pos2> = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Circle(s) if (s.center.y - name).abs() < 3.0 => Some(s.center),
+                egui::Shape::Circle(s) if (s.center.y - name).abs() < 30.0 => Some(s.center),
                 _ => None,
             })
             .collect();
         swatches.sort_by(|a, b| a.x.total_cmp(&b.x));
         swatches.dedup_by(|a, b| (a.x - b.x).abs() < 1.0);
-        assert_eq!(swatches.len(), 8, "{swatches:?}");
-        let at = swatches[2];
+        let right: Vec<egui::Pos2> = swatches.split_off(swatches.len() - 8);
+        assert_eq!(right.len(), 8, "{right:?}");
+        let at = right[2];
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -907,12 +659,6 @@ mod tests {
             frame(&mut app, e);
         }
         assert_eq!(app.stations[1].colour, Some(Tape::Green));
-        // Paired, Station 2 has no Kind.
-        app.stations[1].stand = Some(crate::app::stand_row::tests::sim_stand(1));
-        for _ in 0..2 {
-            out = frame(&mut app, vec![]);
-        }
-        assert_eq!(kinds(&out), 1);
     }
 
     /// Add Station names the next free number and takes the first
@@ -1070,44 +816,9 @@ mod tests {
         assert_eq!(app.mic_label(1), "PulseAudio Sound Server (alsa:pulse)");
     }
 
-    /// The Kind menu holds either word at one width: a station set to
-    /// Cradle Mic has its group as wide as one on Mic Stand, its rows
-    /// ending where the other's do (Walter 228 on #3228).
-    #[test]
-    fn the_kind_menu_is_one_width_whichever_is_picked() {
-        let ctx = themed();
-        let mut app = three();
-        app.bench.recording.device = Some("coreaudio:a".into());
-        app.add_station();
-        app.stations[1].cradle = true;
-        app.settings_tab = Some(Tab::Stations);
-        let mut out = None;
-        for _ in 0..3 {
-            out = Some(ctx.run(screen(), |ctx| app.settings_window(ctx)));
-        }
-        let right = |words: &str| -> Vec<f32> {
-            (out.as_ref().unwrap().shapes.iter())
-                .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) if t.galley.text() == words => {
-                        Some(t.pos.x + t.galley.size().x)
-                    }
-                    _ => None,
-                })
-                .collect()
-        };
-        let (stand, cradle) = (right("Mic Stand"), right("Cradle Mic"));
-        assert_eq!((stand.len(), cradle.len()), (1, 1), "{stand:?} {cradle:?}");
-        let rescan = right("Rescan");
-        assert_eq!(rescan.len(), 2, "{rescan:?}");
-        assert!(
-            (rescan[0] - rescan[1]).abs() < 0.5,
-            "rows out of line: {rescan:?}"
-        );
-    }
-
-    /// The page: the bench's station, Add Station adding a group of its
-    /// own with Remove Station, the level named for the station listening
-    /// once there are several, and Remove taking the group away.
+    /// The page: the bench's station, Add Station adding a card of its
+    /// own with Remove Station, each card with its own Level, and Remove
+    /// taking the card away.
     #[test]
     fn the_stations_page_adds_and_removes_a_station() {
         let ctx = themed();
@@ -1124,16 +835,19 @@ mod tests {
             ));
             ctx.run(input, |ctx| app.settings_window(ctx))
         };
+        // The last of those words: Station 2's Remove, as Station 1's
+        // tab is open and its Remove greyed (#3240).
         let click = |out: &egui::FullOutput, words: &str| {
             let at = out
                 .shapes
                 .iter()
-                .find_map(|c| match &c.shape {
+                .filter_map(|c| match &c.shape {
                     egui::Shape::Text(t) if t.galley.text() == words => {
                         Some(t.pos + Vec2::new(4.0, 4.0))
                     }
                     _ => None,
                 })
+                .next_back()
                 .unwrap_or_else(|| panic!("no {words}: {}", painted_text(out)));
             let press = |pressed| egui::Event::PointerButton {
                 pos: at,
@@ -1164,7 +878,7 @@ mod tests {
         assert_eq!(app.stations.len(), 2);
         let text = painted_text(&out);
         assert!(text.lines().any(|l| l == "Station 2"), "{text}");
-        assert!(text.lines().any(|l| l == "Level: Station 1"), "{text}");
+        assert_eq!(text.lines().filter(|l| *l == "Level").count(), 2, "{text}");
         assert_eq!(
             text.lines().filter(|l| *l == MIC_CAPTION).count(),
             2,

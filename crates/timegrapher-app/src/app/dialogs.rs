@@ -377,15 +377,9 @@ impl TimegrapherApp {
             ui.add_space(4.0);
             sheet_step(ui, 1, "Choose the microphone the watch sits on");
             sheet_indent(ui, |ui| {
+                // Show Every Input and Rescan are the menu's last items
+                // (#3240).
                 self.input_menu(ui, ui.available_width(), false);
-                let hint =
-                    "List every device the system offers in the microphone menu, with its id";
-                theme::switch_row(
-                    ui,
-                    "Show Every Input",
-                    &mut self.bench.recording.all_inputs,
-                    hint,
-                );
             });
             ui.add_space(4.0);
             sheet_step(ui, 2, "Put a ticking watch on it");

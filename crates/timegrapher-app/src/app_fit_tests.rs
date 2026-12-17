@@ -31,34 +31,6 @@ fn settings_at(
     out.unwrap()
 }
 
-/// [`settings_at`], the page scrolled to its foot.
-fn settings_scrolled_at(
-    app: &mut TimegrapherApp,
-    ctx: &egui::Context,
-    tab: Tab,
-    (w, h): (f32, f32),
-) -> egui::FullOutput {
-    app.settings_tab = Some(tab);
-    let mid = egui::pos2(w / 2.0, h / 2.0);
-    let scroll = vec![
-        egui::Event::PointerMoved(mid),
-        egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: Vec2::new(0.0, -10_000.0),
-            modifiers: Default::default(),
-        },
-    ];
-    let mut out = None;
-    for events in [Vec::new(), scroll, Vec::new(), Vec::new(), Vec::new()] {
-        let input = egui::RawInput {
-            events,
-            ..sized(w, h)
-        };
-        out = Some(ctx.run(input, |ctx| app.settings_window(ctx)));
-    }
-    out.unwrap()
-}
-
 /// Every text painted, with its galley.
 fn galleys(out: &egui::FullOutput) -> Vec<(egui::Pos2, std::sync::Arc<egui::Galley>)> {
     out.shapes
@@ -111,25 +83,25 @@ fn six_kept(app: &mut TimegrapherApp) {
     });
 }
 
-/// Spec test 1: the Automatic Gain warning is painted whole, wrapping, on
-/// a large screen and on small ones; never cut with "…", the rest only on
-/// hover.
+/// Spec test 1: the Automatic Gain warning is painted whole on a large
+/// screen and on small ones, never cut with "…": on a station's card in
+/// one short line, the whole warning in its hover (Walter 236 on #3246).
 #[test]
 fn the_automatic_gain_warning_is_shown_whole() {
     let ctx = themed();
     for screen in [(2560.0, 1440.0), (1000.0, 800.0), (800.0, 600.0)] {
         let mut app = with_agc();
-        // The page scrolls on a small screen (#3240): to its foot first.
-        let out = settings_scrolled_at(&mut app, &ctx, Tab::Stations, screen);
-        let (_, g) = galley_of(&out, AGC_WARNING);
+        // On the station's card, near its top (#3240, S2).
+        let out = settings_at(&mut app, &ctx, Tab::Stations, screen);
+        let (_, g) = galley_of(&out, AGC_SHORT);
         assert!(whole(&g), "cut at {screen:?}");
-        assert!(g.rows.len() > 1, "on one line at {screen:?}: {g:?}");
+        assert_eq!(g.rows.len(), 1, "not one line at {screen:?}: {g:?}");
     }
 }
 
 /// Spec test 2 (#2965): on a screen 1080 pt high or more, General
-/// doesn't scroll; Stations, Quartz Correction with six inputs kept now
-/// under it (#3240), draws them all.
+/// doesn't scroll; Stations, with six inputs kept that no station has,
+/// draws them all once their list under the cards is open (#3240, S2).
 /// Calibres is its table, which scrolls inside itself as a list.
 #[test]
 fn general_fits_a_1080_screen_and_stations_lists_every_kept_clock() {
@@ -151,6 +123,13 @@ fn general_fits_a_1080_screen_and_stations_lists_every_kept_clock() {
     }
     let mut app = with_agc();
     six_kept(&mut app);
+    let out = settings_at(&mut app, &ctx, Tab::Stations, (2560.0, 1440.0));
+    let text = painted_text(&out);
+    assert!(
+        text.contains("Kept clocks of 6 other microphones ›"),
+        "{text}"
+    );
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(station_card::OTHER_CLOCKS_OPEN), true));
     let out = settings_at(&mut app, &ctx, Tab::Stations, (2560.0, 1440.0));
     let text = painted_text(&out);
     for i in 1..=6 {
@@ -175,7 +154,7 @@ fn three_tabs_and_the_old_pages_keys_open_their_groups_page() {
     // Kept as a key, the page it opens is drawn: not a blank one.
     let ctx = themed();
     for (key, group) in [
-        ("quartz_correction", "Quartz Correction"),
+        ("quartz_correction", "Microphone"),
         ("watches_folder", "Watches Folder"),
     ] {
         let mut app = with_agc();
@@ -502,4 +481,87 @@ fn the_stacked_note_stays_inside_the_pane_at_every_height() {
         }
     }
     assert!(seen > 50, "the note was drawn at {seen} heights");
+}
+
+/// #3240 S2 (Hugh 197, issuecomment-7790742573): below two columns,
+/// General's one column is at most 1000 pt wide and centred, at 1400 by
+/// 900.
+#[test]
+fn generals_one_column_is_at_most_1000_wide_and_centred() {
+    let ctx = themed();
+    let mut app = with_agc();
+    let (w, h) = (1400.0, 900.0);
+    let out = settings_at(&mut app, &ctx, Tab::General, (w, h));
+    let mut fill = egui::Color32::TRANSPARENT;
+    let _ = ctx.run(sized(w, h), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| fill = theme::panel_fill(ui));
+    });
+    // The window may still be fading in: a panel's fill is the panel
+    // colour times its alpha.
+    let same_tint = |c: egui::Color32| {
+        let un = |v: u8| f32::from(v) * 255.0 / f32::from(c.a().max(1));
+        c.a() > 0
+            && (un(c.r()) - f32::from(fill.r())).abs() < 3.0
+            && (un(c.g()) - f32::from(fill.g())).abs() < 3.0
+            && (un(c.b()) - f32::from(fill.b())).abs() < 3.0
+    };
+    let panels: Vec<egui::Rect> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if same_tint(r.fill) && r.rect.width() > 300.0 => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    // Two panels show above the fold at 900 high.
+    assert!(panels.len() >= 2, "{panels:?}");
+    for p in &panels {
+        assert!(p.width() <= 1000.0 + 0.5, "{p:?}");
+        assert!((p.center().x - w / 2.0).abs() < 2.0, "not centred: {p:?}");
+    }
+}
+
+/// #3240 S2 (Hugh 197, issuecomment-7793247041): Position Names tiles are
+/// each at least the card's own width, four across at 2560 (Hugh 197 on
+/// #3246), two across in General's left
+/// column at 1600, and no tile's code buttons overlap.
+#[test]
+fn position_names_tiles_are_never_narrower_than_the_card() {
+    let ctx = themed();
+    for (w, h) in [(1600.0, 1000.0), (2560.0, 1440.0)] {
+        let mut app = with_agc();
+        let out = settings_at(&mut app, &ctx, Tab::General, (w, h));
+        let mut cards: Vec<egui::Pos2> = (galleys(&out).into_iter())
+            .filter(|(_, g)| g.text() == "Current Position")
+            .map(|(p, _)| p)
+            .collect();
+        assert_eq!(cards.len(), 4, "at {w}");
+        let top = cards.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        cards.retain(|p| (p.y - top).abs() < 1.0);
+        cards.sort_by(|a, b| a.x.total_cmp(&b.x));
+        if w == 1600.0 {
+            assert_eq!(cards.len(), 2, "two across at 1600");
+        } else {
+            assert_eq!(cards.len(), 4, "four across at {w}");
+        }
+        for pair in cards.windows(2) {
+            assert!(
+                pair[1].x - pair[0].x >= POSITION_W,
+                "squeezed at {w}: {pair:?}"
+            );
+        }
+        // The code buttons on the first row, each tile's six: none
+        // overlaps the next.
+        let lit_y = (galleys(&out).into_iter())
+            .find(|(_, g)| (g.job.sections.iter()).all(|s| s.format.color == theme::ON_TEAL))
+            .map(|(p, _)| p.y)
+            .expect("a lit code");
+        let mut codes: Vec<egui::Rect> = (galleys(&out).into_iter())
+            .filter(|(p, _)| (p.y - lit_y).abs() < 1.0)
+            .map(|(p, g)| g.rect.translate(p.to_vec2()))
+            .collect();
+        codes.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        assert_eq!(codes.len(), 6 * cards.len(), "at {w}: {codes:?}");
+        for pair in codes.windows(2) {
+            assert!(pair[0].right() < pair[1].left(), "touch at {w}: {pair:?}");
+        }
+    }
 }

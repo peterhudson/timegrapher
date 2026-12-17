@@ -805,34 +805,82 @@ pub fn no_input(error: &str) -> bool {
 
 /// A plainer account of an error from opening or reading an input.
 pub fn explain_error(e: &str) -> String {
-    let l = e.to_lowercase();
     if e == FAST_TEXT || e == START_TEXT {
         // Said after "Input stopped." or "Can't open the input.", so as a
         // sentence of its own.
-        let mut c = e.chars();
-        c.next()
-            .map(|f| f.to_uppercase().chain(c).collect())
-            .unwrap_or_default()
+        return sentence(e);
+    }
+    match error_class(e) {
+        Some(ErrorClass::Missing) => format!(
+            "{MISSING_CAUSE} If the desktop sound server is running it is probably holding \
+             it: choose the system default instead, or close what is using it. Otherwise \
+             check the microphone is plugged in. ({e})"
+        ),
+        Some(ErrorClass::Behind) => format!("{BEHIND_CAUSE} Sound was lost. ({e})"),
+        Some(ErrorClass::Refused) => format!(
+            "{REFUSED_CAUSE} Choose the system default, then pick the jack in the desktop's \
+             sound settings. ({e})"
+        ),
+        _ => e.to_string(),
+    }
+}
+
+/// The cause [`explain_error`] gives first, alone: one short sentence
+/// for a surface with room for one line (#3240), read from `text`, the
+/// error or any words built round it (as "Can't open the input. …").
+/// `None` for an error with no cause of its own.
+pub fn error_cause(text: &str) -> Option<String> {
+    Some(match error_class(text)? {
+        ErrorClass::Fast => format!("{}.", sentence(FAST_TEXT.split(',').next()?)),
+        ErrorClass::Start => format!("{}.", sentence(START_TEXT.split(". ").next()?)),
+        ErrorClass::Missing => MISSING_CAUSE.into(),
+        ErrorClass::Behind => BEHIND_CAUSE.into(),
+        ErrorClass::Refused => REFUSED_CAUSE.into(),
+    })
+}
+
+const MISSING_CAUSE: &str = "This input is busy or missing.";
+const BEHIND_CAUSE: &str = "The computer fell behind reading this input.";
+const REFUSED_CAUSE: &str = "The sound card refused this input.";
+
+/// The kinds of input error [`explain_error`] words.
+enum ErrorClass {
+    Fast,
+    Start,
+    Missing,
+    Behind,
+    Refused,
+}
+
+/// Which kind of error `text` is, in [`explain_error`]'s order.
+fn error_class(text: &str) -> Option<ErrorClass> {
+    let l = text.to_lowercase();
+    let first = |t: &str, end: &str| t.split(end).next().unwrap_or(t).to_lowercase();
+    if l.contains(&first(FAST_TEXT, ",")) {
+        Some(ErrorClass::Fast)
+    } else if l.contains(&first(START_TEXT, ". ")) {
+        Some(ErrorClass::Start)
     } else if l.contains("no longer available")
         || l.contains("unplugged")
         || l.contains("busy")
         || l.contains("not available")
     {
-        format!(
-            "This input is busy or missing. If the desktop sound server is running it \
-             is probably holding it: choose the system default instead, or close what \
-             is using it. Otherwise check the microphone is plugged in. ({e})"
-        )
+        Some(ErrorClass::Missing)
     } else if l.contains("underrun") || l.contains("overrun") {
-        format!("The computer fell behind reading this input, and sound was lost. ({e})")
+        Some(ErrorClass::Behind)
     } else if l.contains("alsa") || l.contains("htstamp") {
-        format!(
-            "The sound card refused this input. Choose the system default, then pick \
-             the jack in the desktop's sound settings. ({e})"
-        )
+        Some(ErrorClass::Refused)
     } else {
-        e.to_string()
+        None
     }
+}
+
+/// `t` with its first letter a capital.
+fn sentence(t: &str) -> String {
+    let mut c = t.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(feature = "capture")]
@@ -2128,6 +2176,32 @@ mod tests {
         assert!(explain_error("A buffer underrun or overrun occurred.")
             .starts_with("The computer fell behind reading this input"));
         assert_eq!(explain_error("something else"), "something else");
+        // The cause alone, the first sentence of each (#3240).
+        assert_eq!(
+            error_cause(e).as_deref(),
+            Some("The sound card refused this input.")
+        );
+        assert_eq!(
+            error_cause(&format!(
+                "Input stopped. {}",
+                explain_error("A buffer underrun.")
+            ))
+            .as_deref(),
+            Some("The computer fell behind reading this input.")
+        );
+        assert_eq!(
+            error_cause(&explain_error(FAST_TEXT)).as_deref(),
+            Some("This input sends sound faster than real time.")
+        );
+        assert_eq!(
+            error_cause(START_TEXT).as_deref(),
+            Some("The sound system didn't start the sound within 5 s.")
+        );
+        assert_eq!(error_cause("something else"), None);
+        for e in [e, alsa, "A buffer underrun or overrun occurred.", "busy"] {
+            let cause = error_cause(e).unwrap();
+            assert!(explain_error(e).starts_with(&cause), "{e}");
+        }
         // A fast input's refusal reads as a sentence after "Input stopped."
         // (#2379), its words kept.
         let fast = explain_error(FAST_TEXT);

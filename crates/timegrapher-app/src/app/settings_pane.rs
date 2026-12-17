@@ -1,7 +1,6 @@
 //! The Settings window and the input level controls: the gear, the level meter and gain, the microphone, general and calibre pages, and the take settings they write.
 
 use super::*;
-use timegrapher_core::figure_text::true_minus;
 
 impl TimegrapherApp {
     /// Open the Settings window at `tab`, reading the kept clocks afresh.
@@ -36,10 +35,16 @@ impl TimegrapherApp {
             .is_some_and(|t| t.elapsed().as_secs_f64() < 3.0)
     }
 
-    /// The level meter: a grey bar to the latest peak over a grey band
-    /// between the plain reference marks at -10 and -6 dBFS. Clipping is
-    /// said in words, not by colour.
-    fn meter(&self, ui: &mut egui::Ui, width: f32, height: f32) -> egui::Response {
+    /// The level meter: a grey bar to the latest peak, while `listening`,
+    /// over a grey band between the plain reference marks at -10 and -6
+    /// dBFS. Clipping is said in words, not by colour.
+    pub(super) fn level_meter(
+        &self,
+        ui: &mut egui::Ui,
+        width: f32,
+        height: f32,
+        listening: bool,
+    ) -> egui::Response {
         let pal = theme::pal(ui);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
         let r = height / 2.0;
@@ -55,7 +60,7 @@ impl TimegrapherApp {
             0.0,
             pal.text_tertiary.gamma_multiply(0.35),
         );
-        if self.running() {
+        if listening {
             let peak = self.bench.recording.meter.level.peak_dbfs.max(-60.0);
             let frac = ((peak + 60.0) / 60.0).clamp(0.0, 1.0) as f32;
             let mut fill = rect;
@@ -432,27 +437,17 @@ impl TimegrapherApp {
     pub(super) fn peak_control(&self, ui: &mut egui::Ui, w: f32) {
         let pal = theme::pal(ui);
         ui.horizontal(|ui| {
-            self.meter(ui, (w - 72.0).max(60.0), 8.0)
+            self.level_meter(ui, (w - 72.0).max(60.0), 8.0, self.running())
                 .on_hover_text(PEAK_HINT);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 18.0), egui::Sense::hover());
             ui.painter().text(
                 rect.right_center(),
                 egui::Align2::RIGHT_CENTER,
-                self.peak_words(),
+                self.peak_text(self.running()),
                 egui::FontId::proportional(13.0),
                 pal.text_secondary,
             );
         });
-    }
-
-    /// The latest peak, "−11 dBFS", or a dash while nothing is heard.
-    fn peak_words(&self) -> String {
-        if self.running() {
-            let peak = self.bench.recording.meter.level.peak_dbfs.max(-99.0);
-            true_minus(&format!("{peak:.0} dBFS"))
-        } else {
-            "–".into()
-        }
     }
 
     /// The Settings window, when open, over everything else. Manage
@@ -501,18 +496,9 @@ impl TimegrapherApp {
             Tab::General => settings_page(ui, "general settings", |ui| {
                 self.general_settings(ui);
             }),
-            // Today's page, in a column of its own in the middle, with
-            // Quartz Correction under it (#3240).
+            // A card per station, each with its own clock (#3240).
             Tab::Stations => settings_page(ui, "stations settings", |ui| {
-                let w = ui.available_width().min(theme::GROUP_W);
-                ui.horizontal_top(|ui| {
-                    ui.add_space((ui.available_width() - w) / 2.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(w);
-                        self.stations_page(ui);
-                        self.quartz_group(ui);
-                    });
-                });
+                self.stations_page(ui);
             }),
             Tab::Calibres => {
                 let current = self.bench.take.calibre.clone();
@@ -520,36 +506,6 @@ impl TimegrapherApp {
                 let name = out.name.clone();
                 self.calibre_changed(&name, out.change);
             }
-        }
-    }
-
-    /// Quartz Correction: each input's kept clock, with Forget, and the
-    /// one listening as it is timed, with Keep.
-    fn quartz_group(&mut self, ui: &mut egui::Ui) {
-        theme::group_title(
-            ui,
-            "Quartz Correction",
-            None,
-            Some(settings_window::QUARTZ_HELP),
-        );
-        let listening = self.listening_kept();
-        let names = self.kept_row_names();
-        let timing = self.clock_timing();
-        match settings_window::quartz_section(
-            ui,
-            &self.kept_clocks,
-            &names,
-            listening.as_ref(),
-            timing.as_ref(),
-        ) {
-            Some(settings_window::QuartzAct::Forget(kept)) => {
-                self.forget_ask = Some(kept);
-            }
-            Some(settings_window::QuartzAct::Keep) => {
-                self.keep_clock();
-                self.kept_clocks = clockstore::ClockStore::load();
-            }
-            None => {}
         }
     }
 
@@ -668,21 +624,6 @@ impl TimegrapherApp {
                 ui.label("min");
             },
         );
-    }
-
-    /// The input listening, with the clock kept for it in the list as
-    /// last read ([`clockstore::ClockStore::for_input`]).
-    pub(super) fn listening_kept(&self) -> Option<settings_window::Listening> {
-        let input = self.bench.recording.clock_track.as_ref()?.input();
-        let kept = match &self.kept_clocks {
-            Ok(s) => s.for_input(&input, self.has_twin(&input)),
-            Err(_) => clockstore::Kept::None,
-        };
-        Some(settings_window::Listening {
-            kept: kept.clock().cloned(),
-            ambiguous: kept == clockstore::Kept::Ambiguous,
-            input,
-        })
     }
 
     /// How Quartz Correction names each kept clock, in the list's order:
@@ -1085,9 +1026,11 @@ pub(super) struct SettingsFit {
 
 /// The Reduce USB Whine caption, and the warning in the headphones
 /// icon's hover (Hugh on #2236).
-pub(super) const WHINE_WORDS: &str =
-    "Headphones hear the reduction once Listen finds the whine. Readings use it from the next Listen.";
-pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
+pub(super) const WHINE_WORDS: &str = "Lowers a USB stand's 1 kHz whine.";
+/// When it is heard and read, in the hover (Hugh 197 on #3246).
+pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch \
+                                     stands. Headphones hear the reduction once Listen finds \
+                                     the whine. Readings use it from the next Listen.";
 /// Room in the Output menu beside its name and arrow.
 const OUTPUT_MENU_PAD: f32 = 24.0;
 

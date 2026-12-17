@@ -56,35 +56,41 @@ pub fn line(i: usize, text: &str) -> Line<'_> {
 }
 
 pub const STATIONS: &[&str] = &[
-    "Each station's name and microphone, Add Station, and the level of the station on show.",
+    "A card for each station: its name, microphone, level, stand, Reduce USB Whine and clock, \
+     whichever tab is on show.",
     "## Stations",
     "- A station is one microphone and the watch on it.",
     "- Add Station adds another, with a microphone no station has yet. Each microphone \
      serves one station: another station's is greyed out in the menu.",
     "- A station's name is yours to change. Empty, it is called by its number.",
     "- Its colour is yours to pick, beside its name: put tape of that colour on its stand. \
-     Its icon is a stand with servos once one is paired, else its Kind.",
+     Its icon is a stand with servos once one is paired; else click it to switch Mic Stand \
+     and Cradle Mic.",
     "- Remove Station forgets its name and microphone choice. Nothing recorded is touched.",
     "- Each station listens in its own tab. + in the row of tabs opens a station's tab.",
     "## Finding Microphones",
-    "- The app looks for microphones only when the microphone menu opens, Rescan is pressed \
-     or listening starts.",
+    "- The app looks for microphones only when a microphone menu opens, Rescan in it is \
+     picked or listening starts.",
     "- At launch it looks only when Listen When the App Opens is on (Settings > General). \
      Asking an input what it supports briefly opens it, which could disturb another program \
      recording from it.",
-    "## Controls",
-    "- Input Level: the microphone's gain. For the system default input it is the sound \
-     server's input volume, which it puts back on the microphone every time it opens it.",
-    "- For a direct device, Input Level is the card's own capture level.",
-    "## What It Shows",
-    "- The meter has plain marks at -10 and -6 dBFS for reference. At 0 dBFS the sound \
-     clips, and the words beside it say so.",
-    "- The Peak meter shows the loudest sample in the last half second, in dBFS (decibels \
-     below the most the input can carry). The words beside it say when the sound clips.",
-    "## Hearing",
-    "- The headphones icon on the Listen card plays the microphone on the Output set here, \
-     at the Volume set here. The readings don't change.",
-    "- Speakers near the microphone are heard too: use headphones.",
+    "## Level",
+    "- Each card's meter is its own microphone's, with plain marks at -10 and -6 dBFS for \
+     reference. At 0 dBFS the sound clips, and the words under it say so.",
+    "- The latest peak, in dBFS (decibels below the most the input can carry), is the \
+     loudest sample in the last half second.",
+    "- Input Level is the microphone's gain. For the system default input it is the sound \
+     server's input volume, which it puts back on the microphone every time it opens it; \
+     for a direct device, the card's own capture level.",
+    "## Clock",
+    "- A sound card's quartz clock runs a little fast or slow, so every rate read on it is \
+     off by the same amount.",
+    "- While a station listens, its microphone's clock is timed against the computer's. \
+     After 20 minutes, Keep stores that error, and rates read on it are corrected as True \
+     Clock.",
+    "- It is only right if the computer's clock is kept by internet time.",
+    "- Forget asks first, then removes it, here, on the command line and in the MCP server.",
+    "- Clocks kept for microphones no station has are listed under the cards.",
 ];
 
 pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
@@ -135,8 +141,8 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- That moves every rate read on it by 1 to 4 seconds a day. The app times the \
      card's clock against the computer's while it listens."
             .into(),
-        "- After 20 minutes, once the timing is known to half a part per million, Settings \
-     > Quartz Correction offers the result with a Keep button."
+        "- After 20 minutes, once the timing is known to half a part per million, the station's \
+     card in Settings > Stations offers the result with a Keep button."
             .into(),
         "- A busy computer delivers sound less evenly, so the offer can come later. The \
      result is only right if the computer's clock is kept by internet time."
@@ -145,7 +151,7 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      it from a recording's clock log), the readings are put on it while listening (see \
      Reading It)."
             .into(),
-        "- Settings > Stations > Quartz Correction lists each input's. Until then \
+        "- Each station's card in Settings > Stations shows its microphone's. Until then \
      the rate is read on the card's clock alone, as tg reads it."
             .into(),
         "## Reading It".into(),
@@ -1162,7 +1168,6 @@ mod tests {
             ("HISTOGRAMS", own(&HISTOGRAMS)),
             ("power_reserve", power_reserve("Current Position")),
             ("LIBRARY_HELP", own(crate::settings_window::LIBRARY_HELP)),
-            ("QUARTZ_HELP", own(crate::settings_window::QUARTZ_HELP)),
             ("MANAGE_HELP", own(crate::calibre_ui::MANAGE_HELP)),
             ("watches::HELP", own(crate::watches::HELP)),
         ]
@@ -1220,16 +1225,15 @@ mod tests {
         }
     }
 
-    /// Quartz Correction's "?" names what it gives as True Clock, the
+    /// Stations' "?" names what a kept clock gives as True Clock, the
     /// app's one name for a rate corrected for the card's clock (Hugh 127
-    /// on #2971).
+    /// on #2971; Quartz Correction's moved into the station cards, #3240).
     #[test]
     fn quartz_correction_help_answers_in_true_clock() {
-        assert_eq!(
-            crate::settings_window::QUARTZ_HELP[0],
-            "Each input's quartz clock error, timed against the computer's clock and kept, so \
-             rates read on that input are corrected as True Clock."
-        );
+        assert!(STATIONS.iter().any(|l| l.contains(
+            "After 20 minutes, Keep stores that error, and rates read on it are corrected as \
+             True Clock."
+        )));
     }
 
     /// Every "?" text has the shape of the design guide's section 6

@@ -247,6 +247,18 @@ fn a_settings_message_takes_its_rows_caption() {
     }
 }
 
+/// A screen tall enough for all of General: Position Names is two
+/// tiles across below 1600 pt wide (#3240), so Listening sits lower.
+fn tall() -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1280.0, 1200.0),
+        )),
+        ..Default::default()
+    }
+}
+
 /// Keep Awake's caption follows its switch (#2382): off, it never says
 /// the computer is held awake; a Power Reserve Test, which holds it with
 /// the switch off, still says when the system refuses.
@@ -257,7 +269,7 @@ fn keep_awakes_caption_follows_its_switch() {
     let draw = |app: &mut TimegrapherApp| {
         let mut out = None;
         for _ in 0..2 {
-            out = Some(ctx.run(screen(), |ctx| {
+            out = Some(ctx.run(tall(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| app.general_settings(ui));
             }));
         }
@@ -287,8 +299,10 @@ fn keep_awakes_caption_follows_its_switch() {
     assert!(says(&drawn, refused) && !says(&drawn, on), "{drawn:?}");
 }
 
-/// An input that won't open says so in the Microphone row's caption,
-/// whole, wrapping (#2965), and the row below starts under it.
+/// An input that won't open says so in the Microphone row's caption: its
+/// cause in one short line whole (#2965), the app's whole words in its
+/// hover (Hugh 197, Vernon 340 on #3246), and the row below starts under
+/// it.
 #[test]
 fn an_input_that_wont_open_says_so_in_its_rows_caption() {
     let ctx = themed();
@@ -306,18 +320,30 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
     assert!(fine
         .iter()
         .any(|(t, _)| t == "The input the watch sits on."));
-    let m = "Can't open the input. A backend-specific error has occurred: ALSA \
-             function 'snd_pcm_open' failed with error 'Connection refused (111)'";
+    let m = super::recording::open_failure_words(
+        "A backend-specific error has occurred: ALSA function 'snd_pcm_open' failed with \
+         error 'Connection refused (111)'",
+    );
+    let m = m.as_str();
     app.bench.recording.input_fault = Some(m.into());
     let failed = draw(&mut app);
-    assert!(failed.iter().any(|(t, _)| t == m), "{failed:?}");
+    // The ALSA refusal's own cause, not another's.
+    let short = "The sound card refused this input.";
+    assert_eq!(super::station_card::fault_face(m), short);
+    assert!(m.starts_with("Can't open the input. The sound card refused"));
+    assert!(failed.iter().any(|(t, _)| t == short), "{failed:?}");
+    assert!(
+        !failed.iter().any(|(t, _)| t.contains("busy")),
+        "{failed:?}"
+    );
+    assert!(!failed.iter().any(|(t, _)| t == m), "{failed:?}");
     assert!(!failed
         .iter()
         .any(|(t, _)| t == "The input the watch sits on."));
     let y = |drawn: &[(String, egui::Pos2)]| {
         drawn
             .iter()
-            .find(|(s, _)| s == "Show Every Input")
+            .find(|(s, _)| s == "Level")
             .map(|d| d.1.y)
             .unwrap()
     };
@@ -329,7 +355,7 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
         .shapes
         .iter()
         .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == m => {
+            egui::Shape::Text(t) if t.galley.text() == short => {
                 assert!(!t.galley.elided, "cut with \"…\"");
                 Some(t.pos.y + t.galley.size().y)
             }
@@ -338,6 +364,36 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
         .unwrap();
     assert!(y(&failed) >= bottom, "{} < {bottom}", y(&failed));
     assert!(y(&failed) >= y(&fine));
+    // Held over the line, the hover shows the whole words.
+    let at = out
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == short => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut whole = false;
+    for k in 0..20 {
+        let input = egui::RawInput {
+            time: Some(f64::from(k) * 0.1),
+            events: match k {
+                0 => vec![egui::Event::PointerMoved(at)],
+                _ => vec![],
+            },
+            ..screen()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
+        });
+        whole |= out.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Text(t) => t.galley.text() == m,
+            _ => false,
+        });
+    }
+    assert!(whole, "the whole fault in the hover");
 }
 
 /// The panes start below the readings' cards, whatever the cards'
@@ -871,9 +927,11 @@ fn settings_forgets_a_kept_clock() {
         settings_window::error_words(listed.get("USB Mic").unwrap()),
         "12.5 ppm slow, +1.08 s/d on every rate"
     );
-    // The window draws both, each with its Forget.
+    // The window draws both, each with its Forget, under the station's
+    // card: no station has their inputs (#3240).
     let ctx = egui::Context::default();
     theme::install(&ctx);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(super::station_card::OTHER_CLOCKS_OPEN), true));
     // A window is measured on its first frame and drawn from the next.
     let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
     let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
@@ -894,9 +952,8 @@ fn settings_forgets_a_kept_clock() {
         2,
         "{text:?}"
     );
-    // On its own page, Quartz Correction, kept per input: the input
-    // listening is marked, and a kept clock is under its own input.
-    assert!(text.iter().any(|t| t == "Quartz Correction"), "{text:?}");
+    // Kept per input: the input listening's clock is on its station's
+    // card, the other's under the cards.
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "USB Mic".into(),
         id: None,
@@ -915,21 +972,23 @@ fn settings_forgets_a_kept_clock() {
         })
         .collect();
     assert!(
-        text.iter().any(|t| t == "USB Mic  (listening)") && text.iter().any(|t| t == "Built-in"),
+        text.iter().any(|t| t == "Clock") && text.iter().any(|t| t == "Built-in"),
         "{text:?}"
     );
+    assert!(!text.iter().any(|t| t == "USB Mic"), "{text:?}");
     assert!(
-        text.iter().any(|t| t.starts_with("3.0 ppm fast, ")),
+        text.iter().any(|t| t.starts_with("12.5 ppm slow, "))
+            && text.iter().any(|t| t.starts_with("3.0 ppm fast, ")),
         "{text:?}"
     );
-    // An input listening with none kept says so, beside the others'.
+    // An input listening with none kept says so on its card.
     app.bench.recording.clock_track.as_mut().unwrap().device = "Line In".into();
     let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
     let said = out.shapes.iter().any(|s| match &s.shape {
-        egui::Shape::Text(t) => t.galley.text().starts_with("None kept for \"Line In\""),
+        egui::Shape::Text(t) => t.galley.text().starts_with("No clock kept yet."),
         _ => false,
     });
-    assert!(said, "the input listening with no correction kept is named");
+    assert!(said, "the input listening with no correction kept says so");
     app.bench.recording.clock_track = None;
     // Forget asks first, saying what is lost; nothing goes until it is
     // confirmed.
@@ -1619,7 +1678,7 @@ fn stop_with_no_beat_is_on_at_ten_minutes_and_kept_from_ten_to_sixty() {
     let draw = |app: &mut TimegrapherApp| {
         let mut out = None;
         for _ in 0..2 {
-            out = Some(ctx.run(screen(), |ctx| {
+            out = Some(ctx.run(tall(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| app.general_settings(ui));
             }));
         }

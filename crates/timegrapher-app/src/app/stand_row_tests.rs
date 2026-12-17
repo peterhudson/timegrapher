@@ -140,21 +140,21 @@ fn a_stand_moves_only_connected_and_never_while_listening() {
     app.stations[1].stand = Some(sim_stand(9));
     assert!(app.stand_move_refused(1).is_some(), "not connected");
     app.stations[1].stand = Some(sim_stand(2));
-    assert_eq!(app.stand_move_refused(1), None);
+    assert_eq!(app.stand_move_refused(1).as_deref(), None);
     let (_found_tx, found_rx) = mpsc::channel();
     app.stands.finding = Some(found_rx);
     assert_eq!(
-        app.stand_move_refused(1),
+        app.stand_move_refused(1).as_deref(),
         Some("Wait while the app looks for stands")
     );
     app.stands.finding = None;
     // The bench's station listening.
     app.stations[0].stand = Some(sim_stand(1));
-    assert_eq!(app.stand_move_refused(0), None);
+    assert_eq!(app.stand_move_refused(0).as_deref(), None);
     let base = std::env::temp_dir().join(format!("otg-app-stand-row-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
     assert_eq!(
-        app.stand_move_refused(0),
+        app.stand_move_refused(0).as_deref(),
         Some("Stop Listen first: a stand doesn't move while its station listens")
     );
     // Said under the row too, not only on a hover over the greyed button
@@ -166,7 +166,7 @@ fn a_stand_moves_only_connected_and_never_while_listening() {
         app.stand_caption(0)
     );
     assert_eq!(
-        app.stand_move_refused(1),
+        app.stand_move_refused(1).as_deref(),
         None,
         "another station's stand still can"
     );
@@ -208,7 +208,7 @@ fn the_row_says_where_its_stand_is() {
     assert_eq!(fresh.stand_label(0), "Kept Stand");
     assert_eq!(fresh.stand_caption(0), ("Set up.".into(), false));
     assert_eq!(
-        fresh.stand_move_refused(0),
+        fresh.stand_move_refused(0).as_deref(),
         None,
         "a kept stand connected can be set up"
     );
@@ -291,7 +291,7 @@ fn the_page_looks_only_when_asked() {
     let text = draw(&ctx, &mut plugged);
     assert!(text.lines().any(|l| l == "Kept Stand"), "{text}");
     assert!(!text.contains("not connected"), "{text}");
-    assert_eq!(plugged.stand_move_refused(0), None);
+    assert_eq!(plugged.stand_move_refused(0).as_deref(), None);
     click_last(&mut app, &ctx, "Find Stands");
     assert!(app.stands.pairing.open, "a press opens the pairing screen");
     assert!(
