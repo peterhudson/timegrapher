@@ -139,12 +139,45 @@ impl TimegrapherApp {
 
     /// Keep the microphone heard while the headphones icon is on and a
     /// microphone is listening (#2236); a failure goes to the status bar
-    /// and turns the icon off.
+    /// and turns the icon off. While Settings › Stations is open, the
+    /// selected card's microphone is heard instead (#3258).
     pub(super) fn tend_hearing(&mut self) {
-        let mic = self.mic_heard_now();
-        let live = self.bench.recording.capture.as_ref().filter(|_| mic);
-        if let Some(e) = self.bench.recording.hearing.tend(live) {
+        let from = self.heard_from();
+        let live = match from {
+            Some(hearing::Heard::Bench(t)) if t == self.shown_at => {
+                self.bench.recording.capture.as_ref()
+            }
+            Some(hearing::Heard::Bench(t)) => {
+                let h = self.hidden_index(t);
+                self.hidden[h].recording.capture.as_ref()
+            }
+            Some(hearing::Heard::Card(i)) => self.scopes.own(i),
+            None => None,
+        };
+        let ears = &mut self.bench.recording.hearing;
+        ears.hear_from(from);
+        if let Some(e) = ears.tend(live) {
             self.error(format!("Can't hear the microphone: {e}"));
+        }
+    }
+
+    /// What the headphones hear now: the selected station card's
+    /// microphone while Settings › Stations is open (its bench's when its
+    /// station listens, else the card's own listen), otherwise the bench
+    /// on show's while it listens to a microphone.
+    pub(super) fn heard_from(&self) -> Option<hearing::Heard> {
+        let Some(i) = self.selected_card() else {
+            return self
+                .mic_heard_now()
+                .then_some(hearing::Heard::Bench(self.shown_at));
+        };
+        let bench = (0..self.bench_count()).find(|&t| {
+            let b = self.bench_at(t);
+            b.listens_for(i) && b.running() && b.session.mic()
+        });
+        match bench {
+            Some(t) => Some(hearing::Heard::Bench(t)),
+            None => self.scope_listening(i).then_some(hearing::Heard::Card(i)),
         }
     }
 

@@ -857,7 +857,7 @@ fn the_header_marks_the_station_in_its_colour() {
     app.add_station();
     app.stands_found(crate::app::stand_row::tests::two_found());
     app.stations[1].name = "Bench Left".into();
-    app.stations[1].colour = Some(crate::settings::Tape::Green);
+    app.stations[1].colour = Some(crate::settings::Tape::Violet);
     app.stations[1].stand = Some(sim_stand(1));
     app.set_up_stand(&ctx, 1);
     // A paired servo stand's station: the servo stand icon.
@@ -880,7 +880,7 @@ fn the_header_marks_the_station_in_its_colour() {
             });
         }));
     }
-    let (out, (green, text)) = (out.unwrap(), want.unwrap());
+    let (out, (violet, text)) = (out.unwrap(), want.unwrap());
     let colour = |s: &egui::Shape| match s {
         egui::Shape::Path(p) => match p.stroke.color {
             egui::epaint::ColorMode::Solid(c) if p.stroke.width > 0.0 => Some(c),
@@ -902,9 +902,9 @@ fn the_header_marks_the_station_in_its_colour() {
         })
         .expect("the station's name is in the header");
     let icon: Vec<egui::Rect> = (out.shapes.iter())
-        .filter(|c| colour(&c.shape) == Some(green))
+        .filter(|c| colour(&c.shape) == Some(violet))
         .map(|c| c.shape.visual_bounding_rect())
-        // The header's row: the pictures below may draw in green too.
+        // The header's row: the pictures below may draw in violet too.
         .filter(|r| (r.center().y - at.center().y).abs() < 14.0)
         .collect();
     assert!(!icon.is_empty(), "no icon in the station's colour");
