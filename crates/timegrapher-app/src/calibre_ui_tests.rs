@@ -943,7 +943,7 @@ fn a_funnels_search_narrows_what_ok_keeps() {
 }
 
 /// The Lift Angle column is wide enough for the not-supported tag, the
-/// room taken from the Calibre column alone (#1872).
+/// room taken from the names' columns (#1872; Hugh on #3242).
 #[test]
 fn the_lift_column_fits_the_not_supported_tag() {
     let ctx = egui::Context::default();
@@ -952,16 +952,23 @@ fn the_lift_column_fits_the_not_supported_tag() {
         egui::CentralPanel::default().show(ctx, |ui| min = lift_min_w(ui));
     });
     assert!(min > NUMBER_PAD);
+    let plain = Fit {
+        facts: [90.0, 0.0, 74.0],
+        names: [120.0, 100.0],
+    };
+    let widened = Fit {
+        facts: [90.0, min, 74.0],
+        ..plain
+    };
     for (w, jewels) in [
         (440.0, false),
         (700.0, false),
         (1200.0, false),
         (1200.0, true),
     ] {
-        let plain = col_widths(w, 0.0, jewels);
-        let widened = col_widths(w, min, jewels);
+        let plain = col_widths(w, plain, jewels);
+        let widened = col_widths(w, widened, jewels);
         assert!(widened[3] >= min, "{w}");
-        assert_eq!(widened[0], plain[0]);
         assert_eq!(widened[2], plain[2]);
         assert_eq!(widened[4], plain[4]);
         assert_eq!(widened[5], plain[5]);
@@ -1556,7 +1563,45 @@ fn the_detail_goes_beside_the_table_only_when_wide() {
     assert!(seen.iter().any(|(s, _)| s == "Dandong 3135"), "{seen:?}");
     let cut: Vec<_> = seen
         .iter()
-        .filter(|(s, _)| s.starts_with("Peacock (") && s.contains('…'))
+        .filter(|(s, _)| s.starts_with("Peacock") && s.contains('…'))
+        .collect();
+    assert!(cut.is_empty(), "{cut:?}");
+    // Every row the search lists, scrolled to the end: no name cut.
+    let peacock_sl = calibres::all()
+        .iter()
+        .filter(|k| k.calibre.starts_with("Peacock SL"))
+        .count();
+    assert!(peacock_sl > 10);
+    for _ in 0..10 {
+        let at = seen
+            .iter()
+            .find(|(s, _)| s == "Dandong 3135")
+            .unwrap()
+            .1
+            .center();
+        texts_at(
+            &ctx,
+            &mut c,
+            laptop,
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -300.0),
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+    }
+    let (seen, _) = texts_at(&ctx, &mut c, laptop, vec![]);
+    let sl: Vec<_> = seen
+        .iter()
+        .filter(|(s, _)| s.starts_with("Peacock SL"))
+        .collect();
+    assert!(sl.len() > 10, "{seen:?}");
+    let cut: Vec<_> = seen
+        .iter()
+        .filter(|(s, _)| s.starts_with("Peacock") && s.contains('…'))
         .collect();
     assert!(cut.is_empty(), "{cut:?}");
     c.photos = photos::CalibrePhotos::with(photos::answering(|_| true), None);

@@ -85,6 +85,8 @@ pub struct Calibres {
     /// The table's rows by name, kept with what they were sorted from so a
     /// frame that changes nothing doesn't sort every calibre again.
     table_rows: std::cell::RefCell<Option<(TableKey, RowNames)>>,
+    /// The widest maker and calibre name of the rows last measured.
+    names_measured: std::cell::RefCell<Option<(RowNames, [f32; 2])>>,
     /// The selected calibre's photos, fetched as it is shown (#3240).
     photos: photos::CalibrePhotos,
 }
@@ -145,20 +147,72 @@ const COLS: [(Col, &str, &str); 6] = [
 /// How many columns the table has, Jewels among them.
 const COL_N: usize = COLS.len();
 
-/// The widths of the table's columns in `w`: the facts' columns as wide
-/// as their headings, the Short List's as its star and funnel, maker and
-/// name sharing the rest. The Lift Angle column is at least `lift_min`
-/// wide, for the not-supported tag (#1872), the room taken from the
-/// Calibre column. Jewels has no width unless `jewels` (#3240).
-fn col_widths(w: f32, lift_min: f32, jewels: bool) -> [f32; COL_N] {
-    let jewels = if jewels { 76.0 } else { 0.0 };
-    let facts = [118.0, 108.0, jewels, 44.0];
-    let rest = (w - facts.iter().sum::<f32>()).max(160.0);
-    let lift = facts[1].max(lift_min);
-    // The maker a little wider than the calibre: a maker's name such as
-    // "Peacock (Dandong)" runs longer than its calibres' (Hugh on #3242).
-    let calibre = (rest * 0.48 - (lift - facts[1])).max(CALIBRE_MIN_W);
-    [rest * 0.52, calibre, facts[0], lift, facts[2], facts[3]]
+/// What the table's columns need, measured: Beat Rate, Lift Angle and
+/// Jewels their headings with the sort mark and ▾ (Lift Angle at least
+/// the not-supported tag, #1872), Maker and Calibre the widest name each
+/// shows in the rows listed (Hugh on #3242).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Fit {
+    facts: [f32; 3],
+    names: [f32; 2],
+}
+
+impl Fit {
+    /// The table's width with every column as it wants, Jewels too when
+    /// `jewels`.
+    fn total(&self, jewels: bool) -> f32 {
+        let [rate, lift, jewels_w] = self.facts;
+        let jewels_w = if jewels { jewels_w } else { 0.0 };
+        rate + lift + jewels_w + SHORT_W + self.names.iter().sum::<f32>()
+    }
+}
+
+/// The widths of the table's columns in `w`: the facts' columns as
+/// `fit` needs them, the Short List's as its star and funnel, Maker and
+/// Calibre sharing the rest in proportion to their widest names. Jewels
+/// has no width unless `jewels` (#3240).
+fn col_widths(w: f32, fit: Fit, jewels: bool) -> [f32; COL_N] {
+    let [rate, lift, jewels_w] = fit.facts;
+    let jewels_w = if jewels { jewels_w } else { 0.0 };
+    let rest = (w - rate - lift - jewels_w - SHORT_W).max(160.0);
+    let [maker, calibre] = fit.names;
+    let share = if maker + calibre > 0.0 {
+        maker / (maker + calibre)
+    } else {
+        0.5
+    };
+    [
+        rest * share,
+        rest * (1.0 - share),
+        rate,
+        lift,
+        jewels_w,
+        SHORT_W,
+    ]
+}
+
+/// The Short List column: its star and ▾.
+const SHORT_W: f32 = 44.0;
+/// A fact's heading, past its words: the room at its left, the sort mark
+/// and the ▾ (see `head_layout`).
+const HEAD_ROOM: f32 = 36.0;
+/// A heading's text size.
+const HEAD_SIZE: f32 = 11.5;
+/// A name cell's text size, and the room it leaves beside its words.
+const CELL_SIZE: f32 = 12.5;
+const CELL_ROOM: f32 = 8.0;
+
+/// A fact column's heading width, `title` with its sort mark and ▾.
+fn head_w(ui: &egui::Ui, title: &str) -> f32 {
+    ui.painter()
+        .layout_no_wrap(
+            title.to_string(),
+            egui::FontId::proportional(HEAD_SIZE),
+            egui::Color32::PLACEHOLDER,
+        )
+        .size()
+        .x
+        + HEAD_ROOM
 }
 
 /// The least width of the Lift Angle column: the not-supported tag at its
@@ -175,9 +229,6 @@ fn lift_min_w(ui: &egui::Ui) -> f32 {
         .x;
     tag + NUMBER_PAD + 8.0
 }
-
-/// The least the Calibre column gives up to the Lift Angle column.
-const CALIBRE_MIN_W: f32 = 40.0;
 
 /// The not-supported tag's text size in the table (#1872).
 const TAG_SIZE: f32 = 11.0;
@@ -198,8 +249,9 @@ struct Adding {
 /// page, so Settings' insets and margins stay Settings' own. It goes wide
 /// only when the floors below all fit (Hugh on #3242).
 const WIDE_WINDOW: f32 = 1600.0;
-/// Beside the calibre, the table never narrower than this: every maker
-/// and calibre name reads whole.
+/// Beside the calibre, the table never narrower than this; its names
+/// share what the facts leave, and one still too long is cut with "…",
+/// whole in the row's hover.
 const TABLE_MIN_W: f32 = 630.0;
 /// The calibre's right column (Wheels, Documents, Sources) never
 /// narrower than this: a wheel's name and its box on one line.
@@ -339,6 +391,7 @@ impl Calibres {
             manager_rate: None,
             rate_preset: None,
             table_rows: Default::default(),
+            names_measured: Default::default(),
             photos: Default::default(),
         }
     }
@@ -858,7 +911,7 @@ impl Calibres {
         // One search over the table with the count beside it, and the
         // page's one action at the right. The column filters stay for
         // picking values.
-        let split = split(ui.available_width());
+        let split = split(ui.available_width(), ui.spacing().scroll.allocated_width());
         let wide = ui.ctx().content_rect().width() >= WIDE_WINDOW && split.is_some();
         if !wide {
             // Jewels shows only wide: a narrower window drops its filter
@@ -878,16 +931,26 @@ impl Calibres {
             .is_some_and(|n| rows.iter().any(|(_, r)| r == n));
         let room = ui.available_size();
         let ctx = (current, version, shown, wide);
+        let fit = Fit {
+            facts: [
+                head_w(ui, COLS[2].1),
+                head_w(ui, COLS[3].1).max(lift_min_w(ui)),
+                head_w(ui, COLS[4].1),
+            ],
+            names: self.names_w(ui, &rows),
+        };
         // Wide, the table at the left and the calibre selected beside it
         // (0.9 to 1.4); narrower, the calibre under the table (#3240).
         let (toggles, select) = if wide {
-            let table_w = split.map_or(TABLE_MIN_W, |(t, _)| t);
+            // As wide as its columns want, within what the calibre leaves.
+            let want = fit.total(true) + 2.0 * f32::from(theme::CARD_PADDING);
+            let table_w = split.map_or(TABLE_MIN_W, |(least, most)| want.clamp(least, most));
             ui.horizontal_top(|ui| {
                 let down = egui::Layout::top_down(egui::Align::Min);
                 let picks = ui
                     .allocate_ui_with_layout(Vec2::new(table_w, room.y), down, |ui| {
                         ui.set_min_size(Vec2::new(table_w, room.y));
-                        self.table_card(ui, &rows, current, true)
+                        self.table_card(ui, &rows, current, true, fit)
                     })
                     .inner;
                 ui.add_space(DETAIL_GAP);
@@ -909,7 +972,7 @@ impl Calibres {
             let picks = ui
                 .allocate_ui_with_layout(Vec2::new(room.x, table_h), down, |ui| {
                     ui.set_min_size(Vec2::new(room.x, table_h));
-                    self.table_card(ui, &rows, current, false)
+                    self.table_card(ui, &rows, current, false, fit)
                 })
                 .inner;
             ui.add_space(8.0);
@@ -1015,13 +1078,14 @@ impl Calibres {
         rows: &RowNames,
         current: &str,
         wide: bool,
+        fit: Fit,
     ) -> (Vec<(String, bool)>, Option<String>) {
         let pal = theme::pal(ui);
         let mut toggles: Vec<(String, bool)> = Vec::new();
         let mut select: Option<String> = None;
         theme::card().fill(pal.card).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            let widths = col_widths(ui.available_width(), lift_min_w(ui), wide);
+            let widths = col_widths(ui.available_width(), fit, wide);
             self.table_head(ui, &widths);
             ui.separator();
             if rows.is_empty() {
@@ -1178,6 +1242,36 @@ impl Calibres {
     /// The table's rows by name (custom or not, and the name), sorted
     /// again only when a filter, the sort or the calibres
     /// themselves changed since the last frame.
+    /// The widest maker and calibre name among `rows`, as their cells
+    /// show them, measured again only when the rows change: all the rows
+    /// listed, not only those on screen, so nothing moves while
+    /// scrolling (Hugh on #3242).
+    fn names_w(&self, ui: &egui::Ui, rows: &RowNames) -> [f32; 2] {
+        let mut cache = self.names_measured.borrow_mut();
+        if let Some((r, w)) = cache.as_ref() {
+            if r == rows {
+                return *w;
+            }
+        }
+        let listed: std::collections::HashSet<&str> =
+            rows.iter().map(|(_, n)| n.as_str()).collect();
+        let font = egui::FontId::proportional(CELL_SIZE);
+        let measure = |t: String| {
+            ui.painter()
+                .layout_no_wrap(t, font.clone(), egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+                + CELL_ROOM
+        };
+        let mut w = [0.0f32; 2];
+        for e in self.every().filter(|e| listed.contains(e.name())) {
+            w[0] = w[0].max(measure(self.cell(e, Col::Maker)));
+            w[1] = w[1].max(measure(calibre_words(e)));
+        }
+        *cache = Some((rows.clone(), w));
+        w
+    }
+
     fn row_names(&self) -> RowNames {
         let key = TableKey {
             funnels: self.funnels.clone(),
@@ -1357,7 +1451,7 @@ impl Calibres {
         } else {
             let galley = ui.painter().layout_no_wrap(
                 title.to_string(),
-                egui::FontId::proportional(11.5),
+                egui::FontId::proportional(HEAD_SIZE),
                 ink,
             );
             let at = egui::pos2(title_x, cell.center().y - galley.size().y / 2.0);
@@ -1728,10 +1822,7 @@ impl Calibres {
         let pal = theme::pal(ui);
         let mut text = self.cell(e, col);
         if col == Col::Calibre {
-            text = match e {
-                Entry::Table(c) => calibre_page::marked(c, short_name(e)),
-                Entry::Custom(_) => short_name(e).to_string(),
-            };
+            text = calibre_words(e);
             if e.name() == current {
                 text += "  (this watch)";
             }
@@ -1743,8 +1834,8 @@ impl Calibres {
         };
         // Too long for its column: cut at its end with "…",
         // the whole of it in the row's hover.
-        let font = egui::FontId::proportional(12.5);
-        let room = cell.width() - 8.0;
+        let font = egui::FontId::proportional(CELL_SIZE);
+        let room = cell.width() - CELL_ROOM;
         let mut galley = ui.painter().layout_no_wrap(text.clone(), font.clone(), ink);
         let chars: Vec<char> = text.chars().collect();
         let mut keep = chars.len();
@@ -2090,17 +2181,19 @@ fn jewels(e: Entry<'_>) -> Option<u16> {
     }
 }
 
-/// Beside each other on a page `w` wide: the table's width and the
-/// calibre's left column's, the table 0.9 to the calibre's 1.4 and the
-/// left column 0.45 of the calibre, each kept to its floor; `None` when
-/// the floors don't fit (Hugh on #3242).
-fn split(w: f32) -> Option<(f32, f32)> {
-    let table = ((w - DETAIL_GAP) * 0.9 / 2.3).max(TABLE_MIN_W);
-    // The card's padding and its scroll bar come off the calibre's side.
-    let bar = 12.0;
-    let inner = w - table - DETAIL_GAP - 2.0 * f32::from(theme::CARD_PADDING) - bar;
-    let left = about_w(inner);
-    (left >= ABOUT_MIN_W).then_some((table, left))
+/// Beside each other on a page `w` wide, the widths the table may take:
+/// from 0.9 of 2.3 of the page (the calibre beside it 1.4), and at least
+/// its floor, to as much as leaves the calibre's two columns their floors;
+/// `None` when even the least leaves them too little, and the page stacks
+/// (Hugh on #3242). `bar` is the room the calibre's scroll bar takes.
+fn split(w: f32, bar: f32) -> Option<(f32, f32)> {
+    let least = ((w - DETAIL_GAP) * 0.9 / 2.3).max(TABLE_MIN_W);
+    // Past the gap, the card's padding and its scroll bar, the calibre
+    // needs both columns' floors and the gap between them (its left
+    // column takes 0.45 only where that is more than its floor).
+    let card = 2.0 * f32::from(theme::CARD_PADDING) + bar;
+    let most = w - DETAIL_GAP - card - (DETAIL_GAP + TRAIN_MIN_W + ABOUT_MIN_W);
+    (least <= most).then_some((least, most))
 }
 
 /// The calibre's left column in `w`: 0.45 of it, less where the right
@@ -2163,7 +2256,7 @@ fn head_layout(
         ui.painter()
             .layout_no_wrap(
                 title.to_string(),
-                egui::FontId::proportional(11.5),
+                egui::FontId::proportional(HEAD_SIZE),
                 pal.text,
             )
             .size()
@@ -2736,6 +2829,15 @@ fn label(e: Entry<'_>) -> String {
 /// What the list says about a calibre, for its line in the menu.
 /// A calibre's name for the table's Calibre column: without its maker in
 /// front when the Maker column already says it ("970" for A. Schild 970).
+/// A calibre's name as its Calibre cell shows it: without its maker's
+/// word, marked as a clone where it is one.
+fn calibre_words(e: Entry<'_>) -> String {
+    match e {
+        Entry::Table(c) => calibre_page::marked(c, short_name(e)),
+        Entry::Custom(_) => short_name(e).to_string(),
+    }
+}
+
 fn short_name<'a>(e: Entry<'a>) -> &'a str {
     match e {
         Entry::Table(c) => c
