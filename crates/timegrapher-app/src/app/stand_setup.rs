@@ -772,7 +772,8 @@ impl TimegrapherApp {
     }
 }
 
-/// The station's icon in the header, as on its tab.
+/// The station's icon in the header: 18 pt beside the 20 pt "Set Up",
+/// as on a station's group title in Settings (the tab's is 14 pt).
 const MARK: f32 = 18.0;
 
 /// Below this width the step bar says "Step 2 of 3", and Match puts its

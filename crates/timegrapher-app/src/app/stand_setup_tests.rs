@@ -860,6 +860,11 @@ fn the_header_marks_the_station_in_its_colour() {
     app.stations[1].colour = Some(crate::settings::Tape::Green);
     app.stations[1].stand = Some(sim_stand(1));
     app.set_up_stand(&ctx, 1);
+    // A paired servo stand's station: the servo stand icon.
+    assert_eq!(
+        app.stands.setup.as_ref().unwrap().mark.map(|m| m.0),
+        Some(theme::Icon::ServoStand)
+    );
     let mut out = None;
     let mut want = None;
     // A second on, Set Up has faded in.
