@@ -10,21 +10,57 @@
 //! stand (or has the stand being checked), or one offered that no station
 //! has. A cradle's isn't: nothing sits it on a stand. One stand moves at a
 //! time. Two stands heard loudest on one microphone pair with neither.
+//!
+//! While it listens, each microphone's latest peak (core's
+//! [`capture::Level`]) is kept for the moving tile's meters (#3220).
 
 use super::*;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
 use timegrapher_core::stand::find::{Detail, Finding};
 use timegrapher_core::stand::find_run::{self, FindFault};
 use timegrapher_core::stand::pairing::StandId;
 
 /// Which of the microphones (input ids, in order) hears a stand: core's
-/// [`find_run::find_stand`], another in tests.
-pub(super) type Finder = fn(&StandId, &[String]) -> Result<Finding, FindFault>;
+/// [`find_run::find_stand`], another in tests. It keeps each
+/// microphone's latest peak in [`Peaks`] as it hears.
+pub(super) type Finder = fn(&StandId, &[String], &Peaks) -> Result<Finding, FindFault>;
+
+/// Each microphone's latest peak while Find listens, dBFS, in the order
+/// Find listens on them; none until it has heard a block.
+pub(super) type Peaks = Arc<Mutex<Vec<Option<f64>>>>;
 
 /// Core's Find on this computer's microphones.
-fn find_stand(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
-    let mics: Vec<&str> = mics.iter().map(String::as_str).collect();
-    find_run::find_stand(id, &mics, |m| recording::inputs::open_input(Some(m), None))
+fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
+    *peaks.lock().unwrap_or_else(PoisonError::into_inner) = vec![None; mics.len()];
+    let refs: Vec<&str> = mics.iter().map(String::as_str).collect();
+    find_run::find_stand(id, &refs, |m| {
+        let c = recording::inputs::open_input(Some(m), None)?;
+        let k = mics.iter().position(|x| x == m).unwrap_or(usize::MAX);
+        Ok(metered(c, peaks.clone(), k))
+    })
+}
+
+/// `c`, its sound passed on as it comes, each block's peak kept in
+/// `peaks[k]` on the way.
+pub(super) fn metered(mut c: capture::Capture, peaks: Peaks, k: usize) -> capture::Capture {
+    let (tx, rx) = mpsc::sync_channel(capture::QUEUE_BLOCKS);
+    let from = std::mem::replace(&mut c.rx, rx);
+    std::thread::spawn(move || {
+        for e in from {
+            if let capture::Event::Audio(b) = &e {
+                let peak = capture::Level::of(&b.samples).peak_dbfs;
+                let mut p = peaks.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(slot) = p.get_mut(k) {
+                    *slot = Some(peak);
+                }
+            }
+            if tx.send(e).is_err() {
+                return;
+            }
+        }
+    });
+    c
 }
 
 /// A microphone Find listens on: a station's, or one offered that no
@@ -70,6 +106,7 @@ struct Running {
     ids: Vec<String>,
     /// Each microphone's name as Find began, for its words.
     names: Vec<String>,
+    peaks: Peaks,
     got: Vec<Option<Result<Finding, FindFault>>>,
 }
 
@@ -89,6 +126,7 @@ impl Finds {
             mics: Vec::new(),
             ids: Vec::new(),
             names: Vec::new(),
+            peaks: Peaks::default(),
             got: Vec::new(),
         };
         Finds {
@@ -102,6 +140,18 @@ impl Finds {
         let run = self.running.as_ref()?;
         let k = run.got.iter().take_while(|g| g.is_some()).count();
         run.stands.get(k)
+    }
+
+    /// Each microphone Find listens on, by name, with its latest peak
+    /// (dBFS), if it has heard any: empty while Find isn't running.
+    pub(super) fn levels(&self) -> Vec<(String, Option<f64>)> {
+        let Some(run) = self.running.as_ref() else {
+            return Vec::new();
+        };
+        let peaks = run.peaks.lock().unwrap_or_else(PoisonError::into_inner);
+        (run.names.iter().enumerate())
+            .map(|(k, n)| (n.clone(), peaks.get(k).copied().flatten()))
+            .collect()
     }
 
     /// Whether Find has moved stand `id` and heard it out, this run.
@@ -175,9 +225,11 @@ impl TimegrapherApp {
         let finder = self.stands.find.finder;
         let asked = stands.clone();
         let heard_on = ids.clone();
+        let peaks = Peaks::new(Mutex::new(vec![None; ids.len()]));
+        let peaks2 = peaks.clone();
         std::thread::spawn(move || {
             for (k, id) in asked.iter().enumerate() {
-                if tx.send((k, finder(id, &heard_on))).is_err() {
+                if tx.send((k, finder(id, &heard_on, &peaks2))).is_err() {
                     return;
                 }
             }
@@ -189,6 +241,7 @@ impl TimegrapherApp {
             mics,
             ids,
             names,
+            peaks,
         });
     }
 

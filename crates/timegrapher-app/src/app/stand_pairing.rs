@@ -664,11 +664,12 @@ impl TimegrapherApp {
         // A new station's name for each microphone no station has, in tile
         // order, as Pair will make them.
         let mut new_names = self.new_station_names();
+        let meters = w >= WIDE;
         for row in (0..n).collect::<Vec<_>>().chunks(cols) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for &k in row {
-                    if let Some(a) = self.pairing_tile(ui, k, tile_w, &mut new_names) {
+                    if let Some(a) = self.pairing_tile(ui, k, tile_w, meters, &mut new_names) {
                         act = Some(a);
                     }
                 }
@@ -695,12 +696,14 @@ impl TimegrapherApp {
         out.into_iter()
     }
 
-    /// Tile `k`, `w` wide.
+    /// Tile `k`, `w` wide; while it moves, with `meters`, every
+    /// listening microphone's level under it.
     fn pairing_tile(
         &mut self,
         ui: &mut egui::Ui,
         k: usize,
         w: f32,
+        meters: bool,
         new_names: &mut std::vec::IntoIter<(String, Tape)>,
     ) -> Option<Act> {
         let pal = *theme::pal(ui);
@@ -732,6 +735,9 @@ impl TimegrapherApp {
                         }
                     });
                     act = self.tile_state(ui, k, moving, new_names);
+                    if moving && meters {
+                        find_levels(ui, &self.stands.find.levels(), inner);
+                    }
                 });
             });
         act
@@ -835,7 +841,19 @@ enum Act {
     Pair { set_up: bool },
 }
 
-/// From this window width up, three tiles a row.
+/// Each microphone Find listens on, `w` wide: its name, and a meter to
+/// its latest peak.
+fn find_levels(ui: &mut egui::Ui, levels: &[(String, Option<f64>)], w: f32) {
+    let pal = *theme::pal(ui);
+    for (name, peak) in levels {
+        ui.add_space(4.0);
+        ui.label(RichText::new(name).size(12.0).color(pal.text_secondary));
+        super::settings_pane::level_bar(ui, w, 10.0, *peak);
+    }
+}
+
+/// From this window width up, three tiles a row, and the moving tile
+/// shows every listening microphone's level.
 const WIDE: f32 = 1400.0;
 
 /// A tile's drawing: the stand at rest, its rotation swinging a few

@@ -97,7 +97,7 @@ static PAIRS_ASKED: Asked = Mutex::new(Vec::new());
 /// every free station's microphone in order.
 #[test]
 fn each_stand_goes_to_the_station_that_hears_it_on_pair() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         PAIRS_ASKED
             .lock()
             .unwrap()
@@ -138,7 +138,7 @@ static LISTENING_ASKED: Asked = Mutex::new(Vec::new());
 /// nothing else looks, sets a stand up, or starts to listen.
 #[test]
 fn a_station_listening_is_left_out_and_nothing_else_runs() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         LISTENING_ASKED
             .lock()
             .unwrap()
@@ -172,7 +172,7 @@ fn a_station_listening_is_left_out_and_nothing_else_runs() {
 /// leaves the stations as they were.
 #[test]
 fn couldnt_tell_or_a_fault_pairs_nothing() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         match controller(id) {
             1 => Ok(heard_on(id, mics)),
             _ => Err(FindFault::Wiggle(WiggleFault {
@@ -197,7 +197,7 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
     app.pair_heard(false);
     assert!(app.stations.iter().all(|s| s.stand.is_none()));
 
-    fn deaf(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+    fn deaf(_: &StandId, _: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         Err(FindFault::Listen {
             input: 1,
             detail: "no input".into(),
@@ -218,7 +218,7 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
 /// heard on the first station's, still gets it (Vernon 305 on #3181).
 #[test]
 fn a_stand_that_couldnt_wiggle_takes_no_microphone_from_the_next() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         match controller(id) {
             1 => Err(FindFault::Wiggle(WiggleFault {
                 words: "the stand's controller isn't connected",
@@ -240,7 +240,7 @@ fn a_stand_that_couldnt_wiggle_takes_no_microphone_from_the_next() {
 /// wrong, so neither is paired.
 #[test]
 fn two_stands_heard_on_one_microphone_pair_with_neither() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         let _ = id;
         Ok(heard_on(&sim_stand(1), mics))
     }
@@ -260,7 +260,7 @@ fn two_stands_heard_on_one_microphone_pair_with_neither() {
 /// were, Find Pairs is greyed, and one line under it says why.
 #[test]
 fn find_needs_a_free_microphone() {
-    fn never(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+    fn never(_: &StandId, _: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         panic!("Find ran")
     }
     let mut app = three(["mic-a", "mic-b", "mic-c"], never);
@@ -287,7 +287,7 @@ fn find_needs_a_free_microphone() {
 /// nothing is paired.
 #[test]
 fn find_stopped_before_a_stand_moved_says_so() {
-    fn broken(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+    fn broken(_: &StandId, _: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         panic!("the thread ended")
     }
     let mut app = three(["mic-a", "mic-b", "mic-c"], broken);
@@ -303,7 +303,7 @@ fn find_stopped_before_a_stand_moved_says_so() {
 /// and the app doesn't fall over.
 #[test]
 fn stations_that_change_while_find_listens_pair_nothing() {
-    fn slow(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn slow(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         std::thread::sleep(Duration::from_millis(300));
         Ok(heard_on(id, mics))
     }
@@ -331,4 +331,32 @@ fn stations_that_change_while_find_listens_pair_nothing() {
     assert!(app.stations.iter().all(|s| s.stand.is_none()));
     app.remove_station(1);
     assert_eq!(app.stations.len(), 1, "removes again once Find ends");
+}
+
+/// Find's microphones pass their sound on as it comes, and each block's
+/// peak (core's level) is kept for the moving tile's meter, in its place.
+#[test]
+fn a_metered_microphone_passes_its_sound_on_and_keeps_its_peak() {
+    let base = std::env::temp_dir().join(format!("otg-app-find-meter-{}", std::process::id()));
+    let (c, tx) = crate::app::tests::quiet_input(&base);
+    let peaks = Peaks::new(Mutex::new(vec![None, None]));
+    let c = metered(c, peaks.clone(), 1);
+    let block = |s: Vec<f32>| {
+        capture::Event::Audio(capture::Block {
+            samples: s,
+            at: std::time::SystemTime::now(),
+        })
+    };
+    tx.send(block(vec![0.0, -0.5, 0.25])).unwrap();
+    tx.send(block(vec![0.1, -0.05])).unwrap();
+    for want in [vec![0.0, -0.5, 0.25], vec![0.1, -0.05]] {
+        match c.rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            capture::Event::Audio(b) => assert_eq!(b.samples, want),
+            e => panic!("{e:?}"),
+        }
+    }
+    let p = peaks.lock().unwrap().clone();
+    assert_eq!(p[0], None);
+    assert!((p[1].unwrap() + 20.0).abs() < 1e-6, "{p:?}");
+    let _ = std::fs::remove_dir_all(base);
 }
