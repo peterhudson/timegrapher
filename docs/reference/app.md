@@ -144,8 +144,8 @@ anything is on show, a button sets the position; its key does the same (U and D 
 and standing the last digit of the hour at the top: 3, 6, 9 and 2, and 1, 4, 7
 and 0 for the 45° stops), on the Bench,
 alone (never with Ctrl, Cmd, Alt or Shift held) and not while typing in
-a field or while a dialog is open. After Stop, a pick is noted in the
-stopped take, which carries on from that position at the next Listen.
+a field or while a dialog is open. After Stop, a pick turns the stand
+there, and the next Listen starts its take in that position.
 With a servo stand set up on the
 bench's station, a button, the card's menu or a key also turns the stand
 to that position, the status bar saying so until it is there. The card

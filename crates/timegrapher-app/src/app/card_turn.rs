@@ -37,10 +37,10 @@ impl TimegrapherApp {
     /// or plan has it; a stand not set up says why on the status bar.
     pub(super) fn pick_position(&mut self, p: Position) {
         let stand = (self.station().stand.clone()).filter(|_| !self.stand_taken());
-        let was = self.bench.take.position;
-        self.change_position(p);
+        let was = self.shown_position();
+        self.card_takes(p);
         // Refused (a recording fault): nothing turns either.
-        let Some(id) = stand.filter(|_| self.bench.take.position == p) else {
+        let Some(id) = stand.filter(|_| self.shown_position() == p) else {
             return;
         };
         // Listed afresh (it opens no port): plugged in or out since.
@@ -61,6 +61,23 @@ impl TimegrapherApp {
         });
         turn.stand.turn(p.core().into());
         turn.asked.push_back(p);
+    }
+
+    /// The card takes `p`: listening, or with nothing on show, as any
+    /// change of position. After Stop, as the next take's only: the
+    /// stopped take was never heard there, and Listen starts a new one
+    /// ([`Self::new_session`] puts it in place), so nothing is noted in
+    /// the stopped take (Walter 243 on #3263).
+    fn card_takes(&mut self, p: Position) {
+        if self.running() || self.bench.recording.live.is_none() {
+            return self.change_position(p);
+        }
+        if self.refuse_faulted_recording() {
+            return;
+        }
+        let next = (p != self.bench.take.position).then_some(p);
+        self.bench.take.next_position = next;
+        self.bench.test.ten_positions |= p.is_half_hour();
     }
 
     /// Whether something else has the stand: a test or a plan on the
@@ -138,7 +155,7 @@ impl TimegrapherApp {
                     // No take runs: the card names where the watch last
                     // was, not where it never got to, and says so (Hugh
                     // 197 on #3237).
-                    self.change_position(at);
+                    self.card_takes(at);
                     let back = words::card_back(at.name_in(self.position_names));
                     return self.error(format!("{} {back}", reserve_cycle::couldnt_turn(&why)));
                 }

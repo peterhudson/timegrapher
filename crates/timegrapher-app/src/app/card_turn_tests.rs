@@ -620,10 +620,12 @@ fn set_up_after_the_cards_no_waits_for_its_stand_to_go() {
     assert!(app.stands.setup.is_some(), "Set Up opened");
 }
 
-/// After Stop the take is paused, and the card's key still sets the
-/// position, so the stand turns the watch before the take carries on or
-/// after it (#3255). A test not yet ended, stopped too, still sets the
-/// position itself: its key sets nothing and turns nothing.
+/// After Stop, the card's key still turns the stand, so the watch can be
+/// put in place for the next take (#3255). The pick is the next take's:
+/// nothing is noted in the stopped take, never heard there (Walter 243 on
+/// #3263), and the next take starts in it. A test not yet ended, stopped
+/// too, still sets the position itself: its key sets nothing and turns
+/// nothing.
 #[test]
 fn a_stopped_take_still_turns_the_stand_from_the_card() {
     let log = Log::default();
@@ -646,16 +648,35 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
         let _ = ctx.run(input, |ctx| app.position_keys(ctx));
     };
     app.watches_view.view = View::Bench;
+    let before = app.bench.take.position;
+    assert_ne!(before, Position::CrownDown);
+    let history = app.bench.session.stretches();
+    let saved = app.save_metadata();
+    assert!(app.can_resume(), "a stopped take could carry on");
     key(&mut app, Position::CrownDown.key().unwrap());
-    assert_eq!(app.bench.take.position, Position::CrownDown);
+    assert_eq!(app.shown_position(), Position::CrownDown, "on the card");
     follow_until_let_go(&mut app, None);
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
-    assert_eq!(app.bench.take.position, Position::CrownDown, "there");
+    assert_eq!(app.shown_position(), Position::CrownDown, "there");
+    assert_eq!(app.bench.take.position, before, "the stopped take's");
+    assert_eq!(app.bench.session.stretches(), history, "nothing noted");
+    assert!(app.save_metadata() == saved, "nothing to save");
+    // Nor carries on (a test's Restart): the watch has been turned.
+    assert!(!app.can_resume(), "the pick is for a new take");
 
     app.bench.test.guided = Some(guided::Test::poise());
     key(&mut app, Position::CrownLeft.key().unwrap());
-    assert_eq!(app.bench.take.position, Position::CrownDown, "the test's");
+    assert_eq!(app.shown_position(), Position::CrownDown, "the test's");
     assert_eq!(app.position_lock_words(), "The test sets the position.");
     assert!(app.bench.test.card_turn.is_none());
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
+
+    // The next take starts where the stand put the watch.
+    app.take_setup();
+    assert_eq!(
+        app.bench.take.position,
+        Position::CrownDown,
+        "the new take's"
+    );
+    assert_eq!(app.bench.take.next_position, None);
 }

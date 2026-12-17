@@ -83,6 +83,11 @@ impl TimegrapherApp {
         if let Some(p) = self.reserve_cycle_here() {
             return p;
         }
+        // After Stop, the next take's, picked on the card.
+        let stopped = !self.running() && self.bench.session.mic();
+        if let Some(p) = self.bench.take.next_position.filter(|_| stopped) {
+            return p;
+        }
         if self.position_editable() || self.running() {
             return self.bench.take.position;
         }
@@ -187,7 +192,7 @@ impl TimegrapherApp {
         );
         let picked = self.position_buttons(ui, &[(track, &Position::ALL)], &settle);
         if let Some(p) = picked {
-            if p != self.bench.take.position {
+            if p != self.shown_position() {
                 self.pick_position(p);
             }
         }
@@ -328,7 +333,7 @@ impl TimegrapherApp {
             settle,
         );
         if let Some(p) = picked {
-            if p != self.bench.take.position {
+            if p != self.shown_position() {
                 self.pick_position(p);
             }
         }
@@ -486,7 +491,7 @@ impl TimegrapherApp {
             } else {
                 format!("{codes}: {}", self.position_lock_words())
             });
-        if picked != here && picked != self.bench.take.position {
+        if picked != here {
             self.pick_position(picked);
         }
     }

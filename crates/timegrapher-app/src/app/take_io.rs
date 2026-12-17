@@ -201,9 +201,12 @@ impl TimegrapherApp {
         self.open_input_for(None, OpenFor::Start(clocks));
     }
 
-    /// A microphone session that is paused and can carry on.
+    /// A microphone session that is paused and can carry on: not once a
+    /// position is picked on the card for the next take, the stand having
+    /// turned the watch from where the take was heard (Vernon 348 on #3263).
     pub(super) fn can_resume(&self) -> bool {
-        self.bench.session.allows(Action::Resume)
+        self.bench.take.next_position.is_none()
+            && self.bench.session.allows(Action::Resume)
             && self.bench.recording.live.is_some()
             && !self.running()
             && self.saved_hours_reachable()
@@ -461,6 +464,10 @@ impl TimegrapherApp {
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.bench.recording.take_no += 1;
+        // The position picked after Stop is the new take's.
+        if let Some(p) = self.bench.take.next_position.take() {
+            self.bench.take.position = p;
+        }
         self.restore_live_strip();
         self.put_masked(Vec::new());
         self.bench.take.opened_masks = None;
