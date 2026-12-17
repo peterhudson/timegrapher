@@ -361,8 +361,7 @@ impl TimegrapherApp {
     }
 
     /// Settings › Stations: each station's group, Add Station, then the
-    /// level of the one listening and Hearing (#2236). Quartz Correction is
-    /// a page of its own (#2965).
+    /// level of the one listening. The headphones are General's (#3240).
     pub(super) fn stations_page(&mut self, ui: &mut egui::Ui) {
         self.refresh_gain();
         self.poll_stands(ui.ctx());
@@ -402,7 +401,6 @@ impl TimegrapherApp {
         if self.shown_station().is_some() {
             self.level_group(ui);
         }
-        self.hearing_group(ui);
     }
 
     /// Station `i`'s Name row: its name, and beside it its colour.
@@ -1091,7 +1089,13 @@ mod tests {
         app.bench.recording.device = Some("coreaudio:a".into());
         app.settings_tab = Some(Tab::Stations);
         let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
-            let input = egui::RawInput { events, ..screen() };
+            // Tall enough that the Level group under two stations is on
+            // screen: Settings' rows are taller since #3240.
+            let mut input = egui::RawInput { events, ..screen() };
+            input.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1280.0, 1200.0),
+            ));
             ctx.run(input, |ctx| app.settings_window(ctx))
         };
         let click = |out: &egui::FullOutput, words: &str| {

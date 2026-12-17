@@ -594,6 +594,15 @@ impl TimegrapherApp {
         }
     }
 
+    /// The stand turning the watch to this bench's plan's Hold a
+    /// Position, if one is.
+    pub(super) fn plan_test_stand(&mut self) -> Option<&mut stand_turn::TestStand> {
+        match self.bench.test.plan_run.as_mut()?.doing.as_mut()? {
+            Doing::Hold { stand, .. } => stand.as_mut(),
+            _ => None,
+        }
+    }
+
     fn plan_doing(&mut self, d: Doing) {
         if let Some(r) = self.bench.test.plan_run.as_mut() {
             r.doing = Some(d);

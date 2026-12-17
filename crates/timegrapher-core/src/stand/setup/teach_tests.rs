@@ -369,7 +369,7 @@ fn a_taught_stand_turned_by_hand_names_teachs_buttons_to_bring_it_back() {
     assert_eq!(
         s.outside("Stand B").unwrap().as_deref(),
         Some(
-            "Stand B is outside its limits, probably turned by hand while off. Press − to bring \
+            "Stand B is outside its limits. Press − to bring \
              the tilt back between them."
         )
     );
@@ -397,7 +397,7 @@ fn a_stand_left_before_any_save_is_still_being_taught() {
     assert_eq!(
         s.outside("Stand B").unwrap().as_deref(),
         Some(
-            "Stand B is outside its limits, probably turned by hand while off. Press − to bring \
+            "Stand B is outside its limits. Press − to bring \
              the tilt back between them."
         )
     );
