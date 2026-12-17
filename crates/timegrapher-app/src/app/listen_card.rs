@@ -334,8 +334,10 @@ impl TimegrapherApp {
     }
 
     /// A compact card's code for the position shown, beside the picture
-    /// `pic` from `x`, in `ink`, set smaller where it is wider than `room`, so a
-    /// 45° stop's longer code ("10H30") fits whole: where it is drawn.
+    /// `pic` from `x`, in `ink`, a word a line where it is wider than
+    /// `room`, and set smaller where a word is still wider or the lines too
+    /// tall, so a 45° stop's longer code ("10H30", "10:30 Down") fits
+    /// whole: where it is drawn.
     fn position_code_compact(
         &self,
         painter: &egui::Painter,
@@ -344,27 +346,31 @@ impl TimegrapherApp {
         pic: egui::Rect,
         ink: egui::Color32,
     ) -> egui::Rect {
-        let here = self.shown_position();
-        let wide = painter
-            .layout_no_wrap(
-                here.code_in(self.position_names).to_string(),
-                theme::semibold(20.0),
-                ink,
-            )
-            .size()
-            .x;
-        let size = if wide > room {
-            20.0 * room / wide
+        let code = self.shown_position().code_in(self.position_names);
+        // Hour Down's code is words, "10:30 Down": a line each where they
+        // fit so, before any is set smaller (#3137).
+        let laid = |pt: f32| painter.layout(code.to_string(), theme::semibold(pt), ink, room);
+        let widest = code
+            .split(' ')
+            .map(|w| {
+                painter
+                    .layout_no_wrap(w.to_string(), theme::semibold(20.0), ink)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max);
+        let full = laid(20.0);
+        let high = rows.figure.height();
+        let shrink = (room / widest).min(high / full.size().y).min(1.0);
+        let galley = if shrink < 1.0 {
+            laid(20.0 * shrink)
         } else {
-            20.0
+            full
         };
-        painter.with_clip_rect(rows.figure).text(
-            egui::pos2(x, pic.center().y),
-            egui::Align2::LEFT_CENTER,
-            here.code_in(self.position_names),
-            theme::semibold(size),
-            ink,
-        )
+        let at = egui::pos2(x, pic.center().y - galley.size().y / 2.0);
+        let drawn = egui::Rect::from_min_size(at, galley.size());
+        painter.with_clip_rect(rows.figure).galley(at, galley, ink);
+        drawn
     }
 
     /// The card's caption in `rect`, with its 6 | 10 switch and help at
@@ -438,7 +444,7 @@ impl TimegrapherApp {
         };
         ui.interact(code, ui.id().with("position code"), egui::Sense::hover())
             .on_hover_text(with_also(
-                format!("{} ({codes})", here.name_in(self.position_names)),
+                with_codes(here.name_in(self.position_names), &codes),
                 here.also_in(self.position_names),
             ));
         // The six or ten in one pop-up; their keys still pick them. Where
@@ -468,22 +474,26 @@ impl TimegrapherApp {
                     .selected_text("Set")
                     .show_ui(ui, |ui| {
                         for &p in offered {
-                            let key = format!(
-                                "{} ({}) · key {}",
-                                p.name_in(self.position_names),
-                                p.code_in(self.position_names),
-                                p.key_name()
-                            );
+                            let key =
+                                format!("{} · key {}", p.named(self.position_names), p.key_name());
                             ui.selectable_value(&mut picked, p, key);
                         }
                     })
                     .response
             })
             .inner
-            .on_hover_text(if editable {
-                format!("{codes}. {POSITION_HINT} {settle}")
-            } else {
-                format!("{codes}: {}", self.position_lock_words())
+            .on_hover_text({
+                // Hour Down has no code beside its name: the name says it.
+                let codes = if codes.is_empty() {
+                    here.name_in(self.position_names)
+                } else {
+                    codes
+                };
+                if editable {
+                    format!("{codes}. {POSITION_HINT} {settle}")
+                } else {
+                    format!("{codes}: {}", self.position_lock_words())
+                }
             });
         if picked != here && picked != self.bench.take.position {
             self.pick_position(picked);
@@ -570,10 +580,12 @@ impl TimegrapherApp {
                 painter.rect_filled(done, 1.5, fill_ink);
             }
             let tip = format!(
-                "{} ({}) · key {}. {} heard, settled and not masked; the bar is full at \
-                 Each Position's {} (Positions Test)",
-                p.name_in(self.position_names),
-                position_codes(p, self.position_names).replace(" · ", ", "),
+                "{} · key {}. {} heard, settled and not masked; the bar is full at Each \
+                 Position's {} (Positions Test)",
+                with_codes(
+                    p.name_in(self.position_names),
+                    &position_codes(p, self.position_names).replace(" · ", ", ")
+                ),
                 p.key_name(),
                 fields::duration(heard.floor()),
                 fields::duration(self.bench.test.guided_measure_s)
@@ -2883,7 +2895,13 @@ fn paint_position_lines(
         pal.text,
         fig.width(),
     );
-    let high = name.size().y + codes.size().y;
+    // No codes line where the name is all (Hour Down, #3137).
+    let codes_h = if codes.is_empty() {
+        0.0
+    } else {
+        codes.size().y
+    };
+    let high = name.size().y + codes_h;
     let top = egui::pos2(fig.left(), (fig.center().y - high / 2.0).max(fig.top()));
     let name_h = name.size().y;
     painter.galley(top, name, pal.text);
@@ -2951,7 +2969,8 @@ fn position_button_rects(
 }
 
 /// A position button's face in `r`: its `fill`, and its `code` in `ink`
-/// centred at `code_y`.
+/// centred at `code_y`, set smaller where it is wider than the button, as
+/// Hour Down's words are, "12 Down" (#3137).
 fn paint_position_face(
     painter: &egui::Painter,
     r: egui::Rect,
@@ -2959,28 +2978,49 @@ fn paint_position_face(
     (code, ink, code_y): (&str, Color32, f32),
 ) {
     painter.rect_filled(r, egui::CornerRadius::same(theme::CONTROL_RADIUS - 1), fill);
+    let room = r.width() - 4.0;
+    let wide = painter
+        .layout_no_wrap(code.to_string(), egui::FontId::proportional(12.0), ink)
+        .size()
+        .x;
+    let pt = if wide > room {
+        12.0 * room / wide
+    } else {
+        12.0
+    };
     painter.text(
         egui::pos2(r.center().x, code_y),
         egui::Align2::CENTER_CENTER,
         code,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(pt),
         ink,
     );
 }
 
 /// The codes the card gives a position: in Crown, its code with
 /// Witschi's beside it, "CL · 6H", or one, "1H30", where the common code
-/// is Witschi's; another choice's alone, "9 Down" (#1994).
+/// is Witschi's; another choice's alone, "3H" (#1994); none in Hour Down
+/// upright, whose code is its name (#3137).
 fn position_codes(p: Position, names: super::position::Names) -> String {
     // Typed angles' name is the line above: the angles alone (Hugh 180).
     if let Position::Typed(t) = p {
         t.angle_words()
     } else if names != super::position::Names::Crown {
-        p.code_in(names).to_string()
+        p.code_beside(names).unwrap_or_default().to_string()
     } else if p.code() == p.witschi() {
         p.code().to_string()
     } else {
         format!("{} · {}", p.code(), p.witschi())
+    }
+}
+
+/// A position's name with its codes after it, "Crown Up (CU · 3H)"; the
+/// name alone where it has none beside it, "9 Down" (#3137).
+fn with_codes(name: &str, codes: &str) -> String {
+    if codes.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} ({codes})")
     }
 }
 

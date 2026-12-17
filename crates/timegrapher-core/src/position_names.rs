@@ -299,15 +299,20 @@ impl Position {
         match names {
             _ if self.is_typed() => self.display_label(),
             PositionNames::Crown => self.display_label(),
-            n => {
-                let (words, short) = (self.words_in(n), self.short_in(n));
-                if words == short {
-                    words
-                } else {
-                    format!("{words} ({short})")
-                }
-            }
+            n => match self.short_beside_in(n) {
+                Some(short) => format!("{} ({short})", self.words_in(n)),
+                None => self.words_in(n),
+            },
         }
+    }
+
+    /// The short name to show beside the words in `names`, where it is
+    /// not the words themselves: "CU", "3H", "PU", "DU"; none in Hour Down
+    /// upright, whose short name is its words, "9 Down" (#3137). The one
+    /// rule for a label, a menu row, a hover and a card that pair the two.
+    pub fn short_beside_in(self, names: PositionNames) -> Option<String> {
+        let short = self.short_in(names);
+        (short != self.words_in(names)).then_some(short)
     }
 
     /// The label the Dynamic Poise table and report give a stop in

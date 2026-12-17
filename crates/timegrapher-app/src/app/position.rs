@@ -208,18 +208,34 @@ impl Position {
             .map_or(label, |p| p.label_in(names))
     }
 
+    /// Its code to show beside its name in `names`, "CU", "3H"; none in
+    /// Hour Down upright, whose code is its name, "9 Down" (core
+    /// `short_beside_in`, #3137).
+    pub fn code_beside(self, names: Names) -> Option<&'static str> {
+        Some(self.shown(names)[4].as_str()).filter(|c| !c.is_empty())
+    }
+
+    /// Its name with the code beside it in `names`, "Crown Up (CU)", "3 Up
+    /// (3H)"; the name alone in Hour Down, "9 Down" (#3137).
+    pub fn named(self, names: Names) -> String {
+        match self.code_beside(names) {
+            Some(code) => format!("{} ({code})", self.name_in(names)),
+            None => self.name_in(names).to_string(),
+        }
+    }
+
     /// Its other names for a hover, "Also: Crown Up, CU, 3H, PU", or empty.
     pub fn also_in(self, names: Names) -> &'static str {
         &self.shown(names)[3]
     }
 
-    /// Core's code, name, label and other names in `names`, made once each
-    /// so the strip's bands can keep them.
-    fn shown(self, names: Names) -> &'static [String; 4] {
+    /// Core's code, name, label, other names and code beside the name in
+    /// `names`, made once each so the strip's bands can keep them.
+    fn shown(self, names: Names) -> &'static [String; 5] {
         if let Position::Typed(t) = self {
             return typed_shown(t);
         }
-        static SHOWN: std::sync::OnceLock<Vec<[String; 4]>> = std::sync::OnceLock::new();
+        static SHOWN: std::sync::OnceLock<Vec<[String; 5]>> = std::sync::OnceLock::new();
         let shown = SHOWN.get_or_init(|| {
             Names::ALL
                 .into_iter()
@@ -231,6 +247,7 @@ impl Position {
                             c.words_in(n),
                             c.label_in(n),
                             c.also_in(n).unwrap_or_default(),
+                            c.short_beside_in(n).unwrap_or_default(),
                         ]
                     })
                 })
@@ -300,10 +317,10 @@ impl Position {
 
 /// Typed angles' code, name, label and other names: their own name, in
 /// every choice, and no other names; made once for each typed stop.
-fn typed_shown(t: Typed) -> &'static [String; 4] {
+fn typed_shown(t: Typed) -> &'static [String; 5] {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static SHOWN: OnceLock<Mutex<HashMap<Typed, &'static [String; 4]>>> = OnceLock::new();
+    static SHOWN: OnceLock<Mutex<HashMap<Typed, &'static [String; 5]>>> = OnceLock::new();
     let mut shown = SHOWN
         .get_or_init(Default::default)
         .lock()
@@ -315,6 +332,7 @@ fn typed_shown(t: Typed) -> &'static [String; 4] {
             c.words_in(Names::Crown),
             c.label_in(Names::Crown),
             String::new(),
+            c.short_beside_in(Names::Crown).unwrap_or_default(),
         ]))
     })
 }
