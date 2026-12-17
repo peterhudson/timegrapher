@@ -812,8 +812,8 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      keeps its own take."
             .into(),
         "## Steps".into(),
-        "1. Choose a plan in the Plan menu; New Plan… there makes one, and Edit Steps… \
-     changes its name and its steps."
+        "1. Choose a plan in the Plan menu; Edit Plans… there opens Settings › Test Plans, \
+     where a card for each plan changes its name and its steps."
             .into(),
         "2. New Test sets the plan up on a clear Bench.".into(),
         format!("3. {BEFORE_START}"),
@@ -821,8 +821,7 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- A plan turns the watch, so the station needs a stand set up.".into(),
         "- A 24 Hours After step is due 24 h after winding.".into(),
         format!("- {AFTER_RUN_DOWN}"),
-        "- Settle and Each Position are the Positions Test's own: a plan uses them as they \
-     are set there."
+        "- Each step keeps its own Settle and Each Position, the app's when the step was added."
             .into(),
     ])
 });

@@ -88,8 +88,8 @@ mod pane_room;
 mod pane_view;
 mod paper_strip;
 mod picks;
+mod plan_cards;
 mod plan_run;
-mod plan_sheet;
 mod poise_pane;
 mod poise_stops;
 pub(crate) mod position;
@@ -3138,7 +3138,7 @@ impl eframe::App for TimegrapherApp {
         self.stop_test_dialog(ctx);
         self.stand_confirm_dialog(ctx);
         self.stop_plan_dialog(ctx);
-        self.plan_sheet_dialog(ctx);
+        self.delete_plan_dialog(ctx);
         self.choose_positions_dialog(ctx);
         self.my_list_dialog(ctx);
         self.open_ask_dialog(ctx);

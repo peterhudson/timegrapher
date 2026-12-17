@@ -9,7 +9,7 @@
 //! a list holding typed angles needs a stand on the station, which turns
 //! the watch to them (step A1d2).
 
-use super::plan_sheet::{ask_rows, row_buttons, RowAsk};
+use super::plan_cards::{ask_rows, row_buttons, RowAsk};
 use super::*;
 use timegrapher_core::stand::turn::Turner;
 use timegrapher_core::stop::Stop;
@@ -388,7 +388,7 @@ fn sheet_body(
                         .wrap(),
                     );
                 });
-                if let Some(a) = row_buttons(ui, i, n, ("stop", "list")) {
+                if let Some(a) = row_buttons(ui, i, n, ("stop", "list"), "Remove") {
                     asked = Some((i, a));
                 }
                 ui.end_row();

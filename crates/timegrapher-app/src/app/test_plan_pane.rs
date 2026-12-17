@@ -25,23 +25,27 @@ const SMALL_PT: f32 = 12.0;
 
 /// The Plan menu's words with no plan picked.
 const CHOOSE_A_PLAN: &str = "Choose a Plan";
-/// Edit Steps… and New Test's hover, greyed, with no plan picked.
+/// New Test's hover, greyed, with no plan picked.
 pub(super) const NO_PLAN: &str =
-    "Choose a plan in the Plan menu first, or make one there with New Plan…";
+    "Choose a plan in the Plan menu first, or make one there with Edit Plans…";
 /// The pane's words with no plan kept.
 const NO_PLANS_KEPT: &str =
-    "No plan kept yet. Choose New Plan… in the Plan menu to make one: its steps run in turn on \
-     a stand, after one full wind.";
+    "No plan kept yet. Choose Edit Plans… in the Plan menu to make one in Settings: its steps \
+     run in turn on a stand, after one full wind.";
 
-/// The plans kept, app-wide, and the Edit Plan sheet while it is open.
+/// The plans kept, app-wide; why a card's last change wasn't kept, and
+/// Delete Plan…'s question while it asks.
 pub(super) struct Plans {
     /// Where they are kept (`plans.json` in the settings folder); none
     /// where there is no settings folder, and in tests until one is given.
     pub(super) path: Option<PathBuf>,
     /// As last read or written.
     pub(super) kept: Result<PlanStore, String>,
-    /// The Edit Plan sheet, while it is open.
-    pub(super) sheet: Option<plan_sheet::Sheet>,
+    /// Why the last change to the plan named first wasn't kept, shown
+    /// under its card.
+    pub(super) error: Option<(String, String)>,
+    /// The plan Delete Plan… asks about, while it asks.
+    pub(super) deleting: Option<String>,
     /// The app's Settle and Each Position, which a step kept before
     /// #3272 runs with ([`Plan::fill_timings`]).
     timings: (f64, f64),
@@ -52,7 +56,8 @@ impl Default for Plans {
         Plans {
             path: None,
             kept: Ok(PlanStore::default()),
-            sheet: None,
+            error: None,
+            deleting: None,
             timings: (
                 timegrapher_core::take::SETTLE_S,
                 timegrapher_core::plan::EACH_POSITION_S,
@@ -109,6 +114,10 @@ impl Plans {
     }
 }
 
+/// The Plan menu's last item: Settings › Test Plans, where plans are made
+/// and changed (#3272).
+const EDIT_PLANS: &str = "Edit Plans\u{2026}";
+
 impl TimegrapherApp {
     /// The plans' steps that keep no Settle and Each Position of their
     /// own take the app's as they are now.
@@ -129,7 +138,7 @@ impl TimegrapherApp {
             .or_else(|| kept.plans.first())
     }
 
-    /// The pane's toolbar: Plan, Edit Steps…, New Test or Cancel Test, and
+    /// The pane's toolbar: Plan (with Edit Plans…), New Test or Cancel Test, and
     /// its "?".
     pub(super) fn plan_tools(&mut self, ui: &mut egui::Ui, title: &str) {
         self.plans_follow_timings();
@@ -142,11 +151,11 @@ impl TimegrapherApp {
         let picked = self.plan_picked().map(|p| p.name.clone());
         let names: Vec<String> = self.plans.list().iter().map(|p| p.name.clone()).collect();
         let mut pick = None;
-        let mut new_plan = false;
+        let mut edit_plans = false;
         theme::tool_field(
             ui,
             "Plan",
-            "The plan to run, from the plans kept on this computer; New Plan… makes one",
+            "The plan to run, from the plans kept on this computer; Edit Plans… changes them in Settings",
             |ui| {
                 egui::ComboBox::from_id_salt("test plan")
                     .selected_text(picked.as_deref().unwrap_or(CHOOSE_A_PLAN))
@@ -159,8 +168,8 @@ impl TimegrapherApp {
                         if !names.is_empty() {
                             ui.separator();
                         }
-                        if ui.selectable_label(false, "New Plan…").clicked() {
-                            new_plan = true;
+                        if ui.selectable_label(false, EDIT_PLANS).clicked() {
+                            edit_plans = true;
                         }
                     });
             },
@@ -168,27 +177,11 @@ impl TimegrapherApp {
         if let Some(n) = pick {
             self.bench.test.plan = Some(n);
         }
-        if new_plan {
-            self.plans.sheet = Some(plan_sheet::Sheet::new_plan(self.plan_timings()));
+        if edit_plans {
+            self.open_settings(Tab::TestPlans);
         }
-        theme::bar_gap(ui);
         let none = picked.is_none().then_some(NO_PLAN);
         let running = self.plan_running();
-        let edit_not = if running {
-            Some(words::NOT_WHILE_RUNNING)
-        } else {
-            none
-        };
-        if theme::tool_words_button(
-            ui,
-            "Edit Steps…",
-            "Change the plan's name and its steps",
-            edit_not,
-        ) {
-            if let Some(p) = self.plan_picked() {
-                self.plans.sheet = Some(plan_sheet::Sheet::edit(p));
-            }
-        }
         if !self.test_listening() && !running {
             theme::bar_gap(ui);
             if self.ready_test() == Some(NewTake::TestPlan) {

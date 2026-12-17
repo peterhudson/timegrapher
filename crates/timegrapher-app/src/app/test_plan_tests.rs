@@ -1,6 +1,6 @@
-//! The Test Plan pane and its Edit Plan sheet (#3062, A3): the pane first
-//! among the tests and hidden until wanted; plans made, edited and kept
-//! through core's store; the steps listed before the start with each
+//! The Test Plan pane (#3062, A3) and Settings › Test Plans' cards
+//! (#3272): the pane first among the tests and hidden until wanted; plans
+//! made, changed, duplicated and deleted through core's store; the steps listed before the start with each
 //! state at the right in a wide window and under its settings in a narrow
 //! one, never cut; New Test setting the plan up; Start Plan greyed.
 
@@ -32,22 +32,15 @@ fn morning() -> Plan {
 }
 
 /// An app whose plans are kept in the scratch folder `name`, with
-/// `plans` saved there through the Edit Plan sheet.
+/// `plans` kept there, each picked in turn, as New Plan picks one.
 fn app_with(name: &str, plans: &[Plan]) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.plans =
         test_plan_pane::Plans::at(Some(scratch(name).join("plans.json")), app.plan_timings());
     for p in plans {
-        app.plans.sheet = Some(plan_sheet::Sheet::new_plan(app.plan_timings()));
-        let sheet = app.plans.sheet.as_mut().unwrap();
-        sheet.name = p.name.clone();
-        sheet.steps = p.steps.clone();
-        app.save_plan_pressed();
-        assert!(
-            app.plans.sheet.is_none(),
-            "{:?}",
-            app.plans.sheet.as_ref().map(|s| &s.error)
-        );
+        let kept = app.plans.change(&p.name, |s| s.save(p.clone(), None));
+        assert!(kept.is_some(), "{:?}", app.plans.error);
+        app.bench.test.plan = Some(p.name.clone());
     }
     app
 }
@@ -122,32 +115,48 @@ fn the_test_plan_pane_comes_first_among_the_tests_and_is_hidden_until_wanted() {
 }
 
 #[test]
-fn a_plan_saved_from_the_sheet_is_kept_and_picked_and_another_of_its_name_is_refused() {
-    let mut app = app_with("save", &[morning()]);
+fn a_plan_renamed_on_its_card_is_kept_and_another_of_its_name_is_refused() {
+    let evening = Plan {
+        name: "Evening".into(),
+        ..morning()
+    };
+    let mut app = app_with("save", &[evening, morning()]);
     let path = app.plans.path.clone().unwrap();
     assert_eq!(app.bench.test.plan.as_deref(), Some("Morning Check"));
     assert_eq!(app.plan_picked(), Some(&morning()));
     // Kept on disk: a fresh read finds it.
     let again = test_plan_pane::Plans::at(Some(path.clone()), app.plan_timings());
-    assert_eq!(again.list(), [morning()]);
-    // A new plan of the same name, case aside, is refused with core's
-    // words, and the sheet stays open saying so.
-    app.plans.sheet = Some(plan_sheet::Sheet::new_plan(app.plan_timings()));
-    app.plans.sheet.as_mut().unwrap().name = " morning check ".into();
-    app.save_plan_pressed();
-    let sheet = app.plans.sheet.as_ref().expect("still open");
-    assert_eq!(
-        sheet.error.as_deref(),
-        Some("A plan called \"morning check\" is already kept")
+    assert_eq!(again.list()[1], morning());
+    // Another plan's name, case aside, is refused with core's words, under
+    // the card renamed.
+    app.card_asked(
+        "Evening",
+        plan_cards::CardAsk::Rename(" morning check ".into()),
     );
-    assert_eq!(app.plans.list().len(), 1);
-    // Edit Steps… on it keeps it in its place under a new name.
-    let mut edit = plan_sheet::Sheet::edit(&morning());
-    edit.name = "Full Check".into();
-    app.plans.sheet = Some(edit);
-    app.save_plan_pressed();
-    let names: Vec<&str> = app.plans.list().iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["Full Check"]);
+    assert_eq!(
+        app.plans.error,
+        Some((
+            "Evening".into(),
+            "A plan called \"morning check\" is already kept".into()
+        ))
+    );
+    // A name left empty isn't kept either.
+    app.card_asked("Evening", plan_cards::CardAsk::Rename("   ".into()));
+    assert_eq!(
+        app.plans.error.as_ref().map(|e| e.1.as_str()),
+        Some("Give the plan a name")
+    );
+    let names = |app: &TimegrapherApp| -> Vec<String> {
+        app.plans.list().iter().map(|p| p.name.clone()).collect()
+    };
+    assert_eq!(names(&app), ["Evening", "Morning Check"]);
+    // Renamed, it keeps its place, and stays picked.
+    app.card_asked(
+        "Morning Check",
+        plan_cards::CardAsk::Rename("Full Check".into()),
+    );
+    assert_eq!(app.plans.error, None);
+    assert_eq!(names(&app), ["Evening", "Full Check"]);
     assert_eq!(
         app.plan_picked().map(|p| p.name.as_str()),
         Some("Full Check")
@@ -155,34 +164,53 @@ fn a_plan_saved_from_the_sheet_is_kept_and_picked_and_another_of_its_name_is_ref
 }
 
 #[test]
-fn save_plan_is_greyed_without_a_name_or_a_step() {
-    let mut s = plan_sheet::Sheet::new_plan((20.0, 60.0));
+fn new_plan_duplicate_and_delete_keep_the_store_as_the_cards_show_it() {
+    let mut app = app_with("cards", &[morning()]);
+    let names = |app: &TimegrapherApp| -> Vec<String> {
+        app.plans.list().iter().map(|p| p.name.clone()).collect()
+    };
+    app.set_positions_times(15.0, 45.0);
+    app.new_plan_pressed();
+    app.new_plan_pressed();
+    assert_eq!(names(&app), ["Morning Check", "New Plan", "New Plan 2"]);
+    // New Plan's one step takes the app's Settle and Each Position.
+    let made = &app.plans.list()[1];
+    assert_eq!(made.steps, [plan_cards::kinds((15.0, 45.0))[0].clone()]);
+    app.card_asked("Morning Check", plan_cards::CardAsk::Duplicate);
     assert_eq!(
-        s.save_why_not(),
-        Some("Give the plan a name"),
-        "a new plan has no name yet"
+        names(&app),
+        [
+            "Morning Check",
+            "Morning Check copy",
+            "New Plan",
+            "New Plan 2"
+        ]
     );
-    s.name = "   ".into();
-    assert_eq!(s.save_why_not(), Some("Give the plan a name"));
-    s.name = "Quick".into();
-    assert_eq!(s.save_why_not(), None);
-    s.steps.clear();
-    assert_eq!(s.save_why_not(), Some("Add a step first"));
-    // Nothing is kept while it is greyed.
-    let mut app = app_with("greyed", &[]);
-    app.plans.sheet = Some(s);
-    app.save_plan_pressed();
-    assert!(app.plans.sheet.is_some() && app.plans.list().is_empty());
+    // Delete Plan… asks first; nothing goes until it is answered.
+    app.card_asked("New Plan", plan_cards::CardAsk::Delete);
+    assert_eq!(app.plans.deleting.as_deref(), Some("New Plan"));
+    assert_eq!(names(&app).len(), 4);
+    app.delete_plan_confirmed();
+    assert_eq!(app.plans.deleting, None);
+    assert_eq!(
+        names(&app),
+        ["Morning Check", "Morning Check copy", "New Plan 2"]
+    );
+    // A step changed on its card is kept at once.
+    let mut p = morning();
+    p.steps.swap(0, 1);
+    app.card_asked("Morning Check", plan_cards::CardAsk::Changed(p.clone()));
+    let again = test_plan_pane::Plans::at(app.plans.path.clone(), app.plan_timings());
+    assert_eq!(again.list()[0], p);
 }
 
 #[test]
-fn the_sheet_moves_takes_out_and_adds_steps() {
-    let mut s = plan_sheet::Sheet::edit(&morning());
-    let kinds =
-        |s: &plan_sheet::Sheet| -> Vec<&str> { s.steps.iter().map(words::step_name).collect() };
-    s.ask_row(1, plan_sheet::RowAsk::Up);
+fn a_cards_rows_move_take_out_and_add_steps() {
+    let mut steps = morning().steps;
+    let kinds = |s: &[Step]| -> Vec<&str> { s.iter().map(words::step_name).collect() };
+    plan_cards::ask_rows(&mut steps, 1, plan_cards::RowAsk::Up);
     assert_eq!(
-        kinds(&s),
+        kinds(&steps),
         [
             "Dynamic Poise",
             "Positions Test",
@@ -192,31 +220,27 @@ fn the_sheet_moves_takes_out_and_adds_steps() {
         ]
     );
     // The first can't go up, nor the last down.
-    s.ask_row(0, plan_sheet::RowAsk::Up);
-    s.ask_row(4, plan_sheet::RowAsk::Down);
-    assert_eq!(kinds(&s)[0], "Dynamic Poise");
-    assert_eq!(kinds(&s)[4], "Cycle");
-    s.ask_row(3, plan_sheet::RowAsk::Down);
-    assert_eq!(kinds(&s)[3..], ["Cycle", "Positions Test"]);
-    s.ask_row(2, plan_sheet::RowAsk::Remove);
+    plan_cards::ask_rows(&mut steps, 0, plan_cards::RowAsk::Up);
+    plan_cards::ask_rows(&mut steps, 4, plan_cards::RowAsk::Down);
+    assert_eq!(kinds(&steps)[0], "Dynamic Poise");
+    assert_eq!(kinds(&steps)[4], "Cycle");
+    plan_cards::ask_rows(&mut steps, 2, plan_cards::RowAsk::Remove);
     assert_eq!(
-        kinds(&s),
-        ["Dynamic Poise", "Positions Test", "Cycle", "Positions Test"]
+        kinds(&steps),
+        ["Dynamic Poise", "Positions Test", "Positions Test", "Cycle"]
     );
-    // Add Step offers the three kinds, each as it starts (#3272: a Cycle
-    // takes the place of Hold a Position and Run Down).
-    let offered: Vec<&str> = plan_sheet::kinds((20.0, 60.0))
+    // Add Step offers the three kinds, each as it starts, with the
+    // Settle and Each Position the app has when it is added.
+    let offered: Vec<&str> = plan_cards::kinds((20.0, 60.0))
         .iter()
         .map(words::step_name)
         .collect();
     assert_eq!(offered, ["Positions Test", "Dynamic Poise", "Cycle"]);
-    // Each keeps the Settle and Each Position the app has when it is
-    // added.
-    for k in plan_sheet::kinds((35.0, 120.0)) {
+    for k in plan_cards::kinds((35.0, 120.0)) {
         assert_eq!(k.timings(), (35.0, 120.0), "{k:?}");
     }
     let names = position::Names::default();
-    let lines: Vec<String> = plan_sheet::kinds((20.0, 60.0))
+    let lines: Vec<String> = plan_cards::kinds((20.0, 60.0))
         .iter()
         .map(|k| words::settings_line(k, names))
         .collect();
@@ -318,11 +342,11 @@ fn a_rename_reaches_every_bench_that_had_the_plan() {
     assert_eq!(app.add_bench(2), Some(2));
     app.with_bench(1, |a| a.bench.test.plan = Some("morning check".into()));
     app.with_bench(2, |a| a.bench.test.plan = Some("Evening".into()));
-    // On bench 0, Edit Steps… on Morning Check renames it.
-    let mut edit = plan_sheet::Sheet::edit(&morning());
-    edit.name = "Dawn Check".into();
-    app.plans.sheet = Some(edit);
-    app.save_plan_pressed();
+    // Its card renames Morning Check.
+    app.card_asked(
+        "Morning Check",
+        plan_cards::CardAsk::Rename("Dawn Check".into()),
+    );
     let picked = |app: &mut TimegrapherApp, i| {
         app.with_bench(i, |a| a.plan_picked().map(|p| p.name.clone()))
             .unwrap()
@@ -409,42 +433,18 @@ fn start_plan_is_greyed_saying_a_plan_needs_a_stand() {
 }
 
 #[test]
-fn with_no_plan_picked_edit_steps_and_new_test_say_where_to_choose_one() {
+fn with_no_plan_picked_new_test_says_where_to_choose_one() {
     assert_eq!(
         test_plan_pane::NO_PLAN,
-        "Choose a plan in the Plan menu first, or make one there with New Plan…"
+        "Choose a plan in the Plan menu first, or make one there with Edit Plans…"
     );
-}
-
-#[test]
-fn a_cycle_offers_whole_hours_then_until_24_h_after_winding_then_until_it_stops() {
-    let words = |now: plan::Until| -> Vec<String> {
-        plan_sheet::until_choices(now)
-            .into_iter()
-            .map(|u| words::until_phrase(u, true))
-            .collect()
-    };
-    let offered = [
-        "for 1 h",
-        "for 2 h",
-        "for 4 h",
-        "for 8 h",
-        "for 12 h",
-        "until 24 h after winding",
-        "until it stops",
-    ];
-    assert_eq!(words(plan::Until::Stops), offered);
-    // An Until kept from elsewhere is offered too, so it shows.
-    let kept = words(plan::Until::ForH { h: 1.0 / 6.0 });
-    assert_eq!(kept[..7], offered);
-    assert_eq!(kept[7], "for 10:00");
 }
 
 #[test]
 fn the_help_gives_the_steps_in_the_panes_own_words() {
     assert!(help::TEST_PLAN.contains(
-        &"1. Choose a plan in the Plan menu; New Plan… there makes one, and Edit Steps… \
-          changes its name and its steps."
+        &"1. Choose a plan in the Plan menu; Edit Plans… there opens Settings › Test Plans, \
+          where a card for each plan changes its name and its steps."
     ));
     assert!(help::TEST_PLAN
         .iter()
@@ -495,11 +495,42 @@ fn an_old_plans_steps_take_the_apps_settle_and_each_position() {
     app.plans_follow_timings();
     assert_eq!(timings(&app), [(15.0, 45.0), (15.0, 45.0)]);
     // Saved, they are the step's own.
-    app.plans.sheet = Some(plan_sheet::Sheet::edit(app.plan_picked().unwrap()));
-    app.save_plan_pressed();
+    let p = app.plan_picked().unwrap().clone();
+    app.card_asked("Old", plan_cards::CardAsk::Changed(p));
     let kept = std::fs::read_to_string(&path).unwrap();
     assert!(kept.contains("\"settle_s\": 15.0"), "{kept}");
     app.set_positions_times(20.0, 60.0);
     app.plans_follow_timings();
     assert_eq!(timings(&app), [(15.0, 45.0), (15.0, 45.0)]);
+}
+
+/// Settings › Test Plans draws a card per plan, up to three across, then
+/// New Plan's tile; one column at 1000 and 800 (Hugh 199).
+#[test]
+fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
+    assert_eq!(plan_cards::plan_columns(2400.0), 3);
+    assert_eq!(plan_cards::plan_columns(1440.0), 2);
+    assert_eq!(plan_cards::plan_columns(960.0), 1);
+    assert_eq!(plan_cards::plan_columns(760.0), 1);
+    let mut app = app_with("page", &[morning()]);
+    for w in [2560.0, 1000.0, 800.0] {
+        let texts = drawn_by(&mut app, w, |app, ui| app.plans_page(ui));
+        let name = *find(&texts, "Morning Check");
+        let caption = *find(&texts, "5 steps · ends when the watch stops");
+        assert!(caption.top() >= name.bottom() - 1.0, "{w}: {texts:?}");
+        find(&texts, "Full Wind");
+        find(&texts, "12 Stops");
+        find(&texts, "Each Stop");
+        find(&texts, "until it stops");
+        let new_plan = *find(&texts, "New Plan");
+        // Every text inside the window.
+        for (t, r) in &texts {
+            assert!(r.right() <= w + 0.5, "{w}: {t} at {r:?}");
+        }
+        if w < 1500.0 {
+            assert!(new_plan.top() > caption.bottom(), "{w}: under the card");
+        } else {
+            assert!(new_plan.left() > caption.right(), "{w}: beside the card");
+        }
+    }
 }
