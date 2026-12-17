@@ -51,14 +51,16 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether the Position card sets the position: while listening, or
-    /// before anything is on show, and never during a test, which sets it
-    /// itself. A take's positions are its history.
+    /// Whether the Position card sets the position: while listening or
+    /// stopped (paused, so a stand can turn the watch before the take
+    /// carries on or after it, #3255), or before anything is on show, and
+    /// never during a test, which sets it itself. An opened take's
+    /// positions are its history.
     pub(super) fn position_editable(&self) -> bool {
-        // A Positions Test finished, while listening goes on, sets nothing.
-        let testing = (self.running() && self.guided_running()) || self.reserve_running();
-        let listening = self.running() && self.bench.session.mic();
-        !testing && (listening || self.bench.recording.live.is_none())
+        // A test not yet ended, running or stopped, sets it; one ended
+        // (its readings in) leaves it to the card.
+        let testing = self.guided_running() || self.reserve_running();
+        !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
     }
 
     /// Why the Position card's buttons can't be pressed now.
@@ -67,11 +69,10 @@ impl TimegrapherApp {
             self.reserve_cycle_lock_words()
         } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
-        } else if self.test_listening() {
-            "The Positions Test sets the position."
+        } else if self.guided_running() {
+            "The test sets the position."
         } else {
-            "Shown, not set here: a take's positions are kept as they were, and during a \
-             Positions Test the test sets them."
+            "Shown, not set here: an opened take's positions are kept as they were."
         }
     }
 
@@ -80,6 +81,10 @@ impl TimegrapherApp {
     pub(super) fn shown_position(&self) -> Position {
         // A run the stand turns: where it holds the watch now.
         if let Some(p) = self.reserve_cycle_here() {
+            return p;
+        }
+        // After Stop, the next take's, picked on the card.
+        if let Some(p) = self.bench.take.next_position {
             return p;
         }
         if self.position_editable() || self.running() {
@@ -186,7 +191,7 @@ impl TimegrapherApp {
         );
         let picked = self.position_buttons(ui, &[(track, &Position::ALL)], &settle);
         if let Some(p) = picked {
-            if p != self.bench.take.position {
+            if p != self.shown_position() {
                 self.pick_position(p);
             }
         }
@@ -327,7 +332,7 @@ impl TimegrapherApp {
             settle,
         );
         if let Some(p) = picked {
-            if p != self.bench.take.position {
+            if p != self.shown_position() {
                 self.pick_position(p);
             }
         }
@@ -485,7 +490,7 @@ impl TimegrapherApp {
             } else {
                 format!("{codes}: {}", self.position_lock_words())
             });
-        if picked != here && picked != self.bench.take.position {
+        if picked != here {
             self.pick_position(picked);
         }
     }
@@ -678,12 +683,7 @@ impl TimegrapherApp {
         .on_hover_text(hint)
         .clicked()
         {
-            hearing.on = !hearing.on;
-            applog::info(if hearing.on {
-                "hearing the microphone"
-            } else {
-                "stopped hearing the microphone"
-            });
+            hearing.switch();
         }
     }
 

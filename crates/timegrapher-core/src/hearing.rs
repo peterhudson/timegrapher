@@ -145,6 +145,13 @@ impl Tap {
         self.whine_r.store(r.to_bits(), Ordering::Relaxed);
     }
 
+    /// What is heard is filtered by: the switch, and the r it follows
+    /// (none before one is given).
+    pub fn usb_whine(&self) -> (bool, Option<f64>) {
+        let r = f64::from_bits(self.whine_r.load(Ordering::Relaxed));
+        (self.whine.load(Ordering::Relaxed), (r > 0.0).then_some(r))
+    }
+
     /// The most samples held: [`HEARING_LAG_S`] of the input's sound.
     fn cap(&self) -> usize {
         (HEARING_LAG_S * f64::from(self.rate)).ceil() as usize

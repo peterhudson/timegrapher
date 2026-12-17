@@ -98,6 +98,9 @@ pub(crate) struct SimServo {
     /// Counts short of its goal it stops at, its moving flag clear (a
     /// servo held off its goal by something that reads zero speed).
     short: u16,
+    /// A raw count its shaft can't turn past, as one blocked by a part
+    /// in the way: a move to a goal beyond it stops there.
+    block: Option<u16>,
 }
 
 /// Phase bit 3 (the ST table, section 2.4): a speed of 0 is the top speed.
@@ -125,6 +128,7 @@ impl SimServo {
             last_speed: None,
             stuck: false,
             short: 0,
+            block: None,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         servo.set_word(register::PRESENT_POSITION, position);
@@ -269,6 +273,12 @@ impl SimServo {
                 true => (i32::from(present) + way).rem_euclid(i32::from(COUNTS)) as u16,
                 false => goal,
             };
+            let goal = match self.block {
+                Some(b) if b != present && (present.min(goal)..=present.max(goal)).contains(&b) => {
+                    b
+                }
+                _ => goal,
+            };
             self.set_word(register::PRESENT_POSITION, goal);
             self.registers[usize::from(register::MOVING)] = 0;
         } else {
@@ -327,6 +337,15 @@ impl SimBus {
     pub(crate) fn set_short(&mut self, id: u8, counts: u16) {
         if let Some(s) = self.servo_mut(id) {
             s.short = counts;
+        }
+    }
+
+    /// Block the servo now on `id` at raw count `at`, so a move past it
+    /// stops there, its moving flag clear; `None` to free it.
+    #[cfg(test)]
+    pub(crate) fn set_block(&mut self, id: u8, at: Option<u16>) {
+        if let Some(s) = self.servo_mut(id) {
+            s.block = at;
         }
     }
 

@@ -141,6 +141,9 @@ impl TimegrapherApp {
     fn read_afresh(&mut self) {
         self.bench.session.analyse();
         (self.bench.recording.live, self.bench.recording.live_usb) = (None, None);
+        // A take opened has its own positions: a pick held for the next
+        // take goes (Vernon 348 on #3263).
+        self.bench.take.next_position = None;
         // Nothing of the take before's clock carries over, whichever
         // way this one is kept; a take that fails to open leaves it.
         self.put_take_clock(None, None);
@@ -201,9 +204,12 @@ impl TimegrapherApp {
         self.open_input_for(None, OpenFor::Start(clocks));
     }
 
-    /// A microphone session that is paused and can carry on.
+    /// A microphone session that is paused and can carry on: not once a
+    /// position is picked on the card for the next take, the stand having
+    /// turned the watch from where the take was heard (Vernon 348 on #3263).
     pub(super) fn can_resume(&self) -> bool {
-        self.bench.session.allows(Action::Resume)
+        self.bench.take.next_position.is_none()
+            && self.bench.session.allows(Action::Resume)
             && self.bench.recording.live.is_some()
             && !self.running()
             && self.saved_hours_reachable()
@@ -461,6 +467,10 @@ impl TimegrapherApp {
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.bench.recording.take_no += 1;
+        // The position picked after Stop is the new take's.
+        if let Some(p) = self.bench.take.next_position.take() {
+            self.bench.take.position = p;
+        }
         self.restore_live_strip();
         self.put_masked(Vec::new());
         self.bench.take.opened_masks = None;
@@ -1649,10 +1659,13 @@ impl TimegrapherApp {
     }
 
     /// The microphone's watch set aside, the first time a recording is
-    /// opened over it.
+    /// opened over it: in a pick held after Stop, where the stand turned
+    /// the watch, for the next take (Walter 243 on #3263).
     fn keep_mic_setup(&mut self) {
         if self.bench.take.mic_setup.is_none() {
-            self.bench.take.mic_setup = Some(self.watch_setup());
+            let mut setup = self.watch_setup();
+            setup.position = self.bench.take.next_position.unwrap_or(setup.position);
+            self.bench.take.mic_setup = Some(setup);
         }
     }
 
