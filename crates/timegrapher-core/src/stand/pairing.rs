@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::bench::{load_store, Bench, SCAN_UP_TO};
 use super::controller::Controller;
 use super::port::{self, ControllerInfo, ControllerKey};
-use super::store::StandSettings;
+use super::store::{StandSettings, StandStore};
 
 pub use super::store::StandId;
 
@@ -110,6 +110,17 @@ impl StandId {
             "{}, servos on bus IDs {a} and {b}",
             controller_words(&self.controller)
         )
+    }
+
+    /// This stand once its board `from` is kept as `to` (#3220,
+    /// [`keep_again`]): its own bus IDs on `to`'s board, if it is on the
+    /// same board as `from`. Every stand on that board moves with it, as
+    /// [`super::store::StandStore::rekey`] moves them in the stands' file.
+    pub fn kept_again(&self, from: &StandId, to: &StandId) -> Option<StandId> {
+        (self.controller == from.controller).then(|| StandId {
+            controller: to.controller.clone(),
+            bus_ids: self.bus_ids,
+        })
     }
 }
 
@@ -273,14 +284,107 @@ pub(crate) fn told_apart_on(
     !kept_elsewhere && !plugged_in
 }
 
+/// How often the app lists the ports to see a stand plugged in (#3220,
+/// "When the pairing screen opens"), seconds. Listing opens no port.
+pub const LIST_EVERY_S: f64 = 2.0;
+
+/// A stand a station keeps, as listing the ports finds it (#3220).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// Its controller isn't plugged in.
+    Missing,
+    /// Plugged in, and surely the board it was kept as.
+    Sure,
+    /// Plugged in, but it may be a twin's board: the pairing screen asks
+    /// for a Check before it is used.
+    Unsure,
+}
+
+/// What listing the ports says of the stands the stations keep (#3220).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listed {
+    /// The port of every controller plugged in: one not there before is a
+    /// plug-in.
+    pub ports: Vec<String>,
+    /// Whether a controller is plugged in that no stand kept is on.
+    pub unkept: bool,
+    /// Each stand kept, in the order given.
+    pub kept: Vec<Kept>,
+}
+
+/// List the ports and say, for the stands `kept` (each station's, in
+/// order), which are plugged in and sure, and whether a controller no
+/// station keeps is plugged in. Opens no port, so it moves nothing and
+/// takes no time worth a thread.
+pub fn listed(kept: &[StandId]) -> Listed {
+    listed_in(
+        &port::list().unwrap_or_default(),
+        kept,
+        cfg!(target_os = "linux"),
+    )
+}
+
+/// [`listed`] on the controllers `infos`, on Linux or not as `linux` says.
+fn listed_in(infos: &[ControllerInfo], kept: &[StandId], linux: bool) -> Listed {
+    let kept_on = |id: &StandId| -> Kept {
+        if controller_of(infos, id).is_none() {
+            return Kept::Missing;
+        }
+        // Every other station's key (told_apart_on leaves out this one's own).
+        let others: Vec<ControllerKey> = kept.iter().map(|k| k.controller.clone()).collect();
+        match told_apart_on(infos, &id.controller, &others, linux) {
+            true => Kept::Sure,
+            false => Kept::Unsure,
+        }
+    };
+    Listed {
+        ports: infos.iter().map(|i| i.port.clone()).collect(),
+        unkept: (infos.iter()).any(|i| !kept.iter().any(|k| i.has(&k.controller))),
+        kept: kept.iter().map(kept_on).collect(),
+    }
+}
+
+/// Keep stand `id` by its board's own key from now on, once its pair is
+/// sure (#3220, a Check or a sure launch): a board kept by its port's
+/// name is kept by its USB port path, in the stands' settings too, so it
+/// is asked about at most once. Gives the id to keep it by, or None where
+/// it stays as it is.
+pub fn keep_again(id: &StandId) -> Result<Option<StandId>, String> {
+    let infos = port::list().map_err(|e| e.to_string())?;
+    keep_again_at(&infos, id, super::store::path().as_deref())
+}
+
+/// [`keep_again`] on the controllers `infos`, with the stands' settings
+/// at `path`.
+fn keep_again_at(
+    infos: &[ControllerInfo],
+    id: &StandId,
+    path: Option<&std::path::Path>,
+) -> Result<Option<StandId>, String> {
+    let Some(to) = key_again(infos, id) else {
+        return Ok(None);
+    };
+    if let Some(p) = path {
+        let store = StandStore::load_from(p)?;
+        if store.stands.iter().any(|s| s.controller == id.controller) {
+            StandStore::update_at(p, |s| {
+                s.rekey(&id.controller, &to);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(Some(StandId {
+        controller: to,
+        bus_ids: id.bus_ids,
+    }))
+}
+
 /// The key to keep the stand `id` by from now on (#3220): a board kept
 /// by its port's name and now known by its USB port path is kept by
 /// that path, so it is asked about at most once. None where the key it
 /// is kept by is already the board's own, or the board isn't among
 /// `infos`. Call it once the pair is sure (a Check, or a sure launch),
-/// then [`super::store::StandStore::rekey`]. The app's pairing screen (#3220) is its
-/// first caller.
-#[cfg_attr(not(test), allow(dead_code))]
+/// then [`super::store::StandStore::rekey`], as [`keep_again`] does.
 pub(crate) fn key_again(infos: &[ControllerInfo], id: &StandId) -> Option<ControllerKey> {
     controller_of(infos, id)
         .filter(|i| i.key != id.controller)

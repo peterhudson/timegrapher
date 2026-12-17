@@ -1,8 +1,8 @@
-//! Find Each Stand's Microphone: each stand the look found moves in turn
-//! while the free stations' microphones listen; the station Find hears it
-//! on gets it; a station listening is left out, its stand never moved;
-//! "Couldn't tell", a fault, or two stands heard on one microphone pair
-//! nothing; and nothing else moves or listens while it runs.
+//! Find, from the pairing screen (#3220): each stand moves in turn while
+//! the free microphones listen; a station listening is left out, its
+//! stand never moved; "Couldn't tell", a fault, or two stands heard on
+//! one microphone pair nothing; nothing else moves or listens while it
+//! runs; and nothing is paired until Pair.
 //!
 //! Core's Find is the tests' own here: it answers from which simulated
 //! microphone each stand is "on" (core's own tests check the hearing),
@@ -10,27 +10,28 @@
 //! which microphones listened.
 
 use super::*;
-use crate::app::stand_row::tests::{click_last, sim_stand, two_found};
-use crate::app::tests::{painted_text, queued_capture, screen, themed};
+use crate::app::stand_pairing::State;
+use crate::app::stand_row::tests::{sim_stand, two_found};
+use crate::app::tests::queued_capture;
 use std::sync::Mutex;
 use timegrapher_core::stand::find::{Doubt, Pairing};
-use timegrapher_core::stand::pairing::{Found, WiggleFault};
+use timegrapher_core::stand::pairing::WiggleFault;
 
 /// The simulated controller a stand is on: "simulated controller 2, …".
-fn controller(id: &StandId) -> usize {
+pub(in crate::app) fn controller(id: &StandId) -> usize {
     let d = id.detail();
     let n = d.trim_start_matches("simulated controller ");
     n[..n.find(',').unwrap()].parse().unwrap()
 }
 
 /// Stand `n`'s own microphone: "on-n".
-fn on(n: usize) -> String {
+pub(in crate::app) fn on(n: usize) -> String {
     format!("on-{n}")
 }
 
 /// Pairs each stand with the microphone named for it ([`on`]); else
 /// "Couldn't tell".
-fn heard_on(id: &StandId, mics: &[String]) -> Finding {
+pub(in crate::app) fn heard_on(id: &StandId, mics: &[String]) -> Finding {
     match mics.iter().position(|m| *m == on(controller(id))) {
         Some(input) => Finding::Paired(Pairing {
             input,
@@ -50,9 +51,9 @@ fn heard_on(id: &StandId, mics: &[String]) -> Finding {
 type Asked = Mutex<Vec<(usize, Vec<String>)>>;
 
 /// An app with three stations, their microphones `mics` (the first the
-/// bench's), and the look's two stands found: Stand A on simulated
-/// controller 1, Stand B on 2.
-fn three(mics: [&str; 3], finder: Finder) -> TimegrapherApp {
+/// bench's), and the pairing screen open on the look's two stands: Stand
+/// A on simulated controller 1, Stand B on 2.
+pub(in crate::app) fn three(mics: [&str; 3], finder: Finder) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.recording.devices_listed = true;
     app.add_station();
@@ -61,13 +62,14 @@ fn three(mics: [&str; 3], finder: Finder) -> TimegrapherApp {
     for (s, mic) in app.stations.iter_mut().zip(mics).skip(1) {
         s.mic = Some(mic.into());
     }
-    app.stands_found(two_found());
     app.stands.find = Finds::with(finder);
+    app.stands.pairing.open = true;
+    app.stands_found(two_found());
     app
 }
 
 /// Wait for Find to end, as the window would draw on.
-fn finish(app: &mut TimegrapherApp) {
+pub(in crate::app) fn finish(app: &mut TimegrapherApp) {
     let ctx = egui::Context::default();
     let until = Instant::now() + Duration::from_secs(20);
     while app.stands.find.running() {
@@ -77,14 +79,24 @@ fn finish(app: &mut TimegrapherApp) {
     }
 }
 
+/// Each tile's state.
+fn states(app: &TimegrapherApp) -> Vec<State> {
+    app.stands
+        .pairing
+        .tiles
+        .iter()
+        .map(|t| t.state.clone())
+        .collect()
+}
+
 static PAIRS_ASKED: Asked = Mutex::new(Vec::new());
 
 /// Stand A is heard on Station 3's microphone, Stand B on Station 1's:
-/// each goes to that station, Stand B off Station 2 where it was kept,
-/// and the page says so. The stands are asked one after the other, each
-/// with every station's microphone in order.
+/// each tile says so, nothing is paired until Pair, then each goes to
+/// that station. The stands are asked one after the other, each with
+/// every free station's microphone in order.
 #[test]
-fn each_stand_goes_to_the_station_that_hears_it() {
+fn each_stand_goes_to_the_station_that_hears_it_on_pair() {
     fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
         PAIRS_ASKED
             .lock()
@@ -93,22 +105,28 @@ fn each_stand_goes_to_the_station_that_hears_it() {
         Ok(heard_on(id, mics))
     }
     let mut app = three([&on(2), "mic-x", &on(1)], finder);
-    app.stations[1].stand = Some(sim_stand(2));
-    assert_eq!(app.find_refused(), None);
-    app.find_microphones();
+    app.find_pairs(&[0, 1]);
     finish(&mut app);
     let mics = vec![on(2), "mic-x".into(), on(1)];
     assert_eq!(*PAIRS_ASKED.lock().unwrap(), [(1, mics.clone()), (2, mics)]);
+    assert_eq!(
+        states(&app),
+        [
+            State::Heard(Heard::On(Mic::Station(2))),
+            State::Heard(Heard::On(Mic::Station(0)))
+        ]
+    );
+    assert!(
+        app.stations.iter().all(|s| s.stand.is_none()),
+        "not before Pair"
+    );
+    // Stand B picked on Station 2 meanwhile, from its Stand menu.
+    app.stations[1].stand = Some(sim_stand(2));
+    app.pair_heard(false);
     assert_eq!(app.stations[2].stand, Some(sim_stand(1)));
     assert_eq!(app.stations[0].stand, Some(sim_stand(2)));
     assert_eq!(app.stations[1].stand, None, "one stand, one station");
-    assert_eq!(
-        app.find_said(),
-        [
-            "Stand A: paired with Station 3.",
-            "Stand B: paired with Station 1."
-        ]
-    );
+    assert!(!app.stands.pairing.open);
     // Kept with the settings, as a stand picked from the menu is.
     let kept = app.stations_kept();
     assert_eq!(kept[2].stand, Some(sim_stand(1)));
@@ -116,11 +134,10 @@ fn each_stand_goes_to_the_station_that_hears_it() {
 
 static LISTENING_ASKED: Asked = Mutex::new(Vec::new());
 
-/// Station 1 listens and keeps Stand A: Find never opens its microphone
-/// and never moves its stand, and says so. While Find runs, nothing else
-/// moves a stand, looks, or starts to listen.
+/// Station 1 listens: Find never opens its microphone. While Find runs,
+/// nothing else looks, sets a stand up, or starts to listen.
 #[test]
-fn a_station_listening_is_left_out_and_its_stand_never_moves() {
+fn a_station_listening_is_left_out_and_nothing_else_runs() {
     fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
         LISTENING_ASKED
             .lock()
@@ -130,41 +147,29 @@ fn a_station_listening_is_left_out_and_its_stand_never_moves() {
         Ok(heard_on(id, mics))
     }
     let mut app = three(["mic-a", &on(2), "mic-c"], finder);
-    app.stations[0].stand = Some(sim_stand(1));
-    app.stations[2].stand = Some(sim_stand(2));
     let base = std::env::temp_dir().join(format!("otg-app-stand-find-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
-    assert_eq!(app.find_stations(), [1, 2]);
-    app.find_microphones();
+    app.stations[2].stand = Some(sim_stand(1));
+    app.find_pairs(&[1]);
     assert!(app.stands.find.running());
-    assert_eq!(app.find_said(), ["Listening for Stand B…"]);
-    assert_eq!(app.find_refused(), Some("Finding now"));
-    let waits = Some("Wait for Find Each Stand's Microphone to finish");
+    let waits = Some("Wait for Find to finish");
     assert_eq!(app.look_refused(), waits);
-    assert_eq!(app.wiggle_refused(2), waits);
+    assert_eq!(app.stand_move_refused(2), waits);
     assert_eq!(app.listen_refused().as_deref(), waits);
     finish(&mut app);
     assert_eq!(
         *LISTENING_ASKED.lock().unwrap(),
-        [(2, vec![on(2), "mic-c".into()])],
-        "only Stand B moved, and only the free microphones listened"
+        [(2, vec![on(2)])],
+        "only Stand B moved, and only the free microphone listened: not the \
+         listening station's, nor one whose station has another stand"
     );
-    assert_eq!(app.stations[0].stand, Some(sim_stand(1)));
-    assert_eq!(app.stations[1].stand, Some(sim_stand(2)));
-    assert_eq!(app.stations[2].stand, None);
-    assert_eq!(
-        app.find_said(),
-        [
-            "Stand B: paired with Station 2.",
-            "Stand A wasn't moved: Station 1 is listening."
-        ]
-    );
+    assert_eq!(states(&app)[1], State::Heard(Heard::On(Mic::Station(1))));
     assert_eq!(app.listen_refused(), None);
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// "Couldn't tell" pairs nothing and leaves a stand where it was kept; a
-/// stand that didn't wiggle or a microphone that didn't listen says which.
+/// "Couldn't tell" and a fault pair nothing: the tile says why, and Pair
+/// leaves the stations as they were.
 #[test]
 fn couldnt_tell_or_a_fault_pairs_nothing() {
     fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
@@ -177,19 +182,20 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
         }
     }
     let mut app = three(["mic-a", "mic-b", "mic-c"], finder);
-    app.stations[1].stand = Some(sim_stand(1));
-    app.find_microphones();
+    app.find_pairs(&[0, 1]);
     finish(&mut app);
-    assert_eq!(app.stations[1].stand, Some(sim_stand(1)), "kept as it was");
-    assert_eq!(app.stations[0].stand, None);
-    assert_eq!(app.stations[2].stand, None);
     assert_eq!(
-        app.find_said(),
+        states(&app),
         [
-            "Couldn't tell which microphone hears Stand A. Use Wiggle.",
-            "Couldn't wiggle Stand B: the stand's controller isn't connected."
+            State::Heard(Heard::CouldntTell),
+            State::Heard(Heard::Fault(
+                "Couldn't wiggle: the stand's controller isn't connected.".into()
+            ))
         ]
     );
+    assert_eq!(app.stands.pairing.tiles.len(), 2);
+    app.pair_heard(false);
+    assert!(app.stations.iter().all(|s| s.stand.is_none()));
 
     fn deaf(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
         Err(FindFault::Listen {
@@ -198,13 +204,14 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
         })
     }
     let mut app = three(["mic-a", "mic-b", "mic-c"], deaf);
-    app.find_microphones();
+    app.find_pairs(&[0]);
     finish(&mut app);
     assert_eq!(
-        app.find_said()[0],
-        "Couldn't listen for Stand A on Station 2's microphone."
+        states(&app)[0],
+        State::Heard(Heard::Fault(
+            "Couldn't listen on Station 2's microphone.".into()
+        ))
     );
-    assert!(app.stations.iter().all(|s| s.stand.is_none()));
 }
 
 /// A stand whose wiggle failed is heard on no microphone: the next stand,
@@ -221,18 +228,12 @@ fn a_stand_that_couldnt_wiggle_takes_no_microphone_from_the_next() {
         }
     }
     let mut app = three([&on(2), "mic-b", "mic-c"], finder);
-    app.find_microphones();
+    app.find_pairs(&[0, 1]);
     finish(&mut app);
+    app.pair_heard(false);
     assert_eq!(app.stations[0].stand, Some(sim_stand(2)));
     assert_eq!(app.stations[1].stand, None);
     assert_eq!(app.stations[2].stand, None);
-    assert_eq!(
-        app.find_said(),
-        [
-            "Couldn't wiggle Stand A: the stand's controller isn't connected.",
-            "Stand B: paired with Station 1."
-        ]
-    );
 }
 
 /// Both stands heard loudest on Station 2's microphone: one of them is
@@ -244,22 +245,21 @@ fn two_stands_heard_on_one_microphone_pair_with_neither() {
         Ok(heard_on(&sim_stand(1), mics))
     }
     let mut app = three(["mic-a", &on(1), "mic-c"], finder);
-    app.find_microphones();
+    app.find_pairs(&[0, 1]);
     finish(&mut app);
-    assert!(app.stations.iter().all(|s| s.stand.is_none()));
     assert_eq!(
-        app.find_said(),
+        states(&app),
         [
-            "Couldn't tell which microphone hears Stand A. Use Wiggle.",
-            "Couldn't tell which microphone hears Stand B. Use Wiggle."
+            State::Heard(Heard::CouldntTell),
+            State::Heard(Heard::CouldntTell)
         ]
     );
 }
 
-/// Find waits for a free microphone and a stand it may move, and for a
-/// look, a wiggle or Set Up to end.
+/// With no free microphone, Find moves nothing: the tiles stay as they
+/// were, Find Pairs is greyed, and one line under it says why.
 #[test]
-fn find_needs_a_free_microphone_and_a_stand_to_move() {
+fn find_needs_a_free_microphone() {
     fn never(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
         panic!("Find ran")
     }
@@ -267,78 +267,23 @@ fn find_needs_a_free_microphone_and_a_stand_to_move() {
     app.bench.recording.device = None;
     app.stations[1].mic = None;
     app.stations[2].mic = None;
-    // No station has a microphone picked (a fresh install on the system
-    // default): nothing is listening, so say what to do (Hugh 184).
-    assert_eq!(
-        app.find_refused(),
-        Some("Pick a station's Microphone first")
-    );
-    app.find_microphones();
+    app.find_pairs(&[0]);
     assert!(!app.stands.find.running());
-    // The one station with a microphone is listening.
-    let base = std::env::temp_dir().join(format!("otg-app-find-free-{}", std::process::id()));
-    let _tx = queued_capture(&mut app, &base);
-    app.bench.recording.device = Some("mic-a".into());
-    assert_eq!(
-        app.find_refused(),
-        Some("No free microphone: every station with one is listening")
-    );
-    app.find_microphones();
-    assert!(!app.stands.find.running());
-    let _ = std::fs::remove_dir_all(base);
-    app.stations[1].mic = Some("mic-b".into());
-    assert_eq!(app.find_refused(), None);
-    let (_tx, rx) = std::sync::mpsc::channel();
-    app.stands.finding = Some(rx);
-    assert_eq!(app.find_refused(), Some("Looking for stands now"));
-    app.stands.finding = None;
-    app.stands_found(Found::default());
-    assert_eq!(
-        app.find_refused(),
-        Some("No stand to move: each stand found is on a station that is listening")
-    );
-}
-
-/// The button shows once a look has found a stand, and a press starts
-/// Find; before a look the page is as it was.
-#[test]
-fn the_button_shows_once_a_look_found_a_stand() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
-        Ok(heard_on(id, mics))
+    assert_eq!(states(&app), [State::Ready, State::Ready]);
+    let ctx = crate::app::tests::themed();
+    let mut text = String::new();
+    for _ in 0..2 {
+        let out = ctx.run(crate::app::tests::screen(), |ctx| app.pairing_screen(ctx));
+        text = crate::app::tests::painted_text(&out);
     }
-    let ctx = themed();
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.settings_tab = Some(crate::settings_window::Tab::Stations);
-    let out = ctx.run(screen(), |ctx| app.settings_window(ctx));
-    assert!(!painted_text(&out).contains("Find Each Stand's Microphone"));
-    // One station, so the page fits the test's screen.
-    let mut app = three([&on(1), "mic-b", "mic-c"], finder);
-    app.remove_station(2);
-    app.remove_station(1);
-    app.settings_tab = Some(crate::settings_window::Tab::Stations);
-    click_last(&mut app, &ctx, "Find Each Stand's Microphone");
-    finish(&mut app);
-    assert_eq!(app.stations[0].stand, Some(sim_stand(1)));
-    let out = ctx.run(screen(), |ctx| app.settings_window(ctx));
     assert!(
-        painted_text(&out).contains("Stand A: paired with Station 1."),
-        "{}",
-        painted_text(&out)
+        text.contains("No free microphone to listen on. Plug one in, or stop a watch's take."),
+        "{text}"
     );
+    assert_eq!(text.matches("No free microphone").count(), 1, "{text}");
 }
 
-/// The hover says Find gives a stand only to a microphone that clearly
-/// hears it loudest (Hugh 184).
-#[test]
-fn the_hover_says_what_find_does() {
-    assert_eq!(
-        FIND_HINT,
-        "Turn each stand a few degrees and back, one at a time, and give it to the station \
-         whose microphone clearly hears it loudest. A station listening is left out."
-    );
-}
-
-/// Find's thread ends before a stand has answered: the line says so and
+/// Find's thread ends before a stand has answered: its tile says so and
 /// nothing is paired.
 #[test]
 fn find_stopped_before_a_stand_moved_says_so() {
@@ -346,46 +291,10 @@ fn find_stopped_before_a_stand_moved_says_so() {
         panic!("the thread ended")
     }
     let mut app = three(["mic-a", "mic-b", "mic-c"], broken);
-    app.find_microphones();
+    app.find_pairs(&[0, 1]);
     finish(&mut app);
-    assert_eq!(
-        app.find_said(),
-        [
-            "Find stopped before Stand A moved.",
-            "Find stopped before Stand B moved."
-        ]
-    );
-    assert!(app.stations.iter().all(|s| s.stand.is_none()));
-}
-
-/// Find's lines go when they may no longer be true: when a Stand is
-/// picked by hand, and when a look starts and may name the stands afresh
-/// (Hugh 184).
-#[test]
-fn finds_lines_clear_on_a_pick_or_a_look() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
-        Ok(heard_on(id, mics))
-    }
-    let ctx = themed();
-    let mut app = three([&on(1), "mic-b", "mic-c"], finder);
-    app.remove_station(2);
-    app.remove_station(1);
-    app.settings_tab = Some(crate::settings_window::Tab::Stations);
-    app.find_microphones();
-    finish(&mut app);
-    assert_eq!(app.find_said()[0], "Stand A: paired with Station 1.");
-    // A pick by hand: Stand A's menu, then No Stand.
-    click_last(&mut app, &ctx, "Stand A");
-    let out = click_last(&mut app, &ctx, "No Stand");
-    assert_eq!(app.stations[0].stand, None);
-    assert!(app.find_said().is_empty(), "{:?}", app.find_said());
-    assert!(!painted_text(&out).contains("paired with"));
-    // A look.
-    app.find_microphones();
-    finish(&mut app);
-    assert!(!app.find_said().is_empty());
-    app.look_for_stands();
-    assert!(app.find_said().is_empty(), "{:?}", app.find_said());
+    let stopped = State::Heard(Heard::Fault("Find stopped before this stand moved.".into()));
+    assert_eq!(states(&app), [stopped.clone(), stopped]);
 }
 
 /// While Find listens the stations stay as it found them: Remove Station
@@ -399,7 +308,7 @@ fn stations_that_change_while_find_listens_pair_nothing() {
         Ok(heard_on(id, mics))
     }
     let mut app = three(["mic-a", &on(1), &on(2)], slow);
-    app.find_microphones();
+    app.find_pairs(&[0, 1]);
     app.remove_station(2);
     assert_eq!(app.stations.len(), 3, "removed while Find listened");
     // Changed anyway, by a path the page doesn't guard.
@@ -407,14 +316,19 @@ fn stations_that_change_while_find_listens_pair_nothing() {
     app.stations.remove(2);
     app.station_removed(2);
     finish(&mut app);
-    assert!(app.stations.iter().all(|s| s.stand.is_none()));
     assert_eq!(
-        app.find_said(),
+        states(&app),
         [
-            "Couldn't pair Stand A: Station 2 changed while Find listened.",
-            "Couldn't pair Stand B: Station 3 changed while Find listened."
+            State::Heard(Heard::Fault(
+                "Station 2 changed while Find listened.".into()
+            )),
+            State::Heard(Heard::Fault(
+                "Station 3 changed while Find listened.".into()
+            ))
         ]
     );
+    app.pair_heard(false);
+    assert!(app.stations.iter().all(|s| s.stand.is_none()));
     app.remove_station(1);
     assert_eq!(app.stations.len(), 1, "removes again once Find ends");
 }

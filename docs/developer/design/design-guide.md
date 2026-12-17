@@ -1,6 +1,6 @@
 # Open Timegrapher Design Guide
 
-Version 1, approved 2026-10-25. This guide is the app's visual and interaction language. Every screen, pane, sheet and PR that touches the interface is built to it and checked against it. Where today's app differs, the app changes, not the guide. A case the guide doesn't cover is raised as an issue, and its answer is added here.
+Version 1, approved 2026-10-25; brought up to date 2026-12-16 with stations, Set Up and the Settings redesign (#3219, #3220, #3225, #3240). This guide is the app's visual and interaction language. Every screen, pane, sheet and PR that touches the interface is built to it and checked against it. Where today's app differs, the app changes, not the guide. A case the guide doesn't cover is raised as an issue, and its answer is added here.
 
 Its peer, [App Structure](app-structure.md), says what the app's parts are and how a user moves between them: the Bench and Watches views, the Watch line, and a take's life.
 
@@ -27,7 +27,7 @@ It gathers the rulings made so far (readings cards, the UX survey, Settings styl
 
 The window has one row at the top, then the cards, the panes and the status bar (#1000; the picture was drawn when there were two rows and a Bench | Watches switch, before the tab row):
 
-- **(1) The top row.** On Windows and Linux it starts with the menus; on the Mac the menus are in the system menu bar, with the Open Timegrapher menu (About, Settings… ⌘,, Hide, Quit). Then come the tab row (**Watches**, a tab per station, **+**; [App Structure](app-structure.md), section 3), the pane icons, Tests and the Settings gear, each group set off by a separator. Below about 1080 pt the Analysis icons fold into one **Analysis ▾** pop-up. The pane icons belong to the Bench: in the Watches view they are hidden and their space stays empty. The Settings gear stays, in the same place, in both views. The pane icons are grouped as: Readings, Paper Strip, Tick Tock Profile, Scope; then "Analysis" (12 panes); then "Tests" (2 panes); then Settings. The View menu lists the panes in the same order.
+- **(1) The top row.** On Windows and Linux it starts with the menus; on the Mac the menus are in the system menu bar, with the Open Timegrapher menu (About, Settings… ⌘,, Hide, Quit). Then come the tab row (**Watches**, a tab per station, **+**; [App Structure](app-structure.md), section 3; each station tab carries its mark, section 7), the pane icons, Tests and the Settings gear, each group set off by a separator. Below about 1080 pt the Analysis icons fold into one **Analysis ▾** pop-up. The pane icons belong to the Bench: in the Watches view they are hidden and their space stays empty. The Settings gear stays, in the same place, in both views. The pane icons are grouped as: Readings, Paper Strip, Tick Tock Profile, Scope; then "Analysis" (12 panes); then "Tests" (2 panes); then Settings. The View menu lists the panes in the same order.
 - **(2) No second row.** A view's own toolbar sits at the top of its card, as a pane's toolbar does: in the Watches view, New Watch…, search, Sort and List Shows. Nothing below the top row moves when the view changes.
 - **(3) Readings cards.** Six cards of fixed height (134 pt) at every width, left to right: Position, Calibre, Listen, Rate, Amplitude, Beat Error. See section 10. They can also collapse to the 44 pt **Compact Readings** strip, which shows the facts and ▶. A click opens the full cards over the panes, and the pin keeps them open in the layout (#1000).
 - **(4) Panes.** The user places them, and the arrangement is remembered between sessions. Showing a pane brings it to the front where it is. (Fixed layouts by task, Live, Positions and Analysis, were drafted and are parked.)
@@ -35,7 +35,7 @@ The window has one row at the top, then the cards, the panes and the status bar 
   - at the left, the state (Listening, Opened, Not Started) and the engine's latest message;
   - at the right, status items in fixed slots, each opening a pop-over with its details and buttons.
 
-**Sizes.** Design at 2560 × 1440. Check every change at 1280 × 820 and at the 800 × 600 minimum. Below a width where something can't fit, it switches to its compact form; it is never cut off without a hover giving the whole of it.
+**Sizes.** Design at 2560 × 1440. Check every change at 1000 wide and at the 800 × 600 minimum (the least window the app allows). Below a width where something can't fit, it switches to its compact form; it is never cut off without a hover giving the whole of it.
 
 ---
 
@@ -92,6 +92,18 @@ The window has one row at the top, then the cards, the panes and the status bar 
   - Use a true minus sign (−) and tabular figures wherever numbers line up.
   - Put a space before a unit ("10 s", "0.20 ms"); degrees take none ("292°").
   - ± after a value, giving its uncertainty, takes a space: "+11.6 ± 2.2 s/d" (the cards). ± alone in front of a number touches it, like a minus sign: "±250 ms", "±0.04 ms".
+
+**In a full-window view** (Settings, Set Up, the pairing screen; section 10) text is a step larger, because the view has the room:
+
+| Style | Font and size | Colour | Used for |
+|---|---|---|---|
+| View title | Inter SemiBold 17 to 20 | text | Settings, Set Up |
+| Group heading | Inter Display SemiBold 19 | text | Appearance, a station's name |
+| Row name | Inter 15 | text | a setting's name |
+| Caption | Inter 13 | secondary | the one line under a row or tile |
+
+- **A caption is one line or none.** Anything longer goes in the hover.
+- **Never shrink a font to fit.** Fold to fewer columns instead.
 
 ---
 
@@ -198,6 +210,16 @@ The figures meet four tests:
 
 Masks are hatched (section 11), so a masked stretch can't be taken for a faint one. Over the wash, at its strongest (a sixth of the solid), Tick dots are 5.9:1 in dark mode and 4.2:1 in light, and Tock dots 3.4:1 and 6.3:1. All stay above the 3:1 needed for a mark, and the wash is that strong only in the first seconds of a stretch.
 
+### Station marks
+
+A station is told apart by its **mark**: a kind icon drawn in the station's colour, then its name in the text colour (#3225). The mark says which physical stand or microphone the app means.
+
+- **Icons:** three line icons, picked by the app: **Mic stand with servos** when a servo stand is paired, otherwise the station's Kind, **Mic Stand** or **Cradle Mic**. USB or line-in is not part of the icon; the microphone's name says it.
+- **Colours:** eight, named for electrical tape so a stand can wear its tab's colour: Blue, Orange, Green, Violet, Yellow, Red, Grey, Black (`stations.rs` `tape`). A new station gets the first one no station has, in that order. Red comes late because it reads as an error. Black is drawn in the text colour in dark mode.
+- **Where it shows:** the station tabs, Set Up's title, pairing tiles, any question about one stand, test plan rows, a saved take's station line, and each station's card in Settings.
+- **Tint, never a band.** The tab on show and a station card's header are tinted with the colour (16% over white, 22% over the card in dark mode). There is no band across the window or a sheet: a red band reads as an error.
+- **Never on a button or as text colour.** The accent stays the one colour for what can be pressed.
+
 ### Rules that stay
 
 - **A quantity's colour means that quantity, everywhere and only there.** That covers every icon, line, dot, key and toggle that stands for it.
@@ -220,15 +242,17 @@ Masks are hatched (section 11), so a masked stretch can't be taken for a faint o
   - **Clear** (removes all of something: Edit > Remove All Masks): a menu item named for what it clears, which asks to confirm. A rare clear-all doesn't get a toolbar button.
   - **Choice** (two to five fixed options, such as Direction: Down or Across): a segmented control. More than five: a pop-up.
     - The selected part is a lighter, raised grey with white text, as in the tab row's tab on show. The others are flat, with grey text. A choice never uses the default blue. The one exception is the map picker, whose parts are quantities: its selected icon is also lit in that quantity's colour.
+  - **Picture choice** (a choice whose options are easier seen than read: Appearance, Position Names, Set Up's Which Motor): a row of tiles, each a picture of that option's result with its name and one caption line under it. See "Picture tiles" in section 10.
+  - **Hold to move** (jogs a motor: Set Up's turn and tilt handles, the arrow keys): a tap nudges one step, a hold keeps moving until let go, and Space or Escape stops it. The handles sit on the drawing of the thing they move, not in a row of buttons.
   - **Value with presets** (Width, Length, Lift): one field with its ▾ inside, so you can type or pick.
   - **Typed field** (a number or a name): Return, Tab or clicking away keeps what was typed; Escape puts back what it had and keeps nothing.
   - **Setting** (stays on or off, in Settings and sheets): a switch on the same row as its label, with the switch at the right.
-  - **Inline action** (adds a row to a list or group): accent words with no frame, as the group's last row: "Add a Wheel…", "Add Field ▾".
+  - **Inline action** (adds a row to a list or group): accent words with no frame, as the group's last row: "Add a Wheel…", "Add Field ▾". In a grid of cards it is an **Add tile** in the next free cell: a dashed outline, a +, the name ("Add Station"), one caption line and the tile's one button.
 - **Icons:**
   - An icon is always clickable, and its name is in its hint.
   - Use the standard symbol for a thing.
   - Rabbit, swing and seesaw (Rate, Amplitude, Beat Error) always appear in that order, left to right.
-- **Disabled** controls stay in place, greyed out, with a hint saying why.
+- **Disabled** controls stay in place, greyed out, with a hint saying why. Where the person is about to use it (a row in Settings or a step in a view), the reason is also said under the row while it lasts, not only on hover (#3216: "Stop Listen first: a stand doesn't move while its station listens.").
 - **Menus** mark the current item with a ✓. The blue highlight is only for the item under the pointer, or the one ↑/↓ moved to in a search menu, as on macOS.
 
 ### Search menus
@@ -280,18 +304,56 @@ No control appears or disappears with the state of the pane. A control that does
 - a controls row (label, then control);
 - one height for all of them.
 
+### Full-window views
+
+Settings, Set Up and the pairing screen open over the whole window, the bench dimmed behind (#3219, #3240). They use the pixels the window has.
+
+- **One inset,** from one function in `theme`: 32 pt from the window's edges at 1400 wide and over, 14 pt from 900, 10 pt below. Settings and Set Up use the same function, so they never differ.
+- **A header row:** the view's title at the left (left out below 900 wide in Settings), its tabs or step bar in the middle, Done or Close at the right.
+  - **Tabs** (Settings: General, Stations, Calibres) are one segmented control with an icon on each part. No sidebar.
+  - **A step bar** (Set Up: Which Motor, Match, Try It) numbers its steps, done and current in the accent, those to come in light grey. Below 900 wide it says "Step 2 of 3".
+- **Columns by width.** A page lays out in as many columns as fit at its least column width, up to a cap, and folds to fewer at 1000 and 800. It scrolls inside the view when taller than the window, as it always is at 800 × 600.
+- **A drawing that must be matched gets the room.** Set Up's Match drawing takes what the header and a side column leave (side column 520 pt at 1400 wide and over, 280 pt at 1000; below 900, its words go under the drawing).
+
 ### Settings
 
 ![Do: grouped rows](do-settings.png)
 
-- **Each section is a rounded group, at most 560 pt wide,** with a small grey title above it. Rows are separated by hairlines.
-- **Each row has its label at the left, with a short caption under it in secondary, and its control at the right of the same row.**
+- **Settings is a full-window view** (above) with three tabs: **General**, **Stations**, **Calibres**. A thing that belongs to one station (its microphone, level, stand, USB whine, quartz clock) is on that station's card. Everything else is on General, and the calibre database is on Calibres.
+- **Each section is a rounded group** with its heading above it. Rows are separated by hairlines. The 560 pt cap is gone: a group takes its column's width.
+- **Each row has its icon and label at the left, with one caption line under it in secondary, and its control at the right of the same row.**
 - **A sentence is never cut with "…".** A caption, a warning in a caption's place, a hint or a note wraps, whole (#2965). Only a name or value in a fixed slot (a device, a take, a calibre, a table cell) may be cut, with its whole text in its hover. The status bar's one-line message is the other exception (#2055, #2057): it is cut to its line, and a click gives the whole message.
 - Sections are ordered by how often they're used.
 
 ![Don't: switches far from their labels](dont-settings.png)
 
 - **(11) Don't** put switches 320 to 410 pt away from their labels with nothing to guide the eye across, and no caption to say what they do.
+
+### Picture tiles
+
+![Do: picture tiles on Settings › General, marks 53 to 55](do-picture-tiles.png)
+
+In this mock-up the Appearance tiles are shrunk screenshots, as a stand-in. The built app paints them from each theme's palette (54).
+
+- **(53) The picked tile** has the accent ring and a light accent tint. A click on a tile picks it.
+- **(54) Each tile shows the real result,** drawn by the app's own drawing code at the tile's size: the Appearance tiles are painted from each theme's palette, the Position Names tiles are the real Current Position card in that naming, Set Up's tiles are the stand drawing moving as the motor did. A screenshot is never used, so a tile can't go stale.
+- **(55) Under each tile:** its name, and one caption line in secondary. A line under the row says what the tiles have in common ("The same watch, crown up, in each.").
+- As many tiles a row as fit, each never wider than its picture's own size. Position Names, for example, is four across from 1000 wide and two below.
+
+### Station cards
+
+![Do: a card per station on Settings › Stations, marks 56 to 60](do-station-cards.png)
+
+In this mock-up the Stand part shows a photo, as a stand-in. The built app draws the stand at rest with its own stand drawing, 92 pt.
+
+Each station is a card, and every setting of that station is on it, so it can be changed without leaving Settings or changing tab (#3240). The cards sit in a grid: as many 440 pt columns as fit, at most three.
+
+- **(56) The header** is tinted in the station's colour and carries its mark (section 7): the kind icon at 32 pt, the name as a field, and the station's state under it. A click on the icon switches Mic Stand and Cradle Mic, except when a servo stand is paired.
+- **(57) The eight colour dots** sit at the right of the header, the station's own ringed. They wrap under the name when the card is narrow.
+- **(58) Each station's own level meter** and Input Level, live, whichever station's tab is on show. The meter follows the Sheets rule below: a neutral grey fill and a grey target band.
+- **(59) An example preview** beside a setting whose effect is hard to picture: here, a Tick profile with Reduce USB Whine off and on. It is a fixed picture, the same on every card, and its hover says it is an example, not this microphone. Shown only where the card is wide enough to read it (420 pt).
+- **(60) The Add tile** (section 8) ends the grid.
+- Parts that don't apply are left out, never shown empty: a cradle card has no Stand part.
 
 ### Sheets and dialogs
 
@@ -303,7 +365,7 @@ No control appears or disappears with the state of the pane. A control that does
   - an error: the Bad icon, then the words in text colour (text is never red);
   - a warning: the warning triangle in text colour, then the words.
 - **A level meter** is a neutral grey fill. Its target band is a grey shading, and its value is in text. Clipping is said in the status line, not by colouring the meter.
-- **A sheet the user dismisses with Not Now never comes back by itself.** Not Now means "I'll do this later in Settings", and the sheet's footer says where.
+- **A sheet the user dismisses with Not Now never comes back by itself.** Not Now means "I'll do this later in Settings", and the sheet's footer says where. The one exception is the pairing screen (#3220): it opens again at the next launch or plug-in while a stand is still unpaired or a kept pair is unsure.
 - **Buttons at the bottom right:**
   - The default (blue) is rightmost, with Cancel or Not Now to its left.
   - A destructive choice sits apart at the far left (section 8).
@@ -423,11 +485,23 @@ The same page following the rules:
 - **(20)** Sources form a grouped list, as in Settings. Each source's name is the link, and the full URL is hidden. Under the name is what the source says. The group title says how the figures are known.
 - **(21)** One search field over the table, with the count beside it, and the page's one action at the right. It searches Maker and Calibre together. The column filters stay for picking values.
 
+### A detail pane beside a table
+
+Settings › Calibres in the full window (#3240) is the model: the table at the left and the picked row's detail at the right from 1600 wide (0.9 to 1.4), the detail under the table below that.
+
+- **The detail reads top to bottom:** the name, then Photos, Specs, Wheels, Documents, Sources. At full width photos and Specs take the left of the detail, the rest the right.
+- **A part with nothing in it is left out,** never "None" or an empty group.
+- **Documents** are a list: a document icon, the title, then its kind, format and rights in secondary ("Spec sheet · PDF", then its rights). A click opens it in the browser.
+- The table keeps every fact of the row (18); the detail adds what doesn't fit a row.
+
 ---
 
 ## 13. Before a UI PR
 
-- [ ] Checked at 2560 × 1440, 1280 × 820 and 800 × 600, in dark and light, with a long device name.
+- [ ] Checked at 2560 × 1440, 1000 wide and 800 × 600, in dark and light, with a long device name.
+- [ ] A full-window view uses `theme`'s one inset, and folds to fewer columns rather than shrinking text (sections 5 and 10).
+- [ ] A station is named by its mark, the icon in its colour then the name in text colour; colour never on a button (section 7).
+- [ ] A picture choice draws its result with the app's own code, not a screenshot (section 10).
 - [ ] Nothing appears, disappears or resizes in a way that moves another control.
 - [ ] No banner. Each message is in a chip, a status item or a sheet's status line.
 - [ ] No fact shown twice.

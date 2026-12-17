@@ -1,7 +1,7 @@
 //! The Stand row: a stand picked from the menu is the station's and is
-//! kept by its identity; one stand serves one station; Wiggle only for a
-//! stand connected, one at a time, never while the station listens; and
-//! the row says where its stand is.
+//! kept by its identity; one stand serves one station; a stand moves (Set
+//! Up) only connected, one at a time, never while the station listens;
+//! and the row says where its stand is.
 
 use super::*;
 use crate::app::tests::{painted_text, queued_capture, screen, themed};
@@ -130,50 +130,34 @@ fn a_stand_another_station_has_is_greyed() {
     assert_eq!(app.stations[1].stand, None);
 }
 
-/// Wiggle needs the station's stand connected, waits for any stand
-/// moving, and never moves a station listening.
+/// A stand moves (Set Up) only connected, never while a look runs (it
+/// opens the port, which opens for one at a time, Vernon 239), and never
+/// while its station listens.
 #[test]
-fn wiggle_is_one_stand_at_a_time_and_never_while_listening() {
+fn a_stand_moves_only_connected_and_never_while_listening() {
     let mut app = two_stations();
-    assert!(app.wiggle_refused(1).is_some(), "no stand");
+    assert!(app.stand_move_refused(1).is_some(), "no stand");
     app.stations[1].stand = Some(sim_stand(9));
-    assert!(app.wiggle_refused(1).is_some(), "not connected");
+    assert!(app.stand_move_refused(1).is_some(), "not connected");
     app.stations[1].stand = Some(sim_stand(2));
-    assert_eq!(app.wiggle_refused(1), None);
-    // Another stand moving.
-    let (_tx, rx) = mpsc::channel();
-    app.stands.wiggling = Some((sim_stand(1), rx));
-    assert!(app.wiggle_refused(1).is_some());
-    app.wiggle_stand(1);
-    let moving = app.stands.wiggling.as_ref().map(|(id, _)| id.clone());
-    assert_eq!(moving, Some(sim_stand(1)), "the other kept moving alone");
-    // No look while a stand moves, and no wiggle while a look runs: each
-    // opens the port, which opens for one at a time (Vernon 239).
-    assert_eq!(app.look_refused(), Some("Wait for the stand to stop"));
-    app.look_for_stands();
-    assert!(app.stands.finding.is_none(), "looked while a stand moved");
-    app.stands.wiggling = None;
+    assert_eq!(app.stand_move_refused(1), None);
     let (_found_tx, found_rx) = mpsc::channel();
     app.stands.finding = Some(found_rx);
     assert_eq!(
-        app.wiggle_refused(1),
-        Some("Wait for Look for Stands to finish")
+        app.stand_move_refused(1),
+        Some("Wait while the app looks for stands")
     );
-    app.wiggle_stand(1);
-    assert!(app.stands.wiggling.is_none(), "wiggled while a look ran");
     app.stands.finding = None;
     // The bench's station listening.
     app.stations[0].stand = Some(sim_stand(1));
-    assert_eq!(app.wiggle_refused(0), None);
+    assert_eq!(app.stand_move_refused(0), None);
     let base = std::env::temp_dir().join(format!("otg-app-stand-row-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
     assert_eq!(
-        app.wiggle_refused(0),
+        app.stand_move_refused(0),
         Some("Stop Listen first: a stand doesn't move while its station listens")
     );
-    app.wiggle_stand(0);
-    assert!(app.stands.wiggling.is_none());
-    // Said under the row too, not only on a hover over the greyed buttons
+    // Said under the row too, not only on a hover over the greyed button
     // (#3216).
     assert!(
         (app.stand_caption(0).0)
@@ -182,15 +166,14 @@ fn wiggle_is_one_stand_at_a_time_and_never_while_listening() {
         app.stand_caption(0)
     );
     assert_eq!(
-        app.wiggle_refused(1),
+        app.stand_move_refused(1),
         None,
         "another station's stand still can"
     );
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// The row says where its stand is: not connected, with which it is;
-/// wiggling; why a wiggle failed, for that stand only, in a few words
+/// The row says where its stand is: not connected, with which it is
 /// (Walter 182).
 #[test]
 fn the_row_says_where_its_stand_is() {
@@ -208,25 +191,6 @@ fn the_row_says_where_its_stand_is() {
             true
         )
     );
-    app.stations[1].stand = Some(sim_stand(1));
-    let (_tx, rx) = mpsc::channel();
-    app.stands.wiggling = Some((sim_stand(1), rx));
-    assert_eq!(app.stand_caption(1).0, "Wiggling…");
-    let fault = WiggleFault {
-        words: "the stands' settings can't be read.",
-        detail: "/x/stands.json: expected ident at line 1 column 2".into(),
-    };
-    app.wiggled(sim_stand(1), Err(fault));
-    assert_eq!(
-        app.stand_caption(1),
-        (
-            "Couldn't wiggle: the stands' settings can't be read.".into(),
-            true
-        )
-    );
-    // Another press clears the failure while it wiggles (Vernon 239).
-    app.wiggle_stand(1);
-    assert_eq!(app.stand_caption(1).0, "Wiggling…");
     app.stations[0].stand = Some(sim_stand(2));
     assert_eq!(app.stand_caption(0), ("Set up.".into(), false));
     // Before any look or listing, a stand kept is named as kept; listed,
@@ -244,9 +208,9 @@ fn the_row_says_where_its_stand_is() {
     assert_eq!(fresh.stand_label(0), "Kept Stand");
     assert_eq!(fresh.stand_caption(0), ("Set up.".into(), false));
     assert_eq!(
-        fresh.wiggle_refused(0),
+        fresh.stand_move_refused(0),
         None,
-        "a kept stand connected wiggles"
+        "a kept stand connected can be set up"
     );
     fresh.stands.connected = Some(Vec::new());
     assert_eq!(fresh.stand_label(0), "Kept Stand (not connected)");
@@ -262,43 +226,26 @@ fn draw(ctx: &egui::Context, app: &mut TimegrapherApp) -> String {
 }
 
 /// With no stand found and none kept, the page is as before stands, with
-/// Look for Stands beside Add Station; a stand found brings the rows.
-/// Look for Stands stays, the one place a look starts, and says what the
-/// look found, "No stand found." and why (Hugh 146, Walter 182).
+/// Find Stands beside Add Station; a stand found brings the rows. What a
+/// look says goes on the pairing screen, not here (#3220).
 #[test]
-fn without_a_stand_the_rows_wait_behind_look_for_stands() {
+fn without_a_stand_the_rows_wait_behind_find_stands() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.recording.devices_listed = true;
     app.settings_tab = Some(Tab::Stations);
     let text = draw(&ctx, &mut app);
     assert!(!text.lines().any(|l| l == "Stand"), "{text}");
-    assert!(text.lines().any(|l| l == "Look for Stands"), "{text}");
-    assert!(!text.contains("No stand found."), "before a look: {text}");
+    assert!(text.lines().any(|l| l == "Find Stands"), "{text}");
+    for gone in ["Look for Stands", "Find Each Stand's Microphone", "Wiggle"] {
+        assert!(!text.lines().any(|l| l == gone), "{gone}: {text}");
+    }
     let rescans = text.matches("Rescan").count();
-    app.stands_found(Found {
-        notes: vec!["No servo answers on /dev/ttyACM0.".into()],
-        ..Found::default()
-    });
-    let text = draw(&ctx, &mut app);
-    assert!(!text.lines().any(|l| l == "Stand"), "{text}");
-    let said: Vec<_> = text
-        .lines()
-        .skip_while(|l| *l != "Look for Stands")
-        .skip(1)
-        .take(2)
-        .collect();
-    assert_eq!(
-        said,
-        ["No stand found.", "No servo answers on /dev/ttyACM0."],
-        "{text}"
-    );
     app.stands_found(two_found());
     let text = draw(&ctx, &mut app);
     assert!(text.lines().any(|l| l == "Stand"), "{text}");
-    assert!(text.lines().any(|l| l == "Look for Stands"), "{text}");
-    assert!(!text.contains("No stand found."), "{text}");
-    assert!(text.contains("No servo answers on /dev/ttyACM0."), "{text}");
+    assert!(text.lines().any(|l| l == "Find Stands"), "{text}");
+    assert!(!text.lines().any(|l| l == "Wiggle"), "{text}");
     assert_eq!(
         text.matches("Rescan").count(),
         rescans,
@@ -312,7 +259,8 @@ fn without_a_stand_the_rows_wait_behind_look_for_stands() {
 }
 
 /// Drawing the page, with a stand kept, looks for no stands and opens no
-/// port: only a press of Look for Stands does (Hugh 146). The kept stand
+/// port: only a press of Find Stands does (Hugh 146), which opens the
+/// pairing screen (#3220). The kept stand
 /// is listed as connected or not, which opens nothing.
 #[test]
 fn the_page_looks_only_when_asked() {
@@ -343,8 +291,9 @@ fn the_page_looks_only_when_asked() {
     let text = draw(&ctx, &mut plugged);
     assert!(text.lines().any(|l| l == "Kept Stand"), "{text}");
     assert!(!text.contains("not connected"), "{text}");
-    assert_eq!(plugged.wiggle_refused(0), None);
-    click_last(&mut app, &ctx, "Look for Stands");
+    assert_eq!(plugged.stand_move_refused(0), None);
+    click_last(&mut app, &ctx, "Find Stands");
+    assert!(app.stands.pairing.open, "a press opens the pairing screen");
     assert!(
         app.stands.finding.is_some() || app.stands.found.is_some(),
         "a press looks"

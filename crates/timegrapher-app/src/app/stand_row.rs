@@ -1,23 +1,21 @@
 //! A station's Stand row in Settings › Stations (#3030, S5): pick the
-//! station's motorised stand from a menu and Wiggle it to see which it
-//! is; Look for Stands, beside Add Station, finds the stands. Core finds
-//! the stands and moves them ([`timegrapher_core::stand::pairing`]); both
-//! take a moment, so each runs on a thread of its own and the page shows
-//! it running.
+//! station's motorised stand from a menu, by hand, and Set Up… it. Find
+//! Stands, beside Add Station, opens the pairing screen (#3220,
+//! `stand_pairing.rs`), which looks for the stands and finds which
+//! microphone hears each. Core finds the stands ([`timegrapher_core::stand::pairing`]);
+//! a look takes a moment, so it runs on a thread of its own.
 //!
-//! No port is opened and nothing moves on its own: a look is only ever a
-//! press of Look for Stands, and a Wiggle a press of Wiggle. Until a look,
-//! the page only lists the ports, to say whether the stands the stations
-//! keep are connected. One stand moves at a time, and a station listening
-//! isn't wiggled.
+//! Until a look, the page only lists the ports, to say whether the stands
+//! the stations keep are connected. A station listening isn't moved.
 
 use super::stand_find::Finds;
+use super::stand_pairing::Pairing;
 use super::stand_setup::StandSetup;
 use super::*;
 use std::sync::mpsc::{self, Receiver};
-use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId, WiggleFault};
+use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId};
 
-/// The stands found, and the look or wiggle running.
+/// The stands found, and the look running.
 pub(crate) struct Stands {
     /// Which kept stands are connected, by listing the ports:
     /// [`pairing::connected`], another in tests.
@@ -29,14 +27,12 @@ pub(crate) struct Stands {
     pub(super) connected: Option<Vec<FoundStand>>,
     /// A look running.
     pub(super) finding: Option<Receiver<Found>>,
-    /// The stand wiggling, and its answer to come.
-    wiggling: Option<(StandId, Receiver<Result<(), WiggleFault>>)>,
-    /// The stand whose last wiggle failed, and why.
-    fault: Option<(StandId, WiggleFault)>,
     /// The Set Up sheet open, if one is: it holds its stand's controller.
     pub(super) setup: Option<StandSetup>,
-    /// Find Each Stand's Microphone: running, or what it last said.
+    /// Find, which wiggles each stand while the free microphones listen.
     pub(super) find: Finds,
+    /// The pairing screen, and when it opens (#3220).
+    pub(super) pairing: Pairing,
     /// The station whose stand the person said doesn't match its
     /// drawing: Set Up opens on it at Match once it stops listening.
     pub(super) set_up_again: Option<usize>,
@@ -49,10 +45,9 @@ impl Default for Stands {
             found: None,
             connected: None,
             finding: None,
-            wiggling: None,
-            fault: None,
             setup: None,
             find: Finds::default(),
+            pairing: Pairing::default(),
             set_up_again: None,
         }
     }
@@ -63,9 +58,8 @@ const STAND_MENU_W: f32 = 200.0;
 
 const STAND_HINT: &str =
     "The motorised stand this station's watch sits on, if it has one. A stand another station \
-     has is greyed out.";
+     has is greyed out. Find Stands, below, pairs them for you.";
 
-const WIGGLE_HINT: &str = "Turn this stand a few degrees and back, to see which one it is";
 /// Why a stand isn't moved while its station listens: said under the row
 /// and on the greyed buttons.
 pub(super) const LISTENING: &str =
@@ -76,17 +70,16 @@ fn set_up_hint(zero: &str) -> String {
     format!("Tell the app which servo does what and where {zero} is, step by step")
 }
 
-const LOOK_HINT: &str = "Look for motorised stands, after plugging a stand's controller in.";
+const FIND_STANDS_HINT: &str = "Look for motorised stands and find which microphone hears each, \
+                                by wiggling one at a time while the free microphones listen.";
 
 impl TimegrapherApp {
-    /// Look for stands, unless a look is running or a stand is wiggling:
-    /// a look opens every controller, and a port opens for one at a time.
+    /// Look for stands, unless a look is running: a look opens every
+    /// controller no stand is kept for, and a port opens for one at a time.
     pub(super) fn look_for_stands(&mut self) {
         if self.look_refused().is_some() {
             return;
         }
-        // A look may name the stands afresh: Find's lines go with it.
-        self.stands.find.said.clear();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(pairing::find());
@@ -94,9 +87,9 @@ impl TimegrapherApp {
         self.stands.finding = Some(rx);
     }
 
-    /// Take in a look or wiggle that has finished; keep drawing while one
-    /// runs. The first time, list which kept stands are connected: that
-    /// opens no port.
+    /// Take in a look that has finished; keep drawing while one runs. The
+    /// first time, list which kept stands are connected: that opens no
+    /// port.
     pub(super) fn poll_stands(&mut self, ctx: &egui::Context) {
         if self.stands.connected.is_none() {
             let kept: Vec<StandId> = (self.stations.iter())
@@ -114,61 +107,16 @@ impl TimegrapherApp {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
-        if let Some((id, rx)) = &self.stands.wiggling {
-            let answer = match rx.try_recv() {
-                Ok(a) => Some(a),
-                Err(TryRecvError::Disconnected) => Some(Err(WiggleFault {
-                    words: "the wiggle stopped",
-                    detail: "The wiggle's thread ended without an answer".into(),
-                })),
-                Err(TryRecvError::Empty) => None,
-            };
-            match answer {
-                Some(a) => {
-                    let id = id.clone();
-                    self.wiggled(id, a);
-                }
-                None => ctx.request_repaint_after(Duration::from_millis(100)),
-            }
-        }
     }
 
-    /// A look found `found`.
+    /// A look found `found`: the pairing screen, if open, shows its stands.
     pub(super) fn stands_found(&mut self, found: Found) {
         for note in found.notes.iter().chain(&found.faults) {
             applog::info(&format!("stands: {note}"));
         }
         self.stands.found = Some(found);
         self.stands.finding = None;
-    }
-
-    /// Stand `id`'s wiggle ended with `answer`.
-    fn wiggled(&mut self, id: StandId, answer: Result<(), WiggleFault>) {
-        self.stands.wiggling = None;
-        self.stands.fault = match answer {
-            Ok(()) => None,
-            Err(e) => {
-                applog::info(&format!("stand wiggle failed: {}", e.detail));
-                Some((id, e))
-            }
-        };
-    }
-
-    /// Wiggle station `i`'s stand, unless [`Self::wiggle_refused`].
-    pub(super) fn wiggle_stand(&mut self, i: usize) {
-        if self.wiggle_refused(i).is_some() {
-            return;
-        }
-        let Some(id) = self.stations[i].stand.clone() else {
-            return;
-        };
-        let (tx, rx) = mpsc::channel();
-        let which = id.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(pairing::wiggle(&which));
-        });
-        self.stands.fault = None;
-        self.stands.wiggling = Some((id, rx));
+        self.pairing_found();
     }
 
     /// The stand `id`, if it is connected: as the last look found it, or
@@ -202,25 +150,23 @@ impl TimegrapherApp {
         self.bench_of_station(i).is_some_and(bench::Bench::running)
     }
 
-    /// Why station `i`'s stand can't be wiggled now, if it can't: one
-    /// stand moves at a time, and a station listening isn't moved (#3030).
-    pub(super) fn wiggle_refused(&self, i: usize) -> Option<&'static str> {
+    /// Why station `i`'s stand can't be moved now, if it can't: one stand
+    /// moves at a time, and a station listening isn't moved (#3030).
+    pub(super) fn stand_move_refused(&self, i: usize) -> Option<&'static str> {
         let found =
             (self.stations[i].stand.as_ref()).is_some_and(|id| self.found_stand(id).is_some());
         if !found {
             Some("Pick a stand that is connected")
         } else if self.station_listening(i) {
             Some(LISTENING)
-        } else if self.stands.wiggling.is_some() {
-            Some("Wait for the other stand to stop")
         } else if self.stands.setup.is_some() {
             Some("Wait for Set Up to close")
         } else if self.stands.finding.is_some() {
             // A look opens every controller, and a port opens for one at a
             // time (Vernon 239).
-            Some("Wait for Look for Stands to finish")
+            Some("Wait while the app looks for stands")
         } else if self.stands.find.running() {
-            Some("Wait for Find Each Stand's Microphone to finish")
+            Some("Wait for Find to finish")
         } else {
             None
         }
@@ -243,15 +189,6 @@ impl TimegrapherApp {
         let Some(id) = &self.stations[i].stand else {
             return ("A motorised stand, if the watch sits on one.".into(), false);
         };
-        if let Some((f, e)) = &self.stands.fault {
-            if f == id {
-                let words = e.words.trim_end_matches('.');
-                return (format!("Couldn't wiggle: {words}."), true);
-            }
-        }
-        if self.stands.wiggling.as_ref().is_some_and(|(w, _)| w == id) {
-            return ("Wiggling…".into(), false);
-        }
         if self.stands.finding.is_some() {
             return ("Looking for stands…".into(), false);
         }
@@ -260,8 +197,8 @@ impl TimegrapherApp {
             Some(_) => "Set up.",
             None => return (format!("Not connected: {}.", id.detail()), true),
         };
-        // While the station listens, Wiggle and Set Up… are greyed: why is
-        // said here, not only on a hover (#3216).
+        // While the station listens, Set Up… is greyed: why is said here,
+        // not only on a hover (#3216).
         match self.station_listening(i) {
             true => (format!("{set_up} {LISTENING}."), false),
             false => (set_up.into(), false),
@@ -280,72 +217,35 @@ impl TimegrapherApp {
                 .is_some_and(|f| !f.stands.is_empty())
     }
 
-    /// Why Look for Stands can't start a look now, if it can't: one look
-    /// at a time, and none while a stand moves (its port is open).
+    /// Why a look can't start now, if it can't: one look at a time, and
+    /// none while a stand moves (its port is open).
     pub(super) fn look_refused(&self) -> Option<&'static str> {
         if self.stands.finding.is_some() {
             Some("Looking for stands now")
-        } else if self.stands.wiggling.is_some() {
-            Some("Wait for the stand to stop")
         } else if self.stands.setup.is_some() {
             Some("Wait for Set Up to close")
         } else if self.stands.find.running() {
-            Some("Wait for Find Each Stand's Microphone to finish")
+            Some("Wait for Find to finish")
         } else {
             None
         }
     }
 
-    /// Look for Stands, beside Add Station: the one place a look starts.
-    pub(super) fn look_for_stands_button(&mut self, ui: &mut egui::Ui) {
-        let finding = self.stands.finding.is_some();
-        let words = match finding {
-            true => "Looking for Stands…",
-            false => "Look for Stands",
-        };
+    /// Find Stands, beside Add Station: opens the pairing screen, which
+    /// looks for the stands (#3220).
+    pub(super) fn find_stands_button(&mut self, ui: &mut egui::Ui) {
         let refused = self.look_refused();
         if ui
-            .add_enabled(refused.is_none(), theme::secondary(ui, words))
-            .on_hover_text(LOOK_HINT)
-            .on_disabled_hover_text(refused.unwrap_or(LOOK_HINT))
+            .add_enabled(refused.is_none(), theme::secondary(ui, "Find Stands"))
+            .on_hover_text(FIND_STANDS_HINT)
+            .on_disabled_hover_text(refused.unwrap_or(FIND_STANDS_HINT))
             .clicked()
         {
-            self.look_for_stands();
+            self.open_pairing();
         }
     }
 
-    /// What the last look found, in lines under Add Station and Look for
-    /// Stands: "No stand found." when it found none, then why for each
-    /// controller that gave none. Nothing before a look, or while one runs.
-    pub(super) fn look_said(&self) -> Vec<String> {
-        let Some(found) = self
-            .stands
-            .found
-            .as_ref()
-            .filter(|_| self.stands.finding.is_none())
-        else {
-            return Vec::new();
-        };
-        let none = found
-            .stands
-            .is_empty()
-            .then(|| "No stand found.".to_string());
-        none.into_iter()
-            .chain(found.notes.iter().cloned())
-            .collect()
-    }
-
-    /// The lines of [`Self::look_said`], then [`Self::find_said`], as a
-    /// caption.
-    pub(super) fn look_caption(&self, ui: &mut egui::Ui) {
-        let p = theme::pal(ui);
-        for line in self.look_said().into_iter().chain(self.find_said()) {
-            let text = egui::RichText::new(line).size(11.5).color(p.text_secondary);
-            ui.add(egui::Label::new(text).wrap());
-        }
-    }
-
-    /// Station `i`'s Stand row: the menu and Wiggle.
+    /// Station `i`'s Stand row: the menu and Set Up….
     pub(super) fn stand_row(&mut self, g: &mut theme::Group<'_>, i: usize) {
         let (caption, warn) = self.stand_caption(i);
         let caption = match warn {
@@ -358,18 +258,9 @@ impl TimegrapherApp {
             .collect();
         let label = self.stand_label(i);
         let mut pick = self.stations[i].stand.clone();
-        let (movable, wiggle_off) = match self.wiggle_refused(i) {
-            Some(why) => (false, why),
-            None => (true, ""),
-        };
-        // Why the last wiggle failed, whole, where its caption is short.
-        let wiggle_hint = match (&self.stands.fault, &self.stations[i].stand) {
-            (Some((f, e)), Some(id)) if f == id => e.detail.clone(),
-            _ => WIGGLE_HINT.into(),
-        };
         let set_up_off = self.set_up_refused(i);
         let names = self.position_names;
-        let (mut wiggle, mut set_up) = (false, None);
+        let mut set_up = None;
         g.row_under("Stand", caption, STAND_HINT, |ui| {
             ui.horizontal(|ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -392,11 +283,6 @@ impl TimegrapherApp {
                     })
                     .response
                     .on_hover_text(STAND_HINT);
-                wiggle = ui
-                    .add_enabled(movable, egui::Button::new("Wiggle"))
-                    .on_hover_text(wiggle_hint)
-                    .on_disabled_hover_text(wiggle_off)
-                    .clicked();
                 let hint = set_up_hint(&timegrapher_core::stand::setup::rest_name(names));
                 if ui
                     .add_enabled(set_up_off.is_none(), egui::Button::new("Set Up…"))
@@ -415,11 +301,6 @@ impl TimegrapherApp {
                 pick.as_ref().map_or("none".into(), |id| id.detail())
             ));
             self.stations[i].stand = pick;
-            // Find's lines may no longer be true.
-            self.stands.find.said.clear();
-        }
-        if wiggle {
-            self.wiggle_stand(i);
         }
         if let Some(ctx) = set_up {
             self.set_up_stand(&ctx, i);
