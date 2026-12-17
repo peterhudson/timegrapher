@@ -138,6 +138,47 @@ fn turns_in_turn_are_masked_and_settled_from_the_last() {
     assert_eq!(settles.last().map(|s| s.0), Some(arrived));
 }
 
+/// A second pick heard later, while the stand still turns to the first:
+/// the mask runs from the first pick, on across the first arrival, to
+/// the last arrival, and the watch settles only from there (#3265, Norm
+/// 240 and Vernon 354 on #3275).
+#[test]
+fn a_later_pick_keeps_the_turn_masked_from_the_first() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::CB, &release);
+    let (mut app, _gone) = listening("later");
+    let click = heard(&app);
+    app.pick_position(Position::CrownUp);
+    // Two seconds more heard before the second pick.
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.push(&vec![0.0; 2 * live.sample_rate() as usize]);
+    let second = heard(&app);
+    assert!((second - (click + 2.0)).abs() < 1e-6, "{second}");
+    app.pick_position(Position::DialDown);
+    // At the first position at click + 5, on to the second.
+    let began = Instant::now();
+    while app.bench.test.card_turn.as_ref().unwrap().asked.len() > 1 {
+        assert!(began.elapsed() < Duration::from_secs(5), "never there");
+        app.follow_card_turn_at(Some(click + 5.0));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.bench.take.masked, [(click, click + 5.0)]);
+    let drawn = app.masked_drawn_at(Some(click + 7.0));
+    assert_eq!(drawn, [(click, click + 5.0), (click + 5.0, click + 7.0)]);
+    let arrived = click + 9.0;
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, Some(arrived));
+    assert_eq!(app.bench.take.masked, [(click, arrived)]);
+    let settles = app.bench.session.settles();
+    assert!(
+        settles.iter().all(|s| s.0 < click || s.0 >= arrived),
+        "{settles:?}"
+    );
+    assert_eq!(settles.last().map(|s| s.0), Some(arrived));
+    assert_eq!(*log.lock().unwrap(), ["turn 3H", "turn CB"]);
+}
+
 /// Two picked one after the other: the stand turns to each in order, and
 /// the card ends at the last.
 #[test]
