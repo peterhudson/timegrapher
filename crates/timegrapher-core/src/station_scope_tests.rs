@@ -212,6 +212,16 @@ fn a_ticking_watch_shows_its_tick_in_db_and_silence_none() {
 }
 
 #[test]
+fn a_point_far_under_the_peak_is_held_at_the_floor() {
+    // A quiet bench: one point 80 dB under the peak (Vernon 341).
+    let mut s = fed(&watch(10.0), None);
+    let p = s.shown.as_mut().expect("a beat");
+    let top = p.median.iter().copied().fold(0.0f32, f32::max);
+    p.median[0] = top * 1e-4;
+    assert_eq!(s.tick_db().unwrap().db[0], FLOOR_DB);
+}
+
+#[test]
 fn turning_the_filter_off_shows_the_beat_as_it_came_at_once() {
     let x = whined(watch(30.0), 0.002);
     let mut s = fed(&x, Some(2.0));

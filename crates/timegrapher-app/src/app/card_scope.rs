@@ -227,14 +227,14 @@ impl TimegrapherApp {
     }
 }
 
-/// The beat view's least height, pt (Hugh 197's spec on #3247).
-pub(super) const BEAT_MIN_H: f32 = 96.0;
-/// The beat view's height against its width, above [`BEAT_MIN_H`].
+/// The beat view's height against its width. A card is never under
+/// [`super::station_card::CARD_W`], so the view is never under the 96 pt
+/// Hugh 197's spec on #3247 asks.
 const BEAT_ASPECT: f32 = 0.25;
 
 /// The beat view's height on a card `w` wide.
 pub(super) fn beat_h(w: f32) -> f32 {
-    (w * BEAT_ASPECT).max(BEAT_MIN_H)
+    w * BEAT_ASPECT
 }
 
 /// `beat` across `rect` on a control's grey, the line in the secondary

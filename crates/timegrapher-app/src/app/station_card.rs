@@ -14,12 +14,12 @@ use super::*;
 
 /// A card's least width: as many columns as fit at this, at most
 /// [`MOST_COLUMNS`].
-const CARD_W: f32 = 440.0;
+pub(super) const CARD_W: f32 = 440.0;
 const MOST_COLUMNS: usize = 3;
 /// Between cards, across and down.
 const CARD_GAP: f32 = 20.0;
 /// A card's inner margin, across and down.
-const CARD_PAD: f32 = 16.0;
+pub(super) const CARD_PAD: f32 = 16.0;
 const HEAD_PAD_Y: f32 = 12.0;
 /// The station's icon in its card's header.
 const HEAD_ICON: f32 = 32.0;
@@ -343,7 +343,8 @@ impl TimegrapherApp {
 
     /// Run `f` with station `i`'s input as the bench's, and whether it is
     /// listening: the bench listening for it swapped in, as every bench's
-    /// work is ([`Self::with_bench`]); with no bench, the bench on show
+    /// work is ([`Self::with_bench`]); with no bench, or its card listening
+    /// for Settings on its own, the bench on show
     /// lent the station's microphone and that microphone's own level
     /// reading, kept between frames in `idle_levels`, and put back after.
     /// `f` reads and sets only the input's level and automatic gain.
@@ -353,7 +354,10 @@ impl TimegrapherApp {
         f: impl FnOnce(&mut Self, bool) -> R,
     ) -> R {
         let mut f = Some(f);
-        if let Some(t) = (0..self.bench_count()).find(|&t| self.bench_at(t).listens_for(i)) {
+        // A card listening on its own microphone, its bench idle, reads
+        // what it hears (Vernon 341).
+        let bench = (0..self.bench_count()).find(|&t| self.bench_at(t).listens_for(i));
+        if let Some(t) = bench.filter(|_| !self.scope_listening(i)) {
             let out = self.with_bench(t, |a| {
                 let on = a.running();
                 (f.take().expect("run once"))(a, on)
