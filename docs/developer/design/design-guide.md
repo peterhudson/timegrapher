@@ -344,7 +344,9 @@ In this mock-up the Appearance tiles are shrunk screenshots, as a stand-in. The 
 
 ![Do: a card per station on Settings › Stations, marks 56 to 60](do-station-cards.png)
 
-The picture is the built app at 2560 (#3248), with each microphone playing a recording. Bench Left has no microphone, so it has no beat view.
+The picture is the built app at 2560 (#3248), with each microphone playing a recording. Bench Left has no microphone, so it has no beat view. Where a card has a servo stand, its Stand part draws the stand at rest with the app's own stand drawing, 92 pt.
+
+Each station is a card, and every setting of that station is on it, so it can be changed without leaving Settings or changing tab (#3240). The cards sit in a grid: as many 440 pt columns as fit, at most three.
 
 - **(56) The header** is tinted in the station's colour and carries its mark (section 7): the kind icon at 32 pt, the name as a field, and the station's state under it. A click on the icon switches Mic Stand and Cradle Mic, except when a servo stand is paired.
 - **(57) The eight colour dots** sit at the right of the header, the station's own ringed. They wrap under the name when the card is narrow.
