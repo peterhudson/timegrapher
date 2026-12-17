@@ -1592,3 +1592,91 @@ fn start_plan_is_greyed_for_a_fall_with_no_full_wind_visit() {
         Some("Needs a visit in DU within 2 h of the wind: add a step before it that visits DU.")
     );
 }
+
+/// The watch heard (21,600 bph, 280°) a second at a time for up to
+/// `secs` seconds from `now`, the plan ticking a second later each
+/// second, until `done` holds; whether it did.
+fn hear_until(
+    b: &mut Bench,
+    secs: usize,
+    now: f64,
+    done: impl Fn(&TimegrapherApp) -> bool,
+) -> bool {
+    let tx = b.input.clone().expect("the cycle's input");
+    let cfg = SynthConfig {
+        duration_s: secs as f64,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    for (k, chunk) in ticks.chunks(48_000).enumerate() {
+        if done(&b.app) {
+            return true;
+        }
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        if tx
+            .send(Event::Audio(timegrapher_core::capture::Block {
+                samples: chunk.to_vec(),
+                at,
+            }))
+            .is_err()
+        {
+            break;
+        }
+        let to = b.app.heard_s() + 0.9;
+        for _ in 0..500 {
+            b.app.poll_for(std::time::Duration::from_millis(50));
+            if b.app.heard_s() >= to {
+                break;
+            }
+        }
+        b.app.bench.recording.audio_at = Some(Instant::now());
+        b.app.reserve_follow();
+        b.app.plan_tick_at(now + k as f64);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    done(&b.app)
+}
+
+/// A Cycle until the verticals average a line ends on its own visits,
+/// read from its run's beats: once Crown Left's last three are at or
+/// under it, the next step starts; above it, it keeps cycling (#3272).
+#[test]
+fn a_cycle_ends_when_its_visits_meet_its_until() {
+    let plan = |deg: f64| Plan {
+        name: format!("Under {deg}"),
+        steps: vec![
+            Step::cycle(
+                RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+                plan::Until::VerticalsAtOrUnder { deg },
+            )
+            .timed(5.0, 20.0),
+            Step::positions_test(Wind::FullWind),
+        ],
+    };
+    let step_kept = |a: &TimegrapherApp| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    };
+    // Heard at 280°: a line of 300° is met.
+    let mut b = bench("under-300", &[plan(300.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let reads = |a: &TimegrapherApp| a.bench.test.plan_run.as_ref().unwrap().reads.len();
+    let ended = hear_until(&mut b, 300, T0, |a| !a.reserve_running());
+    assert!(ended, "the cycle never ended on its visits");
+    b.until_within(T0 + 400.0, "the cycle kept its take", 120, step_kept);
+    assert!(
+        reads(&b.app) >= 3,
+        "its visits are kept for the steps after"
+    );
+    assert!(!b.run().steps[0].watch_stopped);
+    b.until(T0 + 400.0, "the next step began", |a| a.guided_running());
+    // A line of 200° is not: still cycling after the same time.
+    let mut b = bench("under-200", &[plan(200.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(!hear_until(&mut b, 220, T0, |a| !a.reserve_running()));
+    assert_eq!(b.app.plan_step(), Some(0));
+}

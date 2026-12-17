@@ -76,6 +76,12 @@ pub(super) struct Running {
     /// step's ([`Step::timings`]): put back when it ends, and what the
     /// settings keep meanwhile (#3272).
     app_timings: Option<(f64, f64)>,
+    /// The visits the run's rules read, from the steps ended
+    /// ([`plan::next`]'s `reads`, #3272).
+    pub(super) reads: Vec<plan::until::Read>,
+    /// The Cycle under way's: its step, how many spans they were read
+    /// from, and the reads, made again only when a span is added.
+    pub(super) live_reads: Option<(usize, usize, Vec<plan::until::Read>)>,
 }
 
 impl Running {
@@ -233,6 +239,8 @@ impl TimegrapherApp {
             stop_why: None,
             stopped_why: None,
             app_timings: None,
+            reads: Vec::new(),
+            live_reads: None,
             stop_ask: false,
         });
         self.plan_tick_at(now);
@@ -327,7 +335,7 @@ impl TimegrapherApp {
         if let Some(d) = &r.doing {
             return Some(d.step());
         }
-        plan::next(&r.run, plan_clock(), &[]).step()
+        plan::next(&r.run, plan_clock(), &r.reads).step()
     }
 
     /// Follow the plan running on this bench, each frame, shown or not.
@@ -362,7 +370,7 @@ impl TimegrapherApp {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
             Some(Doing::Hold { i, stand, ending }) => self.follow_plan_hold(i, stand, ending, now),
             Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
-            None => match plan::next(&r.run, now, &[]) {
+            None => match plan::next(&r.run, now, &r.reads) {
                 Next::Start(i) => self.begin_plan_step(i, now),
                 Next::Skip { step, mean_deg } => self.skip_plan_step(step, mean_deg, now),
                 _ => {}
@@ -405,8 +413,9 @@ impl TimegrapherApp {
     /// the watch to the first position stops the plan saying why, as for
     /// any step; failing part way, the run goes on where it stopped.
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
+        let reads = self.plan_reads(now);
         let met = (self.bench.test.plan_run.as_ref())
-            .is_some_and(|r| plan::next(&r.run, now, &[]) == Next::End(i));
+            .is_some_and(|r| plan::next(&r.run, now, &reads) == Next::End(i));
         if met && self.reserve_running() {
             self.stop_listening();
         }
@@ -752,6 +761,7 @@ impl TimegrapherApp {
     /// [`Self::end_plan_step`], ended because the watch stopped where
     /// `last_beat` (unix seconds) gives its last beat.
     fn end_plan_step_as(&mut self, i: usize, now: f64, last_beat: Option<f64>) {
+        self.keep_step_reads(i, now);
         let take = self.plan_take_name();
         self.step_timings_off();
         let Some(r) = self.bench.test.plan_run.as_mut() else {

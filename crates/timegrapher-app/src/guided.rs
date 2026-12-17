@@ -960,6 +960,12 @@ impl Test {
         self.done.len() < self.spans.len()
     }
 
+    /// Each position's measured stretch so far, in order: its position
+    /// and its audio seconds.
+    pub fn spans(&self) -> &[(Position, f64, f64)] {
+        &self.spans
+    }
+
     /// The readings so far: each position measured, in order.
     pub fn readings_so_far(&self) -> &[Reading] {
         self.readings.as_deref().unwrap_or(&self.done)
