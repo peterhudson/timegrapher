@@ -127,6 +127,18 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
+    /// A take started within the meter's hold of a loud block shows its
+    /// own first block, not 0 dBFS held over from nothing (#3249).
+    #[test]
+    fn a_take_started_at_once_shows_its_first_block() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.meter.hear(&[0.9]);
+        app.reset_session(48000, "test".into());
+        app.bench.recording.meter.hear(&[0.1; 480]);
+        let peak = app.bench.recording.meter.level.peak_dbfs;
+        assert!((peak + 20.0).abs() < 0.01, "{peak}");
+    }
+
     /// Settings > Stations draws on while the level is read, however
     /// long a stuck sound server holds the read; the read isn't asked
     /// again while it is under way, and its answer shows once it comes
