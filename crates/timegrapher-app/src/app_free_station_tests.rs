@@ -315,14 +315,14 @@ fn new_take_from_a_take_tab_starts_on_a_free_station() {
     app.show_bench(i);
     assert_eq!(
         app.new_take_why().as_deref(),
-        Some(bench::TAKE_TAB_LISTENS_NOT[0])
+        Some(bench::TAKE_TAB_LISTENS_NOT)
     );
     app.message = None;
     app.new_take_on(NewTake::Positions, None);
     assert_eq!(app.shown_station(), None, "nothing moved");
     assert_eq!(
         app.message.as_ref().map(|(m, _)| m.as_str()),
-        Some(bench::TAKE_TAB_LISTENS_NOT[0])
+        Some(bench::TAKE_TAB_LISTENS_NOT)
     );
 }
 
