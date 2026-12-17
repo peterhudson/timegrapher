@@ -819,6 +819,7 @@ impl TimegrapherApp {
         let (track, painted) = self.strip_tracks();
         let settles = self.strip_faint(guessing.then_some((from, end + 1.0)));
         let ended = self.strip_ended();
+        let masked = self.masked_drawn();
         if guessing {
             overlays.clear();
         }
@@ -835,7 +836,7 @@ impl TimegrapherApp {
             bands: &bands,
             settles: &settles,
             measured: &self.bench.test.guided_measured,
-            masked: &self.bench.take.masked,
+            masked: &masked,
             masking: self.bench.take.masking,
             track: &track,
             ended: &ended,

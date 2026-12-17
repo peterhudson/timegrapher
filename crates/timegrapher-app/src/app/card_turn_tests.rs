@@ -74,8 +74,9 @@ fn follow_until_let_go(app: &mut TimegrapherApp, now: Option<f64>) {
 }
 
 /// A pick while listening: the card takes the position at the pick, so
-/// the old stretch ends where the turn begins; the stand turns there,
-/// and the watch settles again from its arrival, so nothing heard while
+/// the old stretch ends where the turn begins; the stand turns there.
+/// The turn is masked, hatched on the strip as it goes, and the watch
+/// settles from the arrival, not the pick (#3265), so nothing heard while
 /// it turns counts for either position (Norm 230 on #3237). The status
 /// bar says the stand is turning until it is there.
 #[test]
@@ -97,17 +98,44 @@ fn a_pick_ends_the_stretch_at_the_click_and_settles_from_arrival() {
     assert!(app.bench.test.card_turn.is_some(), "still turning");
     assert!(app.repaint_every().is_some(), "drawn on as it turns");
     assert_eq!(app.message, Some((turning, false)), "said while it turns");
+    let drawn = app.masked_drawn_at(Some(click + 5.0));
+    assert_eq!(drawn, [(click, click + 5.0)], "hatched as it turns");
+    assert!(app.bench.take.masked.is_empty(), "kept once there");
     let arrived = click + 12.0;
     release.store(true, Ordering::Relaxed);
     follow_until_let_go(&mut app, Some(arrived));
+    assert_eq!(app.bench.take.masked, [(click, arrived)], "the turn masked");
     let settles = app.bench.session.settles();
-    let n = settles.len();
-    assert!(n >= 2, "{settles:?}");
-    assert_eq!(settles[n - 2], (click, arrived), "settling while it turns");
-    assert_eq!(settles[n - 1].0, arrived, "settles again from arrival");
-    assert!(settles[n - 1].1 > arrived);
+    assert!(
+        settles.iter().all(|s| s.0 < click || s.0 >= arrived),
+        "no settling marked while it turns: {settles:?}"
+    );
+    let last = settles.last().copied().unwrap();
+    assert_eq!(last.0, arrived, "settles from arrival");
+    assert!(last.1 > arrived);
     assert_eq!(app.message, None, "gone once there");
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
+}
+
+/// Two picked one after the other while listening: the turn to each is
+/// masked, and the watch settles only from the last arrival (#3265).
+#[test]
+fn turns_in_turn_are_masked_and_settled_from_the_last() {
+    let log = Log::default();
+    open_fakes(&log);
+    let (mut app, _gone) = listening("in-turn");
+    let click = heard(&app);
+    app.pick_position(Position::CrownUp);
+    app.pick_position(Position::DialDown);
+    let arrived = click + 9.0;
+    follow_until_let_go(&mut app, Some(arrived));
+    assert_eq!(app.bench.take.masked, [(click, arrived)]);
+    let settles = app.bench.session.settles();
+    assert!(
+        settles.iter().all(|s| s.0 < click || s.0 >= arrived),
+        "{settles:?}"
+    );
+    assert_eq!(settles.last().map(|s| s.0), Some(arrived));
 }
 
 /// Two picked one after the other: the stand turns to each in order, and
@@ -153,9 +181,11 @@ fn a_turn_the_stand_cant_make_stops_listening() {
     let (mut app, _gone) = listening("fails");
     assert!(app.running());
     app.pick_position(Position::CrownDown);
-    let now = heard(&app) + 3.0;
+    let click = heard(&app);
+    let now = click + 3.0;
     follow_until_let_go(&mut app, Some(now));
     assert!(!app.running(), "listening stopped");
+    assert_eq!(app.bench.take.masked, [(click, now)], "the turn masked");
     // The take stopped: the card stays at the pick, with no "back at"
     // (Hugh 197, Vernon 339 on #3237).
     assert_eq!(app.bench.take.position, Position::CrownDown);
@@ -364,8 +394,9 @@ impl TimegrapherApp {
 }
 
 /// A turn longer than the Settle: the settling since the pick lasts until
-/// the stand is there, live and in the take, and a Settle set afresh
-/// doesn't reopen the turn (Norm 230 on #3237).
+/// the stand is there, live, so the readings leave it out as it goes
+/// (Norm 230 on #3237); once there, the turn is masked and settled from
+/// the arrival, and a Settle set afresh doesn't reopen it (#3265).
 #[test]
 fn a_turn_longer_than_the_settle_is_settled_throughout() {
     let log = Log::default();
@@ -384,19 +415,15 @@ fn a_turn_longer_than_the_settle_is_settled_throughout() {
     let arrived = click + 15.0;
     release.store(true, Ordering::Relaxed);
     follow_until_let_go(&mut app, Some(arrived));
-    let tail = |app: &TimegrapherApp| {
-        let s = app.bench.session.settles();
-        s[s.len() - 2..].to_vec()
-    };
-    let whole = vec![(click, arrived), (arrived, arrived + 10.0)];
-    assert_eq!(tail(&app), whole);
-    app.bench.session.resettle(10.0);
-    assert_eq!(tail(&app), whole, "a Settle set afresh keeps the turn");
+    let tail = |app: &TimegrapherApp| app.bench.session.settles().last().copied();
+    assert_eq!(app.bench.take.masked, [(click, arrived)]);
+    assert_eq!(tail(&app), Some((arrived, arrived + 10.0)));
     app.bench.session.resettle(30.0);
+    assert_eq!(tail(&app), Some((arrived, arrived + 30.0)), "longer");
     assert_eq!(
-        tail(&app),
-        [(click, arrived), (arrived, arrived + 30.0)],
-        "longer: from the arrival"
+        app.bench.take.masked,
+        [(click, arrived)],
+        "the turn stays masked"
     );
 }
 
@@ -479,9 +506,10 @@ fn set_up_or_a_find_has_the_stand() {
     assert!(log.lock().unwrap().is_empty());
 }
 
-/// Under a painting, the recorded settling covers a long turn too, so
-/// the take kept or the painting removed doesn't read the turn (Vernon
-/// 332 on #3237).
+/// Under a painting, the recorded settling starts at the arrival too,
+/// and the turn's mask is the take's, painting or not, so the take kept
+/// or the painting removed doesn't read the turn (Vernon 332 on #3237,
+/// #3265).
 #[test]
 fn a_long_turn_is_settled_under_a_painting_too() {
     let log = Log::default();
@@ -501,10 +529,12 @@ fn a_long_turn_is_settled_under_a_painting_too() {
     release.store(true, Ordering::Relaxed);
     follow_until_let_go(&mut app, Some(arrived));
     let (_, settles) = app.bench.session.recorded().unwrap();
-    assert_eq!(
-        settles[settles.len() - 2..],
-        [(click, arrived), (arrived, arrived + 10.0)]
+    assert!(
+        settles.iter().all(|s| s.0 < click || s.0 >= arrived),
+        "{settles:?}"
     );
+    assert_eq!(settles.last(), Some(&(arrived, arrived + 10.0)));
+    assert_eq!(app.bench.take.masked, [(click, arrived)]);
 }
 
 /// A stand not yet confirmed: the card's first turn waits for the person
