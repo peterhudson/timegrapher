@@ -334,6 +334,39 @@ fn stations_that_change_while_find_listens_pair_nothing() {
     assert_eq!(app.stations.len(), 1, "removes again once Find ends");
 }
 
+/// Remove Station while Find listens touches nothing: no question, no
+/// tab closed, a take listening keeps on (Vernon 350 on #3266). Once Find
+/// ends it removes the station and its tab.
+#[test]
+fn remove_station_while_find_listens_closes_nothing() {
+    fn slow(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(heard_on(id, mics))
+    }
+    let mut app = three(["mic-a", &on(1), &on(2)], slow);
+    app.station_tabs_settled();
+    app.find_pairs(&[0, 1]);
+    assert_eq!(
+        app.remove_refused().as_deref(),
+        Some("Wait for Find to finish")
+    );
+    app.remove_station_asked(2);
+    assert_eq!(app.confirm, None, "nothing asked");
+    assert_eq!((app.stations.len(), app.bench_count()), (3, 3));
+    finish(&mut app);
+    app.pair_heard(false);
+    assert_eq!(app.remove_refused(), None);
+    app.remove_station_asked(2);
+    assert_eq!((app.stations.len(), app.bench_count()), (2, 2));
+    app.remove_station_asked(1);
+    assert_eq!(
+        app.remove_refused().as_deref(),
+        Some("The only station stays")
+    );
+    app.remove_station_asked(0);
+    assert_eq!((app.stations.len(), app.bench_count()), (1, 1));
+}
+
 /// Find's microphones pass their sound on as it comes, and each block's
 /// level is kept on the microphone's own meter, as the station cards'
 /// meter keeps it: a lower peak just after a higher one doesn't replace

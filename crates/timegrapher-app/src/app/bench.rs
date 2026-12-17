@@ -13,12 +13,10 @@
 use super::*;
 
 /// Why a take's own tab doesn't listen, said where a way to listen is
-/// greyed or refused on it: with another tab open, and alone (Hugh 157).
-pub(super) const TAKE_TAB_LISTENS_NOT: [&str; 2] = [
+/// greyed or refused on it (Hugh 157).
+pub(super) const TAKE_TAB_LISTENS_NOT: &str =
     "This tab shows a take and has no microphone. To listen, pick a station's tab or a \
-     microphone in +.",
-    "This tab shows a take and has no microphone. To listen, pick a microphone in +.",
-];
+     microphone in +.";
 
 /// Everything that belongs to the take on one bench.
 pub(super) struct Bench {
@@ -298,8 +296,7 @@ impl TimegrapherApp {
     /// take's own tab never listens (#1862, M8b). Every way to listen
     /// asks this first; opening the input asks it again.
     pub(super) fn mic_refused(&self) -> Option<&'static str> {
-        let alone = usize::from(self.bench_count() < 2);
-        self.bench.take_only.then_some(TAKE_TAB_LISTENS_NOT[alone])
+        self.bench.take_only.then_some(TAKE_TAB_LISTENS_NOT)
     }
 
     /// Why the bench on show can't listen now, if it can't: a take's own
@@ -351,7 +348,7 @@ impl TimegrapherApp {
         // (#3109), answered a press on the bench left: the one now shown
         // says its own on its greyed Listen.
         let said = |m: &(String, bool)| {
-            TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str()) || refused.as_deref() == Some(m.0.as_str())
+            m.0 == TAKE_TAB_LISTENS_NOT || refused.as_deref() == Some(m.0.as_str())
         };
         if self.message.as_ref().is_some_and(said) {
             self.message = None;

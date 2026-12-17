@@ -41,7 +41,15 @@ impl TimegrapherApp {
             .map(|f| f.description());
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.label(RichText::new(confirm_title(&what)).font(theme::semibold(15.0)));
+            // Remove Station's own words while it closes the station's
+            // tab (Hugh 198); a take tab's × keeps the close words. Only
+            // Remove Station closes a station's tab.
+            let removing = what == Confirm::CloseBench && !self.bench.take_only;
+            let title = match removing {
+                true => REMOVE_UNSAVED.0,
+                false => confirm_title(&what),
+            };
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
             ui.add_space(4.0);
             ui.label(self.confirm_text(fault.as_deref(), masks, metadata));
             ui.add_space(8.0);
@@ -61,6 +69,7 @@ impl TimegrapherApp {
                         | Confirm::QuickListen
                         | Confirm::CloseToListen(_),
                     ) => "Don't Save",
+                    (None, Confirm::CloseBench) if removing => REMOVE_UNSAVED.1,
                     (None, Confirm::CloseBench) => "Close Without Saving",
                     (None, Confirm::Quit) => "Quit Without Saving",
                 };
@@ -104,6 +113,7 @@ impl TimegrapherApp {
             Some(1) => {}
             Some(_) => {
                 self.confirm = None;
+                self.station_removing = None;
                 self.bench.test.guided_after_ask = None;
                 return;
             }
@@ -177,9 +187,11 @@ impl TimegrapherApp {
         }
     }
 
-    /// The × on the tab of a bench recording (#1862, M8): Stop and Close
-    /// stops it as quitting would, keeping a take recording into its folder
-    /// and offering sound not yet kept back at the next start.
+    /// Remove Station on a station whose tab is recording (#3259): Stop
+    /// and Remove stops it as quitting would, keeping a take recording
+    /// into its folder and offering sound not yet kept back at the next
+    /// start, then the tab and the station go. A take's own tab never
+    /// records, so only Remove Station asks this.
     fn close_bench_dialog(&mut self, ctx: &egui::Context) {
         let mut choice = None;
         let text = self.close_bench_text();
@@ -192,7 +204,7 @@ impl TimegrapherApp {
             choice = theme::dialog_buttons(
                 ui,
                 &[
-                    DialogButton::new(Role::Destructive, "Stop and Close", ""),
+                    DialogButton::new(Role::Destructive, STOP_AND_REMOVE, ""),
                     DialogButton::new(Role::Cancel, "Cancel", ""),
                 ],
             );
@@ -202,13 +214,16 @@ impl TimegrapherApp {
                 self.confirm = None;
                 self.close_bench_now(false);
             }
-            Some(_) => self.confirm = None,
+            Some(_) => {
+                self.confirm = None;
+                self.station_removing = None;
+            }
             None => {}
         }
     }
 
-    /// What the question before a listening bench's tab closes says: what
-    /// Stop and Close does with its sound, by [`Self::bench_exit`]'s own
+    /// What the question before Remove Station closes a listening
+    /// station's tab says: what Stop and Remove does with its sound, by [`Self::bench_exit`]'s own
     /// rule ([`Self::exit_keeps`]).
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.tab_name(self.shown_at);
@@ -224,7 +239,7 @@ impl TimegrapherApp {
         } else {
             String::new()
         };
-        format!("{name} is listening. Closing its tab stops it.{kept}")
+        format!("{name} is listening. Removing it stops it and closes its tab.{kept}")
     }
 
     /// What the question before Listen closes a recording opened says.
@@ -273,6 +288,7 @@ impl TimegrapherApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
         if cancel {
             self.confirm = None;
+            self.station_removing = None;
             self.bench.test.guided_after_ask = None;
         }
     }
@@ -1136,8 +1152,17 @@ pub(super) fn yes_no<R>(choice: Option<bool>, modal: &egui::ModalResponse<R>) ->
     choice.or_else(|| modal.should_close().then_some(false))
 }
 
-/// The title of the question before a listening bench's tab closes.
-const CLOSE_BENCH_TITLE: &str = "Stop listening and close this tab?";
+/// The title of the question before Remove Station closes a listening
+/// station's tab (Hugh 198).
+pub(super) const CLOSE_BENCH_TITLE: &str = "Stop listening and remove this station?";
+/// [`CLOSE_BENCH_TITLE`]'s destructive button.
+pub(super) const STOP_AND_REMOVE: &str = "Stop and Remove";
+/// The unsaved question's title and destructive button while Remove
+/// Station closes the station's tab (Hugh 198).
+pub(super) const REMOVE_UNSAVED: (&str, &str) = (
+    "Remove this station without saving?",
+    "Remove Without Saving",
+);
 
 /// The question before throwing away unsaved sound, for what was asked.
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
