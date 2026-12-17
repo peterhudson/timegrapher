@@ -878,6 +878,37 @@ impl Pose {
     }
 }
 
+/// A move the stand is drawn along, `from` one pose `to` another, in a
+/// straight line through both angles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Swing {
+    pub from: Pose,
+    pub to: Pose,
+}
+
+impl Swing {
+    /// The pose `k` of the way along: `from` at 0, `to` at 1.
+    pub(crate) fn at(self, k: f64) -> Pose {
+        let (a, b) = (self.from, self.to);
+        Pose {
+            rotation_deg: a.rotation_deg + k * (b.rotation_deg - a.rotation_deg),
+            tilt_deg: a.tilt_deg + k * (b.tilt_deg - a.tilt_deg),
+        }
+    }
+}
+
+/// How many steps along a [`Swing`] its frame is fitted over.
+const SWING_STEPS: usize = 8;
+
+/// The scene at every step along `swing`, ends included: what a moving
+/// picture is framed on once, so the base stays still as the stand moves
+/// (Hugh 198's spec on #3261).
+fn swept(model: &Model, swing: Swing) -> Vec<Tri> {
+    (0..=SWING_STEPS)
+        .flat_map(|k| scene(model, swing.at(k as f64 / SWING_STEPS as f64)))
+        .collect()
+}
+
 /// Where the eye is: turned `yaw_deg` round from the front, `pitch_deg`
 /// above the desk, looking at the stand.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1110,9 +1141,16 @@ pub(crate) struct Ground {
 }
 
 /// Draw `tris` (world mm) from `view` into an image `size` pixels wide
-/// and high: the desk, the parts' shadows on it, then the parts.
-pub(crate) fn draw(tris: &[Tri], view: View, size: [usize; 2], ground: Ground) -> egui::ColorImage {
-    let cam = Camera::new(view, size).fitted(tris);
+/// and high, framed on `frame`: the desk, the parts' shadows on it, then
+/// the parts.
+pub(crate) fn draw(
+    tris: &[Tri],
+    frame: &[Tri],
+    view: View,
+    size: [usize; 2],
+    ground: Ground,
+) -> egui::ColorImage {
+    let cam = Camera::new(view, size).fitted(frame);
     let mut cv = Canvas::new(size, ground.bg);
     const DESK: f64 = 1500.0;
     const TILES: usize = 12;
@@ -1169,9 +1207,19 @@ pub(crate) fn draw(tris: &[Tri], view: View, size: [usize; 2], ground: Ground) -
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Ask {
     pose: Pose,
+    /// The move `pose` is on, if it moves: framed once over all of it.
+    swing: Option<Swing>,
     view: View,
     size: [usize; 2],
     ground: Ground,
+}
+
+/// The image `ask` asks for.
+fn image(model: &Model, ask: Ask) -> egui::ColorImage {
+    let tris = scene(model, ask.pose);
+    let frame = ask.swing.map(|s| swept(model, s));
+    let frame = frame.as_deref().unwrap_or(&tris);
+    draw(&tris, frame, ask.view, ask.size, ask.ground)
 }
 
 /// The stand drawn on its own thread: the sheet asks for a pose, a view
@@ -1209,8 +1257,7 @@ impl StandDrawing {
                     while let Ok(later) = asked.try_recv() {
                         ask = later;
                     }
-                    let tris = scene(&model, ask.pose);
-                    let image = draw(&tris, ask.view, ask.size, ask.ground);
+                    let image = image(&model, ask);
                     if made.send((ask, image)).is_err() {
                         break;
                     }
@@ -1248,6 +1295,28 @@ impl StandDrawing {
     /// The stand at `pose`, `size` points, in `ui`; dragging turns the
     /// view, a double click turns it back.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {
+        self.show_on(ui, pose, None, size)
+    }
+
+    /// [`Self::show`], the stand `k` of the way along `swing` and framed
+    /// once for the whole of it, so its base stays still as it moves.
+    pub(crate) fn show_swing(
+        &mut self,
+        ui: &mut egui::Ui,
+        swing: Swing,
+        k: f64,
+        size: Vec2,
+    ) -> egui::Response {
+        self.show_on(ui, swing.at(k), Some(swing), size)
+    }
+
+    fn show_on(
+        &mut self,
+        ui: &mut egui::Ui,
+        pose: Pose,
+        swing: Option<Swing>,
+        size: Vec2,
+    ) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         if resp.dragged() {
             self.view = dragged(self.view, resp.drag_delta());
@@ -1260,6 +1329,7 @@ impl StandDrawing {
         let pal = crate::theme::pal(ui);
         let ask = Ask {
             pose,
+            swing,
             view: self.view,
             size: [px(rect.width()), px(rect.height())],
             // Behind the desk, the desk's own colour: no far edge shows

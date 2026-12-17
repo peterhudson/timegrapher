@@ -186,6 +186,18 @@ pub(super) fn swing(s: &StandSetup) -> f64 {
     (f64::from(f) * 20.0).round() / 20.0
 }
 
+/// The move Which Motor's picture `saw` shows: from 6 down to its pose.
+pub(super) fn which_swing(saw: Saw) -> Swing {
+    let pose = |p: setup::Pose| Pose {
+        rotation_deg: p.rotation_deg,
+        tilt_deg: p.tilt_deg,
+    };
+    Swing {
+        from: pose(setup::rest_pose()),
+        to: pose(saw.pose()),
+    }
+}
+
 /// One Which Motor picture: the stand swung `swing` of the way to the
 /// pose `saw` shows, its words under it. True when tapped.
 fn tile(
@@ -200,16 +212,11 @@ fn tile(
     while s.tiles.len() < Saw::ALL.len() {
         s.tiles.push(StandDrawing::new(ui.ctx()));
     }
-    let rest = setup::rest_pose();
-    let to = saw.pose();
-    let pose = Pose {
-        rotation_deg: rest.rotation_deg + swing * (to.rotation_deg - rest.rotation_deg),
-        tilt_deg: rest.tilt_deg + swing * (to.tilt_deg - rest.tilt_deg),
-    };
+    let path = which_swing(saw);
     let pal = theme::pal(ui);
     let mut tapped = false;
     ui.vertical(|ui| {
-        let resp = s.tiles[k].show(ui, pose, size);
+        let resp = s.tiles[k].show_swing(ui, path, swing, size);
         let resp = resp.interact(egui::Sense::click());
         let hovered = ready && resp.hovered();
         let stroke = match hovered {

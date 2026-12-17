@@ -243,7 +243,10 @@ fn the_same_pose_draws_the_same_image_whatever_came_before() {
         bg: Color32::from_rgb(1, 2, 3),
         desk: Color32::from_rgb(4, 5, 6),
     };
-    let image = |p: Pose| draw(&scene(&m, p), FRONT_RIGHT, [96, 72], ground);
+    let image = |p: Pose| {
+        let tris = scene(&m, p);
+        draw(&tris, &tris, FRONT_RIGHT, [96, 72], ground)
+    };
     let target = Pose {
         rotation_deg: 112.5,
         tilt_deg: 0.0,
@@ -268,7 +271,8 @@ fn a_drawing_is_the_size_asked_with_the_stand_in_it() {
         bg: Color32::from_rgb(1, 2, 3),
         desk: Color32::from_rgb(4, 5, 6),
     };
-    let image = draw(&m.posed(rest()), FRONT_RIGHT, [160, 120], ground);
+    let tris = m.posed(rest());
+    let image = draw(&tris, &tris, FRONT_RIGHT, [160, 120], ground);
     assert_eq!(image.size, [160, 120]);
     let stand = (image.pixels.iter())
         .filter(|p| **p != ground.bg && **p != ground.desk)
@@ -498,7 +502,8 @@ fn the_stand_fills_the_drawing_at_any_size() {
     let ground = Ground { bg: desk, desk };
     let shadow = scale(desk, 0.55);
     for size in [[1530, 1080], [460, 160]] {
-        let image = draw(&scene(&m, rest()), FRONT_RIGHT, size, ground);
+        let tris = scene(&m, rest());
+        let image = draw(&tris, &tris, FRONT_RIGHT, size, ground);
         let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
         for (k, p) in image.pixels.iter().enumerate() {
             if *p != desk && *p != shadow {
@@ -596,6 +601,53 @@ fn the_lead_never_folds_back() {
                     assert!(gap >= 2.0 * d, "{p:?}: folds back, {gap:.1} mm at {i}, {j}");
                 }
             }
+        }
+    }
+}
+
+/// Each Which Motor picture is framed once for its whole move (Hugh 198's
+/// spec on #3261): the base, at the bottom of the picture, stays still
+/// pixel for pixel at rest, halfway and swung right out. Only the moving
+/// parts' shadow on the desk may change there (the shadow stays, owner
+/// 17 Dec).
+#[test]
+fn a_which_motor_picture_keeps_its_base_still_as_it_swings() {
+    use timegrapher_core::stand::setup::Saw;
+    let m = Model::reference();
+    let desk = Color32::from_rgb(200, 201, 202);
+    let ground = Ground { bg: desk, desk };
+    let shadow = scale(desk, 0.55);
+    let size = [480, 360];
+    // The parts drawn in the bottom 60 rows, the desk and shadow left out.
+    let base = |image: &egui::ColorImage| -> Vec<Option<Color32>> {
+        (image.pixels[size[0] * (size[1] - 60)..].iter())
+            .map(|p| (*p != desk && *p != shadow).then_some(*p))
+            .collect()
+    };
+    for saw in Saw::ALL {
+        let p = saw.pose();
+        let swing = Swing {
+            from: rest(),
+            to: Pose {
+                rotation_deg: p.rotation_deg,
+                tilt_deg: p.tilt_deg,
+            },
+        };
+        let at = |k: f64| {
+            let ask = Ask {
+                pose: swing.at(k),
+                swing: Some(swing),
+                view: FRONT_RIGHT,
+                size,
+                ground,
+            };
+            base(&image(&m, ask))
+        };
+        let still = at(0.0);
+        let parts = still.iter().flatten().count();
+        assert!(parts > 400, "{saw:?}: only {parts} pixels of base");
+        for k in [0.5, 1.0] {
+            assert!(at(k) == still, "{saw:?}: the base moved at {k}");
         }
     }
 }
