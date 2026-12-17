@@ -83,9 +83,9 @@ fn six_kept(app: &mut TimegrapherApp) {
     });
 }
 
-/// Spec test 1: the Automatic Gain warning is painted whole, wrapping, on
-/// a large screen and on small ones; never cut with "…", the rest only on
-/// hover.
+/// Spec test 1: the Automatic Gain warning is painted whole on a large
+/// screen and on small ones, never cut with "…": on a station's card in
+/// one short line, the whole warning in its hover (Walter 236 on #3246).
 #[test]
 fn the_automatic_gain_warning_is_shown_whole() {
     let ctx = themed();
@@ -93,9 +93,9 @@ fn the_automatic_gain_warning_is_shown_whole() {
         let mut app = with_agc();
         // On the station's card, near its top (#3240, S2).
         let out = settings_at(&mut app, &ctx, Tab::Stations, screen);
-        let (_, g) = galley_of(&out, AGC_WARNING);
+        let (_, g) = galley_of(&out, AGC_SHORT);
         assert!(whole(&g), "cut at {screen:?}");
-        assert!(g.rows.len() > 1, "on one line at {screen:?}: {g:?}");
+        assert_eq!(g.rows.len(), 1, "not one line at {screen:?}: {g:?}");
     }
 }
 

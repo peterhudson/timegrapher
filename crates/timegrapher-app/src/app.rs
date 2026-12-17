@@ -706,6 +706,9 @@ const CLIPPING_WORDS: &str = "Clipping: lower the Input Level.";
 const AGC_WARNING: &str = "Keep this off. It raises the level between ticks and lowers it on \
      each one, so the sound the readings come from keeps changing.";
 
+/// [`AGC_WARNING`] in one line, for a station's card (#3246).
+const AGC_SHORT: &str = "Keep this off for steady readings.";
+
 /// The Automatic Gain switch's hover, in Settings > Stations.
 const AGC_HINT: &str = "The microphone's own automatic gain, which raises its level between \
      ticks and lowers it on each one. Off, the level stays where Input Level puts it, as a \

@@ -2787,7 +2787,9 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   `session.toml` as `usb_whine`, and a take opened again is read through
   it. Clipping, the peak meter and the USB clock read the sound as it
   came.
-- **Automatic Gain.** In Settings under Stations, for an input whose
+- **Automatic Gain.** In Settings, on the station's card (its caption
+  "Keep this off for steady readings.", the whole warning in its hover),
+  for an input whose
   own automatic gain the app can reach: the sound card's mixer switch on
   Linux, on a Mac a USB microphone's switch, set over USB
   (`timegrapher_core::mixer::usb_agc`) since macOS shows no such setting,

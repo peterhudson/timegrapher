@@ -300,7 +300,12 @@ impl TimegrapherApp {
             let agc = self.agc_message();
             g.row(
                 "Automatic Gain",
-                theme::Caption::Alert(theme::Alert::Warning, agc.as_deref().unwrap_or(AGC_WARNING)),
+                // One line on the card, the whole warning in its hover
+                // (Walter 236 on #3246).
+                match agc.as_deref() {
+                    Some(m) => theme::Caption::Alert(theme::Alert::Warning, m),
+                    None => theme::Caption::Short(theme::Alert::Warning, AGC_SHORT, AGC_WARNING),
+                },
                 AGC_HINT,
                 |ui| {
                     self.agc_control(ui);
