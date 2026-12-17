@@ -523,7 +523,7 @@ impl TimegrapherApp {
             ctx.request_repaint_after(every);
         }
         let window = ctx.content_rect();
-        let inner = window.shrink(if window.width() >= WIDE { 32.0 } else { 12.0 });
+        let inner = window.shrink(theme::inset(window.width()));
         let frame = egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(20));
         let room = inner.size() - frame.total_margin().sum();
         let mut act = None;
