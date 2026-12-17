@@ -70,6 +70,13 @@ pub fn card_turning(name: &str) -> String {
     format!("The stand is turning the watch to {name}")
 }
 
+/// Said after a card turn that failed while not listening: the card is
+/// put back to `name`, where the watch was last known to be (Hugh 197 on
+/// #3237).
+pub fn card_back(name: &str) -> String {
+    format!("The card is back at {name}.")
+}
+
 /// A 24 Hours After step's row and sheet line with no Full Wind
 /// Positions Test before it (Hugh 160 on #3095).
 pub const NEEDS_FULL_WIND: &str = "Needs a Full Wind Positions Test before it in the plan";

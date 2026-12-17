@@ -14,18 +14,21 @@
 //! position (Norm 230 on #3237, as Norm 193 for a run's turns). The
 //! settle is the session's own, kept in the take, so an opened take cuts
 //! where the live one did. A turn that fails stops listening: what is
-//! heard after it names no position.
+//! heard after it names no position, and one that fails while not
+//! listening puts the card back to where the watch last was known to be
+//! (Walter 232 on #3237).
 
 use super::*;
 use timegrapher_core::plan::words;
 
-/// The card's stand turning the watch: the turns asked and not yet
-/// arrived, and the last position asked. Dropped, a move under way stops
-/// where it is, torque off.
+/// The card's stand turning the watch: the positions asked and not yet
+/// arrived, in turn, and where the watch was last known to be (before the
+/// first pick, then each arrival). Dropped, a move under way stops where
+/// it is, torque off.
 pub(crate) struct CardTurn {
     stand: stand_turn::TestStand,
-    left: usize,
-    last: Position,
+    asked: std::collections::VecDeque<Position>,
+    at: Position,
 }
 
 impl TimegrapherApp {
@@ -34,6 +37,7 @@ impl TimegrapherApp {
     /// or plan has it; a stand not set up says why on the status bar.
     pub(super) fn pick_position(&mut self, p: Position) {
         let stand = (self.station().stand.clone()).filter(|_| !self.stand_taken());
+        let was = self.bench.take.position;
         self.change_position(p);
         // Refused (a recording fault): nothing turns either.
         let Some(id) = stand.filter(|_| self.bench.take.position == p) else {
@@ -52,12 +56,11 @@ impl TimegrapherApp {
         let names = self.position_names;
         let turn = (self.bench.test.card_turn).get_or_insert_with(|| CardTurn {
             stand: stand_turn::TestStand::open(id, names),
-            left: 0,
-            last: p,
+            asked: Default::default(),
+            at: was,
         });
         turn.stand.turn(p.core().into());
-        turn.left += 1;
-        turn.last = p;
+        turn.asked.push_back(p);
     }
 
     /// Whether something else has the stand: a test or a plan on the
@@ -93,7 +96,8 @@ impl TimegrapherApp {
     /// Take in the card's stand's answers, each frame: the watch settles
     /// again from each arrival; once at the last, the stand is let go and
     /// its turning line goes. A turn that fails says why and stops
-    /// listening.
+    /// listening, or, not listening, puts the card back to where the
+    /// watch was last known to be.
     pub(super) fn follow_card_turn(&mut self) {
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         self.follow_card_turn_at(now);
@@ -114,8 +118,8 @@ impl TimegrapherApp {
                     return;
                 }
                 Some(Ok(())) => {
-                    t.left -= 1;
-                    let last = (t.left == 0).then_some(t.last);
+                    t.at = t.asked.pop_front().unwrap_or(t.at);
+                    let last = t.asked.is_empty().then_some(t.at);
                     if last.is_some() {
                         self.bench.test.card_turn = None;
                     }
@@ -125,11 +129,18 @@ impl TimegrapherApp {
                     }
                 }
                 Some(Err(why)) => {
+                    let at = t.at;
                     self.bench.test.card_turn = None;
                     if self.running() {
                         self.stop_listening();
+                        return self.error(reserve_cycle::couldnt_turn(&why));
                     }
-                    return self.error(reserve_cycle::couldnt_turn(&why));
+                    // No take runs: the card names where the watch last
+                    // was, not where it never got to, and says so (Hugh
+                    // 197 on #3237).
+                    self.change_position(at);
+                    let back = words::card_back(at.name_in(self.position_names));
+                    return self.error(format!("{} {back}", reserve_cycle::couldnt_turn(&why)));
                 }
             }
         }

@@ -76,7 +76,7 @@ const FIND_STANDS_HINT: &str = "Look for motorised stands and find which microph
 /// Why a stand move, Set Up or a look waits while the Current Position card's
 /// stand turns the watch: its port opens for one at a time (Hugh 195 on
 /// #3237).
-const CARD_TURNING: &str = "Wait for the stand to stop turning the watch";
+pub(super) const CARD_TURNING: &str = "Wait for the stand to stop turning the watch";
 
 impl TimegrapherApp {
     /// Look for stands, unless a look is running: a look opens every

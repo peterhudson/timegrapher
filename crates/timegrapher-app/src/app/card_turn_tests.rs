@@ -509,6 +509,7 @@ fn the_cards_first_turn_asks_whether_the_stand_matches() {
         let log = Log::default();
         open_fakes_unconfirmed(&log);
         let mut app = idle();
+        app.bench.take.position = Position::DialUp;
         app.pick_position(Position::CrownDown);
         let began = Instant::now();
         while app.asking_stand().is_none() {
@@ -526,12 +527,87 @@ fn the_cards_first_turn_asks_whether_the_stand_matches() {
         };
         assert_eq!(*log.lock().unwrap(), turned, "yes: {yes}");
         assert!(app.asking_stand().is_none());
+        let kept = if yes {
+            Position::CrownDown
+        } else {
+            Position::DialUp
+        };
+        assert_eq!(app.bench.take.position, kept, "yes: {yes}");
         if !yes {
             let (said, error) = app.message.clone().unwrap();
             assert!(
                 error && said.contains("doesn't match its drawing"),
                 "{said}"
             );
+            assert!(said.ends_with("The card is back at Dial Up."), "{said}");
         }
     }
+}
+
+/// A card turn that fails while not listening puts the card back to where
+/// the watch was last known to be, before the pick or at the last arrival,
+/// and says so in the person's names, so a Listen started next is named
+/// for where the watch is (Walter 232, Hugh 197 on #3237).
+#[test]
+fn a_turn_failed_not_listening_puts_the_card_back() {
+    use timegrapher_core::position_names::PositionNames;
+    let cases = [
+        (PositionNames::Crown, "Crown Up"),
+        (PositionNames::HourDown, "9 Down"),
+    ];
+    for (names, crown_up) in cases {
+        for part_way in [false, true] {
+            let log = Log::default();
+            open_fakes_failing_at(&log, CorePosition::H9);
+            let mut app = idle();
+            app.position_names = names;
+            app.bench.take.position = Position::CrownUp;
+            if part_way {
+                app.bench.take.position = Position::DialUp;
+                app.pick_position(Position::CrownUp);
+            }
+            app.pick_position(Position::CrownDown);
+            assert_eq!(app.bench.take.position, Position::CrownDown);
+            follow_until_let_go(&mut app, None);
+            assert_eq!(app.bench.take.position, Position::CrownUp, "{part_way}");
+            let (said, error) = app.message.clone().unwrap();
+            assert!(error && said.starts_with("The stand couldn't turn the watch: "));
+            let back = format!(". The card is back at {crown_up}.");
+            assert!(said.ends_with(&back), "{said}");
+        }
+    }
+}
+
+/// "No, Open Set Up" on the card's first turn opens Set Up even when the
+/// dialog runs before the card's stand has been let go: Set Up waits for
+/// it, as for listening (Vernon 339 on #3237).
+#[test]
+fn set_up_after_the_cards_no_waits_for_its_stand_to_go() {
+    let log = Log::default();
+    open_fakes_unconfirmed(&log);
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    let ctx = crate::app::tests::themed();
+    app.pick_position(Position::CrownDown);
+    let began = Instant::now();
+    while app.asking_stand().is_none() {
+        assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+        app.follow_card_turn_at(None);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.asking_stand().unwrap().confirm(false);
+    let station = app.bench.station;
+    app.stands.set_up_again = Some(station);
+    let _ = ctx.run(crate::app::tests::screen(), |ctx| {
+        app.stand_confirm_dialog(ctx)
+    });
+    assert_eq!(app.stands.set_up_again, Some(station), "kept");
+    assert!(app.stands.setup.is_none());
+    follow_until_let_go(&mut app, None);
+    let _ = ctx.run(crate::app::tests::screen(), |ctx| {
+        app.stand_confirm_dialog(ctx)
+    });
+    assert_eq!(app.stands.set_up_again, None);
+    assert!(app.stands.setup.is_some(), "Set Up opened");
 }
