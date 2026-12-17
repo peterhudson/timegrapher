@@ -661,15 +661,25 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     assert_eq!(app.bench.take.position, before, "the stopped take's");
     assert_eq!(app.bench.session.stretches(), history, "nothing noted");
     assert!(app.save_metadata() == saved, "nothing to save");
-    // Nor carries on (a test's Restart): the watch has been turned.
+    // Nor carries on (a test's Restart): the watch has been turned, even
+    // when turned back to where the take was heard (Norm 238).
     assert!(!app.can_resume(), "the pick is for a new take");
+    key(&mut app, before.key().unwrap());
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.shown_position(), before, "turned back");
+    assert!(!app.can_resume(), "turned twice, still a new take");
+    key(&mut app, Position::CrownDown.key().unwrap());
+    follow_until_let_go(&mut app, None);
+    let turns = log.lock().unwrap().clone();
+    assert_eq!(turns.len(), 3, "{turns:?}");
+    assert_eq!(turns[2], "turn 9H", "{turns:?}");
 
     app.bench.test.guided = Some(guided::Test::poise());
     key(&mut app, Position::CrownLeft.key().unwrap());
     assert_eq!(app.shown_position(), Position::CrownDown, "the test's");
     assert_eq!(app.position_lock_words(), "The test sets the position.");
     assert!(app.bench.test.card_turn.is_none());
-    assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
+    assert_eq!(log.lock().unwrap().len(), 3, "nothing turned");
 
     // The next take starts where the stand put the watch.
     app.take_setup();

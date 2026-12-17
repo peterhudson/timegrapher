@@ -75,8 +75,9 @@ impl TimegrapherApp {
         if self.refuse_faulted_recording() {
             return;
         }
-        let next = (p != self.bench.take.position).then_some(p);
-        self.bench.take.next_position = next;
+        // Held even when back at the take's own: the watch has been
+        // turned since, so the take can't carry on (Norm 238 on #3263).
+        self.bench.take.next_position = Some(p);
         self.bench.test.ten_positions |= p.is_half_hour();
     }
 
