@@ -319,7 +319,7 @@
    "total": {
     "bounds": 111,
     "comparisons": 91,
-    "constants": 119,
+    "constants": 121,
     "defaults": 2
    }
   },
