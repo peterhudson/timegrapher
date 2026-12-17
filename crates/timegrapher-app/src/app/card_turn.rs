@@ -8,11 +8,13 @@
 //! the stand, the watch is turned by hand, as before.
 //!
 //! The card takes the position at the pick, so the old position's
-//! stretch ends where the turn begins, and the watch settles again from
-//! each arrival, the settling since the pick lasting until then however
-//! short the Settle: nothing heard while the stand turns counts for either
-//! position (Norm 230 on #3237, as Norm 193 for a run's turns). The
-//! settle is the session's own, kept in the take, so an opened take cuts
+//! stretch ends where the turn begins. Nothing heard while the stand
+//! turns counts for either position (Norm 230 on #3237, as Norm 193 for a
+//! run's turns): the turn is masked, hatched on the strip as it goes, and
+//! the watch settles from each arrival, not from the pick (#3265). Until
+//! the stand is there, the settling since the pick is held open however
+//! short the Settle, so the live readings leave the turn out as it goes.
+//! The mask and the settle are kept in the take, so an opened take cuts
 //! where the live one did. A turn that fails stops listening: what is
 //! heard after it names no position, and one that fails while not
 //! listening puts the card back to where the watch last was known to be
@@ -22,13 +24,15 @@ use super::*;
 use timegrapher_core::plan::words;
 
 /// The card's stand turning the watch: the positions asked and not yet
-/// arrived, in turn, and where the watch was last known to be (before the
-/// first pick, then each arrival). Dropped, a move under way stops where
-/// it is, torque off.
+/// arrived, in turn, where the watch was last known to be (before the
+/// first pick, then each arrival), and when in the take's sound the
+/// stand began the turn under way, while listening. Dropped, a move
+/// under way stops where it is, torque off.
 pub(crate) struct CardTurn {
     stand: stand_turn::TestStand,
     asked: std::collections::VecDeque<Position>,
     at: Position,
+    from: Option<f64>,
 }
 
 impl TimegrapherApp {
@@ -54,13 +58,16 @@ impl TimegrapherApp {
         applog::info(&format!("stand turns the watch to {}", p.code()));
         self.info_msg(words::card_turning(p.name_in(self.position_names)));
         let names = self.position_names;
+        let now = self.heard_now().filter(|_| self.settles_now());
         let turn = (self.bench.test.card_turn).get_or_insert_with(|| CardTurn {
             stand: stand_turn::TestStand::open(id, names),
             asked: Default::default(),
             at: was,
+            from: None,
         });
         turn.stand.turn(p.core().into());
         turn.asked.push_back(p);
+        turn.from = turn.from.or(now);
     }
 
     /// Whether something else has the stand: a test or a plan on the
@@ -99,8 +106,29 @@ impl TimegrapherApp {
     /// listening, or, not listening, puts the card back to where the
     /// watch was last known to be.
     pub(super) fn follow_card_turn(&mut self) {
-        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
-        self.follow_card_turn_at(now);
+        self.follow_card_turn_at(self.heard_now());
+    }
+
+    /// How much of the take has been heard, in its sound's seconds.
+    fn heard_now(&self) -> Option<f64> {
+        self.bench.recording.live.as_ref().map(|l| l.duration_s())
+    }
+
+    /// The stretches the strip hatches as masked: the take's, and the
+    /// card's stand's turn under way, from its start to what is heard
+    /// now (#3265).
+    pub(super) fn masked_drawn(&self) -> Vec<(f64, f64)> {
+        self.masked_drawn_at(self.heard_now())
+    }
+
+    /// [`Self::masked_drawn`] with `now` heard.
+    fn masked_drawn_at(&self, now: Option<f64>) -> Vec<(f64, f64)> {
+        let turning = (self.bench.test.card_turn.as_ref()).and_then(|t| t.from);
+        let mut v = self.bench.take.masked.clone();
+        if let (Some(from), Some(now)) = (turning, now) {
+            v.extend((now > from).then_some((from, now)));
+        }
+        v
     }
 
     /// [`Self::follow_card_turn`] at `now` in the take's sound.
@@ -120,17 +148,20 @@ impl TimegrapherApp {
                 Some(Ok(())) => {
                     t.at = t.asked.pop_front().unwrap_or(t.at);
                     let last = t.asked.is_empty().then_some(t.at);
+                    // On to the next asked: its turn begins here.
+                    let from = std::mem::replace(&mut t.from, now.filter(|_| last.is_none()));
                     if last.is_some() {
                         self.bench.test.card_turn = None;
                     }
-                    self.settle_from_arrival(now);
+                    self.settle_from_arrival(from, now);
                     if let Some(p) = last {
                         self.turning_said(p);
                     }
                 }
                 Some(Err(why)) => {
-                    let at = t.at;
+                    let (at, from) = (t.at, t.from);
                     self.bench.test.card_turn = None;
+                    self.mask_turn(from, now);
                     if self.running() {
                         self.stop_listening();
                         return self.error(reserve_cycle::couldnt_turn(&why));
@@ -146,13 +177,31 @@ impl TimegrapherApp {
         }
     }
 
-    /// The stand has got there at `now` in the take's sound: while
-    /// listening, the watch settles again from then, the settle since the pick ending here.
-    fn settle_from_arrival(&mut self, now: Option<f64>) {
-        self.held_settling(now);
+    /// The stand, turning since `from`, has got there at `now` in the
+    /// take's sound: the turn is masked, and while listening the watch
+    /// settles from here, the settling held open since `from` gone
+    /// (#3265).
+    fn settle_from_arrival(&mut self, from: Option<f64>, now: Option<f64>) {
+        self.mask_turn(from, now);
         if let Some(at) = now.filter(|_| self.settles_now()) {
-            self.bench.session.start_settle(at);
+            let session = &mut self.bench.session;
+            match from {
+                Some(from) => session.settle_after_turn(from, at),
+                None => session.start_settle(at),
+            }
             self.bench.take.rev.breaks += 1;
+        }
+    }
+
+    /// Mask the stand's turn from `from` to `now`: nothing heard while it
+    /// turned is read, and the strip hatches it (#3265).
+    fn mask_turn(&mut self, from: Option<f64>, now: Option<f64>) {
+        if let (Some(a), Some(b)) = (from, now) {
+            if b > a {
+                let mut v = self.bench.take.masked.clone();
+                v.push((a, b));
+                self.set_masked(v);
+            }
         }
     }
 

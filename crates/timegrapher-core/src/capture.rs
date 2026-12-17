@@ -309,6 +309,12 @@ impl Capture {
             self.tap.set_usb_whine_ratio(r);
         }
     }
+
+    /// What is heard of this input is filtered by
+    /// ([`crate::hearing::Tap::usb_whine`]).
+    pub fn usb_whine(&self) -> (bool, Option<f64>) {
+        self.tap.usb_whine()
+    }
 }
 
 impl Drop for Capture {

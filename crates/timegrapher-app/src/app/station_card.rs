@@ -27,7 +27,7 @@ const HEAD_ICON: f32 = 32.0;
 const NAME_PT: f32 = 19.0;
 /// From this card width up the colour dots sit beside the name; below,
 /// under it.
-const DOTS_BESIDE_W: f32 = 560.0;
+const DOTS_BESIDE_W: f32 = 540.0;
 /// The level meter's height.
 const METER_H: f32 = 16.0;
 /// The Input Level slider and its value, in a card.
@@ -100,22 +100,52 @@ impl TimegrapherApp {
                         theme::rows(ui, |g| remove = self.card_rows(g, i, w));
                     });
             });
-        // Its microphone just tapped: a ring in its colour (#3247).
-        if self.card_heard(i) {
+        let rect = card.response.rect;
+        // A click anywhere on it, its controls too, selects it (#3258);
+        // not one on a menu open over it.
+        let pressed = ui.input(|p| {
+            p.pointer
+                .primary_pressed()
+                .then(|| p.pointer.interact_pos())
+        });
+        if let Some(at) = pressed.flatten() {
+            if rect.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()) {
+                self.select_card(i);
+            }
+        }
+        let selected = self.selected_card() == Some(i);
+        if selected {
             ui.painter().rect_stroke(
-                card.response.rect,
-                theme::CARD_RADIUS,
+                rect.expand(SELECTED_GAP),
+                f32::from(theme::CARD_RADIUS) + SELECTED_GAP,
+                egui::Stroke::new(SELECTED_LINE, theme::pal(ui).accent),
+                egui::StrokeKind::Outside,
+            );
+        }
+        // Its microphone just tapped: a ring in its colour (#3247),
+        // outside the selected outline when both show.
+        if self.card_heard(i) {
+            let (ring, kind) = match selected {
+                true => (
+                    rect.expand(SELECTED_GAP + SELECTED_LINE),
+                    egui::StrokeKind::Outside,
+                ),
+                false => (rect, egui::StrokeKind::Inside),
+            };
+            let corner = f32::from(theme::CARD_RADIUS) + (ring.width() - rect.width()) / 2.0;
+            ui.painter().rect_stroke(
+                ring,
+                corner,
                 egui::Stroke::new(HEARD_RING, self.station_colour(ui, i)),
-                egui::StrokeKind::Inside,
+                kind,
             );
         }
         remove
     }
 
-    /// Station `i`'s header, tinted in its colour: its icon (a click
-    /// switches Mic Stand and Cradle Mic while no servo stand is paired),
-    /// its name to edit and what it is doing, and its colour dots, beside
-    /// the name on a wide card, under it on a narrow one.
+    /// Station `i`'s header, tinted in its colour: its icon, its name to
+    /// edit with a pencil after it, and what it is doing, and its colour
+    /// dots, beside the name on a wide card, under it on a narrow one.
     fn card_header(&mut self, ui: &mut egui::Ui, i: usize, w: f32) {
         let c = self.station_colour(ui, i);
         let top = egui::CornerRadius {
@@ -143,17 +173,8 @@ impl TimegrapherApp {
                     };
                     ui.vertical(|ui| {
                         ui.set_width(name_w);
-                        let hint = Station::named(i + 1).name;
                         ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.stations[i].name)
-                                    .font(theme::display(NAME_PT))
-                                    .hint_text(hint)
-                                    .frame(false)
-                                    .margin(egui::Margin::ZERO)
-                                    .desired_width(name_w - HEARD_TAG_W),
-                            )
-                            .on_hover_text(NAME_HINT);
+                            self.card_name(ui, i, name_w - HEARD_TAG_W);
                             if heard {
                                 heard_tag(ui, c);
                             }
@@ -173,10 +194,74 @@ impl TimegrapherApp {
             });
     }
 
+    /// Station `i`'s name to edit in `w`, and a pencil 6 pt after its text
+    /// as drawn (#3258): a click there selects the whole name to type
+    /// over. While the name is edited the field takes all of `w` and the
+    /// pencil hides.
+    fn card_name(&mut self, ui: &mut egui::Ui, i: usize, w: f32) {
+        let id = ui.make_persistent_id(("station name", i));
+        let hint = Station::named(i + 1).name;
+        let editing = ui.memory(|m| m.has_focus(id));
+        // The pencil clicked last frame: the whole name selected now.
+        let select = id.with("select all");
+        if ui.data_mut(|d| d.remove_temp::<bool>(select)).is_some() {
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::default(),
+                    egui::text::CCursor::new(self.stations[i].name.chars().count()),
+                )));
+            state.store(ui.ctx(), id);
+        }
+        let shown = match self.stations[i].name.is_empty() {
+            true => hint.clone(),
+            false => self.stations[i].name.clone(),
+        };
+        let text_w = ui.fonts_mut(|f| {
+            f.layout_no_wrap(shown, theme::display(NAME_PT), Color32::WHITE)
+                .size()
+                .x
+        });
+        let field_w = match editing {
+            true => w,
+            false => text_w.min(w - PENCIL_GAP - PENCIL).max(0.0),
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add(
+                egui::TextEdit::singleline(&mut self.stations[i].name)
+                    .id(id)
+                    .font(theme::display(NAME_PT))
+                    .hint_text(&hint)
+                    .frame(false)
+                    .margin(egui::Margin::ZERO)
+                    .desired_width(field_w),
+            )
+            .on_hover_text(NAME_HINT);
+            if editing {
+                return;
+            }
+            ui.add_space(PENCIL_GAP);
+            let (pencil, p) = ui.allocate_exact_size(Vec2::splat(PENCIL), egui::Sense::click());
+            crate::icons::draw(
+                ui.painter(),
+                pencil,
+                theme::Icon::Pencil,
+                theme::pal(ui).text_tertiary,
+            );
+            if p.on_hover_text(NAME_HINT).clicked() {
+                ui.memory_mut(|m| m.request_focus(id));
+                ui.data_mut(|d| d.insert_temp(select, true));
+            }
+            ui.add_space((w - field_w - PENCIL_GAP - PENCIL).max(0.0));
+        });
+    }
+
     /// What station `i` is doing, under its name: its bench listening,
     /// listening for this page alone (#3247), or not, with why its
     /// microphone didn't open in the hover.
-    fn card_state(&self, ui: &mut egui::Ui, i: usize) {
+    fn card_state(&mut self, ui: &mut egui::Ui, i: usize) {
         let words = |ui: &mut egui::Ui, w: &str| {
             ui.label(
                 RichText::new(w)
@@ -184,49 +269,64 @@ impl TimegrapherApp {
                     .color(theme::pal(ui).text_secondary),
             )
         };
-        let r = match (self.station_listening(i), self.scope_listening(i)) {
-            (true, _) => words(ui, "Listening"),
-            (false, true) => {
-                let r = ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let r = match (self.station_listening(i), self.scope_listening(i)) {
+                (true, _) => words(ui, "Listening"),
+                (false, true) => {
                     theme::dot(ui, theme::pal(ui).live);
-                    words(ui, LISTENING_FOR_SETTINGS)
-                });
-                r.response.on_hover_text(LISTENING_FOR_SETTINGS_HINT)
+                    words(ui, LISTENING_FOR_SETTINGS).on_hover_text(LISTENING_FOR_SETTINGS_HINT)
+                }
+                (false, false) => words(ui, "Not listening"),
+            };
+            if let Some(why) = self.scope_fault(i) {
+                r.on_hover_text(why);
             }
-            (false, false) => words(ui, "Not listening"),
+            if self.selected_card() == Some(i) {
+                ui.add_space(3.0);
+                self.card_headphones(ui, i);
+            }
+        });
+    }
+
+    /// The selected card's headphones mark (#3258): accent while the
+    /// headphones are on, a click switching them as the Listen card's
+    /// icon does; greyed on a station with no microphone.
+    fn card_headphones(&mut self, ui: &mut egui::Ui, i: usize) {
+        let pal = theme::pal(ui);
+        let mic = self.station_mic(i).is_some();
+        let ears = &mut self.bench.recording.hearing;
+        let (rect, r) = ui.allocate_exact_size(
+            Vec2::splat(HEADPHONES_MARK),
+            match mic {
+                true => egui::Sense::click(),
+                false => egui::Sense::hover(),
+            },
+        );
+        let ink = match ears.on && mic {
+            true => pal.accent,
+            false => pal.text_tertiary,
         };
-        if let Some(why) = self.scope_fault(i) {
-            r.on_hover_text(why);
+        crate::icons::draw(ui.painter(), rect, theme::Icon::Headphones, ink);
+        let hint = match (mic, ears.on) {
+            (false, _) => "Choose this station's microphone first",
+            (true, true) => HEADPHONES_ON_HINT,
+            (true, false) => HEADPHONES_OFF_HINT,
+        };
+        if r.on_hover_text(hint).clicked() {
+            ears.switch();
         }
     }
 
-    /// Station `i`'s icon in colour `c`: a click switches Mic Stand and
-    /// Cradle Mic while no servo stand is paired; a paired one is drawn
-    /// as the stand.
-    fn kind_icon(&mut self, ui: &mut egui::Ui, i: usize, c: Color32) {
-        let paired = self.stations[i].stand.is_some();
-        let sense = match paired {
-            true => egui::Sense::hover(),
-            false => egui::Sense::click(),
-        };
-        let (rect, r) = ui.allocate_exact_size(Vec2::splat(HEAD_ICON), sense);
+    /// Station `i`'s icon in colour `c`, picked by the app
+    /// ([`Self::station_icon`]); not a button (#3258).
+    fn kind_icon(&self, ui: &mut egui::Ui, i: usize, c: Color32) {
+        let (rect, r) = ui.allocate_exact_size(Vec2::splat(HEAD_ICON), egui::Sense::hover());
         crate::icons::draw(ui.painter(), rect, self.station_icon(i), c);
-        let cradle = self.stations[i].cradle;
-        let hint = match (paired, cradle) {
-            (true, _) => PAIRED_HINT,
-            (false, false) => {
-                "Mic Stand: the microphone is on a stand. Click to switch to \
-                               Cradle Mic."
-            }
-            (false, true) => {
-                "Cradle Mic: the microphone is in a cradle. Click to switch to \
-                              Mic Stand."
-            }
-        };
-        if r.on_hover_text(hint).clicked() {
-            self.stations[i].cradle = !cradle;
-        }
+        r.on_hover_text(match self.stations[i].stand.is_some() {
+            true => PAIRED_HINT,
+            false => UNPAIRED_HINT,
+        });
     }
 
     /// Station `i`'s rows in its card `w` wide. True when Remove Station
@@ -234,10 +334,10 @@ impl TimegrapherApp {
     fn card_rows(&mut self, g: &mut theme::Group<'_>, i: usize, w: f32) -> bool {
         self.card_microphone(g, i);
         self.with_station_input(i, |a, listening| a.card_level(g, listening));
-        // A cradle sits on no stand; a station that may get one keeps the
-        // Stand menu, which Pick by Hand points to (#3220).
+        // A station that may get a stand keeps the Stand menu, which Pick
+        // by Hand points to (#3220).
         let paired = self.stations[i].stand.is_some();
-        if paired || (self.stands_shown() && !self.stations[i].cradle) {
+        if paired || self.stands_shown() {
             self.card_stand(g, i, w);
         }
         let key = self.card_whine_key(i);
@@ -714,6 +814,20 @@ const LISTENING_FOR_SETTINGS_HINT: &str = "Listening while Stations is open, to 
 const NAME_HINT: &str = "What this station is called, and its colour on its tab. Empty, it is \
                          called by its number.";
 const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it.";
+const UNPAIRED_HINT: &str =
+    "This station's microphone. Once a servo stand is paired here, the icon shows it.";
+/// The pencil after a station's name, and the room before it (#3258).
+const PENCIL: f32 = 14.0;
+const PENCIL_GAP: f32 = 6.0;
+/// The selected card's outline: its width, and its gap outside the card
+/// (#3258).
+const SELECTED_LINE: f32 = 2.0;
+const SELECTED_GAP: f32 = 3.0;
+/// The selected card's headphones mark (#3258).
+const HEADPHONES_MARK: f32 = 14.0;
+pub(super) const HEADPHONES_ON_HINT: &str = "You hear this station's microphone. Click to stop.";
+pub(super) const HEADPHONES_OFF_HINT: &str =
+    "Click to hear this station's microphone in the headphones.";
 /// Every station's Microphone caption: each station listens in its own
 /// bench's tab (#1862), so none is only kept for later.
 pub(super) const MIC_CAPTION: &str = "The input the watch sits on.";

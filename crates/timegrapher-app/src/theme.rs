@@ -1792,21 +1792,6 @@ mod tests {
     #[test]
     fn text_stands_out_from_its_card() {
         // Rough luminance contrast between text and card, both themes.
-        let lum = |c: Color32| {
-            let f = |v: u8| {
-                let s = v as f32 / 255.0;
-                if s <= 0.04045 {
-                    s / 12.92
-                } else {
-                    ((s + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
-        };
-        let contrast = |a: Color32, b: Color32| {
-            let (x, y) = (lum(a), lum(b));
-            (x.max(y) + 0.05) / (x.min(y) + 0.05)
-        };
         for p in [&DARK, &LIGHT] {
             assert!(contrast(p.text, p.card) > 12.0);
             assert!(contrast(p.text_secondary, p.card) > 4.5);
@@ -1863,6 +1848,25 @@ fn set_bar(ui: &Ui, b: Option<Bar>) {
 /// The widths of a toolbar's controls, last measured, and their order.
 fn widths_id(title: &str) -> egui::Id {
     egui::Id::new(("pane toolbar widths", title))
+}
+
+/// Rough luminance contrast between two colours (WCAG's sum), for the
+/// tests.
+#[cfg(test)]
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let f = |v: u8| {
+            let s = v as f32 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 /// What the toolbars drew in the latest pass that drew one, as
@@ -2696,6 +2700,8 @@ pub enum Icon {
     Save,
     /// Hear the microphone on headphones (#2236).
     Headphones,
+    /// A pencil: this text is yours to change (#3258).
+    Pencil,
     DialUp,
     DialDown,
     CrownUp,
@@ -2759,9 +2765,8 @@ pub enum Icon {
     StillPaper,
     /// The Paper Strip's time of day.
     TimeOfDay,
-    /// A station's kind (#3225): a cradle mic, a mic stand, a mic stand
-    /// with servos.
-    Cradle,
+    /// A station's icon (#3225, #3258): a mic stand, a mic stand with
+    /// servos once one is paired.
     MicStand,
     ServoStand,
 }
