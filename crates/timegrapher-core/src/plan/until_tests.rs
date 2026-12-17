@@ -570,3 +570,81 @@ fn a_fall_with_no_reference_runs_until_the_watch_stops() {
         "Stopped at 41.2 h, before it had fallen 40°"
     );
 }
+
+#[test]
+fn norm_244_a_one_position_fall_takes_the_full_wind_tests_one_visit() {
+    // Positions Test at full wind, CL for 4 h, then DU until fallen 70°.
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        cycle(&["CL"], Until::ForH { h: 4.0 }),
+        cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
+    ];
+    let run = run_at(steps, 2, 4.2, &["DU"]);
+    let list = [p("DU"), p("CL"), p("CR")];
+    assert_eq!(needs_reference(&run.plan, 2, &list), None);
+    let full = visits(0, &[("DU", 300.0), ("CL", 270.0), ("CR", 265.0)], 0.1);
+    let now = |amp: f64| -> Vec<Read> {
+        full.iter()
+            .copied()
+            .chain(visits(2, &[("DU", amp), ("DU", amp), ("DU", amp)], 20.0))
+            .collect()
+    };
+    let at = T0 + 21.0 * H;
+    assert_eq!(next(&run, at, &now(220.0)), Next::End(2), "fallen 80°");
+    assert_eq!(next(&run, at, &now(231.0)), Next::Running(2), "fallen 69°");
+    // Inside the 2 h, one visit of three is not yet a reference.
+    assert_eq!(
+        until::fall(&[p("DU")], &full, T0, T0 + 1.0 * H),
+        until::Fall::NotYet
+    );
+}
+
+#[test]
+fn norm_244_the_poise_skip_reads_only_the_latest_steps_verticals() {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        cycle(&["CL", "CR"], Until::HoursAfterWind { h: 20.0 }),
+        Step::dynamic_poise(16),
+    ];
+    let mut run = run_at(steps, 1, 0.5, &["CL", "CR"]);
+    run.end(1, &utc(20.0), None).unwrap();
+    let full = visits(
+        0,
+        &[("CU", 280.0), ("CD", 280.0), ("CL", 280.0), ("CR", 280.0)],
+        0.1,
+    );
+    let late = visits(
+        1,
+        &[("CL", 140.0), ("CR", 140.0), ("CL", 140.0), ("CR", 140.0)],
+        19.5,
+    );
+    let reads: Vec<Read> = full.into_iter().chain(late).collect();
+    assert_eq!(
+        next(&run, T0 + 20.0 * H, &reads),
+        Next::Skip {
+            step: 2,
+            mean_deg: 140.0
+        }
+    );
+}
+
+#[test]
+fn steady_counts_a_round_with_a_position_twice_as_its_visits() {
+    let codes = ["DU", "CL", "DU", "CR"];
+    let run = run_at(vec![cycle(&codes, Until::Steady)], 0, 1.0, &codes);
+    // Four 8 min visits a round, flat: two rounds of 32 min each read.
+    let reads: Vec<Read> = (0..8)
+        .map(|k| {
+            read(
+                0,
+                codes[k % 4],
+                1.0 + k as f64 * 480.0 / H,
+                480.0,
+                250.0,
+                1.0,
+            )
+        })
+        .collect();
+    assert_eq!(next(&run, T0 + 3.0 * H, &reads), Next::End(0));
+    assert_eq!(next(&run, T0 + 3.0 * H, &reads[..7]), Next::Running(0));
+}

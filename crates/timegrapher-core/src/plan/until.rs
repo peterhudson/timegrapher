@@ -263,21 +263,22 @@ pub fn mean_amplitude(positions: &[Position], reads: &[Read]) -> Option<f64> {
 }
 
 /// The verticals' mean amplitude when a Dynamic Poise step falls due,
-/// from the run's latest whole vertical visits of any step, by rule 0
-/// with as many as each position has, up to ⌈3/k⌉; none before any
-/// vertical was read. The step is skipped when this is under
-/// [`POISE_SKIP_UNDER_DEG`] (Norm 242 on #3272, ruling 1).
+/// from the whole vertical visits of the latest step that read any (an
+/// earlier step's, read hours before, never stands in), by rule 0 over
+/// that step's verticals with as many as each has, up to ⌈3/k⌉; none
+/// before any vertical was read. The step is skipped when this is under
+/// [`POISE_SKIP_UNDER_DEG`] (Norm 242 on #3272, ruling 1; Norm 244 on
+/// #3281).
 pub fn poise_mean(reads: &[Read]) -> Option<f64> {
-    let seen: Vec<Position> = reads
-        .iter()
-        .filter(|r| r.whole && r.amplitude_deg.is_some() && r.position.is_vertical())
-        .map(|r| r.position)
-        .collect();
+    let vertical = |r: &&Read| r.whole && r.amplitude_deg.is_some() && r.position.is_vertical();
+    let step = reads.iter().rev().find(vertical)?.step;
+    let own: Vec<Read> = reads.iter().copied().filter(|r| r.step == step).collect();
+    let seen: Vec<Position> = own.iter().filter(vertical).map(|r| r.position).collect();
     let ps = distinct(&seen);
     let m = visits_each(ps.len());
     let means: Vec<f64> = ps
         .iter()
-        .filter_map(|&p| mean(&latest(reads, p, m, amplitude)))
+        .filter_map(|&p| mean(&latest(&own, p, m, amplitude)))
         .collect();
     mean(&means)
 }
@@ -305,9 +306,10 @@ pub enum Fall {
 /// How far `positions` have fallen from full wind, for a run wound at
 /// `wound_unix`, at `now_unix` (Norm 242 on #3272, ruling 2). A
 /// position's reference is the mean of its first ⌈3/k⌉ whole visits
-/// after the wind, from any step, if they all began within
-/// [`FULL_WIND_REF_H`] of it; now is its latest ⌈3/k⌉. Never a
-/// reference made from a later visit.
+/// after the wind, from any step, counting only those begun within
+/// [`FULL_WIND_REF_H`] of it (Norm 244 on #3281): fewer while that time
+/// lasts is not yet read; after it, the visits there are, at least one.
+/// Now is its latest ⌈3/k⌉. Never a reference made from a later visit.
 pub fn fall(positions: &[Position], reads: &[Read], wound_unix: f64, now_unix: f64) -> Fall {
     let ps = distinct(positions);
     let m = visits_each(ps.len());
@@ -315,18 +317,20 @@ pub fn fall(positions: &[Position], reads: &[Read], wound_unix: f64, now_unix: f
     let mut sum = 0.0;
     let mut not_yet = false;
     for &p in &ps {
-        let first: Vec<&Read> = reads
+        let reference: Vec<f64> = reads
             .iter()
-            .filter(|r| r.whole && r.position == p && r.from_unix >= wound_unix)
-            .filter(|r| r.amplitude_deg.is_some())
+            .filter(|r| r.whole && r.position == p)
+            .filter(|r| r.from_unix >= wound_unix && r.from_unix <= limit)
+            .filter_map(amplitude)
             .take(m)
             .collect();
-        if first.iter().any(|r| r.from_unix > limit) || (first.len() < m && now_unix > limit) {
+        let open = now_unix <= limit;
+        if reference.is_empty() && !open {
             return Fall::NoReference(p);
         }
-        let reference: Vec<f64> = first.iter().filter_map(|r| r.amplitude_deg).collect();
         let now = latest(reads, p, m, amplitude);
-        match (first.len() == m, now.len() == m) {
+        let settled = reference.len() == m || (!reference.is_empty() && !open);
+        match (settled, now.len() == m) {
             (true, true) => sum += mean(&reference).unwrap_or(0.0) - mean(&now).unwrap_or(0.0),
             _ => not_yet = true,
         }
@@ -393,7 +397,7 @@ fn centre(w: &[Read]) -> f64 {
     (w[0].from_unix + w[w.len() - 1].to_unix) / 2.0
 }
 
-/// Where a Cycle through `k` positions stands against Steady, from its
+/// Where a Cycle of `k` visits a round stands against Steady, from its
 /// own visits `reads` (oldest first; Norm 242 on #3272, ruling 3). The
 /// latest whole cycles that span at least [`STEADY_HALF_S`] are compared
 /// with as many whole cycles just before them; a visit that isn't whole
@@ -471,7 +475,8 @@ pub fn judge(
             Some(met(matches!(f, Fall::By(x) if x >= deg), Judged::Fallen(f)))
         }
         Until::Steady => {
-            let s = steadiness(distinct(positions).len(), &own);
+            // One round's visits: a position listed twice counts twice.
+            let s = steadiness(positions.len(), &own);
             Some(met(s.steady(), Judged::Steady(s)))
         }
         _ => None,
