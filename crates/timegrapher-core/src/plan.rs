@@ -467,6 +467,10 @@ pub struct StepRun {
     pub positions: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watch_stopped: bool,
+    /// The watch's last beat, UTC, where it stopped: the step itself
+    /// ends the silence's wait later (Walter 250 on #3281).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_beat: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_deg: Option<f64>,
 }
@@ -616,11 +620,19 @@ impl Run {
         })
     }
 
-    /// Step `i` ended at `at` (UTC) because the watch stopped, its take
-    /// kept as `take`: nothing more starts (#3272).
-    pub fn end_stopped(&mut self, i: usize, at: &str, take: Option<&str>) -> Result<(), String> {
+    /// Step `i` ended at `at` (UTC) because the watch stopped, its last
+    /// beat at `last_beat` (UTC), its take kept as `take`: nothing more
+    /// starts (#3272).
+    pub fn end_stopped(
+        &mut self,
+        i: usize,
+        at: &str,
+        last_beat: &str,
+        take: Option<&str>,
+    ) -> Result<(), String> {
         self.end(i, at, take)?;
         self.steps[i].watch_stopped = true;
+        self.steps[i].last_beat = Some(last_beat.to_string());
         Ok(())
     }
 
@@ -905,8 +917,9 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
             .skipped_deg
             .map(|mean_deg| RowState::Skipped { mean_deg }),
         (Some(_), Some(e), _) if rec.watch_stopped && !step.ends_on_stop() => {
+            let last = rec.last_beat.as_deref().and_then(unix_of_utc);
             step.until().map(|until| RowState::WatchStopped {
-                wind_h: run.wind_h_at(e),
+                wind_h: run.wind_h_at(last.unwrap_or(e)),
                 until,
             })
         }

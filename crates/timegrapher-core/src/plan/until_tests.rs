@@ -10,6 +10,8 @@ use crate::power_reserve::{Pause, Visit};
 const H: f64 = 3600.0;
 /// 2026-12-09 09:00:00 UTC.
 const T0: f64 = 1_796_806_800.0;
+/// The silence the watch stopping is heard after, in hours.
+const STOP_H: f64 = crate::power_reserve::STOP_AFTER_S / H;
 
 fn utc(h: f64) -> String {
     let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(T0 + h * H);
@@ -315,7 +317,9 @@ fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
     run.begin(1, &utc(30.0), &VERT.map(p)).unwrap();
     // The watch stops before the verticals reach the line: the plan ends,
     // and the row says why.
-    run.end_stopped(1, &utc(41.2), None).unwrap();
+    // Its last beat at 41.2 h; the step ends after the 10 min silence.
+    run.end_stopped(1, &utc(41.2 + STOP_H), &utc(41.2), None)
+        .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &[]), Next::Done);
     let state = row_state(&run, 1, T0 + 42.0 * H).unwrap();
     assert_eq!(
@@ -563,7 +567,9 @@ fn a_fall_with_no_reference_runs_until_the_watch_stops() {
         assert_eq!(next(&run, T0 + h * H, &late), Next::Running(1), "{h} h");
     }
     // Only the watch stopping ends it, and the plan with it.
-    run.end_stopped(1, &utc(41.2), None).unwrap();
+    // Its last beat at 41.2 h; the step ends after the 10 min silence.
+    run.end_stopped(1, &utc(41.2 + STOP_H), &utc(41.2), None)
+        .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &late), Next::Done);
     assert_eq!(
         words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H).unwrap()),

@@ -955,6 +955,18 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     // The run begins at the first position: none of its beats is heard
     // before the watch is there.
     assert!(r.first_beat_s >= cycle.visits[0].from_s);
+    // The run notes the last beat, the silence's wait before the step's
+    // end (Walter 250 on #3281).
+    let step = &b.run().steps[4];
+    assert!(step.watch_stopped);
+    let unix = |s: &Option<String>| {
+        timegrapher_core::full_wind::unix_of_utc(s.as_deref().unwrap()).unwrap()
+    };
+    let waited = unix(&step.ended) - unix(&step.last_beat);
+    assert!(
+        (waited - core_reserve::STOP_AFTER_S).abs() < 5.0,
+        "the last beat {waited} s before the end"
+    );
 }
 
 /// A plan whose one step is a run-down turned through the six.

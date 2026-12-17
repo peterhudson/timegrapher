@@ -409,7 +409,12 @@ impl TimegrapherApp {
         let ending = (self.bench.test.reserve.as_ref()).and_then(|t| t.ending);
         let stopped = !met && ending == Some(timegrapher_core::power_reserve::Ending::Stopped);
         if ended {
-            self.end_plan_step_as(i, now, stopped);
+            // The watch's last beat, as long before now as the audio since
+            // it (Walter 250 on #3281).
+            let last_beat = (self.bench.test.reserve.as_ref())
+                .filter(|_| stopped)
+                .map(|t| now - (t.now_s - t.heard.last_s.unwrap_or(t.now_s)).max(0.0));
+            self.end_plan_step_as(i, now, last_beat);
         } else {
             self.plan_doing(Doing::RunDown { i });
         }
@@ -702,21 +707,21 @@ impl TimegrapherApp {
 
     /// Step `i` ended at `now`, its take kept: noted in the run.
     fn end_plan_step(&mut self, i: usize, now: f64) {
-        self.end_plan_step_as(i, now, false);
+        self.end_plan_step_as(i, now, None);
     }
 
     /// [`Self::end_plan_step`], ended because the watch stopped where
-    /// `stopped`.
-    fn end_plan_step_as(&mut self, i: usize, now: f64, stopped: bool) {
+    /// `last_beat` (unix seconds) gives its last beat.
+    fn end_plan_step_as(&mut self, i: usize, now: f64, last_beat: Option<f64>) {
         let take = self.plan_take_name();
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
         r.doing = None;
         let at = utc_of(now);
-        let noted = store::update_run(&r.path, |run| match stopped {
-            true => run.end_stopped(i, &at, take.as_deref()),
-            false => run.end(i, &at, take.as_deref()),
+        let noted = store::update_run(&r.path, |run| match last_beat {
+            Some(b) => run.end_stopped(i, &at, &utc_of(b), take.as_deref()),
+            None => run.end(i, &at, take.as_deref()),
         });
         match noted {
             Ok(run) => {
