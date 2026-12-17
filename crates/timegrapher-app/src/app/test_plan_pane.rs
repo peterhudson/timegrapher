@@ -132,7 +132,7 @@ impl TimegrapherApp {
             self.bench.test.plan = Some(n);
         }
         if new_plan {
-            self.plans.sheet = Some(plan_sheet::Sheet::new_plan());
+            self.plans.sheet = Some(plan_sheet::Sheet::new_plan(self.plan_timings()));
         }
         theme::bar_gap(ui);
         let none = picked.is_none().then_some(NO_PLAN);

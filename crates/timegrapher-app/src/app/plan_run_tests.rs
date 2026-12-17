@@ -34,17 +34,10 @@ pub(in crate::app) fn four_steps() -> Plan {
     Plan {
         name: "Bench Check".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::DynamicPoise { stops: 8 },
-            Step::HoldAPosition {
-                position: "CL".into(),
-                for_s: Some(H),
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::dynamic_poise(8),
+            Step::hold("CL", Some(H)),
+            Step::positions_test(Wind::DayAfter),
         ],
     }
 }
@@ -410,7 +403,7 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
 #[test]
 fn start_plan_says_why_it_cant_start() {
     let mut down = four_steps();
-    down.steps.push(Step::DynamicPoise { stops: 12 });
+    down.steps.push(Step::dynamic_poise(12));
     let mut b = bench("why", &[down]);
     assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.plans.kept.as_mut().unwrap().plans[0] = four_steps();
@@ -456,9 +449,7 @@ fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     assert!(b.app.bench.test.plan_run.is_some());
     let plan = Plan {
         name: "Dial Run".into(),
-        steps: vec![Step::RunDown {
-            positions: RunDownPositions::CycleList,
-        }],
+        steps: vec![Step::cycle(RunDownPositions::CycleList, plan::Until::Stops)],
     };
     let mut b = bench("unready-list", &[plan]);
     b.app.bench.test.positions_list = guided::List::Mine;
@@ -534,16 +525,9 @@ fn held_then_full(tag: &str, full_began: f64) -> Bench {
     let plan = Plan {
         name: "Held First".into(),
         steps: vec![
-            Step::HoldAPosition {
-                position: "DU".into(),
-                for_s: Some(12.0 * H),
-            },
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::hold("DU", Some(12.0 * H)),
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
         ],
     };
     let mut b = bench(tag, &[plan]);
@@ -610,16 +594,9 @@ fn start_plan_names_a_24_h_step_with_no_full_wind_before_it() {
     let lone = Plan {
         name: "Next Day".into(),
         steps: vec![
-            Step::HoldAPosition {
-                position: "DU".into(),
-                for_s: Some(24.0 * H),
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
-            Step::RunDown {
-                positions: RunDownPositions::Current,
-            },
+            Step::hold("DU", Some(24.0 * H)),
+            Step::positions_test(Wind::DayAfter),
+            Step::cycle(RunDownPositions::Current, plan::Until::Stops),
         ],
     };
     let mut b = bench("unpaired", &[lone]);
@@ -642,12 +619,8 @@ fn a_plan_waiting_through_move_watches_carries_on_where_its_watch_went() {
     let plan = Plan {
         name: "Two Halves".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
         ],
     };
     let mut b = bench("moved", &[plan]);
@@ -809,10 +782,7 @@ fn an_input_that_wont_open_stops_the_plan_saying_why() {
     // A hold: the stand turns the watch, then its take won't open.
     let hold = Plan {
         name: "Held".into(),
-        steps: vec![Step::HoldAPosition {
-            position: "CL".into(),
-            for_s: Some(H),
-        }],
+        steps: vec![Step::hold("CL", Some(H))],
     };
     let mut b = bench("no-input-hold", &[hold]);
     b.app.start_plan_at(T0);
@@ -858,9 +828,8 @@ fn an_input_stop_names_the_inputs_fault_not_a_stale_error() {
 /// a run-down turned through the six.
 fn five_steps() -> Plan {
     let mut p = four_steps();
-    p.steps.push(Step::RunDown {
-        positions: RunDownPositions::CycleSix,
-    });
+    p.steps
+        .push(Step::cycle(RunDownPositions::CycleSix, plan::Until::Stops));
     p
 }
 
@@ -992,9 +961,7 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
 fn run_down_only() -> Plan {
     Plan {
         name: "Run Down".into(),
-        steps: vec![Step::RunDown {
-            positions: RunDownPositions::CycleSix,
-        }],
+        steps: vec![Step::cycle(RunDownPositions::CycleSix, plan::Until::Stops)],
     }
 }
 
@@ -1186,9 +1153,7 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
 fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position() {
     let plan = Plan {
         name: "Dial Run".into(),
-        steps: vec![Step::RunDown {
-            positions: RunDownPositions::CycleList,
-        }],
+        steps: vec![Step::cycle(RunDownPositions::CycleList, plan::Until::Stops)],
     };
     let mut b = bench("dial-list", &[plan]);
     b.app.bench.test.positions_list = guided::List::Mine;
@@ -1273,12 +1238,8 @@ fn a_plans_full_wind_step_runs_the_benchs_list_and_its_24_h_step_the_same() {
     let plan = Plan {
         name: "Ten Check".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
         ],
     };
     let mut b = bench("ten", &[plan]);
@@ -1327,12 +1288,8 @@ fn a_plans_full_wind_step_runs_my_list_and_its_24_h_step_the_same() {
     let plan = Plan {
         name: "Mine".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
         ],
     };
     let order = [Position::CrownUp, Position::Up7h30, Position::DialUp];
@@ -1428,12 +1385,8 @@ fn the_takes_list_counts_a_step_while_the_next_one_waits() {
     let plan = Plan {
         name: "Wind and Wait".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
         ],
     };
     let mut b = bench("waits", &[plan]);
@@ -1457,7 +1410,7 @@ fn a_plan_poise_step_runs_its_own_count_of_stops() {
     for stops in [12_u8, 16] {
         let plan = Plan {
             name: "Poise".into(),
-            steps: vec![Step::DynamicPoise { stops }],
+            steps: vec![Step::dynamic_poise(stops)],
         };
         let mut b = bench(&format!("poise{stops}"), &[plan]);
         b.app.bench.test.poise_stops = 8;

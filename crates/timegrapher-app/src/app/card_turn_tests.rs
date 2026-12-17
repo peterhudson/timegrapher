@@ -341,10 +341,7 @@ fn a_run_or_a_plan_has_the_stand() {
     use timegrapher_core::plan::{Plan, Step};
     let hold = Plan {
         name: "Hold".into(),
-        steps: vec![Step::HoldAPosition {
-            position: "CL".into(),
-            for_s: Some(H),
-        }],
+        steps: vec![Step::hold("CL", Some(H))],
     };
     let mut b = bench("card-turn", &[hold]);
     b.app.start_plan_at(T0);
@@ -445,10 +442,7 @@ fn every_opener_lets_the_cards_turn_go_first() {
     // A plan's Hold a Position.
     let hold = Plan {
         name: "Hold".into(),
-        steps: vec![Step::HoldAPosition {
-            position: "CL".into(),
-            for_s: Some(H),
-        }],
+        steps: vec![Step::hold("CL", Some(H))],
     };
     let mut b = bench("card-opener", &[hold]);
     b.app.stands.lister = |ids| ids.iter().map(found).collect();

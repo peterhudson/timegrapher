@@ -1,0 +1,495 @@
+//! Norm 242's acceptance for #3272 (issuecomment-7816763401): each rule
+//! on synthetic whole visits, through [`next`], the one rule the runner
+//! follows.
+
+use super::super::*;
+use super::*;
+use crate::position_names::PositionNames;
+use crate::power_reserve::{Pause, Visit};
+
+const H: f64 = 3600.0;
+/// 2026-12-09 09:00:00 UTC.
+const T0: f64 = 1_796_806_800.0;
+
+fn utc(h: f64) -> String {
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(T0 + h * H);
+    crate::recorder::utc(t)
+}
+
+fn p(code: &str) -> Position {
+    Position::parse(code).unwrap()
+}
+
+/// A run of `steps`, wound at the start, steps before `i` ended, step
+/// `i` begun at `began_h` going through `positions`.
+fn run_at(steps: Vec<Step>, i: usize, began_h: f64, positions: &[&str]) -> Run {
+    let plan = Plan {
+        name: "Conditions".into(),
+        steps,
+    };
+    let mut run = Run::new("0123456789abcdef".into(), "w1", &plan, &utc(0.0), None).unwrap();
+    for j in 0..i {
+        run.begin(j, &utc(0.0), &[]).unwrap();
+        run.end(j, &utc(began_h), None).unwrap();
+    }
+    let ps: Vec<Position> = positions.iter().map(|c| p(c)).collect();
+    run.begin(i, &utc(began_h), &ps).unwrap();
+    run
+}
+
+fn cycle(codes: &[&str], until: Until) -> Step {
+    let positions = match codes {
+        [one] => RunDownPositions::One((*one).into()),
+        _ => RunDownPositions::Chosen(codes.iter().map(|c| (*c).into()).collect()),
+    };
+    Step::cycle(positions, until)
+}
+
+/// A whole visit of step `step` in `code`, `len_s` long from hour
+/// `from_h`, at `amp` degrees and `rate` s/d.
+fn read(step: usize, code: &str, from_h: f64, len_s: f64, amp: f64, rate: f64) -> Read {
+    Read {
+        step,
+        position: p(code),
+        from_unix: T0 + from_h * H,
+        to_unix: T0 + from_h * H + len_s,
+        amplitude_deg: Some(amp),
+        rate_s_per_day: Some(rate),
+        whole: true,
+    }
+}
+
+/// One visit each, 5 min apart from hour `from_h`, in the codes given.
+fn visits(step: usize, at: &[(&str, f64)], from_h: f64) -> Vec<Read> {
+    at.iter()
+        .enumerate()
+        .map(|(k, (c, a))| read(step, c, from_h + k as f64 * 300.0 / H, 300.0, *a, 0.0))
+        .collect()
+}
+
+const VERT: [&str; 4] = ["CU", "CD", "CL", "CR"];
+
+#[test]
+fn n1_four_verticals_end_the_cycle_at_or_under_190() {
+    let until = Until::VerticalsAtOrUnder {
+        deg: POISE_START_DEG,
+    };
+    let run = run_at(vec![cycle(&VERT, until)], 0, 1.0, &VERT);
+    let now = T0 + 3.0 * H;
+    let a = visits(
+        0,
+        &[("CU", 195.0), ("CD", 191.0), ("CL", 189.0), ("CR", 186.0)],
+        2.0,
+    );
+    assert_eq!(next(&run, now, &a), Next::Running(0), "mean 190.25°");
+    let b = visits(
+        0,
+        &[("CU", 192.0), ("CD", 191.0), ("CL", 189.0), ("CR", 187.0)],
+        2.0,
+    );
+    assert_eq!(next(&run, now, &b), Next::End(0), "mean 189.75°");
+    // The same visits read from another step don't end this one.
+    let other: Vec<Read> = b.iter().map(|r| Read { step: 5, ..*r }).collect();
+    assert_eq!(next(&run, now, &other), Next::Running(0));
+}
+
+#[test]
+fn n2_one_position_reads_its_last_three_stretches() {
+    let until = Until::VerticalsAtOrUnder { deg: 190.0 };
+    let run = run_at(vec![cycle(&["CL"], until)], 0, 1.0, &["CL"]);
+    let now = T0 + 3.0 * H;
+    let at = |amps: [f64; 3]| -> Vec<Read> {
+        // An older, higher stretch first: only the last three count.
+        std::iter::once(read(0, "CL", 1.5, 300.0, 230.0, 0.0))
+            .chain(visits(
+                0,
+                &[("CL", amps[0]), ("CL", amps[1]), ("CL", amps[2])],
+                2.0,
+            ))
+            .collect()
+    };
+    assert_eq!(next(&run, now, &at([191.0, 190.0, 189.0])), Next::End(0));
+    assert_eq!(
+        next(&run, now, &at([191.0, 190.0, 190.0])),
+        Next::Running(0)
+    );
+    // Two stretches only: not read yet.
+    let two = visits(0, &[("CL", 150.0), ("CL", 150.0)], 2.0);
+    assert_eq!(next(&run, now, &two), Next::Running(0));
+}
+
+#[test]
+fn n3_two_verticals_read_two_visits_each_never_three_mixed() {
+    let until = Until::VerticalsAtOrUnder { deg: 190.0 };
+    let run = run_at(vec![cycle(&["CL", "CR"], until)], 0, 1.0, &["CL", "CR"]);
+    let r = visits(
+        0,
+        &[("CL", 200.0), ("CR", 184.0), ("CL", 196.0), ("CR", 182.0)],
+        2.0,
+    );
+    // (198 + 183) / 2 = 190.5°; the last three mixed would be 187.3°.
+    assert_eq!(next(&run, T0 + 3.0 * H, &r), Next::Running(0));
+    assert_eq!(until::mean_amplitude(&[p("CL"), p("CR")], &r), Some(190.5));
+}
+
+#[test]
+fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
+    let steps = vec![
+        cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
+        Step::dynamic_poise(16),
+    ];
+    let mut run = run_at(steps, 0, 1.0, &VERT);
+    run.end(0, &utc(30.0), None).unwrap();
+    let now = T0 + 30.0 * H;
+    let at = |m: f64| {
+        visits(
+            0,
+            &[("CU", m + 1.0), ("CD", m - 1.0), ("CL", m), ("CR", m)],
+            29.0,
+        )
+    };
+    assert_eq!(
+        next(&run, now, &at(149.9)),
+        Next::Skip {
+            step: 1,
+            mean_deg: 149.9
+        }
+    );
+    assert_eq!(next(&run, now, &at(150.0)), Next::Start(1));
+    // No vertical visit yet: no skip test.
+    assert_eq!(next(&run, now, &[]), Next::Start(1));
+    // A skipped step reads as such, and the plan goes on past it.
+    run.skip(1, &utc(30.0), 149.9).unwrap();
+    assert_eq!(
+        row_state(&run, 1, now),
+        Some(RowState::Skipped { mean_deg: 149.9 })
+    );
+    assert_eq!(
+        words::row_state_utc(RowState::Skipped { mean_deg: 149.9 }),
+        "Skipped: the verticals averaged 149.9°, under 150°"
+    );
+    assert_eq!(next(&run, now, &[]), Next::Done);
+}
+
+/// A Positions Test at full wind, then a Cycle through DU CL CR until it
+/// has fallen 40°, begun at 1 h.
+fn fallen_run() -> Run {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        cycle(&["DU", "CL", "CR"], Until::FallenBy { deg: 40.0 }),
+    ];
+    run_at(steps, 1, 1.0, &["DU", "CL", "CR"])
+}
+
+#[test]
+fn n5_fallen_by_reads_each_position_against_its_full_wind_visit() {
+    let run = fallen_run();
+    let now = T0 + 20.0 * H;
+    let reference = visits(0, &[("DU", 300.0), ("CL", 270.0), ("CR", 265.0)], 0.1);
+    let at = |du: f64, cl: f64, cr: f64| -> Vec<Read> {
+        reference
+            .iter()
+            .copied()
+            .chain(visits(1, &[("DU", du), ("CL", cl), ("CR", cr)], 19.0))
+            .collect()
+    };
+    assert_eq!(next(&run, now, &at(260.0, 231.0, 225.0)), Next::Running(1));
+    assert_eq!(next(&run, now, &at(260.0, 230.0, 225.0)), Next::End(1));
+    // A reference that began 2.1 h after the wind is none: the row names
+    // the position, and the step runs on.
+    let late: Vec<Read> = std::iter::once(read(0, "DU", 2.1, 300.0, 300.0, 0.0))
+        .chain(at(200.0, 200.0, 200.0).into_iter().skip(1))
+        .collect();
+    assert_eq!(next(&run, now, &late), Next::Running(1));
+    assert_eq!(
+        until::fall(&[p("DU"), p("CL"), p("CR")], &late, T0, now),
+        until::Fall::NoReference(p("DU"))
+    );
+    assert_eq!(
+        words::waiting(&run, 1, &late, now, PositionNames::Crown).as_deref(),
+        Some("Step 2 waits: no full-wind reading in DU, so it runs until the watch stops")
+    );
+    assert_eq!(
+        words::waiting(&run, 1, &at(260.0, 231.0, 225.0), now, PositionNames::Crown).as_deref(),
+        Some("Step 2 waits: amplitude 40° below full wind, ends at 40°")
+    );
+}
+
+/// Six positions at 5 min each from 1 h for `cycles` cycles, amplitude
+/// falling `amp_per_h` from 280°, rate drifting `rate_per_h` from 0,
+/// each position offset from the others.
+fn six(cycles: usize, amp_per_h: f64, rate_per_h: f64) -> Vec<Read> {
+    let codes = ["DU", "DD", "CD", "CL", "CU", "CR"];
+    (0..cycles * 6)
+        .map(|k| {
+            let h = 1.0 + k as f64 * 300.0 / H;
+            let off = (k % 6) as f64 * 7.0;
+            read(
+                0,
+                codes[k % 6],
+                h,
+                300.0,
+                280.0 - off - amp_per_h * (h - 1.0),
+                rate_per_h * (h - 1.0) + off,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn n6_steady_compares_two_half_hour_windows() {
+    let codes = ["DU", "DD", "CD", "CL", "CU", "CR"];
+    let run = run_at(vec![cycle(&codes, Until::Steady)], 0, 1.0, &codes);
+    let now = T0 + 5.0 * H;
+    // Falling 8°/h, rate flat: met at the end of the second window, not
+    // a visit before.
+    assert_eq!(next(&run, now, &six(2, 8.0, 0.0)), Next::End(0));
+    let short: Vec<Read> = six(2, 8.0, 0.0)[..11].to_vec();
+    assert_eq!(next(&run, now, &short), Next::Running(0));
+    assert_eq!(
+        words::waiting(&run, 0, &short, now, PositionNames::Crown).as_deref(),
+        Some("Step 1 waits: not steady yet, 55 of 60 min")
+    );
+    // Falling 12°/h: not met.
+    assert_eq!(next(&run, now, &six(2, 12.0, 0.0)), Next::Running(0));
+    assert_eq!(
+        words::waiting(&run, 0, &six(2, 12.0, 0.0), now, PositionNames::Crown).as_deref(),
+        Some("Step 1 waits: not steady yet, amplitude \u{2212}12°/h, rate 0.0 s/d per hour")
+    );
+    // Rate drifting 3 s/d per hour, amplitude flat: not met.
+    assert_eq!(next(&run, now, &six(2, 0.0, 3.0)), Next::Running(0));
+    // A visit cut by a pause in the first window restarts the count.
+    let mut paused = six(2, 8.0, 0.0);
+    paused[2].whole = false;
+    assert_eq!(next(&run, now, &paused), Next::Running(0));
+    assert!(words::waiting(&run, 0, &paused, now, PositionNames::Crown)
+        .unwrap()
+        .starts_with("Step 1 waits: not steady yet: restarted after a pause at 1.2 h"));
+    // Three cycles after it, it is met again.
+    paused.extend(six(4, 8.0, 0.0).into_iter().skip(12).map(|r| Read {
+        from_unix: r.from_unix,
+        ..r
+    }));
+    assert_eq!(next(&run, now, &paused), Next::End(0));
+}
+
+#[test]
+fn n7_a_position_offset_is_no_fall_and_no_drift() {
+    // CL 30° under DU, nothing changing in time.
+    let flat: Vec<Read> = (0..24)
+        .map(|k| {
+            let (c, a) = if k % 2 == 0 {
+                ("DU", 280.0)
+            } else {
+                ("CL", 250.0)
+            };
+            read(0, c, 0.1 + k as f64 * 300.0 / H, 300.0, a, 2.0)
+        })
+        .collect();
+    let ps = [p("DU"), p("CL")];
+    assert_eq!(
+        until::fall(&ps, &flat, T0, T0 + 3.0 * H),
+        until::Fall::By(0.0)
+    );
+    assert_eq!(
+        until::steadiness(2, &flat),
+        until::Steadiness::Drift {
+            amplitude_per_h: 0.0,
+            rate_per_h: 0.0
+        }
+    );
+}
+
+#[test]
+fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
+    let steps = vec![
+        cycle(&["CL"], Until::ForH { h: 30.0 }),
+        cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
+        Step::dynamic_poise(8),
+    ];
+    let mut run = run_at(steps, 0, 0.0, &["CL"]);
+    // Any number of hours, past 24.
+    assert_eq!(next(&run, T0 + 29.9 * H, &[]), Next::Running(0));
+    assert_eq!(next(&run, T0 + 30.0 * H, &[]), Next::End(0));
+    run.end(0, &utc(30.0), None).unwrap();
+    run.begin(1, &utc(30.0), &VERT.map(p)).unwrap();
+    // The watch stops before the verticals reach the line: the plan ends,
+    // and the row says why.
+    run.end_stopped(1, &utc(41.2), None).unwrap();
+    assert_eq!(next(&run, T0 + 42.0 * H, &[]), Next::Done);
+    let state = row_state(&run, 1, T0 + 42.0 * H).unwrap();
+    assert_eq!(
+        words::row_state_utc(state),
+        "Stopped at 41.2 h, before the verticals averaged 190°"
+    );
+    assert_eq!(
+        row_state(&run, 2, T0 + 42.0 * H),
+        Some(RowState::NeverStarts)
+    );
+}
+
+#[test]
+fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
+    let v = |pos: &str, from: f64, to: Option<f64>| Visit {
+        position: pos.into(),
+        from_s: from,
+        measure_from_s: from + 20.0,
+        to_s: to,
+    };
+    // Three positions: closed visits read from the end of their Settle;
+    // one cut short by a lost turn, one with a pause in it, isn't whole;
+    // the open one isn't read.
+    let visits = [
+        v("DU", 0.0, Some(320.0)),
+        v("CL", 330.0, Some(500.0)),
+        v("CR", 510.0, Some(830.0)),
+        v("DU", 840.0, None),
+    ];
+    let pauses = [Pause {
+        from_s: 600.0,
+        to_s: 640.0,
+    }];
+    let s = until::spans(&visits, 3, 300.0, &pauses, 2000.0);
+    let got: Vec<(&str, f64, f64, bool)> = s
+        .iter()
+        .map(|s| (s.position.as_str(), s.from_s, s.to_s, s.whole))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("DU", 20.0, 320.0, true),
+            ("CL", 350.0, 500.0, false),
+            ("CR", 530.0, 830.0, false)
+        ]
+    );
+    // One position: its one visit's whole stretches after the Settle.
+    let one = until::spans(&[v("CL", 0.0, None)], 1, 300.0, &pauses, 1000.0);
+    let got: Vec<(f64, bool)> = one.iter().map(|s| (s.from_s, s.whole)).collect();
+    assert_eq!(got, [(20.0, true), (320.0, false), (620.0, false)]);
+}
+
+#[test]
+fn needs_reference_names_a_position_no_step_visits_within_2_h() {
+    let list = [p("DU"), p("CL"), p("CR")];
+    let fallen = cycle(&["DU", "CU"], Until::FallenBy { deg: 70.0 });
+    let plan = |steps: Vec<Step>| Plan {
+        name: "x".into(),
+        steps,
+    };
+    // A first Cycle visits its own positions at once.
+    assert_eq!(needs_reference(&plan(vec![fallen.clone()]), 0, &list), None);
+    // After 30 h on CL, neither DU nor CU is visited in time.
+    let late = plan(vec![
+        cycle(&["CL"], Until::ForH { h: 30.0 }),
+        fallen.clone(),
+    ]);
+    assert_eq!(needs_reference(&late, 1, &list), Some(p("DU")));
+    // A Positions Test at full wind covers DU, not CU.
+    let test = plan(vec![
+        Step::positions_test(Wind::FullWind),
+        cycle(&["CL"], Until::ForH { h: 30.0 }),
+        fallen.clone(),
+    ]);
+    assert_eq!(needs_reference(&test, 2, &list), Some(p("CU")));
+    // A step of no known length before it: nothing is sure.
+    let unknown = plan(vec![
+        cycle(&["CL"], Until::Steady),
+        cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
+    ]);
+    assert_eq!(needs_reference(&unknown, 1, &list), Some(p("DU")));
+    assert_eq!(
+        words::needs_reference(p("DU"), PositionNames::Crown),
+        "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU."
+    );
+}
+
+#[test]
+fn old_hold_and_run_down_steps_load_as_cycles() {
+    let text = r#"{"name":"Old","steps":[
+        {"kind":"positions-test","wind":"full-wind"},
+        {"kind":"hold-a-position","position":"CL","for_s":7200},
+        {"kind":"hold-a-position","position":"DU"},
+        {"kind":"run-down","positions":"cycle-six"}]}"#;
+    let plan: Plan = serde_json::from_str(text).unwrap();
+    assert_eq!(
+        plan.steps,
+        [
+            Step::positions_test(Wind::FullWind),
+            cycle(&["CL"], Until::ForH { h: 2.0 }),
+            cycle(&["DU"], Until::HoursAfterWind { h: 24.0 }),
+            Step::cycle(RunDownPositions::CycleSix, Until::Stops),
+        ]
+    );
+    assert_eq!(
+        plan.steps[0].timings(),
+        (crate::take::SETTLE_S, EACH_POSITION_S)
+    );
+    // Written back in today's form, it reads the same.
+    let again: Plan = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+    assert_eq!(again, plan);
+}
+
+#[test]
+fn a_cycle_keeps_its_until_its_note_and_its_timings_in_this_form() {
+    let step = Step::Cycle {
+        positions: RunDownPositions::CycleSix,
+        until: Until::Continue,
+        note: "Rewind it fully".into(),
+        settle_s: 30.0,
+        each_s: 600.0,
+    };
+    let text = serde_json::to_string(&step).unwrap();
+    assert_eq!(
+        text,
+        r#"{"kind":"cycle","positions":"cycle-six","until":{"kind":"continue"},"note":"Rewind it fully","settle_s":30.0,"each_s":600.0}"#
+    );
+    let fallen = cycle(&["CL"], Until::FallenBy { deg: 70.0 });
+    assert_eq!(
+        serde_json::to_string(&fallen).unwrap(),
+        r#"{"kind":"cycle","positions":{"one":"CL"},"until":{"kind":"fallen-by","deg":70.0},"settle_s":20.0,"each_s":60.0}"#
+    );
+    // An Until needs a number over 0, and each step a time in each
+    // position over 0.
+    let bad = |s: Step| {
+        Plan {
+            name: "x".into(),
+            steps: vec![s],
+        }
+        .check()
+        .is_err()
+    };
+    assert!(bad(cycle(&["CL"], Until::ForH { h: 0.0 })));
+    assert!(bad(cycle(&["CL"], Until::FallenBy { deg: f64::NAN })));
+    assert!(bad(Step::PositionsTest {
+        wind: Wind::FullWind,
+        settle_s: 20.0,
+        each_s: 0.0
+    }));
+    assert!(bad(cycle(&["XX"], Until::Stops)));
+}
+
+#[test]
+fn a_cycles_settings_line_says_its_positions_and_its_until() {
+    let n = PositionNames::Crown;
+    let line = |s: Step| words::settings_line(&s, n);
+    assert_eq!(line(cycle(&["CL"], Until::ForH { h: 30.0 })), "CL for 30 h");
+    assert_eq!(
+        line(cycle(&["CL"], Until::VerticalsAtOrUnder { deg: 190.0 })),
+        "CL until it is under 190°"
+    );
+    assert_eq!(
+        line(cycle(
+            &["CL", "DU"],
+            Until::VerticalsAtOrUnder { deg: 190.0 }
+        )),
+        "Cycle CL DU until the verticals average 190°"
+    );
+    assert_eq!(
+        line(Step::cycle(RunDownPositions::CycleSix, Until::Stops)),
+        "Cycle DU DD CD CL CU CR until it stops"
+    );
+    assert_eq!(
+        line(cycle(&["DU", "CL"], Until::FallenBy { deg: 70.0 })),
+        "Cycle DU CL until it has fallen 70°"
+    );
+}
