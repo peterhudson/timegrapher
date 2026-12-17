@@ -606,7 +606,7 @@ impl TimegrapherApp {
             }
         }
         let grid_h = ui.available_height() - 60.0;
-        egui::ScrollArea::vertical()
+        theme::scroll(egui::ScrollArea::vertical())
             .max_height(grid_h)
             .auto_shrink([false, true])
             .show(ui, |ui| {
