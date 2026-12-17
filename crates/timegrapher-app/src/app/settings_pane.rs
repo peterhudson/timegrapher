@@ -471,44 +471,22 @@ impl TimegrapherApp {
             self.stands.setup = None;
             return;
         };
-        let screen = ctx.content_rect();
-        let size = Vec2::new(
-            (screen.width() - 24.0).clamp(320.0, 1100.0),
-            (screen.height() - 64.0).clamp(240.0, SETTINGS_MAX_H),
-        );
+        // The window filled as Set Up fills it, one inset for both.
+        let window = ctx.content_rect();
+        let inner = window.shrink(theme::inset(window.width()));
+        let frame = egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(20));
+        let room = inner.size() - frame.total_margin().sum();
         let mut done = false;
-        let modal = theme::sheet(egui::Id::new("settings")).show(ctx, |ui| {
-            ui.set_width(size.x);
-            ui.set_height(size.y);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Settings").strong().size(16.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(theme::primary(ui, "Done"))
-                        .on_hover_text("Close Settings")
-                        .clicked()
-                    {
-                        done = true;
-                    }
-                });
-            });
-            ui.separator();
-            ui.horizontal_top(|ui| {
-                let h = ui.available_height();
-                let down = egui::Layout::top_down(egui::Align::Min);
-                let side = settings_window::sidebar_w(ui, SETTINGS_SIDEBAR_W);
-                ui.allocate_ui_with_layout(Vec2::new(side, h), down, |ui| {
-                    ui.set_min_size(Vec2::new(side, h));
-                    settings_window::sidebar(ui, &mut tab);
-                });
+        let modal = theme::sheet(egui::Id::new("settings"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_min_size(room);
+                ui.set_max_size(room);
+                done = settings_header(ui, &mut tab, room.x);
                 ui.separator();
-                let rest = Vec2::new(ui.available_width(), h);
-                ui.allocate_ui_with_layout(rest, down, |ui| {
-                    ui.set_min_size(rest);
-                    self.settings_category(ui, tab);
-                });
+                ui.add_space(8.0);
+                self.settings_category(ui, tab);
             });
-        });
         self.settings_last = tab;
         self.settings_tab = (!done && !modal.should_close()).then_some(tab);
         self.forget_dialog(ctx);
@@ -516,76 +494,24 @@ impl TimegrapherApp {
         self.stand_setup_dialog(ctx);
     }
 
-    /// The category picked in Settings, under its name.
+    /// The page picked in Settings.
     fn settings_category(&mut self, ui: &mut egui::Ui, tab: Tab) {
-        let name = settings_window::TABS
-            .iter()
-            .find(|t| t.0 == tab)
-            .map_or("", |t| t.2);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(name).strong().size(16.0));
-            match tab {
-                Tab::Stations => {
-                    theme::help(ui, "Stations", help::STATIONS);
-                }
-                Tab::QuartzCorrection => {
-                    theme::help(ui, "Quartz Correction", settings_window::QUARTZ_HELP);
-                }
-                Tab::WatchesFolder => {
-                    theme::help(ui, "Watches Folder", settings_window::LIBRARY_HELP);
-                }
-                Tab::Calibres => {
-                    // New Custom Calibre…, the page's one action, is at the
-                    // right of the search over the table.
-                    theme::help(ui, "Calibres", calibre_ui::MANAGE_HELP);
-                }
-                Tab::General => {}
-            }
-        });
-        ui.add_space(6.0);
         match tab {
             Tab::General => settings_page(ui, "general settings", |ui| {
                 self.general_settings(ui);
             }),
+            // Today's page, in a column of its own in the middle, with
+            // Quartz Correction under it (#3240).
             Tab::Stations => settings_page(ui, "stations settings", |ui| {
-                self.stations_page(ui);
-            }),
-            Tab::QuartzCorrection => settings_page(ui, "quartz correction settings", |ui| {
-                let listening = self.listening_kept();
-                let names = self.kept_row_names();
-                let timing = self.clock_timing();
-                match settings_window::quartz_section(
-                    ui,
-                    &self.kept_clocks,
-                    &names,
-                    listening.as_ref(),
-                    timing.as_ref(),
-                ) {
-                    Some(settings_window::QuartzAct::Forget(kept)) => {
-                        self.forget_ask = Some(kept);
-                    }
-                    Some(settings_window::QuartzAct::Keep) => {
-                        self.keep_clock();
-                        self.kept_clocks = clockstore::ClockStore::load();
-                    }
-                    None => {}
-                }
-            }),
-            Tab::WatchesFolder => settings_page(ui, "watches folder settings", |ui| {
-                let root = self.library_root();
-                let refused = self.move_refusal();
-                let act = settings_window::library_section(
-                    ui,
-                    root.as_deref(),
-                    &self.library,
-                    self.library_moving.as_ref().map(|(to, _)| to.as_path()),
-                    self.library_dir.is_some(),
-                    self.take_writing().as_deref(),
-                    refused,
-                );
-                if let Some(act) = act {
-                    self.library_action(act);
-                }
+                let w = ui.available_width().min(theme::GROUP_W);
+                ui.horizontal_top(|ui| {
+                    ui.add_space((ui.available_width() - w) / 2.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(w);
+                        self.stations_page(ui);
+                        self.quartz_group(ui);
+                    });
+                });
             }),
             Tab::Calibres => {
                 let current = self.bench.take.calibre.clone();
@@ -596,22 +522,60 @@ impl TimegrapherApp {
         }
     }
 
-    /// Settings > Stations > Hearing (Hugh on #2236): the output the
-    /// microphone is heard on, and how loud. The Listen card's headphones
-    /// icon switches it.
+    /// Quartz Correction: each input's kept clock, with Forget, and the
+    /// one listening as it is timed, with Keep.
+    fn quartz_group(&mut self, ui: &mut egui::Ui) {
+        theme::group_title(
+            ui,
+            "Quartz Correction",
+            None,
+            Some(settings_window::QUARTZ_HELP),
+        );
+        let listening = self.listening_kept();
+        let names = self.kept_row_names();
+        let timing = self.clock_timing();
+        match settings_window::quartz_section(
+            ui,
+            &self.kept_clocks,
+            &names,
+            listening.as_ref(),
+            timing.as_ref(),
+        ) {
+            Some(settings_window::QuartzAct::Forget(kept)) => {
+                self.forget_ask = Some(kept);
+            }
+            Some(settings_window::QuartzAct::Keep) => {
+                self.keep_clock();
+                self.kept_clocks = clockstore::ClockStore::load();
+            }
+            None => {}
+        }
+    }
+
+    /// Settings › General › Headphones (Hugh on #2236; moved, #3240):
+    /// the output the station on show is heard on, and how loud: one
+    /// choice for the app. The Listen card's headphones icon switches it.
     pub(super) fn hearing_group(&mut self, ui: &mut egui::Ui) {
         let hearing = &mut self.bench.recording.hearing;
         hearing.list_outputs(false);
-        theme::group(ui, "Hearing", None, |g| {
-            g.row_under(
+        theme::wide_group(ui, "Headphones", None, |g| {
+            // As wide as the output's name needs, at the right of its row.
+            let shown = hearing.output_label(hearing.output.as_deref());
+            let font = egui::TextStyle::Button.resolve(g.ui.style());
+            let named =
+                g.ui.fonts_mut(|f| f.layout_no_wrap(shown, font, egui::Color32::WHITE).size().x);
+            let menu_w = named + g.ui.spacing().icon_width + OUTPUT_MENU_PAD;
+            g.icon_row(
+                theme::Icon::Headphones,
                 "Output",
-                theme::Caption::Text(SPEAKERS_WORDS),
+                theme::Caption::Text(HEARD_WORDS),
                 OUTPUT_HINT,
                 |ui| {
-                    output_menu(ui, hearing, ui.available_width());
+                    output_menu(ui, hearing, menu_w);
                 },
             );
-            g.row(
+            g.icon_row(
+                theme::Icon::Wave,
                 "Volume",
                 theme::Caption::Text("How loud you hear it. The readings don't change."),
                 VOLUME_HINT,
@@ -678,150 +642,13 @@ impl TimegrapherApp {
         }
     }
 
-    /// Settings › General › Position Names (#1994): which of four
-    /// conventions names the positions on screen and in reports. Saved
-    /// takes keep their stable codes whichever is chosen.
-    fn position_names_row(&mut self, ui: &mut egui::Ui) {
-        use super::position::Names;
-        let hints: Vec<String> = Names::ALL
-            .iter()
-            .map(|n| format!("{}.", n.example()))
-            .collect();
-        let choices: Vec<(Names, &str, &str)> = Names::ALL
-            .iter()
-            .zip(&hints)
-            .map(|(n, h)| (*n, n.title(), h.as_str()))
-            .collect();
-        let caption = format!(
-            "{}. Saved takes keep the same codes whichever is chosen.",
-            self.position_names.example()
-        );
-        let hint = "How positions are named on the card, in the tables, charts and strip, \
-                    and in reports. Every name is still understood when typed, and a \
-                    position's hover gives its other names.";
-        theme::group(ui, "Positions", None, |g| {
-            g.row(
-                "Position Names",
-                theme::Caption::Text(&caption),
-                hint,
-                |ui| {
-                    theme::segmented(ui, &mut self.position_names, &choices);
-                },
-            );
-        });
-        super::position::set_names(ui.ctx(), self.position_names);
-    }
-
-    /// Settings' General section: how the app looks, listening, and
-    /// whether it asks about updates, as grouped rows.
-    pub(super) fn general_settings(&mut self, ui: &mut egui::Ui) {
-        let mut t = ui.ctx().options(|o| o.theme_preference);
-        theme::group(ui, "Appearance", None, |g| {
-            g.row(
-                "Appearance",
-                theme::Caption::Text("Auto follows the system's light or dark mode."),
-                "How the app looks: light, dark, or as the system is set",
-                |ui| {
-                    theme::segmented(
-                        ui,
-                        &mut t,
-                        &[
-                            (
-                                egui::ThemePreference::System,
-                                "Auto",
-                                "Follow the system's light or dark setting",
-                            ),
-                            (egui::ThemePreference::Light, "Light", "Always light"),
-                            (egui::ThemePreference::Dark, "Dark", "Always dark"),
-                        ],
-                    );
-                },
-            );
-        });
-        if t != ui.ctx().options(|o| o.theme_preference) {
-            ui.ctx().set_theme(t);
-            self.theme = t;
-        }
-        self.position_names_row(ui);
-        let awake = self.awake_words();
-        theme::group(ui, "Listening", None, |g| {
-            let hint = "Start listening to the microphone as soon as the app opens, for the \
-                        watch on the stand. Off, Listen on the Listen card starts it.";
-            g.row(
-                "Listen When the App Opens",
-                theme::Caption::Text("Off: press Listen on the Listen card to start."),
-                hint,
-                |ui| theme::switch(ui, &mut self.listen_at_open).on_hover_text(hint),
-            );
-            let mut hint = "While listening, stop the computer going to sleep on its own, so \
-                            a long take isn't cut short. The screen can still lock and switch \
-                            off."
-                .to_string();
-            if let Some((_, said)) = &awake {
-                hint = format!("{hint}\n\n{said}");
-            }
-            let hint = hint.as_str();
-            g.row(
-                "Keep Awake",
-                match &awake {
-                    Some((w, _)) => theme::Caption::Alert(theme::Alert::Warning, w),
-                    None if self.keep_awake => theme::Caption::Text(
-                        "While listening, the computer doesn't sleep on its own. The screen \
-                         can still lock.",
-                    ),
-                    None => theme::Caption::Text(
-                        "Off: the computer can sleep while listening, except in a Power \
-                         Reserve Test.",
-                    ),
-                },
-                hint,
-                |ui| theme::switch(ui, &mut self.keep_awake).on_hover_text(hint),
-            );
-            self.no_beat_row(g);
-        });
-        theme::group(ui, "After Saving", None, |g| {
-            let hint = "A command of your own, run each time a take is saved with listening \
-                        stopped: for another program that keeps your takes, such as a \
-                        shop's records. The take's folder is added as its last argument and \
-                        is in TIMEGRAPHER_TAKE. What it exits with, a failure included, \
-                        goes only to the app's log. Empty runs nothing.";
-            g.row_under(
-                "Run After Saving a Take",
-                theme::Caption::Text("The take's folder is added as the last argument."),
-                hint,
-                |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.after_save_command)
-                            .hint_text("No command")
-                            .desired_width(f32::INFINITY),
-                    )
-                    .on_hover_text(hint)
-                },
-            );
-        });
-        theme::group(ui, "Updates", None, |g| {
-            let hint =
-                "Ask GitHub whether a newer Open Timegrapher is published each time the app \
-                        starts, and say so if there is. It sends no account or identifier, and \
-                        nothing installs itself. Help > Check for Updates… asks now.";
-            g.row(
-                "Check for Updates at Start",
-                theme::Caption::Text(
-                    "Asks GitHub once per start. Sends no account or identifier; installs \
-                     nothing.",
-                ),
-                hint,
-                |ui| theme::switch(ui, &mut self.check_at_start).on_hover_text(hint),
-            );
-        });
-    }
-
     /// Settings > General > Listening > Stop With No Beat (#1934): its
     /// switch, then its minutes box, dimmed while the switch is off.
-    fn no_beat_row(&mut self, g: &mut theme::Group<'_>) {
+    pub(super) fn no_beat_row(&mut self, g: &mut theme::Group<'_>) {
         let (hint, caption) = no_beat_words(self.no_beat_stop, self.no_beat_stop_min);
         let hint = hint.as_str();
-        g.row(
+        g.icon_row(
+            theme::Icon::Stop,
             "Stop With No Beat",
             theme::Caption::Text(&caption),
             hint,
@@ -1164,6 +991,71 @@ impl TimegrapherApp {
     }
 }
 
+/// Settings' header, `w` wide: its title at the left (left out below
+/// [`theme::SHEET_NARROW`]), the tabs in the middle, the page's "?" and
+/// Done at the right. True when Done is pressed.
+fn settings_header(ui: &mut egui::Ui, tab: &mut Tab, w: f32) -> bool {
+    use egui::{Align, Layout};
+    let mut done = false;
+    let h = 34.0;
+    let (row, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+    if ui.ctx().content_rect().width() >= theme::SHEET_NARROW {
+        put_in(ui, row, Layout::left_to_right(Align::Center), &mut |ui| {
+            ui.label(RichText::new("Settings").strong().size(17.0));
+        });
+    }
+    // The tabs in the middle, at the width they took last frame.
+    let id = egui::Id::new("settings tabs w");
+    let was: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(0.0);
+    let middle = egui::Rect::from_center_size(row.center(), Vec2::new(was, h));
+    let mut took = was;
+    put_in(
+        ui,
+        middle,
+        Layout::left_to_right(Align::Center),
+        &mut |ui| {
+            took = settings_window::tab_bar(ui, tab).1;
+        },
+    );
+    if (took - was).abs() > TABS_W_MOVED {
+        ui.ctx().data_mut(|d| d.insert_temp(id, took));
+        ui.ctx().request_repaint();
+    }
+    put_in(ui, row, Layout::right_to_left(Align::Center), &mut |ui| {
+        if ui
+            .add(theme::primary(ui, "Done"))
+            .on_hover_text("Close Settings")
+            .clicked()
+        {
+            done = true;
+        }
+        match *tab {
+            Tab::Stations => {
+                theme::help(ui, "Stations", help::STATIONS);
+            }
+            Tab::Calibres => {
+                theme::help(ui, "Calibres", calibre_ui::MANAGE_HELP);
+            }
+            Tab::General => {}
+        }
+    });
+    done
+}
+
+/// How far the tabs' width can move before they are laid again.
+const TABS_W_MOVED: f32 = 0.5;
+
+/// `add` laid out as `layout` in `rect`.
+fn put_in(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    layout: egui::Layout,
+    add: &mut dyn FnMut(&mut egui::Ui),
+) {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+    add(&mut child);
+}
+
 /// A Settings page, `salt` its scroll's name: it scrolls only on a
 /// screen too short for it (#2965). How tall its content is and how tall
 /// the room it has are kept as [`SettingsFit`], for the tests.
@@ -1190,13 +1082,18 @@ pub(super) struct SettingsFit {
     pub(super) room_h: f32,
 }
 
-/// Settings > Stations > Hearing's Output caption, and the warning in
-/// the headphones icon's hover (Hugh on #2236).
+/// The Reduce USB Whine caption, and the warning in the headphones
+/// icon's hover (Hugh on #2236).
 pub(super) const WHINE_WORDS: &str =
     "Headphones hear the reduction once Listen finds the whine. Readings use it from the next Listen.";
 pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
-const SPEAKERS_WORDS: &str = "Speakers near the microphone are heard too: use headphones.";
-const OUTPUT_HINT: &str = "Where you hear the microphone";
+/// Room in the Output menu beside its name and arrow.
+const OUTPUT_MENU_PAD: f32 = 24.0;
+
+/// Settings › General › Headphones' Output caption (#3240).
+const HEARD_WORDS: &str = "You hear the station on show.";
+const OUTPUT_HINT: &str = "Where you hear the microphone of the station on show. Speakers near \
+                           the microphone are heard too: use headphones.";
 const VOLUME_HINT: &str = "How loud you hear the microphone";
 
 /// The Output menu, `w` wide: the system's own output, then each other
@@ -1266,8 +1163,7 @@ pub(super) fn no_beat_words(on: bool, min: u32) -> (String, String) {
     );
     let caption = if on {
         format!(
-            "Listening stops by itself {} min after the last beat heard, never before the \
-             first.",
+            "Stops {} min after the last beat heard.",
             power_reserve::no_beat_stop_min(min)
         )
     } else {

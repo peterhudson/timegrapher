@@ -81,16 +81,24 @@ pub fn started_parts(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> (Strin
     let run = g.run(e);
     let mark = if shown_open(e, g, cx) { "⏷" } else { "⏵" };
     let running = cx.plans_running.iter().any(|id| id == run.id());
-    (
-        format!("{mark} {}", started(e, g)),
-        words::group_tags(run, running, cx.now_unix),
-    )
+    let mut tags = words::group_tags(run, running, cx.now_unix);
+    // Closed, its takes are hidden: a flagged one shows on the run (#3053,
+    // Hugh 186).
+    let flagged = g.takes.iter().any(|&i| !e.takes[i].stand_notes.is_empty());
+    if flagged && !shown_open(e, g, cx) {
+        // First, as on a take (Hugh 186).
+        tags = match tags.is_empty() {
+            true => super::STAND_FAULT.to_string(),
+            false => format!("{} · {tags}", super::STAND_FAULT),
+        };
+    }
+    (format!("{mark} {}", started(e, g)), tags)
 }
 
 /// The width, by `text_w`, of the longest word in `e`'s plan names: so
 /// much Position needs before Started's tags get room, for a name to
-/// wrap only between words; the tags then end in "…" (Walter 202 at
-/// 1000).
+/// wrap only between words; the tags then give way, whole (Walter 202 at
+/// 1000, Hugh 186).
 pub fn longest_word(e: &WatchEntry, text_w: impl Fn(&str) -> f32) -> f32 {
     (groups(e).map(|g| name(e, &g)))
         .flat_map(|n| n.split_whitespace().map(&text_w).collect::<Vec<_>>())
@@ -142,7 +150,9 @@ pub fn plan_row(
     // Started keeps its date whole first, cut short only when it alone
     // doesn't fit, as a take's.
     let (date, tags) = started_parts(e, g, cx);
-    cells[0] = fit_text(ui.ctx(), &date, widths[0] - 18.0, &font, pal.text);
+    let small = |t: &str| text_width(ui.ctx(), t, 11.0, pal.text);
+    let keep = super::stand_fault_room(&tags, small);
+    cells[0] = fit_text(ui.ctx(), &date, widths[0] - 18.0 - keep, &font, pal.text);
     draw_cells(
         ui,
         rect,

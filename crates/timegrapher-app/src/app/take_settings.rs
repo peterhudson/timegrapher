@@ -93,6 +93,10 @@ pub(super) struct TakeSettings {
     /// session file keeps it (#3062): set as a plan's step begins its take,
     /// read from a take opened, none for any other.
     pub(super) plan_link: Option<timegrapher_core::plan::PlanLink>,
+    /// The notes a motorised stand kept with the take opened, on readings
+    /// it flagged (#3053), as its session file's entries keep them, in
+    /// their order: under its table again. None for any other take.
+    pub(super) stand_notes: Vec<String>,
 }
 
 impl Default for TakeSettings {
@@ -127,6 +131,7 @@ impl Default for TakeSettings {
             rev: Revision::default(),
             masks_let_go: false,
             plan_link: None,
+            stand_notes: Vec::new(),
         }
     }
 }

@@ -195,6 +195,9 @@ pub(crate) struct StandSetup {
     missed: Vec<String>,
     /// My stand is built differently chosen: Which Motor leads to Teach.
     differently: bool,
+    /// Opened because the person said the stand doesn't match its
+    /// drawing: it goes straight to Match.
+    rematch: bool,
     /// The positions to teach, each saved or not yet.
     taught: Vec<TaughtRow>,
 }
@@ -313,6 +316,7 @@ impl StandSetup {
             outside: None,
             missed: Vec::new(),
             differently: false,
+            rematch: false,
             taught: Vec::new(),
         };
         (sheet, asked, answered)
@@ -354,6 +358,7 @@ impl StandSetup {
                     // moves; a twin's motors are copied.
                     match (self.step, self.twin.clone()) {
                         (Step::Outside, _) => self.busy = None,
+                        _ if self.rematch => self.step = Step::Match,
                         (_, Some(twin)) if !self.differently => {
                             self.ask(Ask::Copy(twin), Busy::Copying)
                         }
@@ -646,6 +651,16 @@ impl TimegrapherApp {
         self.stands.setup = Some(StandSetup::open(ctx, id, title, named));
     }
 
+    /// [`Self::set_up_stand`], going straight to Match once open: the
+    /// person said the stand doesn't match its drawing (plan #3198 step
+    /// 3). Which Motor's answers are kept already.
+    pub(super) fn set_up_stand_at_match(&mut self, ctx: &egui::Context, i: usize) {
+        self.set_up_stand(ctx, i);
+        if let Some(s) = self.stands.setup.as_mut() {
+            s.rematch = true;
+        }
+    }
+
     /// Whose motors Set Up copied, named as the user knows it (Hugh 193
     /// on #3234): the station whose stand it is, else the stand's name.
     fn copied_name(&self, id: &StandId) -> String {
@@ -693,7 +708,7 @@ impl TimegrapherApp {
         ctx.request_repaint_after(Duration::from_millis(50));
         let mut close = false;
         let window = ctx.content_rect();
-        let inner = window.shrink(inset(window.width()));
+        let inner = window.shrink(theme::inset(window.width()));
         let frame = egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(20));
         let room = inner.size() - frame.total_margin().sum();
         let modal = theme::sheet(egui::Id::new("set up a stand"))
@@ -751,23 +766,13 @@ impl TimegrapherApp {
     }
 }
 
-/// The room between Set Up and the window's edges, for a window `w`
-/// points wide (Hugh 189 on #3219): 32 pt, 14 pt at 1000, 10 pt at 800.
-fn inset(w: f32) -> f32 {
-    match w {
-        w if w >= WIDE => 32.0,
-        w if w >= NARROW => 14.0,
-        _ => 10.0,
-    }
-}
-
 /// Below this width the step bar says "Step 2 of 3", and Match puts its
 /// words under the drawing.
-const NARROW: f32 = 900.0;
+const NARROW: f32 = theme::SHEET_NARROW;
 
 /// From this window width up, the pictures' side column is wide, and
 /// Match names the keys and its handles.
-const WIDE: f32 = 1400.0;
+const WIDE: f32 = theme::SHEET_WIDE;
 
 /// The header: Set Up and the station's name, the step bar in the middle,
 /// Close (or Done) at the right, `w` wide. True when Close or Done is

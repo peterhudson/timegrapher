@@ -581,7 +581,7 @@ fn a_stand_outside_its_limits_is_asked_back() {
     assert_eq!(
         s.outside("Stand B").unwrap().as_deref(),
         Some(
-            "Stand B is outside its limits, probably turned by hand while off. Press Clockwise \
+            "Stand B is outside its limits. Press Clockwise \
              to bring the rotation back between them."
         )
     );
@@ -601,7 +601,7 @@ fn a_stand_outside_its_limits_is_asked_back() {
     assert_eq!(
         s.outside("Stand B").unwrap().as_deref(),
         Some(
-            "Stand B is outside its limits, probably turned by hand while off. Press Clamp Away From \
+            "Stand B is outside its limits. Press Clamp Away From \
              You to bring the tilt back between them."
         )
     );

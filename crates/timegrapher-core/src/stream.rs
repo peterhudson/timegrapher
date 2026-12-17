@@ -1869,9 +1869,9 @@ mod tests {
     /// its rate was guessed over held the silence and guessed 72,000, kept
     /// for the whole first chunk (47 s), which gained or lost hundreds of
     /// beats (Norm 147), and live's figures, read as a file's, showed
-    /// "Finding the beat" for about a minute (#2830).
+    /// "Finding the beat" for about a minute (#2830). Main only (Norm 228 on #3215).
     #[test]
-    fn a_dropout_near_the_start_does_not_set_the_files_rate() {
+    fn a_dropout_near_the_start_does_not_set_the_files_rate_on_main() {
         let fs = 48_000.0;
         let at = |t: f64| (t * fs) as usize;
         for (snr_db, seed) in [14.0, 17.0, 20.0]
@@ -1999,8 +1999,9 @@ mod tests {
     /// before a pass's window, which tells a silence's tail, so a window
     /// reaching back across a chunk's start reads as it would whole. One
     /// watch, 6 s of silence, then another for 3 to 4 s, in 1.3 s chunks.
+    /// Main only (Norm 228 on #3215).
     #[test]
-    fn a_lock_through_a_silence_reads_alike_in_chunks() {
+    fn a_lock_through_a_silence_reads_alike_in_chunks_on_main() {
         let fs = 48_000.0;
         let a = AnalysisConfig::default();
         let watch = |bph: u32, duration_s: f64| {

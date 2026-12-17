@@ -48,16 +48,16 @@ pub(super) fn take_row(
     let (mut cells, dim) = row_cells(t, &dir, cx);
     // Date and tags share Started's room, never the columns after it:
     // the date, which tells takes apart, comes first, cut short with "…"
-    // only when it alone doesn't fit; the tags take what is left, cut
-    // short too, or are left out when too little is.
+    // only when it alone doesn't fit, or Stand Fault wouldn't; the tags
+    // take what is left, whole ones only (Hugh 186).
     let tags = take_tags(e, t, cx);
     let tags = match step {
-        Some(n) if tags.is_empty() => words::step_tag(n),
-        Some(n) => format!("{} · {tags}", words::step_tag(n)),
+        Some(n) => with_step(&tags, &words::step_tag(n)),
         None => tags,
     };
     let room = widths[0] - 18.0 - indent;
-    cells[0] = fit(&cells[0], room, &font);
+    let keep = stand_fault_room(&tags, |t| text_w(t, 11.0));
+    cells[0] = fit(&cells[0], room - keep, &font);
     let cols = plans::indented(rect, widths, indent);
     let dim = dim.then_some(pal.text_tertiary);
     draw_cells(ui, cols.0, &cells, &cols.1, pal.text, dim, &font);
@@ -83,16 +83,27 @@ pub(super) fn take_row(
     act
 }
 
+/// A plan step's `tags` with its "Step <n>" `step` tag: first, or after
+/// Stand Fault, which always leads (Hugh 186).
+pub(super) fn with_step(tags: &str, step: &str) -> String {
+    match tags.strip_prefix(STAND_FAULT) {
+        _ if tags.is_empty() => step.to_string(),
+        Some("") => format!("{STAND_FAULT} · {step}"),
+        Some(rest) => format!("{STAND_FAULT} · {step}{rest}"),
+        None => format!("{step} · {tags}"),
+    }
+}
+
 /// A row's small grey `tags` after its date (`date_w` wide) in Started,
-/// in `room` points: cut short with "…", or left out when too little is
-/// left.
+/// in `room` points: the whole tags that fit, from the first, the rest
+/// left out (Hugh 186).
 pub(super) fn started_tags(ui: &egui::Ui, rect: egui::Rect, date_w: f32, room: f32, tags: &str) {
     let pal = theme::pal(ui);
     let small = egui::FontId::proportional(11.0);
-    if room < 24.0 || tags.is_empty() {
+    let tags = whole_tags(tags, room, |t| text_width(ui.ctx(), t, 11.0, pal.text));
+    if tags.is_empty() {
         return;
     }
-    let tags = fit_text(ui.ctx(), tags, room, &small, pal.text);
     ui.painter_at(rect).text(
         egui::pos2(rect.left() + 6.0 + date_w + 10.0, rect.center().y),
         egui::Align2::LEFT_CENTER,

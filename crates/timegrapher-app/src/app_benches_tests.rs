@@ -635,3 +635,43 @@ fn a_take_tab_is_no_station_in_the_soak_log() {
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
 }
+
+/// Only the station on show is heard (#3240): with two benches listening
+/// and the headphones on, switching tab lets the bench left fall silent
+/// and opens them on the one now shown, on the same output and volume.
+#[test]
+fn the_headphones_follow_the_station_on_show() {
+    let base = std::env::temp_dir().join(format!("tg-app-ears-{}", std::process::id()));
+    let mut app = two_benches();
+    let _tx0 = listening(&mut app, 0, &base.join("0"));
+    let _tx1 = listening(&mut app, 1, &base.join("1"));
+    let ears = &mut app.bench.recording.hearing;
+    ears.set_output(Some("phones".into()));
+    ears.set_percent(65.0);
+    ears.on = true;
+    let opens = || super::recording::hearing::OPENS.with(std::cell::Cell::get);
+    let before = opens();
+    app.tend_hearing();
+    assert!(app.bench.recording.hearing.playing());
+    assert_eq!(opens(), before + 1);
+    app.show_bench(1);
+    let left = app.with_bench(0, |a| a.bench.recording.hearing.playing());
+    assert_eq!(left, Some(false), "the bench left is still heard");
+    app.tend_hearing();
+    let shown = &app.bench.recording.hearing;
+    assert!(shown.on && shown.playing(), "the bench on show isn't heard");
+    // Opened afresh on the shown bench's microphone, not the one left.
+    assert_eq!(opens(), before + 2, "still hearing the bench left");
+    assert_eq!(shown.output.as_deref(), Some("phones"));
+    assert_eq!(shown.percent(), 65);
+    // And back again.
+    app.show_bench(0);
+    app.tend_hearing();
+    assert!(app.bench.recording.hearing.playing());
+    let left = app.with_bench(1, |a| a.bench.recording.hearing.playing());
+    assert_eq!(left, Some(false));
+    for i in 0..2 {
+        app.with_bench(i, |a| a.bench.recording.capture = None);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

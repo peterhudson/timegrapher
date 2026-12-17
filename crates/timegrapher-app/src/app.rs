@@ -104,7 +104,9 @@ use readouts::caveat_facts;
 mod redraw;
 mod scope_panes;
 mod session_marks;
+mod settings_general;
 mod settings_pane;
+mod settings_previews;
 mod stand_drawing;
 mod stand_find;
 mod stand_row;
@@ -239,13 +241,6 @@ const REFERENCE_DBFS: [f64; 2] = [
     timegrapher_core::diagnose::TARGET_PEAK_DBFS,
     timegrapher_core::diagnose::HOT_PEAK_DBFS,
 ];
-/// The least width of the Settings window's sidebar; it grows to hold its
-/// longest name whole.
-const SETTINGS_SIDEBAR_W: f32 = 146.0;
-/// The Settings window's greatest height: on a screen 924 pt high or
-/// more, every page fits it without scrolling, Quartz Correction with six
-/// inputs kept included (#2965).
-const SETTINGS_MAX_H: f32 = 860.0;
 use crate::session::{self, Action, Session};
 use timegrapher_core::analysis_take;
 use timegrapher_core::recorder::{self, Recorder, SavedCopy, SessionInfo};
@@ -3119,6 +3114,7 @@ impl eframe::App for TimegrapherApp {
         self.watch_form_dialog(ctx);
         self.test_keep_dialog(ctx);
         self.stop_test_dialog(ctx);
+        self.stand_confirm_dialog(ctx);
         self.stop_plan_dialog(ctx);
         self.plan_sheet_dialog(ctx);
         self.choose_positions_dialog(ctx);

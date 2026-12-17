@@ -348,6 +348,7 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         beat_error_ms: Some(0.1),
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
+        stand_note: None,
     };
     guided::FullWind {
         format: guided::RESULTS_FORMAT.into(),

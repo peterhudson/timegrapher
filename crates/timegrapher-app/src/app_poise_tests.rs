@@ -2098,6 +2098,7 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
         wind_h: None,
         notes: None,
         plan_run: None,
+        stand_notes: Vec::new(),
     };
     let e = library::WatchEntry {
         dir: watch.clone(),

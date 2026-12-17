@@ -43,16 +43,15 @@ const CHOOSE_W: f32 = 360.0;
 /// the stand gives it: a plan's stop, a run that can't begin and a run
 /// that turns no more all say it (Hugh 167 on #3114).
 pub(super) fn couldnt_turn(why: &str) -> String {
+    // One full stop, whether or not the reason ends in one (Hugh 183).
+    let why = why.trim_end_matches('.');
     format!("The stand couldn't turn the watch: {why}.")
 }
 
-/// Why a cycled run can't begin: its first turn failed. Said once, on
-/// the status bar.
-pub(super) fn not_begun(why: &str) -> String {
-    format!(
-        "The Power Reserve Test stopped before it began\n{}",
-        couldnt_turn(why)
-    )
+/// Why the test `name` can't begin: its stand failed before anything was
+/// measured. Said once, on the status bar.
+pub(super) fn not_begun(name: &str, why: &str) -> String {
+    format!("The {name} stopped before it began\n{}", couldnt_turn(why))
 }
 
 /// Why a cycled run stops turning part way: it goes on with the watch
@@ -364,6 +363,26 @@ impl TimegrapherApp {
         });
     }
 
+    /// The test `name`, whose stand failed before anything was measured,
+    /// keeps no take: its seconds are thrown away as Throw Away would,
+    /// with no question, and the stand's reason stays on the status bar
+    /// (Walter 203 on #3114, Hugh 179 on #3146).
+    pub(super) fn stopped_before_begun(&mut self, name: &str, why: &str) {
+        self.pause();
+        self.new_session();
+        // A save still busy refuses that: the test ends as a Stop ends it
+        // rather than stay half begun (Felix 48).
+        if self.reserve_running() || self.guided_running() {
+            self.stop_listening();
+        }
+        self.error(not_begun(name, why));
+    }
+
+    /// The stand turning this bench's Power Reserve run, if one is.
+    pub(super) fn reserve_test_stand(&mut self) -> Option<&mut stand_turn::TestStand> {
+        (self.bench.test.reserve_stand.as_mut()).and_then(|r| r.stand.as_mut())
+    }
+
     /// Follow the stand turning the run's watch, at `now` in the take's
     /// sound: take in its answer. Whether the run still waits for its
     /// first turn, so reads no beat yet.
@@ -435,14 +454,7 @@ impl TimegrapherApp {
             // reason stays on the status bar (Walter 203 on #3114). A plan
             // stops itself, saying why.
             if !self.plan_running() {
-                self.pause();
-                self.new_session();
-                // A save still busy refuses that: the run ends as a Stop
-                // ends it rather than stay half begun (Felix 48).
-                if self.reserve_running() {
-                    self.stop_listening();
-                }
-                self.error(not_begun(why));
+                self.stopped_before_begun("Power Reserve Test", why);
             }
         } else {
             self.error(turns_no_more(why));

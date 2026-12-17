@@ -1,6 +1,6 @@
 //! Hearing the microphone on headphones, as on a bench timegrapher
 //! (#2236): the Listen card's headphones icon switches it, and Settings >
-//! Stations > Hearing picks the output and the volume. Core holds the
+//! General > Headphones picks the output and the volume. Core holds the
 //! sound path ([`timegrapher_core::hearing`], `capture::hear`); the app
 //! only starts it, stops it and sets its volume. Nothing here changes what
 //! is measured.
@@ -40,6 +40,9 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     /// How many listings of the outputs a test has started.
     pub(in crate::app) static LISTINGS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// How many outputs a test has opened on a microphone.
+    pub(in crate::app) static OPENS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
 
@@ -85,6 +88,7 @@ fn hear_away(_c: &Capture, output: Option<String>, volume: f32) -> Result<HearAw
         .into_iter()
         .find(|o| output.as_ref().map_or(o.is_default, |id| &o.id == id))
         .ok_or("no sound output found")?;
+    OPENS.with(|n| n.set(n.get() + 1));
     Ok(Away::answered(Ok(Hearing {
         output: found,
         volume: std::cell::Cell::new(volume),
@@ -488,7 +492,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Settings > Stations > Hearing: its rows and captions, the Output
+    /// Settings › General › Headphones (#3240): its rows and captions, the Output
     /// menu showing the system's own by its name, and the volume as set.
     #[test]
     fn settings_hearing_names_the_output_and_the_volume() {
@@ -503,9 +507,9 @@ mod tests {
             text = painted_text(&out);
         }
         for words in [
-            "Hearing",
+            "Headphones",
             "Output",
-            "Speakers near the microphone are heard too: use headphones.",
+            "You hear the station on show.",
             "Volume",
             "How loud you hear it. The readings don't change.",
             "Built-in Speakers (default)",
