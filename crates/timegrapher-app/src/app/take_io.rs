@@ -107,7 +107,7 @@ impl TimegrapherApp {
         self.bench.recording.anchor = None;
         self.clear_trends();
         self.bench.panes_view.strip_end = None;
-        self.bench.recording.meter.level = Level::default();
+        self.bench.recording.meter.level = Level::of(&[]);
         self.bench.recording.meter.clipped_at = None;
         self.message = None;
         self.let_sound_and_test_go();
