@@ -51,8 +51,7 @@ sheet for the plan picked, titled **Edit Plan**.
 | --- | --- | --- |
 | **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)) with the Positions Test pane's own Settle and Each Position. A 24 Hours After step waits until 24 hours after Start Plan, and needs a Full Wind step before it in the plan to compare with. |
 | **Dynamic Poise** | **8**, **12** or **16** stops | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). |
-| **Hold a Position** | A position, and **1 h**, **2 h**, **4 h**, **8 h**, **12 h** or until 24 h after winding | The stand turns the watch to the position and the app listens there for that long. |
-| **Run Down** | **Current Position Only**, **Cycle DU DD CD CL CU CR** or **Cycle the Positions Test's List** | A Power Reserve Test ([chapter 21](21-power-reserve-test.md)). Cycling, the stand turns the watch through the positions in turn, one Settle and Each Position in each, only while the watch is heard. Listens until the watch stops. Steps after it never start. |
+| **Cycle** | Its positions: **Current Position Only**, one of the six, **Cycle DU DD CD CL CU CR** or **Cycle the Positions Test's List**; and how long: **for 1 h**, **2 h**, **4 h**, **8 h**, **12 h**, **until 24 h after winding** or **until it stops** | In one position for a time, the stand turns the watch there and the app listens for that long. Otherwise a Power Reserve Test ([chapter 21](21-power-reserve-test.md)): the stand turns the watch through the positions in turn, one Settle and Each Position in each, only while the watch is heard. Until it stops, it listens until the watch stops, and steps after it never start. |
 
 A Dynamic Poise step runs its own 8, 12 or 16 stops, and sets the
 Dynamic Poise pane's **Stops** to them as it runs.
@@ -78,7 +77,7 @@ Dynamic Poise pane's **Stops** to them as it runs.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
-  it, a Run Down cycling My List with no
+  it, a Cycle through My List with no
   named position, a stand that isn't set up yet or
   was taught position by position (a taught stand doesn't turn the
   watch in a test yet, [chapter 3c](03c-motorised-stand.md)), or no

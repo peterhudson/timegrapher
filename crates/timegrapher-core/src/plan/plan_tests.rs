@@ -25,20 +25,11 @@ fn morning() -> Plan {
     Plan {
         name: "Morning Check".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::DynamicPoise { stops: 12 },
-            Step::HoldAPosition {
-                position: "CL".into(),
-                for_s: None,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
-            Step::RunDown {
-                positions: RunDownPositions::CycleSix,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::dynamic_poise(12),
+            Step::hold("CL", None),
+            Step::positions_test(Wind::DayAfter),
+            Step::cycle(RunDownPositions::CycleSix, Until::Stops),
         ],
     }
 }
@@ -80,7 +71,7 @@ fn a_24_hours_after_step_is_due_24_h_after_the_wind_not_the_start() {
 fn ran(run: &mut Run, ends: &[f64]) {
     let mut from = 0.0;
     for (i, &end) in ends.iter().enumerate() {
-        run.begin(i, &utc(from)).unwrap();
+        run.begin(i, &utc(from), &[]).unwrap();
         run.end(i, &utc(end), Some(&format!("take {i}"))).unwrap();
         from = end;
     }
@@ -90,20 +81,20 @@ fn ran(run: &mut Run, ends: &[f64]) {
 fn the_steps_run_in_order_and_a_24_h_step_waits_for_its_time() {
     let plan = morning();
     let mut run = run_of(&plan, Some(-1.5));
-    assert_eq!(next(&run, at(0.0)), Next::Start(0));
-    run.begin(0, &utc(0.0)).unwrap();
-    assert_eq!(next(&run, at(0.5)), Next::Running(0));
+    assert_eq!(next(&run, at(0.0), &[]), Next::Start(0));
+    run.begin(0, &utc(0.0), &[]).unwrap();
+    assert_eq!(next(&run, at(0.5), &[]), Next::Running(0));
     run.end(0, &utc(1.0), Some("take 0")).unwrap();
-    assert_eq!(next(&run, at(1.0)), Next::Start(1));
-    run.begin(1, &utc(1.0)).unwrap();
+    assert_eq!(next(&run, at(1.0), &[]), Next::Start(1));
+    run.begin(1, &utc(1.0), &[]).unwrap();
     run.end(1, &utc(2.0), None).unwrap();
     // Hold CL until 24 h after winding: 22.5 h after the start.
-    assert_eq!(next(&run, at(2.0)), Next::Start(2));
-    run.begin(2, &utc(2.0)).unwrap();
-    assert_eq!(next(&run, at(22.4)), Next::Running(2));
-    assert_eq!(next(&run, at(22.5)), Next::End(2));
+    assert_eq!(next(&run, at(2.0), &[]), Next::Start(2));
+    run.begin(2, &utc(2.0), &[]).unwrap();
+    assert_eq!(next(&run, at(22.4), &[]), Next::Running(2));
+    assert_eq!(next(&run, at(22.5), &[]), Next::End(2));
     run.end(2, &utc(22.5), Some("take 2")).unwrap();
-    assert_eq!(next(&run, at(22.5)), Next::Start(3));
+    assert_eq!(next(&run, at(22.5), &[]), Next::Start(3));
 }
 
 #[test]
@@ -111,53 +102,40 @@ fn a_24_h_step_after_a_short_step_waits_then_starts() {
     let plan = Plan {
         name: "Two".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
         ],
     };
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0]);
     assert_eq!(
-        next(&run, at(1.0)),
+        next(&run, at(1.0), &[]),
         Next::Wait {
             step: 1,
             at_unix: at(24.0)
         }
     );
     assert_eq!(
-        next(&run, at(23.99)),
+        next(&run, at(23.99), &[]),
         Next::Wait {
             step: 1,
             at_unix: at(24.0)
         }
     );
-    assert_eq!(next(&run, at(24.0)), Next::Start(1));
+    assert_eq!(next(&run, at(24.0), &[]), Next::Start(1));
     // Past its due time: it starts at once.
-    assert_eq!(next(&run, at(30.0)), Next::Start(1));
+    assert_eq!(next(&run, at(30.0), &[]), Next::Start(1));
 }
 
 #[test]
 fn a_hold_for_a_time_ends_after_it_and_until_24_h_ends_at_once_when_past() {
-    let hold = Step::HoldAPosition {
-        position: "CL".into(),
-        for_s: Some(1800.0),
-    };
-    assert_eq!(hold.hold_ends_unix(at(2.0), at(0.0)), Some(at(2.5)));
-    let until = Step::HoldAPosition {
-        position: "CL".into(),
-        for_s: None,
-    };
-    assert_eq!(until.hold_ends_unix(at(2.0), at(0.0)), Some(at(24.0)));
-    assert_eq!(until.hold_ends_unix(at(25.0), at(0.0)), Some(at(25.0)));
+    let hold = Step::hold("CL", Some(1800.0));
+    assert_eq!(hold.ends_unix(at(2.0), at(0.0)), Some(at(2.5)));
+    let until = Step::hold("CL", None);
+    assert_eq!(until.ends_unix(at(2.0), at(0.0)), Some(at(24.0)));
+    assert_eq!(until.ends_unix(at(25.0), at(0.0)), Some(at(25.0)));
     assert_eq!(until.held(), Some(Position::H6));
-    assert_eq!(
-        Step::DynamicPoise { stops: 8 }.hold_ends_unix(at(2.0), at(0.0)),
-        None
-    );
+    assert_eq!(Step::dynamic_poise(8).ends_unix(at(2.0), at(0.0)), None);
 }
 
 #[test]
@@ -168,11 +146,11 @@ fn steps_after_a_run_down_never_start() {
     assert!(!plan.never_starts(3));
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0, 2.0, 24.0]);
-    assert_eq!(next(&run, at(24.0)), Next::Start(3));
-    run.begin(3, &utc(24.0)).unwrap();
-    assert_eq!(next(&run, at(60.0)), Next::Running(3));
+    assert_eq!(next(&run, at(24.0), &[]), Next::Start(3));
+    run.begin(3, &utc(24.0), &[]).unwrap();
+    assert_eq!(next(&run, at(60.0), &[]), Next::Running(3));
     run.end(3, &utc(62.0), Some("run down")).unwrap();
-    assert_eq!(next(&run, at(62.0)), Next::Done);
+    assert_eq!(next(&run, at(62.0), &[]), Next::Done);
     assert_eq!(row_state(&run, 4, at(62.0)), Some(RowState::NeverStarts));
 }
 
@@ -180,15 +158,15 @@ fn steps_after_a_run_down_never_start() {
 fn a_stopped_run_starts_nothing_more_and_a_finished_one_is_done() {
     let plan = morning();
     let mut run = run_of(&plan, None);
-    run.begin(0, &utc(0.0)).unwrap();
+    run.begin(0, &utc(0.0), &[]).unwrap();
     run.stopped = Some(utc(0.2));
-    assert_eq!(next(&run, at(0.2)), Next::Done);
+    assert_eq!(next(&run, at(0.2), &[]), Next::Done);
     assert!(run.end(0, &utc(0.2), None).is_err());
     let mut plan = morning();
     plan.steps.truncate(2);
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0, 2.0]);
-    assert_eq!(next(&run, at(2.0)), Next::Done);
+    assert_eq!(next(&run, at(2.0), &[]), Next::Done);
 }
 
 #[test]
@@ -196,11 +174,11 @@ fn a_step_begins_once_and_ends_once() {
     let plan = morning();
     let mut run = run_of(&plan, None);
     assert!(run.end(0, &utc(1.0), None).is_err());
-    run.begin(0, &utc(0.0)).unwrap();
-    assert!(run.begin(0, &utc(0.1)).is_err());
+    run.begin(0, &utc(0.0), &[]).unwrap();
+    assert!(run.begin(0, &utc(0.1), &[]).is_err());
     run.end(0, &utc(1.0), Some("t")).unwrap();
     assert!(run.end(0, &utc(1.1), None).is_err());
-    assert!(run.begin(9, &utc(1.0)).is_err());
+    assert!(run.begin(9, &utc(1.0), &[]).is_err());
     assert_eq!(
         run.link(0),
         PlanLink {
@@ -216,7 +194,7 @@ fn each_row_says_where_its_step_stands() {
     let mut run = run_of(&plan, Some(-1.5));
     assert_eq!(row_state(&run, 0, at(0.0)), None);
     ran(&mut run, &[1.25]);
-    run.begin(1, &utc(1.25)).unwrap();
+    run.begin(1, &utc(1.25), &[]).unwrap();
     let rows: Vec<_> = (0..5)
         .map(|i| row_state(&run, i, at(1.5)).map(words::row_state_utc))
         .collect();
@@ -231,7 +209,7 @@ fn each_row_says_where_its_step_stands() {
         ]
     );
     run.end(1, &utc(2.0), None).unwrap();
-    run.begin(2, &utc(2.0)).unwrap();
+    run.begin(2, &utc(2.0), &[]).unwrap();
     assert_eq!(
         row_state(&run, 2, at(3.0))
             .map(words::row_state_utc)
@@ -246,12 +224,8 @@ fn before_the_start_each_row_says_when_its_step_comes() {
     // for the wind; a step after the Run Down never starts, a 24 Hours
     // After one included.
     let mut plan = morning();
-    plan.steps.push(Step::PositionsTest {
-        wind: Wind::FullWind,
-    });
-    plan.steps.push(Step::PositionsTest {
-        wind: Wind::DayAfter,
-    });
+    plan.steps.push(Step::positions_test(Wind::FullWind));
+    plan.steps.push(Step::positions_test(Wind::DayAfter));
     let rows: Vec<_> = (0..8)
         .map(|i| row_before_start(&plan, i).map(words::row_state_utc))
         .collect();
@@ -263,8 +237,8 @@ fn before_the_start_each_row_says_when_its_step_comes() {
             Some("After step 2".into()),
             Some("Due 24 h after winding".into()),
             Some("After step 4".into()),
-            Some("Never starts: after a Run Down".into()),
-            Some("Never starts: after a Run Down".into()),
+            Some("Never starts: the plan ends when the watch stops".into()),
+            Some("Never starts: the plan ends when the watch stops".into()),
             None,
         ]
     );
@@ -272,9 +246,7 @@ fn before_the_start_each_row_says_when_its_step_comes() {
     // pair with: it says so (Hugh 160 and Norm 190 on #3095).
     let day_after = Plan {
         name: "Next Day".into(),
-        steps: vec![Step::PositionsTest {
-            wind: Wind::DayAfter,
-        }],
+        steps: vec![Step::positions_test(Wind::DayAfter)],
     };
     assert_eq!(
         row_before_start(&day_after, 0),
@@ -288,7 +260,7 @@ fn the_pane_and_status_bar_say_the_specs_words_whole() {
     assert_eq!(words::plan_title(&plan), "Morning Check · 5 steps");
     let one = Plan {
         name: " Quick ".into(),
-        steps: vec![Step::DynamicPoise { stops: 8 }],
+        steps: vec![Step::dynamic_poise(8)],
     };
     assert_eq!(words::plan_title(&one), "Quick · 1 step");
     assert_eq!(
@@ -297,7 +269,7 @@ fn the_pane_and_status_bar_say_the_specs_words_whole() {
     );
     assert_eq!(
         words::AFTER_RUN_DOWN,
-        "Steps after a Run Down never start: it ends when the watch stops."
+        "Steps after a Cycle until it stops never start: the plan ends when the watch stops."
     );
     assert_eq!(words::NOT_WHILE_RUNNING, "Not while the plan runs");
     assert_eq!(
@@ -339,41 +311,35 @@ fn each_step_names_itself_and_its_settings() {
         [
             "Positions Test / Full Wind",
             "Dynamic Poise / 12 Stops",
-            "Hold a Position / CL until 24 h after winding",
+            "Cycle / CL until 24 h after winding",
             "Positions Test / 24 Hours After",
-            "Run Down / Cycle DU DD CD CL CU CR",
+            "Cycle / Cycle DU DD CD CL CU CR until it stops",
         ]
     );
-    let hold = Step::HoldAPosition {
-        position: "CL".into(),
-        for_s: Some(7200.0),
-    };
+    let hold = Step::hold("CL", Some(7200.0));
     assert_eq!(words::settings_line(&hold, crown), "CL for 2 h");
     assert_eq!(
         words::settings_line(&hold, PositionNames::HourDown),
         "12D for 2 h"
     );
     // A length that isn't whole hours reads as the take's length does.
-    let short_hold = Step::HoldAPosition {
-        position: "CL".into(),
-        for_s: Some(600.0),
-    };
+    let short_hold = Step::hold("CL", Some(600.0));
     assert_eq!(words::settings_line(&short_hold, crown), "CL for 10:00");
     // An hour and a half is not whole hours: it reads as a length.
-    let half_hours = Step::HoldAPosition {
-        position: "CL".into(),
-        for_s: Some(5400.0),
-    };
+    let half_hours = Step::hold("CL", Some(5400.0));
     assert_eq!(words::settings_line(&half_hours, crown), "CL for 1:30:00");
-    let line = |p| words::settings_line(&Step::RunDown { positions: p }, crown);
-    assert_eq!(line(RunDownPositions::Current), "Current Position Only");
+    let line = |p| words::settings_line(&Step::cycle(p, Until::Stops), crown);
+    assert_eq!(
+        line(RunDownPositions::Current),
+        "Current Position Only until it stops"
+    );
     assert_eq!(
         line(RunDownPositions::CycleList),
-        "Cycle the Positions Test's List"
+        "Cycle the Positions Test's List until it stops"
     );
     assert_eq!(
         line(RunDownPositions::Chosen(vec!["CH".into(), "9H".into()])),
-        "Cycle DU CD"
+        "Cycle DU CD until it stops"
     );
 }
 
@@ -383,24 +349,16 @@ fn a_plan_with_a_bad_step_is_refused() {
         name: "P".into(),
         steps: vec![s],
     };
-    assert!(with(Step::DynamicPoise { stops: 16 }).check().is_ok());
-    assert!(with(Step::DynamicPoise { stops: 10 }).check().is_err());
+    assert!(with(Step::dynamic_poise(16)).check().is_ok());
+    assert!(with(Step::dynamic_poise(10)).check().is_err());
     for bad in [Some(0.0), Some(-5.0), Some(f64::NAN), Some(f64::INFINITY)] {
-        let s = Step::HoldAPosition {
-            position: "DU".into(),
-            for_s: bad,
-        };
+        let s = Step::hold("DU", bad);
         assert!(with(s).check().is_err(), "{bad:?}");
     }
-    let s = Step::HoldAPosition {
-        position: "sideways".into(),
-        for_s: None,
-    };
+    let s = Step::hold("sideways", None);
     assert!(with(s).check().is_err());
     for list in [vec![], vec!["DU".to_string(), "nowhere".to_string()]] {
-        let s = Step::RunDown {
-            positions: RunDownPositions::Chosen(list),
-        };
+        let s = Step::cycle(RunDownPositions::Chosen(list), Until::Stops);
         assert!(with(s).check().is_err());
     }
     assert!(Plan {
@@ -422,22 +380,15 @@ fn a_plan_is_kept_in_this_form() {
     let plan = Plan {
         name: "P".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
-            Step::HoldAPosition {
-                position: "6H".into(),
-                for_s: Some(600.0),
-            },
-            Step::RunDown {
-                positions: RunDownPositions::Chosen(vec!["CH".into()]),
-            },
+            Step::positions_test(Wind::DayAfter),
+            Step::hold("6H", Some(1800.0)),
+            Step::cycle(RunDownPositions::Chosen(vec!["CH".into()]), Until::Stops),
         ],
     };
     let json = serde_json::to_string(&plan).unwrap();
     assert_eq!(
         json,
-        r#"{"name":"P","steps":[{"kind":"positions-test","wind":"24-hours-after"},{"kind":"hold-a-position","position":"6H","for_s":600.0},{"kind":"run-down","positions":{"chosen":["CH"]}}]}"#
+        r#"{"name":"P","steps":[{"kind":"positions-test","wind":"24-hours-after","settle_s":20.0,"each_s":60.0},{"kind":"cycle","positions":{"one":"6H"},"until":{"kind":"for-h","h":0.5},"settle_s":20.0,"each_s":60.0},{"kind":"cycle","positions":{"chosen":["CH"]},"until":{"kind":"stops"},"settle_s":20.0,"each_s":60.0}]}"#
     );
     assert_eq!(serde_json::from_str::<Plan>(&json).unwrap(), plan);
     // A step kind this build doesn't know, or a field it doesn't, is
@@ -529,11 +480,11 @@ fn a_run_is_kept_new_in_its_watch_and_changed_whole() {
     // Made new: a second run of the same id is refused, the first kept.
     assert!(store::create_run(&d, &run).is_err());
     assert_eq!(store::load_run(&p).unwrap(), run);
-    let back = store::update_run(&p, |r| r.begin(0, &utc(0.0))).unwrap();
+    let back = store::update_run(&p, |r| r.begin(0, &utc(0.0), &[])).unwrap();
     assert_eq!(back.steps[0].began.as_deref(), Some(utc(0.0).as_str()));
     let kept = fs::read_to_string(&p).unwrap();
     // A refused change, a changed id or an unreadable time leave it.
-    assert!(store::update_run(&p, |r| r.begin(0, &utc(0.1))).is_err());
+    assert!(store::update_run(&p, |r| r.begin(0, &utc(0.1), &[])).is_err());
     assert!(store::update_run(&p, |r| {
         r.id = "other".into();
         Ok(())
@@ -607,7 +558,7 @@ fn a_stopped_run_stops_counting_and_its_later_steps_read_not_run() {
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0]);
     // Stop Plan… at 10:41 during step 2, begun at 10:00.
-    run.begin(1, &utc(1.0)).unwrap();
+    run.begin(1, &utc(1.0), &[]).unwrap();
     run.stopped = Some(utc(1.0 + 41.0 / 60.0));
     let rows: Vec<_> = (0..5)
         .map(|i| row_state(&run, i, at(30.0)).map(words::row_state_utc))
@@ -622,7 +573,7 @@ fn a_stopped_run_stops_counting_and_its_later_steps_read_not_run() {
             Some("Not run".into()),
         ]
     ); // Rows and the runner agree: nothing more runs.
-    assert_eq!(next(&run, at(30.0)), Next::Done);
+    assert_eq!(next(&run, at(30.0), &[]), Next::Done);
 }
 
 #[test]
@@ -631,7 +582,7 @@ fn a_due_time_already_past_reads_after_the_step_before() {
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0, 2.0]);
     // Step 3 holds until 24 h after winding, then runs on to 25 h.
-    run.begin(2, &utc(2.0)).unwrap();
+    run.begin(2, &utc(2.0), &[]).unwrap();
     assert_eq!(
         row_state(&run, 3, at(23.0))
             .map(words::row_state_utc)
@@ -736,13 +687,13 @@ fn a_cut_run_is_found_at_the_step_it_reached() {
     // relaunch.
     let mut held = run_of(&plan, None);
     ran(&mut held, &[1.0, 2.0]);
-    held.begin(2, &utc(2.0)).unwrap();
-    assert_eq!(next(&held, at(25.0)), Next::End(2));
+    held.begin(2, &utc(2.0), &[]).unwrap();
+    assert_eq!(next(&held, at(25.0), &[]), Next::End(2));
     assert_eq!(cut_step(&held, at(25.0)), Some(2));
     // A step running at the cut.
     let mut cut = run_of(&plan, None);
     ran(&mut cut, &[1.0]);
-    cut.begin(1, &utc(1.0)).unwrap();
+    cut.begin(1, &utc(1.0), &[]).unwrap();
     assert_eq!(cut_step(&cut, at(5.0)), Some(1));
     // Done, or stopped by Stop Plan: none.
     let mut done = run_of(&plan, None);
@@ -756,22 +707,15 @@ fn a_cut_run_is_found_at_the_step_it_reached() {
 /// 12 + 12 + 12) after the Full Wind test it pairs with: the step can't
 /// start before 36 h after winding.
 fn held_three(hours: [f64; 3]) -> Plan {
-    let hold = |h: f64| Step::HoldAPosition {
-        position: "CL".into(),
-        for_s: Some(h * H),
-    };
+    let hold = |h: f64| Step::hold("CL", Some(h * H));
     Plan {
         name: "Long Hold".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
+            Step::positions_test(Wind::FullWind),
             hold(hours[0]),
             hold(hours[1]),
             hold(hours[2]),
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
+            Step::positions_test(Wind::DayAfter),
         ],
     }
 }
@@ -821,24 +765,17 @@ fn holds_that_push_a_24_h_step_later_say_when_it_can_start() {
 
     // A hold until 24 h after winding adds nothing to the sum.
     let mut until = held_three([12.0, 12.0, 12.0]);
-    until.steps[3] = Step::HoldAPosition {
-        position: "CL".into(),
-        for_s: None,
-    };
+    until.steps[3] = Step::hold("CL", None);
     assert_eq!(set_hold_before_s(&until, 4), 24.0 * H);
     assert_eq!(set_hold_before_h(&until, 4), None);
 
     // A Run Down before it: it never starts, whatever the holds.
     let mut down = held_three([12.0, 12.0, 12.0]);
-    down.steps.insert(
-        4,
-        Step::RunDown {
-            positions: RunDownPositions::Current,
-        },
-    );
+    down.steps
+        .insert(4, Step::cycle(RunDownPositions::Current, Until::Stops));
     assert_eq!(
         row_before_start(&down, 5).map(words::row_state).as_deref(),
-        Some("Never starts: after a Run Down")
+        Some("Never starts: the plan ends when the watch stops")
     );
 }
 
@@ -849,7 +786,7 @@ fn stop_plan_keeps_the_running_steps_take() {
     let plan = morning();
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0]);
-    run.begin(1, &utc(1.0)).unwrap();
+    run.begin(1, &utc(1.0), &[]).unwrap();
     run.stop(&utc(1.5), Some("2026-12-09 10.00")).unwrap();
     assert_eq!(run.steps[1].take.as_deref(), Some("2026-12-09 10.00"));
     assert_eq!(run.steps[1].ended, None);
@@ -859,7 +796,7 @@ fn stop_plan_keeps_the_running_steps_take() {
             .as_deref(),
         Some("Stopped 10:30 · 30:00")
     );
-    assert_eq!(next(&run, at(30.0)), Next::Done);
+    assert_eq!(next(&run, at(30.0), &[]), Next::Done);
     assert!(run.stop(&utc(2.0), None).is_err());
     // Stopped between steps: no step's take changes.
     let mut between = run_of(&plan, None);
@@ -900,16 +837,9 @@ fn a_new_run_file_leaves_no_part_file() {
 /// (Norm 190, Hugh 160 on #3095).
 #[test]
 fn a_24_h_step_pairs_only_with_this_runs_full_wind_and_counts_from_the_wind() {
-    let day_after = Step::PositionsTest {
-        wind: Wind::DayAfter,
-    };
-    let full = Step::PositionsTest {
-        wind: Wind::FullWind,
-    };
-    let hold = |h: f64| Step::HoldAPosition {
-        position: "DU".into(),
-        for_s: Some(h * H),
-    };
+    let day_after = Step::positions_test(Wind::DayAfter);
+    let full = Step::positions_test(Wind::FullWind);
+    let hold = |h: f64| Step::hold("DU", Some(h * H));
     let plan = |steps: Vec<Step>| Plan {
         name: "P".into(),
         steps,
@@ -948,14 +878,12 @@ fn a_24_h_step_pairs_only_with_this_runs_full_wind_and_counts_from_the_wind() {
     );
     // A Run Down before it still wins.
     let down = plan(vec![
-        Step::RunDown {
-            positions: RunDownPositions::Current,
-        },
+        Step::cycle(RunDownPositions::Current, Until::Stops),
         day_after.clone(),
     ]);
     assert_eq!(
         row_before_start(&down, 1).map(words::row_state).as_deref(),
-        Some("Never starts: after a Run Down")
+        Some("Never starts: the plan ends when the watch stops")
     );
     // Hold 12 h, then the Full Wind test, then 24 Hours After at 24.0 h:
     // 24.0 h since the wind, not 12 since its pair began.
@@ -1048,7 +976,7 @@ fn a_launch_finds_where_and_when_a_run_was_cut_and_the_take_under_way() {
     let plan = morning();
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0]);
-    run.begin(1, &utc(1.0)).unwrap();
+    run.begin(1, &utc(1.0), &[]).unwrap();
     let takes = [
         take_of(&run, 0, "full wind", 0.0, 0.9 * H),
         take_of(&run, 1, "poise", 1.0, 0.5 * H),

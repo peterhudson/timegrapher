@@ -242,12 +242,12 @@ pub fn full_wind_ago() -> String {
     )
 }
 
+pub use timegrapher_core::plan::EACH_POSITION_S as MEASURE_S;
 /// Seconds the watch is left to settle after it is turned, and then
 /// measured, unless set otherwise in the pane: the project's choice. A
 /// minute brings the rate's ± near half a second a day. The settling is
 /// core's, as `session` reads a take.
 pub use timegrapher_core::take::SETTLE_S;
-pub const MEASURE_S: f64 = 60.0;
 /// The times the pane lets be set, seconds.
 pub const SETTLE_RANGE: std::ops::RangeInclusive<f64> = 5.0..=600.0;
 pub const MEASURE_RANGE: std::ops::RangeInclusive<f64> = 20.0..=3600.0;
