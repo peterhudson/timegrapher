@@ -174,10 +174,19 @@ fn the_beat_shows_with_the_whine_countdown_and_none_says_what_to_do() {
     let text = painted_text(&shown(&mut app, &ctx, 1));
     assert!(app.scope_of(1).and_then(Scope::tick_db).is_some(), "{text}");
     assert!(text.contains(BEAT_CAPTION), "{text}");
+    // Its Unlock marked, from the unlock the engine read (Hugh 197).
+    let unlock = app
+        .scope_of(1)
+        .and_then(Scope::tick_db)
+        .unwrap()
+        .unlock_at_ms;
+    assert!(unlock.is_some());
+    assert_eq!(text.matches(UNLOCK).count(), 1, "{text}");
     // 8 s of sound since the switch: 2 s left of its first block.
     assert!(text.contains("Finding the whine · 2 s"), "{text}");
     // Station 1 hears nothing yet: what to do, in the beat's place.
-    assert_eq!(text.matches(NO_BEAT).count(), 2, "Stations 1 and 3: {text}");
+    // Station 3 has no microphone: no beat view at all (Hugh 197).
+    assert_eq!(text.matches(NO_BEAT).count(), 1, "Station 1 alone: {text}");
 }
 
 #[test]

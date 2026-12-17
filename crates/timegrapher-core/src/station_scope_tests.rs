@@ -164,10 +164,15 @@ fn no_whine_is_found_on_a_watch_alone() {
 #[test]
 fn a_ticking_watch_shows_its_tick_in_db_and_silence_none() {
     let s = fed(&watch(10.0), None);
-    let (_, step, db) = s.tick_db().expect("a beat");
-    assert!(step > 0.0);
-    assert_eq!(db.iter().copied().fold(f32::MIN, f32::max), 0.0);
-    assert!(db.iter().all(|&v| v >= FLOOR_DB));
+    let b = s.tick_db().expect("a beat");
+    assert!(b.step_ms > 0.0);
+    assert_eq!(b.db.iter().copied().fold(f32::MIN, f32::max), 0.0);
+    assert!(b.db.iter().all(|&v| v >= FLOOR_DB));
+    // The unlock the engine read, on the trace and before its peak.
+    let span = b.step_ms * (b.db.len() - 1) as f64;
+    let at = b.unlock_at_ms.expect("an unlock");
+    let peak = b.db.iter().position(|&v| v == 0.0).unwrap() as f64 * b.step_ms;
+    assert!(at > 0.0 && at < peak && peak <= span, "{at} {peak} {span}");
     assert!(fed(&hush(10.0), None).tick_db().is_none());
 }
 
@@ -177,7 +182,7 @@ fn turning_the_filter_off_shows_the_beat_as_it_came_at_once() {
     let mut s = fed(&x, Some(2.0));
     assert_eq!(s.whine().0, Whine::Reduced);
     let floor = |s: &Scope| {
-        let (_, _, db) = s.tick_db().unwrap();
+        let db = s.tick_db().unwrap().db;
         db[..40].iter().copied().fold(f32::MIN, f32::max)
     };
     let filtered = floor(&s);

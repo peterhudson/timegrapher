@@ -2556,8 +2556,11 @@ stand's 1 kHz whine." and when it is heard and read in its hover, its
 beat, live (#3247: the station's Tick profile in dB from its peak, to
 −60 dB, read by core's live engine through Reduce USB Whine as it is
 now, `station_scope::Scope::tick_db`; the card's width and at least 96
-points tall, a quarter of its width above that; captioned "Its beat,
-live: the ripples before the unlock are the whine."; with no beat found,
+points tall, a quarter of its width above that; the unlock the engine
+read on it marked as the Tick Tock Profile marks it, a thin line named
+"Unlock"; captioned "Its beat, live: the ripples before the unlock are
+the whine.", or with no unlock found "Its beat, live: the whine shows as
+ripples along the floor."; none on a card with no microphone chosen; with no beat found,
 a dashed box saying "Put a ticking watch on this microphone to see its
 beat."; with the switch on, a chip at its top right says "Finding the
 whine · 10 s", counting down over `whine::BLOCK_S` of sound with a ring

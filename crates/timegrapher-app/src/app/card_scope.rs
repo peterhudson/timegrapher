@@ -198,14 +198,18 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s beat, live, `w` wide, under its Reduce USB Whine:
-    /// the Tick profile in dB with the filter's chip and its caption, or
-    /// a dashed box saying what to do while no beat is found.
+    /// the Tick profile in dB with its Unlock marked, the filter's chip
+    /// and its caption, or a dashed box saying what to do while no beat
+    /// is found. Nothing for a station with no microphone (Hugh 197).
     pub(super) fn beat_view(&self, ui: &mut egui::Ui, i: usize, w: f32) {
+        if self.station_mic(i).is_none() {
+            return;
+        }
         let pal = theme::pal(ui);
         let h = beat_h(w);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
         let scope = self.scope_of(i);
-        let Some((_, step, db)) = scope.and_then(Scope::tick_db) else {
+        let Some(beat) = scope.and_then(Scope::tick_db) else {
             ui.painter().rect_filled(rect, 6.0, pal.card);
             super::station_card::dashed_outline(ui.painter(), rect, pal.text_tertiary);
             ui.painter().text(
@@ -217,12 +221,18 @@ impl TimegrapherApp {
             );
             return;
         };
-        draw_beat(ui.painter(), rect, (step, &db), pal);
+        draw_beat(ui, rect, &beat);
         if let Some((w, left)) = scope.map(Scope::whine) {
             whine_chip(ui, rect, w, left);
         }
+        // With no unlock to point to, the caption says where the whine is
+        // without one.
+        let caption = match beat.unlock_at_ms {
+            Some(_) => BEAT_CAPTION,
+            None => BEAT_CAPTION_NO_UNLOCK,
+        };
         ui.label(
-            RichText::new(BEAT_CAPTION)
+            RichText::new(caption)
                 .size(theme::CAPTION_PT)
                 .color(pal.text_secondary),
         );
@@ -239,17 +249,35 @@ pub(super) fn beat_h(w: f32) -> f32 {
     (w * BEAT_ASPECT).max(BEAT_MIN_H)
 }
 
-/// The Tick profile, `db` every `step` ms, across `rect` on a control's grey,
-/// the line in the secondary text colour.
-fn draw_beat(p: &egui::Painter, rect: egui::Rect, (step, db): (f64, &[f32]), pal: &theme::Palette) {
+/// `beat` across `rect` on a control's grey, the line in the secondary
+/// text colour, with its Unlock as the Tick Tock Profile marks it: a thin
+/// line in the unlock's colour, named at its top.
+fn draw_beat(ui: &egui::Ui, rect: egui::Rect, beat: &station_scope::BeatDb) {
+    let pal = theme::pal(ui);
+    let p = ui.painter();
     p.rect_filled(rect, 6.0, pal.control);
     let inner = rect.shrink2(Vec2::new(6.0, 6.0));
-    let span = (step * db.len().saturating_sub(1) as f64) as f32;
+    let span = (beat.step_ms * beat.db.len().saturating_sub(1) as f64) as f32;
+    let x = |ms: f64| inner.left() + inner.width() * ms as f32 / span;
     let floor = station_scope::FLOOR_DB;
-    let line: Vec<egui::Pos2> = (db.iter().enumerate())
+    if let Some(u) = beat.unlock_at_ms {
+        let top = egui::pos2(x(u), inner.top());
+        p.line_segment(
+            [top, egui::pos2(x(u), inner.bottom())],
+            egui::Stroke::new(1.0_f32, pal.unlock),
+        );
+        p.text(
+            top + Vec2::new(4.0, 0.0),
+            egui::Align2::LEFT_TOP,
+            UNLOCK,
+            theme::semibold(11.5),
+            pal.unlock,
+        );
+    }
+    let line: Vec<egui::Pos2> = (beat.db.iter().enumerate())
         .map(|(k, v)| {
             egui::pos2(
-                inner.left() + inner.width() * (step * k as f64) as f32 / span,
+                x(beat.step_ms * k as f64),
                 inner.bottom() - inner.height() * (v - floor) / -floor,
             )
         })
@@ -315,6 +343,11 @@ const CHIP_RING: f32 = 14.0;
 /// Under the beat view.
 pub(super) const BEAT_CAPTION: &str =
     "Its beat, live: the ripples before the unlock are the whine.";
+/// Under the beat view while the engine has found no unlock on it.
+pub(super) const BEAT_CAPTION_NO_UNLOCK: &str =
+    "Its beat, live: the whine shows as ripples along the floor.";
+/// The unlock's mark, named as the Tick Tock Profile names it.
+pub(super) const UNLOCK: &str = "Unlock";
 /// In the beat view's place while no beat is found.
 pub(super) const NO_BEAT: &str = "Put a ticking watch on this microphone to see its beat.";
 

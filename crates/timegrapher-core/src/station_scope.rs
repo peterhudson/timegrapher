@@ -130,6 +130,16 @@ pub fn whine_done(left_s: f64) -> f32 {
     (1.0 - left_s / whine::BLOCK_S).clamp(0.0, 1.0) as f32
 }
 
+/// A station's beat as its card draws it: the Tick profile in dB from
+/// its peak, held to [`FLOOR_DB`], a point every `step_ms`, and the
+/// unlock the engine found on it, ms from its first point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeatDb {
+    pub db: Vec<f32>,
+    pub step_ms: f64,
+    pub unlock_at_ms: Option<f64>,
+}
+
 /// One station's live view: its taps, its beat and the whine filter.
 pub struct Scope {
     fs: u32,
@@ -217,17 +227,17 @@ impl Scope {
         (w, left.max(0.0))
     }
 
-    /// The Tick profile in dB from its peak, held to [`FLOOR_DB`]: the
-    /// first point's time and the step between points, ms, and the points.
-    /// None before the engine has one.
-    pub fn tick_db(&self) -> Option<(f64, f64, Vec<f32>)> {
+    /// The Tick profile in dB from its peak ([`BeatDb`]); none before the
+    /// engine has one.
+    pub fn tick_db(&self) -> Option<BeatDb> {
         let p = self.shown.as_ref()?;
         let top = p.median.iter().copied().fold(0.0f32, f32::max);
-        (top > 0.0).then(|| {
-            let db = (p.median.iter())
+        (top > 0.0).then(|| BeatDb {
+            db: (p.median.iter())
                 .map(|v| (20.0 * (v / top).max(1e-6).log10()).max(FLOOR_DB))
-                .collect();
-            (p.t0_ms, p.step_ms, db)
+                .collect(),
+            step_ms: p.step_ms,
+            unlock_at_ms: p.unlock_ms.map(|u| u - p.t0_ms),
         })
     }
 }
