@@ -1546,3 +1546,24 @@ fn a_cycle_of_one_position_until_it_stops_turns_the_watch_there_first() {
     assert!(b.app.reserve_running());
     assert!(!b.app.guided_running(), "not a hold");
 }
+
+/// A step runs with its own Settle and Each Position, never the app's;
+/// the app's are put back when it ends, and are what the settings keep
+/// meanwhile (#3272, Hugh 199's spec).
+#[test]
+fn a_step_runs_with_its_own_settle_and_each_position() {
+    let plan = Plan {
+        name: "Own Times".into(),
+        steps: vec![Step::positions_test(Wind::FullWind).timed(5.0, 20.0)],
+    };
+    let mut b = bench("own-times", &[plan]);
+    b.app.set_positions_times(30.0, 90.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let read = |a: &TimegrapherApp| (a.bench.session.settle_len(), a.bench.test.guided_measure_s);
+    assert_eq!(read(&b.app), (5.0, 20.0));
+    assert_eq!(b.app.plan_timings(), (30.0, 90.0));
+    b.end_test(0, T0 + 600.0);
+    assert_eq!(read(&b.app), (30.0, 90.0));
+    assert_eq!(b.app.plan_timings(), (30.0, 90.0));
+}

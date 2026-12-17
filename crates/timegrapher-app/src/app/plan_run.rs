@@ -72,6 +72,10 @@ pub(super) struct Running {
     stop_why: Option<String>,
     /// That reason once the stop is noted, for the pane to keep showing.
     stopped_why: Option<String>,
+    /// The app's own Settle and Each Position while a step runs with the
+    /// step's ([`Step::timings`]): put back when it ends, and what the
+    /// settings keep meanwhile (#3272).
+    app_timings: Option<(f64, f64)>,
 }
 
 impl Running {
@@ -219,6 +223,7 @@ impl TimegrapherApp {
             stopping: None,
             stop_why: None,
             stopped_why: None,
+            app_timings: None,
             stop_ask: false,
         });
         self.plan_tick_at(now);
@@ -573,13 +578,36 @@ impl TimegrapherApp {
         self.reserve_cycle_positions(positions)
     }
 
-    /// The app's Settle and Each Position now: what a step added to a
-    /// plan copies (#3272).
+    /// The app's Settle and Each Position: what a step added to a plan
+    /// copies, and the settings keep; the app's own while a step runs
+    /// with its own (#3272).
     pub(super) fn plan_timings(&self) -> (f64, f64) {
-        (
-            self.bench.session.settle_len(),
-            self.bench.test.guided_measure_s,
-        )
+        (self.bench.test.plan_run.as_ref())
+            .and_then(|r| r.app_timings)
+            .unwrap_or((
+                self.bench.session.settle_len(),
+                self.bench.test.guided_measure_s,
+            ))
+    }
+
+    /// Step `step` about to run: the bench reads its Settle and Each
+    /// Position, the app's kept to put back. A plan never reads the
+    /// app's while it runs (Hugh 199's spec).
+    fn step_timings_on(&mut self, step: &Step) {
+        let app = self.plan_timings();
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.app_timings = Some(app);
+        }
+        let (settle_s, each_s) = step.timings();
+        self.set_positions_times(settle_s, each_s);
+    }
+
+    /// The step over: the app's own Settle and Each Position back.
+    pub(super) fn step_timings_off(&mut self) {
+        let app = (self.bench.test.plan_run.as_mut()).and_then(|r| r.app_timings.take());
+        if let Some((settle_s, each_s)) = app {
+            self.set_positions_times(settle_s, each_s);
+        }
     }
 
     /// Step `i`, a Dynamic Poise due with the verticals at `mean_deg`,
@@ -605,6 +633,7 @@ impl TimegrapherApp {
     /// its stand turning the watch through its positions.
     fn run_plan_step(&mut self, i: usize, step: Step, now: f64) {
         let held = step.holds();
+        self.step_timings_on(&step);
         match step {
             Step::PositionsTest { wind, .. } => {
                 let half = match wind {
@@ -715,6 +744,7 @@ impl TimegrapherApp {
     /// `last_beat` (unix seconds) gives its last beat.
     fn end_plan_step_as(&mut self, i: usize, now: f64, last_beat: Option<f64>) {
         let take = self.plan_take_name();
+        self.step_timings_off();
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
@@ -785,6 +815,10 @@ impl TimegrapherApp {
             return;
         };
         let Some(now) = r.stopping.take() else {
+            return;
+        };
+        self.step_timings_off();
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
         let at = utc_of(now);
