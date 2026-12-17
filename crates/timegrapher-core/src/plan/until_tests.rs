@@ -919,6 +919,12 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
     assert_eq!(words::until_kind(now, true), "until it has fallen");
     assert_eq!(words::until_unit(now), Some("° from full wind"));
     assert_eq!(now.with_value(65.0), Until::FallenBy { deg: 65.0 });
+    assert_eq!(now.value_range(), Some(1.0..=360.0));
+    assert_eq!(
+        Until::HoursAfterWind { h: 24.0 }.value_range(),
+        Some(0.1..=1000.0)
+    );
+    assert_eq!(Until::Continue.value_range(), None);
     let plan = |steps| Plan {
         name: "P".into(),
         steps,

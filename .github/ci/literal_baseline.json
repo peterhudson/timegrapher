@@ -63,6 +63,12 @@
      "constants": 1,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/plan_cards.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/power_reserve_pane.rs": {
      "bounds": 0,
      "comparisons": 1,
@@ -337,7 +343,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 90,
-    "constants": 122,
+    "constants": 123,
     "defaults": 2
    }
   },

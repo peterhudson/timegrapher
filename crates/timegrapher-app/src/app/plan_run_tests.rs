@@ -103,6 +103,25 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
 }
 
 impl Bench {
+    /// The app's Settle and Each Position, and every kept step's: a step
+    /// runs with its own (#3272).
+    fn timings(&mut self, settle_s: f64, each_s: f64) {
+        self.app.set_positions_times(settle_s, each_s);
+        let plans_at = self.base.join("settings").join("plans.json");
+        store::PlanStore::update_at(&plans_at, |s| {
+            for p in s.plans.iter_mut() {
+                let steps = std::mem::take(&mut p.steps);
+                p.steps = steps
+                    .into_iter()
+                    .map(|t| t.timed(settle_s, each_s))
+                    .collect();
+            }
+            Ok(())
+        })
+        .unwrap();
+        self.app.plans = test_plan_pane::Plans::at(Some(plans_at), (settle_s, each_s));
+    }
+
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
     pub(in crate::app) fn until(
@@ -908,7 +927,7 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     let before = b.turns().len();
 
     // 5: the run-down, each visit the one Settle and Each Position.
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     let now = T0 + 24.3 * H;
     b.app.plan_tick_at(now);
     b.until(now, "the run-down began", |a| a.reserve_running());
@@ -1080,7 +1099,7 @@ fn a_run_down_counts_no_beat_before_the_stand_arrives() {
     let mut b = bench("first-slow", &[run_down_only()]);
     let release = Arc::new(AtomicBool::new(false));
     open_fakes_holding(&b.log, CorePosition::CH, &release);
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down's input opened", |a| a.reserve_running());
     hear_run(&mut b, 10, 0, T0);
@@ -1129,7 +1148,7 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
     let mut b = bench("stop-mid-turn", &[run_down_only()]);
     let release = Arc::new(AtomicBool::new(false));
     open_fakes_holding(&b.log, CorePosition::CB, &release);
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down began", |a| a.reserve_running());
     hear_run(&mut b, 40, 0, T0);
@@ -1186,7 +1205,7 @@ fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position(
 fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
     let mut b = bench("part-way", &[run_down_only()]);
     open_fakes_failing_at(&b.log, CorePosition::H9);
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down began", |a| a.reserve_running());
     hear_run(&mut b, 70, 0, T0);

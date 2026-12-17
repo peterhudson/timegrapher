@@ -35,9 +35,6 @@ const UNTIL_W: f32 = 190.0;
 const NUMBER_W: f32 = 48.0;
 const NOTE_W: f32 = 170.0;
 const TIMING_W: f32 = 44.0;
-/// A Cycle's hours, and its degrees, as its number field takes them.
-const HOURS: std::ops::RangeInclusive<f64> = 0.1..=1000.0;
-const DEGREES_RANGE: std::ops::RangeInclusive<f64> = 1.0..=360.0;
 
 /// The plan name field's hover, and why an empty one isn't kept.
 const NAME_HINT: &str = "The plan's name, as the Test Plan pane's Plan menu lists it";
@@ -675,12 +672,12 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
         .on_hover_text("What the plan shows while it waits for Continue");
         return;
     }
-    let (Some(mut v), Some(unit)) = (until.value(), words::until_unit(*until)) else {
+    let (Some(mut v), Some(unit), Some(range)) = (
+        until.value(),
+        words::until_unit(*until),
+        until.value_range(),
+    ) else {
         return;
-    };
-    let range = match until {
-        Until::ForH { .. } | Until::HoursAfterWind { .. } => HOURS,
-        _ => DEGREES_RANGE,
     };
     if fields::entry(
         ui,

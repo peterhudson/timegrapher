@@ -50,10 +50,6 @@ pub(crate) fn day_after_unix(wound_unix: f64) -> f64 {
 /// 45° apart, 12 at 30°, 16 at 22.5° (#3062 spec, pick 3A).
 pub const POISE_STOPS: [u8; 3] = [8, 12, 16];
 
-/// The hours the Edit Plan sheet offers a one-position Cycle, before
-/// "until 24 h after winding".
-pub const HOLD_FOR_H: [f64; 5] = [1.0, 2.0, 4.0, 8.0, 12.0];
-
 /// The Positions Test step's two states of wind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

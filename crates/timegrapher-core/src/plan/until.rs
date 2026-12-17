@@ -130,6 +130,16 @@ impl Until {
         }
     }
 
+    /// The numbers a card's Until field takes: hours from 0.1 to 1000,
+    /// degrees from 1 to 360; none for an Until with no number.
+    pub fn value_range(self) -> Option<std::ops::RangeInclusive<f64>> {
+        match self {
+            Until::ForH { .. } | Until::HoursAfterWind { .. } => Some(0.1..=1000.0),
+            Until::VerticalsAtOrUnder { .. } | Until::FallenBy { .. } => Some(1.0..=360.0),
+            Until::Steady | Until::Stops | Until::Continue => None,
+        }
+    }
+
     pub(super) fn check(self) -> Result<(), String> {
         match self.value() {
             Some(v) if !(v.is_finite() && v > 0.0) => {
