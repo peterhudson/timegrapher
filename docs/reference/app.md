@@ -1696,8 +1696,8 @@ with a bar always showing when the pane is too short for every row.
 
 **True Clock.** While it listens, the app times the microphone's clock
 against the computer's. After 20 minutes of listening, once the timing is
-known to half a ppm, Settings, under **Quartz
-Correction**, shows the error it timed (with how much has been heard
+known to half a ppm, the station's card in Settings › Stations
+(#3240) shows the error it timed (with how much has been heard
 until then) with a **Keep** button if no error is kept for that input yet, or if the one kept
 is more than 2 ppm from it; then the line also gives how far apart they
 are and the day the kept one was measured, since an input reached by a
@@ -1707,7 +1707,7 @@ timing is only right when the computer's clock is kept by internet time
 (NTP). When the microphone's own clock error has been kept (by **Keep**,
 `timegrapher clock measure --save`, or `clock from-log --save` after a
 take with a clock log; see `clock` in [the agent
-interface](agent-interface.md#clock)), Quartz Correction lists it, with
+interface](agent-interface.md#clock)), the station's card shows it, with
 the day it was kept. A sound card's crystal runs a steady 10 to 50 ppm off,
 which moves every rate read on it by 1 to 4 s/d. While listening, the
 readings, the big figure included, are put on the clock the take would be
@@ -1739,10 +1739,10 @@ that can't be read is named in the line shown on opening, and the take
 is read as heard. A take whose session file names no clock log is read
 on its USB lines, else on the correction kept for the input it was
 recorded on, as `timegrapher session` reads it, and the Rate's hover
-names which; with neither, it shows no True Clock. **Settings**,
-in its **Quartz Correction** group on Stations (#3240), lists each input's kept clock, its own (its error in ppm
+names which; with neither, it shows no True Clock. **Settings** › Stations
+shows each station's microphone's kept clock on its card, and the others under the cards (#3240): each its own row (its error in ppm
 and in s/d, the day it was measured, how, and over how long), with
-**Forget** beside it. The input listening is marked "(listening)", or named with "None kept" when it has none; when the only clock kept for its name can't be told to be its own, Settings says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
+**Forget** beside it. A station with none says "No clock kept yet. It is timed while this station listens."; when the only clock kept for its name can't be told to be its own, its card says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
 listening; then it removes it from the same `clocks.json` that
 `timegrapher clock list` and `clock forget` read, so the command line and
@@ -2395,8 +2395,8 @@ light or dark setting; Light and Dark override it.
 **Listing the inputs.** Listing the inputs asks each one what it
 supports, which briefly opens it and can disturb another program recording
 from the same microphone (a long take running beside the app, say). So the
-app lists them only when the microphone menu opens, **Rescan** is pressed
-or listening starts; until then the menu names the microphone kept from
+app lists them only when a microphone menu opens, **Rescan** in it is
+picked or listening starts; until then the menu names the microphone kept from
 last time, or System Default. Analysing a recording never touches an
 input. Once the microphone is set up, the app starts listening as it
 opens (see Sessions, below), unless Listen When the App Opens is off.
@@ -2461,13 +2461,14 @@ gain otherwise) takes that row's caption, with its warning mark. A caption
 or message is shown whole, wrapping, never cut with "…" (#2965). A page
 taller than the window scrolls inside it.
 **General** is in two columns from 1600 wide (Appearance and Position
-Names at the left), one below. **Appearance** is three tiles, **Auto**,
+Names at the left), one below, at most 1000 points wide and centred. **Appearance** is three tiles, **Auto**,
 **Light** and **Dark**, each the app in miniature painted with that
 theme's own colours (Auto split corner to corner, light over dark); a
 click picks one, ringed in the accent colour. **Position Names** is four
 tiles, each the Current Position card showing the watch crown up in that
-naming ("Crown Up", "3 Up", "9 Down", "Pendant Up"), four across from 1000
-wide, two below; saved takes keep their codes whichever is picked.
+naming ("Crown Up", "3 Up", "9 Down", "Pendant Up"), as many across as
+fit with the card at its own width, never squeezed: four, two (in the left
+column at 1600 wide) or one; saved takes keep their codes whichever is picked.
 **Listening**, with
 **Listen When the App Opens**, on unless switched off, **Keep
 Awake**, and **Stop With No Beat** (#1934: a switch, on unless switched
@@ -2495,17 +2496,24 @@ exits with, a failure included, only there, and it may outlive the app; on
 Windows, read the folder from `%TIMEGRAPHER_TAKE%` where its name may hold
 `%`, which `cmd` expands even in quotes). **Stations** (#1862, #3030; Microphone
 before it held several, and a page kept as Microphone opens here): a
-station is one microphone and the watch on it. A group for each station,
-titled with its name: **Name** (a box, "Station 1" until changed; empty,
-the station is called by its number), **Microphone** (the menu and
-**Rescan** on their own line under the row's name, the group's width for
-every device, a name too long for it cut in the middle with "…" so its
+station is one microphone and the watch on it. A card for each station
+(#3240), in a grid of as many columns as fit 440 points each, at most
+three (three at 2560 wide, two at 1000, one at 800), then the **Add
+Station** tile in the next free cell. A card's header is tinted in the
+station's colour: its icon (a click switches **Mic Stand** and **Cradle
+Mic** while no servo stand is paired), its name to edit ("Station 1"
+until changed; empty, the station is called by its number), "Listening"
+or "Not listening", and its eight colour dots (under the name on a card
+below 560 points wide). Then its parts, apart by hairlines:
+**Microphone** (the menu across the card for every device, **Show Every
+Input** and **Rescan** its last items, a name too long for it cut in the middle with "…" so its
 end shows, whole in its hover and in the menu; a microphone another
 station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
-Every Input, else "(not connected)" after it once the inputs are listed)
-**Stand** (#3030; directions, poses and angles in the words of
+Every Input, else "(not connected)" after it once the inputs are listed),
+**Level** (below), **Stand** (not on a cradle's card; a paired stand is
+drawn at rest above its menu, 92 points, 150 in a card 700 wide or more) (#3030; directions, poses and angles in the words of
 [stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**
 first, each named "Stand A", "Stand B" in the order of their
 controllers and servos, its hover saying which controller and bus IDs;
@@ -2526,11 +2534,13 @@ words, the whole of it in Wiggle's hover and the log. A station keeps
 its stand by its controller's USB serial number, or its port where the
 board reports none, and its two servos' bus IDs, so a board with a
 serial number keeps its station
-in another USB port), and **Reduce USB Whine**, kept for that station's
-microphone (greyed until one is chosen). The station the bench listens
-for has **Show Every Input** too; every other has **Remove Station**,
-which forgets its name and microphone choice and touches nothing
-recorded. Then **Add Station**: a station named "Station N" by the first
+in another USB port), **Reduce USB Whine**, kept for that station's
+microphone (greyed until one is chosen), with two example pictures under
+it on a card 420 points wide or more (a USB stand's Tick profile in dB,
+off and on, the same on every card), and **Clock** (below). **Remove
+Station**, at the bottom right while there are two stations or more,
+forgets its name and microphone choice and touches nothing recorded; it
+is greyed while the station's tab is open. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Beside it,
 **Look for Stands** is the one place a look for stands starts: it opens
@@ -2576,12 +2586,17 @@ a microphone to whichever station has it. Settings kept before Stations
 make Station 1 from the microphone and its set-up as kept, and the
 first station is still written there for those builds; the list of
 stations is written beside it unless there is one station alone, called
-by its number and with no stand. Then **Level**
-(**Input Level**, **Automatic Gain** with its warning in the caption, and
-**Peak** with its shaded band), for the station whose tab is on show, titled "Level:
-Station 1" once there are several. Then **Quartz Correction**, with its
-"?" (#2965, on Stations since #3240): each input's kept clock as a row
-with Forget (see True Clock). **Calibres** (Manage Calibres, below). It
+by its number and with no stand. A card's **Level** is its own
+microphone's, whichever tab is on show: its meter, 16 points high from
+−60 to 0 dBFS with the shaded band, and the latest peak at the right
+("–" while the station isn't listening); then **Input Level** for that
+station's microphone, read and set for that device, and **Automatic
+Gain** with its warning where the input has it. A station with no tab
+has its microphone's level read on its own. A card's **Clock** is its
+microphone's kept clock as a row with Forget (see True Clock), or, while
+it listens, the clock as it is timed, with Keep once offered. Under the
+grid, "Kept clocks of 2 other microphones ›" opens the rows of clocks
+kept for microphones no station has, each with Forget. **Calibres** (Manage Calibres, below). It
 opens at the page it was last left on, kept with the app's settings across
 restarts. **Done**, at the top right, Escape or a click outside closes it. What belongs to
 the take on show (its calibre, lift angle, beat rate, position and
@@ -3008,8 +3023,8 @@ that menu and Return does nothing; the next Escape is Cancel.
 
 At the first launch the app shows **Set Up the Microphone**, and listens
 while it is open. It is three numbered steps: **1, Choose the microphone
-the watch sits on** (the microphone menu with Rescan, and Show Every
-Input); **2, Put a ticking watch on it**; **3, Set the Input Level so the
+the watch sits on** (the microphone menu, Show Every Input and Rescan
+its last items); **2, Put a ticking watch on it**; **3, Set the Input Level so the
 peaks sit in the shaded band**: Input Level ("Not adjustable here" where
 the system sets it), **Automatic Gain** with its standing warning to keep
 it off (only for an input whose automatic gain the app can reach), and

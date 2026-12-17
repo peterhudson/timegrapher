@@ -1,0 +1,286 @@
+//! Settings › Stations as cards (#3240, S2): the tests Hugh 197's spec
+//! asks for.
+
+use super::*;
+use crate::app::input_meter::InputMeter;
+use crate::app::tests::{painted_text, quiet_input, themed};
+use timegrapher_core::capture::InputDevice;
+use timegrapher_core::mixer::{GainState, InputGain};
+
+/// Inputs a, b and c listed, Station 1 on a; Settings open at Stations.
+fn three() -> TimegrapherApp {
+    let device = |id: &str, name: &str| InputDevice {
+        id: id.into(),
+        name: name.into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let mut app = TimegrapherApp::with_devices(
+        vec![
+            device("coreaudio:a", "A Mic"),
+            device("coreaudio:b", "B Mic"),
+            device("coreaudio:c", "C Mic"),
+        ],
+        None,
+    );
+    app.bench.recording.devices_listed = true;
+    app.bench.recording.device = Some("coreaudio:a".into());
+    app.settings_tab = Some(Tab::Stations);
+    app
+}
+
+/// A window `w` by `h` with `events`.
+fn sized(w: f32, h: f32, events: Vec<egui::Event>) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
+        events,
+        ..Default::default()
+    }
+}
+
+/// Three frames of the Settings window, `w` by `h`; the last's output.
+fn settled(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> egui::FullOutput {
+    let mut out = None;
+    for _ in 0..3 {
+        out = Some(ctx.run(sized(w, h, vec![]), |ctx| {
+            app.settings_window(ctx);
+            theme::popups_above_dialogs(ctx);
+        }));
+    }
+    out.unwrap()
+}
+
+/// Where `words` are painted, each time, in paint order.
+fn placed(out: &egui::FullOutput, words: &str) -> Vec<egui::Rect> {
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A click at `at` in a window `w` by `h`, and a frame after.
+fn click(app: &mut TimegrapherApp, ctx: &egui::Context, at: egui::Pos2, (w, h): (f32, f32)) {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [
+        vec![egui::Event::PointerMoved(at)],
+        vec![press(true)],
+        vec![press(false)],
+        vec![],
+    ] {
+        let _ = ctx.run(sized(w, h, e), |ctx| {
+            app.settings_window(ctx);
+            theme::popups_above_dialogs(ctx);
+        });
+    }
+}
+
+/// `meter` read for `device` just now, its level `pct` through a sound
+/// server, so nothing reads it again in the test.
+fn level_read(meter: &mut InputMeter, device: &str, pct: f64) {
+    meter.gain_device = Some(device.into());
+    meter.gain = Some(InputGain::SoundServer {
+        server: "PulseAudio".into(),
+    });
+    meter.gain_state = Some(GainState {
+        level: pct / 100.0,
+        text: format!("{pct:.0}%"),
+        agc: None,
+    });
+    meter.gain_read_at = Instant::now();
+}
+
+/// Two stations listening, Station 1's tab on show: each card shows its
+/// own peak and its own microphone's level, and Station 2's slider sets
+/// Station 2's microphone, not the one on show. A third station with no
+/// tab has its own microphone's level too, set on its own.
+#[test]
+fn each_card_shows_and_sets_its_own_stations_level() {
+    let base = std::env::temp_dir().join(format!("otg-card-level-{}", std::process::id()));
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    for t in 0..2 {
+        app.with_bench(t, |a| {
+            let (capture, _tx) = quiet_input(&base.join(format!("{t}")));
+            a.bench.recording.capture = Some(capture);
+        });
+    }
+    level_read(&mut app.bench.recording.meter, "coreaudio:a", 62.0);
+    app.bench.recording.meter.level.peak_dbfs = -21.0;
+    app.with_bench(1, |a| {
+        level_read(&mut a.bench.recording.meter, "coreaudio:b", 45.0);
+        a.bench.recording.meter.level.peak_dbfs = -8.0;
+    });
+    let mut idle = InputMeter::default();
+    level_read(&mut idle, "coreaudio:c", 30.0);
+    app.idle_levels.insert(Some("coreaudio:c".into()), idle);
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let text = painted_text(&out);
+    for words in ["−21 dBFS", "−8 dBFS", "62%", "45%", "30%"] {
+        assert_eq!(placed(&out, words).len(), 1, "{words}: {text}");
+    }
+    // Station 3 isn't listening: a dash, not another's peak.
+    assert_eq!(placed(&out, "–").len(), 1, "{text}");
+    // Station 2's slider, left of its 45%, with Station 1's tab on show.
+    let at = |r: egui::Rect| egui::pos2(r.left() - 120.0, r.center().y);
+    click(&mut app, &ctx, at(placed(&out, "45%")[0]), size);
+    assert_eq!(app.shown_at, 0, "Station 1's tab still on show");
+    let station_2 = app.with_bench(1, |a| a.bench.recording.meter.gain_error.clone());
+    assert!(
+        station_2.flatten().is_some(),
+        "Station 2's microphone was set"
+    );
+    assert_eq!(
+        app.bench.recording.meter.gain_error, None,
+        "not Station 1's"
+    );
+    // Station 3's, with no tab: its own microphone, and the bench on show
+    // has its own microphone back.
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    click(&mut app, &ctx, at(placed(&out, "30%")[0]), size);
+    let idle = &app.idle_levels[&Some("coreaudio:c".to_string())];
+    assert_eq!(idle.gain_device.as_deref(), Some("coreaudio:c"));
+    assert!(idle.gain_error.is_some(), "Station 3's microphone was set");
+    assert_eq!(
+        app.bench.recording.meter.gain_error, None,
+        "not Station 1's"
+    );
+    assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:a"));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The grid is three cards across at 2560 wide, two at 1000 and one at
+/// 800, with Add Station in the next free cell.
+#[test]
+fn the_cards_are_three_two_and_one_across() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    app.add_station();
+    for (w, h, across) in [(2560.0, 1440.0, 3), (1000.0, 700.0, 2), (800.0, 600.0, 1)] {
+        let out = settled(&mut app, &ctx, w, h);
+        let mics = placed(&out, "Microphone");
+        let top = mics.iter().map(|r| r.top()).fold(f32::INFINITY, f32::min);
+        let first_row = mics.iter().filter(|r| (r.top() - top).abs() < 1.0).count();
+        assert_eq!(first_row, across, "at {w}: {mics:?}");
+    }
+    // With two stations at 2560, Add Station is the third cell of the row.
+    app.stations.truncate(2);
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let mic = placed(&out, "Microphone")[0];
+    let add = placed(&out, "Add Station")[0];
+    assert!(add.top() < mic.bottom() + 200.0, "{add:?} {mic:?}");
+    assert!(
+        add.left() > placed(&out, "Microphone")[1].right(),
+        "{add:?}"
+    );
+}
+
+/// A cradle's card has no Stand part, while a station with a servo stand
+/// paired shows its stand; the icon switches Mic Stand and Cradle Mic
+/// only while no stand is paired.
+#[test]
+fn a_cradle_card_has_no_stand_part() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));
+    app.stations[1].cradle = true;
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    assert_eq!(placed(&out, "Stand").len(), 1, "{}", painted_text(&out));
+    // Station 2's icon, left of its name, switches it back to Mic Stand.
+    let state = placed(&out, "Not listening")[1];
+    let icon = egui::pos2(state.left() - 12.0 - 16.0, state.top() - 4.0);
+    click(&mut app, &ctx, icon, (2560.0, 1440.0));
+    assert!(!app.stations[1].cradle, "switched to Mic Stand");
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    assert_eq!(placed(&out, "Stand").len(), 2, "{}", painted_text(&out));
+    // Station 1's, paired, doesn't switch.
+    let state = placed(&out, "Not listening")[0];
+    let icon = egui::pos2(state.left() - 12.0 - 16.0, state.top() - 4.0);
+    click(&mut app, &ctx, icon, (2560.0, 1440.0));
+    assert!(!app.stations[0].cradle);
+}
+
+/// Show Every Input and Rescan are the microphone menu's last items, and
+/// no longer a row and a button of their own.
+#[test]
+fn show_every_input_and_rescan_are_in_the_menu() {
+    let ctx = themed();
+    let mut app = three();
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    assert!(placed(&out, SHOW_EVERY_INPUT).is_empty());
+    assert!(placed(&out, RESCAN).is_empty());
+    click(
+        &mut app,
+        &ctx,
+        placed(&out, "A Mic")[0].center(),
+        (2560.0, 1440.0),
+    );
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let every = placed(&out, SHOW_EVERY_INPUT);
+    let rescan = placed(&out, RESCAN);
+    assert_eq!(
+        (every.len(), rescan.len()),
+        (1, 1),
+        "{}",
+        painted_text(&out)
+    );
+    let last_mic = placed(&out, "C Mic").last().copied().unwrap();
+    assert!(every[0].top() > last_mic.top() && rescan[0].top() > every[0].top());
+    click(&mut app, &ctx, every[0].center(), (2560.0, 1440.0));
+    assert!(app.bench.recording.all_inputs, "Show Every Input picked");
+}
+
+/// Clocks kept for microphones no station has are counted under the
+/// grid, and open to their rows, each with Forget; a station's own is on
+/// its card.
+#[test]
+fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
+    let ctx = themed();
+    let mut app = three();
+    let clock = |id: &str, name: &str, ppm: f64| clockstore::DeviceClock {
+        device: name.into(),
+        id: Some(id.into()),
+        ppm,
+        ppm_sd: None,
+        span_s: 1500.0,
+        measured_utc: "2026-10-20T00:00:00Z".into(),
+        source: "app".into(),
+    };
+    let mut store = clockstore::ClockStore::default();
+    store.set(clock("coreaudio:a", "A Mic", -12.5));
+    store.set(clock("coreaudio:b", "B Mic", 3.0));
+    store.set(clock("coreaudio:x", "X Mic", 7.0));
+    app.kept_clocks = Ok(store);
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let text = painted_text(&out);
+    assert_eq!(placed(&out, "Clock").len(), 1, "Station 1's own: {text}");
+    let more = placed(&out, "Kept clocks of 2 other microphones ›");
+    assert_eq!(more.len(), 1, "{text}");
+    assert_eq!(placed(&out, "Forget").len(), 1, "{text}");
+    click(&mut app, &ctx, more[0].center(), (2560.0, 1440.0));
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    assert_eq!(placed(&out, "Forget").len(), 3, "{}", painted_text(&out));
+    // Every microphone a station's: nothing under the grid.
+    app.add_station();
+    app.add_station();
+    app.stations[2].mic = Some("coreaudio:x".into());
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    assert!(!painted_text(&out).contains("other microphone"));
+    assert_eq!(placed(&out, "Clock").len(), 3);
+}

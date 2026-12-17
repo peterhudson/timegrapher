@@ -36,6 +36,9 @@ pub(crate) struct Stands {
     /// The station whose stand the person said doesn't match its
     /// drawing: Set Up opens on it at Match once it stops listening.
     pub(super) set_up_again: Option<usize>,
+    /// Each station's stand drawn at rest on its card in Settings
+    /// (#3240), by the station's place; made when first drawn.
+    pub(super) card_drawings: Vec<Option<super::stand_drawing::StandDrawing>>,
 }
 
 impl Default for Stands {
@@ -49,6 +52,7 @@ impl Default for Stands {
             find: Finds::default(),
             pairing: Pairing::default(),
             set_up_again: None,
+            card_drawings: Vec::new(),
         }
     }
 }

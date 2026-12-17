@@ -873,16 +873,31 @@ pub fn wide_group<R>(
     group_panel_w(ui, w, add)
 }
 
-/// A [`group_panel`] `w` wide.
-fn group_panel_w<R>(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Group<'_>) -> R) -> R {
+/// A settings panel's fill: a step off the window it sits on, lighter in
+/// the dark theme, the window's grey on a white one in the light. A
+/// group's panel and a station's card (#3240) both use it.
+pub fn panel_fill(ui: &Ui) -> Color32 {
     let p = pal(ui);
-    // A step off the window it sits on: lighter in the dark theme, the
-    // window's grey on a white one in the light.
-    let fill = if ui.visuals().dark_mode {
+    if ui.visuals().dark_mode {
         lerp_color(p.card, p.control, 0.5)
     } else {
         p.window
-    };
+    }
+}
+
+/// A [`group`]'s rows in the room `ui` has, with no panel of their own:
+/// a station's card holds them (#3240).
+pub fn rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Group<'_>) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add(&mut Group { ui, rows: 0 })
+    })
+    .inner
+}
+
+/// A [`group_panel`] `w` wide.
+fn group_panel_w<R>(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Group<'_>) -> R) -> R {
+    let fill = panel_fill(ui);
     let out = Frame::new()
         .fill(fill)
         .corner_radius(CornerRadius::same(8))

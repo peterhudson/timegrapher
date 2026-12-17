@@ -854,9 +854,10 @@ mod tests {
         assert!(error && m.contains("'b'"), "the pick was tried: {m}");
     }
 
-    /// Rescan pressed in the microphone menu `draw` draws while "a"
+    /// Rescan picked in the microphone menu `draw` draws while "a"
     /// opens: in tests the list comes back empty, so the pick moves off
-    /// "a", and that pick, made in the menu, lets "a" go (#2733).
+    /// "a", and that pick, made in the menu, lets "a" go (#2733). Rescan
+    /// is the menu's last item (#3240).
     fn rescan_while_a_opens(draw: impl Fn(&mut TimegrapherApp, &egui::Context)) {
         let (mut app, tx) = opening_a();
         let ran = Arc::new(AtomicBool::new(false));
@@ -867,29 +868,35 @@ mod tests {
         for _ in 0..2 {
             out = Some(ctx.run(crate::app::tests::screen(), |ctx| draw(&mut app, ctx)));
         }
-        let at = out
-            .unwrap()
-            .shapes
-            .iter()
-            .find_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == "Rescan" => {
-                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
-                }
-                _ => None,
-            })
-            .expect("Rescan drawn");
+        let at = |out: &egui::FullOutput, words: &str| {
+            (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == words => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                    }
+                    _ => None,
+                })
+                .next_back()
+                .unwrap_or_else(|| panic!("{words} drawn"))
+        };
         assert!(app.opening_input());
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
+        let click = |app: &mut TimegrapherApp, at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let input = egui::RawInput {
+                events: vec![egui::Event::PointerMoved(at), button(true), button(false)],
+                ..crate::app::tests::screen()
+            };
+            let _ = ctx.run(input, |ctx| draw(app, ctx));
+            ctx.run(crate::app::tests::screen(), |ctx| draw(app, ctx))
         };
-        let input = egui::RawInput {
-            events: vec![egui::Event::PointerMoved(at), button(true), button(false)],
-            ..crate::app::tests::screen()
-        };
-        let _ = ctx.run(input, |ctx| draw(&mut app, ctx));
+        let menu = at(out.as_ref().unwrap(), &app.picked_label());
+        let open = click(&mut app, menu);
+        click(&mut app, at(&open, "Rescan"));
         assert_eq!(app.bench.recording.device, None, "the pick moved");
         assert!(tx.send(Err("a hangs".into())).is_err(), "\"a\" let go");
         assert!(!app.opening_input());
@@ -1101,14 +1108,14 @@ mod tests {
         let mut app = twin_opened(by_name.clone(), "alsa:hw:B", &dir);
         assert!(app.bench.recording.clock.is_none(), "not the twin's clock");
         app.kept_clocks = Ok(by_name);
-        let listening = app.listening_kept().unwrap();
-        assert!(listening.kept.is_none() && listening.ambiguous);
+        // Its station's card says why none is used (#3240).
+        let why = app.station_kept(0).unwrap_err();
+        assert!(why.contains("more than one input has that name"), "{why}");
         app.stop();
         // With no twin listed, the clock kept by name is the input's own.
         app.bench.recording.devices.retain(|d| d.id == "alsa:hw:B");
-        let listening = app.listening_kept().unwrap();
-        assert_eq!(listening.kept.map(|c| c.ppm), Some(20.0));
-        assert!(!listening.ambiguous);
+        let kept = app.station_kept(0).unwrap();
+        assert_eq!(kept.map(|c| c.ppm), Some(20.0));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1268,9 +1275,9 @@ mod tests {
         assert!(asked, "the question names the row as shown");
     }
 
-    /// With twins A and B each kept and A listening, only A's row is
-    /// marked listening, and Forget on B's row leaves A's correction in
-    /// use; Forget on A's drops it (#2406). Run in a child process for
+    /// With twins A and B each kept and A listening, Station 1's card
+    /// shows A's clock, not B's, and Forget on B's leaves A's correction
+    /// in use; Forget on A's drops it (#2406, #3240). Run in a child process for
     /// its own settings folder.
     #[test]
     fn settings_tell_the_listening_twin_from_the_other() {
@@ -1339,17 +1346,29 @@ mod tests {
         crate::theme::install(&ctx);
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
         let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
-        let listening: Vec<String> = out
+        let text: Vec<String> = out
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
                 egui::Shape::Text(t) => Some(t.galley.text().to_string()),
                 _ => None,
             })
-            .filter(|t| t.ends_with("(listening)"))
             .collect();
-        // Named as the menu names A; B's row is not marked.
-        assert_eq!(listening, ["USB Audio #alsa:hw:A (direct)  (listening)"]);
+        // Station 1's card shows A's clock, the one listening; B's is
+        // under the cards, its list shut (#3240).
+        assert!(
+            text.iter().any(|t| t.starts_with("20.0 ppm fast,")),
+            "{text:?}"
+        );
+        assert!(
+            !text.iter().any(|t| t.starts_with("30.0 ppm slow,")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter()
+                .any(|t| t == "Kept clock of 1 other microphone ›"),
+            "{text:?}"
+        );
         app.forget_clock(&b);
         assert_eq!(
             app.bench.recording.clock.as_ref().map(|c| c.ppm),

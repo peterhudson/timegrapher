@@ -227,7 +227,12 @@ fn settings_on_a_take_tab_list_every_station_as_anothers() {
     let painted = painted_text(&page());
     let text: Vec<&str> = painted.lines().collect();
     assert_eq!(text.iter().filter(|t| **t == "Remove Station").count(), 2);
-    assert!(!text.iter().any(|t| t.starts_with("Level")), "{text:?}");
+    // Each card has its own Level (#3240).
+    assert_eq!(
+        text.iter().filter(|t| **t == "Level").count(),
+        2,
+        "{text:?}"
+    );
     assert!(!text.contains(&"Show Every Input"), "{text:?}");
 
     app.tab_pressed(tabs::TabPress::Bench(0));

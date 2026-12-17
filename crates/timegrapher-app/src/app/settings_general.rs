@@ -17,9 +17,9 @@ const COLUMN_GAP: f32 = 28.0;
 /// The left column's share of the two, against the right's 1.
 const LEFT_SHARE: f32 = 1.25;
 
-/// From this window width up, the four Position Names tiles sit in one
-/// row; two rows of two below.
-const FOUR_NAMES_W: f32 = 1000.0;
+/// Below [`TWO_COLUMNS_W`], the one column is no wider than this,
+/// centred (Hugh 197 on #3240): a switch stays near its name.
+const ONE_COLUMN_MAX_W: f32 = 1000.0;
 
 /// Between tiles, and around a tile's picture.
 const TILE_GAP: f32 = 12.0;
@@ -44,8 +44,16 @@ impl TimegrapherApp {
     pub(super) fn general_settings(&mut self, ui: &mut egui::Ui) {
         let window_w = ui.ctx().content_rect().width();
         if window_w < TWO_COLUMNS_W {
-            self.general_looks(ui, window_w);
-            self.general_rest(ui);
+            let w = ui.available_width().min(ONE_COLUMN_MAX_W);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space((ui.available_width() - w) / 2.0);
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    self.general_looks(ui);
+                    self.general_rest(ui);
+                });
+            });
             return;
         }
         let all = ui.available_width().min(COLUMNS_MAX_W);
@@ -56,7 +64,7 @@ impl TimegrapherApp {
             ui.add_space((ui.available_width() - all) / 2.0);
             ui.vertical(|ui| {
                 ui.set_width(left);
-                self.general_looks(ui, window_w);
+                self.general_looks(ui);
             });
             ui.add_space(COLUMN_GAP);
             ui.vertical(|ui| {
@@ -67,8 +75,8 @@ impl TimegrapherApp {
     }
 
     /// Appearance and Position Names, each a row of tiles showing what
-    /// it does, on a window `window_w` wide.
-    fn general_looks(&mut self, ui: &mut egui::Ui, window_w: f32) {
+    /// it does.
+    fn general_looks(&mut self, ui: &mut egui::Ui) {
         let mut t = ui.ctx().options(|o| o.theme_preference);
         theme::wide_group(ui, "Appearance", None, |g| {
             g.whole(|ui| appearance_tiles(ui, &mut t));
@@ -77,11 +85,10 @@ impl TimegrapherApp {
             ui.ctx().set_theme(t);
             self.theme = t;
         }
-        let cols = if window_w >= FOUR_NAMES_W { 4 } else { 2 };
         let mut names = self.position_names;
         theme::wide_group(ui, "Position Names", None, |g| {
             g.whole(|ui| {
-                names_tiles(ui, &mut names, cols);
+                names_tiles(ui, &mut names);
                 ui.label(
                     RichText::new(
                         "The same watch, crown up, in each. Saved takes keep their codes.",
@@ -302,8 +309,10 @@ fn appearance_tiles(ui: &mut egui::Ui, t: &mut egui::ThemePreference) {
 }
 
 /// Position Names' four tiles, each the Current Position card showing
-/// the watch crown up in that naming, `cols` across.
-fn names_tiles(ui: &mut egui::Ui, names: &mut Names, cols: usize) {
+/// the watch crown up in that naming: as many across as fit with the
+/// card at its own width, never squeezed (Hugh 197 on #3240), four, two
+/// or one.
+fn names_tiles(ui: &mut egui::Ui, names: &mut Names) {
     let words: Vec<(&str, &str, String)> = Names::ALL
         .iter()
         .map(|n| (n.title(), names_caption(*n), format!("{}.", n.example())))
@@ -313,6 +322,7 @@ fn names_tiles(ui: &mut egui::Ui, names: &mut Names, cols: usize) {
     let h = theme::READINGS_CARD_H;
     // A tile is never wider than the card in it.
     let most_w = super::POSITION_W + 2.0 * TILE_GAP;
+    let cols = names_columns(ui.available_width());
     let clicked = tiles(ui, &words, (cols, h, most_w), picked, |ui, i, room| {
         // Never wider than the card itself.
         let w = room.width().min(super::POSITION_W);
@@ -321,5 +331,17 @@ fn names_tiles(ui: &mut egui::Ui, names: &mut Names, cols: usize) {
     });
     if let Some(i) = clicked {
         *names = Names::ALL[i];
+    }
+}
+
+/// How many Position Names tiles sit across `room`: four, two or one,
+/// each wide enough for the card at its own width.
+pub(super) fn names_columns(room: f32) -> usize {
+    let tile = super::POSITION_W + 2.0 * TILE_GAP;
+    let fits = |n: f32| n * tile + (n - 1.0) * TILE_GAP <= room;
+    match () {
+        _ if fits(4.0) => 4,
+        _ if fits(2.0) => 2,
+        _ => 1,
     }
 }

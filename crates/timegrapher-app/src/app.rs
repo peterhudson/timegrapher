@@ -112,6 +112,7 @@ mod stand_pairing;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
+mod station_card;
 mod stations;
 mod steadiness_panes;
 mod tabs;
@@ -120,6 +121,7 @@ mod take_io;
 mod take_reads;
 mod take_settings;
 mod test_plan_pane;
+mod whine_example;
 use take_settings::WatchSetup;
 mod test_body;
 mod test_read;
@@ -1660,6 +1662,9 @@ pub struct TimegrapherApp {
     /// draw nothing (#1830). A Positions Test's steps go on only while
     /// its bench shows.
     hidden: Vec<bench::Bench>,
+    /// Each station with no bench's microphone level, as last read for
+    /// its card in Settings › Stations (#3240), by its microphone.
+    idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
     /// Saved hours still WAVs being kept as FLAC, from start-up (#503):
     /// the library's, whichever bench shows.
     wav_keep: Option<library_folder::WavKeep>,
@@ -1850,6 +1855,7 @@ impl TimegrapherApp {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
+            idle_levels: Default::default(),
             wav_keep: None,
             library_moving: None,
             shown_at: 0,
