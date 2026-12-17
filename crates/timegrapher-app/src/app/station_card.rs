@@ -443,19 +443,22 @@ impl TimegrapherApp {
     }
 
     /// A station's Remove Station, at the bottom right, while there is
-    /// another station. True when pressed.
+    /// another station: greyed while [`Self::remove_refused`] says why.
+    /// True when pressed.
     fn card_remove(&mut self, g: &mut theme::Group<'_>) -> bool {
         if self.stations.len() < 2 {
             return false;
         }
+        let refused = self.remove_refused();
         g.whole(|ui| {
             // One button high: a right-to-left layout would take the
             // column's whole height, stretching the card.
             let size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
             let rtl = egui::Layout::right_to_left(egui::Align::Center);
             ui.allocate_ui_with_layout(size, rtl, |ui| {
-                ui.add(theme::secondary(ui, "Remove Station"))
+                ui.add_enabled(refused.is_none(), theme::secondary(ui, "Remove Station"))
                     .on_hover_text(REMOVE_HINT)
+                    .on_disabled_hover_text(refused.as_deref().unwrap_or_default())
                     .clicked()
             })
             .inner

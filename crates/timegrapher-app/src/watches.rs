@@ -1179,7 +1179,7 @@ pub const OPEN_IN_TAB: (&str, &str) = (
 );
 
 /// A take as "+" › Open a Take lists it: its start, then its position,
-/// as the takes table words them ("17 Dec, 9:02 am · Dial Up").
+/// as the takes table words them ("2026-12-17 09:02 · DU").
 pub fn take_menu_words(t: &Take, dir: &Path) -> String {
     let cells = take_cells(t, row_test(dir), None);
     match cells[1].is_empty() {

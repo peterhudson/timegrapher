@@ -187,6 +187,16 @@ fn plus_lists_free_microphones_then_takes_then_a_folder() {
     let last = placed(&out, &want[9])[0].center().y;
     let all = placed(&out, SHOW_ALL)[0].center().y;
     assert!(first < last && last < all, "newest first, then {SHOW_ALL}");
+    // Painted over "+" and Open a Take, so where a narrow window opens it
+    // to the left over them, every row shows and can be picked (Walter
+    // 245).
+    let painted = |w: &str| {
+        (out.shapes.iter())
+            .position(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == w))
+            .unwrap()
+    };
+    assert!(painted(&want[0]) > painted(OPEN_TAKE.0));
+    assert!(painted(&want[0]) > painted("Unsorted Takes"));
     let _ = std::fs::remove_dir_all(&b);
 }
 

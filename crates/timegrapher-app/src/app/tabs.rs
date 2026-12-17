@@ -511,6 +511,7 @@ impl TimegrapherApp {
         };
         let mut pick = None;
         ui.menu_button(OPEN_A_TAKE, |ui| {
+            theme::submenu_on_top(ui);
             for e in watches::shown(l, "", self.watches_view.watch_sort) {
                 pick = pick.take().or(self.watch_takes_menu(ui, e, &e.watch.name));
             }
@@ -539,6 +540,7 @@ impl TimegrapherApp {
         }
         let mut pick = None;
         ui.menu_button(name, |ui| {
+            theme::submenu_on_top(ui);
             for t in e.takes.iter().take(TAKES_LISTED) {
                 let dir = e.take_dir(t);
                 let mut b = egui::Button::new(watches::take_menu_words(t, &dir));
@@ -710,9 +712,10 @@ impl TimegrapherApp {
     /// asking what the × asks where it is recording or holds sound not
     /// saved ([`Confirm::CloseBench`]; the station goes once that is
     /// answered, in [`Self::close_bench_now`]), then the station is
-    /// removed. The only station stays.
+    /// removed. Where [`Self::remove_refused`] says why not, nothing is
+    /// shown, asked or closed.
     pub(super) fn remove_station_asked(&mut self, i: usize) {
-        if self.stations.len() < 2 || i >= self.stations.len() {
+        if i >= self.stations.len() || self.remove_refused().is_some() {
             return;
         }
         let Some(tab) = (0..self.bench_count()).find(|&t| self.bench_at(t).listens_for(i)) else {
