@@ -599,6 +599,11 @@ fn a_held_jogs_carry_is_capped() {
 /// count 2048, rising counts toward you, limits ±95°, and the tilt
 /// sagging `sag` counts each time its torque goes off.
 fn tilt_set_up(name: &str, at_deg: f64, sag: i16) -> (SharedSim, SetUp) {
+    tilt_set_up_within(name, at_deg, sag, 95.0)
+}
+
+/// [`tilt_set_up`] with tilt limits ±`limit_deg`.
+fn tilt_set_up_within(name: &str, at_deg: f64, sag: i16, limit_deg: f64) -> (SharedSim, SetUp) {
     let p = scratch(name);
     let at = (2048.0 + at_deg * 4096.0 / 360.0).round() as u16;
     let (bus, mut s) = set_up([at, 2048], &p);
@@ -607,7 +612,7 @@ fn tilt_set_up(name: &str, at_deg: f64, sag: i16) -> (SharedSim, SetUp) {
         let t = &mut st.stands[0].tilt;
         t.direction = Some(Direction::Forward);
         t.zero = Some(2048);
-        t.limits_deg = Some([-95.0, 95.0]);
+        t.limits_deg = Some([-limit_deg, limit_deg]);
         Ok(())
     })
     .unwrap();
@@ -678,4 +683,52 @@ fn which_motor_after_a_jog_comes_back_to_where_it_now_is() {
     bus.bus().turn_by_hand(LOW, 2048 + 200);
     s.show(LOW).unwrap();
     assert_eq!(position(&bus, LOW), 2048 + 200);
+}
+
+/// Vernon 347 on #3257: a tilt in a 10° gap between its ±175° limits,
+/// 3° past one, where one way passes the seam and the other is cut short
+/// at the limit, wiggles the way that doesn't pass the seam, as far as
+/// it goes, and back, as on main.
+#[test]
+fn which_motor_in_a_narrow_gap_wiggles_the_way_it_can() {
+    let (bus, mut s) = tilt_set_up_within("narrow-gap", 178.0, 0, 175.0);
+    let at = position(&bus, LOW);
+    assert_eq!(at, 4073);
+    assert_eq!(s.show(LOW), Ok(-1));
+    // Down to the +175° limit (count 4039) and back.
+    assert_eq!(goals(&bus, LOW), vec![4073, 4039, 4039, 4073]);
+    assert_eq!(position(&bus, LOW), at);
+    assert!(torque_off(&bus));
+}
+
+/// Vernon 347 on #3257: the way back must arrive too. A servo blocked on
+/// its way back (its home 20 counts under where it now reads, a block
+/// between) stops with the miss said in words, its torque off.
+#[test]
+fn which_motor_says_so_when_the_way_back_is_blocked() {
+    let (bus, mut s) = tilt_set_up("back-blocked", 0.0, 0);
+    s.show(LOW).unwrap();
+    assert_eq!(position(&bus, LOW), 2048);
+    bus.bus().turn_by_hand(LOW, 2068);
+    bus.bus().set_block(LOW, Some(2062));
+    let e = s.show(LOW).unwrap_err();
+    assert!(
+        e.starts_with("the motor on bus ID 1 didn't get where it was sent"),
+        "{e}"
+    );
+    assert!(goals(&bus, LOW).contains(&2125), "the way out was made");
+    assert_eq!(position(&bus, LOW), 2062);
+    assert!(torque_off(&bus));
+}
+
+/// Vernon 347 on #3257: one servo's home is never another's. Servo 2,
+/// shown after servo 1, comes back to where it was, not to servo 1's
+/// home.
+#[test]
+fn which_motor_keeps_each_servos_home_apart() {
+    let p = scratch("homes-apart");
+    let (bus, mut s) = set_up([2048, 2060], &p);
+    s.show(LOW).unwrap();
+    s.show(HIGH).unwrap();
+    assert_eq!(position(&bus, HIGH), 2060);
 }

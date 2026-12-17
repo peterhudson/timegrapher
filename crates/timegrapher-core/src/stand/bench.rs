@@ -973,36 +973,52 @@ impl Bench {
     /// moves, with the count aimed back at as `wiggle_start`, and the way
     /// its raw counts went out, +1 or −1, which with what the person saw
     /// gives the servo's direction. Each way is a jog, so it keeps inside
-    /// the limits of a servo set up; refused only if neither way can make
-    /// the whole wiggle.
+    /// the limits of a servo set up. Where neither way makes the whole
+    /// wiggle (a servo in a narrow gap between its limits), the longer way
+    /// that doesn't pass the seam (Vernon 347 on #3257); refused only if
+    /// neither way can move at all.
     pub fn nudge(&mut self, id: u8, home: Option<u16>) -> Result<(Moved, i32), String> {
         let mut refused = None;
+        let mut whole_way = None;
+        let mut cut_short: Option<(u16, Move)> = None;
         for step in [WIGGLE_DEG, -WIGGLE_DEG] {
             let (start, out) = self.plan_jog_across(id, step)?;
-            let whole = geometry::raw_jog(start, step).travel_counts.abs();
-            if out.crosses_seam || out.travel_counts.abs() < whole {
+            if out.crosses_seam || out.travel_counts == 0 {
                 let (_, axis) = self.axis(id);
                 refused = Some(seam_refusal(id, axis.as_ref(), start, step));
                 continue;
             }
-            let near =
-                |h: &u16| f64::from(h.abs_diff(start)) <= geometry::counts_of(NUDGE_HOME_DEG);
-            let home = home.filter(near).unwrap_or(start);
-            let row = self.make_paced(id, start, &out, Pace::Top, true)?;
-            let end = row.to_raw;
-            let back = geometry::raw_move(end, i32::from(home) - i32::from(end));
-            if back.crosses_seam {
-                let (_, axis) = self.axis(id);
-                return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
+            if out.travel_counts.abs() >= geometry::raw_jog(start, step).travel_counts.abs() {
+                whole_way = Some((start, out));
+                break;
             }
-            let rows = vec![row, self.make_paced(id, end, &back, Pace::Top, true)?];
-            let moved = Moved {
-                wiggle_start: Some(home),
-                ..self.moved(None, 0, rows)
-            };
-            return Ok((moved, out.travel_counts.signum()));
+            if cut_short
+                .as_ref()
+                .is_none_or(|c| c.1.travel_counts.abs() < out.travel_counts.abs())
+            {
+                cut_short = Some((start, out));
+            }
         }
-        Err(refused.unwrap_or_else(|| format!("servo on bus ID {id} can't move either way")))
+        let Some((start, out)) = whole_way.or(cut_short) else {
+            return Err(
+                refused.unwrap_or_else(|| format!("servo on bus ID {id} can't move either way"))
+            );
+        };
+        let near = |h: &u16| f64::from(h.abs_diff(start)) <= geometry::counts_of(NUDGE_HOME_DEG);
+        let home = home.filter(near).unwrap_or(start);
+        let row = self.make_paced(id, start, &out, Pace::Top, true)?;
+        let end = row.to_raw;
+        let back = geometry::raw_move(end, i32::from(home) - i32::from(end));
+        if back.crosses_seam {
+            let (_, axis) = self.axis(id);
+            return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
+        }
+        let rows = vec![row, self.make_paced(id, end, &back, Pace::Top, true)?];
+        let moved = Moved {
+            wiggle_start: Some(home),
+            ..self.moved(None, 0, rows)
+        };
+        Ok((moved, out.travel_counts.signum()))
     }
 
     /// Recentre the servo on `id` where it stands, and move what the
