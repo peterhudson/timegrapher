@@ -217,6 +217,16 @@ impl Scope {
         self.shown = self.live.tick_profiles()[0].clone();
     }
 
+    /// The r the filter found ([`LiveAnalyzer::whine_ratio`]), for the
+    /// headphones to follow (#3271); none while it is off or still
+    /// finding.
+    pub fn whine_ratio(&self) -> Option<f64> {
+        match self.whine.is_off() {
+            true => None,
+            false => self.live.whine_ratio(),
+        }
+    }
+
     /// Whether a tap was heard ([`TapWatch`]).
     pub fn heard(&self) -> bool {
         self.taps.heard()

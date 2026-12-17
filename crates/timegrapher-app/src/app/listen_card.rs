@@ -678,12 +678,7 @@ impl TimegrapherApp {
         .on_hover_text(hint)
         .clicked()
         {
-            hearing.on = !hearing.on;
-            applog::info(if hearing.on {
-                "hearing the microphone"
-            } else {
-                "stopped hearing the microphone"
-            });
+            hearing.switch();
         }
     }
 
