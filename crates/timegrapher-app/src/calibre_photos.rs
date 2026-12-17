@@ -510,4 +510,30 @@ mod tests {
         assert_eq!((img.width(), img.height()), (840, 630));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A photo that comes after its calibre was left is not kept either.
+    #[test]
+    fn a_photo_that_comes_after_its_calibre_was_left_is_not_kept() {
+        let ctx = egui::Context::default();
+        let go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (good, calls) = counting();
+        let wait = go.clone();
+        let fetch: Fetch = Arc::new(move |url: &str| {
+            while !wait.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            good(url)
+        });
+        let mut p = CalibrePhotos::with(fetch, None);
+        p.showing("A");
+        assert!(matches!(p.photo(&ctx, &asset()), Photo::Loading));
+        p.showing("B");
+        go.store(true, Ordering::SeqCst);
+        while calls.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        p.collect(&ctx);
+        assert!(p.photos.is_empty());
+    }
 }

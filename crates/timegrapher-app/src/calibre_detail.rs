@@ -14,7 +14,7 @@ use timegrapher_core::calibres::{self, Asset, Calibre};
 const SPECS_SIZE: f32 = 15.0;
 /// A caption in the full-window pages (Hugh on #3242).
 const CAPTION_SIZE: f32 = 13.0;
-/// The large photo's width on a wide page and a narrow one (#3240).
+/// The large photo's width in a wide window and a narrower one (#3240).
 const PHOTO_BIG_W: f32 = 420.0;
 const PHOTO_BIG_NARROW_W: f32 = 200.0;
 /// A photo tile's height to its width.

@@ -128,7 +128,7 @@ const COLS: [(Col, &str, &str); 6] = [
         "Lift Angle (°)",
         "The lift angle, in degrees",
     ),
-    // Only on a page wide enough for it (WIDE_ROOM, #3240).
+    // Only in a window wide enough for it (WIDE_WINDOW, #3240).
     (
         Col::Jewels,
         "Jewels",
@@ -191,10 +191,10 @@ struct Adding {
     period: String,
 }
 
-/// The page width from which the calibre selected sits beside the table
-/// and the table shows Jewels: a window 1600 wide less Settings' insets
-/// (#3240).
-const WIDE_ROOM: f32 = 1500.0;
+/// The window width from which the calibre selected sits beside the
+/// table and the table shows Jewels (#3240). Read off the window, not the
+/// page, so Settings' insets and margins stay Settings' own.
+const WIDE_WINDOW: f32 = 1600.0;
 /// The calibre's name over its details.
 const TITLE_SIZE: f32 = 24.0;
 /// The room between the table and the calibre beside it.
@@ -846,7 +846,7 @@ impl Calibres {
         // One search over the table with the count beside it, and the
         // page's one action at the right. The column filters stay for
         // picking values.
-        let wide = ui.available_width() >= WIDE_ROOM;
+        let wide = ui.ctx().content_rect().width() >= WIDE_WINDOW;
         if !wide {
             // Jewels shows only wide: a narrower window drops its filter
             // and sort with it, so no hidden column hides rows.
@@ -971,7 +971,7 @@ impl Calibres {
 
     /// The selected calibre in full, in a card filling `rect` and cut off
     /// at its edge; `shown` is whether the table shows it, `wide` whether
-    /// the page is wide.
+    /// the window is wide.
     fn details_card(
         &mut self,
         ui: &mut egui::Ui,
