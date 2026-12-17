@@ -1653,3 +1653,141 @@ fn offline_photos_say_so_without_moving_the_specs() {
         specs_at(&seen)
     );
 }
+
+/// Sorted on Jewels smallest first, rows rise and a row with none comes
+/// after them; a page too narrow for the Jewels column drops its filter,
+/// so every row the search finds is back, and draws no jewels figure
+/// (Vernon on #3242).
+#[test]
+fn the_jewels_column_sorts_filters_and_goes_when_narrow() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.sort = (Col::Jewels, false);
+    let js: Vec<Option<u16>> = c.rows().iter().map(|e| jewels(*e)).collect();
+    let given = js.iter().take_while(|j| j.is_some()).count();
+    assert!(given > 10 && given < js.len(), "{given} of {}", js.len());
+    assert!(js[given..].iter().all(Option::is_none));
+    assert!(js[..given].windows(2).all(|w| w[0] <= w[1]));
+    c.sort = (Col::Maker, false);
+    c.search = "Sellita".into();
+    let all = c.rows().len();
+    c.funnels[Col::Jewels as usize] = Some(["26".to_string()].into());
+    texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(c.rows().len() < all);
+    texts_at(&ctx, &mut c, (1000.0, 700.0), vec![]);
+    assert_eq!(c.rows().len(), all);
+    // SW200-1's 26 jewels: in its row when wide, nowhere when not.
+    c.search = "SW200-1".into();
+    c.selected = Some("Sellita SW200-1".into());
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(seen.iter().any(|(s, _)| s == "26"));
+    let (seen, _) = texts_at(&ctx, &mut c, (1000.0, 700.0), vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == "26"), "{seen:?}");
+}
+
+/// Where the photos are drawn: each image that isn't the font's.
+fn photo_rects(out: &egui::FullOutput) -> Vec<egui::Rect> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                Some(m.calc_bounds())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Draw until `n` photos show, then once more after a pause.
+fn photos_shown(
+    ctx: &egui::Context,
+    c: &mut Calibres,
+    size: (f32, f32),
+    n: usize,
+) -> Vec<egui::Rect> {
+    for _ in 0..300 {
+        let (_, out) = texts_at(ctx, c, size, vec![]);
+        if photo_rects(&out).len() >= n {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let (_, out) = texts_at(ctx, c, size, vec![]);
+            return photo_rects(&out);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{n} photos never showed");
+}
+
+/// HZ2B00A's six photos show five: the first 420 pt wide on a wide page
+/// and 200 on a narrow one; a click on it opens that picture's address
+/// (Vernon on #3242).
+#[test]
+fn five_photos_show_at_their_size_and_a_click_opens_one() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.photos = photos::CalibrePhotos::with(photos::answering(|_| true), None);
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    c.search = "HZ2B00A".into();
+    let hz = calibres::all()
+        .iter()
+        .find(|k| k.calibre == "Hangzhou HZ2B00A")
+        .unwrap();
+    let first = hz.assets.iter().find(|a| calibres::is_picture(a)).unwrap();
+    assert_eq!(
+        hz.assets.iter().filter(|a| calibres::is_picture(a)).count(),
+        6
+    );
+    let size = (2560.0, 1440.0);
+    let shown = photos_shown(&ctx, &mut c, size, 5);
+    assert_eq!(shown.len(), 5);
+    let big = shown[0];
+    assert!((big.width() - 420.0).abs() < 1.0, "{shown:?}");
+    let press = |pressed| egui::Event::PointerButton {
+        pos: big.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    texts_at(
+        &ctx,
+        &mut c,
+        size,
+        vec![egui::Event::PointerMoved(big.center())],
+    );
+    texts_at(&ctx, &mut c, size, vec![press(true)]);
+    let (_, out) = texts_at(&ctx, &mut c, size, vec![press(false)]);
+    let opened: Vec<String> = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![calibres::asset_url(first)]);
+    let narrow = photos_shown(&ctx, &mut c, (800.0, 600.0), 5);
+    assert!((narrow[0].width() - 200.0).abs() < 1.0, "{narrow:?}");
+}
+
+/// One photo had and the rest offline: the one shows, and the offline
+/// line, for when none can be had, doesn't.
+#[test]
+fn one_photo_had_shows_with_no_offline_line() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let hz = calibres::all()
+        .iter()
+        .find(|k| k.calibre == "Hangzhou HZ2B00A")
+        .unwrap();
+    let first = calibres::asset_url(hz.assets.iter().find(|a| calibres::is_picture(a)).unwrap());
+    let mut c = Calibres::in_memory();
+    c.photos = photos::CalibrePhotos::with(photos::answering(move |u| u == first), None);
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    c.search = "HZ2B00A".into();
+    let size = (2560.0, 1440.0);
+    assert_eq!(photos_shown(&ctx, &mut c, size, 1).len(), 1);
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == detail::PHOTOS_OFFLINE));
+}

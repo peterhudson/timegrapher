@@ -92,13 +92,13 @@ impl CalibrePhotos {
         }
     }
 
-    /// Calibre `name` is shown: one shown before it that couldn't be had
-    /// is asked for again.
+    /// Calibre `name` is shown: the photos of the one shown before are
+    /// let go (their kept copies bring them back quickly), and a source
+    /// that couldn't be had is asked for again.
     pub fn showing(&mut self, name: &str) {
         if self.calibre != name {
             self.calibre = name.to_string();
-            self.photos
-                .retain(|_, p| !matches!(p, Photo::Offline | Photo::Failed(_)));
+            self.photos.clear();
             self.sources.retain(|_, s| s.is_some());
         }
     }
@@ -191,7 +191,11 @@ impl CalibrePhotos {
                         Err(FetchError::Offline(_)) => Photo::Offline,
                         Err(FetchError::Failed(e)) => Photo::Failed(e),
                     };
-                    self.photos.insert(url, p);
+                    // Only while still wanted: another calibre shown since
+                    // has let it go.
+                    if let Some(slot) = self.photos.get_mut(&url) {
+                        *slot = p;
+                    }
                 }
                 Done::Source(url, json) => {
                     self.sources.insert(url, json);
@@ -301,6 +305,21 @@ fn jpeg(img: &egui::ColorImage) -> Result<Vec<u8>, String> {
         .encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8)
         .map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+/// A fetch for tests: an 8 × 6 photo for each address `answers` takes,
+/// offline for the rest.
+#[cfg(test)]
+pub(super) fn answering(answers: impl Fn(&str) -> bool + Send + Sync + 'static) -> Fetch {
+    let img = egui::ColorImage::new([8, 6], vec![egui::Color32::from_rgb(200, 30, 30); 48]);
+    let bytes = jpeg(&img).unwrap();
+    Arc::new(move |url: &str| {
+        if answers(url) {
+            Ok(bytes.clone())
+        } else {
+            Err(FetchError::Offline("test".into()))
+        }
+    })
 }
 
 #[cfg(test)]
@@ -427,5 +446,68 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(got.as_deref(), Some("Maker"));
+    }
+
+    /// Another calibre shown lets the last one's photos go, so the photos
+    /// held are only the calibre on screen's (Vernon on #3242).
+    #[test]
+    fn photos_of_a_calibre_no_longer_shown_are_let_go() {
+        let ctx = egui::Context::default();
+        let mut p = CalibrePhotos::with(answering(|_| true), None);
+        p.showing("A");
+        assert_eq!(settled(&mut p, &ctx, &asset()), "ready");
+        p.showing("B");
+        assert!(p.photos.is_empty());
+    }
+
+    /// A source that couldn't be fetched is asked for again once another
+    /// calibre shows, so the copyright comes when the network is back.
+    #[test]
+    fn a_failed_source_is_asked_again_when_another_calibre_shows() {
+        let ctx = egui::Context::default();
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (good, _) = counting();
+        let flag = up.clone();
+        let fetch: Fetch = Arc::new(move |url: &str| {
+            if flag.load(Ordering::SeqCst) {
+                good(url)
+            } else {
+                Err(FetchError::Failed("404".into()))
+            }
+        });
+        let mut p = CalibrePhotos::with(fetch, None);
+        let ask = |p: &mut CalibrePhotos| {
+            for _ in 0..200 {
+                if let Some(c) = p.copyright(&ctx, &asset()) {
+                    return Some(c);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            None
+        };
+        p.showing("A");
+        assert_eq!(ask(&mut p), None);
+        up.store(true, Ordering::SeqCst);
+        p.showing("B");
+        assert_eq!(ask(&mut p).as_deref(), Some("Maker"));
+    }
+
+    /// A large photo is kept made small: at most 840 px on its longer side.
+    #[test]
+    fn a_photo_is_kept_at_most_840_px() {
+        let dir = std::env::temp_dir().join(format!("otg-calibre-small-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let big = egui::ColorImage::new([2000, 1500], vec![egui::Color32::GRAY; 2000 * 1500]);
+        let bytes = jpeg(&big).unwrap();
+        let fetch = move |_: &str| Ok(bytes.clone());
+        let url = calibres::asset_url(&asset());
+        assert!(matches!(
+            run(&Job::Photo(url.clone()), &fetch, Some(&dir)),
+            Done::Photo(_, Ok(_))
+        ));
+        let kept = std::fs::read(kept_file(&dir, &url, "jpg")).unwrap();
+        let img = image::load_from_memory(&kept).unwrap();
+        assert_eq!((img.width(), img.height()), (840, 630));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

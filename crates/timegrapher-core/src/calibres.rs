@@ -543,8 +543,6 @@ impl Calibre {
 mod tests {
     use super::*;
 
-    /// A full name wins over a name without the maker (#1878), and a
-    /// short name several calibres share says which it picked and the rest.
     /// A photo's folder `source.json` gives its address and whose
     /// copyright it is (#3240).
     #[test]
@@ -574,6 +572,8 @@ mod tests {
         assert_eq!(asset_copyright("not json", &a), None);
     }
 
+    /// A full name wins over a name without the maker (#1878), and a
+    /// short name several calibres share says which it picked and the rest.
     #[test]
     fn an_exact_name_wins_and_a_shared_one_says_so() {
         let c = find("ETA 2732").unwrap();

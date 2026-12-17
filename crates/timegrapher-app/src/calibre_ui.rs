@@ -2518,8 +2518,6 @@ fn add_wheel_row(
     }
 }
 
-/// The table's sources for a calibre, each linked where it can be, and
-/// its notes.
 /// The menu's list as it is drawn: the calibre picked this frame, if any
 /// ("" for Not Set), and the keys over the list (↑/↓, Enter).
 struct Picked {

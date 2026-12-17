@@ -204,6 +204,8 @@ pub(super) fn documents_part(ui: &mut egui::Ui, c: &Calibre) {
     });
 }
 
+/// The table's sources for a calibre, each linked where it can be, and
+/// its notes.
 pub(super) fn sources_and_notes(ui: &mut egui::Ui, c: &Calibre) {
     let pal = theme::pal(ui);
     if !c.sources.is_empty() {
