@@ -20,13 +20,15 @@ Where today's app differs from them, the app changes.
 ## The screen
 
 The row under the menus holds the tabs: **Watches**, then a tab for each
-station's bench, named for its station (Station 1, or the name given in
+station's bench (every station always has its tab, from the start and
+as soon as a station is added), named for its station (Station 1, or the name given in
 Settings › Stations), then **+**. A station's tab shows its icon in its
 colour before its name, and the tab on show is tinted that colour. Each
-station's colour is picked in Settings › Stations (eight, named for
-electrical tape, so a stand can wear its tab's); a new station takes the
-first no station has. Its icon is a mic stand with servos once a servo
-stand is paired, else its Kind there: Mic Stand or Cradle Mic. A bench
+station's colour is picked in Settings › Stations (seven, named for
+electrical tape (no green, the listening dot's colour), so a stand can
+wear its tab's); a new station takes the first no station has, and a
+station kept as green by an earlier build takes it at launch. Its icon is a mic stand with servos once a servo
+stand is paired, else a mic stand. A bench
 listening or playing a recording has a dot before its icon; its hover
 says what it listens to. A bench is
 the take on its microphone or opened: the readings cards and the panes.
@@ -37,24 +39,42 @@ saves a take, and the status bar shows the take's state in every tab.
 Open on a take, or starting Listen or a test from a watch, goes to the
 bench.
 
-**+** lists the microphones. One a station's tab already has is greyed.
-One a station without a tab has opens that station's tab; one no station
-has adds a station on it and opens its tab. In a narrow window the tab
-names are cut, keeping their last word ("Sta… 2"; the hover names the
-station in full), and tabs past the room are listed first in **+**, which
-then shows how many ("+ 2"); the tab on show always stays on the row.
+**+** (hover: "Add a station on a free microphone, or open a take in a
+tab of its own.") lists three groups, a separator between each:
 
-**+** › **Open a Take…** opens a saved take in a tab of its own, named for
-the take. That tab belongs to no station and never listens: Listen, the
-tests' New Take and Quick Listen are greyed or say so there, and the
-microphone setup waits for a station's tab. Opening a take some tab
-already shows goes to that tab. Closing a take's tab keeps nothing for a
-station. Take tabs are not reopened at the next start.
+1. The microphones no station has. Picking one adds a station on it and
+   shows its tab. A microphone a station has isn't listed; with none
+   free, one dim line says "Every microphone has a station".
+2. **Open a Take** › your watches in the Watches list's order, then a
+   separator and **Unsorted Takes**. Each is a menu of its takes, newest
+   first, at most 10, each by its start and position as the Watches list
+   words them ("2026-12-17 09:02 · DU"); one being recorded has
+   "Recording" at its right, and picking it shows its station's tab. Then
+   a separator and **Show All in Watches**, which shows that watch in
+   Watches as picking it in the list does. A watch with no takes is
+   greyed, its hover "No takes yet". With no Watches folder, Open a Take
+   is greyed.
+3. **Open a Take From a Folder…**: the same dialog as before, starting in
+   the Watches folder.
 
-A bench's tab shows **×** on hover, but the last one: the window always
-shows a bench. Closing a tab that is listening asks first, and says what
-becomes of its sound; one holding sound or changes not saved asks to
-save. A station keeps its pane layout for the next time its tab opens.
+In a narrow window the tab names are cut, keeping their last word ("Sta…
+2"; the hover names the station in full), and tabs past the room are
+listed first in **+**, which then shows how many ("+ 2"); the tab on
+show always stays on the row.
+
+A take picked in **+**, or with **Open in a New Tab** in Watches, opens
+in a tab of its own, named for the take. That tab belongs to no station
+and never listens: Listen, the tests' New Take and Quick Listen are
+greyed or say so there, and the microphone setup waits for a station's
+tab. Opening a take some tab already shows, or records into, goes to
+that tab. A take's tab shows **×** on hover; closing it keeps nothing
+for a station. Take tabs are not reopened at the next start.
+
+A station's tab has no **×**: it goes only with its station, by Remove
+Station in Settings › Stations. Where that tab is listening, Remove
+Station asks first what closing it does with its sound; where it holds
+sound or changes not saved, it asks to save. Cancel keeps the station
+and its tab.
 
 Along the very top, the menu bar. **File**: Open Recording… (Ctrl+O, or
 Cmd+O on a Mac), Open Folder…, Save… or Save Again (Ctrl+S), Save As…
@@ -499,7 +519,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   and **Delete…**, asking first; one that can't be read shows
   its name and "Can't be shown" instead).
 
-Right-clicking a take, or **…**, offers **Open**,
+Right-clicking a take, or **…**, offers **Open**, **Open in a New Tab**
+(the take in a tab of its own, beside the stations' tabs; greyed while
+its sound is being removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
@@ -2514,12 +2536,28 @@ station is one microphone and the watch on it. A card for each station
 (#3240), in a grid of as many columns as fit 440 points each, at most
 three (three at 2560 wide, two at 1000, one at 800), then the **Add
 Station** tile in the next free cell. A card's header is tinted in the
-station's colour: its icon (a click switches **Mic Stand** and **Cradle
-Mic** while no servo stand is paired), its name to edit ("Station 1"
-until changed; empty, the station is called by its number), "Listening"
+station's colour: its icon (a mic stand with servos once a servo stand
+is paired, else a mic stand; not a button, its hover says which), its
+name to edit ("Station 1" until changed; empty, the station is called by
+its number) with a pencil 6 points after its text, which selects the
+whole name to type over and hides while the name is edited, "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
-(the reason its microphone didn't open in the hover), and its eight colour dots (under the name on a card
-below 560 points wide). Then its parts, apart by hairlines:
+(the reason its microphone didn't open in the hover), and its seven colour dots (under the name on a card
+below 540 points wide). One card is **selected** (#3258): opening
+Stations selects the card of the station whose tab is on show (on a
+take's own tab, the first station's), and a click anywhere on a card,
+its controls too, selects it. The selected card has a 2-point outline in
+the accent colour 3 points outside it (the Heard ring, when it shows,
+goes outside that), and a headphones mark after its state words: accent
+while the headphones are on, grey while off, a click switching them as
+the Listen card's headphones button does ("You hear this station's
+microphone. Click to stop." / "Click to hear this station's microphone
+in the headphones."; greyed, "Choose this station's microphone first",
+on a station with none). While Stations is open the headphones play the
+selected card's microphone: its bench's sound while its station listens,
+else its card's own listen. Nothing is recorded or kept. Done, or
+another page, gives them back to the tab on show's microphone. Then its
+parts, apart by hairlines:
 **Microphone** (the menu across the card for every device, **Show Every
 Input** and **Rescan** its last items, a name too long for it cut in the middle with "…" so its
 end shows, whole in its hover and in the menu; a microphone another
@@ -2532,7 +2570,7 @@ core words it (`capture::error_cause`: "This input is busy or
 missing.", "The computer fell behind reading this input.", "The sound
 card refused this input.", …; else "Can't open the input." or "Input
 stopped."), the whole message in its hover),
-**Level** (below), **Stand** (not on a cradle's card; a paired stand is
+**Level** (below), **Stand** (a paired stand is
 drawn at rest at the left of its row, 92 points, 150 in a card 700 wide or more) (#3030; directions, poses and angles in the words of
 [stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**
 first, each named "Stand A", "Stand B" in the order of their
@@ -2588,8 +2626,9 @@ station's colour and a "Heard" tag beside its name, white on that
 colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,
-forgets its name and microphone choice and touches nothing recorded; it
-is greyed while the station's tab is open. The **Add Station** tile adds a station named "Station N" by the first
+forgets its name and microphone choice, closes its tab (asking first, as
+above, where the tab is listening or holds sound not saved) and touches
+nothing saved. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Beside it,
 **Look for Stands** is the one place a look for stands starts: it opens

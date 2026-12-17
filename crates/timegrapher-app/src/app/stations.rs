@@ -53,8 +53,8 @@ impl TimegrapherApp {
     }
 
     /// The first station's bench's panes as the settings keep them; while
-    /// it has no bench, as its bench had them when its tab closed (#1862,
-    /// M8), else the bench on show's.
+    /// it has no bench yet (before the first frame adds its tab), as the
+    /// station keeps them, else the bench on show's.
     pub(super) fn first_panes(&self) -> PaneSettings {
         match (self.bench_of_station(0), &self.stations[0].panes) {
             (Some(b), _) => b.panes_view.kept(),
@@ -74,7 +74,6 @@ impl TimegrapherApp {
             s.name == Station::default().name
                 && s.stand.is_none()
                 && s.colour.is_none_or(|c| c == Tape::ALL[0])
-                && !s.cradle
         };
         match kept.as_slice() {
             [only] if plain(only) => (first, Vec::new()),
@@ -104,6 +103,10 @@ impl TimegrapherApp {
         self.stands.pairing.read_mics = (self.stations.iter())
             .filter_map(|s| s.mic.clone())
             .collect();
+        // Kept as Green, no station's colour now (#3273): taken afresh.
+        for s in &mut self.stations {
+            s.colour = s.colour.filter(|c| Tape::ALL.contains(c));
+        }
         // Kept before colours (#3225): each takes the next, in order.
         for i in 0..self.stations.len() {
             if self.stations[i].colour.is_none() {
@@ -122,14 +125,12 @@ impl TimegrapherApp {
         }
     }
 
-    /// Station `i`'s icon (#3225): the stand with servos once a stand is
-    /// paired, else its Kind.
+    /// Station `i`'s icon (#3225), picked by the app (#3258): the stand
+    /// with servos once a stand is paired, else a mic stand.
     pub(super) fn station_icon(&self, i: usize) -> theme::Icon {
-        let s = &self.stations[i];
-        match (s.stand.is_some(), s.cradle) {
-            (true, _) => theme::Icon::ServoStand,
-            (false, true) => theme::Icon::Cradle,
-            (false, false) => theme::Icon::MicStand,
+        match self.stations[i].stand.is_some() {
+            true => theme::Icon::ServoStand,
+            false => theme::Icon::MicStand,
         }
     }
 
@@ -236,11 +237,21 @@ impl TimegrapherApp {
         new
     }
 
-    /// Remove station `i`, unless a bench listens for it or it is the
-    /// only one.
+    /// Why no station may be removed now, if none may: it is the only
+    /// one, or Find listens, keeping the stations it listens on by their
+    /// place (Walter 218). One rule for Remove Station's button, its
+    /// question and the removal (Vernon 350).
+    pub(super) fn remove_refused(&self) -> Option<String> {
+        match self.stations.len() < 2 {
+            true => Some("The only station stays".to_string()),
+            false => self.find_listens_why(),
+        }
+    }
+
+    /// Remove station `i`, unless a bench listens for it or
+    /// [`Self::remove_refused`] says why not.
     pub(super) fn remove_station(&mut self, i: usize) {
-        // Find keeps the stations it listens on by their place (Walter 218).
-        if self.station_has_bench(i) || self.stations.len() < 2 || self.stands.find.running() {
+        if self.station_has_bench(i) || self.remove_refused().is_some() {
             return;
         }
         applog::info(&format!("station removed: {}", self.station_title(i)));
@@ -530,34 +541,31 @@ mod tests {
         assert_eq!(back.bench.recording.device.as_deref(), Some("coreaudio:a"));
     }
 
-    /// A station's icon is the stand with servos once a stand is paired,
-    /// whatever its Kind; else its Kind's, a mic stand until it is set to
-    /// a cradle (#3225).
+    /// A station's icon is picked by pairing alone (#3258): the stand
+    /// with servos once a stand is paired, a mic stand before and after.
     #[test]
-    fn a_stations_icon_is_its_paired_stand_then_its_kind() {
+    fn a_stations_icon_is_its_paired_stand_else_a_mic_stand() {
         let mut app = three();
         assert_eq!(app.station_icon(0), theme::Icon::MicStand);
-        app.stations[0].cradle = true;
-        assert_eq!(app.station_icon(0), theme::Icon::Cradle);
         app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));
         assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
-        app.stations[0].cradle = false;
-        assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
+        app.stations[0].stand = None;
+        assert_eq!(app.station_icon(0), theme::Icon::MicStand);
     }
 
     /// A new station takes the first colour no station has, in tape
     /// order, red late; stations kept before colours take theirs so at
-    /// launch. A colour and a Kind picked are kept, the first station's
-    /// too while it is the only one (#3225).
+    /// launch. A colour picked is kept, the first station's too while it
+    /// is the only one (#3225).
     #[test]
     fn a_new_station_takes_the_first_colour_no_station_has() {
         let mut app = three();
         app.add_station();
-        app.stations[0].colour = Some(Tape::Green);
+        app.stations[0].colour = Some(Tape::Violet);
         app.add_station();
         app.add_station();
         let colours: Vec<Option<Tape>> = app.stations.iter().map(|s| s.colour).collect();
-        let want = [Tape::Green, Tape::Orange, Tape::Blue, Tape::Violet];
+        let want = [Tape::Violet, Tape::Orange, Tape::Blue, Tape::Yellow];
         assert_eq!(colours, want.map(Some));
         // Kept before colours: each in order, skipping what is kept.
         let mut kept = app.settings();
@@ -566,26 +574,20 @@ mod tests {
         let mut back = three();
         back.apply_settings(kept);
         let colours: Vec<Option<Tape>> = back.stations.iter().map(|s| s.colour).collect();
-        let want = [Tape::Blue, Tape::Orange, Tape::Green, Tape::Violet];
+        let want = [Tape::Blue, Tape::Orange, Tape::Violet, Tape::Yellow];
         assert_eq!(colours, want.map(Some));
-        // The only station, its colour or its Kind picked, each alone,
-        // is kept so; left as it was, it is kept in the older keys.
-        let kept = |colour: Tape, cradle: bool| {
+        // The only station, its colour picked, is kept so; left as it
+        // was, it is kept in the older keys.
+        let kept = |colour: Tape| {
             let mut app = three();
             app.stations[0].colour = Some(colour);
-            app.stations[0].cradle = cradle;
             let kept = app.settings();
             let mut back = three();
             back.apply_settings(kept.clone());
-            (
-                kept.stations.len(),
-                back.stations[0].colour,
-                back.stations[0].cradle,
-            )
+            (kept.stations.len(), back.stations[0].colour)
         };
-        assert_eq!(kept(Tape::Blue, false), (0, Some(Tape::Blue), false));
-        assert_eq!(kept(Tape::Orange, false), (1, Some(Tape::Orange), false));
-        assert_eq!(kept(Tape::Blue, true), (1, Some(Tape::Blue), true));
+        assert_eq!(kept(Tape::Blue), (0, Some(Tape::Blue)));
+        assert_eq!(kept(Tape::Orange), (1, Some(Tape::Orange)));
     }
 
     /// A station set to Black is drawn in the text colour in the dark
@@ -630,8 +632,8 @@ mod tests {
         for _ in 0..2 {
             out = frame(&mut app, vec![]);
         }
-        // Station 2's dots sit level with its header's name: Green is the
-        // third.
+        // Station 2's dots sit level with its header's name, seven of
+        // them (no Green, #3273): Violet is the third.
         let name = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
                 egui::Shape::Text(t) if t.galley.text() == "Station 2" => Some(t.pos.y),
@@ -647,8 +649,13 @@ mod tests {
             .collect();
         swatches.sort_by(|a, b| a.x.total_cmp(&b.x));
         swatches.dedup_by(|a, b| (a.x - b.x).abs() < 1.0);
-        let right: Vec<egui::Pos2> = swatches.split_off(swatches.len() - 8);
-        assert_eq!(right.len(), 8, "{right:?}");
+        let right: Vec<egui::Pos2> = swatches.split_off(swatches.len() - 7);
+        assert_eq!(right.len(), 7, "{right:?}");
+        // Seven, and no eighth before them on the name's line.
+        assert!(
+            swatches.last().is_none_or(|s| right[0].x - s.x > 40.0),
+            "{swatches:?} {right:?}"
+        );
         let at = right[2];
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -663,7 +670,30 @@ mod tests {
         ] {
             frame(&mut app, e);
         }
-        assert_eq!(app.stations[1].colour, Some(Tape::Green));
+        assert_eq!(app.stations[1].colour, Some(Tape::Violet));
+    }
+
+    /// No station may be green: a green dot on a tab means it listens
+    /// (#3273). A station kept as Green still loads, taking the first
+    /// colour no other station has, and keeps that one.
+    #[test]
+    fn no_station_is_green_and_one_kept_green_takes_a_free_colour() {
+        assert!(!Tape::ALL.contains(&Tape::Green));
+        assert_eq!(Tape::ALL.len(), 7);
+        let mut app = three();
+        app.add_station();
+        app.add_station();
+        let mut kept = app.settings();
+        assert_eq!(kept.stations.len(), 3);
+        kept.stations[0].colour = Some(Tape::Green);
+        let json = serde_json::to_string(&kept).unwrap();
+        assert!(json.contains("\"green\""), "{json}");
+        let mut back = three();
+        back.apply_settings(serde_json::from_str(&json).unwrap());
+        let colours: Vec<Option<Tape>> = back.stations.iter().map(|s| s.colour).collect();
+        // Blue, the first the other two don't have.
+        assert_eq!(colours, [Tape::Blue, Tape::Orange, Tape::Violet].map(Some));
+        assert_eq!(back.settings().stations[0].colour, Some(Tape::Blue));
     }
 
     /// Add Station names the next free number and takes the first

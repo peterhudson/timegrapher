@@ -474,6 +474,7 @@ impl TimegrapherApp {
                 self.bench.recording.file_path = dir.display().to_string();
                 self.open_recording(&dir, true);
             }
+            Some(watches::TakeAction::OpenInTab(dir)) => self.open_take_tab(dir),
             Some(watches::TakeAction::Show(dir)) => {
                 if let Err(err) = reveal(&dir) {
                     self.error(format!("Couldn't open {}: {err}", dir.display()));

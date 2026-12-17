@@ -314,6 +314,144 @@ fn switching_the_whine_on_with_the_page_open_starts_its_countdown() {
     assert!(text.contains(&finding), "{text}");
 }
 
+/// With the headphones on, Stations open hears the selected card's
+/// microphone: its bench's while its station listens, else the card's
+/// own; Done goes back to the bench on show's (#3258).
+#[test]
+fn the_headphones_hear_the_selected_card_and_go_back_on_done() {
+    use super::recording::hearing::Heard;
+    let ctx = themed();
+    let mut app = bench_of_three();
+    let base = std::env::temp_dir().join(format!("otg-card-ears-{}", std::process::id()));
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let (capture, _tx) = quiet_input(&base);
+    app.bench.recording.capture = Some(capture);
+    app.bench.recording.hearing.on = true;
+    let opens = || super::recording::hearing::OPENS.with(std::cell::Cell::get);
+    app.settings_tab = None;
+    shown(&mut app, &ctx, 1);
+    app.tend_hearing();
+    let before = opens();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(0)));
+    // Opened on the tab on show's card: the same microphone, not opened
+    // again.
+    app.settings_tab = Some(Tab::Stations);
+    shown(&mut app, &ctx, 2);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(0)));
+    assert_eq!(opens(), before);
+    // Station 2 selected: its card's own microphone.
+    app.select_card(1);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Card(1)));
+    assert!(app.bench.recording.hearing.playing());
+    assert_eq!(opens(), before + 1);
+    // Station 3 has none: nothing heard.
+    app.select_card(2);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), None);
+    assert!(!app.bench.recording.hearing.playing());
+    // Done: the bench on show again.
+    app.settings_tab = None;
+    shown(&mut app, &ctx, 1);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(0)));
+    assert!(app.bench.recording.hearing.playing());
+    assert_eq!(opens(), before + 2);
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A station listening in a tab not on show: selecting its card hears
+/// that tab's bench, though the tab on show isn't listening (#3258,
+/// Vernon 352's M8).
+#[test]
+fn the_selected_card_hears_its_station_listening_in_another_tab() {
+    use super::recording::hearing::Heard;
+    let ctx = themed();
+    let mut app = bench_of_three();
+    assert_eq!(app.add_bench(1), Some(1));
+    let base = std::env::temp_dir().join(format!("otg-card-ears-tab-{}", std::process::id()));
+    app.with_bench(1, |a| {
+        a.reset_session(48000, "test".into());
+        a.bench.session.listen();
+        a.bench.session.recorder =
+            Some(Recorder::start(&base.join("live"), a.info("test", 48000, 16)).unwrap());
+        a.bench.recording.capture = Some(quiet_input(&base).0);
+    });
+    app.bench.recording.hearing.on = true;
+    shown(&mut app, &ctx, 2);
+    assert_eq!(app.selected_card(), Some(0));
+    app.select_card(1);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(1)));
+    assert!(
+        app.bench.recording.hearing.playing(),
+        "not hearing the tab's bench"
+    );
+    app.with_bench(1, |a| a.bench.recording.capture = None);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A station whose tab stopped listening is heard by its card's own
+/// listen, not its stopped bench (#3258, Vernon 352's M9).
+#[test]
+fn a_stopped_bench_leaves_its_card_heard_by_its_own_listen() {
+    use super::recording::hearing::Heard;
+    let ctx = themed();
+    let mut app = bench_of_three();
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    assert!(app.bench.session.mic() && !app.running());
+    app.bench.recording.hearing.on = true;
+    shown(&mut app, &ctx, 2);
+    assert!(app.scope_listening(0));
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Card(0)));
+    assert!(app.bench.recording.hearing.playing());
+}
+
+/// `x` with the USB lines at 1 to 8 kHz, each `level` peak.
+fn whined(mut x: Vec<f32>, level: f64) -> Vec<f32> {
+    for (i, v) in x.iter_mut().enumerate() {
+        let t = i as f64 / 48_000.0;
+        let w: f64 = (1..=8)
+            .map(|k| level * (std::f64::consts::TAU * f64::from(k) * 1000.0 * t).sin())
+            .sum();
+        *v += w as f32;
+    }
+    x
+}
+
+/// A card's own listen is heard as its Reduce USB Whine switch says,
+/// following it when flipped, and the whine its scope found (Hugh 198 on
+/// #3271): filtered with the switch on, as it came with it off.
+#[test]
+fn a_cards_own_listen_is_heard_through_its_whine_switch() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    app.usb_whine_on = vec!["coreaudio:b".into()];
+    shown(&mut app, &ctx, 2);
+    let heard = |app: &TimegrapherApp, i| app.scopes.own(i).expect("listening").usb_whine();
+    assert_eq!(heard(&app, 1), (true, None), "on, still finding");
+    assert_eq!(heard(&app, 0), (false, None));
+    hear("coreaudio:b", &whined(watch(30.0), 0.003));
+    shown(&mut app, &ctx, 1);
+    let r = heard(&app, 1).1.expect("the whine found is followed");
+    assert!(heard(&app, 1).0 && r > 0.0);
+    // Flipped off: heard as it came.
+    app.usb_whine_on.clear();
+    shown(&mut app, &ctx, 1);
+    assert!(!heard(&app, 1).0);
+    // And on again.
+    app.usb_whine_on = vec!["coreaudio:b".into()];
+    shown(&mut app, &ctx, 1);
+    assert!(heard(&app, 1).0);
+}
+
 #[test]
 fn find_listening_lets_every_card_go() {
     let ctx = themed();

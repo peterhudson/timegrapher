@@ -2,8 +2,8 @@
 //! says, and what Pair keeps. Find itself is `stand_find_tests.rs`'s.
 
 use super::*;
-use crate::app::stand_find::tests::{finish, heard_on, on};
-use crate::app::stand_find::Finds;
+use crate::app::stand_find::tests::{finish, heard_on, on, three};
+use crate::app::stand_find::{Finds, Peaks};
 use crate::app::stand_row::tests::{sim_stand, two_found};
 use crate::app::tests::{painted_text, queued_capture, themed};
 use crate::settings::Tape;
@@ -64,7 +64,7 @@ fn usb(n: usize) -> InputDevice {
     }
 }
 
-fn never(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+fn never(_: &StandId, _: &[String], _: &Peaks) -> Result<Finding, FindFault> {
     panic!("Find ran")
 }
 
@@ -184,7 +184,7 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
         CHECK_KEPT.lock().unwrap().push(id.clone());
         Ok(None)
     }
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         Ok(heard_on(id, mics))
     }
     let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, rekey);
@@ -247,7 +247,7 @@ fn a_microphone_no_station_has_gets_a_new_station() {
             "alsa:hw:CARD=Mic2,DEV=0"
         ]
     );
-    fn by_card(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn by_card(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         let n = crate::app::stand_find::tests::controller(id);
         let renamed: Vec<String> = (mics.iter())
             .map(|m| m.replace(&format!("alsa:hw:CARD=Mic{n},DEV=0"), &on(n)))
@@ -295,10 +295,15 @@ fn pair_and_set_up_queues_each_new_pair() {
 
 /// The screen drawn at 2560 by 1440: the text it paints.
 fn painted(app: &mut TimegrapherApp) -> String {
+    painted_at(app, wide())
+}
+
+/// The screen drawn in window `input`: the text it paints.
+fn painted_at(app: &mut TimegrapherApp, input: egui::RawInput) -> String {
     let ctx = themed();
     let mut text = String::new();
     for _ in 0..2 {
-        let out = ctx.run(wide(), |ctx| app.pairing_screen(ctx));
+        let out = ctx.run(input.clone(), |ctx| app.pairing_screen(ctx));
         text = painted_text(&out);
     }
     text
@@ -430,7 +435,7 @@ static QUICK_ASKED: Mutex<Vec<(StandId, Vec<String>)>> = Mutex::new(Vec::new());
 /// it, then asks both stands on that microphone (Hugh 194 on #3235).
 #[test]
 fn find_pairs_stops_a_quick_listen_then_finds() {
-    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         QUICK_ASKED
             .lock()
             .unwrap()
@@ -518,7 +523,7 @@ fn a_microphone_plugged_in_while_the_screen_is_open_is_offered() {
 }
 
 /// Always hears the stand on the first microphone offered.
-fn first(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+fn first(_: &StandId, _: &[String], _: &Peaks) -> Result<Finding, FindFault> {
     Ok(Finding::Paired(timegrapher_core::stand::find::Pairing {
         input: 0,
         rise_db: 7.0,
@@ -622,19 +627,18 @@ fn a_check_tile_is_never_paired_at_once() {
     assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
 }
 
-/// A cradle's microphone is never offered to Find: nothing sits it on a
-/// stand.
+/// Every station's microphone is offered to Find: no station is
+/// skipped for its kind, as none has one (#3258).
 #[test]
-fn a_cradles_microphone_is_not_offered() {
+fn every_stations_microphone_is_offered() {
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
     let c = app.add_station_on(Some("mic-c".into()));
-    app.stations[c].cradle = true;
     let mics: Vec<Mic> = app
         .find_mics(&[], false)
         .into_iter()
         .map(|(m, _)| m)
         .collect();
-    assert_eq!(mics, [Mic::Station(0)]);
+    assert_eq!(mics, [Mic::Station(0), Mic::Station(c)]);
 }
 
 /// Pair and Set Up sets up the first tile's stand first, then the next.
@@ -681,7 +685,7 @@ fn stop_and_find_stops_the_take_then_finds() {
         }
     }
     let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
-    app.stands.find = Finds::with(|id, mics| Ok(heard_on(id, mics)));
+    app.stands.find = Finds::with(|id, mics, _| Ok(heard_on(id, mics)));
     let base = std::env::temp_dir().join(format!("otg-app-pairing-stop-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
     tick(&mut app);
@@ -772,7 +776,7 @@ static RELISTED: Mutex<usize> = Mutex::new(0);
 /// has open stay as they are (Vernon 330).
 #[test]
 fn the_inputs_are_not_listed_again_while_find_listens() {
-    fn slow(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+    fn slow(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
         std::thread::sleep(std::time::Duration::from_millis(300));
         Ok(heard_on(id, mics))
     }
@@ -803,4 +807,140 @@ fn a_takes_microphone_is_kept_through_a_listing_without_it() {
     app.relist_inputs();
     assert_eq!(app.bench.recording.device.as_deref(), Some("mic-a"));
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// Each text the screen paints in window `input`, with its top.
+fn painted_tops(app: &mut TimegrapherApp, input: egui::RawInput) -> Vec<(String, f32)> {
+    let ctx = themed();
+    let mut tops = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(input.clone(), |ctx| app.pairing_screen(ctx));
+        tops = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos.y)),
+                _ => None,
+            })
+            .collect();
+    }
+    tops
+}
+
+/// While Find runs, at 1400 pt and over, a Listening strip above the
+/// tiles shows every microphone it listens on, each with a meter to its
+/// peak as Find hears it; the tiles keep one height. Narrower, and once
+/// Find ends, there is no strip (Hugh 197 on #3250).
+#[test]
+fn the_listening_strip_shows_each_microphones_level_when_wide() {
+    fn finder(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
+        for (k, m) in peaks.lock().unwrap().iter_mut().enumerate() {
+            m.hear(&[0.5 / (k + 1) as f32]);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        Ok(heard_on(id, mics))
+    }
+    let mut app = three(["mic-a", "mic-b", "mic-c"], finder);
+    let names: Vec<String> = (0..3).map(|i| app.station_title(i)).collect();
+    app.find_pairs(&[0, 1]);
+    let until = Instant::now() + Duration::from_secs(5);
+    while app.stands.find.levels().iter().any(|(_, p)| p.is_none()) {
+        assert!(Instant::now() < until, "no levels");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let levels = app.stands.find.levels();
+    assert_eq!(levels.len(), 3);
+    for (k, (name, peak)) in levels.iter().enumerate() {
+        assert_eq!(*name, names[k]);
+        let want = 20.0 * (0.5 / (k + 1) as f64).log10();
+        assert!((peak.unwrap() - want).abs() < 1e-3, "{k}: {peak:?}");
+    }
+    let wide_tops = painted_tops(&mut app, wide());
+    let top = |words: &str| {
+        (wide_tops.iter())
+            .find(|(t, _)| t == words)
+            .map(|(_, y)| *y)
+            .unwrap_or_else(|| panic!("no {words}: {wide_tops:?}"))
+    };
+    for n in &names {
+        let at: Vec<f32> = (wide_tops.iter())
+            .filter(|(t, _)| t == n)
+            .map(|(_, y)| *y)
+            .collect();
+        assert_eq!(at.len(), 1, "{n} once: {wide_tops:?}");
+        assert!(at[0] < top("Stand A"), "{n} above the tiles");
+    }
+    // Within the moving tile's wider outline (2 pt, the others 1 pt).
+    assert!(
+        (top("Wiggling…") - top("Waiting")).abs() <= 1.0,
+        "the tiles keep one height: {wide_tops:?}"
+    );
+    let narrow = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1000.0, 800.0),
+        )),
+        ..Default::default()
+    };
+    let narrow_text = painted_at(&mut app, narrow);
+    assert!(narrow_text.contains("Wiggling…"), "{narrow_text}");
+    for n in &names {
+        assert!(!narrow_text.contains(n.as_str()), "{n}: {narrow_text}");
+    }
+    finish(&mut app);
+    assert!(app.stands.find.levels().is_empty(), "none once Find ends");
+    let after = painted(&mut app);
+    assert!(!after.contains("Finding which microphone"), "{after}");
+}
+
+/// Five microphones listening: the strip shows four a row, the fifth on
+/// a row of its own below them (Vernon 342).
+#[test]
+fn the_listening_strip_wraps_after_four_microphones() {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(heard_on(id, mics))
+    }
+    let mut app = three(["mic-a", "mic-b", "mic-c"], finder);
+    for mic in ["mic-d", "mic-e"] {
+        app.add_station();
+        let last = app.stations.len() - 1;
+        app.stations[last].mic = Some(mic.into());
+    }
+    let names: Vec<String> = (0..5).map(|i| app.station_title(i)).collect();
+    app.find_pairs(&[0, 1]);
+    assert_eq!(app.stands.find.levels().len(), 5);
+    let tops = painted_tops(&mut app, wide());
+    let y = |n: &str| {
+        let at: Vec<f32> = (tops.iter())
+            .filter(|(t, _)| t == n)
+            .map(|(_, y)| *y)
+            .collect();
+        assert_eq!(at.len(), 1, "{n} once: {tops:?}");
+        at[0]
+    };
+    for n in &names[1..4] {
+        assert_eq!(y(n), y(&names[0]), "{n} on the first row");
+    }
+    assert!(
+        y(&names[4]) > y(&names[0]) + 10.0,
+        "the fifth below: {tops:?}"
+    );
+    finish(&mut app);
+}
+
+/// A meter with no peak, as one not listening, paints no bar: one filled
+/// shape fewer than a meter with one, all else the same (Vernon 342).
+#[test]
+fn a_meter_with_no_peak_paints_no_bar() {
+    let rects = |peak: Option<f64>| {
+        let ctx = themed();
+        let out = ctx.run(wide(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::app::settings_pane::level_bar(ui, 300.0, 10.0, peak);
+            });
+        });
+        (out.shapes.iter())
+            .filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT))
+            .count()
+    };
+    assert_eq!(rects(None) + 1, rects(Some(-20.0)));
 }
