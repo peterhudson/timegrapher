@@ -48,7 +48,7 @@ one under another in a narrow one. Every change is kept at once.
   when the watch stops".
 - **Each step's row** has its number, its kind, its settings, its own
   **Settle** and **Each Position** (a Dynamic Poise's **Each Stop**),
-  then **↑**, **↓** and **✕** to move it or take it out. A new step
+  then **↑**, **↓** and **×** to move it or take it out. A new step
   copies the app's Settle and Each Position; after that it keeps its own,
   and the plan never reads the app's while it runs.
 - **Add Step** adds a step at the end; **Duplicate** keeps a copy of the

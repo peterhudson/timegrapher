@@ -3,7 +3,7 @@
 //! tile. A card's header holds the plan's name as a field and its caption;
 //! then a row per step: its number, kind, settings, Until and the number
 //! it needs, its own Settle and Each Position (a Dynamic Poise's Each
-//! Stop), and ↑ ↓ ✕; then Add Step, Duplicate and Delete Plan…. Every
+//! Stop), and ↑ ↓ ×; then Add Step, Duplicate and Delete Plan…. Every
 //! change is kept at once in core's store ([`PlanStore`]); every word of
 //! fact is core's ([`words`]).
 
@@ -431,7 +431,7 @@ fn card_foot(
 }
 
 /// Step row `(c, i)`: its menus and fields, which change `step`, wrapping
-/// when the card is narrow, its ↑ ↓ ✕ at the right; then any line core
+/// when the card is narrow, its ↑ ↓ × at the right; then any line core
 /// has for it. Gives the button pressed.
 fn step_row(
     ui: &mut egui::Ui,
@@ -445,7 +445,7 @@ fn step_row(
     let mut asked = None;
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            asked = row_buttons(ui, i, n, ("step", "plan"), "✕");
+            asked = row_buttons(ui, i, n, ("step", "plan"), "×");
             ui.with_layout(
                 egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                 |ui| {
@@ -487,6 +487,7 @@ fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
         Step::DynamicPoise { .. } => "Each Stop",
         _ => "Each Position",
     };
+    keep_together(ui, "Settle", TIMING_W);
     ui.label("Settle");
     let a = fields::entry(
         ui,
@@ -496,6 +497,7 @@ fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
         &DURATION,
         TIMING_W,
     );
+    keep_together(ui, each_name, TIMING_W);
     ui.label(each_name);
     let b = fields::entry(
         ui,
@@ -578,6 +580,7 @@ fn step_setting_menus(
         return cycle_menus(ui, (c, i), positions, until, note, names);
     }
     let mut picked = None;
+    room(ui, SETTING_W + 2.0 * ui.spacing().button_padding.x);
     egui::ComboBox::from_id_salt(("plan step setting", c, i))
         .selected_text(words::settings_line(step, names))
         .width(SETTING_W)
@@ -618,6 +621,7 @@ fn cycle_menus(
     names: position::Names,
 ) {
     let mut picked = None;
+    room(ui, POSITIONS_W + 2.0 * ui.spacing().button_padding.x);
     egui::ComboBox::from_id_salt(("plan cycle positions", c, i))
         .selected_text(words::positions_line(positions, names))
         .width(POSITIONS_W)
@@ -641,6 +645,7 @@ fn cycle_menus(
 /// A Cycle's Until menu, core's items in core's order.
 fn until_menu(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, verticals: bool) {
     let mut picked = None;
+    room(ui, UNTIL_W + 2.0 * ui.spacing().button_padding.x);
     egui::ComboBox::from_id_salt(("plan cycle until", c, i))
         .selected_text(words::until_kind(*until, verticals))
         .width(UNTIL_W)
@@ -679,6 +684,7 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
     ) else {
         return;
     };
+    keep_together(ui, unit, NUMBER_W);
     if fields::entry(
         ui,
         &format!("plan {c} step {i} until"),
@@ -690,6 +696,27 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
         *until = until.with_value(v);
     }
     ui.label(unit);
+}
+
+/// In a wrapping row, starts a new line unless `text` and a field
+/// `field_w` wide both fit on this one, so a name and its field (or a
+/// number and its unit) never part.
+fn keep_together(ui: &mut egui::Ui, text: &str, field_w: f32) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text_w = ui.fonts_mut(|f| {
+        f.layout_no_wrap(text.into(), font, egui::Color32::WHITE)
+            .size()
+            .x
+    });
+    room(ui, text_w + ui.spacing().item_spacing.x + field_w);
+}
+
+/// In a wrapping row, starts a new line unless `w` more points fit on
+/// this one: a menu never runs under the row's buttons.
+fn room(ui: &mut egui::Ui, w: f32) {
+    if ui.available_size_before_wrap().x < w + ui.spacing().item_spacing.x {
+        ui.end_row();
+    }
 }
 
 /// What a row's buttons asked for.
