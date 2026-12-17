@@ -96,6 +96,7 @@ pub mod sound_sample;
 pub mod spectrum;
 pub mod stand;
 pub mod station;
+pub mod station_scope;
 pub mod steadiness;
 pub mod steady_views;
 pub mod stop;

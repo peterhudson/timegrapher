@@ -11,6 +11,7 @@ use crate::away::Away;
 use std::time::Instant;
 use timegrapher_core::capture::Level;
 use timegrapher_core::mixer::{GainState, InputGain};
+use timegrapher_core::station_scope;
 
 /// The input's level meter, level control and automatic gain switch.
 pub(super) struct InputMeter {
@@ -38,7 +39,8 @@ pub(super) struct InputMeter {
 impl Default for InputMeter {
     fn default() -> Self {
         Self {
-            level: Level::default(),
+            // Nothing heard yet: the first block shows, not 0 dBFS held.
+            level: Level::of(&[]),
             level_at: Instant::now(),
             clipped_at: None,
             gain: None,
@@ -49,6 +51,23 @@ impl Default for InputMeter {
             gain_device: None,
             gain_error: None,
             agc_read: None,
+        }
+    }
+}
+
+impl InputMeter {
+    /// Take in a block of the input's sound: the meter shows its loudest
+    /// peak for [`station_scope::PEAK_S`], and when it last clipped.
+    pub(super) fn hear(&mut self, x: &[f32]) {
+        let l = Level::of(x);
+        if self.level_at.elapsed().as_secs_f64() > station_scope::PEAK_S
+            || l.peak_dbfs > self.level.peak_dbfs
+        {
+            self.level = l;
+            self.level_at = Instant::now();
+        }
+        if l.clipped_fraction > 0.0 {
+            self.clipped_at = Some(Instant::now());
         }
     }
 }
@@ -107,6 +126,18 @@ mod tests {
     use eframe::egui;
     use std::sync::mpsc::channel;
     use std::time::Duration;
+
+    /// A take started within the meter's hold of a loud block shows its
+    /// own first block, not 0 dBFS held over from nothing (#3249).
+    #[test]
+    fn a_take_started_at_once_shows_its_first_block() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.meter.hear(&[0.9]);
+        app.reset_session(48000, "test".into());
+        app.bench.recording.meter.hear(&[0.1; 480]);
+        let peak = app.bench.recording.meter.level.peak_dbfs;
+        assert!((peak + 20.0).abs() < 0.01, "{peak}");
+    }
 
     /// Settings > Stations draws on while the level is read, however
     /// long a stuck sound server holds the read; the read isn't asked
