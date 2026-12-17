@@ -141,6 +141,9 @@ impl TimegrapherApp {
     fn read_afresh(&mut self) {
         self.bench.session.analyse();
         (self.bench.recording.live, self.bench.recording.live_usb) = (None, None);
+        // A take opened has its own positions: a pick held for the next
+        // take goes (Vernon 348 on #3263).
+        self.bench.take.next_position = None;
         // Nothing of the take before's clock carries over, whichever
         // way this one is kept; a take that fails to open leaves it.
         self.put_take_clock(None, None);

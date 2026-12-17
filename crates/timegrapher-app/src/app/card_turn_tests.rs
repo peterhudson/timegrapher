@@ -690,3 +690,36 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     );
     assert_eq!(app.bench.take.next_position, None);
 }
+
+/// A pick held after Stop goes when a take is opened: the card shows the
+/// opened take's own position (Vernon 348 on #3263).
+#[test]
+fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let log = Log::default();
+    open_fakes(&log);
+    let (mut app, _gone) = listening("opened");
+    app.stop_listening();
+    let before = app.bench.take.position;
+    assert_ne!(before, Position::CrownDown);
+    app.pick_position(Position::CrownDown);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.shown_position(), Position::CrownDown, "held");
+    let cfg = SynthConfig {
+        duration_s: 5.0,
+        ..Default::default()
+    };
+    let dir = std::env::temp_dir().join(format!("otg-card-opened-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("opened.wav");
+    timegrapher_core::audio::write_wav(&wav, &generate(&cfg, |_| 280.0, |_| 0.0)).unwrap();
+    app.start_batch(&wav);
+    assert_eq!(app.bench.take.next_position, None, "let go");
+    assert_eq!(
+        app.shown_position(),
+        app.bench.take.position,
+        "the take's own"
+    );
+    assert_ne!(app.shown_position(), Position::CrownDown);
+    let _ = std::fs::remove_dir_all(&dir);
+}

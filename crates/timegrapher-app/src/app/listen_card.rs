@@ -84,8 +84,7 @@ impl TimegrapherApp {
             return p;
         }
         // After Stop, the next take's, picked on the card.
-        let stopped = !self.running() && self.bench.session.mic();
-        if let Some(p) = self.bench.take.next_position.filter(|_| stopped) {
+        if let Some(p) = self.bench.take.next_position {
             return p;
         }
         if self.position_editable() || self.running() {
