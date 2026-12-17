@@ -95,6 +95,41 @@ impl Until {
         }
     }
 
+    /// Each kind of Until, in the order its menu offers them, with the
+    /// value a kind picked anew starts at (Hugh 199 on #3272).
+    pub const KINDS: [Until; 7] = [
+        Until::ForH { h: 1.0 },
+        Until::HoursAfterWind {
+            h: super::DUE_AFTER_WIND_H,
+        },
+        Until::VerticalsAtOrUnder {
+            deg: POISE_START_DEG,
+        },
+        Until::FallenBy {
+            deg: FALLEN_BY_DEFAULT_DEG,
+        },
+        Until::Steady,
+        Until::Stops,
+        Until::Continue,
+    ];
+
+    /// Whether `other` is the same kind of Until, whatever its value.
+    pub fn same_kind(self, other: Until) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+
+    /// The Until with its number `v` (hours or degrees); one that takes
+    /// none as it is.
+    pub fn with_value(self, v: f64) -> Until {
+        match self {
+            Until::ForH { .. } => Until::ForH { h: v },
+            Until::HoursAfterWind { .. } => Until::HoursAfterWind { h: v },
+            Until::VerticalsAtOrUnder { .. } => Until::VerticalsAtOrUnder { deg: v },
+            Until::FallenBy { .. } => Until::FallenBy { deg: v },
+            other => other,
+        }
+    }
+
     pub(super) fn check(self) -> Result<(), String> {
         match self.value() {
             Some(v) if !(v.is_finite() && v > 0.0) => {

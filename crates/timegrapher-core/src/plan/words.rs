@@ -169,6 +169,76 @@ pub fn until_phrase(until: Until, verticals: bool) -> String {
     }
 }
 
+/// A Cycle's Until menu (Hugh 199 on #3272): each kind in order, `None`
+/// where a separator goes, each item the Until it picks (keeping `now`'s
+/// number where it is of the same kind) and its words. With no vertical
+/// among its positions (`verticals` false) the verticals item reads
+/// "until it is under…".
+pub fn until_items(now: Until, verticals: bool) -> Vec<Option<(Until, &'static str)>> {
+    let item = |u: Until| {
+        let words = match u {
+            Until::ForH { .. } => "for a time\u{2026}",
+            Until::HoursAfterWind { .. } => "until hours after winding\u{2026}",
+            Until::VerticalsAtOrUnder { .. } if verticals => "until the verticals average\u{2026}",
+            Until::VerticalsAtOrUnder { .. } => "until it is under\u{2026}",
+            Until::FallenBy { .. } => "until it has fallen\u{2026}",
+            Until::Steady => "until Steady",
+            Until::Stops => "until it stops",
+            Until::Continue => "until Continue\u{2026}",
+        };
+        let picks = if u.same_kind(now) { now } else { u };
+        Some((picks, words))
+    };
+    let k = Until::KINDS;
+    vec![
+        item(k[0]),
+        item(k[1]),
+        None,
+        item(k[2]),
+        item(k[3]),
+        item(k[4]),
+        None,
+        item(k[5]),
+        item(k[6]),
+    ]
+}
+
+/// What a Cycle's Until menu shows when closed: its kind, without the
+/// number its field beside it holds ("until the verticals average", "for
+/// a time", "until it stops").
+pub fn until_kind(until: Until, verticals: bool) -> &'static str {
+    let (_, words) = until_items(until, verticals)
+        .into_iter()
+        .flatten()
+        .find(|(u, _)| u.same_kind(until))
+        .unwrap_or((until, ""));
+    words.trim_end_matches('\u{2026}')
+}
+
+/// The unit after a Cycle's Until field: "h", "h after winding", "°",
+/// "° from full wind"; none for an Until with no number.
+pub fn until_unit(until: Until) -> Option<&'static str> {
+    match until {
+        Until::ForH { .. } => Some("h"),
+        Until::HoursAfterWind { .. } => Some("h after winding"),
+        Until::VerticalsAtOrUnder { .. } => Some("°"),
+        Until::FallenBy { .. } => Some("° from full wind"),
+        Until::Steady | Until::Stops | Until::Continue => None,
+    }
+}
+
+/// A plan card's caption: "6 steps · ends when the watch stops", or
+/// "3 steps · ends after step 3".
+pub fn plan_caption(plan: &Plan) -> String {
+    let n = plan.steps.len();
+    let steps = if n == 1 { "step" } else { "steps" };
+    let ends = match plan.steps.iter().position(Step::ends_on_stop) {
+        Some(_) => "ends when the watch stops".to_string(),
+        None => format!("ends after step {n}"),
+    };
+    format!("{n} {steps} · {ends}")
+}
+
 /// A number as a field shows it: whole as "190", else to a tenth.
 fn num(x: f64) -> String {
     if x.fract() == 0.0 {

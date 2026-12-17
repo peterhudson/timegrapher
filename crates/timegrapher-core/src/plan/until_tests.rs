@@ -884,3 +884,54 @@ fn old_steps_take_the_apps_timings_and_a_steps_own_are_kept() {
     assert!(!plan.fill_timings(5.0, 5.0));
     assert_eq!(plan.steps[0].timings(), (25.0, 90.0));
 }
+
+#[test]
+fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
+    let now = Until::FallenBy { deg: 80.0 };
+    let items = words::until_items(now, true);
+    let got: Vec<&str> = items.iter().map(|i| i.map_or("—", |(_, w)| w)).collect();
+    assert_eq!(
+        got,
+        [
+            "for a time…",
+            "until hours after winding…",
+            "—",
+            "until the verticals average…",
+            "until it has fallen…",
+            "until Steady",
+            "—",
+            "until it stops",
+            "until Continue…"
+        ]
+    );
+    // The picked kind keeps its number; another starts at its default.
+    assert_eq!(items[4].unwrap().0, now);
+    assert_eq!(
+        items[3].unwrap().0,
+        Until::VerticalsAtOrUnder {
+            deg: POISE_START_DEG
+        }
+    );
+    assert_eq!(
+        words::until_items(now, false)[3].unwrap().1,
+        "until it is under…"
+    );
+    assert_eq!(words::until_kind(now, true), "until it has fallen");
+    assert_eq!(words::until_unit(now), Some("° from full wind"));
+    assert_eq!(now.with_value(65.0), Until::FallenBy { deg: 65.0 });
+    let plan = |steps| Plan {
+        name: "P".into(),
+        steps,
+    };
+    assert_eq!(
+        words::plan_caption(&plan(vec![
+            Step::positions_test(Wind::FullWind),
+            cycle(&["DU"], Until::Stops)
+        ])),
+        "2 steps · ends when the watch stops"
+    );
+    assert_eq!(
+        words::plan_caption(&plan(vec![Step::dynamic_poise(8)])),
+        "1 step · ends after step 1"
+    );
+}
