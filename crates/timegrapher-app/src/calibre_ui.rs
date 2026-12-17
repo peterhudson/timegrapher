@@ -155,8 +155,10 @@ fn col_widths(w: f32, lift_min: f32, jewels: bool) -> [f32; COL_N] {
     let facts = [118.0, 108.0, jewels, 44.0];
     let rest = (w - facts.iter().sum::<f32>()).max(160.0);
     let lift = facts[1].max(lift_min);
-    let calibre = (rest * 0.5 - (lift - facts[1])).max(CALIBRE_MIN_W);
-    [rest * 0.5, calibre, facts[0], lift, facts[2], facts[3]]
+    // The maker a little wider than the calibre: a maker's name such as
+    // "Peacock (Dandong)" runs longer than its calibres' (Hugh on #3242).
+    let calibre = (rest * 0.48 - (lift - facts[1])).max(CALIBRE_MIN_W);
+    [rest * 0.52, calibre, facts[0], lift, facts[2], facts[3]]
 }
 
 /// The least width of the Lift Angle column: the not-supported tag at its
@@ -191,10 +193,20 @@ struct Adding {
     period: String,
 }
 
-/// The window width from which the calibre selected sits beside the
+/// The window width from which the calibre selected can sit beside the
 /// table and the table shows Jewels (#3240). Read off the window, not the
-/// page, so Settings' insets and margins stay Settings' own.
+/// page, so Settings' insets and margins stay Settings' own. It goes wide
+/// only when the floors below all fit (Hugh on #3242).
 const WIDE_WINDOW: f32 = 1600.0;
+/// Beside the calibre, the table never narrower than this: every maker
+/// and calibre name reads whole.
+const TABLE_MIN_W: f32 = 630.0;
+/// The calibre's right column (Wheels, Documents, Sources) never
+/// narrower than this: a wheel's name and its box on one line.
+const TRAIN_MIN_W: f32 = 440.0;
+/// The calibre's left column (Photos, Specs) at least this, or the page
+/// stacks.
+const ABOUT_MIN_W: f32 = 320.0;
 /// The calibre's name over its details.
 const TITLE_SIZE: f32 = 24.0;
 /// The room between the table and the calibre beside it.
@@ -846,7 +858,8 @@ impl Calibres {
         // One search over the table with the count beside it, and the
         // page's one action at the right. The column filters stay for
         // picking values.
-        let wide = ui.ctx().content_rect().width() >= WIDE_WINDOW;
+        let split = split(ui.available_width());
+        let wide = ui.ctx().content_rect().width() >= WIDE_WINDOW && split.is_some();
         if !wide {
             // Jewels shows only wide: a narrower window drops its filter
             // and sort with it, so no hidden column hides rows.
@@ -868,7 +881,7 @@ impl Calibres {
         // Wide, the table at the left and the calibre selected beside it
         // (0.9 to 1.4); narrower, the calibre under the table (#3240).
         let (toggles, select) = if wide {
-            let table_w = (room.x - DETAIL_GAP) * 0.9 / 2.3;
+            let table_w = split.map_or(TABLE_MIN_W, |(t, _)| t);
             ui.horizontal_top(|ui| {
                 let down = egui::Layout::top_down(egui::Align::Min);
                 let picks = ui
@@ -1804,7 +1817,7 @@ impl Calibres {
         // Wide, what the calibre is at the left and its wheels, files and
         // sources at the right; narrower, one under the other (#3240).
         if wide {
-            let left_w = (ui.available_width() - DETAIL_GAP) * 0.45;
+            let left_w = about_w(ui.available_width());
             let down = egui::Layout::top_down(egui::Align::Min);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(left_w, 0.0), down, |ui| {
@@ -2075,6 +2088,25 @@ fn jewels(e: Entry<'_>) -> Option<u16> {
         Entry::Table(c) => c.jewels.as_ref().map(|j| j.value),
         Entry::Custom(_) => None,
     }
+}
+
+/// Beside each other on a page `w` wide: the table's width and the
+/// calibre's left column's, the table 0.9 to the calibre's 1.4 and the
+/// left column 0.45 of the calibre, each kept to its floor; `None` when
+/// the floors don't fit (Hugh on #3242).
+fn split(w: f32) -> Option<(f32, f32)> {
+    let table = ((w - DETAIL_GAP) * 0.9 / 2.3).max(TABLE_MIN_W);
+    // The card's padding and its scroll bar come off the calibre's side.
+    let bar = 12.0;
+    let inner = w - table - DETAIL_GAP - 2.0 * f32::from(theme::CARD_PADDING) - bar;
+    let left = about_w(inner);
+    (left >= ABOUT_MIN_W).then_some((table, left))
+}
+
+/// The calibre's left column in `w`: 0.45 of it, less where the right
+/// column would go under its floor.
+fn about_w(w: f32) -> f32 {
+    ((w - DETAIL_GAP) * 0.45).min(w - DETAIL_GAP - TRAIN_MIN_W)
 }
 
 /// A beat rate, lift angle or jewels in `cell`, right-aligned so the digits line

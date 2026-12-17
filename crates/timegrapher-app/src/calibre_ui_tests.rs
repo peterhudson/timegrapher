@@ -1542,6 +1542,41 @@ fn the_detail_goes_beside_the_table_only_when_wide() {
         (specs.left() - head.left()).abs() < 60.0,
         "{head:?} {specs:?}"
     );
+    // 1600 wide, a common laptop: beside it, the table's names whole, each
+    // wheel's name on one line and the large photo at its narrow size;
+    // 1599 stacks (Hugh on #3242).
+    let laptop = (1600.0, 1000.0);
+    c.search = "Peacock".into();
+    let (seen, _) = texts_at(&ctx, &mut c, laptop, vec![]);
+    assert!(seen.iter().any(|(s, _)| s == "Jewels"), "not wide");
+    assert!(
+        seen.iter().any(|(s, _)| s == "Peacock (Dandong)"),
+        "{seen:?}"
+    );
+    assert!(seen.iter().any(|(s, _)| s == "Dandong 3135"), "{seen:?}");
+    let cut: Vec<_> = seen
+        .iter()
+        .filter(|(s, _)| s.starts_with("Peacock (") && s.contains('…'))
+        .collect();
+    assert!(cut.is_empty(), "{cut:?}");
+    c.photos = photos::CalibrePhotos::with(photos::answering(|_| true), None);
+    c.search = "HZ2B00A".into();
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    let shown = photos_shown(&ctx, &mut c, laptop, 5);
+    assert!((shown[0].width() - 200.0).abs() < 1.0, "{shown:?}");
+    let (seen, _) = texts_at(&ctx, &mut c, laptop, vec![]);
+    for wheel in [
+        "Balance",
+        "Escape Wheel",
+        "Fourth Wheel",
+        "Third Wheel",
+        "Centre Wheel",
+    ] {
+        let r = at(&seen, wheel);
+        assert!(r.height() < 24.0, "{wheel} on two lines: {r:?}");
+    }
+    let (seen, _) = texts_at(&ctx, &mut c, (1599.0, 1000.0), vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == "Jewels"), "1599 is wide");
 }
 
 /// A click on a document opens its mirrored file in the browser, at the

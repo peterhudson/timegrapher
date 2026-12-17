@@ -43,14 +43,17 @@ pub(super) fn photos_part(ui: &mut egui::Ui, photos: &mut CalibrePhotos, c: &Cal
     }
     // Core's pictures, in the same order: their kinds as the site words them.
     let (pictures, _) = calibre_page::files(c, &calibre_page::title(c));
-    let big = if wide {
+    // The large photo at its wide size where the column has room for it
+    // and the small ones beside it, else at its narrow size.
+    let room = |big: f32| big * 1.5 + PHOTO_GAP;
+    let big = if wide && ui.available_width() >= room(PHOTO_BIG_W) {
         PHOTO_BIG_W
     } else {
         PHOTO_BIG_NARROW_W
     };
     let small = (big / 2.0 - PHOTO_GAP) / 2.0;
     let (area, _) = ui.allocate_exact_size(
-        Vec2::new(big * 1.5 + PHOTO_GAP, big * PHOTO_RATIO),
+        Vec2::new(room(big), big * PHOTO_RATIO),
         egui::Sense::hover(),
     );
     let ctx = ui.ctx().clone();
