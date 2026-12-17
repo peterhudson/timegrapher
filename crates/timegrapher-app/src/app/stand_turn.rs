@@ -524,14 +524,17 @@ const CONFIRM_W: f32 = 420.0;
 
 impl TimegrapherApp {
     /// The stand on this bench that waits for the person to say it
-    /// matches its drawing: its guided test's, its Power Reserve run's or
-    /// its plan's.
+    /// matches its drawing: its guided test's, its Power Reserve run's,
+    /// its plan's or its Current Position card's (#3237).
     pub(super) fn asking_stand(&mut self) -> Option<&mut TestStand> {
         if (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking) {
             return self.bench.test.stand.as_mut();
         }
         if self.reserve_test_stand().is_some_and(|s| s.asking()) {
             return self.reserve_test_stand();
+        }
+        if self.card_test_stand().is_some_and(|s| s.asking()) {
+            return self.card_test_stand();
         }
         self.plan_test_stand().filter(|s| s.asking())
     }

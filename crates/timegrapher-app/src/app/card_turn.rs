@@ -73,6 +73,12 @@ impl TimegrapherApp {
             || stands.find.running()
     }
 
+    /// The card's stand, while it turns the watch or waits to be told it
+    /// matches its drawing ([`Self::asking_stand`]).
+    pub(super) fn card_test_stand(&mut self) -> Option<&mut stand_turn::TestStand> {
+        self.bench.test.card_turn.as_mut().map(|t| &mut t.stand)
+    }
+
     /// Whether any bench's card has its stand turning the watch.
     pub(super) fn card_turning(&self) -> bool {
         self.benches().any(|b| b.test.card_turn.is_some())

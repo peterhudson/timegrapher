@@ -2,7 +2,9 @@
 //! of the test's own in core's place.
 
 use super::*;
-use crate::app::stand_turn::tests::{open_fakes, open_fakes_failing_at, open_fakes_holding, Log};
+use crate::app::stand_turn::tests::{
+    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log,
+};
 use crate::app::tests::{queued_capture, synthetic};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -495,4 +497,41 @@ fn a_long_turn_is_settled_under_a_painting_too() {
         settles[settles.len() - 2..],
         [(click, arrived), (arrived, arrived + 10.0)]
     );
+}
+
+/// A stand not yet confirmed: the card's first turn waits for the person
+/// on the confirm sheet ([`TimegrapherApp::asking_stand`]), and Yes turns
+/// it; No turns nothing and lets the card's stand go (Walter 232 on
+/// #3237).
+#[test]
+fn the_cards_first_turn_asks_whether_the_stand_matches() {
+    for yes in [true, false] {
+        let log = Log::default();
+        open_fakes_unconfirmed(&log);
+        let mut app = idle();
+        app.pick_position(Position::CrownDown);
+        let began = Instant::now();
+        while app.asking_stand().is_none() {
+            assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+            app.follow_card_turn_at(None);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(*log.lock().unwrap(), ["read"], "nothing turned yet");
+        app.asking_stand().unwrap().confirm(yes);
+        follow_until_let_go(&mut app, None);
+        let turned = if yes {
+            vec!["read", "confirmed", "turn 9H"]
+        } else {
+            vec!["read"]
+        };
+        assert_eq!(*log.lock().unwrap(), turned, "yes: {yes}");
+        assert!(app.asking_stand().is_none());
+        if !yes {
+            let (said, error) = app.message.clone().unwrap();
+            assert!(
+                error && said.contains("doesn't match its drawing"),
+                "{said}"
+            );
+        }
+    }
 }
