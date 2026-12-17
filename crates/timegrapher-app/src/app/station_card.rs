@@ -234,10 +234,11 @@ impl TimegrapherApp {
             .bench_of_station(i)
             .and_then(|b| b.recording.input_fault.clone());
         let opening = shown && self.opening_input();
+        let face = fault.as_deref().map(fault_face).unwrap_or_default();
         // An earlier failure isn't this opening's (#2733).
         let caption = match &fault {
             _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
-            Some(f) => theme::Caption::Short(theme::Alert::Warning, MIC_FAULT_WORDS, f),
+            Some(f) => theme::Caption::Short(theme::Alert::Warning, &face, f),
             None => theme::Caption::Text(MIC_CAPTION),
         };
         g.row_under("Microphone", caption, MIC_HINT, |ui| match shown {
@@ -561,6 +562,17 @@ impl TimegrapherApp {
     }
 }
 
+/// The Microphone row's face for a fault `f` (Hugh 197, Vernon 340 on
+/// #3246): its cause, as core words it ([`capture::error_cause`]); for a
+/// fault with none, the app's lead sentence, "Can't open the input." or
+/// "Input stopped.". The whole of `f` is the hover.
+pub(super) fn fault_face(f: &str) -> String {
+    capture::error_cause(f).unwrap_or_else(|| match f.find(". ") {
+        Some(dot) => f[..=dot].to_string(),
+        None => f.to_string(),
+    })
+}
+
 /// How many cards sit across `room`: as many as fit [`CARD_W`] wide, from
 /// one to [`MOST_COLUMNS`].
 pub(super) fn card_columns(room: f32) -> usize {
@@ -684,9 +696,6 @@ const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it."
 /// Every station's Microphone caption: each station listens in its own
 /// bench's tab (#1862), so none is only kept for later.
 pub(super) const MIC_CAPTION: &str = "The input the watch sits on.";
-/// The Microphone row's caption when its input won't open; the system's
-/// whole words are its hover.
-pub(super) const MIC_FAULT_WORDS: &str = "Can't open this input: it's busy or unplugged.";
 const MIC_HINT: &str = "The microphone this station's watch sits on. A microphone another \
                         station has is greyed out. Show Every Input, in the menu, lists every \
                         device the system offers.";

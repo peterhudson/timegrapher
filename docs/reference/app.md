@@ -2513,8 +2513,11 @@ station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed;
-an input that won't open says "Can't open this input: it's busy or
-unplugged." in one line, the system's whole words in its hover),
+an input that won't open, or stops, says its cause in one line, as
+core words it (`capture::error_cause`: "This input is busy or
+missing.", "The computer fell behind reading this input.", "The sound
+card refused this input.", …; else "Can't open the input." or "Input
+stopped."), the whole message in its hover),
 **Level** (below), **Stand** (not on a cradle's card; a paired stand is
 drawn at rest at the left of its row, 92 points, 150 in a card 700 wide or more) (#3030; directions, poses and angles in the words of
 [stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**

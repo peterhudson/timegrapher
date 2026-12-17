@@ -953,7 +953,10 @@ mod tests {
         };
         // The failure is one short line on the card, its whole words in
         // the hover (Hugh 197 on #3246).
-        let short = super::super::station_card::MIC_FAULT_WORDS;
+        // No cause of its own: the lead sentence.
+        let short = super::super::station_card::fault_face(fault);
+        assert_eq!(short, "Can't open the input.");
+        let short = short.as_str();
         let page = drawn(&mut app, row);
         assert!(
             page.contains(OPENING_TEXT) && !page.contains(short),

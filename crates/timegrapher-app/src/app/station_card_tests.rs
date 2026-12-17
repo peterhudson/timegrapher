@@ -468,3 +468,26 @@ fn keep_on_a_card_keeps_that_stations_clock() {
     assert_eq!(kept.map(|c| c.ppm), Some(20.0), "{:?}", app.message);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// A fault met while listening shows its own cause on the card: the
+/// computer fell behind, not that the input can't open (Hugh 197 on
+/// #3246); the whole words stay in the hover.
+#[test]
+fn a_listening_fault_shows_its_own_cause() {
+    let ctx = themed();
+    let mut app = three();
+    let fault = format!(
+        "Input stopped. {}",
+        capture::explain_error("A buffer underrun or overrun occurred.")
+    );
+    app.bench.recording.input_fault = Some(fault.clone());
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let text = painted_text(&out);
+    assert_eq!(
+        placed(&out, "The computer fell behind reading this input.").len(),
+        1,
+        "{text}"
+    );
+    assert!(!text.contains("Can't open"), "{text}");
+    assert!(!text.contains(&fault), "{text}");
+}

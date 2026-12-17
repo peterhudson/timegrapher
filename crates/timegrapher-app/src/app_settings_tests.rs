@@ -299,9 +299,10 @@ fn keep_awakes_caption_follows_its_switch() {
     assert!(says(&drawn, refused) && !says(&drawn, on), "{drawn:?}");
 }
 
-/// An input that won't open says so in the Microphone row's caption, in
-/// one short line whole (#2965), the system's words in its hover (Hugh
-/// 197 on #3246), and the row below starts under it.
+/// An input that won't open says so in the Microphone row's caption: its
+/// cause in one short line whole (#2965), the app's whole words in its
+/// hover (Hugh 197, Vernon 340 on #3246), and the row below starts under
+/// it.
 #[test]
 fn an_input_that_wont_open_says_so_in_its_rows_caption() {
     let ctx = themed();
@@ -319,12 +320,22 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
     assert!(fine
         .iter()
         .any(|(t, _)| t == "The input the watch sits on."));
-    let m = "Can't open the input. A backend-specific error has occurred: ALSA \
-             function 'snd_pcm_open' failed with error 'Connection refused (111)'";
+    let m = super::recording::open_failure_words(
+        "A backend-specific error has occurred: ALSA function 'snd_pcm_open' failed with \
+         error 'Connection refused (111)'",
+    );
+    let m = m.as_str();
     app.bench.recording.input_fault = Some(m.into());
     let failed = draw(&mut app);
-    let short = super::station_card::MIC_FAULT_WORDS;
+    // The ALSA refusal's own cause, not another's.
+    let short = "The sound card refused this input.";
+    assert_eq!(super::station_card::fault_face(m), short);
+    assert!(m.starts_with("Can't open the input. The sound card refused"));
     assert!(failed.iter().any(|(t, _)| t == short), "{failed:?}");
+    assert!(
+        !failed.iter().any(|(t, _)| t.contains("busy")),
+        "{failed:?}"
+    );
     assert!(!failed.iter().any(|(t, _)| t == m), "{failed:?}");
     assert!(!failed
         .iter()
@@ -353,6 +364,36 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
         .unwrap();
     assert!(y(&failed) >= bottom, "{} < {bottom}", y(&failed));
     assert!(y(&failed) >= y(&fine));
+    // Held over the line, the hover shows the whole words.
+    let at = out
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == short => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut whole = false;
+    for k in 0..20 {
+        let input = egui::RawInput {
+            time: Some(f64::from(k) * 0.1),
+            events: match k {
+                0 => vec![egui::Event::PointerMoved(at)],
+                _ => vec![],
+            },
+            ..screen()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
+        });
+        whole |= out.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Text(t) => t.galley.text() == m,
+            _ => false,
+        });
+    }
+    assert!(whole, "the whole fault in the hover");
 }
 
 /// The panes start below the readings' cards, whatever the cards'
