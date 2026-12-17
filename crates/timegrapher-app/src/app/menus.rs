@@ -14,12 +14,9 @@ pub(super) const OPENED_KEEP_HINT: &str =
 pub(super) const OPENED_STAYS_HINT: &str =
     "Nothing to save: this recording stays where it is on disk";
 
-/// New Session's hover, greyed, on a take's own tab: with another tab
-/// open, its × closes it; alone, it has none (Hugh 157).
-pub(super) const NEW_SESSION_TAKE_TAB: [&str; 2] = [
-    "This tab shows only its take. To close it, use × on the tab.",
-    "This tab shows only its take. To listen, pick a microphone in +.",
-];
+/// New Session's hover, greyed, on a take's own tab (Hugh 157).
+pub(super) const NEW_SESSION_TAKE_TAB: &str =
+    "This tab shows only its take. To close it, use × on the tab.";
 
 /// What a menu item does, whichever menu bar it is in. Its shortcut and
 /// both menu bars run it through [`TimegrapherApp::run_menu_command`].
@@ -129,7 +126,7 @@ impl TimegrapherApp {
     /// New Session's hover while it is greyed.
     pub(super) fn new_session_off(&self) -> &'static str {
         match self.bench.take_only {
-            true => NEW_SESSION_TAKE_TAB[usize::from(self.bench_count() < 2)],
+            true => NEW_SESSION_TAKE_TAB,
             false => "Nothing to clear yet: listen to a watch or open a recording first",
         }
     }
