@@ -156,9 +156,16 @@ fn a_turn_the_stand_cant_make_stops_listening() {
     let now = heard(&app) + 3.0;
     follow_until_let_go(&mut app, Some(now));
     assert!(!app.running(), "listening stopped");
+    // The take stopped: the card stays at the pick, with no "back at"
+    // (Hugh 197, Vernon 339 on #3237).
+    assert_eq!(app.bench.take.position, Position::CrownDown);
     let (said, error) = app.message.clone().unwrap();
     assert!(error);
-    assert!(said.contains("couldn't turn the watch"), "{said}");
+    assert!(
+        said.starts_with("The stand couldn't turn the watch: "),
+        "{said}"
+    );
+    assert!(!said.contains("The card is back"), "{said}");
 }
 
 /// The turning line goes once the stand is there only if it is still the
