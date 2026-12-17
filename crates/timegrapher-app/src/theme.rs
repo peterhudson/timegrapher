@@ -3108,13 +3108,45 @@ impl MenuSearch {
 /// to the top on each press inside it, so a menu that opens on that same
 /// press, from a dialog shown a second time, can land behind it. Called
 /// once a frame, after every dialog is drawn.
+/// While a submenu marked with [`submenu_on_top`] is open, it goes up
+/// instead: egui counts only a menu's root as an open pop-up, so lifting
+/// the root would put it over its own submenus (#3259, Walter 245).
 pub fn popups_above_dialogs(ctx: &egui::Context) {
+    // egui keeps the layers lifted in one pass in the order they had, not
+    // the order they are lifted in. So while a marked submenu is open
+    // only the deepest lifts: it goes above its menu and every submenu
+    // between, which each went up while it was the deepest. Lifting the
+    // menu too would keep a submenu under it that was ever below it, as
+    // when the menu opens again (Walter 245).
+    let id = egui::Id::new(SUBMENUS_ON_TOP);
+    let marked: Vec<egui::LayerId> = ctx.data_mut(|d| d.remove_temp(id)).unwrap_or_default();
+    if let Some(&deepest) = marked.last() {
+        ctx.move_to_top(deepest);
+        return;
+    }
     let shown = ctx.memory(|m| m.areas().visible_layer_ids());
     for l in shown {
         if l.order == egui::Order::Foreground && egui::Popup::is_id_open(ctx, l.id) {
             ctx.move_to_top(l);
         }
     }
+}
+
+/// Where the submenus [`popups_above_dialogs`] lifts last are kept for
+/// the frame.
+const SUBMENUS_ON_TOP: &str = "submenus on top";
+
+/// Mark the submenu `ui` is in to stay above its menu once
+/// [`popups_above_dialogs`] runs, called from inside it each frame. One
+/// that opens to the left, where the window has no room on the right,
+/// covers its menu instead of going under it. Deeper submenus mark
+/// themselves after their parents, so the deepest is marked last.
+pub fn submenu_on_top(ui: &Ui) {
+    let layer = ui.layer_id();
+    ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<egui::LayerId>>(egui::Id::new(SUBMENUS_ON_TOP))
+            .push(layer);
+    });
 }
 
 /// Narrower than this, a pane's Info panel ("i") opens over its plots.
