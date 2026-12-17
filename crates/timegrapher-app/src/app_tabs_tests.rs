@@ -180,9 +180,10 @@ fn remove_station_closes_an_idle_tab_at_once() {
     assert_eq!(app.stations.len(), 1, "the only station stays");
 }
 
-/// Remove Station on a station whose tab records asks what × asked, and
-/// closes nothing until answered; Stop and Close stops it, as quitting
-/// would, and the tab and its station go (#3259).
+/// Remove Station on a station whose tab records asks first, in words
+/// that say the station goes (Hugh 198), and closes nothing until
+/// answered; Stop and Remove stops it, as quitting would, and the tab and
+/// its station go (#3259).
 #[test]
 fn remove_station_asks_while_its_tab_records() {
     let b = base("ask");
@@ -198,9 +199,16 @@ fn remove_station_asks_while_its_tab_records() {
         "shown, not closed"
     );
     assert!(app.confirm_asks(&Confirm::CloseBench));
-    assert!(app
-        .close_bench_text()
-        .starts_with("Station 2 is listening. Closing its tab stops it."));
+    app.bench.recording.quick_listen = false;
+    let lines = question(&mut app);
+    for want in [
+        "Stop listening and remove this station?",
+        "Station 2 is listening. Removing it stops it and closes its tab.",
+        "Stop and Remove",
+        "Cancel",
+    ] {
+        assert!(lines.iter().any(|l| l == want), "{want}: {lines:?}");
+    }
     assert_eq!(app.stations.len(), 2, "kept until answered");
     app.confirm = None;
     app.close_bench_now(false);
@@ -261,6 +269,19 @@ fn cancel_keeps_the_station() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// The confirm question on screen, two frames in: its painted lines.
+fn question(app: &mut TimegrapherApp) -> Vec<String> {
+    let ctx = themed();
+    let mut text = String::new();
+    for _ in 0..2 {
+        text = painted_text(&ctx.run(super::tests::screen(), |ctx| {
+            app.panels(ctx);
+            app.confirm_dialog(ctx);
+        }));
+    }
+    text.lines().map(str::to_string).collect()
+}
+
 /// `heard` seconds more of silence into the bench on show's recorder.
 fn hear(app: &mut TimegrapherApp, heard: usize) {
     let r = app.bench.session.recorder.as_mut().unwrap();
@@ -271,8 +292,8 @@ fn hear(app: &mut TimegrapherApp, heard: usize) {
     .unwrap();
 }
 
-/// The question before a listening tab closes says what Stop and Close
-/// does with its sound, by the rule closing it follows: kept for the next
+/// The question before Remove Station closes a listening tab says what
+/// Stop and Remove does with its sound, by the rule closing it follows: kept for the next
 /// start past 5 s, thrown away at 5 s or less or from a Quick Listen, all
 /// kept by a take recording into its folder.
 #[test]
@@ -285,7 +306,7 @@ fn the_close_question_says_what_happens_to_the_sound() {
     app.use_library(Some(root));
     assert!(app.quick_listen_ready(true));
     listening(&mut app, &b);
-    let lead = "Station 1 is listening. Closing its tab stops it.";
+    let lead = "Station 1 is listening. Removing it stops it and closes its tab.";
     app.bench.recording.quick_listen = false;
     assert_eq!(
         app.close_bench_text(),
@@ -657,9 +678,19 @@ fn remove_station_asks_while_its_tab_holds_sound_not_saved() {
     assert_eq!(app.confirm, Some(Confirm::CloseBench));
     assert_eq!((app.bench_count(), app.shown_at), (2, 1));
     assert!(app.confirm_asks(&Confirm::CloseBench));
+    let lines = question(&mut app);
+    for want in [
+        "Remove this station without saving?",
+        "Save…",
+        "Remove Without Saving",
+        "Cancel",
+    ] {
+        assert!(lines.iter().any(|l| l == want), "{want}: {lines:?}");
+    }
+    assert!(!lines.iter().any(|l| l.contains("Close")), "{lines:?}");
     app.confirm = None;
     app.confirmed(Confirm::CloseBench, &themed());
-    assert_eq!(app.bench_count(), 1, "Close Without Saving closes it");
+    assert_eq!(app.bench_count(), 1, "Remove Without Saving closes it");
     assert_eq!(app.stations.len(), 1);
     let _ = std::fs::remove_dir_all(&b);
 }
@@ -689,7 +720,7 @@ fn remove_station_on_a_saved_tab_closes_without_asking() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
-/// Stop and Close keeps what the question says it keeps: 8 s of a
+/// Stop and Remove keeps what the question says it keeps: 8 s of a
 /// watch's take not saved stays for the next start to offer back.
 #[test]
 fn stop_and_close_keeps_the_sound_for_the_next_start() {
@@ -714,8 +745,8 @@ fn stop_and_close_keeps_the_sound_for_the_next_start() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
-/// The close question on screen: Stop and Close for a listening tab, the
-/// unsaved question's Close Without Saving for a stopped one.
+/// Remove Station's question on screen: Stop and Remove for a listening
+/// tab, the unsaved question's Remove Without Saving for a stopped one.
 #[test]
 fn the_close_question_on_screen_by_whether_it_listens() {
     let b = base("screen");
@@ -727,6 +758,7 @@ fn the_close_question_on_screen_by_whether_it_listens() {
     let ctx = themed();
     let shown = |app: &mut TimegrapherApp| {
         app.confirm = Some(Confirm::CloseBench);
+        app.station_removing = Some(1);
         let mut text = String::new();
         for _ in 0..2 {
             text = painted_text(&ctx.run(super::tests::screen(), |ctx| {
@@ -737,12 +769,12 @@ fn the_close_question_on_screen_by_whether_it_listens() {
         text
     };
     let text = shown(&mut app);
-    assert!(text.contains("Stop and Close"), "{text}");
-    assert!(!text.contains("Close Without Saving"), "{text}");
+    assert!(text.contains("Stop and Remove"), "{text}");
+    assert!(!text.contains("Remove Without Saving"), "{text}");
     app.stop();
     let text = shown(&mut app);
-    assert!(text.contains("Close Without Saving"), "{text}");
-    assert!(!text.contains("Stop and Close"), "{text}");
+    assert!(text.contains("Remove Without Saving"), "{text}");
+    assert!(!text.contains("Stop and Remove"), "{text}");
     let _ = std::fs::remove_dir_all(&b);
 }
 
