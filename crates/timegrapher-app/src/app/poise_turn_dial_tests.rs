@@ -717,3 +717,48 @@ fn a_dial_stop_being_read_is_named_on_the_plot_and_the_dial() {
         assert_eq!(at_hour.len() + 1, between.len(), "plot {plot}");
     }
 }
+
+/// At the Plot's least width the Hour Down hours crowd: the half hours'
+/// names go, the whole hours' stay, and none overlaps (Hugh 197, Vernon
+/// 346 on #3254).
+#[test]
+fn the_plots_half_hours_give_way_at_its_least_width() {
+    let pic = eight_points();
+    let ctx = egui::Context::default();
+    crate::app::position::set_names(&ctx, PositionNames::HourDown);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(PICTURE_MIN_W, 270.0));
+    let mut out = None;
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::splat(600.0),
+            )),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    draw_plot(ui, rect, &pic);
+                });
+        }));
+    }
+    let texts = texts_and_dots(&out.expect("drawn").shapes).0;
+    let has = |t: &str| texts.iter().any(|x| x.0 == t);
+    for whole in ["6", "9", "12", "3"] {
+        assert!(has(whole), "{whole}: {texts:?}");
+    }
+    for half in ["7:30", "10:30", "1:30", "4:30"] {
+        assert!(!has(half), "{half}: {texts:?}");
+    }
+    let mut axis: Vec<egui::Rect> = texts
+        .iter()
+        .filter(|t| ["6", "9", "12", "3"].contains(&t.0.as_str()))
+        .map(|t| t.1)
+        .collect();
+    axis.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    for pair in axis.windows(2) {
+        assert!(pair[0].right() < pair[1].left(), "{pair:?}");
+    }
+}

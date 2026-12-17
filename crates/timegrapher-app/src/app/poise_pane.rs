@@ -2238,16 +2238,23 @@ mod tests {
         }
     }
 
-    /// A pane shorter than the pictures' usual height shrinks them to fit,
-    /// so the plot's hours stay in it (Walter 241 on #3254).
+    /// A pane shorter than the pictures' usual height shrinks the Plot to
+    /// fit, alone or beside the Dial, so its hours stay in it (Walter 241
+    /// on #3254).
     #[test]
     fn the_plot_fits_a_short_pane() {
         use super::super::position::Names;
         let stops = eight_stops();
-        for h in [330.0, 345.0] {
+        // The Plot alone, and beside the Dial, which keeps its size
+        // (Vernon 346 on #3254).
+        for (h, views) in [
+            (330.0, [true, false, false]),
+            (345.0, [true, false, false]),
+            (345.0, [true, true, false]),
+        ] {
             let case = Case {
                 size: Vec2::new(1600.0, h),
-                ..Case::new([true, false, false], Some(&stops))
+                ..Case::new(views, Some(&stops))
             };
             let shapes = case_shapes_in(&case, Names::HourDown);
             let hours: Vec<_> = shapes.iter().filter(|(t, _, _)| t == "6").collect();
