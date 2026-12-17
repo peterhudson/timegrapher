@@ -27,7 +27,7 @@ const HEAD_ICON: f32 = 32.0;
 const NAME_PT: f32 = 19.0;
 /// From this card width up the colour dots sit beside the name; below,
 /// under it.
-const DOTS_BESIDE_W: f32 = 560.0;
+const DOTS_BESIDE_W: f32 = 540.0;
 /// The level meter's height.
 const METER_H: f32 = 16.0;
 /// The Input Level slider and its value, in a card.

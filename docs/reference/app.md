@@ -23,9 +23,10 @@ The row under the menus holds the tabs: **Watches**, then a tab for each
 station's bench, named for its station (Station 1, or the name given in
 Settings › Stations), then **+**. A station's tab shows its icon in its
 colour before its name, and the tab on show is tinted that colour. Each
-station's colour is picked in Settings › Stations (eight, named for
-electrical tape, so a stand can wear its tab's); a new station takes the
-first no station has. Its icon is a mic stand with servos once a servo
+station's colour is picked in Settings › Stations (seven, named for
+electrical tape (no green, the listening dot's colour), so a stand can
+wear its tab's); a new station takes the first no station has, and a
+station kept as green by an earlier build takes it at launch. Its icon is a mic stand with servos once a servo
 stand is paired, else a mic stand. A bench
 listening or playing a recording has a dot before its icon; its hover
 says what it listens to. A bench is
@@ -2516,8 +2517,8 @@ name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
 whole name to type over and hides while the name is edited, "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
-(the reason its microphone didn't open in the hover), and its eight colour dots (under the name on a card
-below 560 points wide). One card is **selected** (#3258): opening
+(the reason its microphone didn't open in the hover), and its seven colour dots (under the name on a card
+below 540 points wide). One card is **selected** (#3258): opening
 Stations selects the card of the station whose tab is on show (on a
 take's own tab, the first station's), and a click anywhere on a card,
 its controls too, selects it. The selected card has a 2-point outline in

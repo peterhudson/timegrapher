@@ -103,6 +103,10 @@ impl TimegrapherApp {
         self.stands.pairing.read_mics = (self.stations.iter())
             .filter_map(|s| s.mic.clone())
             .collect();
+        // Kept as Green, no station's colour now (#3273): taken afresh.
+        for s in &mut self.stations {
+            s.colour = s.colour.filter(|c| Tape::ALL.contains(c));
+        }
         // Kept before colours (#3225): each takes the next, in order.
         for i in 0..self.stations.len() {
             if self.stations[i].colour.is_none() {
@@ -547,11 +551,11 @@ mod tests {
     fn a_new_station_takes_the_first_colour_no_station_has() {
         let mut app = three();
         app.add_station();
-        app.stations[0].colour = Some(Tape::Green);
+        app.stations[0].colour = Some(Tape::Violet);
         app.add_station();
         app.add_station();
         let colours: Vec<Option<Tape>> = app.stations.iter().map(|s| s.colour).collect();
-        let want = [Tape::Green, Tape::Orange, Tape::Blue, Tape::Violet];
+        let want = [Tape::Violet, Tape::Orange, Tape::Blue, Tape::Yellow];
         assert_eq!(colours, want.map(Some));
         // Kept before colours: each in order, skipping what is kept.
         let mut kept = app.settings();
@@ -560,7 +564,7 @@ mod tests {
         let mut back = three();
         back.apply_settings(kept);
         let colours: Vec<Option<Tape>> = back.stations.iter().map(|s| s.colour).collect();
-        let want = [Tape::Blue, Tape::Orange, Tape::Green, Tape::Violet];
+        let want = [Tape::Blue, Tape::Orange, Tape::Violet, Tape::Yellow];
         assert_eq!(colours, want.map(Some));
         // The only station, its colour picked, is kept so; left as it
         // was, it is kept in the older keys.
@@ -618,8 +622,8 @@ mod tests {
         for _ in 0..2 {
             out = frame(&mut app, vec![]);
         }
-        // Station 2's dots sit level with its header's name: Green is the
-        // third.
+        // Station 2's dots sit level with its header's name, seven of
+        // them (no Green, #3273): Violet is the third.
         let name = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
                 egui::Shape::Text(t) if t.galley.text() == "Station 2" => Some(t.pos.y),
@@ -635,8 +639,13 @@ mod tests {
             .collect();
         swatches.sort_by(|a, b| a.x.total_cmp(&b.x));
         swatches.dedup_by(|a, b| (a.x - b.x).abs() < 1.0);
-        let right: Vec<egui::Pos2> = swatches.split_off(swatches.len() - 8);
-        assert_eq!(right.len(), 8, "{right:?}");
+        let right: Vec<egui::Pos2> = swatches.split_off(swatches.len() - 7);
+        assert_eq!(right.len(), 7, "{right:?}");
+        // Seven, and no eighth before them on the name's line.
+        assert!(
+            swatches.last().is_none_or(|s| right[0].x - s.x > 40.0),
+            "{swatches:?} {right:?}"
+        );
         let at = right[2];
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -651,7 +660,30 @@ mod tests {
         ] {
             frame(&mut app, e);
         }
-        assert_eq!(app.stations[1].colour, Some(Tape::Green));
+        assert_eq!(app.stations[1].colour, Some(Tape::Violet));
+    }
+
+    /// No station may be green: a green dot on a tab means it listens
+    /// (#3273). A station kept as Green still loads, taking the first
+    /// colour no other station has, and keeps that one.
+    #[test]
+    fn no_station_is_green_and_one_kept_green_takes_a_free_colour() {
+        assert!(!Tape::ALL.contains(&Tape::Green));
+        assert_eq!(Tape::ALL.len(), 7);
+        let mut app = three();
+        app.add_station();
+        app.add_station();
+        let mut kept = app.settings();
+        assert_eq!(kept.stations.len(), 3);
+        kept.stations[0].colour = Some(Tape::Green);
+        let json = serde_json::to_string(&kept).unwrap();
+        assert!(json.contains("\"green\""), "{json}");
+        let mut back = three();
+        back.apply_settings(serde_json::from_str(&json).unwrap());
+        let colours: Vec<Option<Tape>> = back.stations.iter().map(|s| s.colour).collect();
+        // Blue, the first the other two don't have.
+        assert_eq!(colours, [Tape::Blue, Tape::Orange, Tape::Violet].map(Some));
+        assert_eq!(back.settings().stations[0].colour, Some(Tape::Blue));
     }
 
     /// Add Station names the next free number and takes the first

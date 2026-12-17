@@ -294,7 +294,9 @@ pub struct Station {
 
 /// A station's colour (#3225), named for common electrical tape so a
 /// stand can wear its tab's. In the order a new station takes them: red
-/// late, since it reads as an error.
+/// late, since it reads as an error. Green is no station's (#3273): a
+/// green dot on a tab means it is listening. It is kept only so settings
+/// that hold it still read; such a station takes a colour afresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tape {
@@ -309,10 +311,10 @@ pub enum Tape {
 }
 
 impl Tape {
-    pub const ALL: [Tape; 8] = [
+    /// The colours a station may have: every one but Green (#3273).
+    pub const ALL: [Tape; 7] = [
         Tape::Blue,
         Tape::Orange,
-        Tape::Green,
         Tape::Violet,
         Tape::Yellow,
         Tape::Red,
