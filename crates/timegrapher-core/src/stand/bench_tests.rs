@@ -821,7 +821,7 @@ fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
     };
     b.move_to(Target::Position("3H"), None).unwrap();
     let from = bus.bus().sent().len();
-    let (m, way) = b.nudge(ROTATION).unwrap();
+    let (m, way) = b.nudge(ROTATION, None).unwrap();
     assert_eq!(m.moves.len(), 2, "out and back");
     assert_eq!(way, 1, "the way its counts rise");
     let speeds = speeds_after(&bus, from);

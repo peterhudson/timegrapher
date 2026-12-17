@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller, Pace};
+use super::controller::{ControlError, Controller, Pace, REST_DEG};
 use super::feetech::{Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -40,6 +40,12 @@ pub(crate) const SCAN_UP_TO: u8 = 20;
 /// How far a wiggle turns a servo and back, degrees: "a few degrees"
 /// (#3030, Wiggle and Find), enough to see on the stand and to hear.
 pub(crate) const WIGGLE_DEG: f64 = 5.0;
+
+/// How near its home a servo must read for Which Motor's next wiggle
+/// to aim back at it ([`Bench::nudge`]), degrees: the most a limp servo
+/// rests from its goal and still arrived ([`REST_DEG`]), so a sag goes
+/// back and a servo jogged since starts a new home where it is.
+const NUDGE_HOME_DEG: f64 = REST_DEG;
 
 /// The pause between one wiggle and the next.
 pub(crate) const WIGGLE_PAUSE: Duration = Duration::from_millis(500);
@@ -419,7 +425,7 @@ pub struct Moved {
     /// The count a wiggle started on, for the text: every way back aims
     /// there; the JSON has it as the last move's `goal_raw`.
     #[serde(skip)]
-    wiggle_start: Option<u16>,
+    pub(super) wiggle_start: Option<u16>,
     /// Each move a wiggle made, every there and back of every wiggle, from
     /// just before its command to its arrival, by the wall clock since the
     /// Unix epoch: when a microphone could hear it (Find, #3030).
@@ -853,23 +859,27 @@ impl Bench {
     /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it
     /// travels no count.
     fn make(&mut self, id: u8, from_raw: u16, mv: &Move, pace: Pace) -> Result<MoveRow, String> {
-        self.make_paced(id, from_raw, mv, pace)
+        self.make_paced(id, from_raw, mv, pace, false)
     }
 
-    /// [`Bench::make`]: one move of the servo on `id` at `pace`.
+    /// [`Bench::make`]: one move of the servo on `id` at `pace`; when
+    /// `arriving`, one that must arrive ([`Controller::run_arriving`]).
     fn make_paced(
         &mut self,
         id: u8,
         from_raw: u16,
         mv: &Move,
         pace: Pace,
+        arriving: bool,
     ) -> Result<MoveRow, String> {
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
-        let to_raw = if moved {
-            self.ctl.run(id, mv, pace).map_err(control)?
-        } else {
+        let to_raw = if !moved {
             from_raw
+        } else if arriving {
+            self.ctl.run_arriving(id, mv, pace).map_err(control)?
+        } else {
+            self.ctl.run(id, mv, pace).map_err(control)?
         };
         let angle_deg = match axis.map(|a| a.reading(to_raw)) {
             Some(Reading::Inside { deg }) => Some(deg),
@@ -941,31 +951,46 @@ impl Bench {
         Ok(self.moved(None, 0, vec![row]))
     }
 
-    /// Turn the servo on `id` [`WIGGLE_DEG`] out and back one way, aiming
-    /// back at the count it started on, its torque off (Set Up's Which
-    /// Motor, #3219): the way its counts rise, or where that passes the
-    /// seam or a limit, the other. Gives the moves and the way its raw
-    /// counts went out, +1 or −1, which with what the person saw gives the
-    /// servo's direction. Each way is a jog, so it keeps inside the limits
-    /// of a servo set up; refused only if neither way can go.
-    pub fn nudge(&mut self, id: u8) -> Result<(Moved, i32), String> {
+    /// Turn the servo on `id` [`WIGGLE_DEG`] out and back one way, its
+    /// torque off (Set Up's Which Motor, #3219): the way its counts rise,
+    /// or where that passes the seam or a limit, or a limit would cut the
+    /// wiggle short, the other (#3256). The way back aims at `home`, the
+    /// count the first of these wiggles started on, when the servo reads
+    /// within [`NUDGE_HOME_DEG`] of it, else at where it reads now, so a
+    /// few counts' sag after each wiggle doesn't walk it toward a limit
+    /// (#3059). Each leg must arrive ([`Controller::run_arriving`]): a
+    /// servo that didn't move is a fault, never a wiggle made. Gives the
+    /// moves, with the count aimed back at as `wiggle_start`, and the way
+    /// its raw counts went out, +1 or −1, which with what the person saw
+    /// gives the servo's direction. Each way is a jog, so it keeps inside
+    /// the limits of a servo set up; refused only if neither way can make
+    /// the whole wiggle.
+    pub fn nudge(&mut self, id: u8, home: Option<u16>) -> Result<(Moved, i32), String> {
         let mut refused = None;
         for step in [WIGGLE_DEG, -WIGGLE_DEG] {
             let (start, out) = self.plan_jog_across(id, step)?;
-            if out.crosses_seam || out.travel_counts == 0 {
+            let whole = geometry::raw_jog(start, step).travel_counts.abs();
+            if out.crosses_seam || out.travel_counts.abs() < whole {
                 let (_, axis) = self.axis(id);
                 refused = Some(seam_refusal(id, axis.as_ref(), start, step));
                 continue;
             }
-            let row = self.make(id, start, &out, Pace::Top)?;
+            let near =
+                |h: &u16| f64::from(h.abs_diff(start)) <= geometry::counts_of(NUDGE_HOME_DEG);
+            let home = home.filter(near).unwrap_or(start);
+            let row = self.make_paced(id, start, &out, Pace::Top, true)?;
             let end = row.to_raw;
-            let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
+            let back = geometry::raw_move(end, i32::from(home) - i32::from(end));
             if back.crosses_seam {
                 let (_, axis) = self.axis(id);
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
-            let rows = vec![row, self.make(id, end, &back, Pace::Top)?];
-            return Ok((self.moved(None, 0, rows), out.travel_counts.signum()));
+            let rows = vec![row, self.make_paced(id, end, &back, Pace::Top, true)?];
+            let moved = Moved {
+                wiggle_start: Some(home),
+                ..self.moved(None, 0, rows)
+            };
+            return Ok((moved, out.travel_counts.signum()));
         }
         Err(refused.unwrap_or_else(|| format!("servo on bus ID {id} can't move either way")))
     }

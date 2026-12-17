@@ -594,3 +594,82 @@ fn a_held_jogs_carry_is_capped() {
         assert!(ask <= most, "a goal {ask} counts on, past {most}: {sent:?}");
     }
 }
+
+/// A Set Up whose stand is kept with the tilt (bus ID 1) set up: zero on
+/// count 2048, rising counts toward you, limits ±95°, and the tilt
+/// sagging `sag` counts each time its torque goes off.
+fn tilt_set_up(name: &str, at_deg: f64, sag: i16) -> (SharedSim, SetUp) {
+    let p = scratch(name);
+    let at = (2048.0 + at_deg * 4096.0 / 360.0).round() as u16;
+    let (bus, mut s) = set_up([at, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    StandStore::update_at(&p, |st| {
+        let t = &mut st.stands[0].tilt;
+        t.direction = Some(Direction::Forward);
+        t.zero = Some(2048);
+        t.limits_deg = Some([-95.0, 95.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.bench.reload(&p);
+    bus.bus().set_sag(LOW, sag, 0);
+    (bus, s)
+}
+
+/// #3256, found on the bench: a tilt resting 4° under its 95° limit and
+/// sagging a count toward it each time its torque goes off. Every one of
+/// 100 wiggles goes the full 5° the way with room, and the tilt never
+/// walks toward the limit (on main, each wiggle went the 4° left that
+/// way, back to where that one started, and the sag added up).
+#[test]
+fn which_motor_near_a_limit_wiggles_in_full_and_does_not_creep() {
+    let (bus, mut s) = tilt_set_up("near-limit", 91.0, 1);
+    let start = position(&bus, LOW);
+    let whole = crate::stand::geometry::counts_of(crate::stand::bench::WIGGLE_DEG).round() as u16;
+    for n in 0..100 {
+        let from = position(&bus, LOW);
+        let before = goals(&bus, LOW).len();
+        assert_eq!(s.show(LOW), Ok(-1), "wiggle {n}: down, the way with room");
+        let sent = goals(&bus, LOW)[before..].to_vec();
+        assert!(
+            sent.iter().any(|g| from - g == whole),
+            "wiggle {n} from {from}: the full 5° out, {sent:?}"
+        );
+        // The first goal sent is where it reads, so the torque going on
+        // doesn't move it; every other is below.
+        assert!(
+            sent.iter().all(|g| *g <= from.max(start)),
+            "wiggle {n}: never up, {sent:?}"
+        );
+        let at = position(&bus, LOW);
+        assert!(
+            at.abs_diff(start) <= 1,
+            "wiggle {n}: crept from {start} to {at}"
+        );
+    }
+    assert!(torque_off(&bus));
+}
+
+/// #3256: a wiggle that didn't move the servo is a fault, not a wiggle
+/// shown, so Which Motor never sits there silently.
+#[test]
+fn which_motor_says_so_when_the_servo_did_not_move() {
+    let (bus, mut s) = tilt_set_up("did-not-move", 0.0, 0);
+    let at = position(&bus, LOW);
+    bus.bus().set_short(LOW, 1000);
+    let e = s.show(LOW).unwrap_err();
+    assert!(e.contains("not at count"), "{e}");
+    assert_eq!(position(&bus, LOW), at);
+    assert!(torque_off(&bus));
+}
+
+/// A servo jogged since Which Motor last wiggled it starts a new home
+/// where it is: the way back never drives it to where it was before.
+#[test]
+fn which_motor_after_a_jog_comes_back_to_where_it_now_is() {
+    let (bus, mut s) = tilt_set_up("after-jog", 0.0, 0);
+    s.show(LOW).unwrap();
+    bus.bus().turn_by_hand(LOW, 2048 + 200);
+    s.show(LOW).unwrap();
+    assert_eq!(position(&bus, LOW), 2048 + 200);
+}
