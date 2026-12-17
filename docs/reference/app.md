@@ -170,9 +170,10 @@ can't carry on.
 With a servo stand set up on the
 bench's station, a button, the card's menu or a key also turns the stand
 to that position, the status bar saying so until it is there. The card
-takes the position at the pick, and the watch settles again from the
+takes the position at the pick; while listening, the turn is masked
+(hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position. A turn the stand can't make says why on the status bar and
+position (#3265). A turn the stand can't make says why on the status bar and
 stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
