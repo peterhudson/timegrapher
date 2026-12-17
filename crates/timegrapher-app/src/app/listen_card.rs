@@ -51,14 +51,16 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether the Position card sets the position: while listening, or
-    /// before anything is on show, and never during a test, which sets it
-    /// itself. A take's positions are its history.
+    /// Whether the Position card sets the position: while listening or
+    /// stopped (paused, so a stand can turn the watch before the take
+    /// carries on or after it, #3255), or before anything is on show, and
+    /// never during a test, which sets it itself. An opened take's
+    /// positions are its history.
     pub(super) fn position_editable(&self) -> bool {
-        // A Positions Test finished, while listening goes on, sets nothing.
-        let testing = (self.running() && self.guided_running()) || self.reserve_running();
-        let listening = self.running() && self.bench.session.mic();
-        !testing && (listening || self.bench.recording.live.is_none())
+        // A test not yet ended, running or stopped, sets it; one ended
+        // (its readings in) leaves it to the card.
+        let testing = self.guided_running() || self.reserve_running();
+        !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
     }
 
     /// Why the Position card's buttons can't be pressed now.

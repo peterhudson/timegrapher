@@ -139,8 +139,8 @@ heard in that position, in Quick Listen as in a test or a take on show:
 settled and not masked, each position's own time only. It is full at the
 Positions Test pane's Each Position (60 s unless set otherwise; at 120 s, 60 s
 heard fills half), so a free-form test shows which positions still need
-time; the hover gives the seconds. While you listen, or before anything
-is on show, a button sets the position; its key does the same (U and D lying,
+time; the hover gives the seconds. While you listen, after Stop, or before
+anything is on show, a button sets the position; its key does the same (U and D lying,
 and standing the last digit of the hour at the top: 3, 6, 9 and 2, and 1, 4, 7
 and 0 for the 45° stops), on the Bench,
 alone (never with Ctrl, Cmd, Alt or Shift held) and not while typing in

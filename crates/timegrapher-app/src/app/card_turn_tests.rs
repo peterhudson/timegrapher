@@ -619,3 +619,42 @@ fn set_up_after_the_cards_no_waits_for_its_stand_to_go() {
     assert_eq!(app.stands.set_up_again, None);
     assert!(app.stands.setup.is_some(), "Set Up opened");
 }
+
+/// After Stop the take is paused, and the card's key still sets the
+/// position, so the stand turns the watch before the take carries on or
+/// after it (#3255). A test not yet ended, stopped too, still sets the
+/// position itself: its key sets nothing and turns nothing.
+#[test]
+fn a_stopped_take_still_turns_the_stand_from_the_card() {
+    let log = Log::default();
+    open_fakes(&log);
+    let (mut app, _gone) = listening("stopped");
+    app.stop_listening();
+    assert!(!app.running() && app.bench.session.paused(), "stopped");
+    let ctx = crate::app::tests::themed();
+    let key = |app: &mut TimegrapherApp, key| {
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.position_keys(ctx));
+    };
+    app.watches_view.view = View::Bench;
+    key(&mut app, Position::CrownDown.key().unwrap());
+    assert_eq!(app.bench.take.position, Position::CrownDown);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
+    assert_eq!(app.bench.take.position, Position::CrownDown, "there");
+
+    app.bench.test.guided = Some(guided::Test::poise());
+    key(&mut app, Position::CrownLeft.key().unwrap());
+    assert_eq!(app.bench.take.position, Position::CrownDown, "the test's");
+    assert!(app.bench.test.card_turn.is_none());
+    assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
+}
