@@ -651,3 +651,56 @@ fn a_which_motor_picture_keeps_its_base_still_as_it_swings() {
         }
     }
 }
+
+/// A Which Motor picture stays centred over its whole swing (Vernon 353
+/// on #3274): framed on both ends, not on rest alone, the stand's parts
+/// at rest, halfway and swung right out together leave the same margin
+/// left and right, and above and below.
+#[test]
+fn a_which_motor_picture_stays_centred_over_its_swing() {
+    use timegrapher_core::stand::setup::Saw;
+    let m = Model::reference();
+    let desk = Color32::from_rgb(200, 201, 202);
+    let ground = Ground { bg: desk, desk };
+    let shadow = scale(desk, 0.55);
+    let size = [480, 360];
+    for saw in Saw::ALL {
+        let p = saw.pose();
+        let swing = Swing {
+            from: rest(),
+            to: Pose {
+                rotation_deg: p.rotation_deg,
+                tilt_deg: p.tilt_deg,
+            },
+        };
+        let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
+        for k in [0.0, 0.5, 1.0] {
+            let ask = Ask {
+                pose: swing.at(k),
+                swing: Some(swing),
+                view: FRONT_RIGHT,
+                size,
+                ground,
+            };
+            for (i, px) in image(&m, ask).pixels.iter().enumerate() {
+                if *px != desk && *px != shadow {
+                    let xy = [i % size[0], i / size[0]];
+                    for j in 0..2 {
+                        lo[j] = lo[j].min(xy[j]);
+                        hi[j] = hi[j].max(xy[j]);
+                    }
+                }
+            }
+        }
+        let (left, right) = (lo[0] as f64, (size[0] - 1 - hi[0]) as f64);
+        let (top, bottom) = (lo[1] as f64, (size[1] - 1 - hi[1]) as f64);
+        assert!(
+            (left - right).abs() <= 2.0,
+            "{saw:?}: {left} left, {right} right"
+        );
+        assert!(
+            (top - bottom).abs() <= 2.0,
+            "{saw:?}: {top} above, {bottom} below"
+        );
+    }
+}

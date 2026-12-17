@@ -897,15 +897,14 @@ impl Swing {
     }
 }
 
-/// How many steps along a [`Swing`] its frame is fitted over.
-const SWING_STEPS: usize = 8;
-
-/// The scene at every step along `swing`, ends included: what a moving
-/// picture is framed on once, so the base stays still as the stand moves
-/// (Hugh 198's spec on #3261).
+/// The scene at both ends of `swing`: what a moving picture is framed on
+/// once, so the base stays still as the stand moves (Hugh 198's spec on
+/// #3261). Which Motor's 20° swings bulge past neither end (Vernon 353's
+/// probe on #3274).
 fn swept(model: &Model, swing: Swing) -> Vec<Tri> {
-    (0..=SWING_STEPS)
-        .flat_map(|k| scene(model, swing.at(k as f64 / SWING_STEPS as f64)))
+    [swing.from, swing.to]
+        .into_iter()
+        .flat_map(|p| scene(model, p))
         .collect()
 }
 
@@ -1285,6 +1284,12 @@ impl StandDrawing {
     #[cfg(test)]
     pub(crate) fn drag(&mut self, d: Vec2) {
         self.view = dragged(self.view, d);
+    }
+
+    /// The pose and swing last asked for, for tests.
+    #[cfg(test)]
+    pub(crate) fn asked(&self) -> Option<(Pose, Option<Swing>)> {
+        self.asked.map(|a| (a.pose, a.swing))
     }
 
     /// Turn the view back to where it started, as a double click does.
