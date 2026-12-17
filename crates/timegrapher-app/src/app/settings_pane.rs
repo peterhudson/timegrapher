@@ -463,10 +463,13 @@ impl TimegrapherApp {
         self.set_up_next(ctx);
         let Some(mut tab) = self.settings_tab else {
             // Set Up shows over Settings: closed with it, it lets its
-            // stand go.
+            // stand go. The cards stop listening.
             self.stands.setup = None;
+            self.follow_scopes(ctx);
             return;
         };
+        // The cards hear their microphones before they are drawn.
+        self.follow_scopes(ctx);
         // The window filled as Set Up fills it, one inset for both.
         let window = ctx.content_rect();
         let inner = window.shrink(theme::inset(window.width()));

@@ -1,0 +1,191 @@
+//! A station's live view (#3247): the Heard rule, the whine countdown's
+//! words, and the beat read through the switch.
+
+use super::*;
+use crate::synth::{generate, SynthConfig};
+use std::f64::consts::TAU;
+
+const FS: u32 = 48_000;
+/// The 10 ms blocks inputs commonly send.
+const BLOCK: usize = 480;
+
+/// A synthetic watch at 28,800 bph, `seconds` long, its loudest beat
+/// near −20 dBFS.
+fn watch(seconds: f64) -> Vec<f32> {
+    let cfg = SynthConfig {
+        sample_rate: FS,
+        duration_s: seconds,
+        snr_db: 50.0,
+        ..Default::default()
+    };
+    let x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    x.iter().map(|v| v * 0.2).collect()
+}
+
+/// Quiet noise near −60 dBFS, `seconds` long.
+fn hush(seconds: f64) -> Vec<f32> {
+    let mut rng = crate::synth::Rng::new(7);
+    (0..(seconds * f64::from(FS)) as usize)
+        .map(|_| (0.0003 * rng.normal()) as f32)
+        .collect()
+}
+
+/// `x` with a tap at `at` seconds: 20 ms of a loud click.
+fn tapped(mut x: Vec<f32>, at: f64, level: f32) -> Vec<f32> {
+    let from = (at * f64::from(FS)) as usize;
+    for (k, v) in x[from..from + 960].iter_mut().enumerate() {
+        *v += level * (TAU * 3000.0 * k as f64 / f64::from(FS)).sin() as f32;
+    }
+    x
+}
+
+/// Whether Heard was on after each block of `x`.
+fn heard_by_block(x: &[f32]) -> Vec<bool> {
+    let mut w = TapWatch::new(FS);
+    x.chunks(BLOCK)
+        .map(|b| {
+            w.push(b);
+            w.heard()
+        })
+        .collect()
+}
+
+/// The block holding time `t`.
+fn block_at(t: f64) -> usize {
+    (t * f64::from(FS)) as usize / BLOCK
+}
+
+#[test]
+fn a_tap_on_a_ticking_watch_is_heard_for_a_second_and_a_half() {
+    let heard = heard_by_block(&tapped(watch(8.0), 5.0, 0.95));
+    assert!(
+        !heard[..block_at(5.0)].iter().any(|&h| h),
+        "heard before it"
+    );
+    assert!(heard[block_at(5.02)], "the tap");
+    assert!(heard[block_at(6.4)], "held");
+    assert!(!heard[block_at(6.7)], "let go after 1.5 s");
+}
+
+#[test]
+fn a_steady_ticking_watch_is_never_heard() {
+    let heard = heard_by_block(&watch(20.0));
+    assert!(!heard.iter().any(|&h| h));
+}
+
+#[test]
+fn silence_is_never_heard_and_a_tap_in_it_is() {
+    assert!(!heard_by_block(&hush(10.0)).iter().any(|&h| h));
+    let heard = heard_by_block(&tapped(hush(6.0), 3.0, 0.1));
+    assert!(heard[block_at(3.02)]);
+}
+
+#[test]
+fn a_click_under_the_floor_is_not_heard() {
+    // −34 dBFS: 30 dB over the quiet, under −30 dBFS.
+    let heard = heard_by_block(&tapped(hush(6.0), 3.0, 0.02));
+    assert!(!heard.iter().any(|&h| h));
+}
+
+#[test]
+fn nothing_is_heard_before_two_seconds_of_peaks() {
+    let heard = heard_by_block(&tapped(hush(3.0), 1.0, 0.5));
+    assert!(!heard.iter().any(|&h| h));
+}
+
+#[test]
+fn the_countdown_words() {
+    assert_eq!(whine_words(Whine::Off), None);
+    assert_eq!(
+        whine_words(Whine::Finding(10)).as_deref(),
+        Some("Finding the whine · 10 s")
+    );
+    assert_eq!(
+        whine_words(Whine::Reduced).as_deref(),
+        Some("✓ Whine reduced")
+    );
+    assert_eq!(
+        whine_words(Whine::NotFound).as_deref(),
+        Some("No whine found on this input.")
+    );
+    assert_eq!(whine_done(10.0), 0.0);
+    assert_eq!(whine_done(5.0), 0.5);
+    assert_eq!(whine_done(0.0), 1.0);
+}
+
+/// `x` with the USB lines at 1 to 8 kHz, each `level` peak.
+fn whined(mut x: Vec<f32>, level: f64) -> Vec<f32> {
+    for (i, v) in x.iter_mut().enumerate() {
+        let t = i as f64 / f64::from(FS);
+        let w: f64 = (1..=8)
+            .map(|k| level * (TAU * f64::from(k) * 1000.0 * t + f64::from(k)).sin())
+            .sum();
+        *v += w as f32;
+    }
+    x
+}
+
+/// A scope fed `x` in blocks, the switch turned on after `on_at` s.
+fn fed(x: &[f32], on_at: Option<f64>) -> Scope {
+    let mut s = Scope::new(FS, false);
+    for (k, b) in x.chunks(BLOCK).enumerate() {
+        if on_at.is_some_and(|t| k == block_at(t)) {
+            s.set_whine(true);
+        }
+        s.push(b);
+    }
+    s
+}
+
+#[test]
+fn the_whine_counts_down_from_ten_seconds_then_is_reduced() {
+    let x = whined(watch(30.0), 0.003);
+    let mut s = Scope::new(FS, false);
+    let mut seen = Vec::new();
+    for (k, b) in x.chunks(BLOCK).enumerate() {
+        if k == block_at(4.0) {
+            s.set_whine(true);
+        }
+        s.push(b);
+        seen.push(s.whine().0);
+    }
+    assert_eq!(seen[block_at(3.9)], Whine::Off);
+    assert_eq!(seen[block_at(4.0)], Whine::Finding(10));
+    assert_eq!(seen[block_at(9.5)], Whine::Finding(5));
+    assert_eq!(*seen.last().unwrap(), Whine::Reduced);
+}
+
+#[test]
+fn no_whine_is_found_on_a_watch_alone() {
+    let s = fed(&watch(16.0), Some(2.0));
+    assert_eq!(s.whine(), (Whine::NotFound, 0.0));
+}
+
+#[test]
+fn a_ticking_watch_shows_its_tick_in_db_and_silence_none() {
+    let s = fed(&watch(10.0), None);
+    let (_, step, db) = s.tick_db().expect("a beat");
+    assert!(step > 0.0);
+    assert_eq!(db.iter().copied().fold(f32::MIN, f32::max), 0.0);
+    assert!(db.iter().all(|&v| v >= FLOOR_DB));
+    assert!(fed(&hush(10.0), None).tick_db().is_none());
+}
+
+#[test]
+fn turning_the_filter_off_shows_the_beat_as_it_came_at_once() {
+    let x = whined(watch(30.0), 0.002);
+    let mut s = fed(&x, Some(2.0));
+    assert_eq!(s.whine().0, Whine::Reduced);
+    let floor = |s: &Scope| {
+        let (_, _, db) = s.tick_db().unwrap();
+        db[..40].iter().copied().fold(f32::MIN, f32::max)
+    };
+    let filtered = floor(&s);
+    s.set_whine(false);
+    assert_eq!(s.whine().0, Whine::Off);
+    assert!(
+        floor(&s) > filtered + 3.0,
+        "the whine before the unlock: {} off, {filtered} on",
+        floor(&s)
+    );
+}

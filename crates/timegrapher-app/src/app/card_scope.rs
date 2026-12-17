@@ -1,0 +1,323 @@
+//! Each station card's live view while Settings › Stations is open
+//! (#3247): its level, Heard when its microphone is tapped, and its beat
+//! through Reduce USB Whine with the filter's countdown. Core reads it
+//! all ([`timegrapher_core::station_scope`]); this says which microphones
+//! listen and draws what core read.
+//!
+//! Only a station's chosen microphone listens, never one no station has
+//! chosen (a paired phone, say). A station whose bench listens is fed
+//! that bench's sound, its take's own; any other opens its microphone
+//! for as long as the page is open, without a take, keeping nothing.
+//! Leaving the page, or Find listening, lets every one go.
+
+use super::*;
+use crate::away::Away;
+use timegrapher_core::station_scope::{self, Scope, Whine};
+
+/// How a card's microphone is opened: on its own thread; in tests, a
+/// file standing in for it.
+pub(super) type Opener = fn(&str) -> recording::inputs::OpenAway;
+
+fn open_mic(mic: &str) -> recording::inputs::OpenAway {
+    recording::inputs::open_away(Some(mic.to_string()), None)
+}
+
+/// The cards' live views, by station.
+pub(crate) struct CardScopes {
+    pub(super) opener: Opener,
+    cards: Vec<Option<CardScope>>,
+}
+
+impl Default for CardScopes {
+    fn default() -> Self {
+        CardScopes {
+            opener: open_mic,
+            cards: Vec::new(),
+        }
+    }
+}
+
+impl CardScopes {
+    /// A bench's sound, `x` at `rate`, for the card `card` names
+    /// ([`TimegrapherApp::scope_card`]), while that card listens.
+    pub(super) fn hear(&mut self, card: Option<(usize, bool)>, rate: u32, x: &[f32]) {
+        let Some((i, whine_on)) = card else {
+            return;
+        };
+        if let Some(Some(c)) = self.cards.get_mut(i) {
+            c.hear(rate, x, whine_on);
+        }
+    }
+}
+
+/// One card's live view: its microphone, what it read, and the input it
+/// opened itself, or why that failed.
+pub(super) struct CardScope {
+    mic: String,
+    scope: Option<Scope>,
+    own: Option<Capture>,
+    opening: Option<recording::inputs::OpenAway>,
+    fault: Option<String>,
+}
+
+impl CardScope {
+    fn new(mic: String) -> CardScope {
+        CardScope {
+            mic,
+            scope: None,
+            own: None,
+            opening: None,
+            fault: None,
+        }
+    }
+
+    /// Take in `x` at `rate`: a scope made afresh at a new rate.
+    fn hear(&mut self, rate: u32, x: &[f32], whine_on: bool) {
+        if self.scope.as_ref().is_none_or(|s| s.sample_rate() != rate) {
+            self.scope = Some(Scope::new(rate, whine_on));
+        }
+        if let Some(s) = &mut self.scope {
+            s.push(x);
+        }
+    }
+}
+
+impl TimegrapherApp {
+    /// Each frame: while Settings › Stations is open and Find isn't
+    /// listening, every station with a microphone chosen listens for its
+    /// card; otherwise none does.
+    pub(super) fn follow_scopes(&mut self, ctx: &egui::Context) {
+        let open = self.settings_tab == Some(Tab::Stations) && self.find_listens_why().is_none();
+        if !open {
+            self.scopes.cards.clear();
+            return;
+        }
+        let n = self.stations.len();
+        self.scopes.cards.resize_with(n, || None);
+        for i in 0..n {
+            self.follow_scope(i);
+        }
+        if self.scopes.cards.iter().any(Option::is_some) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// Station `i`'s card: fed by its bench while that listens, else its
+    /// own microphone opened, its sound taken in.
+    fn follow_scope(&mut self, i: usize) {
+        let Some(mic) = self.station_mic(i).map(str::to_string) else {
+            self.scopes.cards[i] = None;
+            return;
+        };
+        if self.scopes.cards[i].as_ref().is_some_and(|c| c.mic != mic) {
+            self.scopes.cards[i] = None;
+        }
+        let whine_on = self.card_whine_on(i);
+        let by_bench = self.station_listening(i);
+        let opener = self.scopes.opener;
+        let card = self.scopes.cards[i].get_or_insert_with(|| CardScope::new(mic.clone()));
+        if let Some(s) = &mut card.scope {
+            s.set_whine(whine_on);
+        }
+        if by_bench {
+            (card.own, card.opening) = (None, None);
+            return;
+        }
+        if card.own.is_none() && card.opening.is_none() && card.fault.is_none() {
+            card.opening = Some(opener(&mic));
+        }
+        if let Some(done) = card.opening.as_ref().and_then(Away::answer) {
+            card.opening = None;
+            match done.and_then(|r| r) {
+                Ok(c) => card.own = Some(c),
+                Err(e) => card.fault = Some(e),
+            }
+        }
+        let mut heard = Vec::new();
+        while let Some(c) = &card.own {
+            match c.rx.try_recv() {
+                Ok(capture::Event::Audio(b)) => heard.push((c.sample_rate, b.samples)),
+                Ok(capture::Event::Error(e)) => {
+                    (card.own, card.fault) = (None, Some(e));
+                }
+                Ok(capture::Event::End) | Err(TryRecvError::Disconnected) => card.own = None,
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+        let key = self.stations[i].mic.clone();
+        let meter = self.idle_levels.entry(key).or_default();
+        for (rate, x) in &heard {
+            meter.hear(x);
+            card.hear(*rate, x, whine_on);
+        }
+    }
+
+    /// The card the bench on show's sound goes to, and whether its Reduce
+    /// USB Whine is on: none on a take's own tab.
+    pub(super) fn scope_card(&self) -> Option<(usize, bool)> {
+        let i = self.bench.station;
+        (!self.bench.take_only).then(|| (i, self.card_whine_on(i)))
+    }
+
+    /// The input station `i`'s Reduce USB Whine is kept for: the bench
+    /// on show's own key for its station, else the station's microphone.
+    pub(super) fn card_whine_key(&self, i: usize) -> Option<String> {
+        match Some(i) == self.shown_station() {
+            true => Some(self.whine_key()),
+            false => self.station_mic(i).map(str::to_string),
+        }
+    }
+
+    fn card_whine_on(&self, i: usize) -> bool {
+        self.card_whine_key(i)
+            .is_some_and(|k| self.usb_whine_on.contains(&k))
+    }
+
+    /// Station `i`'s card listening on a microphone it opened itself.
+    pub(super) fn scope_listening(&self, i: usize) -> bool {
+        self.card_scope(i).is_some_and(|c| c.own.is_some())
+    }
+
+    /// Why station `i`'s own microphone didn't open for its card.
+    pub(super) fn scope_fault(&self, i: usize) -> Option<&str> {
+        self.card_scope(i)?.fault.as_deref()
+    }
+
+    fn card_scope(&self, i: usize) -> Option<&CardScope> {
+        self.scopes.cards.get(i)?.as_ref()
+    }
+
+    fn scope_of(&self, i: usize) -> Option<&Scope> {
+        self.card_scope(i)?.scope.as_ref()
+    }
+
+    /// Whether station `i`'s microphone was just tapped.
+    pub(super) fn card_heard(&self, i: usize) -> bool {
+        self.scope_of(i).is_some_and(Scope::heard)
+    }
+
+    /// Station `i`'s beat, live, `w` wide, under its Reduce USB Whine:
+    /// the Tick profile in dB with the filter's chip and its caption, or
+    /// a dashed box saying what to do while no beat is found.
+    pub(super) fn beat_view(&self, ui: &mut egui::Ui, i: usize, w: f32) {
+        let pal = theme::pal(ui);
+        let h = beat_h(w);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+        let scope = self.scope_of(i);
+        let Some((_, step, db)) = scope.and_then(Scope::tick_db) else {
+            ui.painter().rect_filled(rect, 6.0, pal.card);
+            super::station_card::dashed_outline(ui.painter(), rect, pal.text_tertiary);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                NO_BEAT,
+                egui::FontId::proportional(theme::CAPTION_PT),
+                pal.text_secondary,
+            );
+            return;
+        };
+        draw_beat(ui.painter(), rect, (step, &db), pal);
+        if let Some((w, left)) = scope.map(Scope::whine) {
+            whine_chip(ui, rect, w, left);
+        }
+        ui.label(
+            RichText::new(BEAT_CAPTION)
+                .size(theme::CAPTION_PT)
+                .color(pal.text_secondary),
+        );
+    }
+}
+
+/// The beat view's least height, pt (Hugh 197's spec on #3247).
+pub(super) const BEAT_MIN_H: f32 = 96.0;
+/// The beat view's height against its width, above [`BEAT_MIN_H`].
+const BEAT_ASPECT: f32 = 0.25;
+
+/// The beat view's height on a card `w` wide.
+pub(super) fn beat_h(w: f32) -> f32 {
+    (w * BEAT_ASPECT).max(BEAT_MIN_H)
+}
+
+/// The Tick profile, `db` every `step` ms, across `rect` on a control's grey,
+/// the line in the secondary text colour.
+fn draw_beat(p: &egui::Painter, rect: egui::Rect, (step, db): (f64, &[f32]), pal: &theme::Palette) {
+    p.rect_filled(rect, 6.0, pal.control);
+    let inner = rect.shrink2(Vec2::new(6.0, 6.0));
+    let span = (step * db.len().saturating_sub(1) as f64) as f32;
+    let floor = station_scope::FLOOR_DB;
+    let line: Vec<egui::Pos2> = (db.iter().enumerate())
+        .map(|(k, v)| {
+            egui::pos2(
+                inner.left() + inner.width() * (step * k as f64) as f32 / span,
+                inner.bottom() - inner.height() * (v - floor) / -floor,
+            )
+        })
+        .collect();
+    p.add(egui::Shape::line(
+        line,
+        egui::Stroke::new(1.2_f32, pal.text_secondary),
+    ));
+}
+
+/// The filter's chip at the top right of `rect`: its words, and while it
+/// looks, a ring filling as its first block passes.
+fn whine_chip(ui: &egui::Ui, rect: egui::Rect, w: Whine, left: f64) {
+    let Some(words) = station_scope::whine_words(w) else {
+        return;
+    };
+    let pal = theme::pal(ui);
+    let font = egui::FontId::proportional(theme::CAPTION_PT);
+    let text = ui.fonts_mut(|f| f.layout_no_wrap(words, font, pal.text));
+    let ring = matches!(w, Whine::Finding(_));
+    let ring_w = if ring { CHIP_RING + 6.0 } else { 0.0 };
+    let size = Vec2::new(text.size().x + ring_w + 18.0, text.size().y + 8.0);
+    let chip = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 8.0 - size.x, rect.top() + 8.0),
+        size,
+    );
+    let p = ui.painter();
+    p.rect_filled(chip, size.y / 2.0, pal.raised);
+    p.rect_stroke(
+        chip,
+        size.y / 2.0,
+        egui::Stroke::new(1.0_f32, pal.separator),
+        egui::StrokeKind::Inside,
+    );
+    let mut x = chip.left() + 9.0;
+    if ring {
+        let c = egui::pos2(x + CHIP_RING / 2.0, chip.center().y);
+        let r = CHIP_RING / 2.0 - 1.5;
+        p.circle_stroke(c, r, egui::Stroke::new(3.0_f32, pal.control));
+        let done = station_scope::whine_done(left);
+        let arc: Vec<egui::Pos2> = (0..=32)
+            .map(|k| {
+                let a =
+                    -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * done * k as f32 / 32.0;
+                c + r * Vec2::angled(a)
+            })
+            .collect();
+        p.add(egui::Shape::line(
+            arc,
+            egui::Stroke::new(3.0_f32, pal.accent),
+        ));
+        x += ring_w;
+    }
+    p.galley(
+        egui::pos2(x, chip.center().y - text.size().y / 2.0),
+        text,
+        pal.text,
+    );
+}
+
+const CHIP_RING: f32 = 14.0;
+
+/// Under the beat view.
+pub(super) const BEAT_CAPTION: &str =
+    "Its beat, live: the ripples before the unlock are the whine.";
+/// In the beat view's place while no beat is found.
+pub(super) const NO_BEAT: &str = "Put a ticking watch on this microphone to see its beat.";
+
+#[cfg(test)]
+#[path = "card_scope_tests.rs"]
+mod tests;

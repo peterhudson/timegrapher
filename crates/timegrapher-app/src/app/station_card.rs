@@ -86,7 +86,7 @@ impl TimegrapherApp {
     /// is pressed.
     fn station_card(&mut self, ui: &mut egui::Ui, i: usize, w: f32) -> bool {
         let mut remove = false;
-        egui::Frame::new()
+        let card = egui::Frame::new()
             .fill(theme::panel_fill(ui))
             .corner_radius(egui::CornerRadius::same(theme::CARD_RADIUS))
             .show(ui, |ui| {
@@ -100,6 +100,15 @@ impl TimegrapherApp {
                         theme::rows(ui, |g| remove = self.card_rows(g, i, w));
                     });
             });
+        // Its microphone just tapped: a ring in its colour (#3247).
+        if self.card_heard(i) {
+            ui.painter().rect_stroke(
+                card.response.rect,
+                theme::CARD_RADIUS,
+                egui::Stroke::new(HEARD_RING, self.station_colour(ui, i)),
+                egui::StrokeKind::Inside,
+            );
+        }
         remove
     }
 
@@ -116,10 +125,7 @@ impl TimegrapherApp {
             se: 0,
         };
         let beside = w >= DOTS_BESIDE_W;
-        let state = match self.station_listening(i) {
-            true => "Listening",
-            false => "Not listening",
-        };
+        let heard = self.card_heard(i);
         egui::Frame::new()
             .fill(stations::tab_tint(ui, c))
             .corner_radius(top)
@@ -138,20 +144,21 @@ impl TimegrapherApp {
                     ui.vertical(|ui| {
                         ui.set_width(name_w);
                         let hint = Station::named(i + 1).name;
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.stations[i].name)
-                                .font(theme::display(NAME_PT))
-                                .hint_text(hint)
-                                .frame(false)
-                                .margin(egui::Margin::ZERO)
-                                .desired_width(name_w),
-                        )
-                        .on_hover_text(NAME_HINT);
-                        ui.label(
-                            RichText::new(state)
-                                .size(theme::CAPTION_PT)
-                                .color(theme::pal(ui).text_secondary),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.stations[i].name)
+                                    .font(theme::display(NAME_PT))
+                                    .hint_text(hint)
+                                    .frame(false)
+                                    .margin(egui::Margin::ZERO)
+                                    .desired_width(name_w - HEARD_TAG_W),
+                            )
+                            .on_hover_text(NAME_HINT);
+                            if heard {
+                                heard_tag(ui, c);
+                            }
+                        });
+                        self.card_state(ui, i);
                     });
                     if beside {
                         self.station_swatches(ui, i);
@@ -164,6 +171,34 @@ impl TimegrapherApp {
                     });
                 }
             });
+    }
+
+    /// What station `i` is doing, under its name: its bench listening,
+    /// listening for this page alone (#3247), or not, with why its
+    /// microphone didn't open in the hover.
+    fn card_state(&self, ui: &mut egui::Ui, i: usize) {
+        let words = |ui: &mut egui::Ui, w: &str| {
+            ui.label(
+                RichText::new(w)
+                    .size(theme::CAPTION_PT)
+                    .color(theme::pal(ui).text_secondary),
+            )
+        };
+        let r = match (self.station_listening(i), self.scope_listening(i)) {
+            (true, _) => words(ui, "Listening"),
+            (false, true) => {
+                let r = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    theme::dot(ui, theme::pal(ui).live);
+                    words(ui, LISTENING_FOR_SETTINGS)
+                });
+                r.response.on_hover_text(LISTENING_FOR_SETTINGS_HINT)
+            }
+            (false, false) => words(ui, "Not listening"),
+        };
+        if let Some(why) = self.scope_fault(i) {
+            r.on_hover_text(why);
+        }
     }
 
     /// Station `i`'s icon in colour `c`: a click switches Mic Stand and
@@ -205,16 +240,14 @@ impl TimegrapherApp {
         if paired || (self.stands_shown() && !self.stations[i].cradle) {
             self.card_stand(g, i, w);
         }
-        let key = match Some(i) == self.shown_station() {
-            true => Some(self.whine_key()),
-            false => self.station_mic(i).map(str::to_string),
-        };
+        let key = self.card_whine_key(i);
         g.row(
             "Reduce USB Whine",
             theme::Caption::Text(WHINE_WORDS),
             WHINE_HINT,
             |ui| self.whine_control(ui, key),
         );
+        g.whole(|ui| self.beat_view(ui, i, ui.available_width()));
         self.card_clock(g, i);
         self.card_remove(g, i)
     }
@@ -333,7 +366,8 @@ impl TimegrapherApp {
         let mut meter = self.idle_levels.remove(&mic).unwrap_or_default();
         std::mem::swap(&mut self.bench.recording.meter, &mut meter);
         let device = std::mem::replace(&mut self.bench.recording.device, mic.clone());
-        let out = (f.take().expect("run once"))(self, false);
+        let on = self.scope_listening(i);
+        let out = (f.take().expect("run once"))(self, on);
         self.bench.recording.device = device;
         std::mem::swap(&mut self.bench.recording.meter, &mut meter);
         self.idle_levels.insert(mic, meter);
@@ -555,6 +589,17 @@ impl TimegrapherApp {
     }
 }
 
+/// The "Heard" tag beside a station's name, white on its colour `c`.
+fn heard_tag(ui: &mut egui::Ui, c: Color32) {
+    let font = egui::FontId::proportional(theme::CAPTION_PT);
+    let text = ui.fonts_mut(|f| f.layout_no_wrap(HEARD.into(), font, Color32::WHITE));
+    let size = text.size() + Vec2::new(16.0, 4.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect_filled(rect, size.y / 2.0, c);
+    let at = rect.center() - text.size() / 2.0;
+    ui.painter().galley(at, text, Color32::WHITE);
+}
+
 /// The Microphone row's face for a fault `f` (Hugh 197, Vernon 340 on
 /// #3246): its cause, as core words it ([`capture::error_cause`]); for a
 /// fault with none, the app's lead sentence, "Can't open the input." or
@@ -621,7 +666,7 @@ fn meter_scale(ui: &mut egui::Ui, w: f32) {
 }
 
 /// A dashed outline round `rect`, in `c`.
-fn dashed_outline(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+pub(super) fn dashed_outline(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     let r = rect.shrink(1.0);
     let corners = [
         r.left_top(),
@@ -651,6 +696,14 @@ impl TimegrapherApp {
     }
 }
 
+/// The ring round a card whose microphone was just tapped, pt.
+const HEARD_RING: f32 = 3.0;
+/// Room kept beside the name for the Heard tag.
+const HEARD_TAG_W: f32 = 64.0;
+pub(super) const HEARD: &str = "Heard";
+pub(super) const LISTENING_FOR_SETTINGS: &str = "Listening for Settings";
+const LISTENING_FOR_SETTINGS_HINT: &str = "Listening while Stations is open, to show its level \
+                                           and beat. Nothing is recorded or kept.";
 const NAME_HINT: &str = "What this station is called, and its colour on its tab. Empty, it is \
                          called by its number.";
 const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it.";
