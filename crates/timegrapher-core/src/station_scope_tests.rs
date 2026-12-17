@@ -83,9 +83,15 @@ fn a_full_scale_tap_on_a_watch_at_the_gain_target_is_heard() {
         *v = if k % 2 == 0 { 1.0 } else { -1.0 };
     }
     let heard = heard_by_block(&x);
-    assert!(!heard[..block_at(5.0)].iter().any(|&h| h), "heard before it");
+    assert!(
+        !heard[..block_at(5.0)].iter().any(|&h| h),
+        "heard before it"
+    );
     assert!(heard[block_at(5.02)], "the tap");
-    assert!(!heard_by_block(&watch_at_target(20.0)).iter().any(|&h| h), "the watch alone");
+    assert!(
+        !heard_by_block(&watch_at_target(20.0)).iter().any(|&h| h),
+        "the watch alone"
+    );
 }
 
 #[test]
