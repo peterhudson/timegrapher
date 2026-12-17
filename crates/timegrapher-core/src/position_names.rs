@@ -321,7 +321,7 @@ impl Position {
     /// on #3254); the short name elsewhere, "CU", "3H", "DU".
     pub fn tag_in(self, names: PositionNames) -> String {
         match top_quarters(self) {
-            Some(q) if names == PositionNames::HourDown => clock_quarter(bottom_quarters(q)),
+            Some(q) if names == PositionNames::HourDown => hour_alone(q),
             _ => self.short_in(names),
         }
     }
@@ -407,6 +407,22 @@ pub(crate) fn top_half_hours(deg: f64) -> usize {
 /// at the bottom in words, "9 Down", which has no H (#3137).
 pub fn hour_short_in(deg: f64, names: PositionNames) -> String {
     hour_short(top_half_hours(deg) * 2, names)
+}
+
+/// The tag of the hour at the top `deg` where its short name won't fit:
+/// in Hour Down the hour at the bottom alone, "9", "7:30" (Hugh 197 on
+/// #3254); else the short name, which already fits, "3H".
+pub fn hour_tag_in(deg: f64, names: PositionNames) -> String {
+    match names {
+        PositionNames::HourDown => hour_alone(top_half_hours(deg) * 2),
+        _ => hour_short_in(deg, names),
+    }
+}
+
+/// Hour Down's hour alone at the bottom when `quarters` is at the top:
+/// "9", "7:30". The one rule for a tag (#3254).
+fn hour_alone(quarters: usize) -> String {
+    clock_quarter(bottom_quarters(quarters))
 }
 
 /// The hour at the top `deg` names, as the Dynamic Poise words say it in

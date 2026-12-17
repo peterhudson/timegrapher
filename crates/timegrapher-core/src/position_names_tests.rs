@@ -122,6 +122,10 @@ fn a_narrow_stretch_is_tagged_by_the_hour_alone_in_hour_down() {
             assert_eq!(p.tag_in(n), p.short_in(n), "{p:?} in {n:?}");
         }
     }
+    // The Dynamic Poise axis's hours, the same form (Hugh 197 on #3254).
+    assert_eq!(hour_tag_in(0.0, HourDown), "6");
+    assert_eq!(hour_tag_in(45.0, HourDown), "7:30");
+    assert_eq!(hour_tag_in(90.0, Crown), "3H");
 }
 
 /// The label is the words with the short name, or the words alone where

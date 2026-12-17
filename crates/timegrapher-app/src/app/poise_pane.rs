@@ -10,7 +10,7 @@ use timegrapher_core::chart_scale;
 use timegrapher_core::poise::{self, PoiseFit};
 use timegrapher_core::poise_case;
 use timegrapher_core::poise_picture;
-use timegrapher_core::position_names::hour_short_in;
+use timegrapher_core::position_names::{hour_short_in, hour_tag_in};
 
 #[path = "poise_balance.rs"]
 mod poise_balance;
@@ -1288,9 +1288,22 @@ fn plot_hours(
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, pal.separator);
     let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
-    // The hours as the positions are named: "1H30", or "7:30 Down" (#2940).
+    // The hours as the positions are named: "1H30"; in Hour Down the hour
+    // alone, "7:30", under the axis's "Hour at the bottom" (#2940; Hugh 197
+    // on #3254). The lit stop keeps its whole name.
     let names = super::position::names(ui.ctx());
     let (n_hours, hour_step) = hours();
+    // Where the hours crowd, the half hours' names go; their ticks stay.
+    let widest = (0..=n_hours)
+        .map(|i| {
+            let text = hour_tag_in(i as f64 * hour_step, names);
+            painter
+                .layout_no_wrap(text, small.clone(), pal.text)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let crowded = widest + 6.0 > x(hour_step) - x(0.0);
     for i in 0..=n_hours {
         let deg = i as f64 * hour_step;
         let half = i % 2 == 1;
@@ -1313,8 +1326,8 @@ fn plot_hours(
                 .anchor_size(at, galley.size())
                 .min;
             crate::position_lanes::lit_galley(painter, min, galley, pal);
-        } else {
-            let galley = painter.layout_no_wrap(hour_short_in(deg, names), small.clone(), ink);
+        } else if !(crowded && half) {
+            let galley = painter.layout_no_wrap(hour_tag_in(deg, names), small.clone(), ink);
             let min = inside(at.x, galley.size().x, area)
                 .anchor_size(at, galley.size())
                 .min;
@@ -2145,8 +2158,7 @@ mod tests {
     }
 
     /// In Hour Down the plot's end hours and a fastest hour at its end
-    /// read whole, inside the plot: "6 Down" right-aligned at the right
-    /// end, "Fastest 6 Down" turned to the marker's left (Walter 241, Hugh
+    /// read whole, inside the plot: "6" right-aligned at the right end, "Fastest 6 Down" turned to the marker's left (Walter 241, Hugh
     /// 197 on #3254).
     #[test]
     fn the_plots_names_at_its_ends_stay_inside_it() {
@@ -2162,7 +2174,7 @@ mod tests {
             let shapes = case_shapes_in(&case, Names::HourDown);
             let mut seen = 0;
             for (t, r, clip) in &shapes {
-                if t == "6 Down" || t == "Fastest 6 Down" {
+                if t == "6" || t == "Fastest 6 Down" {
                     seen += 1;
                     assert!(
                         clip.contains_rect(*r),
@@ -2181,6 +2193,49 @@ mod tests {
         }
     }
 
+    /// In Hour Down the plot's axis names each hour alone, "7:30", under
+    /// "Hour at the bottom", and no two overlap at 1000 (Hugh 197 on
+    /// #3254).
+    #[test]
+    fn the_plots_hours_are_the_hour_alone_and_never_overlap() {
+        use super::super::position::Names;
+        let stops = eight_stops();
+        let hour_alone = |t: &str| {
+            let (h, m) = t.split_once(':').unwrap_or((t, "00"));
+            h.parse::<u8>().is_ok_and(|h| (1..=12).contains(&h))
+                && ["00", "15", "30", "45"].contains(&m)
+        };
+        for size in [Vec2::new(1000.0, 1000.0), Vec2::new(1600.0, 900.0)] {
+            let case = Case {
+                size,
+                ..Case::new([true, false, false], Some(&stops))
+            };
+            let shapes = case_shapes_in(&case, Names::HourDown);
+            // The axis: the row of hours under the plot.
+            let bottom = shapes
+                .iter()
+                .filter(|(t, _, _)| hour_alone(t))
+                .map(|(_, r, _)| r.top())
+                .fold(f32::MIN, f32::max);
+            let mut axis: Vec<egui::Rect> = shapes
+                .iter()
+                .filter(|(t, r, _)| hour_alone(t) && (r.top() - bottom).abs() < 1.0)
+                .map(|(_, r, _)| *r)
+                .collect();
+            assert!(axis.len() >= 5, "{size:?}: {shapes:?}");
+            axis.sort_by(|a, b| a.left().total_cmp(&b.left()));
+            for pair in axis.windows(2) {
+                assert!(pair[0].right() < pair[1].left(), "{size:?}: {pair:?}");
+            }
+            assert!(
+                !shapes
+                    .iter()
+                    .any(|(t, r, _)| t.ends_with(" Down") && (r.top() - bottom).abs() < 1.0),
+                "{size:?}: {shapes:?}"
+            );
+        }
+    }
+
     /// A pane shorter than the pictures' usual height shrinks them to fit,
     /// so the plot's hours stay in it (Walter 241 on #3254).
     #[test]
@@ -2193,7 +2248,7 @@ mod tests {
                 ..Case::new([true, false, false], Some(&stops))
             };
             let shapes = case_shapes_in(&case, Names::HourDown);
-            let hours: Vec<_> = shapes.iter().filter(|(t, _, _)| t == "6 Down").collect();
+            let hours: Vec<_> = shapes.iter().filter(|(t, _, _)| t == "6").collect();
             assert!(!hours.is_empty(), "{shapes:?}");
             for (t, r, clip) in hours {
                 assert!(
@@ -2256,7 +2311,7 @@ mod tests {
         assert!(down.iter().any(|t| t == "Fastest 12 Down"), "{down:?}");
         assert!(down.iter().any(|t| t == "Hour at the bottom"), "{down:?}");
         assert!(
-            down.iter().any(|t| t == "4:30 Down"),
+            down.iter().any(|t| t == "4:30"),
             "the axis's hours: {down:?}"
         );
         assert!(
