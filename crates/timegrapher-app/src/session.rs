@@ -409,6 +409,36 @@ impl Session {
         Ok(())
     }
 
+    /// The settling under way goes on past `t`, however short the Settle:
+    /// a stand still turning the watch (#3237, Norm 230). Run out by `t`,
+    /// it is drawn out a Settle more (never open-ended: its end is
+    /// written), and the next [`Session::start_settle`] cuts it there.
+    /// Whether it was drawn out.
+    pub fn settle_through(&mut self, t: f64) -> bool {
+        let to = t + self.settle_len();
+        let through = |events: &mut Vec<Event>| {
+            let last = events.iter_mut().rev().find_map(|e| match e {
+                Event::Settle { to_s, .. } => Some(to_s),
+                _ => None,
+            });
+            match last.filter(|to_s| **to_s <= t) {
+                Some(to_s) => {
+                    *to_s = to;
+                    true
+                }
+                None => false,
+            }
+        };
+        let drawn = through(&mut self.events);
+        if let Some(r) = self.recorded.as_mut() {
+            through(r);
+        }
+        if drawn {
+            self.settle_to = Some(to);
+        }
+        drawn
+    }
+
     /// Start the settling at `t`.
     pub fn start_settle(&mut self, t: f64) {
         self.settle_pending = false;
@@ -1362,13 +1392,19 @@ fn record_settle(events: &mut Vec<Event>, t: f64, len: f64) {
 }
 
 /// Every settling in `events` redrawn `s` long, each still ending by the
-/// next change of position.
+/// next change of position. One running right up to the next settling
+/// (a stand's turn, settled again from its arrival, #3237) keeps its end:
+/// redrawn shorter, it would leave the turn read.
 fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)]) {
     let changes: Vec<f64> = changes_in(events).iter().map(|c| c.0).collect();
+    let starts: Vec<f64> = settles_in(events).iter().map(|x| x.0).collect();
     let in_test = |t: f64| tests.iter().any(|&(a, b)| t >= a && t < b);
     for e in events.iter_mut() {
         if let Event::Settle { from_s, to_s } = e {
-            if in_test(*from_s) {
+            // Cut there by `record_settle` at an arrival, not a move: the
+            // next starts at its end (Norm 230 on #3237).
+            let joined = starts.contains(to_s) && !changes.contains(to_s);
+            if in_test(*from_s) || joined {
                 continue;
             }
             let next = changes

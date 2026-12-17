@@ -19,7 +19,7 @@ use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId};
 pub(crate) struct Stands {
     /// Which kept stands are connected, by listing the ports:
     /// [`pairing::connected`], another in tests.
-    lister: fn(&[StandId]) -> Vec<FoundStand>,
+    pub(super) lister: fn(&[StandId]) -> Vec<FoundStand>,
     /// What the last look found; `None` before the first.
     pub(super) found: Option<Found>,
     /// Before any look, the stands the stations keep whose controller is
@@ -76,6 +76,11 @@ fn set_up_hint(zero: &str) -> String {
 
 const FIND_STANDS_HINT: &str = "Look for motorised stands and find which microphone hears each, \
                                 by wiggling one at a time while the free microphones listen.";
+
+/// Why a stand move, Set Up or a look waits while the Current Position card's
+/// stand turns the watch: its port opens for one at a time (Hugh 195 on
+/// #3237).
+pub(super) const CARD_TURNING: &str = "Wait for the stand to stop turning the watch";
 
 impl TimegrapherApp {
     /// Look for stands, unless a look is running: a look opens every
@@ -163,6 +168,8 @@ impl TimegrapherApp {
             Some("Pick a stand that is connected")
         } else if self.station_listening(i) {
             Some(LISTENING)
+        } else if self.card_turning() {
+            Some(CARD_TURNING)
         } else if self.stands.setup.is_some() {
             Some("Wait for Set Up to close")
         } else if self.stands.finding.is_some() {
@@ -226,6 +233,8 @@ impl TimegrapherApp {
     pub(super) fn look_refused(&self) -> Option<&'static str> {
         if self.stands.finding.is_some() {
             Some("Looking for stands now")
+        } else if self.card_turning() {
+            Some(CARD_TURNING)
         } else if self.stands.setup.is_some() {
             Some("Wait for Set Up to close")
         } else if self.stands.find.running() {

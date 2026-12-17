@@ -332,6 +332,7 @@ impl TimegrapherApp {
             return;
         }
         applog::info(&format!("stand turns the test's watch: {}", id.detail()));
+        self.card_turn_stops();
         self.test_stand_turns(TestStand::open(id, self.position_names));
     }
 
@@ -523,14 +524,17 @@ const CONFIRM_W: f32 = 420.0;
 
 impl TimegrapherApp {
     /// The stand on this bench that waits for the person to say it
-    /// matches its drawing: its guided test's, its Power Reserve run's or
-    /// its plan's.
+    /// matches its drawing: its guided test's, its Power Reserve run's,
+    /// its plan's or its Current Position card's (#3237).
     pub(super) fn asking_stand(&mut self) -> Option<&mut TestStand> {
         if (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking) {
             return self.bench.test.stand.as_mut();
         }
         if self.reserve_test_stand().is_some_and(|s| s.asking()) {
             return self.reserve_test_stand();
+        }
+        if self.card_test_stand().is_some_and(|s| s.asking()) {
+            return self.card_test_stand();
         }
         self.plan_test_stand().filter(|s| s.asking())
     }
@@ -541,12 +545,13 @@ impl TimegrapherApp {
     /// (plan #3198 step 3). Yes turns it; No stops what was to turn it,
     /// its torque off, and opens Set Up at Match.
     pub(super) fn stand_confirm_dialog(&mut self, ctx: &egui::Context) {
-        // It waits only for the test's station to stop listening; any
-        // other refusal drops it, so Set Up never opens long after
-        // (Vernon 333).
+        // It waits only for the test's station to stop listening, or for
+        // the card's stand that said No to be let go at its next answer
+        // (Vernon 339 on #3237); any other refusal drops it, so Set Up
+        // never opens long after (Vernon 333).
         if let Some(i) = self.stands.set_up_again {
             match self.set_up_refused(i) {
-                Some(stand_row::LISTENING) => {}
+                Some(stand_row::LISTENING | stand_row::CARD_TURNING) => {}
                 refused => {
                     self.stands.set_up_again = None;
                     if refused.is_none() {

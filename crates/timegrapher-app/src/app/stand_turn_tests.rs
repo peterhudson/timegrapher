@@ -34,6 +34,21 @@ pub(crate) fn open_fakes(log: &Log) {
     });
 }
 
+/// Stands opened on this thread are `fake`s noting to `log`, none yet
+/// confirmed to match its drawing: each asks first.
+pub(crate) fn open_fakes_unconfirmed(log: &Log) {
+    let log = Arc::clone(log);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let f = Fake {
+                confirmed: false,
+                ..fake(&log)
+            };
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// Stands opened on this thread are `fake`s noting to `log` that fail
 /// every turn to `at`, as a stand outside its limits does (#3062, A5).
 pub(crate) fn open_fakes_failing_at(log: &Log, at: StandPosition) {

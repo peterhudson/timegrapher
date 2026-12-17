@@ -44,6 +44,39 @@ pub fn unready_hover(why: Unready) -> &'static str {
     }
 }
 
+/// The status bar's line when a position picked on the Current Position
+/// card isn't turned to by the station's stand, as
+/// [`crate::stand::turn::Turner::unready`] says why (Hugh 195 on #3237).
+pub fn card_unready(why: Unready) -> &'static str {
+    match why {
+        Unready::NotSetUp => {
+            "The stand didn't turn the watch: set it up first, in Settings > Stations"
+        }
+        Unready::Taught => {
+            "The stand didn't turn the watch: a taught stand doesn't turn to positions yet"
+        }
+    }
+}
+
+/// The status bar's line when a position picked on the Current Position
+/// card isn't turned to because the station's stand isn't connected
+/// (Vernon 332 on #3237).
+pub const CARD_NOT_CONNECTED: &str = "The stand didn't turn the watch: it isn't connected";
+
+/// The status bar's line while the station's stand turns the watch to
+/// the position named `name`, picked on the Current Position card (Hugh
+/// 195 on #3237).
+pub fn card_turning(name: &str) -> String {
+    format!("The stand is turning the watch to {name}")
+}
+
+/// Said after a card turn that failed while not listening: the card is
+/// put back to `name`, where the watch was last known to be (Hugh 197 on
+/// #3237).
+pub fn card_back(name: &str) -> String {
+    format!("The card is back at {name}.")
+}
+
 /// A 24 Hours After step's row and sheet line with no Full Wind
 /// Positions Test before it (Hugh 160 on #3095).
 pub const NEEDS_FULL_WIND: &str = "Needs a Full Wind Positions Test before it in the plan";

@@ -204,7 +204,7 @@ fn saved_file_bytes(dir: &Path) -> std::collections::BTreeMap<std::ffi::OsString
         .collect()
 }
 
-fn queue_segment_open_failure(
+pub(crate) fn queue_segment_open_failure(
     app: &mut TimegrapherApp,
     base: &Path,
 ) -> std::sync::mpsc::Sender<Event> {

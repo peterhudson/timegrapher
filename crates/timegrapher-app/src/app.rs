@@ -48,6 +48,7 @@ use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::{checkpoint, clockstore};
 
 mod bench;
+mod card_turn;
 mod charts;
 use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
@@ -3399,7 +3400,7 @@ mod heard_tests;
 
 #[cfg(test)]
 #[path = "app_save_tests.rs"]
-mod save_tests;
+pub(crate) mod save_tests;
 
 #[cfg(test)]
 #[path = "app_keep_tests.rs"]
