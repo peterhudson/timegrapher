@@ -82,8 +82,14 @@
      "defaults": 1
     },
     "crates/timegrapher-app/src/app/settings_pane.rs": {
-     "bounds": 7,
+     "bounds": 5,
      "comparisons": 1,
+     "constants": 0,
+     "defaults": 0
+    },
+    "crates/timegrapher-app/src/app/settings_previews.rs": {
+     "bounds": 3,
+     "comparisons": 0,
      "constants": 0,
      "defaults": 0
     },
@@ -293,7 +299,7 @@
     }
    },
    "total": {
-    "bounds": 110,
+    "bounds": 111,
     "comparisons": 91,
     "constants": 117,
     "defaults": 2

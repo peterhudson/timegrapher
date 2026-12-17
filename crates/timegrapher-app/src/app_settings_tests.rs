@@ -191,15 +191,24 @@ fn return_in_the_sheets_microphone_menu_stays_in_the_menu() {
 }
 
 /// A message about a setting takes its row's caption: Keep Awake's
-/// fault replaces "While listening…", and the rows below it stay put.
+/// fault replaces "The computer doesn't sleep…", and the rows below it
+/// stay put.
 #[test]
 fn a_settings_message_takes_its_rows_caption() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    // Tall and wide enough for the whole page, in two columns (#3240).
+    let tall = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(2560.0, 1440.0),
+        )),
+        ..Default::default()
+    };
     let draw = |app: &mut TimegrapherApp| {
         let mut out = None;
         for _ in 0..2 {
-            out = Some(ctx.run(screen(), |ctx| {
+            out = Some(ctx.run(tall.clone(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| app.general_settings(ui));
             }));
         }
@@ -226,12 +235,14 @@ fn a_settings_message_takes_its_rows_caption() {
         .iter()
         .any(|(t, _)| t == "Not being kept awake: the system didn't allow it."));
     assert!(!fault.iter().any(|(t, _)| t.contains("unix:path")));
-    assert!(!fault.iter().any(|(t, _)| t.starts_with("While listening")));
+    assert!(!fault
+        .iter()
+        .any(|(t, _)| t == "The computer doesn't sleep while listening."));
     assert_eq!(
         y(&fine, "Check for Updates at Start"),
         y(&fault, "Check for Updates at Start")
     );
-    for title in ["Appearance", "Listening", "Updates"] {
+    for title in ["Appearance", "Listening", "More"] {
         assert!(fine.iter().any(|(t, _)| t == title), "{title}");
     }
 }
@@ -252,8 +263,8 @@ fn keep_awakes_caption_follows_its_switch() {
         }
         painted_at(&out.unwrap())
     };
-    let on = "While listening, the computer doesn't sleep on its own. The screen can still lock.";
-    let off = "Off: the computer can sleep while listening, except in a Power Reserve Test.";
+    let on = "The computer doesn't sleep while listening.";
+    let off = "Off: the computer can sleep, except in a Power Reserve Test.";
     let refused = "Not being kept awake: the system didn't allow it.";
     let says = |drawn: &[(String, egui::Pos2)], t: &str| drawn.iter().any(|(s, _)| s == t);
     app.keep_awake = true;
@@ -659,7 +670,7 @@ fn settings_moves_the_library_and_keeps_its_place() {
     lib.add(&library::Watch::new("Pepsi")).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
-    app.open_settings(Tab::WatchesFolder);
+    app.open_settings(Tab::General);
     assert_eq!(
         app.library
             .as_ref()
@@ -681,19 +692,13 @@ fn settings_moves_the_library_and_keeps_its_place() {
         all
     };
     let drawn = text(&ctx, &mut app);
-    assert!(drawn.contains("1 watch, 0 takes"), "{drawn}");
+    assert!(drawn.contains("1 watch · 0 takes"), "{drawn}");
     assert!(drawn.contains("Move Watches…") && drawn.contains("Use the Default"));
-    // The Watches folder is a category of its own in the sidebar, beside
-    // every other; nothing is called Library, and the kept clocks are
-    // on Quartz Correction's own page (#2965), not here.
-    for name in [
-        "General",
-        "Stations",
-        "Quartz Correction",
-        "Watches Folder",
-        "Calibres",
-    ] {
-        assert!(drawn.contains(name), "{name} not in the sidebar: {drawn}");
+    // The Watches folder is a group of General, under the three tabs;
+    // nothing is called Library, and the kept clocks are on Stations
+    // (#3240), not here.
+    for name in ["General", "Stations", "Calibres", "Watches Folder"] {
+        assert!(drawn.contains(name), "{name} not drawn: {drawn}");
     }
     assert!(
         !drawn.contains("Library") && !drawn.contains("None kept for"),
@@ -707,7 +712,7 @@ fn settings_moves_the_library_and_keeps_its_place() {
     assert!(!text(&ctx, &mut app).contains("can only read them"));
     // Opening Settings again reads it afresh, and this copy's own lock
     // is no other copy.
-    app.open_settings(Tab::WatchesFolder);
+    app.open_settings(Tab::General);
     assert!(!text(&ctx, &mut app).contains("can only read them"));
 
     // A refused Move Watches… is said under its button, in Settings, not
@@ -859,7 +864,7 @@ fn settings_forgets_a_kept_clock() {
         .get("USB Mic")
         .cloned();
     assert!(app.bench.recording.clock.is_some());
-    app.open_settings(Tab::QuartzCorrection);
+    app.open_settings(Tab::Stations);
     let listed = app.kept_clocks.as_ref().unwrap();
     assert_eq!(listed.devices.len(), 2);
     assert_eq!(
@@ -1596,10 +1601,7 @@ fn stop_with_no_beat_is_on_at_ten_minutes_and_kept_from_ten_to_sixty() {
         let (_, caption) = super::settings_pane::no_beat_words(true, asked);
         assert_eq!(
             caption,
-            format!(
-                "Listening stops by itself {kept} min after the last beat heard, never before \
-                 the first."
-            )
+            format!("Stops {kept} min after the last beat heard.")
         );
     }
     let (hint, off) = super::settings_pane::no_beat_words(false, 10);
@@ -1625,7 +1627,7 @@ fn stop_with_no_beat_is_on_at_ten_minutes_and_kept_from_ten_to_sixty() {
     };
     let says = |drawn: &[(String, egui::Pos2)], t: &str| drawn.iter().any(|(s, _)| s == t);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let on = "Listening stops by itself 10 min after the last beat heard, never before the first.";
+    let on = "Stops 10 min after the last beat heard.";
     let drawn = draw(&mut app);
     assert!(says(&drawn, "Stop With No Beat"), "{drawn:?}");
     assert!(says(&drawn, on) && !says(&drawn, &off), "{drawn:?}");
