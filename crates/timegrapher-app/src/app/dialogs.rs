@@ -42,8 +42,9 @@ impl TimegrapherApp {
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
             // Remove Station's own words while it closes the station's
-            // tab (Hugh 198); a take tab's × keeps the close words.
-            let removing = what == Confirm::CloseBench && self.station_removing.is_some();
+            // tab (Hugh 198); a take tab's × keeps the close words. Only
+            // Remove Station closes a station's tab.
+            let removing = what == Confirm::CloseBench && !self.bench.take_only;
             let title = match removing {
                 true => REMOVE_UNSAVED.0,
                 false => confirm_title(&what),
@@ -287,6 +288,7 @@ impl TimegrapherApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
         if cancel {
             self.confirm = None;
+            self.station_removing = None;
             self.bench.test.guided_after_ask = None;
         }
     }

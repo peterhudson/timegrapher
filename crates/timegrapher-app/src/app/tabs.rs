@@ -743,6 +743,7 @@ impl TimegrapherApp {
         }
         self.show_bench(i);
         self.watches_view.view = View::Bench;
+        self.station_removing = None;
         match self.close_asks() {
             true => self.confirm = Some(Confirm::CloseBench),
             false => self.close_bench_now(true),

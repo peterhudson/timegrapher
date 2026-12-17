@@ -200,6 +200,58 @@ fn plus_lists_free_microphones_then_takes_then_a_folder() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// Opened a second time, "+" › Open a Take › a watch still paints its
+/// takes over the menus under it, from the first frame they show: where
+/// "+" sits far right and they open to the left, none hides under "+"
+/// (Walter 245).
+#[test]
+fn a_watchs_takes_stay_on_top_when_plus_opens_again() {
+    let b = base("again");
+    let mut app = stocked(&b);
+    let ctx = themed();
+    let mut out = frame(&mut app, &ctx, vec![]);
+    for _ in 0..2 {
+        out = frame(&mut app, &ctx, vec![]);
+    }
+    let plus = placed(&out, "+")[0].center();
+    let newest = "2026-12-12 09:00 · DU";
+    let at = |out: &egui::FullOutput, w: &str| {
+        (out.shapes.iter())
+            .position(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == w))
+    };
+    for time in ["first", "again"] {
+        let out = click(&mut app, &ctx, plus);
+        let take = placed(&out, OPEN_A_TAKE)[0].center();
+        let out = hover(&mut app, &ctx, take);
+        let alpha = placed(&out, "Alpha").last().unwrap().center();
+        let mut shown = 0;
+        let _ = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(alpha)]);
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(60));
+            let out = frame(&mut app, &ctx, vec![]);
+            let Some(row) = at(&out, newest) else {
+                continue;
+            };
+            shown += 1;
+            for under in [OPEN_TAKE.0, OPEN_A_TAKE, "Unsorted Takes"] {
+                assert!(row > at(&out, under).unwrap(), "{time}: under {under}");
+            }
+        }
+        assert!(shown > 0, "{time}: {}", painted_text(&out));
+        let key = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let _ = frame(&mut app, &ctx, vec![key]);
+        let out = frame(&mut app, &ctx, vec![]);
+        assert!(placed(&out, OPEN_A_TAKE).is_empty(), "{time}: closed");
+    }
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// With every microphone held by a station, "+" says so in one line.
 #[test]
 fn plus_says_when_every_microphone_has_a_station() {

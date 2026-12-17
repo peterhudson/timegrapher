@@ -180,6 +180,32 @@ fn closing_a_take_tab_keeps_nothing_for_a_station() {
     );
 }
 
+/// × on a take's own tab holding changes not saved asks with the tab's
+/// own words, never Remove Station's, even after a Remove Station
+/// question was cancelled some other way (Vernon 350).
+#[test]
+fn closing_a_take_tab_with_changes_asks_to_close_it() {
+    let mut app = two();
+    app.open_take_tab(a_take("unsaved", "Unsaved"));
+    read_whole(&mut app);
+    app.bench.take.masked = vec![(3.0, 5.0)];
+    app.station_removing = Some(1);
+    app.close_tab(1);
+    assert_eq!(app.confirm, Some(Confirm::CloseBench));
+    app.station_removing = Some(1);
+    let ctx = themed();
+    let mut text = String::new();
+    for _ in 0..2 {
+        text = painted_text(&ctx.run(super::tests::screen(), |ctx| {
+            app.panels(ctx);
+            app.confirm_dialog(ctx);
+        }));
+    }
+    assert!(text.contains("Close this tab without saving?"), "{text}");
+    assert!(text.contains("Close Without Saving"), "{text}");
+    assert!(!text.contains("Remove"), "{text}");
+}
+
 /// Settings › Stations on a take's own tab: every station is another's,
 /// each with its own microphone menu, and no Level group, since nothing
 /// listens there.
