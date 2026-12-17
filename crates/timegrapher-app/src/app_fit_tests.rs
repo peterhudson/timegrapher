@@ -522,7 +522,8 @@ fn generals_one_column_is_at_most_1000_wide_and_centred() {
 /// #3240 S2 (Hugh 197, issuecomment-7793247041): Position Names tiles are
 /// each at least the card's own width, four across at 2560 (Hugh 197 on
 /// #3246), two across in General's left
-/// column at 1600, and no tile's code buttons overlap.
+/// column at 1600, and no tile's code buttons overlap, wrapped to more
+/// rows where their names need it (Hugh 197 on #3254).
 #[test]
 fn position_names_tiles_are_never_narrower_than_the_card() {
     let ctx = themed();
@@ -548,20 +549,37 @@ fn position_names_tiles_are_never_narrower_than_the_card() {
                 "squeezed at {w}: {pair:?}"
             );
         }
-        // The code buttons on the first row, each tile's six: none
-        // overlaps the next.
-        let lit_y = (galleys(&out).into_iter())
+        // The code buttons, each tile's six at the lit code's size, wrapped
+        // to as many rows as their names need (Hugh 197 on #3254): none
+        // overlaps the next on its row.
+        let lit = (galleys(&out).into_iter())
             .find(|(_, g)| (g.job.sections.iter()).all(|s| s.format.color == theme::ON_TEAL))
-            .map(|(p, _)| p.y)
+            .and_then(|(_, g)| g.job.sections.first().map(|s| s.format.font_id.clone()))
             .expect("a lit code");
-        let mut codes: Vec<egui::Rect> = (galleys(&out).into_iter())
-            .filter(|(p, _)| (p.y - lit_y).abs() < 1.0)
+        // The card's own codes line is in the title's quiet ink.
+        let quiet = (galleys(&out).into_iter())
+            .find(|(_, g)| g.text() == "Current Position")
+            .and_then(|(_, g)| g.job.sections.first().map(|s| s.format.color))
+            .expect("a title");
+        let codes: Vec<egui::Rect> = (galleys(&out).into_iter())
+            .filter(|(p, g)| {
+                p.y > top
+                    && !g.text().is_empty()
+                    && (g.job.sections.iter())
+                        .all(|s| s.format.font_id == lit && s.format.color != quiet)
+            })
             .map(|(p, g)| g.rect.translate(p.to_vec2()))
             .collect();
-        codes.sort_by(|a, b| a.left().total_cmp(&b.left()));
-        assert_eq!(codes.len(), 6 * cards.len(), "at {w}: {codes:?}");
-        for pair in codes.windows(2) {
-            assert!(pair[0].right() < pair[1].left(), "touch at {w}: {pair:?}");
+        assert_eq!(codes.len(), 6 * 4, "every tile's six at {w}: {codes:?}");
+        for a in &codes {
+            for b in &codes {
+                if a != b && (a.center().y - b.center().y).abs() < 1.0 {
+                    assert!(
+                        a.right() < b.left() || b.right() < a.left(),
+                        "touch at {w}: {a:?} {b:?}"
+                    );
+                }
+            }
         }
     }
 }
