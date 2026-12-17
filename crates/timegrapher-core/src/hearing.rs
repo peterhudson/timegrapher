@@ -67,10 +67,6 @@ pub struct Tap {
     /// The sound heard's own filter, run on every block that comes, with
     /// the share of it in what is heard. Only the input's callback reaches it.
     monitor: Mutex<Monitor>,
-    /// Sound went by that the monitor never saw (its lock was held): its
-    /// lines' phases are stale, so the next it sees is after a cut
-    /// (Vernon 228, Norm 161 on #3028).
-    missed: AtomicBool,
 }
 
 /// The filter the microphone is heard through (#3015): its own
@@ -123,7 +119,6 @@ impl Tap {
             rate: rate.max(1),
             whine: AtomicBool::new(false),
             whine_r: AtomicU64::new(0),
-            missed: AtomicBool::new(false),
             monitor: Mutex::new(Monitor {
                 canceller: crate::whine::Canceller::following(f64::from(rate.max(1))),
                 mix: 0.0,
@@ -161,20 +156,12 @@ impl Tap {
         let r = f64::from_bits(self.whine_r.load(Ordering::Relaxed));
         let heard = match self.monitor.try_lock() {
             Ok(mut m) => {
-                // A gap: warmed again at the r it has before it takes
-                // anything out, heard as it came meanwhile.
-                if self.missed.swap(false, Ordering::Relaxed) {
-                    m.canceller.cut_here();
-                }
                 if r > 0.0 {
                     m.canceller.follow(r);
                 }
                 m.heard(samples, on, step)
             }
-            Err(_) => {
-                self.missed.store(true, Ordering::Relaxed);
-                return;
-            }
+            Err(_) => return,
         };
         // The filter runs with no ear open too, so a station switched to
         // is heard through a filter already warm (#3277), not the whine
