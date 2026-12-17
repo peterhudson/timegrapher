@@ -810,13 +810,32 @@ fn a_takes_microphone_is_kept_through_a_listing_without_it() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// While Find wiggles a stand, its tile shows every microphone listening,
-/// each with a meter to its latest peak as Find hears it, at 1400 pt and
-/// over; narrower, the tile has no meters (#3220).
+/// Each text the screen paints in window `input`, with its top.
+fn painted_tops(app: &mut TimegrapherApp, input: egui::RawInput) -> Vec<(String, f32)> {
+    let ctx = themed();
+    let mut tops = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(input.clone(), |ctx| app.pairing_screen(ctx));
+        tops = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos.y)),
+                _ => None,
+            })
+            .collect();
+    }
+    tops
+}
+
+/// While Find runs, at 1400 pt and over, a Listening strip above the
+/// tiles shows every microphone it listens on, each with a meter to its
+/// peak as Find hears it; the tiles keep one height. Narrower, and once
+/// Find ends, there is no strip (Hugh 197 on #3250).
 #[test]
-fn the_moving_tile_shows_each_microphones_level_when_wide() {
+fn the_listening_strip_shows_each_microphones_level_when_wide() {
     fn finder(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
-        *peaks.lock().unwrap() = (0..mics.len()).map(|k| Some(-6.0 - k as f64)).collect();
+        for (k, m) in peaks.lock().unwrap().iter_mut().enumerate() {
+            m.hear(&[0.5 / (k + 1) as f32]);
+        }
         std::thread::sleep(Duration::from_millis(500));
         Ok(heard_on(id, mics))
     }
@@ -828,15 +847,33 @@ fn the_moving_tile_shows_each_microphones_level_when_wide() {
         assert!(Instant::now() < until, "no levels");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(
-        app.stands.find.levels(),
-        [
-            (names[0].clone(), Some(-6.0)),
-            (names[1].clone(), Some(-7.0)),
-            (names[2].clone(), Some(-8.0))
-        ]
+    let levels = app.stands.find.levels();
+    assert_eq!(levels.len(), 3);
+    for (k, (name, peak)) in levels.iter().enumerate() {
+        assert_eq!(*name, names[k]);
+        let want = 20.0 * (0.5 / (k + 1) as f64).log10();
+        assert!((peak.unwrap() - want).abs() < 1e-3, "{k}: {peak:?}");
+    }
+    let wide_tops = painted_tops(&mut app, wide());
+    let top = |words: &str| {
+        (wide_tops.iter())
+            .find(|(t, _)| t == words)
+            .map(|(_, y)| *y)
+            .unwrap_or_else(|| panic!("no {words}: {wide_tops:?}"))
+    };
+    for n in &names {
+        let at: Vec<f32> = (wide_tops.iter())
+            .filter(|(t, _)| t == n)
+            .map(|(_, y)| *y)
+            .collect();
+        assert_eq!(at.len(), 1, "{n} once: {wide_tops:?}");
+        assert!(at[0] < top("Stand A"), "{n} above the tiles");
+    }
+    // Within the moving tile's wider outline (2 pt, the others 1 pt).
+    assert!(
+        (top("Wiggling…") - top("Waiting")).abs() <= 1.0,
+        "the tiles keep one height: {wide_tops:?}"
     );
-    let wide_text = painted(&mut app);
     let narrow = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -845,15 +882,12 @@ fn the_moving_tile_shows_each_microphones_level_when_wide() {
         ..Default::default()
     };
     let narrow_text = painted_at(&mut app, narrow);
-    assert!(wide_text.contains("Wiggling…"), "{wide_text}");
     assert!(narrow_text.contains("Wiggling…"), "{narrow_text}");
     for n in &names {
-        assert_eq!(
-            wide_text.matches(n.as_str()).count(),
-            narrow_text.matches(n.as_str()).count() + 1,
-            "{n}: {wide_text} / {narrow_text}"
-        );
+        assert!(!narrow_text.contains(n.as_str()), "{n}: {narrow_text}");
     }
     finish(&mut app);
     assert!(app.stands.find.levels().is_empty(), "none once Find ends");
+    let after = painted(&mut app);
+    assert!(!after.contains("Finding which microphone"), "{after}");
 }

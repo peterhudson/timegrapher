@@ -584,6 +584,9 @@ impl TimegrapherApp {
             headline(ui, "Finding which microphone hears each stand…");
             let sub = "One stand wiggles at a time while every free microphone listens.";
             ui.label(RichText::new(sub).size(13.0).color(pal.text_secondary));
+            if w >= WIDE {
+                listening_strip(ui, &self.stands.find.levels());
+            }
         } else if !ready.is_empty() {
             let no_mic = self.pairing_mics().is_empty();
             let ask = match self.stands.pairing.tiles.as_slice() {
@@ -664,12 +667,11 @@ impl TimegrapherApp {
         // A new station's name for each microphone no station has, in tile
         // order, as Pair will make them.
         let mut new_names = self.new_station_names();
-        let meters = w >= WIDE;
         for row in (0..n).collect::<Vec<_>>().chunks(cols) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for &k in row {
-                    if let Some(a) = self.pairing_tile(ui, k, tile_w, meters, &mut new_names) {
+                    if let Some(a) = self.pairing_tile(ui, k, tile_w, &mut new_names) {
                         act = Some(a);
                     }
                 }
@@ -696,14 +698,12 @@ impl TimegrapherApp {
         out.into_iter()
     }
 
-    /// Tile `k`, `w` wide; while it moves, with `meters`, every
-    /// listening microphone's level under it.
+    /// Tile `k`, `w` wide.
     fn pairing_tile(
         &mut self,
         ui: &mut egui::Ui,
         k: usize,
         w: f32,
-        meters: bool,
         new_names: &mut std::vec::IntoIter<(String, Tape)>,
     ) -> Option<Act> {
         let pal = *theme::pal(ui);
@@ -735,9 +735,6 @@ impl TimegrapherApp {
                         }
                     });
                     act = self.tile_state(ui, k, moving, new_names);
-                    if moving && meters {
-                        find_levels(ui, &self.stands.find.levels(), inner);
-                    }
                 });
             });
         act
@@ -841,23 +838,38 @@ enum Act {
     Pair { set_up: bool },
 }
 
-/// Each microphone Find listens on, `w` wide: its name, and a meter to
-/// its latest peak.
-fn find_levels(ui: &mut egui::Ui, levels: &[(String, Option<f64>)], w: f32) {
+/// The Listening strip while Find runs: each microphone it listens on,
+/// [`STRIP_COLS`] a row, its name over a meter to its peak, so the person
+/// sees which one hears the stand moving (Hugh 197 on #3250).
+fn listening_strip(ui: &mut egui::Ui, levels: &[(String, Option<f64>)]) {
     let pal = *theme::pal(ui);
-    for (name, peak) in levels {
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(name)
-                .size(theme::CAPTION_PT)
-                .color(pal.text_secondary),
-        );
-        super::settings_pane::level_bar(ui, w, 10.0, *peak);
+    let gap = 16.0;
+    let each = (ui.available_width() - gap * (STRIP_COLS as f32 - 1.0)) / STRIP_COLS as f32;
+    ui.add_space(6.0);
+    for row in levels.chunks(STRIP_COLS) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (name, peak) in row {
+                ui.vertical(|ui| {
+                    ui.set_width(each);
+                    ui.label(
+                        RichText::new(name)
+                            .size(theme::CAPTION_PT)
+                            .color(pal.text_secondary),
+                    );
+                    super::settings_pane::level_bar(ui, each, 10.0, *peak);
+                });
+            }
+        });
     }
+    ui.add_space(6.0);
 }
 
-/// From this window width up, three tiles a row, and the moving tile
-/// shows every listening microphone's level.
+/// Meters a row in the Listening strip.
+const STRIP_COLS: usize = 4;
+
+/// From this window width up, three tiles a row, and the Listening strip
+/// shows while Find runs.
 const WIDE: f32 = 1400.0;
 
 /// A tile's drawing: the stand at rest, its rotation swinging a few

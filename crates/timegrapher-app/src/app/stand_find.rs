@@ -11,9 +11,11 @@
 //! has. A cradle's isn't: nothing sits it on a stand. One stand moves at a
 //! time. Two stands heard loudest on one microphone pair with neither.
 //!
-//! While it listens, each microphone's latest peak (core's
-//! [`capture::Level`]) is kept for the moving tile's meters (#3220).
+//! While it listens, each microphone's level is kept on a meter of its
+//! own, as the station cards keep theirs, for the screen's Listening
+//! strip (#3220).
 
+use super::input_meter::InputMeter;
 use super::*;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,16 +25,17 @@ use timegrapher_core::stand::pairing::StandId;
 
 /// Which of the microphones (input ids, in order) hears a stand: core's
 /// [`find_run::find_stand`], another in tests. It keeps each
-/// microphone's latest peak in [`Peaks`] as it hears.
+/// microphone's level on its meter in [`Peaks`] as it hears.
 pub(super) type Finder = fn(&StandId, &[String], &Peaks) -> Result<Finding, FindFault>;
 
-/// Each microphone's latest peak while Find listens, dBFS, in the order
-/// Find listens on them; none until it has heard a block.
-pub(super) type Peaks = Arc<Mutex<Vec<Option<f64>>>>;
+/// Each microphone's meter while Find listens, in the order Find listens
+/// on them.
+pub(super) type Peaks = Arc<Mutex<Vec<InputMeter>>>;
 
 /// Core's Find on this computer's microphones.
 fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
-    *peaks.lock().unwrap_or_else(PoisonError::into_inner) = vec![None; mics.len()];
+    *peaks.lock().unwrap_or_else(PoisonError::into_inner) =
+        mics.iter().map(|_| InputMeter::default()).collect();
     let refs: Vec<&str> = mics.iter().map(String::as_str).collect();
     find_run::find_stand(id, &refs, |m| {
         let c = recording::inputs::open_input(Some(m), None)?;
@@ -41,18 +44,17 @@ fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, F
     })
 }
 
-/// `c`, its sound passed on as it comes, each block's peak kept in
-/// `peaks[k]` on the way.
+/// `c`, its sound passed on as it comes, each block heard by meter
+/// `peaks[k]` on the way ([`InputMeter::hear`]).
 pub(super) fn metered(mut c: capture::Capture, peaks: Peaks, k: usize) -> capture::Capture {
     let (tx, rx) = mpsc::sync_channel(capture::QUEUE_BLOCKS);
     let from = std::mem::replace(&mut c.rx, rx);
     std::thread::spawn(move || {
         for e in from {
             if let capture::Event::Audio(b) = &e {
-                let peak = capture::Level::of(&b.samples).peak_dbfs;
                 let mut p = peaks.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(slot) = p.get_mut(k) {
-                    *slot = Some(peak);
+                if let Some(m) = p.get_mut(k) {
+                    m.hear(&b.samples);
                 }
             }
             if tx.send(e).is_err() {
@@ -142,15 +144,19 @@ impl Finds {
         run.stands.get(k)
     }
 
-    /// Each microphone Find listens on, by name, with its latest peak
-    /// (dBFS), if it has heard any: empty while Find isn't running.
+    /// Each microphone Find listens on, by name, with the peak its meter
+    /// shows (dBFS), once it has heard any: empty while Find isn't
+    /// running.
     pub(super) fn levels(&self) -> Vec<(String, Option<f64>)> {
         let Some(run) = self.running.as_ref() else {
             return Vec::new();
         };
         let peaks = run.peaks.lock().unwrap_or_else(PoisonError::into_inner);
         (run.names.iter().enumerate())
-            .map(|(k, n)| (n.clone(), peaks.get(k).copied().flatten()))
+            .map(|(k, n)| {
+                let m = peaks.get(k).filter(|m| m.level.samples > 0);
+                (n.clone(), m.map(|m| m.level.peak_dbfs))
+            })
             .collect()
     }
 
@@ -225,7 +231,9 @@ impl TimegrapherApp {
         let finder = self.stands.find.finder;
         let asked = stands.clone();
         let heard_on = ids.clone();
-        let peaks = Peaks::new(Mutex::new(vec![None; ids.len()]));
+        let peaks: Peaks = Arc::new(Mutex::new(
+            ids.iter().map(|_| InputMeter::default()).collect(),
+        ));
         let peaks2 = peaks.clone();
         std::thread::spawn(move || {
             for (k, id) in asked.iter().enumerate() {

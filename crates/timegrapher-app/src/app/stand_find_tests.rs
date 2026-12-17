@@ -10,6 +10,7 @@
 //! which microphones listened.
 
 use super::*;
+use crate::app::input_meter::InputMeter;
 use crate::app::stand_pairing::State;
 use crate::app::stand_row::tests::{sim_stand, two_found};
 use crate::app::tests::queued_capture;
@@ -334,12 +335,17 @@ fn stations_that_change_while_find_listens_pair_nothing() {
 }
 
 /// Find's microphones pass their sound on as it comes, and each block's
-/// peak (core's level) is kept for the moving tile's meter, in its place.
+/// level is kept on the microphone's own meter, as the station cards'
+/// meter keeps it: a lower peak just after a higher one doesn't replace
+/// it (Walter 238).
 #[test]
 fn a_metered_microphone_passes_its_sound_on_and_keeps_its_peak() {
     let base = std::env::temp_dir().join(format!("otg-app-find-meter-{}", std::process::id()));
     let (c, tx) = crate::app::tests::quiet_input(&base);
-    let peaks = Peaks::new(Mutex::new(vec![None, None]));
+    let peaks = Peaks::new(Mutex::new(vec![
+        InputMeter::default(),
+        InputMeter::default(),
+    ]));
     let c = metered(c, peaks.clone(), 1);
     let block = |s: Vec<f32>| {
         capture::Event::Audio(capture::Block {
@@ -355,8 +361,12 @@ fn a_metered_microphone_passes_its_sound_on_and_keeps_its_peak() {
             e => panic!("{e:?}"),
         }
     }
-    let p = peaks.lock().unwrap().clone();
-    assert_eq!(p[0], None);
-    assert!((p[1].unwrap() + 20.0).abs() < 1e-6, "{p:?}");
+    let p = peaks.lock().unwrap();
+    assert_eq!(p[0].level.samples, 0, "the other meter heard nothing");
+    assert!(
+        (p[1].level.peak_dbfs + 6.0206).abs() < 1e-3,
+        "held: {:?}",
+        p[1].level
+    );
     let _ = std::fs::remove_dir_all(base);
 }
