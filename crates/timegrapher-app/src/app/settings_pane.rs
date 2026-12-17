@@ -35,9 +35,7 @@ impl TimegrapherApp {
             .is_some_and(|t| t.elapsed().as_secs_f64() < 3.0)
     }
 
-    /// The level meter: a grey bar to the latest peak, while `listening`,
-    /// over a grey band between the plain reference marks at -10 and -6
-    /// dBFS. Clipping is said in words, not by colour.
+    /// The level meter: a grey bar to the latest peak, while `listening`.
     pub(super) fn level_meter(
         &self,
         ui: &mut egui::Ui,
@@ -45,39 +43,8 @@ impl TimegrapherApp {
         height: f32,
         listening: bool,
     ) -> egui::Response {
-        let pal = theme::pal(ui);
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-        let r = height / 2.0;
-        let p = ui.painter();
-        p.rect_filled(rect, r, pal.control);
-        // The band between the reference marks, shaded.
-        let at = |db: f64| rect.left() + rect.width() * ((db + 60.0) / 60.0) as f32;
-        p.rect_filled(
-            egui::Rect::from_x_y_ranges(
-                at(REFERENCE_DBFS[0])..=at(REFERENCE_DBFS[1]),
-                rect.y_range(),
-            ),
-            0.0,
-            pal.text_tertiary.gamma_multiply(0.35),
-        );
-        if listening {
-            let peak = self.bench.recording.meter.level.peak_dbfs.max(-60.0);
-            let frac = ((peak + 60.0) / 60.0).clamp(0.0, 1.0) as f32;
-            let mut fill = rect;
-            fill.set_width((rect.width() * frac).max(height));
-            p.rect_filled(fill, r, pal.text_secondary);
-        }
-        for db in REFERENCE_DBFS {
-            let x = rect.left() + rect.width() * ((db + 60.0) / 60.0) as f32;
-            p.line_segment(
-                [
-                    egui::pos2(x, rect.top() - 2.0),
-                    egui::pos2(x, rect.bottom() + 2.0),
-                ],
-                egui::Stroke::new(1.5_f32, pal.text_tertiary),
-            );
-        }
-        resp
+        let peak = listening.then_some(self.bench.recording.meter.level.peak_dbfs);
+        level_bar(ui, width, height, peak)
     }
 
     /// Find the selected input's level control, and read its level off
@@ -1117,4 +1084,47 @@ pub(super) fn no_beat_words(on: bool, min: u32) -> (String, String) {
         "Off: listening goes on until you press Stop.".to_string()
     };
     (hint, caption)
+}
+
+/// A level meter, `width` by `height`: a grey bar to `peak` (dBFS), if
+/// any, over a grey band between the plain reference marks at -10 and -6
+/// dBFS. Clipping is said in words, not by colour.
+pub(super) fn level_bar(
+    ui: &mut egui::Ui,
+    width: f32,
+    height: f32,
+    peak: Option<f64>,
+) -> egui::Response {
+    let pal = theme::pal(ui);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+    let r = height / 2.0;
+    let p = ui.painter();
+    p.rect_filled(rect, r, pal.control);
+    // The band between the reference marks, shaded.
+    let at = |db: f64| rect.left() + rect.width() * ((db + 60.0) / 60.0) as f32;
+    p.rect_filled(
+        egui::Rect::from_x_y_ranges(
+            at(REFERENCE_DBFS[0])..=at(REFERENCE_DBFS[1]),
+            rect.y_range(),
+        ),
+        0.0,
+        pal.text_tertiary.gamma_multiply(0.35),
+    );
+    if let Some(peak) = peak {
+        let frac = ((peak.max(-60.0) + 60.0) / 60.0).clamp(0.0, 1.0) as f32;
+        let mut fill = rect;
+        fill.set_width((rect.width() * frac).max(height));
+        p.rect_filled(fill, r, pal.text_secondary);
+    }
+    for db in REFERENCE_DBFS {
+        let x = rect.left() + rect.width() * ((db + 60.0) / 60.0) as f32;
+        p.line_segment(
+            [
+                egui::pos2(x, rect.top() - 2.0),
+                egui::pos2(x, rect.bottom() + 2.0),
+            ],
+            egui::Stroke::new(1.5_f32, pal.text_tertiary),
+        );
+    }
+    resp
 }
