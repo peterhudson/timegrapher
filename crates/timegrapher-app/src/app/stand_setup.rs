@@ -647,10 +647,7 @@ impl TimegrapherApp {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
-        // A stand a look has named goes by that name; one only kept,
-        // named by no look yet, is just "Stand" (#3044 keeps names).
-        let named = self.stand_name(&id).unwrap_or_else(|| "Stand".into());
-        let title = self.station_title(i);
+        let (named, title) = (self.stand_called(i), self.station_title(i));
         applog::info(&format!("Set Up {named} · {title}: {}", id.detail()));
         let mut s = StandSetup::open(ctx, id, title, named);
         s.mark = Some((self.station_icon(i), self.station_tape(i)));

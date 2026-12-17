@@ -112,8 +112,9 @@ fn one_station_with_a_stand_keeps_it() {
     assert_eq!(back.stations[0].stand, Some(sim_stand(1)));
 }
 
-/// A stand Station 1 has is greyed in Station 2's menu: clicked, Station
-/// 2 still has none.
+/// A stand Station 1 has is greyed in Station 2's menu, named by Station
+/// 1 (#3260): clicked, Station 2 still has none. A stand no station has
+/// keeps its letter.
 #[test]
 fn a_stand_another_station_has_is_greyed() {
     let ctx = themed();
@@ -125,9 +126,40 @@ fn a_stand_another_station_has_is_greyed() {
         Some("Station 1")
     );
     assert_eq!(app.stand_held_by(&sim_stand(1), 0), None, "its own");
-    click_last(&mut app, &ctx, "No Stand");
-    click_last(&mut app, &ctx, "Stand A");
+    let open = click_last(&mut app, &ctx, "No Stand");
+    let text = painted_text(&open);
+    assert!(text.lines().any(|l| l == "Station 1's stand"), "{text}");
+    assert!(text.lines().any(|l| l == "Stand B"), "{text}");
+    assert!(!text.lines().any(|l| l == "Stand A"), "{text}");
+    click_last(&mut app, &ctx, "Station 1's stand");
     assert_eq!(app.stations[1].stand, None);
+}
+
+/// #3260: a station's own stand is "This station's stand" in its menu,
+/// both when picked and in the list, and Set Up and its messages name it
+/// by the station; the letters go.
+#[test]
+fn a_paired_stand_goes_by_its_station() {
+    let ctx = themed();
+    let mut app = two_stations();
+    app.stations[1].name = "Bench Left".into();
+    app.stations[1].stand = Some(sim_stand(2));
+    app.settings_tab = Some(Tab::Stations);
+    assert_eq!(app.stand_label(1), "This station's stand");
+    assert_eq!(app.stand_called(1), "Bench Left's stand");
+    // Station 2's menu open: its own stand by that name, Station 1's
+    // free one by its letter.
+    let out = click_last(&mut app, &ctx, "This station's stand");
+    let text = painted_text(&out);
+    assert_eq!(
+        text.lines()
+            .filter(|l| *l == "This station's stand")
+            .count(),
+        2,
+        "picked and listed: {text}"
+    );
+    assert!(text.lines().any(|l| l == "Stand A"), "{text}");
+    assert!(!text.lines().any(|l| l == "Stand B"), "{text}");
 }
 
 /// A stand moves (Set Up) only connected, never while a look runs (it
@@ -180,10 +212,10 @@ fn the_row_says_where_its_stand_is() {
     let mut app = two_stations();
     assert_eq!(app.stand_label(1), "No Stand");
     app.stations[1].stand = Some(sim_stand(1));
-    assert_eq!(app.stand_label(1), "Stand A");
+    assert_eq!(app.stand_label(1), "This station's stand");
     assert_eq!(app.stand_caption(1), ("Not set up yet.".into(), false));
     app.stations[1].stand = Some(sim_stand(9));
-    assert_eq!(app.stand_label(1), "Kept Stand (not connected)");
+    assert_eq!(app.stand_label(1), "This station's stand (not connected)");
     assert_eq!(
         app.stand_caption(1),
         (
@@ -193,11 +225,11 @@ fn the_row_says_where_its_stand_is() {
     );
     app.stations[0].stand = Some(sim_stand(2));
     assert_eq!(app.stand_caption(0), ("Set up.".into(), false));
-    // Before any look or listing, a stand kept is named as kept; listed,
-    // connected or not.
+    // Before any look or listing, a stand kept is named by its station
+    // (#3260); listed, connected or not.
     let mut fresh = TimegrapherApp::with_devices(Vec::new(), None);
     fresh.stations[0].stand = Some(sim_stand(1));
-    assert_eq!(fresh.stand_label(0), "Kept Stand");
+    assert_eq!(fresh.stand_label(0), "This station's stand");
     let listed = |set_up| FoundStand {
         id: sim_stand(1),
         name: "Kept Stand".into(),
@@ -205,7 +237,7 @@ fn the_row_says_where_its_stand_is() {
         set_up,
     };
     fresh.stands.connected = Some(vec![listed(true)]);
-    assert_eq!(fresh.stand_label(0), "Kept Stand");
+    assert_eq!(fresh.stand_label(0), "This station's stand");
     assert_eq!(fresh.stand_caption(0), ("Set up.".into(), false));
     assert_eq!(
         fresh.stand_move_refused(0).as_deref(),
@@ -213,7 +245,7 @@ fn the_row_says_where_its_stand_is() {
         "a kept stand connected can be set up"
     );
     fresh.stands.connected = Some(Vec::new());
-    assert_eq!(fresh.stand_label(0), "Kept Stand (not connected)");
+    assert_eq!(fresh.stand_label(0), "This station's stand (not connected)");
 }
 
 /// Draw Settings › Stations three times and give the text painted.
@@ -255,7 +287,10 @@ fn without_a_stand_the_rows_wait_behind_find_stands() {
     app.stations[0].stand = Some(sim_stand(9));
     app.stands_found(Found::default());
     let text = draw(&ctx, &mut app);
-    assert!(text.contains("Kept Stand (not connected)"), "{text}");
+    assert!(
+        text.contains("This station's stand (not connected)"),
+        "{text}"
+    );
 }
 
 /// Drawing the page, with a stand kept, looks for no stands and opens no
@@ -272,7 +307,10 @@ fn the_page_looks_only_when_asked() {
     let text = draw(&ctx, &mut app);
     assert!(app.stands.finding.is_none() && app.stands.found.is_none());
     assert_eq!(app.stands.connected, Some(Vec::new()), "listed");
-    assert!(text.contains("Kept Stand (not connected)"), "{text}");
+    assert!(
+        text.contains("This station's stand (not connected)"),
+        "{text}"
+    );
     // Its controller plugged in, as the ports list it: kept, connected.
     let mut plugged = TimegrapherApp::with_devices(Vec::new(), None);
     plugged.bench.recording.devices_listed = true;
@@ -289,7 +327,7 @@ fn the_page_looks_only_when_asked() {
             .collect()
     };
     let text = draw(&ctx, &mut plugged);
-    assert!(text.lines().any(|l| l == "Kept Stand"), "{text}");
+    assert!(text.lines().any(|l| l == "This station's stand"), "{text}");
     assert!(!text.contains("not connected"), "{text}");
     assert_eq!(plugged.stand_move_refused(0).as_deref(), None);
     click_last(&mut app, &ctx, "Find Stands");

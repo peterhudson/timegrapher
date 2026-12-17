@@ -182,15 +182,22 @@ impl TimegrapherApp {
         }
     }
 
-    /// How station `i`'s Stand menu names its stand.
+    /// Station `i`'s stand as messages name it: by the station, "Station
+    /// 1's stand" (#3260).
+    pub(super) fn stand_called(&self, i: usize) -> String {
+        pairing::called(Some(&self.station_title(i)), "")
+    }
+
+    /// How station `i`'s Stand menu names its stand: by the station, as
+    /// every paired stand is named (#3260).
     fn stand_label(&self, i: usize) -> String {
         let Some(id) = &self.stations[i].stand else {
             return "No Stand".into();
         };
+        let own = pairing::THIS_STATIONS_STAND;
         match self.found_stand(id) {
-            Some(s) => s.name.clone(),
-            None if self.stands_known() => "Kept Stand (not connected)".into(),
-            None => "Kept Stand".into(),
+            None if self.stands_known() => format!("{own} (not connected)"),
+            _ => own.into(),
         }
     }
 
@@ -275,9 +282,20 @@ impl TimegrapherApp {
             true => theme::Caption::Alert(theme::Alert::Warning, &caption),
             false => theme::Caption::Text(&caption),
         };
-        let choices: Vec<(FoundStand, Option<String>)> = (self.stands.found.iter())
+        // Each stand as this station's menu names it (#3260): its own
+        // stand as such, one another station has by that station, a free
+        // one by its letter.
+        let mine = self.stations[i].stand.as_ref();
+        let choices: Vec<(FoundStand, String, Option<String>)> = (self.stands.found.iter())
             .flat_map(|f| f.stands.iter())
-            .map(|s| (s.clone(), self.stand_held_by(&s.id, i)))
+            .map(|s| {
+                let held = self.stand_held_by(&s.id, i);
+                let named = match mine == Some(&s.id) {
+                    true => pairing::THIS_STATIONS_STAND.into(),
+                    false => pairing::called(held.as_deref(), &s.name),
+                };
+                (s.clone(), named, held)
+            })
             .collect();
         let label = self.stand_label(i);
         let mut pick = self.stations[i].stand.clone();
@@ -292,9 +310,9 @@ impl TimegrapherApp {
                     .width(STAND_MENU_W)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut pick, None, "No Stand");
-                        for (s, held) in &choices {
+                        for (s, named, held) in &choices {
                             let r = ui.add_enabled_ui(held.is_none(), |ui| {
-                                ui.selectable_value(&mut pick, Some(s.id.clone()), &s.name)
+                                ui.selectable_value(&mut pick, Some(s.id.clone()), named)
                             });
                             match held {
                                 Some(by) => r

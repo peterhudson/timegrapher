@@ -2531,12 +2531,16 @@ stopped."), the whole message in its hover),
 **Level** (below), **Stand** (not on a cradle's card; a paired stand is
 drawn at rest at the left of its row, 92 points, 150 in a card 700 wide or more) (#3030; directions, poses and angles in the words of
 [stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**
-first, each named "Stand A", "Stand B" in the order of their
-controllers and servos, its hover saying which controller and bus IDs;
-a stand another station has is greyed, so one stand serves one
-station; a stand a station keeps is "Kept Stand" until a look names
-it, and "Kept Stand (not connected)" when its controller isn't plugged
-in; then **Wiggle**, which turns the station's stand a few degrees and
+first, its hover saying which controller and bus IDs; a stand serves
+one station, so a paired stand goes by its station (#3260, core
+`stand::pairing::called`): the station's own is "This station's stand"
+("This station's stand (not connected)" when its controller isn't
+plugged in), one another station has is greyed and named by that
+station ("Station 1's stand"), and only a stand no station has is
+named "Stand A", "Stand B" in the order of their controllers and
+servos; Set Up and its messages name the stand by its station too
+("Station 1's stand is outside its limits."), and nothing renames a
+stand; then **Wiggle**, which turns the station's stand a few degrees and
 back so you see which it is, only for a stand connected, one stand at
 a time, never while that station listens or a look runs; and **Set
 Up…**, which opens the Set Up sheet for the station's stand (Set Up a

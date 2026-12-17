@@ -23,7 +23,8 @@ pub use super::store::StandId;
 pub struct FoundStand {
     /// Who it is, as a station keeps it.
     pub id: StandId,
-    /// "Stand A", "Stand B", …: by its place among the stands found.
+    /// "Stand A", "Stand B", …: by its place among the stands found. A
+    /// person sees it only while no station has the stand ([`called`]).
     pub name: String,
     /// Its controller and servos, in words, for a hover: "Simulated
     /// controller 1, servos on bus IDs 1 and 2".
@@ -75,6 +76,22 @@ fn name(i: usize) -> String {
     match u8::try_from(i).ok().filter(|i| *i < 26) {
         Some(n) => format!("Stand {}", char::from(b'A' + n)),
         None => format!("Stand {}", i + 1),
+    }
+}
+
+/// The words a station's own stand goes by on that station's card
+/// (#3260): the card names the station already.
+pub const THIS_STATIONS_STAND: &str = "This station's stand";
+
+/// What a person calls a stand (#3260): one a station has goes by that
+/// station, "Station 1's stand", since a stand serves one station; one no
+/// station has keeps the name a look gave it, `found` ("Stand A"). A
+/// paired stand has no name of its own, so its name can't move with what
+/// is plugged in.
+pub fn called(station: Option<&str>, found: &str) -> String {
+    match station {
+        Some(s) => format!("{s}'s stand"),
+        None => found.into(),
     }
 }
 

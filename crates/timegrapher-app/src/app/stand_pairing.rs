@@ -101,7 +101,7 @@ fn nothing_listed(kept: &[StandId]) -> Listed {
 /// A stand to pair, on the screen.
 pub(super) struct Tile {
     pub(super) id: StandId,
-    /// "Stand A", as the look named it.
+    /// "Stand A", as the look named it; a Check tile's, "Station 1's stand".
     pub(super) name: String,
     /// The station whose unsure pair this is: a Check tile.
     pub(super) check: Option<usize>,
@@ -319,9 +319,12 @@ impl TimegrapherApp {
                 Some(i) if self.station_taking(i) => State::Listening(i),
                 _ => State::Ready,
             };
+            // A stand a station has, here to check, goes by that station
+            // (#3260); a free one by its letter.
+            let keeper = check.map(|i| self.station_title(i));
             tiles.push(Tile {
+                name: pairing::called(keeper.as_deref(), &s.name),
                 id: s.id,
-                name: s.name,
                 check,
                 state,
                 drawing: None,
