@@ -117,13 +117,19 @@ pub enum Whine {
     NotFound,
 }
 
-/// The chip over the beat view for `w`; none while the filter is off.
-pub fn whine_words(w: Whine) -> Option<String> {
+/// The line under a station's beat for `w` (Hugh 197, #3248): it names
+/// the whine only where the filter has read something about it. `unlock`
+/// is whether the beat has its Unlock marked, for where a whine would
+/// show.
+pub fn whine_words(w: Whine, unlock: bool) -> String {
     match w {
-        Whine::Off => None,
-        Whine::Finding(s) => Some(format!("Finding the whine · {s} s")),
-        Whine::Reduced => Some("✓ Whine reduced".into()),
-        Whine::NotFound => Some("No whine found on this input.".into()),
+        Whine::Off if unlock => {
+            "Its beat, live. A USB whine would show as ripples before the unlock.".into()
+        }
+        Whine::Off => "Its beat, live. A USB whine would show as ripples along the floor.".into(),
+        Whine::Finding(s) => format!("Finding the whine · {s} s"),
+        Whine::Reduced => "✓ Whine reduced. Its beat, live, without it.".into(),
+        Whine::NotFound => "No whine found on this input. Its beat, live.".into(),
     }
 }
 

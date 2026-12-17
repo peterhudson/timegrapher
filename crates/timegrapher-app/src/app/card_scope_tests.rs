@@ -171,9 +171,9 @@ fn the_beat_shows_with_the_whine_countdown_and_none_says_what_to_do() {
     app.usb_whine_on = vec!["coreaudio:b".into()];
     shown(&mut app, &ctx, 1);
     hear("coreaudio:b", &watch(8.0));
-    let text = painted_text(&shown(&mut app, &ctx, 1));
+    let out = shown(&mut app, &ctx, 1);
+    let text = painted_text(&out);
     assert!(app.scope_of(1).and_then(Scope::tick_db).is_some(), "{text}");
-    assert!(text.contains(BEAT_CAPTION), "{text}");
     // Its Unlock marked, from the unlock the engine read (Hugh 197).
     let unlock = app
         .scope_of(1)
@@ -182,8 +182,29 @@ fn the_beat_shows_with_the_whine_countdown_and_none_says_what_to_do() {
         .unlock_at_ms;
     assert!(unlock.is_some());
     assert_eq!(text.matches(UNLOCK).count(), 1, "{text}");
-    // 8 s of sound since the switch: 2 s left of its first block.
-    assert!(text.contains("Finding the whine · 2 s"), "{text}");
+    // 8 s of sound since the switch: 2 s left of its first block, said
+    // under the beat, never over it (Walter 237).
+    let finding = station_scope::whine_words(Whine::Finding(2), true);
+    let text_rect = |words: &str| {
+        (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{words}: {text}"))
+    };
+    // The beat view: the least painted rect holding its Unlock's name.
+    let unlock_at = text_rect(UNLOCK).center();
+    let beat = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.rect.contains(unlock_at) => Some(r.rect),
+            _ => None,
+        })
+        .min_by(|a, b| a.area().total_cmp(&b.area()))
+        .expect("the beat view");
+    assert!(beat.height() >= BEAT_MIN_H, "{beat:?}");
+    let line = text_rect(&finding);
+    assert!(line.top() >= beat.bottom(), "{line:?} over {beat:?}");
     // Station 1 hears nothing yet: what to do, in the beat's place.
     // Station 3 has no microphone: no beat view at all (Hugh 197).
     assert_eq!(text.matches(NO_BEAT).count(), 1, "Station 1 alone: {text}");

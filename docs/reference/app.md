@@ -2558,13 +2558,15 @@ beat, live (#3247: the station's Tick profile in dB from its peak, to
 now, `station_scope::Scope::tick_db`; the card's width and at least 96
 points tall, a quarter of its width above that; the unlock the engine
 read on it marked as the Tick Tock Profile marks it, a thin line named
-"Unlock"; captioned "Its beat, live: the ripples before the unlock are
-the whine.", or with no unlock found "Its beat, live: the whine shows as
-ripples along the floor."; none on a card with no microphone chosen; with no beat found,
+"Unlock"; none on a card with no microphone chosen; with no beat found,
 a dashed box saying "Put a ticking watch on this microphone to see its
-beat."; with the switch on, a chip at its top right says "Finding the
-whine · 10 s", counting down over `whine::BLOCK_S` of sound with a ring
-that fills, then "✓ Whine reduced" or "No whine found on this input.",
+beat."; under the beat, room kept for two lines, one line in core's words
+(`station_scope::whine_words`) that names the whine only where the filter
+read it: switched off, "Its beat, live. A USB whine would show as ripples
+before the unlock." ("… along the floor." with no unlock found); switched
+on, "Finding the whine · 10 s" led by a ring that fills, counting down
+over `whine::BLOCK_S` of sound, then "✓ Whine reduced. Its beat, live,
+without it." or "No whine found on this input. Its beat, live.",
 until the switch changes; turned off, the beat as it came shows at once,
 read again from the last 8 s of sound), and **Clock** (below). **Listening
 for Settings** (#3247): while the Stations page is open, each station

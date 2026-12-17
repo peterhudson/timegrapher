@@ -198,8 +198,8 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s beat, live, `w` wide, under its Reduce USB Whine:
-    /// the Tick profile in dB with its Unlock marked, the filter's chip
-    /// and its caption, or a dashed box saying what to do while no beat
+    /// the Tick profile in dB with its Unlock marked and, under it, the
+    /// filter's state line, or a dashed box saying what to do while no beat
     /// is found. Nothing for a station with no microphone (Hugh 197).
     pub(super) fn beat_view(&self, ui: &mut egui::Ui, i: usize, w: f32) {
         if self.station_mic(i).is_none() {
@@ -222,20 +222,8 @@ impl TimegrapherApp {
             return;
         };
         draw_beat(ui, rect, &beat);
-        if let Some((w, left)) = scope.map(Scope::whine) {
-            whine_chip(ui, rect, w, left);
-        }
-        // With no unlock to point to, the caption says where the whine is
-        // without one.
-        let caption = match beat.unlock_at_ms {
-            Some(_) => BEAT_CAPTION,
-            None => BEAT_CAPTION_NO_UNLOCK,
-        };
-        ui.label(
-            RichText::new(caption)
-                .size(theme::CAPTION_PT)
-                .color(pal.text_secondary),
-        );
+        let (w, left) = scope.map_or((Whine::Off, 0.0), Scope::whine);
+        whine_line(ui, w, left, beat.unlock_at_ms.is_some());
     }
 }
 
@@ -288,33 +276,22 @@ fn draw_beat(ui: &egui::Ui, rect: egui::Rect, beat: &station_scope::BeatDb) {
     ));
 }
 
-/// The filter's chip at the top right of `rect`: its words, and while it
-/// looks, a ring filling as its first block passes.
-fn whine_chip(ui: &egui::Ui, rect: egui::Rect, w: Whine, left: f64) {
-    let Some(words) = station_scope::whine_words(w) else {
-        return;
-    };
+/// The line under the beat, in core's words, room kept for two lines so
+/// the card holds still as they change: while the filter looks, led by a
+/// ring filling as its first block passes.
+fn whine_line(ui: &mut egui::Ui, w: Whine, left: f64, unlock: bool) {
     let pal = theme::pal(ui);
     let font = egui::FontId::proportional(theme::CAPTION_PT);
-    let text = ui.fonts_mut(|f| f.layout_no_wrap(words, font, pal.text));
+    let row = ui.fonts_mut(|f| f.row_height(&font));
     let ring = matches!(w, Whine::Finding(_));
     let ring_w = if ring { CHIP_RING + 6.0 } else { 0.0 };
-    let size = Vec2::new(text.size().x + ring_w + 18.0, text.size().y + 8.0);
-    let chip = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - 8.0 - size.x, rect.top() + 8.0),
-        size,
-    );
+    let width = ui.available_width();
+    let words = station_scope::whine_words(w, unlock);
+    let text = ui.fonts_mut(|f| f.layout(words, font, pal.text_secondary, width - ring_w));
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 2.0 * row), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(chip, size.y / 2.0, pal.raised);
-    p.rect_stroke(
-        chip,
-        size.y / 2.0,
-        egui::Stroke::new(1.0_f32, pal.separator),
-        egui::StrokeKind::Inside,
-    );
-    let mut x = chip.left() + 9.0;
     if ring {
-        let c = egui::pos2(x + CHIP_RING / 2.0, chip.center().y);
+        let c = egui::pos2(rect.left() + CHIP_RING / 2.0, rect.top() + row / 2.0);
         let r = CHIP_RING / 2.0 - 1.5;
         p.circle_stroke(c, r, egui::Stroke::new(3.0_f32, pal.control));
         let done = station_scope::whine_done(left);
@@ -329,23 +306,16 @@ fn whine_chip(ui: &egui::Ui, rect: egui::Rect, w: Whine, left: f64) {
             arc,
             egui::Stroke::new(3.0_f32, pal.accent),
         ));
-        x += ring_w;
     }
     p.galley(
-        egui::pos2(x, chip.center().y - text.size().y / 2.0),
+        rect.left_top() + Vec2::new(ring_w, 0.0),
         text,
-        pal.text,
+        pal.text_secondary,
     );
 }
 
 const CHIP_RING: f32 = 14.0;
 
-/// Under the beat view.
-pub(super) const BEAT_CAPTION: &str =
-    "Its beat, live: the ripples before the unlock are the whine.";
-/// Under the beat view while the engine has found no unlock on it.
-pub(super) const BEAT_CAPTION_NO_UNLOCK: &str =
-    "Its beat, live: the whine shows as ripples along the floor.";
 /// The unlock's mark, named as the Tick Tock Profile names it.
 pub(super) const UNLOCK: &str = "Unlock";
 /// In the beat view's place while no beat is found.

@@ -122,18 +122,26 @@ fn nothing_is_heard_before_two_seconds_of_peaks() {
 
 #[test]
 fn the_countdown_words() {
-    assert_eq!(whine_words(Whine::Off), None);
     assert_eq!(
-        whine_words(Whine::Finding(10)).as_deref(),
-        Some("Finding the whine · 10 s")
+        whine_words(Whine::Off, true),
+        "Its beat, live. A USB whine would show as ripples before the unlock."
     );
     assert_eq!(
-        whine_words(Whine::Reduced).as_deref(),
-        Some("✓ Whine reduced")
+        whine_words(Whine::Off, false),
+        "Its beat, live. A USB whine would show as ripples along the floor."
     );
     assert_eq!(
-        whine_words(Whine::NotFound).as_deref(),
-        Some("No whine found on this input.")
+        whine_words(Whine::Finding(10), true),
+        "Finding the whine · 10 s"
+    );
+    // Only where the filter read a whine is it named as there.
+    assert_eq!(
+        whine_words(Whine::Reduced, true),
+        "✓ Whine reduced. Its beat, live, without it."
+    );
+    assert_eq!(
+        whine_words(Whine::NotFound, true),
+        "No whine found on this input. Its beat, live."
     );
     assert_eq!(whine_done(10.0), 0.0);
     assert_eq!(whine_done(5.0), 0.5);
