@@ -768,12 +768,13 @@ jobs:
         # after another, so the multi-position take's test adds about 400 s.
         timeout-minutes: 20
         # A runner other jobs share skips the live-lag check, which times a
-        # read by the wall clock (#2609); a GitHub-hosted one runs it.
+        # read by the wall clock (#2609); a GitHub-hosted one runs it, in
+        # live_lag's own binary so no other test shares its cores (#3244).
         env:
           OTG_SHARED_RUNNER: ${{ runner.environment != 'github-hosted' && '1' || '' }}
         run: |
           set -o pipefail
-          cargo test --locked --release -p timegrapher-core --test equivalence --test wheel_lines --test take_context -- --nocapture 2>&1 | tee equivalence.txt
+          cargo test --locked --release -p timegrapher-core --test equivalence --test wheel_lines --test take_context --test live_lag -- --nocapture 2>&1 | tee equivalence.txt
       # The #2496 reporter's R16 recipe through `record --power-reserve`
       # (#2531): it reads the smoke take shopvoices_28800_DU_14s, which the
       # engine check's --smoke fetch has brought, and skips without the

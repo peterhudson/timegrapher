@@ -186,9 +186,10 @@ rate changed, the figures are live's own as before.
 on that take that every reading listening on, and stopped at 10, 20, 30 and
 46 s, has the saved take's figures to the bit, never more than the cap behind
 while fed ahead of the clock,
-and prints the read times: about 0.6 s for the 62.6 s heard before the
-takeover, so heard live the figures lag the sound by about 1.2 s at most,
-held under 2 s. `a_live_rate_takes_the_usb_lines_a_reopened_real_take_takes`
+and prints the stops' read times. `live_lag.rs`, in a test binary of its own
+so no other test shares the cores, times the read of the 62.6 s heard before
+the takeover: about 0.6 to 0.7 s, so heard live the figures lag the sound by
+about 1.2 to 1.5 s at most, held under 2 s. `a_live_rate_takes_the_usb_lines_a_reopened_real_take_takes`
 holds every length, on the clock and on the card, to the saved take: to the bit
 before the takeover, within half the 0.1 s/d digit after.
 
