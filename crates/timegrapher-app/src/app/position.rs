@@ -343,7 +343,7 @@ impl super::TimegrapherApp {
             })
         });
         if let Some(p) = pressed.filter(|_| self.position_editable()) {
-            if p != self.bench.take.position {
+            if p != self.shown_position() {
                 self.pick_position(p);
             }
         }

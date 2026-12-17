@@ -159,12 +159,15 @@ heard in that position, in Quick Listen as in a test or a take on show:
 settled and not masked, each position's own time only. It is full at the
 Positions Test pane's Each Position (60 s unless set otherwise; at 120 s, 60 s
 heard fills half), so a free-form test shows which positions still need
-time; the hover gives the seconds. While you listen, or before anything
-is on show, a button sets the position; its key does the same (U and D lying,
+time; the hover gives the seconds. While you listen, after Stop, or before
+anything is on show, a button sets the position; its key does the same (U and D lying,
 and standing the last digit of the hour at the top: 3, 6, 9 and 2, and 1, 4, 7
 and 0 for the 45° stops), on the Bench,
 alone (never with Ctrl, Cmd, Alt or Shift held) and not while typing in
-a field or while a dialog is open. With a servo stand set up on the
+a field or while a dialog is open. After Stop, a pick is the next take's:
+the next Listen starts a new take in that position, and the stopped take
+can't carry on.
+With a servo stand set up on the
 bench's station, a button, the card's menu or a key also turns the stand
 to that position, the status bar saying so until it is there. The card
 takes the position at the pick; while listening, the turn is masked
@@ -174,10 +177,11 @@ position (#3265). A turn the stand can't make says why on the status bar and
 stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
-connected, the status bar says why it didn't turn (#3236). With a take on show, and during a Positions Test
-or a Power Reserve Test, the buttons only show the position, the take's
-latest or the one the test set: a take's positions can't be changed
-afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
+connected, the status bar says why it didn't turn (#3236). With a take
+opened from Watches or a folder, and during a test not yet ended (stopped
+too) or a Power Reserve Test, the buttons only show the position, the
+take's latest or the one the test set: an opened take's positions can't
+be changed afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
 (below), or with a watch picked that watch's Listen take, and becomes a
 **Stop** icon while the microphone opens and while listening (Stop while
 it opens lets the opening go, however long the sound system takes);
