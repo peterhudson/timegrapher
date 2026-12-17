@@ -64,22 +64,22 @@ pub struct Tap {
     whine: AtomicBool,
     /// The r the reading's filter has found, as f64 bits; 0 for none yet.
     whine_r: AtomicU64,
-    /// The sound heard's own filter, run on every block held, with the
-    /// share of it in what is heard. Only the input's callback reaches it.
+    /// The sound heard's own filter, run on every block that comes, with
+    /// the share of it in what is heard. Only the input's callback reaches it.
     monitor: Mutex<Monitor>,
-    /// Sound went by that the monitor never saw (no ear open, or its lock
-    /// was held): its lines' phases are stale, so the next it sees is
-    /// after a cut (Vernon 228, Norm 161 on #3028).
+    /// Sound went by that the monitor never saw (its lock was held): its
+    /// lines' phases are stale, so the next it sees is after a cut
+    /// (Vernon 228, Norm 161 on #3028).
     missed: AtomicBool,
 }
 
 /// The filter the microphone is heard through (#3015): its own
 /// [`crate::whine::Canceller::following`], following the r the reading
 /// found, so nothing is searched in the sound's own callback, and always
-/// running while the microphone is heard, so turning it on starts no
-/// ring; what is heard fades between the sound as it came and the
-/// filtered sound over [`WHINE_FADE_S`], so a switch makes no click. It
-/// never feeds a reading.
+/// running on a live input, heard or not, so turning it on, or switching
+/// the headphones to it, starts no ring and no warm-up (#3277); what is
+/// heard fades between the sound as it came and the filtered sound over
+/// [`WHINE_FADE_S`], so a switch makes no click. It never feeds a reading.
 #[derive(Debug)]
 struct Monitor {
     canceller: crate::whine::Canceller,
@@ -155,10 +155,6 @@ impl Tap {
     /// mustn't.
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) fn push(&self, samples: &[f32]) {
-        if self.open.load(Ordering::Acquire) == 0 {
-            self.missed.store(true, Ordering::Relaxed);
-            return;
-        }
         let on = self.whine.load(Ordering::Relaxed);
         let step = (1.0 / (WHINE_FADE_S * f64::from(self.rate))) as f32;
         // Only this callback reaches the monitor, so the lock is free.
@@ -180,6 +176,12 @@ impl Tap {
                 return;
             }
         };
+        // The filter runs with no ear open too, so a station switched to
+        // is heard through a filter already warm (#3277), not the whine
+        // for its warm-up.
+        if self.open.load(Ordering::Acquire) == 0 {
+            return;
+        }
         if let Ok(mut q) = self.queue.try_lock() {
             q.extend(heard);
             let over = q.len().saturating_sub(self.cap());
@@ -430,9 +432,8 @@ mod tests {
     }
 
     /// Headphones off and on again mid-take (Vernon 228, Norm 161 on
-    /// #3028): the filter missed the sound between, so it warms again
-    /// before it takes anything out. What is heard is never louder than
-    /// the whine as it came, and the whine goes again after the warm-up.
+    /// #3028): what is heard is never louder than the whine as it came,
+    /// and the whine is gone again.
     #[test]
     fn headphones_off_and_on_never_hear_the_whine_louder() {
         let tap = Tap::new(48_000);
@@ -480,6 +481,37 @@ mod tests {
         assert!(end < 0.05 * raw, "the whine goes again: {end}");
     }
 
+    /// A station's tab switched to (#3277): its input, filtered and its r
+    /// given while the headphones were on another, is heard with the
+    /// whine gone from the first block, not the whine as it came for the
+    /// filter's warm-up.
+    #[test]
+    fn a_station_switched_to_is_heard_filtered_at_once() {
+        let tap = Tap::new(48_000);
+        let line = |n: usize, from: usize| -> Vec<f32> {
+            (from..from + n)
+                .map(|i| 0.5 * (2.0 * std::f64::consts::PI * 4000.0 * i as f64 / 48_000.0).sin())
+                .map(|v| v as f32)
+                .collect()
+        };
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let raw = 0.5 / 2f32.sqrt();
+        tap.set_usb_whine_ratio(1.0);
+        tap.set_usb_whine(true);
+        // 3 s unheard, a stretch that is no whole number of the line's
+        // periods (12 samples) at its end.
+        let mut at = 0;
+        for n in [4800; 29].into_iter().chain([4807]) {
+            tap.push(&line(n, at));
+            at += n;
+        }
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        tap.push(&line(4800, at));
+        let first = rms(&play(&mut h, 4800));
+        assert!(first < 0.05 * raw, "the first 0.1 s heard: {first} of {raw}");
+    }
+
     /// Letting go of the ear stops it: the output plays silence at once,
     /// and the input's sound is no longer held.
     #[test]
@@ -494,8 +526,8 @@ mod tests {
         assert!(tap.queue.lock().unwrap().is_empty());
     }
 
-    /// Nothing is held before an ear opens, so a live input costs nothing
-    /// unheard, and an ear opens on fresh sound.
+    /// Nothing is held before an ear opens, so an ear opens on fresh
+    /// sound.
     #[test]
     fn nothing_is_held_unheard() {
         let tap = Tap::new(48_000);
