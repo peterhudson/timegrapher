@@ -48,6 +48,7 @@ use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::{checkpoint, clockstore};
 
 mod bench;
+mod card_scope;
 mod card_turn;
 mod charts;
 use charts::chart_key;
@@ -1668,6 +1669,9 @@ pub struct TimegrapherApp {
     /// Each station with no bench's microphone level, as last read for
     /// its card in Settings › Stations (#3240), by its microphone.
     idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
+    /// Each station card's live view while Settings › Stations is open
+    /// (#3247).
+    scopes: card_scope::CardScopes,
     /// Saved hours still WAVs being kept as FLAC, from start-up (#503):
     /// the library's, whichever bench shows.
     wav_keep: Option<library_folder::WavKeep>,
@@ -1859,6 +1863,7 @@ impl TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
             idle_levels: Default::default(),
+            scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
             shown_at: 0,

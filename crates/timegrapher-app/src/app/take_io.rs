@@ -2083,6 +2083,7 @@ impl TimegrapherApp {
     }
 
     fn take_block(&mut self, l: Live) -> Result<(), CaptureFailure> {
+        let card = self.scope_card();
         let (Some(cap), Some(live)) = (
             self.bench.recording.capture.as_ref(),
             self.bench.recording.live.as_mut(),
@@ -2136,16 +2137,8 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.recording.clock_track.as_mut() {
             t.push(b.samples.len(), b.at);
         }
-        let l = Level::of(&b.samples);
-        if self.bench.recording.meter.level_at.elapsed().as_secs_f64() > 0.5
-            || l.peak_dbfs > self.bench.recording.meter.level.peak_dbfs
-        {
-            self.bench.recording.meter.level = l;
-            self.bench.recording.meter.level_at = Instant::now();
-        }
-        if l.clipped_fraction > 0.0 {
-            self.bench.recording.meter.clipped_at = Some(Instant::now());
-        }
+        self.bench.recording.meter.hear(&b.samples);
+        self.scopes.hear(card, cap.sample_rate, &b.samples);
         (self.bench.recording.live_usb.iter_mut()).for_each(|u| u.push(&b.samples));
         cap.set_usb_whine_ratio(live.whine_ratio());
         // Never stalled for the figures read as a file (#1987): a sped-up

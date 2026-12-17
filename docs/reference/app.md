@@ -2513,7 +2513,8 @@ Station** tile in the next free cell. A card's header is tinted in the
 station's colour: its icon (a click switches **Mic Stand** and **Cradle
 Mic** while no servo stand is paired), its name to edit ("Station 1"
 until changed; empty, the station is called by its number), "Listening"
-or "Not listening", and its eight colour dots (under the name on a card
+(its tab listens), "● Listening for Settings" (below) or "Not listening"
+(the reason its microphone didn't open in the hover), and its eight colour dots (under the name on a card
 below 560 points wide). Then its parts, apart by hairlines:
 **Microphone** (the menu across the card for every device, **Show Every
 Input** and **Rescan** its last items, a name too long for it cut in the middle with "…" so its
@@ -2551,8 +2552,37 @@ board reports none, and its two servos' bus IDs, so a board with a
 serial number keeps its station
 in another USB port), **Reduce USB Whine**, kept for that station's
 microphone (greyed until one is chosen), its caption "Lowers a USB
-stand's 1 kHz whine." and when it is heard and read in its hover, and
-**Clock** (below). **Remove
+stand's 1 kHz whine." and when it is heard and read in its hover, its
+beat, live (#3247: the station's Tick profile in dB from its peak, to
+−60 dB, read by core's live engine through Reduce USB Whine as it is
+now, `station_scope::Scope::tick_db`; the card's width and a quarter of
+it tall, so never under 96 points on a card at its least width; the unlock the engine
+read on it marked as the Tick Tock Profile marks it, a thin line named
+"Unlock"; none on a card with no microphone chosen; with no beat found,
+a dashed box saying "Put a ticking watch on this microphone to see its
+beat."; under the beat, room kept for two lines, one line in core's words
+(`station_scope::whine_words`) that names the whine only where the filter
+read it: switched off, "Its beat, live. A USB whine would show as ripples
+before the unlock." ("… along the floor." with no unlock found); switched
+on, "Finding the whine · 10 s" led by a ring that fills, counting down
+over `whine::BLOCK_S` of sound, then "✓ Whine reduced. Its beat, live,
+without it." or "No whine found on this input. Its beat, live.",
+until the switch changes; turned off, the beat as it came shows at once,
+read again from the last 8 s of sound), and **Clock** (below). **Listening
+for Settings** (#3247): while the Stations page is open, each station
+with a microphone chosen listens on it for its card: its Level and its
+beat. Nothing else is opened, so an input no station has chosen, such as
+a paired phone, is never listened to. A station whose tab listens shows
+its tab's own sound, its whine switch changing the beat and the
+headphones, not that take's readings; any other opens its microphone
+with no take and keeps nothing. Leaving the page, closing Settings or
+Find listening lets them go. **Heard**: when a station's microphone is
+tapped (a block's peak 6 dB or more over the median of the last 2 s of
+peaks, each the loudest of half a second, and −30 dBFS or louder; core
+`station_scope::TapWatch`), its card gets a 3 point ring in the
+station's colour and a "Heard" tag beside its name, white on that
+colour, for 1.5 s of sound, so tapping a microphone shows which station
+it is. **Remove
 Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice and touches nothing recorded; it
 is greyed while the station's tab is open. The **Add Station** tile adds a station named "Station N" by the first
