@@ -370,3 +370,47 @@ fn a_metered_microphone_passes_its_sound_on_and_keeps_its_peak() {
     );
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// On the real path, each microphone feeds its own meter: two
+/// microphones, the first at 0.5 and the second at 0.1, read −6.02 and
+/// −20 dBFS on meters 0 and 1. The stand has no controller, so core's
+/// wiggle fails after the quiet, about 5 s (Vernon 342).
+#[test]
+fn each_microphone_feeds_its_own_meter_on_the_real_path() {
+    let base = std::env::temp_dir().join(format!("otg-app-find-own-meter-{}", std::process::id()));
+    let (a, tx_a) = crate::app::tests::quiet_input(&base.join("a"));
+    let (b, tx_b) = crate::app::tests::quiet_input(&base.join("b"));
+    let block = |x: f32| {
+        capture::Event::Audio(capture::Block {
+            samples: vec![0.0, x, 0.0],
+            at: std::time::SystemTime::now(),
+        })
+    };
+    tx_a.send(block(0.5)).unwrap();
+    tx_b.send(block(0.1)).unwrap();
+    let opened = Mutex::new(vec![("mic-a".to_string(), a), ("mic-b".to_string(), b)]);
+    let mics = ["mic-a".to_string(), "mic-b".to_string()];
+    let peaks = Peaks::new(Mutex::new(vec![
+        InputMeter::default(),
+        InputMeter::default(),
+    ]));
+    let got = find_stand_with(&sim_stand(99), &mics, &peaks, |m| {
+        let mut o = opened.lock().unwrap();
+        let k = o.iter().position(|(id, _)| id == m).unwrap();
+        Ok(o.remove(k).1)
+    });
+    assert!(matches!(got, Err(FindFault::Wiggle(_))), "{got:?}");
+    let p = peaks.lock().unwrap();
+    assert!(
+        (p[0].level.peak_dbfs + 6.0206).abs() < 1e-3,
+        "{:?}",
+        p[0].level
+    );
+    assert!(
+        (p[1].level.peak_dbfs + 20.0).abs() < 1e-3,
+        "{:?}",
+        p[1].level
+    );
+    drop((tx_a, tx_b));
+    let _ = std::fs::remove_dir_all(base);
+}

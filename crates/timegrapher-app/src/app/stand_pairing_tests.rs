@@ -891,3 +891,57 @@ fn the_listening_strip_shows_each_microphones_level_when_wide() {
     let after = painted(&mut app);
     assert!(!after.contains("Finding which microphone"), "{after}");
 }
+
+/// Five microphones listening: the strip shows four a row, the fifth on
+/// a row of its own below them (Vernon 342).
+#[test]
+fn the_listening_strip_wraps_after_four_microphones() {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(heard_on(id, mics))
+    }
+    let mut app = three(["mic-a", "mic-b", "mic-c"], finder);
+    for mic in ["mic-d", "mic-e"] {
+        app.add_station();
+        let last = app.stations.len() - 1;
+        app.stations[last].mic = Some(mic.into());
+    }
+    let names: Vec<String> = (0..5).map(|i| app.station_title(i)).collect();
+    app.find_pairs(&[0, 1]);
+    assert_eq!(app.stands.find.levels().len(), 5);
+    let tops = painted_tops(&mut app, wide());
+    let y = |n: &str| {
+        let at: Vec<f32> = (tops.iter())
+            .filter(|(t, _)| t == n)
+            .map(|(_, y)| *y)
+            .collect();
+        assert_eq!(at.len(), 1, "{n} once: {tops:?}");
+        at[0]
+    };
+    for n in &names[1..4] {
+        assert_eq!(y(n), y(&names[0]), "{n} on the first row");
+    }
+    assert!(
+        y(&names[4]) > y(&names[0]) + 10.0,
+        "the fifth below: {tops:?}"
+    );
+    finish(&mut app);
+}
+
+/// A meter with no peak, as one not listening, paints no bar: one filled
+/// shape fewer than a meter with one, all else the same (Vernon 342).
+#[test]
+fn a_meter_with_no_peak_paints_no_bar() {
+    let rects = |peak: Option<f64>| {
+        let ctx = themed();
+        let out = ctx.run(wide(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::app::settings_pane::level_bar(ui, 300.0, 10.0, peak);
+            });
+        });
+        (out.shapes.iter())
+            .filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT))
+            .count()
+    };
+    assert_eq!(rects(None) + 1, rects(Some(-20.0)));
+}

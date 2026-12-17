@@ -34,13 +34,24 @@ pub(super) type Peaks = Arc<Mutex<Vec<InputMeter>>>;
 
 /// Core's Find on this computer's microphones.
 fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
-    *peaks.lock().unwrap_or_else(PoisonError::into_inner) =
-        mics.iter().map(|_| InputMeter::default()).collect();
+    find_stand_with(id, mics, peaks, |m| {
+        recording::inputs::open_input(Some(m), None)
+    })
+}
+
+/// Core's Find on the microphones `mics`, each opened by `open` and
+/// heard on its own meter in `peaks`, in the same order. A meter belongs
+/// to its microphone, so it carries on from one stand to the next.
+pub(super) fn find_stand_with(
+    id: &StandId,
+    mics: &[String],
+    peaks: &Peaks,
+    open: impl Fn(&str) -> Result<capture::Capture, String>,
+) -> Result<Finding, FindFault> {
     let refs: Vec<&str> = mics.iter().map(String::as_str).collect();
     find_run::find_stand(id, &refs, |m| {
-        let c = recording::inputs::open_input(Some(m), None)?;
         let k = mics.iter().position(|x| x == m).unwrap_or(usize::MAX);
-        Ok(metered(c, peaks.clone(), k))
+        Ok(metered(open(m)?, peaks.clone(), k))
     })
 }
 
