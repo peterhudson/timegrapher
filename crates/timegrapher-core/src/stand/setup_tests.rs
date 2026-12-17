@@ -732,3 +732,15 @@ fn which_motor_keeps_each_servos_home_apart() {
     s.show(HIGH).unwrap();
     assert_eq!(position(&bus, HIGH), 2060);
 }
+
+/// Vernon 347 on #3257: where neither way makes the whole 5°, the
+/// longer way. A tilt at +0.5° between ±1° limits (as Teach sets them)
+/// goes the 1.5° down to −1° and back, not the 0.5° up.
+#[test]
+fn which_motor_with_neither_way_whole_takes_the_longer() {
+    let (bus, mut s) = tilt_set_up_within("longer-way", 0.5, 0, 1.0);
+    let at = position(&bus, LOW);
+    assert_eq!(s.show(LOW), Ok(-1));
+    assert_eq!(goals(&bus, LOW), vec![at, 2037, 2037, at]);
+    assert_eq!(position(&bus, LOW), at);
+}
