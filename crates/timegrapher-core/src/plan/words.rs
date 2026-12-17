@@ -1,4 +1,4 @@
-//! Every string the Test Plan pane, its Edit Plan sheet and the status bar
+//! Every string the Test Plan pane, its Test Plans cards and the status bar
 //! show, whole (#3062 spec, pick 1A). Times of day are this computer's.
 
 use chrono::{Local, TimeZone};
@@ -14,12 +14,9 @@ use crate::take_length::length_text;
 pub const BEFORE_START: &str =
     "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
 
-/// The Edit Plan sheet's foot line.
+/// The help's line on steps after a Cycle until it stops.
 pub const AFTER_RUN_DOWN: &str =
     "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";
-
-/// Edit Steps…'s hover while a plan runs.
-pub const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
 
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
@@ -78,7 +75,7 @@ pub fn card_back(name: &str) -> String {
     format!("The card is back at {name}.")
 }
 
-/// A 24 Hours After step's row and sheet line with no Full Wind
+/// A 24 Hours After step's row and card line with no Full Wind
 /// Positions Test before it (Hugh 160 on #3095).
 pub const NEEDS_FULL_WIND: &str = "Needs a Full Wind Positions Test before it in the plan";
 
@@ -111,7 +108,7 @@ pub const TEST_PLAN: &str = "Test Plan";
 /// The "Stop the Test Plan?" sheet's button that ends the run.
 pub const STOP_PLAN: &str = "Stop Plan";
 
-/// A step kind's name, as the sheet's step menu and the pane's rows give
+/// A step kind's name, as a card's step menu and the pane's rows give
 /// it, and the status bar's short name for the step.
 pub fn step_name(step: &Step) -> &'static str {
     match step {

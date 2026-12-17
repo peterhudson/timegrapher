@@ -112,8 +112,8 @@ impl PlanStore {
         self.plans.iter().find(|p| same_name(&p.name, name))
     }
 
-    /// Save Plan: keep `plan` in place of the plan called `was` (the name
-    /// it had when the sheet opened; none for a new plan), or at the end.
+    /// Keep `plan` in place of the plan called `was` (the name
+    /// it had when its card was last drawn; none for a new plan), or at the end.
     /// Another plan of its name is refused, never replaced.
     pub fn save(&mut self, plan: Plan, was: Option<&str>) -> Result<(), String> {
         let at = was.and_then(|w| self.plans.iter().position(|p| same_name(&p.name, w)));

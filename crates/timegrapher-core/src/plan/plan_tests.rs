@@ -271,7 +271,6 @@ fn the_pane_and_status_bar_say_the_specs_words_whole() {
         words::AFTER_RUN_DOWN,
         "Steps after a Cycle until it stops never start: the plan ends when the watch stops."
     );
-    assert_eq!(words::NOT_WHILE_RUNNING, "Not while the plan runs");
     assert_eq!(
         words::NEEDS_STAND,
         "A plan turns the watch: set up a stand on this station first"
