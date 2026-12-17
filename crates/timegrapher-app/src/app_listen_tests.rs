@@ -1593,8 +1593,9 @@ fn deleting_an_earlier_take_leaves_the_one_saved_last_saved() {
 }
 
 /// With a take recording and Settings open, a click where Stop shows
-/// closes Settings and nothing else: the take goes on, as a click outside
-/// any sheet does. The window behind is dimmed by the one sheet backdrop,
+/// lands on Settings, which fills the window (#3240), and a click outside
+/// it closes Settings and nothing else: the take goes on, as a click
+/// outside any sheet does. The window behind is dimmed by the one sheet backdrop,
 /// so Stop doesn't read as live. Once Settings is closed, Stop stops
 /// (Hugh on #2045).
 #[test]
@@ -1633,7 +1634,13 @@ fn a_click_on_stop_behind_settings_only_closes_settings() {
             if r.fill == theme::SHEET_BACKDROP && r.rect.contains(stop))
     });
     assert!(dimmed, "Stop sits under the sheet backdrop");
+    // Settings fills the window (#3240): a click where Stop shows lands on
+    // the sheet, and one in the room around it, on the backdrop, closes
+    // it. Neither stops the take.
     pass(&mut app, settled, click_at(stop));
+    assert!(app.settings_tab.is_some(), "a click on the sheet closes it");
+    assert!(app.running(), "the click on the sheet stops the take");
+    pass(&mut app, settled, click_at(egui::pos2(4.0, 4.0)));
     assert!(app.settings_tab.is_none(), "the click closes Settings");
     assert!(app.running(), "and the take goes on");
     pass(&mut app, settled, Vec::new());

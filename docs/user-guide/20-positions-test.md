@@ -88,12 +88,19 @@ you press nothing between positions.
 
 1. Put the watch in the clamp, then **New Test** and **Start Test** as
    above.
-2. The stand turns the watch to the first position before the test
+2. The first time the stand moves since the app opened, or since it
+   lost track of the stand, the app draws the stand where its servos
+   are and asks whether it matches. Check the three things it lists,
+   then press **Yes, It Matches** and keep the silver tube and the
+   cradle locked from then on, even while you change the watch. **No, Open Set Up** moves nothing and opens Set Up
+   at Match. One Yes covers every test and plan after it, until the app
+   restarts, finds the controller unplugged, or a move goes wrong.
+3. The stand turns the watch to the first position before the test
    begins. The banner says "The stand is turning the watch to Dial
    Up. It settles there, then is measured."
-3. Each move ends with the servos' torque off, so the watch settles and
-   is measured as if you had turned it by hand.
-4. Once a position is measured, the stand turns the watch on to the
+4. Each move ends with the servos' torque off before the watch settles
+   and is measured.
+5. Once a position is measured, the stand turns the watch on to the
    next.
 
 - **Into Dial Up or Dial Down** the stand rotates first, then tilts;
@@ -106,9 +113,11 @@ you press nothing between positions.
 - **Stop Test**, the test's end and quitting stop a move where the stand
   is, torque off.
 - **If the stand can't turn the watch**, such as a position outside its
-  limits or the controller unplugged, nothing more moves. The banner
-  says "The stand can't turn the watch for this test." and why, and the
-  test goes on by hand from there.
+  limits or the controller unplugged, nothing more moves and the test
+  stops. The positions measured so far keep their rows, as after **Stop
+  Test**, and the status bar says why. If it fails before the first
+  position is measured, the test stops before it began and keeps
+  nothing. Put right what it names, then start the test again.
 
 ## The Table
 

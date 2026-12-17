@@ -13,19 +13,29 @@
 //! thread of the test's own, so a move never holds up the window. Stop
 //! Test, the test's end, quitting, or the stand failing stops any move
 //! where the stand is, its torque off ([`TestStand`]); after a failure the
-//! test goes on by hand. A reading core refuses to start (a servo more
-//! than 2° from the position, Norm 200 on #3182) is a failure too: the
-//! stand stops, and the step's measurement is given up, so nothing is
-//! kept against a position the stand isn't at. Every move, read-back and note is core's
-//! ([`timegrapher_core::stand::turn`]).
+//! test stops and says why (Hugh 179 on #3146). A reading core refuses to
+//! start (a servo more than 2° from the position, Norm 200 on #3182) is a
+//! failure too: the step's measurement is given up, so nothing is kept
+//! against a position the stand isn't at. Every move, read-back and note
+//! is core's ([`timegrapher_core::stand::turn`]).
+//!
+//! **Confirm once** (plan #3198 step 3). Before a stand turns the watch
+//! for the first time since the app started or last lost track of it,
+//! its thread reads where both servos are, and the app draws the stand
+//! there and asks whether it matches ([`TimegrapherApp::stand_confirm_dialog`]).
+//! Yes carries across tests and plans until core loses track of the stand
+//! ([`Turner::confirmed`]); No turns nothing and opens Set Up at Match.
 
+use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::stand::pairing::StandId;
+use timegrapher_core::stand::setup;
 use timegrapher_core::stand::turn::{Turner, Unready};
 use timegrapher_core::stop::Stop;
 
@@ -33,6 +43,9 @@ use timegrapher_core::stop::Stop;
 const LISTENING_STOPPED: &str = "listening stopped";
 /// Why a turn failed when the stand's thread ended with no answer.
 const STOPPED_ANSWERING: &str = "it stopped answering";
+/// Why the stand turns nothing after the person said it doesn't match
+/// its drawing.
+const NOT_MATCHED: &str = "you said it doesn't match its drawing";
 
 /// What a test asks of its stand: core's [`Turner`], or one in a test.
 pub(crate) trait Drive: Send {
@@ -44,6 +57,13 @@ pub(crate) trait Drive: Send {
     /// The reading of the position labelled `label` ends: core's note
     /// when the stand moved during it.
     fn reading_ends(&mut self, label: &str) -> Option<String>;
+    /// Whether the person has said the stand matches its drawing since
+    /// the app last lost track of it (core's [`Turner::confirmed`]).
+    fn confirmed(&self) -> bool;
+    /// Where both servos read, to draw the stand there and ask.
+    fn pose(&mut self) -> Result<setup::Pose, String>;
+    /// The person said the stand matches its drawing.
+    fn confirm(&mut self);
 }
 
 impl Drive for Turner {
@@ -56,6 +76,15 @@ impl Drive for Turner {
     fn reading_ends(&mut self, label: &str) -> Option<String> {
         Turner::reading_ends(self, label)
     }
+    fn confirmed(&self) -> bool {
+        Turner::confirmed(self)
+    }
+    fn pose(&mut self) -> Result<setup::Pose, String> {
+        Turner::pose(self)
+    }
+    fn confirm(&mut self) {
+        Turner::confirm(self)
+    }
 }
 
 /// What the test asks its stand's thread to do.
@@ -66,6 +95,9 @@ enum Ask {
     /// End the reading open: of step `step`, labelled `label`, to note;
     /// `None` for one given up (Restart, Pause), whose note isn't kept.
     End(Option<(usize, String)>),
+    /// The person's answer to [`Answer::Confirm`]: whether the stand
+    /// matches its drawing.
+    Confirm(bool),
 }
 
 /// What the stand's thread answers.
@@ -82,6 +114,10 @@ enum Answer {
     /// position (Norm 200 on #3182). Its torque is off, and it does
     /// nothing more.
     NotStarted(String),
+    /// The stand isn't confirmed (plan #3198 step 3): the person is to
+    /// say whether it matches its drawing at this pose. It turns nothing
+    /// until then.
+    Confirm(setup::Pose),
 }
 
 /// The thread that holds the stand while its test runs. It ends when the
@@ -99,7 +135,31 @@ fn run(
             return;
         }
     };
-    while let Ok(ask) = asks.recv() {
+    // Asked before the person answered, kept for after.
+    let mut waiting = VecDeque::new();
+    if !stand.confirmed() {
+        let pose = match stand.pose() {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = answers.send(Answer::Failed(e));
+                return;
+            }
+        };
+        if answers.send(Answer::Confirm(pose)).is_err() {
+            return;
+        }
+        loop {
+            match asks.recv() {
+                Ok(Ask::Confirm(true)) => break stand.confirm(),
+                Ok(Ask::Confirm(false)) | Err(_) => {
+                    let _ = answers.send(Answer::Failed(NOT_MATCHED.into()));
+                    return;
+                }
+                Ok(ask) => waiting.push_back(ask),
+            }
+        }
+    }
+    while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let answer = match ask {
             Ask::Turn(stop) => match stand.turn(stop) {
                 Ok(()) => Answer::Arrived,
@@ -120,6 +180,7 @@ fn run(
                     None => continue,
                 }
             }
+            Ask::Confirm(_) => continue,
         };
         let failed = matches!(answer, Answer::Failed(_) | Answer::NotStarted(_));
         if answers.send(answer).is_err() || failed {
@@ -139,6 +200,9 @@ pub(crate) struct TestStand {
     thread: Option<JoinHandle<()>>,
     /// The step whose reading is open on the stand.
     reading: Option<usize>,
+    /// The pose the stand waits at for the person to say it matches its
+    /// drawing, and the drawing ([`TimegrapherApp::stand_confirm_dialog`]).
+    asking: Option<Box<(setup::Pose, Option<StandDrawing>)>>,
 }
 
 /// Why stand `id` can't turn the watch in a test, from the stands'
@@ -185,6 +249,7 @@ impl TestStand {
             stop,
             thread,
             reading: None,
+            asking: None,
         }
     }
 
@@ -206,6 +271,7 @@ impl TestStand {
     pub(super) fn answer(&mut self) -> Option<Result<(), String>> {
         loop {
             match self.answers.try_recv() {
+                Ok(Answer::Confirm(pose)) => self.asking = Some(Box::new((pose, None))),
                 Ok(Answer::Arrived) => return Some(Ok(())),
                 Ok(Answer::Failed(why) | Answer::NotStarted(why)) => return Some(Err(why)),
                 Ok(Answer::Ended(..)) => {}
@@ -215,12 +281,26 @@ impl TestStand {
         }
     }
 
+    /// Whether the stand waits for the person to say it matches its
+    /// drawing.
+    pub(super) fn asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// The person's answer: the stand matches its drawing (`yes`), and
+    /// turns; or it doesn't, and it turns nothing, its torque off.
+    pub(super) fn confirm(&mut self, yes: bool) {
+        self.asking = None;
+        self.ask(Ask::Confirm(yes));
+    }
+
     /// The test is done with the stand: a move under way stops where it
     /// is, torque off, and nothing more is asked. Answers already on their
     /// way still come in, the last reading's note among them.
     pub(crate) fn let_go(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         self.asks = None;
+        self.asking = None;
     }
 }
 
@@ -286,12 +366,13 @@ impl TimegrapherApp {
 
     /// [`Self::follow_stand`] at `now` in the take's sound.
     fn follow_stand_at(&mut self, now: Option<f64>) {
-        let Some(stand) = self.bench.test.stand.as_ref() else {
+        let Some(stand) = self.bench.test.stand.as_mut() else {
             return;
         };
         let mut answers = Vec::new();
         let gone = loop {
             match stand.answers.try_recv() {
+                Ok(Answer::Confirm(pose)) => stand.asking = Some(Box::new((pose, None))),
                 Ok(a) => answers.push(a),
                 Err(TryRecvError::Empty) => break false,
                 Err(TryRecvError::Disconnected) => break true,
@@ -300,13 +381,18 @@ impl TimegrapherApp {
         for a in answers {
             self.stand_answered(a, now);
         }
+        // The test says it waits for the person while the sheet asks.
+        let checking = (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking);
+        if let Some(t) = self.bench.test.guided.as_mut() {
+            t.stand_checking = checking;
+        }
         // Its thread has ended, every answer taken in.
         if gone {
             self.bench.test.stand = None;
             return;
         }
         // Listening stopped under the test (an input that failed): the
-        // stand stops too, and the test goes on by hand.
+        // stand stops too, and so does the test.
         let held = self
             .bench
             .test
@@ -314,7 +400,7 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|s| s.asks.is_some());
         if held && !self.running() {
-            return self.stand_failed(LISTENING_STOPPED.into(), now);
+            return self.stand_failed(LISTENING_STOPPED.into());
         }
         let (Some(now), Some(stand), Some(test)) = (
             now,
@@ -339,6 +425,9 @@ impl TimegrapherApp {
 
     /// What the stand's thread answered, at `now` in the take's sound.
     fn stand_answered(&mut self, a: Answer, now: Option<f64>) {
+        // A stand the test has let go (Stop Test, listening stopped) answers
+        // that it stopped: the test's doing, not the stand's (Vernon 333).
+        let held = (self.bench.test.stand.as_ref()).is_some_and(|s| s.asks.is_some());
         match a {
             Answer::Ended(step, Some(note)) => {
                 if let Some(t) = self.bench.test.guided.as_mut() {
@@ -347,21 +436,21 @@ impl TimegrapherApp {
             }
             Answer::Ended(_, None) => {}
             Answer::Arrived => self.stand_arrived(now),
-            Answer::Failed(why) => self.stand_failed(why, now),
-            Answer::NotStarted(why) => self.stand_not_at_position(why, now),
+            Answer::Failed(why) if held => self.stand_failed(why),
+            Answer::NotStarted(why) if held => self.stand_not_at_position(why, now),
+            Answer::Failed(_) | Answer::NotStarted(_) | Answer::Confirm(_) => {}
         }
     }
 
     /// Core refused to start the reading at `now`: the stand isn't at the
-    /// position. It stops as after a failed turn, and the step's
-    /// measurement is given up (Pause), so no row or Average takes it;
-    /// the user puts the watch in the position by hand and presses Resume
-    /// (Norm 212 on #3185).
+    /// position. The step's measurement is given up, so no row or Average
+    /// takes it (Norm 212 on #3185), and the test stops as after a failed
+    /// turn.
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
-        self.stand_failed(why, now);
         if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
             test.pause(now);
         }
+        self.stand_failed(why);
     }
 
     /// The stand has turned the watch where it was asked: the test settles
@@ -381,21 +470,145 @@ impl TimegrapherApp {
     }
 
     /// The stand couldn't be opened or failed to turn the watch: its torque
-    /// is off, and the test goes on by hand, saying why. One not yet begun
-    /// waits paused, for the watch to be put in its first position.
-    fn stand_failed(&mut self, why: String, now: Option<f64>) {
+    /// is off, nothing more moves, and the test stops, saying why (Hugh
+    /// 179 on #3146): nobody turns a watch held in the stand by hand.
+    /// Before a position is measured it stops before it began and keeps
+    /// nothing; after, it ends as Stop Test ends it, keeping the positions
+    /// measured. Under a plan, the plan stops it, saying why.
+    fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {
             s.let_go();
         }
+        let plan = self.plan_running();
         let Some(test) = self.bench.test.guided.as_mut() else {
             return;
         };
-        test.stand_fault = Some(why);
-        let moving = std::mem::take(&mut test.stand_moving);
-        let begun = test.began_s().is_some();
-        if let (true, false, Some(now)) = (moving, begun, now) {
-            test.pause(now);
+        test.stand_moving = false;
+        if plan {
+            test.stand_fault = Some(why);
+            return;
+        }
+        let name = test.kind.name();
+        // Listening stopped: the input's own error stays (Hugh 179).
+        if why == LISTENING_STOPPED {
+            return self.stop_test();
+        }
+        if test.stretches().is_empty() {
+            return self.stopped_before_begun(name, &why);
+        }
+        self.stop_test();
+        self.error(format!(
+            "The {name} stopped\n{}",
+            reserve_cycle::couldnt_turn(&why)
+        ));
+    }
+}
+
+/// What the person checks before the stand turns the watch, once after
+/// the app starts or loses track of the stand (plan #3198 step 3).
+const CHECKS: [&str; 3] = [
+    "The stand is where the drawing shows it.",
+    "The silver tube and the cradle are locked.",
+    "The lead from the rotation servo to the tilt servo runs free.",
+];
+
+/// What the person keeps true after Yes: nothing senses the two manual
+/// joints, and one Yes carries across tests (#3184, Hugh 196).
+const HANDS_OFF: &str = "It might not ask again before the app restarts, so keep the silver tube \
+     and the cradle locked, even while you change the watch.";
+
+/// The width of the confirm sheet and its drawing.
+const CONFIRM_W: f32 = 420.0;
+
+impl TimegrapherApp {
+    /// The stand on this bench that waits for the person to say it
+    /// matches its drawing: its guided test's, its Power Reserve run's or
+    /// its plan's.
+    pub(super) fn asking_stand(&mut self) -> Option<&mut TestStand> {
+        if (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking) {
+            return self.bench.test.stand.as_mut();
+        }
+        if self.reserve_test_stand().is_some_and(|s| s.asking()) {
+            return self.reserve_test_stand();
+        }
+        self.plan_test_stand().filter(|s| s.asking())
+    }
+
+    /// Before a stand turns the watch for the first time since the app
+    /// started or last lost track of it, on any bench: the stand drawn
+    /// where its servos read, and the person says whether it matches
+    /// (plan #3198 step 3). Yes turns it; No stops what was to turn it,
+    /// its torque off, and opens Set Up at Match.
+    pub(super) fn stand_confirm_dialog(&mut self, ctx: &egui::Context) {
+        // It waits only for the test's station to stop listening; any
+        // other refusal drops it, so Set Up never opens long after
+        // (Vernon 333).
+        if let Some(i) = self.stands.set_up_again {
+            match self.set_up_refused(i) {
+                Some(stand_row::LISTENING) => {}
+                refused => {
+                    self.stands.set_up_again = None;
+                    if refused.is_none() {
+                        self.set_up_stand_at_match(ctx, i);
+                    }
+                }
+            }
+        }
+        let asking = (0..self.bench_count())
+            .find(|&i| self.with_bench(i, |a| a.asking_stand().is_some()) == Some(true));
+        if let Some(i) = asking {
+            self.with_bench(i, |a| a.stand_confirm_sheet(ctx));
+        }
+    }
+
+    /// [`Self::stand_confirm_dialog`] for this bench's stand.
+    fn stand_confirm_sheet(&mut self, ctx: &egui::Context) {
+        let station = self.bench.station;
+        let title = self.station_title(station);
+        let Some(stand) = self.asking_stand() else {
+            return;
+        };
+        let Some(asking) = stand.asking.as_mut() else {
+            return;
+        };
+        let (pose, drawing) = &mut **asking;
+        let pose = Pose {
+            rotation_deg: pose.rotation_deg,
+            tilt_deg: pose.tilt_deg,
+        };
+        let mut choice = None;
+        theme::sheet(egui::Id::new("stand confirm")).show(ctx, |ui| {
+            ui.set_width(CONFIRM_W);
+            let q = format!("Does {title}'s stand match its drawing?");
+            ui.label(RichText::new(q).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            let d = drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
+            d.show(ui, pose, Vec2::new(CONFIRM_W, CONFIRM_W * 0.75))
+                .on_hover_text("Drag to turn the view; double-click to turn it back.");
+            ui.add_space(4.0);
+            for line in CHECKS {
+                ui.label(format!("• {line}"));
+            }
+            ui.add_space(4.0);
+            ui.label(HANDS_OFF);
+            ui.add_space(8.0);
+            choice = theme::dialog_buttons(
+                ui,
+                &[
+                    DialogButton::new(theme::Role::Default, "Yes, It Matches", ""),
+                    DialogButton::new(theme::Role::Other, "No, Open Set Up", ""),
+                ],
+            );
+        });
+        match choice {
+            Some(0) => stand.confirm(true),
+            Some(_) => {
+                stand.confirm(false);
+                self.stands.set_up_again = Some(station);
+                self.open_settings(Tab::Stations);
+            }
+            None => {}
         }
     }
 }

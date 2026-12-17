@@ -54,7 +54,7 @@ pub(super) struct Recording {
     /// The input's level meter, level control and automatic gain switch.
     pub(super) meter: input_meter::InputMeter,
     /// The microphone heard on headphones: the Listen card's icon, and
-    /// Settings > Stations > Hearing (#2236).
+    /// Settings > General > Headphones (#2236).
     pub(super) hearing: hearing::Headphones,
     /// The stored clock error of the input this session listens to, if one
     /// was measured (`timegrapher clock measure --save`).

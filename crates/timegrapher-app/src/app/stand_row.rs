@@ -33,6 +33,9 @@ pub(crate) struct Stands {
     pub(super) find: Finds,
     /// The pairing screen, and when it opens (#3220).
     pub(super) pairing: Pairing,
+    /// The station whose stand the person said doesn't match its
+    /// drawing: Set Up opens on it at Match once it stops listening.
+    pub(super) set_up_again: Option<usize>,
 }
 
 impl Default for Stands {
@@ -45,6 +48,7 @@ impl Default for Stands {
             setup: None,
             find: Finds::default(),
             pairing: Pairing::default(),
+            set_up_again: None,
         }
     }
 }
@@ -57,8 +61,9 @@ const STAND_HINT: &str =
      has is greyed out. Find Stands, below, pairs them for you.";
 
 /// Why a stand isn't moved while its station listens: said under the row
-/// and on the greyed button.
-const LISTENING: &str = "Stop Listen first: a stand doesn't move while its station listens";
+/// and on the greyed buttons.
+pub(super) const LISTENING: &str =
+    "Stop Listen first: a stand doesn't move while its station listens";
 
 /// Set Up's hint; `zero` is 6D as the user names positions.
 fn set_up_hint(zero: &str) -> String {

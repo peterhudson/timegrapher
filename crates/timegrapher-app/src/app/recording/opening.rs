@@ -1334,7 +1334,7 @@ mod tests {
             fit: None,
         });
         app.bench.recording.clock = Some(a.clone());
-        app.open_settings(crate::settings_window::Tab::QuartzCorrection);
+        app.open_settings(crate::settings_window::Tab::Stations);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));

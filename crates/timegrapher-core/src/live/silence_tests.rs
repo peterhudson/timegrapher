@@ -171,8 +171,9 @@ fn a_watch_at_20_db_back_from_a_silence_early_in_a_take_reads_its_own_rate_seeds
     assert!(p.is_empty(), "{p:#?}");
 }
 
+/// Main only (Norm 228 on #3215).
 #[test]
-fn a_watch_at_16_db_back_from_a_silence_late_in_a_take_reads_its_own_rate() {
+fn a_watch_at_16_db_back_from_a_silence_late_in_a_take_reads_its_own_rate_on_main() {
     let p = partings(16.0, 15.0, &[1]);
     assert!(p.is_empty(), "{p:#?}");
 }
@@ -317,8 +318,9 @@ pub(crate) fn swapped(first: u32, then: u32, tail_s: f64) -> (Vec<f32>, Option<u
 /// is heard at its own rate by the file's lock (`stream::lock_heard_in`)
 /// exactly where live locked on to it. Live waits for 3 s of sound to
 /// lock; a lock reading the half-silent window, or waiting 1 s, parts.
+/// Main only (Norm 228 on #3215).
 #[test]
-fn a_files_lock_follows_lives_through_a_silence() {
+fn a_files_lock_follows_lives_through_a_silence_on_main() {
     let a = crate::analysis::AnalysisConfig::default();
     for tail in 30..=40 {
         let tail_s = tail as f64 / 10.0;

@@ -898,7 +898,7 @@ listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. If the stand stops turning the watch partway, the test goes on by hand only as far as its typed angles: their Start is greyed, and the panel says only the stand can turn the watch there. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
+Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1432,11 +1432,38 @@ the Full Wind table; and saving the take's positions again keeps it on
 every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
 failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, taught position by position, a stop
-outside its limits, its controller gone), the step panel says "The stand
-can't turn the watch for this test." and why, and the test goes on by
-hand; one not begun yet waits paused for the watch to be put in its
-first position. The Complication Test stays in one position and doesn't
-move the stand.
+outside its limits, its controller gone, a reading refused because a
+servo isn't at the position), nothing more moves and the test stops (#3146):
+before a position is measured, the status bar says "The Positions Test
+stopped before it began" (or "The Dynamic Poise Test …") over "The stand
+couldn't turn the watch: {why}.", and its take is thrown away with no
+question; after, it ends as Stop Test ends it, the positions measured
+keeping their rows, and says "The Positions Test stopped" over the same
+second line. Listening that stops under the test stops it the same way,
+the input's own error kept on the status bar. Under a plan the plan
+stops, saying why. The Complication Test stays in one position and
+doesn't move the stand.
+
+**Confirm once** (plan #3198 step 3, `app/stand_turn.rs`, core
+`stand::turn::Turner::confirmed`). Before a stand turns the watch for the
+first time since the app started or last lost track of it, for a test, a
+Run Down or a plan's Hold a Position, a sheet over the window asks "Does
+{station}'s stand match its drawing?" over the rigid drawing of the stand
+where its two servos read (drag to turn the view), then "• The stand is
+where the drawing shows it.", "• The silver tube and the cradle are
+locked.", "• The lead from the rotation servo to the tilt servo runs
+free." and "It might not ask again before the app restarts, so keep the
+silver tube and the cradle locked, even while you change the watch."
+**Yes, It Matches** turns it; the answer carries across tests and plans
+until the app restarts or loses track of the stand: its controller isn't
+found as it opens, a reply is lost, a move doesn't arrive, or a reading
+can't start at the position. A refusal made before anything moves (a
+stop beyond its limits) keeps it. **No, Open Set Up** turns nothing,
+stops what was to turn it as a failure would, saying "you said it
+doesn't match its drawing", and opens Settings › Stations, then Set Up…
+at Match once the station has stopped listening. If Set Up is refused
+for any other reason (the controller unplugged, say), it doesn't open
+later by itself.
 
 **Power Reserve.** The Power Reserve pane, a hidden tab beside the
 Positions Test to begin with (its icon a fuel gauge near empty), runs the
@@ -1713,7 +1740,7 @@ is read as heard. A take whose session file names no clock log is read
 on its USB lines, else on the correction kept for the input it was
 recorded on, as `timegrapher session` reads it, and the Rate's hover
 names which; with neither, it shows no True Clock. **Settings**,
-on its own **Quartz Correction** page (after Microphone), lists each input's kept clock, its own (its error in ppm
+in its **Quartz Correction** group on Stations (#3240), lists each input's kept clock, its own (its error in ppm
 and in s/d, the day it was measured, how, and over how long), with
 **Forget** beside it. The input listening is marked "(listening)", or named with "None kept" when it has none; when the only clock kept for its name can't be told to be its own, Settings says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
@@ -2417,21 +2444,31 @@ been published yet"). The request carries no account or identifier.
 ## Settings
 
 **The Settings window.** Edit > Settings… (Ctrl+, or Cmd+,) or the gear at
-the end of the pane icons opens it over the app. As the Mac's System
-Settings does, a sidebar down its left lists the categories, each with its
-icon and name, the one picked filled in the accent colour, and the picked
-category's name heads its settings on the right. Each page is in
-groups: a group's title in small grey type above a rounded panel no wider
-than 560 points, its rows apart by hairlines, each row's name at the left
-with a caption under it and its control at the right of the
-same row. A message about a setting (Keep Awake refused, an input's level
-that can't be set, the microphone reporting its automatic gain otherwise)
-takes that row's caption, with its warning mark. A caption or message is
-shown whole, wrapping, never cut with "…" (#2965). The window is the
-screen less a margin, at most 1100 by 860 points, so on a screen 1080
-points high or more no page scrolls; on a smaller screen a page too tall
-for it scrolls.
-**General**: Appearance (Auto, Light or Dark); **Listening**, with
+the end of the pane icons opens it over the app (#3240). It fills the
+window as Set Up does, less the same room at its edges (`theme::inset`:
+32 points from 1400 wide, 14 from 900, 10 below). Its header has
+**Settings** at the left (left out below 900 wide), the three pages as one
+segmented control in the middle, **General**, **Stations** and
+**Calibres**, each with its icon, and the page's "?" and **Done** at the
+right. Settings opens at the page left last; a page kept as Microphone or
+Quartz Correction opens Stations, one kept as Watches Folder opens
+General. Each page is in groups: a group's title (19 points) above a
+rounded panel, its rows apart by hairlines, each row's name (15 points) at
+the left with a one-line caption (13 points) under it and its control at
+the right of the same row. A message about a setting (Keep Awake refused,
+an input's level that can't be set, the microphone reporting its automatic
+gain otherwise) takes that row's caption, with its warning mark. A caption
+or message is shown whole, wrapping, never cut with "…" (#2965). A page
+taller than the window scrolls inside it.
+**General** is in two columns from 1600 wide (Appearance and Position
+Names at the left), one below. **Appearance** is three tiles, **Auto**,
+**Light** and **Dark**, each the app in miniature painted with that
+theme's own colours (Auto split corner to corner, light over dark); a
+click picks one, ringed in the accent colour. **Position Names** is four
+tiles, each the Current Position card showing the watch crown up in that
+naming ("Crown Up", "3 Up", "9 Down", "Pendant Up"), four across from 1000
+wide, two below; saved takes keep their codes whichever is picked.
+**Listening**, with
 **Listen When the App Opens**, on unless switched off, **Keep
 Awake**, and **Stop With No Beat** (#1934: a switch, on unless switched
 off, and a minutes box, 10 unless set, from 10 to 60, dimmed while the
@@ -2445,7 +2482,10 @@ No beat heard since 4 Dec 22:42." (`power_reserve::no_beat_stop_text`). A
 file opened or played through, a take that runs a Positions, Poise or
 Complication Test and a Power Reserve Test are never stopped this way;
 the tests keep their own rules. A change applies at once, during a take
-too; **After Saving**, with **Run After Saving a Take** (a command
+too; **Headphones**, with **Output** and **Volume** (one choice for the
+app: only the station on show is heard, and switching tab moves the
+hearing to the station now shown); **Watches Folder** (below); **More**,
+with Check for Updates at Start and **Run After Saving a Take** (a command
 of the user's own, empty unless set, run through the system's shell, `sh` or
 `cmd`, each time a save of a take is written with listening stopped: a
 Stop, Save…, Save As… or Save Again, not the saves of a take written into
@@ -2453,8 +2493,7 @@ its folder as it goes; the take's folder is its last argument, quoted, and
 is in `TIMEGRAPHER_TAKE`; the app doesn't wait for it and logs what it
 exits with, a failure included, only there, and it may outlive the app; on
 Windows, read the folder from `%TIMEGRAPHER_TAKE%` where its name may hold
-`%`, which `cmd` expands even in quotes); **Updates**, with
-Check for Updates at Start. **Stations** (#1862, #3030; Microphone
+`%`, which `cmd` expands even in quotes). **Stations** (#1862, #3030; Microphone
 before it held several, and a page kept as Microphone opens here): a
 station is one microphone and the watch on it. A group for each station,
 titled with its name: **Name** (a box, "Station 1" until changed; empty,
@@ -2540,13 +2579,10 @@ stations is written beside it unless there is one station alone, called
 by its number and with no stand. Then **Level**
 (**Input Level**, **Automatic Gain** with its warning in the caption, and
 **Peak** with its shaded band), for the station whose tab is on show, titled "Level:
-Station 1" once there are several; **Hearing** (**Output** and
-**Volume**, see Hearing the microphone). **Quartz
-Correction**, a page of its own after Stations (#2965): each input's
-kept clock as a row with Forget (see True Clock), under the page's title
-and its "?". **Watches Folder** (below) and **Calibres** (Manage Calibres,
-below). It opens at the
-category it was last left on, kept with the app's settings across
+Station 1" once there are several. Then **Quartz Correction**, with its
+"?" (#2965, on Stations since #3240): each input's kept clock as a row
+with Forget (see True Clock). **Calibres** (Manage Calibres, below). It
+opens at the page it was last left on, kept with the app's settings across
 restarts. **Done**, at the top right, Escape or a click outside closes it. What belongs to
 the take on show (its calibre, lift angle, beat rate, position and
 Average Over) stays on the readings' cards, beside what it sets.
@@ -2615,8 +2651,8 @@ the angle the rows show, held to keep moving); a row per position (the
 ten, in the user's Position Names setting), each **Saved** with both
 servos' angles or **Not yet**, with **Save Here**; **Finish**, once one
 is saved, keeps them. A stand taught this way doesn't turn the watch in a
-test yet: a test begun on it says the stand can't turn the watch and
-goes on by hand. A stand set up before that now reads outside its limits
+test yet: a test begun on it stops before it begins, saying the stand
+can't turn the watch. A stand set up before that now reads outside its limits
 opens on that first: core's words naming the button that brings it
 back, the jog rows, then "It is back between its limits." and **Go On
 to Which Motor**. Close, or Settings closing, ends Set Up and keeps what
@@ -2638,7 +2674,7 @@ takes while the app doesn't have the Watches folder open
 ([agent-interface.md](agent-interface.md#record)). Nothing in
 it records where it is, so it can be moved, synced or copied whole; a
 take with sound files missing is listed as incomplete and never changed.
-Settings' **Watches Folder** category shows where it is and how many watches and
+Settings' **Watches Folder** group, on General (#3240), shows where it is and how many watches and
 takes it holds and their size (a "—" while a take is recorded into it,
 its hover saying why, #2039), with **Show in Finder** (Explorer on
 Windows, File Manager on Linux), **Move Watches…** (into a folder picked,
@@ -2704,8 +2740,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   itself. Its hover names the output and the volume; while off it warns
   that speakers near the microphone are heard too, and while on with no
   microphone listening (before Listen, after Stop) it says the sound is
-  heard once listening starts. Settings under
-  Microphone, **Hearing**: **Output**, the system's own, then the others
+  heard once listening starts. Settings > General > **Headphones**:
+  **Output**, the system's own, then the others
   offered by the Microphone menu's rule (`capture::output_choices`, the
   same as `capture::choices`): on Linux the system default, named as the
   Microphone menu names it (`System default (via PulseAudio)`), and each
