@@ -1659,10 +1659,13 @@ impl TimegrapherApp {
     }
 
     /// The microphone's watch set aside, the first time a recording is
-    /// opened over it.
+    /// opened over it: in a pick held after Stop, where the stand turned
+    /// the watch, for the next take (Walter 243 on #3263).
     fn keep_mic_setup(&mut self) {
         if self.bench.take.mic_setup.is_none() {
-            self.bench.take.mic_setup = Some(self.watch_setup());
+            let mut setup = self.watch_setup();
+            setup.position = self.bench.take.next_position.unwrap_or(setup.position);
+            self.bench.take.mic_setup = Some(setup);
         }
     }
 
