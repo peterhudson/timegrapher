@@ -340,8 +340,8 @@ where
         }
         RowState::After(n) => format!("After step {n}"),
         RowState::NeverStarts => "Never starts: the plan ends when the watch stops".into(),
-        RowState::Skipped { mean_deg } => format!(
-            "Skipped: the verticals averaged {mean_deg:.1}°, under {}°",
+        RowState::Skipped { .. } => format!(
+            "Skipped: the verticals had fallen under {}°",
             num(super::POISE_SKIP_UNDER_DEG)
         ),
         RowState::WatchStopped { wind_h, until } => {
@@ -437,7 +437,7 @@ pub fn needs_reference(p: Position, names: PositionNames) -> String {
 pub fn continue_line(note: &str) -> String {
     let n = note.trim();
     if n.is_empty() {
-        "Press Continue to go on".into()
+        "press Continue to go on".into()
     } else {
         n.to_string()
     }
@@ -446,7 +446,7 @@ pub fn continue_line(note: &str) -> String {
 /// What step `i` (from 0) of `run`, running, waits for at `now_unix`,
 /// read from the watch's whole visits `reads` (oldest first), for the
 /// pane and the status bar (Hugh 199 on #3272): "Step 2 waits: amplitude
-/// 41° below full wind, ends at 70°", "Step 4 waits: not steady yet, 12
+/// 41° below full wind, ends at 70°", "Step 4 waits: not Steady yet, 12
 /// of 60 min", "Step 4 waits: the verticals average 196°, Poise starts at
 /// 190°", "Step 3 waits: Rewind it fully". None for a step whose Until
 /// is the clock's or the watch stopping, and for one not running.
@@ -481,7 +481,7 @@ pub fn waiting(
             let ends = if poise { "Poise starts at" } else { "ends at" };
             match m {
                 Some(m) => format!("{who} {m:.0}°, {ends} {}°", num(*deg)),
-                None => format!("its first whole visits, {ends} {}°", num(*deg)),
+                None => format!("no whole visit read yet, {ends} {}°", num(*deg)),
             }
         }
         (Until::FallenBy { deg }, Some(Judged::Fallen(f))) => match f {
@@ -491,7 +491,7 @@ pub fn waiting(
                 num(*deg)
             ),
             Fall::NotYet => format!(
-                "its first whole visits, ends at {}° below full wind",
+                "no whole visit read yet, ends at {}° below full wind",
                 num(*deg)
             ),
             Fall::NoReference(p) => format!(
@@ -505,8 +505,8 @@ pub fn waiting(
     Some(format!("Step {} waits: {what}", i + 1))
 }
 
-/// Where a Cycle stands against Steady, in words: "not steady yet, 12 of
-/// 60 min", "not steady yet: restarted after a pause at 31.4 h", "not
+/// Where a Cycle stands against Steady, in words: "not Steady yet, 12 of
+/// 60 min", "not Steady yet: restarted after a pause at 31.4 h", "not
 /// steady yet, amplitude −14°/h, rate +0.6 s/d per hour".
 fn steady_words(s: Steadiness, run: &Run) -> String {
     match s {
@@ -514,11 +514,11 @@ fn steady_words(s: Steadiness, run: &Run) -> String {
             restarted_unix: Some(at),
             ..
         } => format!(
-            "not steady yet: restarted after a pause at {:.1} h",
+            "not Steady yet: restarted after a pause at {:.1} h",
             run.wind_h_at(at)
         ),
         Steadiness::Short { read_s, .. } => format!(
-            "not steady yet, {:.0} of {:.0} min",
+            "not Steady yet, {:.0} of {:.0} min",
             (read_s / 60.0).floor(),
             2.0 * super::STEADY_HALF_S / 60.0
         ),
@@ -526,7 +526,7 @@ fn steady_words(s: Steadiness, run: &Run) -> String {
             amplitude_per_h,
             rate_per_h,
         } => format!(
-            "not steady yet, amplitude {}°/h, rate {} s/d per hour",
+            "not Steady yet, amplitude {}°/h, rate {} s/d per hour",
             signed(amplitude_per_h, 0),
             signed(rate_per_h, 1)
         ),

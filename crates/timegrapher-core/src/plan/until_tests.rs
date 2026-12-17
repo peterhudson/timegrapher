@@ -166,7 +166,7 @@ fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
     );
     assert_eq!(
         words::row_state_utc(RowState::Skipped { mean_deg: 149.9 }),
-        "Skipped: the verticals averaged 149.9°, under 150°"
+        "Skipped: the verticals had fallen under 150°"
     );
     assert_eq!(next(&run, now, &[]), Next::Done);
 }
@@ -248,13 +248,13 @@ fn n6_steady_compares_two_half_hour_windows() {
     assert_eq!(next(&run, now, &short), Next::Running(0));
     assert_eq!(
         words::waiting(&run, 0, &short, now, PositionNames::Crown).as_deref(),
-        Some("Step 1 waits: not steady yet, 55 of 60 min")
+        Some("Step 1 waits: not Steady yet, 55 of 60 min")
     );
     // Falling 12°/h: not met.
     assert_eq!(next(&run, now, &six(2, 12.0, 0.0)), Next::Running(0));
     assert_eq!(
         words::waiting(&run, 0, &six(2, 12.0, 0.0), now, PositionNames::Crown).as_deref(),
-        Some("Step 1 waits: not steady yet, amplitude \u{2212}12°/h, rate 0.0 s/d per hour")
+        Some("Step 1 waits: not Steady yet, amplitude \u{2212}12°/h, rate 0.0 s/d per hour")
     );
     // Rate drifting 3 s/d per hour, amplitude flat: not met.
     assert_eq!(next(&run, now, &six(2, 0.0, 3.0)), Next::Running(0));
@@ -264,7 +264,7 @@ fn n6_steady_compares_two_half_hour_windows() {
     assert_eq!(next(&run, now, &paused), Next::Running(0));
     assert!(words::waiting(&run, 0, &paused, now, PositionNames::Crown)
         .unwrap()
-        .starts_with("Step 1 waits: not steady yet: restarted after a pause at 1.2 h"));
+        .starts_with("Step 1 waits: not Steady yet: restarted after a pause at 1.2 h"));
     // Three cycles after it, it is met again.
     paused.extend(six(4, 8.0, 0.0).into_iter().skip(12).map(|r| Read {
         from_unix: r.from_unix,
@@ -491,5 +491,82 @@ fn a_cycles_settings_line_says_its_positions_and_its_until() {
     assert_eq!(
         line(cycle(&["DU", "CL"], Until::FallenBy { deg: 70.0 })),
         "Cycle DU CL until it has fallen 70°"
+    );
+}
+
+#[test]
+fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
+    let n = PositionNames::Crown;
+    let now = T0 + 3.0 * H;
+    let steps = vec![
+        cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
+        Step::dynamic_poise(16),
+    ];
+    let run = run_at(steps, 0, 1.0, &VERT);
+    assert_eq!(
+        words::waiting(&run, 0, &[], now, n).as_deref(),
+        Some("Step 1 waits: no whole visit read yet, Poise starts at 190°")
+    );
+    let ends = run_at(
+        vec![cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 })],
+        0,
+        1.0,
+        &VERT,
+    );
+    assert_eq!(
+        words::waiting(&ends, 0, &[], now, n).as_deref(),
+        Some("Step 1 waits: no whole visit read yet, ends at 190°")
+    );
+    let fallen = fallen_run();
+    assert_eq!(
+        words::waiting(&fallen, 1, &[], T0 + 1.5 * H, n).as_deref(),
+        Some("Step 2 waits: no whole visit read yet, ends at 40° below full wind")
+    );
+    let wait = |note: &str| {
+        let step = Step::Cycle {
+            positions: RunDownPositions::One("CL".into()),
+            until: Until::Continue,
+            note: note.into(),
+            settle_s: 20.0,
+            each_s: 60.0,
+        };
+        let run = run_at(vec![step], 0, 1.0, &["CL"]);
+        words::waiting(&run, 0, &[], now, n)
+    };
+    assert_eq!(
+        wait("").as_deref(),
+        Some("Step 1 waits: press Continue to go on")
+    );
+    assert_eq!(
+        wait("Rewind it fully").as_deref(),
+        Some("Step 1 waits: Rewind it fully")
+    );
+}
+
+#[test]
+fn a_skipped_poise_names_no_figure_to_contradict_its_line() {
+    for mean_deg in [149.9, 149.6, 120.0] {
+        assert_eq!(
+            words::row_state_utc(RowState::Skipped { mean_deg }),
+            "Skipped: the verticals had fallen under 150°"
+        );
+    }
+}
+
+#[test]
+fn a_fall_with_no_reference_runs_until_the_watch_stops() {
+    let mut run = fallen_run();
+    // No full-wind visit at all: whatever the later visits read, the
+    // Cycle never ends on them, however far they fall.
+    let late = visits(1, &[("DU", 120.0), ("CL", 110.0), ("CR", 100.0)], 40.0);
+    for h in [3.0, 41.0, 79.0] {
+        assert_eq!(next(&run, T0 + h * H, &late), Next::Running(1), "{h} h");
+    }
+    // Only the watch stopping ends it, and the plan with it.
+    run.end_stopped(1, &utc(41.2), None).unwrap();
+    assert_eq!(next(&run, T0 + 42.0 * H, &late), Next::Done);
+    assert_eq!(
+        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H).unwrap()),
+        "Stopped at 41.2 h, before it had fallen 40°"
     );
 }
