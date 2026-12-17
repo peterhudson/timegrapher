@@ -299,8 +299,9 @@ fn keep_awakes_caption_follows_its_switch() {
     assert!(says(&drawn, refused) && !says(&drawn, on), "{drawn:?}");
 }
 
-/// An input that won't open says so in the Microphone row's caption,
-/// whole, wrapping (#2965), and the row below starts under it.
+/// An input that won't open says so in the Microphone row's caption, in
+/// one short line whole (#2965), the system's words in its hover (Hugh
+/// 197 on #3246), and the row below starts under it.
 #[test]
 fn an_input_that_wont_open_says_so_in_its_rows_caption() {
     let ctx = themed();
@@ -322,7 +323,9 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
              function 'snd_pcm_open' failed with error 'Connection refused (111)'";
     app.bench.recording.input_fault = Some(m.into());
     let failed = draw(&mut app);
-    assert!(failed.iter().any(|(t, _)| t == m), "{failed:?}");
+    let short = super::station_card::MIC_FAULT_WORDS;
+    assert!(failed.iter().any(|(t, _)| t == short), "{failed:?}");
+    assert!(!failed.iter().any(|(t, _)| t == m), "{failed:?}");
     assert!(!failed
         .iter()
         .any(|(t, _)| t == "The input the watch sits on."));
@@ -341,7 +344,7 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
         .shapes
         .iter()
         .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == m => {
+            egui::Shape::Text(t) if t.galley.text() == short => {
                 assert!(!t.galley.elided, "cut with \"…\"");
                 Some(t.pos.y + t.galley.size().y)
             }

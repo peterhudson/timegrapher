@@ -1026,9 +1026,11 @@ pub(super) struct SettingsFit {
 
 /// The Reduce USB Whine caption, and the warning in the headphones
 /// icon's hover (Hugh on #2236).
-pub(super) const WHINE_WORDS: &str =
-    "Headphones hear the reduction once Listen finds the whine. Readings use it from the next Listen.";
-pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
+pub(super) const WHINE_WORDS: &str = "Lowers a USB stand's 1 kHz whine.";
+/// When it is heard and read, in the hover (Hugh 197 on #3246).
+pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch \
+                                     stands. Headphones hear the reduction once Listen finds \
+                                     the whine. Readings use it from the next Listen.";
 /// Room in the Output menu beside its name and arrow.
 const OUTPUT_MENU_PAD: f32 = 24.0;
 

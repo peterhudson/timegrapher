@@ -17,6 +17,13 @@ const COLUMN_GAP: f32 = 28.0;
 /// The left column's share of the two, against the right's 1.
 const LEFT_SHARE: f32 = 1.25;
 
+/// The least the right column keeps when the left widens to hold four
+/// Position Names tiles across (Hugh 197 on #3246).
+const RIGHT_LEAST_W: f32 = 600.0;
+
+/// A group panel's inner margin, both sides together.
+const PANEL_MARGINS_W: f32 = 26.0;
+
 /// Below [`TWO_COLUMNS_W`], the one column is no wider than this,
 /// centred (Hugh 197 on #3240): a switch stays near its name.
 const ONE_COLUMN_MAX_W: f32 = 1000.0;
@@ -57,7 +64,14 @@ impl TimegrapherApp {
             return;
         }
         let all = ui.available_width().min(COLUMNS_MAX_W);
-        let left = (all - COLUMN_GAP) * LEFT_SHARE / (LEFT_SHARE + 1.0);
+        let share = (all - COLUMN_GAP) * LEFT_SHARE / (LEFT_SHARE + 1.0);
+        // Wide enough for four Position Names tiles where the right
+        // column keeps its least width: the page is then half as tall.
+        let four = names_need(4.0) + PANEL_MARGINS_W;
+        let left = match all - COLUMN_GAP - four >= RIGHT_LEAST_W {
+            true => share.max(four),
+            false => share,
+        };
         let right = all - COLUMN_GAP - left;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -337,11 +351,17 @@ fn names_tiles(ui: &mut egui::Ui, names: &mut Names) {
 /// How many Position Names tiles sit across `room`: four, two or one,
 /// each wide enough for the card at its own width.
 pub(super) fn names_columns(room: f32) -> usize {
-    let tile = super::POSITION_W + 2.0 * TILE_GAP;
-    let fits = |n: f32| n * tile + (n - 1.0) * TILE_GAP <= room;
+    let fits = |n: f32| names_need(n) <= room;
     match () {
         _ if fits(4.0) => 4,
         _ if fits(2.0) => 2,
         _ => 1,
     }
+}
+
+/// The width `n` Position Names tiles across need, each wide enough for
+/// the card at its own width.
+fn names_need(n: f32) -> f32 {
+    let tile = super::POSITION_W + 2.0 * TILE_GAP;
+    n * tile + (n - 1.0) * TILE_GAP
 }

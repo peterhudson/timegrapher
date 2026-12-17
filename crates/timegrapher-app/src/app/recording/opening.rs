@@ -951,15 +951,18 @@ mod tests {
         let row = |app: &mut TimegrapherApp, ctx: &egui::Context| {
             egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
         };
+        // The failure is one short line on the card, its whole words in
+        // the hover (Hugh 197 on #3246).
+        let short = super::super::station_card::MIC_FAULT_WORDS;
         let page = drawn(&mut app, row);
         assert!(
-            page.contains(OPENING_TEXT) && !page.contains(fault),
+            page.contains(OPENING_TEXT) && !page.contains(short),
             "{page}"
         );
         app.drop_opening();
         let page = drawn(&mut app, row);
         assert!(
-            page.contains(fault),
+            page.contains(short),
             "the failure again once let go: {page}"
         );
     }

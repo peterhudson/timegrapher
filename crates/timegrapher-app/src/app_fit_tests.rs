@@ -520,7 +520,8 @@ fn generals_one_column_is_at_most_1000_wide_and_centred() {
 }
 
 /// #3240 S2 (Hugh 197, issuecomment-7793247041): Position Names tiles are
-/// each at least the card's own width, two across in General's left
+/// each at least the card's own width, four across at 2560 (Hugh 197 on
+/// #3246), two across in General's left
 /// column at 1600, and no tile's code buttons overlap.
 #[test]
 fn position_names_tiles_are_never_narrower_than_the_card() {
@@ -538,6 +539,8 @@ fn position_names_tiles_are_never_narrower_than_the_card() {
         cards.sort_by(|a, b| a.x.total_cmp(&b.x));
         if w == 1600.0 {
             assert_eq!(cards.len(), 2, "two across at 1600");
+        } else {
+            assert_eq!(cards.len(), 4, "four across at {w}");
         }
         for pair in cards.windows(2) {
             assert!(

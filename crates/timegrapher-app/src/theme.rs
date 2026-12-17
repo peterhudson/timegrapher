@@ -735,6 +735,9 @@ pub enum Caption<'a> {
     None,
     Text(&'a str),
     Alert(Alert, &'a str),
+    /// An alert in one short line, the whole of it in the line's hover
+    /// (Hugh 197 on #3246): the system's own words stay off the face.
+    Short(Alert, &'a str, &'a str),
 }
 
 /// `text` cut in the middle with "…" to fit `w` points in `font`, keeping
@@ -790,19 +793,25 @@ fn name_and_caption(ui: &mut Ui, label: &str, caption: Caption, hint: &str) {
             );
         }
         Caption::Alert(kind, t) => {
-            // Whole, wrapping as a caption does, its icon level with the
-            // first line: a warning is never cut with "…" (#2965).
-            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                alert_icon(ui.painter(), rect.translate(Vec2::new(0.0, 1.0)), kind, p);
-                ui.add(
-                    egui::Label::new(RichText::new(t).size(CAPTION_PT).color(p.text_secondary))
-                        .wrap(),
-                );
-            });
+            alert_caption(ui, kind, t);
+        }
+        Caption::Short(kind, t, whole) => {
+            alert_caption(ui, kind, t).on_hover_text(whole);
         }
     }
+}
+
+/// An alert caption: whole, wrapping as a caption does, its icon level
+/// with the first line: a warning is never cut with "…" (#2965).
+fn alert_caption(ui: &mut Ui, kind: Alert, t: &str) -> egui::Response {
+    let p = pal(ui);
+    ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+        alert_icon(ui.painter(), rect.translate(Vec2::new(0.0, 1.0)), kind, p);
+        ui.add(egui::Label::new(RichText::new(t).size(CAPTION_PT).color(p.text_secondary)).wrap())
+    })
+    .inner
 }
 
 /// A titled group of settings: the title in small secondary text above a

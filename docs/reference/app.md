@@ -2461,14 +2461,15 @@ gain otherwise) takes that row's caption, with its warning mark. A caption
 or message is shown whole, wrapping, never cut with "…" (#2965). A page
 taller than the window scrolls inside it.
 **General** is in two columns from 1600 wide (Appearance and Position
-Names at the left), one below, at most 1000 points wide and centred. **Appearance** is three tiles, **Auto**,
+Names at the left, wide enough for four Position Names tiles where the
+right column keeps 600 points), one below, at most 1000 points wide and centred. **Appearance** is three tiles, **Auto**,
 **Light** and **Dark**, each the app in miniature painted with that
 theme's own colours (Auto split corner to corner, light over dark); a
 click picks one, ringed in the accent colour. **Position Names** is four
 tiles, each the Current Position card showing the watch crown up in that
 naming ("Crown Up", "3 Up", "9 Down", "Pendant Up"), as many across as
-fit with the card at its own width, never squeezed: four, two (in the left
-column at 1600 wide) or one; saved takes keep their codes whichever is picked.
+fit with the card at its own width, never squeezed: four (at 2560 wide),
+two (in the left column at 1600 wide) or one; saved takes keep their codes whichever is picked.
 **Listening**, with
 **Listen When the App Opens**, on unless switched off, **Keep
 Awake**, and **Stop With No Beat** (#1934: a switch, on unless switched
@@ -2511,9 +2512,11 @@ end shows, whole in its hover and in the menu; a microphone another
 station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
-Every Input, else "(not connected)" after it once the inputs are listed),
+Every Input, else "(not connected)" after it once the inputs are listed;
+an input that won't open says "Can't open this input: it's busy or
+unplugged." in one line, the system's whole words in its hover),
 **Level** (below), **Stand** (not on a cradle's card; a paired stand is
-drawn at rest above its menu, 92 points, 150 in a card 700 wide or more) (#3030; directions, poses and angles in the words of
+drawn at rest at the left of its row, 92 points, 150 in a card 700 wide or more) (#3030; directions, poses and angles in the words of
 [stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**
 first, each named "Stand A", "Stand B" in the order of their
 controllers and servos, its hover saying which controller and bus IDs;
@@ -2535,7 +2538,8 @@ its stand by its controller's USB serial number, or its port where the
 board reports none, and its two servos' bus IDs, so a board with a
 serial number keeps its station
 in another USB port), **Reduce USB Whine**, kept for that station's
-microphone (greyed until one is chosen), with two example pictures under
+microphone (greyed until one is chosen), its caption "Lowers a USB
+stand's 1 kHz whine." and when it is heard and read in its hover, with two example pictures under
 it on a card 420 points wide or more (a USB stand's Tick profile in dB,
 off and on, the same on every card), and **Clock** (below). **Remove
 Station**, at the bottom right while there are two stations or more,
@@ -2769,8 +2773,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   `capture::hear`): at most 0.2 s of sound waits between microphone and
   output, the oldest let go first. An output that can't open says why on
   the status line, and the icon goes off.
-- **Reduce USB Whine** (#3015). In Settings, in each station's group,
-  under the menu: reads the sound through the USB whine canceller
+- **Reduce USB Whine** (#3015). In Settings, on each station's card,
+  a switch captioned "Lowers a USB stand's 1 kHz whine.": reads the sound through the USB whine canceller
   (`timegrapher_core::whine`, `usb_whine = "v2"`), which takes out steady
   lines at 1 kHz and its multiples on the USB frame clock, as some USB
   stands add. Off by default and kept for each input (by its device id).

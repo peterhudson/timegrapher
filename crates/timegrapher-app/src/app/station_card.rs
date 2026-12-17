@@ -237,7 +237,7 @@ impl TimegrapherApp {
         // An earlier failure isn't this opening's (#2733).
         let caption = match &fault {
             _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
-            Some(f) => theme::Caption::Alert(theme::Alert::Warning, f),
+            Some(f) => theme::Caption::Short(theme::Alert::Warning, MIC_FAULT_WORDS, f),
             None => theme::Caption::Text(MIC_CAPTION),
         };
         g.row_under("Microphone", caption, MIC_HINT, |ui| match shown {
@@ -255,8 +255,12 @@ impl TimegrapherApp {
         let peak = self.peak_text(listening);
         g.whole(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Level").font(theme::semibold(theme::ROW_NAME_PT)))
-                    .on_hover_text(PEAK_HINT);
+                ui.label(
+                    RichText::new("Level")
+                        .size(theme::ROW_NAME_PT)
+                        .color(theme::pal(ui).text),
+                )
+                .on_hover_text(PEAK_HINT);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(peak)
@@ -341,18 +345,23 @@ impl TimegrapherApp {
     /// then the stand's menu and Set Up… (the pairing screen's Pick by
     /// Hand picks here).
     fn card_stand(&mut self, g: &mut theme::Group<'_>, i: usize, w: f32) {
-        if self.stations[i].stand.is_some() {
-            let side = match w >= STAND_BIG_W {
-                true => STAND_BIG,
-                false => STAND_SIDE,
-            };
-            let rest = timegrapher_core::stand::setup::rest_pose();
-            let pose = super::stand_drawing::Pose {
-                rotation_deg: rest.rotation_deg,
-                tilt_deg: rest.tilt_deg,
-            };
-            let drawings = &mut self.stands.card_drawings;
-            g.whole(|ui| {
+        if self.stations[i].stand.is_none() {
+            self.stand_row(g, i);
+            return;
+        }
+        let side = match w >= STAND_BIG_W {
+            true => STAND_BIG,
+            false => STAND_SIDE,
+        };
+        let rest = timegrapher_core::stand::setup::rest_pose();
+        let pose = super::stand_drawing::Pose {
+            rotation_deg: rest.rotation_deg,
+            tilt_deg: rest.tilt_deg,
+        };
+        // The drawing at the left of the Stand row (Hugh 197 on #3246).
+        g.whole(|ui| {
+            ui.horizontal_top(|ui| {
+                let drawings = &mut self.stands.card_drawings;
                 if drawings.len() <= i {
                     drawings.resize_with(i + 1, || None);
                 }
@@ -360,9 +369,9 @@ impl TimegrapherApp {
                     .get_or_insert_with(|| super::stand_drawing::StandDrawing::new(ui.ctx()));
                 d.show(ui, pose, Vec2::splat(side))
                     .on_hover_text("This station's stand at rest. Drag to turn the view.");
+                ui.vertical(|ui| theme::rows(ui, |g| self.stand_row(g, i)));
             });
-        }
-        self.stand_row(g, i);
+        });
     }
 
     /// Station `i`'s Clock: its microphone's clock as it is timed while it
@@ -671,6 +680,9 @@ const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it."
 /// Every station's Microphone caption: each station listens in its own
 /// bench's tab (#1862), so none is only kept for later.
 pub(super) const MIC_CAPTION: &str = "The input the watch sits on.";
+/// The Microphone row's caption when its input won't open; the system's
+/// whole words are its hover.
+pub(super) const MIC_FAULT_WORDS: &str = "Can't open this input: it's busy or unplugged.";
 const MIC_HINT: &str = "The microphone this station's watch sits on. A microphone another \
                         station has is greyed out. Show Every Input, in the menu, lists every \
                         device the system offers.";
