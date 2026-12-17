@@ -434,6 +434,25 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         )
     }
 
+    /// Where a dragged pane will land. egui_tiles draws it in the selection
+    /// stroke's colour, white in both themes: clear on dark, lost on light.
+    /// Light mode draws it in the accent instead (#3262).
+    fn drag_preview_stroke(&self, visuals: &egui::Visuals) -> egui::Stroke {
+        if visuals.dark_mode {
+            visuals.selection.stroke
+        } else {
+            egui::Stroke::new(2.0_f32, theme::LIGHT.accent)
+        }
+    }
+
+    fn drag_preview_color(&self, visuals: &egui::Visuals) -> Color32 {
+        if visuals.dark_mode {
+            visuals.selection.stroke.color.gamma_multiply(0.5)
+        } else {
+            theme::LIGHT.accent.gamma_multiply(0.25)
+        }
+    }
+
     fn tab_outline_stroke(
         &self,
         _visuals: &egui::Visuals,
