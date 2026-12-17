@@ -655,6 +655,7 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     app.bench.test.guided = Some(guided::Test::poise());
     key(&mut app, Position::CrownLeft.key().unwrap());
     assert_eq!(app.bench.take.position, Position::CrownDown, "the test's");
+    assert_eq!(app.position_lock_words(), "The test sets the position.");
     assert!(app.bench.test.card_turn.is_none());
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
 }

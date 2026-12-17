@@ -69,11 +69,10 @@ impl TimegrapherApp {
             self.reserve_cycle_lock_words()
         } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
-        } else if self.test_listening() {
-            "The Positions Test sets the position."
+        } else if self.guided_running() {
+            "The test sets the position."
         } else {
-            "Shown, not set here: a take's positions are kept as they were, and during a \
-             Positions Test the test sets them."
+            "Shown, not set here: an opened take's positions are kept as they were."
         }
     }
 
