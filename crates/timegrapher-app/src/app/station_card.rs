@@ -366,7 +366,9 @@ impl TimegrapherApp {
                 return out;
             }
         }
-        let mic = self.stations[i].mic.clone();
+        // Its microphone as its card names it: a bench's own, for its
+        // station.
+        let mic = self.station_mic(i).map(str::to_string);
         let mut meter = self.idle_levels.remove(&mic).unwrap_or_default();
         std::mem::swap(&mut self.bench.recording.meter, &mut meter);
         let device = std::mem::replace(&mut self.bench.recording.device, mic.clone());

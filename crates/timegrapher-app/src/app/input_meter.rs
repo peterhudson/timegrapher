@@ -39,7 +39,8 @@ pub(super) struct InputMeter {
 impl Default for InputMeter {
     fn default() -> Self {
         Self {
-            level: Level::default(),
+            // Nothing heard yet: the first block shows, not 0 dBFS held.
+            level: Level::of(&[]),
             level_at: Instant::now(),
             clipped_at: None,
             gain: None,

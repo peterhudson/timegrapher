@@ -145,8 +145,7 @@ impl TimegrapherApp {
                 Err(TryRecvError::Empty) => break,
             }
         }
-        let key = self.stations[i].mic.clone();
-        let meter = self.idle_levels.entry(key).or_default();
+        let meter = self.idle_levels.entry(Some(mic)).or_default();
         for (rate, x) in &heard {
             meter.hear(x);
             card.hear(*rate, x, whine_on);
@@ -227,9 +226,10 @@ impl TimegrapherApp {
     }
 }
 
-/// The beat view's height against its width. A card is never under
-/// [`super::station_card::CARD_W`], so the view is never under the 96 pt
-/// Hugh 197's spec on #3247 asks.
+/// The beat view's height against its width. In the app's least window,
+/// 800 pt, a card is only under [`super::station_card::CARD_W`] when it
+/// has the whole width, so the view is never under the 96 pt Hugh 197's
+/// spec on #3247 asks (Vernon 341 measured 176 pt at 800).
 const BEAT_ASPECT: f32 = 0.25;
 
 /// The beat view's height on a card `w` wide.

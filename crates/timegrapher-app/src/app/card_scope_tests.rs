@@ -293,8 +293,8 @@ fn the_beat_view_is_at_least_96_pt_tall_on_a_card_in_a_1000_window() {
 
 #[test]
 fn the_narrowest_card_still_gives_its_beat_96_pt() {
-    // Cards are never under CARD_W, so the beat's quarter of the width
-    // is its least height too (Vernon 341).
+    // Side by side, cards are never under CARD_W, so the beat's quarter
+    // of the width is its least height too (Vernon 341).
     let inner = super::station_card::CARD_W - 2.0 * super::station_card::CARD_PAD;
     assert!(beat_h(inner) >= LEAST_H, "{}", beat_h(inner));
 }
