@@ -863,7 +863,8 @@ impl Bench {
     }
 
     /// [`Bench::make`]: one move of the servo on `id` at `pace`; when
-    /// `arriving`, one that must arrive ([`Controller::run_arriving`]).
+    /// `arriving`, one that must arrive ([`Controller::run_arriving`]),
+    /// a miss said in Which Motor's words, with no counts.
     fn make_paced(
         &mut self,
         id: u8,
@@ -877,7 +878,16 @@ impl Bench {
         let to_raw = if !moved {
             from_raw
         } else if arriving {
-            self.ctl.run_arriving(id, mv, pace).map_err(control)?
+            self.ctl.run_arriving(id, mv, pace).map_err(|e| match e {
+                // Which Motor's words, no counts (Walter 242, Hugh 198 on #3257).
+                ControlError::Missed { id, .. } => format!(
+                    "the motor on bus ID {id} didn't get where it was sent, so the stand stopped \
+                     with its torque off. Check that nothing blocks the stand, then the \
+                     controller cable, the tilt cable and the controller's power, and press \
+                     Move It Again"
+                ),
+                e => control(e),
+            })?
         } else {
             self.ctl.run(id, mv, pace).map_err(control)?
         };

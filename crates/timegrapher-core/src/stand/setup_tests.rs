@@ -658,7 +658,13 @@ fn which_motor_says_so_when_the_servo_did_not_move() {
     let at = position(&bus, LOW);
     bus.bus().set_short(LOW, 1000);
     let e = s.show(LOW).unwrap_err();
-    assert!(e.contains("not at count"), "{e}");
+    assert_eq!(
+        e,
+        "the motor on bus ID 1 didn't get where it was sent, so the stand stopped with its \
+         torque off. Check that nothing blocks the stand, then the controller cable, the tilt \
+         cable and the controller's power, and press Move It Again"
+    );
+    assert!(!e.contains("count"), "no counts to a user: {e}");
     assert_eq!(position(&bus, LOW), at);
     assert!(torque_off(&bus));
 }
