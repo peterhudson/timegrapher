@@ -185,6 +185,7 @@ impl TimegrapherApp {
 
     /// [`Self::start_plan`] at `now`, Unix seconds.
     pub(super) fn start_plan_at(&mut self, now: f64) {
+        self.plans_follow_timings();
         if self.ready_test() != Some(NewTake::TestPlan) || self.start_plan_why_not().is_some() {
             return;
         }

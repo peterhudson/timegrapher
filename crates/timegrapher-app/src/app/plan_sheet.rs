@@ -41,24 +41,11 @@ pub(super) struct Sheet {
 pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
     let (settle_s, each_s) = timings;
     [
-        Step::PositionsTest {
-            wind: Wind::FullWind,
-            settle_s,
-            each_s,
-        },
-        Step::DynamicPoise {
-            stops: plan::POISE_STOPS[0],
-            settle_s,
-            each_s,
-        },
-        Step::Cycle {
-            positions: RunDownPositions::Current,
-            until: Until::Stops,
-            note: String::new(),
-            settle_s,
-            each_s,
-        },
+        Step::positions_test(Wind::FullWind),
+        Step::dynamic_poise(plan::POISE_STOPS[0]),
+        Step::cycle(RunDownPositions::Current, Until::Stops),
     ]
+    .map(|s| s.timed(settle_s, each_s))
 }
 
 /// The settings a test step of `step`'s kind may take, as its setting
@@ -66,23 +53,17 @@ pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
 /// own.
 fn settings_of(step: &Step) -> Vec<Step> {
     let (settle_s, each_s) = step.timings();
-    match step {
+    let steps: Vec<Step> = match step {
         Step::PositionsTest { .. } => [Wind::FullWind, Wind::DayAfter]
-            .map(|wind| Step::PositionsTest {
-                wind,
-                settle_s,
-                each_s,
-            })
+            .map(Step::positions_test)
             .to_vec(),
-        Step::DynamicPoise { .. } => plan::POISE_STOPS
-            .map(|stops| Step::DynamicPoise {
-                stops,
-                settle_s,
-                each_s,
-            })
-            .to_vec(),
+        Step::DynamicPoise { .. } => plan::POISE_STOPS.map(Step::dynamic_poise).to_vec(),
         Step::Cycle { .. } => Vec::new(),
-    }
+    };
+    steps
+        .into_iter()
+        .map(|s| s.timed(settle_s, each_s))
+        .collect()
 }
 
 /// What a row's buttons asked for.
@@ -189,7 +170,7 @@ impl TimegrapherApp {
                     }
                 }
                 self.bench.test.plan = Some(name);
-                self.plans.kept = Ok(store);
+                self.plans.keep(Ok(store));
                 self.plans.sheet = None;
             }
             Err(e) => sheet.error = Some(e),

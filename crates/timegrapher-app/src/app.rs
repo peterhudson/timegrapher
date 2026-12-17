@@ -1699,7 +1699,8 @@ impl TimegrapherApp {
         app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
-        app.plans = test_plan_pane::Plans::at(timegrapher_core::plan::store::path());
+        app.plans =
+            test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
         app.stop_cut_short_plans();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
@@ -1851,7 +1852,7 @@ impl TimegrapherApp {
 
     /// The Positions Test's settle and measure times, each kept in its
     /// range.
-    fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
+    pub(crate) fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
         self.bench.session.set_settle_s(
             settle_s.clamp(*guided::SETTLE_RANGE.start(), *guided::SETTLE_RANGE.end()),
         );

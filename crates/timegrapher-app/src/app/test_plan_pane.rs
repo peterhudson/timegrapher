@@ -42,6 +42,9 @@ pub(super) struct Plans {
     pub(super) kept: Result<PlanStore, String>,
     /// The Edit Plan sheet, while it is open.
     pub(super) sheet: Option<plan_sheet::Sheet>,
+    /// The app's Settle and Each Position, which a step kept before
+    /// #3272 runs with ([`Plan::fill_timings`]).
+    timings: (f64, f64),
 }
 
 impl Default for Plans {
@@ -50,15 +53,21 @@ impl Default for Plans {
             path: None,
             kept: Ok(PlanStore::default()),
             sheet: None,
+            timings: (
+                timegrapher_core::take::SETTLE_S,
+                timegrapher_core::plan::EACH_POSITION_S,
+            ),
         }
     }
 }
 
 impl Plans {
-    /// The plans at `path`, read now.
-    pub(super) fn at(path: Option<PathBuf>) -> Plans {
+    /// The plans at `path`, read now, a step kept before #3272 taking
+    /// the app's Settle and Each Position, `timings`.
+    pub(super) fn at(path: Option<PathBuf>, timings: (f64, f64)) -> Plans {
         let mut p = Plans {
             path,
+            timings,
             ..Plans::default()
         };
         p.read();
@@ -67,10 +76,30 @@ impl Plans {
 
     /// Read the plans again from where they are kept.
     pub(super) fn read(&mut self) {
-        self.kept = self
-            .path
-            .as_deref()
-            .map_or_else(|| Ok(PlanStore::default()), PlanStore::load_from);
+        let read =
+            (self.path.as_deref()).map_or_else(|| Ok(PlanStore::default()), PlanStore::load_from);
+        self.keep(read);
+    }
+
+    /// `store` as the plans kept, each step that keeps no Settle and Each
+    /// Position of its own given the app's (Felix 64 on #3281).
+    pub(super) fn keep(&mut self, store: Result<PlanStore, String>) {
+        let (settle_s, each_s) = self.timings;
+        self.kept = store.map(|mut s| {
+            for p in &mut s.plans {
+                p.fill_timings(settle_s, each_s);
+            }
+            s
+        });
+    }
+
+    /// The app's Settle and Each Position now `timings`: the plans read
+    /// again, so a step with none of its own takes them.
+    pub(super) fn set_timings(&mut self, timings: (f64, f64)) {
+        if self.timings != timings {
+            self.timings = timings;
+            self.read();
+        }
     }
 
     /// The plans kept, in the Plan menu's order; none where they couldn't
@@ -81,6 +110,13 @@ impl Plans {
 }
 
 impl TimegrapherApp {
+    /// The plans' steps that keep no Settle and Each Position of their
+    /// own take the app's as they are now.
+    pub(super) fn plans_follow_timings(&mut self) {
+        let timings = self.plan_timings();
+        self.plans.set_timings(timings);
+    }
+
     /// The plan the bench's Test Plan pane shows: the one picked in its
     /// Plan menu, else the first kept.
     pub(super) fn plan_picked(&self) -> Option<&Plan> {
@@ -96,6 +132,7 @@ impl TimegrapherApp {
     /// The pane's toolbar: Plan, Edit Steps…, New Test or Cancel Test, and
     /// its "?".
     pub(super) fn plan_tools(&mut self, ui: &mut egui::Ui, title: &str) {
+        self.plans_follow_timings();
         theme::pane_toolbar(ui, title, &help::TEST_PLAN, |ui| {
             self.plan_settings(ui);
         });

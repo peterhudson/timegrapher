@@ -83,7 +83,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
     for p in plans {
         store::PlanStore::update_at(&plans_at, |s| s.save(p.clone(), None)).unwrap();
     }
-    app.plans = test_plan_pane::Plans::at(Some(plans_at));
+    app.plans = test_plan_pane::Plans::at(Some(plans_at), app.plan_timings());
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);

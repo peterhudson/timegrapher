@@ -433,7 +433,10 @@ fn old_hold_and_run_down_steps_load_as_cycles() {
             cycle(&["DU"], Until::HoursAfterWind { h: 24.0 }),
             Step::cycle(RunDownPositions::CycleSix, Until::Stops),
         ]
+        .map(Step::without_timings)
     );
+    // Untimed, each reads core's until the app gives it its own.
+    assert!(plan.steps.iter().all(Step::untimed));
     assert_eq!(
         plan.steps[0].timings(),
         (crate::take::SETTLE_S, EACH_POSITION_S)
@@ -449,8 +452,8 @@ fn a_cycle_keeps_its_until_its_note_and_its_timings_in_this_form() {
         positions: RunDownPositions::CycleSix,
         until: Until::Continue,
         note: "Rewind it fully".into(),
-        settle_s: 30.0,
-        each_s: 600.0,
+        settle_s: Some(30.0),
+        each_s: Some(600.0),
     };
     let text = serde_json::to_string(&step).unwrap();
     assert_eq!(
@@ -476,8 +479,8 @@ fn a_cycle_keeps_its_until_its_note_and_its_timings_in_this_form() {
     assert!(bad(cycle(&["CL"], Until::FallenBy { deg: f64::NAN })));
     assert!(bad(Step::PositionsTest {
         wind: Wind::FullWind,
-        settle_s: 20.0,
-        each_s: 0.0
+        settle_s: Some(20.0),
+        each_s: Some(0.0)
     }));
     assert!(bad(cycle(&["XX"], Until::Stops)));
 }
@@ -541,8 +544,8 @@ fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
             positions: RunDownPositions::One("CL".into()),
             until: Until::Continue,
             note: note.into(),
-            settle_s: 20.0,
-            each_s: 60.0,
+            settle_s: Some(20.0),
+            each_s: Some(60.0),
         };
         let run = run_at(vec![step], 0, 1.0, &["CL"]);
         words::waiting(&run, 0, &[], now, n)
@@ -859,4 +862,25 @@ fn the_editor_and_the_fall_time_a_reference_by_the_visits_start() {
         Next::End(1),
         "fallen 80°"
     );
+}
+
+#[test]
+fn old_steps_take_the_apps_timings_and_a_steps_own_are_kept() {
+    // Felix 64 on #3281: v1.2 ran a plan with the app's own Settle and
+    // Each Position.
+    let text = r#"{"name":"Old","steps":[
+        {"kind":"hold-a-position","position":"CL","for_s":7200},
+        {"kind":"positions-test","wind":"full-wind"},
+        {"kind":"dynamic-poise","stops":8,"settle_s":10,"each_s":30}]}"#;
+    let mut plan: Plan = serde_json::from_str(text).unwrap();
+    assert_eq!(plan.steps.iter().filter(|s| s.untimed()).count(), 2);
+    assert!(plan.fill_timings(25.0, 90.0));
+    let got: Vec<(f64, f64)> = plan.steps.iter().map(Step::timings).collect();
+    assert_eq!(got, [(25.0, 90.0), (25.0, 90.0), (10.0, 30.0)]);
+    assert!(!plan.steps.iter().any(Step::untimed));
+    // Kept, they keep them; a plan with nothing to fill says so.
+    let again: Plan = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+    assert_eq!(again, plan);
+    assert!(!plan.fill_timings(5.0, 5.0));
+    assert_eq!(plan.steps[0].timings(), (25.0, 90.0));
 }

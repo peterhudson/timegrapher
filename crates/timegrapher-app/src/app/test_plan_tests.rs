@@ -35,7 +35,8 @@ fn morning() -> Plan {
 /// `plans` saved there through the Edit Plan sheet.
 fn app_with(name: &str, plans: &[Plan]) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.plans = test_plan_pane::Plans::at(Some(scratch(name).join("plans.json")));
+    app.plans =
+        test_plan_pane::Plans::at(Some(scratch(name).join("plans.json")), app.plan_timings());
     for p in plans {
         app.plans.sheet = Some(plan_sheet::Sheet::new_plan(app.plan_timings()));
         let sheet = app.plans.sheet.as_mut().unwrap();
@@ -127,7 +128,7 @@ fn a_plan_saved_from_the_sheet_is_kept_and_picked_and_another_of_its_name_is_ref
     assert_eq!(app.bench.test.plan.as_deref(), Some("Morning Check"));
     assert_eq!(app.plan_picked(), Some(&morning()));
     // Kept on disk: a fresh read finds it.
-    let again = test_plan_pane::Plans::at(Some(path.clone()));
+    let again = test_plan_pane::Plans::at(Some(path.clone()), app.plan_timings());
     assert_eq!(again.list(), [morning()]);
     // A new plan of the same name, case aside, is refused with core's
     // words, and the sheet stays open saying so.
@@ -463,4 +464,42 @@ fn the_tests_group_hover_names_the_plan_and_the_guided_tests() {
         "The Test Plan and the guided tests: Positions Test, Dynamic Poise, Complication \
          and Power Reserve, each with its results"
     );
+}
+
+/// A plan kept by v1.2 ran with the app's own Settle and Each Position:
+/// its steps take the app's as it reads them, follow them when they
+/// change, and keep them once saved (Felix 64 on #3281).
+#[test]
+fn an_old_plans_steps_take_the_apps_settle_and_each_position() {
+    let path = scratch("old-timings").join("plans.json");
+    std::fs::write(
+        &path,
+        r#"{"schema":"timegrapher.plans/1","plans":[{"name":"Old","steps":[
+            {"kind":"positions-test","wind":"full-wind"},
+            {"kind":"hold-a-position","position":"CL","for_s":90}]}]}"#,
+    )
+    .unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_positions_times(10.0, 30.0);
+    app.plans = test_plan_pane::Plans::at(Some(path.clone()), app.plan_timings());
+    let timings = |app: &TimegrapherApp| -> Vec<(f64, f64)> {
+        app.plan_picked()
+            .unwrap()
+            .steps
+            .iter()
+            .map(Step::timings)
+            .collect()
+    };
+    assert_eq!(timings(&app), [(10.0, 30.0), (10.0, 30.0)]);
+    app.set_positions_times(15.0, 45.0);
+    app.plans_follow_timings();
+    assert_eq!(timings(&app), [(15.0, 45.0), (15.0, 45.0)]);
+    // Saved, they are the step's own.
+    app.plans.sheet = Some(plan_sheet::Sheet::edit(app.plan_picked().unwrap()));
+    app.save_plan_pressed();
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert!(kept.contains("\"settle_s\": 15.0"), "{kept}");
+    app.set_positions_times(20.0, 60.0);
+    app.plans_follow_timings();
+    assert_eq!(timings(&app), [(15.0, 45.0), (15.0, 45.0)]);
 }
