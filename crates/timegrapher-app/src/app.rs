@@ -121,7 +121,6 @@ mod take_io;
 mod take_reads;
 mod take_settings;
 mod test_plan_pane;
-mod whine_example;
 use take_settings::WatchSetup;
 mod test_body;
 mod test_read;

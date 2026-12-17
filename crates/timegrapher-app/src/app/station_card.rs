@@ -32,10 +32,6 @@ const DOTS_BESIDE_W: f32 = 560.0;
 const METER_H: f32 = 16.0;
 /// The Input Level slider and its value, in a card.
 const LEVEL_W: f32 = 240.0;
-/// The Reduce USB Whine pictures show only in a card this wide or more.
-const WHINE_PICS_W: f32 = 420.0;
-/// A whine picture's height against its width.
-const WHINE_PIC_ASPECT: f32 = 0.42;
 /// The stand drawing's side; [`STAND_BIG`] in a card [`STAND_BIG_W`] or
 /// wider.
 const STAND_SIDE: f32 = 92.0;
@@ -219,9 +215,6 @@ impl TimegrapherApp {
             WHINE_HINT,
             |ui| self.whine_control(ui, key),
         );
-        if w >= WHINE_PICS_W {
-            g.whole(whine_pictures);
-        }
         self.card_clock(g, i);
         self.card_remove(g, i)
     }
@@ -647,38 +640,6 @@ fn dashed_outline(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     }
 }
 
-/// Reduce USB Whine's two example pictures side by side, each with its
-/// caption: a stand's Tick profile, off and on.
-fn whine_pictures(ui: &mut egui::Ui) {
-    let pal = theme::pal(ui);
-    let gap = 10.0;
-    let w = (ui.available_width() - gap) / 2.0;
-    let h = w * WHINE_PIC_ASPECT;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (curve, words) in [
-            (super::whine_example::OFF_DB, WHINE_OFF_WORDS),
-            (super::whine_example::ON_DB, WHINE_ON_WORDS),
-        ] {
-            ui.vertical(|ui| {
-                ui.set_width(w);
-                let (rect, r) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
-                super::whine_example::draw(ui.painter(), rect, curve, pal);
-                r.on_hover_text(WHINE_EXAMPLE_HINT);
-                // Whole, wrapping under a narrow picture.
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(words)
-                            .size(theme::CAPTION_PT)
-                            .color(pal.text_secondary),
-                    )
-                    .wrap(),
-                );
-            });
-        }
-    });
-}
-
 impl TimegrapherApp {
     /// The latest peak, "−11 dBFS", or a dash while not `listening`.
     pub(super) fn peak_text(&self, listening: bool) -> String {
@@ -715,9 +676,6 @@ const NO_MIC_CLOCK: &str = "Choose this station's microphone: its clock is timed
 /// Where the list of other microphones' clocks keeps whether it is open.
 pub(super) const OTHER_CLOCKS_OPEN: &str = "other clocks open";
 const OTHER_CLOCKS_HINT: &str = "Clocks kept for microphones no station has, each with Forget";
-const WHINE_OFF_WORDS: &str = "Off: 1 kHz ripples before the unlock";
-const WHINE_ON_WORDS: &str = "On: the ripples are smaller";
-const WHINE_EXAMPLE_HINT: &str = "An example from a USB stand, not this microphone";
 
 #[cfg(test)]
 #[path = "station_card_tests.rs"]

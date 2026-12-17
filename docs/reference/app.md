@@ -2542,9 +2542,8 @@ board reports none, and its two servos' bus IDs, so a board with a
 serial number keeps its station
 in another USB port), **Reduce USB Whine**, kept for that station's
 microphone (greyed until one is chosen), its caption "Lowers a USB
-stand's 1 kHz whine." and when it is heard and read in its hover, with two example pictures under
-it on a card 420 points wide or more (a USB stand's Tick profile in dB,
-off and on, the same on every card), and **Clock** (below). **Remove
+stand's 1 kHz whine." and when it is heard and read in its hover, and
+**Clock** (below). **Remove
 Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice and touches nothing recorded; it
 is greyed while the station's tab is open. The **Add Station** tile adds a station named "Station N" by the first
