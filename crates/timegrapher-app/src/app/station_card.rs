@@ -469,21 +469,20 @@ impl TimegrapherApp {
     /// "Kept clocks of n other microphones ›", which opens their rows,
     /// each with Forget.
     fn other_clocks(&mut self, ui: &mut egui::Ui) {
+        // Every kept clock but those a card shows, by the card's own rule
+        // (`station_kept`): a clock kept by a name two inputs share shows
+        // on no card, so it is listed here with its Forget (Vernon 340).
+        let on_cards: Vec<clockstore::InputId> = (0..self.stations.len())
+            .filter_map(|i| self.station_kept(i).ok().flatten())
+            .map(|c| c.input())
+            .collect();
         let Ok(store) = &self.kept_clocks else {
             return;
         };
         let names = self.kept_row_names();
-        let mine: Vec<clockstore::InputId> = (0..self.stations.len())
-            .filter_map(|i| self.station_input(i))
-            .collect();
         let others: Vec<(clockstore::DeviceClock, String)> = (store.devices.iter())
             .enumerate()
-            .filter(|(_, c)| {
-                !mine.iter().any(|m| match store.for_input(m, false) {
-                    clockstore::Kept::One(k) => k.input() == c.input(),
-                    _ => false,
-                })
-            })
+            .filter(|(_, c)| !on_cards.contains(&c.input()))
             .map(|(k, c)| (c.clone(), names.get(k).cloned().unwrap_or_default()))
             .collect();
         if others.is_empty() {

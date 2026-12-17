@@ -240,6 +240,10 @@ impl TimegrapherApp {
         }
         applog::info(&format!("station removed: {}", self.station_title(i)));
         self.stations.remove(i);
+        // Each card's stand drawing moves with its station.
+        if i < self.stands.card_drawings.len() {
+            self.stands.card_drawings.remove(i);
+        }
         self.station_removed(i);
     }
 

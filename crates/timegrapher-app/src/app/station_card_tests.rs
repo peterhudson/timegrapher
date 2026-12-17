@@ -284,3 +284,187 @@ fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
     assert!(!painted_text(&out).contains("other microphone"));
     assert_eq!(placed(&out, "Clock").len(), 3);
 }
+
+/// A clock kept by a name two inputs share shows on no card, so it is
+/// listed under the grid, with its Forget (Vernon 340 on #3246).
+#[test]
+fn a_clock_kept_by_a_shared_name_is_listed_under_the_grid() {
+    let ctx = themed();
+    let device = |id: &str| InputDevice {
+        id: id.into(),
+        name: "USB Audio".into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let mut app =
+        TimegrapherApp::with_devices(vec![device("coreaudio:a"), device("coreaudio:b")], None);
+    app.bench.recording.devices_listed = true;
+    app.bench.recording.device = Some("coreaudio:a".into());
+    app.settings_tab = Some(Tab::Stations);
+    let mut store = clockstore::ClockStore::default();
+    store.set(clockstore::DeviceClock {
+        device: "USB Audio".into(),
+        id: None,
+        ppm: -12.5,
+        ppm_sd: None,
+        span_s: 1500.0,
+        measured_utc: "2026-10-20T00:00:00Z".into(),
+        source: "set".into(),
+    });
+    app.kept_clocks = Ok(store);
+    assert!(app.station_kept(0).is_err(), "the card can't use it");
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let more = placed(&out, "Kept clock of 1 other microphone ›");
+    assert_eq!(more.len(), 1, "{}", painted_text(&out));
+    click(&mut app, &ctx, more[0].center(), (2560.0, 1440.0));
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    assert_eq!(placed(&out, "Forget").len(), 1, "{}", painted_text(&out));
+}
+
+/// Remove Station is greyed on the card of a station whose tab is open,
+/// and live on one with no tab.
+#[test]
+fn remove_station_is_greyed_while_its_tab_is_open() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    // Each Remove Station's alpha: a greyed one is drawn at about half.
+    let alphas = |out: &egui::FullOutput| -> Vec<f32> {
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Remove Station" => {
+                    Some(f32::from(t.fallback_color.a()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let a = alphas(&out);
+    assert_eq!(a.len(), 2, "{}", painted_text(&out));
+    assert!(a[0] < 0.7 * a[1], "Station 1's greyed: {a:?}");
+    // Its tab now Station 2's: Station 2's is greyed instead.
+    app.with_bench(0, |a| a.bench.station = 1);
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let a = alphas(&out);
+    assert!(a[1] < 0.7 * a[0], "Station 2's greyed: {a:?}");
+}
+
+/// The shown station's Reduce USB Whine follows the device it listens
+/// to: on the system default, the default's own id.
+#[test]
+fn the_shown_cards_whine_switch_keys_on_the_device_heard() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(
+        vec![InputDevice {
+            id: "alsa:hw:2".into(),
+            name: "USB Stand".into(),
+            manufacturer: None,
+            is_default: true,
+            default_config: None,
+            supported: Vec::new(),
+        }],
+        None,
+    );
+    app.bench.recording.devices_listed = true;
+    app.bench.recording.device = None;
+    app.settings_tab = Some(Tab::Stations);
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Reduce USB Whine")[0];
+    // The switch at the card's right, where the Level row's dash ends.
+    let right = placed(&out, "–")[0].right();
+    click(
+        &mut app,
+        &ctx,
+        egui::pos2(right - 14.0, name.bottom()),
+        size,
+    );
+    assert_eq!(app.usb_whine_on, vec!["alsa:hw:2".to_string()]);
+}
+
+/// A station with no microphone says how its clock gets timed, not that
+/// none is kept.
+#[test]
+fn a_card_with_no_microphone_says_how_its_clock_is_timed() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    app.stations[1].mic = None;
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    assert_eq!(
+        placed(&out, NO_MIC_CLOCK).len(),
+        1,
+        "{}",
+        painted_text(&out)
+    );
+    assert_eq!(placed(&out, NO_CLOCK).len(), 1, "Station 1's");
+}
+
+/// Keep on the card of a station listening on a tab not on show keeps
+/// that station's microphone's clock. Run in a child process with its
+/// own config folder, so no real clock store is touched.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's clock fixture, not a take being opened"
+)]
+fn keep_on_a_card_keeps_that_stations_clock() {
+    const MARKER: &str = "TIMEGRAPHER_CARD_KEEP_TEST_CHILD";
+    if std::env::var_os(MARKER).is_none() {
+        let root = std::env::temp_dir().join(format!("tg-card-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!(
+                    "{}::keep_on_a_card_keeps_that_stations_clock",
+                    module_path!().split_once("::").unwrap().1
+                ),
+                "--nocapture",
+            ])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let base = std::env::temp_dir().join(format!("otg-card-keep-{}", std::process::id()));
+    let ctx = themed();
+    let mut app = three();
+    app.kept_clocks = Ok(clockstore::ClockStore::default());
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.with_bench(1, |a| {
+        a.reset_session(48_000, "card keep".into());
+        a.bench.session.listen();
+        let (capture, _tx) = quiet_input(&base);
+        a.bench.recording.capture = Some(capture);
+        a.bench.recording.clock_track = Some(ClockTrack {
+            device: "B Mic".into(),
+            id: Some("coreaudio:b".into()),
+            shown: "B Mic".into(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: CLOCK_MEASURE_S,
+            fit: Some(timegrapher_core::clock::ClockFit::fixed(20.0, 1200.0)),
+        });
+    });
+    assert_eq!(app.shown_at, 0);
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let keep = placed(&out, "Keep");
+    assert_eq!(keep.len(), 1, "{}", painted_text(&out));
+    click(&mut app, &ctx, keep[0].center(), (2560.0, 1440.0));
+    let kept = app.station_kept(1).expect("readable");
+    assert_eq!(kept.map(|c| c.ppm), Some(20.0), "{:?}", app.message);
+    let _ = std::fs::remove_dir_all(base);
+}
