@@ -264,12 +264,46 @@ pub(crate) const ASSET_KINDS: [&str; 6] = [
     "photo",
 ];
 
+/// Whether the asset is a photo, shown as a picture rather than listed
+/// as a document.
+pub fn is_picture(a: &Asset) -> bool {
+    a.kind.starts_with("photo")
+}
+
 /// The raw address of an asset in the timegrapher-calibres repository.
 pub fn asset_url(a: &Asset) -> String {
+    raw_url(&a.path)
+}
+
+/// The raw address of the `source.json` in an asset's folder, which says
+/// where each of its files came from and whose copyright it is (#3240).
+pub fn asset_source_url(a: &Asset) -> String {
+    let folder = a.path.rsplit_once('/').map_or("", |(f, _)| f);
+    raw_url(&format!("{folder}/source.json"))
+}
+
+/// Whose copyright the asset `a` is, as its folder's `source.json`
+/// (`source_json`) gives it; `None` when it doesn't parse or names none.
+pub fn asset_copyright(source_json: &str, a: &Asset) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Entry {
+        file: String,
+        copyright: Option<String>,
+    }
+    let file = a.path.rsplit('/').next()?;
+    serde_json::from_str::<Vec<Entry>>(source_json)
+        .ok()?
+        .into_iter()
+        .find(|e| e.file == file)?
+        .copyright
+        .filter(|c| !c.trim().is_empty())
+}
+
+/// The raw address of `path` in the timegrapher-calibres repository.
+fn raw_url(path: &str) -> String {
     format!(
         "https://raw.githubusercontent.com/peterhudson/timegrapher-calibres/main/{}",
-        a.path
-            .split('/')
+        path.split('/')
             .map(|p| p.replace(' ', "%20"))
             .collect::<Vec<_>>()
             .join("/")
@@ -508,6 +542,35 @@ impl Calibre {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A photo's folder `source.json` gives its address and whose
+    /// copyright it is (#3240).
+    #[test]
+    fn an_assets_source_names_its_copyright() {
+        let a = Asset {
+            path: "seiko-sii/seiko nh35/front.jpg".into(),
+            kind: "photo".into(),
+        };
+        assert_eq!(
+            asset_source_url(&a),
+            "https://raw.githubusercontent.com/peterhudson/timegrapher-calibres/main/seiko-sii/seiko%20nh35/source.json"
+        );
+        let json = r#"[{"file": "back.jpg", "copyright": "Other"},
+                       {"file": "front.jpg", "kind": "photo", "copyright": "Seiko Instruments"}]"#;
+        assert_eq!(
+            asset_copyright(json, &a).as_deref(),
+            Some("Seiko Instruments")
+        );
+        assert_eq!(
+            asset_copyright(r#"[{"file": "front.jpg", "copyright": " "}]"#, &a),
+            None
+        );
+        assert_eq!(
+            asset_copyright(r#"[{"file": "back.jpg", "copyright": "X"}]"#, &a),
+            None
+        );
+        assert_eq!(asset_copyright("not json", &a), None);
+    }
 
     /// A full name wins over a name without the maker (#1878), and a
     /// short name several calibres share says which it picked and the rest.

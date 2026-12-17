@@ -1711,3 +1711,30 @@ fn a_later_builds_positions_list_keeps_the_other_settings() {
     assert_eq!(back.bench.test.positions_list, guided::List::Six);
     assert!(back.bench.test.ten_positions);
 }
+
+/// Settings at Calibres is wide, the calibre beside the table and a
+/// Jewels column, from a 1600-wide window, and not at 1599 (#3240).
+#[test]
+fn calibres_is_wide_from_a_1600_window() {
+    let wide = |w: f32| {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_settings(Tab::Calibres);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut all = String::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, 1000.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| app.settings_window(ctx));
+            all = format!("{:?}", out.shapes);
+        }
+        all.contains("Jewels")
+    };
+    assert!(wide(1600.0));
+    assert!(!wide(1599.0));
+}

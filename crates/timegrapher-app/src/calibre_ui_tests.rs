@@ -943,7 +943,7 @@ fn a_funnels_search_narrows_what_ok_keeps() {
 }
 
 /// The Lift Angle column is wide enough for the not-supported tag, the
-/// room taken from the Calibre column alone (#1872).
+/// room taken from the names' columns (#1872; Hugh on #3242).
 #[test]
 fn the_lift_column_fits_the_not_supported_tag() {
     let ctx = egui::Context::default();
@@ -952,14 +952,27 @@ fn the_lift_column_fits_the_not_supported_tag() {
         egui::CentralPanel::default().show(ctx, |ui| min = lift_min_w(ui));
     });
     assert!(min > NUMBER_PAD);
-    for w in [440.0, 700.0, 1200.0] {
-        let plain = col_widths(w, 0.0);
-        let widened = col_widths(w, min);
+    let plain = Fit {
+        facts: [90.0, 0.0, 74.0],
+        names: [120.0, 100.0],
+    };
+    let widened = Fit {
+        facts: [90.0, min, 74.0],
+        ..plain
+    };
+    for (w, jewels) in [
+        (440.0, false),
+        (700.0, false),
+        (1200.0, false),
+        (1200.0, true),
+    ] {
+        let plain = col_widths(w, plain, jewels);
+        let widened = col_widths(w, widened, jewels);
         assert!(widened[3] >= min, "{w}");
-        assert_eq!(widened[0], plain[0]);
         assert_eq!(widened[2], plain[2]);
         assert_eq!(widened[4], plain[4]);
-        let sum = |c: [f32; 5]| c.iter().sum::<f32>();
+        assert_eq!(widened[5], plain[5]);
+        let sum = |c: [f32; COL_N]| c.iter().sum::<f32>();
         assert!((sum(widened) - sum(plain)).abs() < 1e-3, "{w}");
     }
 }
@@ -1435,4 +1448,593 @@ fn escape_in_a_number_box_puts_back_what_it_had() {
         let got = frame(Typing::key(ended, egui::Modifiers::NONE));
         assert_eq!(got, out, "{typed:?} then {ended:?}");
     }
+}
+
+/// Every text drawn by Manage Calibres in a window `w` by `h`, with where
+/// it is, over `frames` frames; `events` go in the last.
+fn texts_at(
+    ctx: &egui::Context,
+    c: &mut Calibres,
+    (w, h): (f32, f32),
+    events: Vec<egui::Event>,
+) -> (Vec<(String, egui::Rect)>, egui::FullOutput) {
+    let mut out = None;
+    for i in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
+            events: if i == 2 { events.clone() } else { vec![] },
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                c.contents(ui, "", "test");
+            });
+        }));
+    }
+    let out = out.unwrap();
+    let texts = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    (texts, out)
+}
+
+/// The calibre selected shows its Specs, from the list's jewels, and its
+/// maker's documents, at 2560 and 800 wide; a row with no files leaves
+/// the Documents part out rather than saying it has none (#3240).
+#[test]
+fn the_detail_shows_specs_and_documents_and_leaves_out_empty_parts() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for size in [(2560.0, 1440.0), (800.0, 1400.0)] {
+        let mut c = Calibres::in_memory();
+        c.selected = Some("Sellita SW200-1".into());
+        let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+        let has = |t: &str| seen.iter().any(|(s, _)| s == t);
+        assert!(has("Specs"), "{size:?}: {seen:?}");
+        assert!(has("26 jewels"), "{size:?}: {seen:?}");
+        assert!(has("Documents"), "{size:?}: {seen:?}");
+        assert!(has("Spec sheet, SW200-1"), "{size:?}: {seen:?}");
+        assert!(has("PDF"), "{size:?}: {seen:?}");
+        assert!(!has("Catalogue2024_ENG.pdf"), "{size:?}: {seen:?}");
+        c.selected = Some("ETA 2834-2".into());
+        let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+        let has = |t: &str| seen.iter().any(|(s, _)| s == t);
+        assert!(has("Specs"), "{size:?}: {seen:?}");
+        assert!(!has("Documents"), "{size:?}: {seen:?}");
+        // No Specs figure for jewels (a source's name may hold the word).
+        let jewels = |s: &str| {
+            s.split(timegrapher_core::calibre_specs::SPECS_SEPARATOR)
+                .any(|p| p.ends_with(" jewels"))
+        };
+        assert!(!seen.iter().any(|(s, _)| jewels(s)), "{size:?}: {seen:?}");
+    }
+}
+
+/// Wide, the calibre sits beside the table and the table shows Jewels;
+/// at 1000, the calibre is under the table and Jewels goes, with any sort
+/// on it (#3240).
+#[test]
+fn the_detail_goes_beside_the_table_only_when_wide() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.selected = Some("Sellita SW200-1".into());
+    c.search = "SW200-1".into();
+    let at = |seen: &[(String, egui::Rect)], t: &str| {
+        seen.iter()
+            .find(|(s, _)| s == t)
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("no {t}: {seen:?}"))
+    };
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(seen.iter().any(|(s, _)| s == "Jewels"), "{seen:?}");
+    let (head, specs) = (at(&seen, "Maker"), at(&seen, "Specs"));
+    assert!(specs.left() > head.left() + 600.0, "{head:?} {specs:?}");
+    assert!(specs.top() < head.bottom() + 120.0, "{head:?} {specs:?}");
+    c.sort = (Col::Jewels, true);
+    let (seen, _) = texts_at(&ctx, &mut c, (1000.0, 700.0), vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == "Jewels"), "{seen:?}");
+    assert_eq!(c.sort, (Col::Maker, false));
+    let (head, specs) = (at(&seen, "Maker"), at(&seen, "Specs"));
+    assert!(specs.top() > head.bottom(), "{head:?} {specs:?}");
+    assert!(
+        (specs.left() - head.left()).abs() < 60.0,
+        "{head:?} {specs:?}"
+    );
+    // 1600 wide, a common laptop: beside it, the table's names whole, each
+    // wheel's name on one line and the large photo at its narrow size;
+    // 1599 stacks (Hugh on #3242).
+    let laptop = (1600.0, 1000.0);
+    c.search = "Peacock".into();
+    let (seen, _) = texts_at(&ctx, &mut c, laptop, vec![]);
+    assert!(seen.iter().any(|(s, _)| s == "Jewels"), "not wide");
+    assert!(
+        seen.iter().any(|(s, _)| s == "Peacock (Dandong)"),
+        "{seen:?}"
+    );
+    assert!(seen.iter().any(|(s, _)| s == "Dandong 3135"), "{seen:?}");
+    let cut: Vec<_> = seen
+        .iter()
+        .filter(|(s, _)| s.starts_with("Peacock") && s.contains('…'))
+        .collect();
+    assert!(cut.is_empty(), "{cut:?}");
+    // Every row the search lists, scrolled to the end: no name cut.
+    let peacock_sl = calibres::all()
+        .iter()
+        .filter(|k| k.calibre.starts_with("Peacock SL"))
+        .count();
+    assert!(peacock_sl > 10);
+    for _ in 0..10 {
+        let at = seen
+            .iter()
+            .find(|(s, _)| s == "Dandong 3135")
+            .unwrap()
+            .1
+            .center();
+        texts_at(
+            &ctx,
+            &mut c,
+            laptop,
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -300.0),
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+    }
+    let (seen, _) = texts_at(&ctx, &mut c, laptop, vec![]);
+    let sl: Vec<_> = seen
+        .iter()
+        .filter(|(s, _)| s.starts_with("Peacock SL"))
+        .collect();
+    assert!(sl.len() > 10, "{seen:?}");
+    let cut: Vec<_> = seen
+        .iter()
+        .filter(|(s, _)| s.starts_with("Peacock") && s.contains('…'))
+        .collect();
+    assert!(cut.is_empty(), "{cut:?}");
+    c.photos = photos::CalibrePhotos::with(photos::answering(|_| true), None);
+    c.search = "HZ2B00A".into();
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    let shown = photos_shown(&ctx, &mut c, laptop, 5);
+    assert!((shown[0].width() - 200.0).abs() < 1.0, "{shown:?}");
+    let (seen, _) = texts_at(&ctx, &mut c, laptop, vec![]);
+    for wheel in [
+        "Balance",
+        "Escape Wheel",
+        "Fourth Wheel",
+        "Third Wheel",
+        "Centre Wheel",
+    ] {
+        let r = at(&seen, wheel);
+        assert!(r.height() < 24.0, "{wheel} on two lines: {r:?}");
+    }
+    let (seen, _) = texts_at(&ctx, &mut c, (1599.0, 1000.0), vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == "Jewels"), "1599 is wide");
+}
+
+/// A click on a document opens its mirrored file in the browser, at the
+/// address core gives it (#3240).
+#[test]
+fn a_document_opens_its_address() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.selected = Some("Sellita SW200-1".into());
+    let size = (2560.0, 1440.0);
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    let at = seen
+        .iter()
+        .find(|(s, _)| s == "Spec sheet, SW200-1")
+        .map(|(_, r)| r.center())
+        .unwrap();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    texts_at(&ctx, &mut c, size, vec![egui::Event::PointerMoved(at)]);
+    texts_at(&ctx, &mut c, size, vec![press(true)]);
+    let (_, out) = texts_at(&ctx, &mut c, size, vec![press(false)]);
+    let sw = calibres::all()
+        .iter()
+        .find(|k| k.calibre == "Sellita SW200-1")
+        .unwrap();
+    let want = calibres::asset_url(sw.assets.iter().find(|a| a.kind == "spec sheet").unwrap());
+    let opened: Vec<String> = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![want]);
+}
+
+/// Under the table, the calibre leaves the table five rows to scan, even
+/// on a page as short as Settings' at 800 × 600 (Hugh on #3242).
+#[test]
+fn the_stacked_table_keeps_five_rows() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.selected = Some("Sellita SW200-1".into());
+    let (seen, _) = texts_at(&ctx, &mut c, (800.0, 400.0), vec![]);
+    let head = seen
+        .iter()
+        .find(|(s, _)| s == "Maker")
+        .map(|(_, r)| *r)
+        .unwrap();
+    let specs = seen
+        .iter()
+        .find(|(s, _)| s == "Specs")
+        .map(|(_, r)| *r)
+        .unwrap();
+    // The table's rows clip at its card: count those whole under the head.
+    let rows = seen
+        .iter()
+        .filter(|(s, r)| s == "A. Schild" && r.top() > head.bottom() && r.bottom() < specs.top())
+        .count();
+    assert!(rows >= 5, "{rows} rows: {seen:?}");
+}
+
+/// With no network and no copy, a calibre's photos give one line in their
+/// place, and nothing under them moves; a calibre with no photo has no
+/// Photos part (#3240). Tests are offline.
+#[test]
+fn offline_photos_say_so_without_moving_the_specs() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.selected = Some("Miyota 8215".into());
+    c.search = "8215".into();
+    let size = (2560.0, 1440.0);
+    let specs_at = |seen: &[(String, egui::Rect)]| {
+        seen.iter()
+            .find(|(s, _)| s == "Specs")
+            .map(|(_, r)| r.top())
+            .unwrap()
+    };
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    let before = specs_at(&seen);
+    let mut offline = false;
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+        if seen.iter().any(|(s, _)| s == detail::PHOTOS_OFFLINE) {
+            assert_eq!(specs_at(&seen), before, "the Specs moved");
+            offline = true;
+            break;
+        }
+    }
+    assert!(offline, "no offline line");
+    // No photo: nothing for it, the Specs straight under the name.
+    c.selected = Some("ETA 2834-2".into());
+    c.search = "2834-2".into();
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == detail::PHOTOS_OFFLINE));
+    assert!(
+        specs_at(&seen) < before - 100.0,
+        "{} vs {before}",
+        specs_at(&seen)
+    );
+}
+
+/// Sorted on Jewels smallest first, rows rise and a row with none comes
+/// after them; a page too narrow for the Jewels column drops its filter,
+/// so every row the search finds is back, and draws no jewels figure
+/// (Vernon on #3242).
+#[test]
+fn the_jewels_column_sorts_filters_and_goes_when_narrow() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.sort = (Col::Jewels, false);
+    let js: Vec<Option<u16>> = c.rows().iter().map(|e| jewels(*e)).collect();
+    let given = js.iter().take_while(|j| j.is_some()).count();
+    assert!(given > 10 && given < js.len(), "{given} of {}", js.len());
+    assert!(js[given..].iter().all(Option::is_none));
+    assert!(js[..given].windows(2).all(|w| w[0] <= w[1]));
+    c.sort = (Col::Maker, false);
+    c.search = "Sellita".into();
+    let all = c.rows().len();
+    c.funnels[Col::Jewels as usize] = Some(["26".to_string()].into());
+    texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(c.rows().len() < all);
+    texts_at(&ctx, &mut c, (1000.0, 700.0), vec![]);
+    assert_eq!(c.rows().len(), all);
+    // SW200-1's 26 jewels: in its row when wide, nowhere when not.
+    c.search = "SW200-1".into();
+    c.selected = Some("Sellita SW200-1".into());
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(seen.iter().any(|(s, _)| s == "26"));
+    let (seen, _) = texts_at(&ctx, &mut c, (1000.0, 700.0), vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == "26"), "{seen:?}");
+}
+
+/// Where the photos are drawn: each image that isn't the font's.
+fn photo_rects(out: &egui::FullOutput) -> Vec<egui::Rect> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                Some(m.calc_bounds())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Draw until `n` photos show, then once more after a pause.
+fn photos_shown(
+    ctx: &egui::Context,
+    c: &mut Calibres,
+    size: (f32, f32),
+    n: usize,
+) -> Vec<egui::Rect> {
+    for _ in 0..300 {
+        let (_, out) = texts_at(ctx, c, size, vec![]);
+        if photo_rects(&out).len() >= n {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let (_, out) = texts_at(ctx, c, size, vec![]);
+            return photo_rects(&out);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{n} photos never showed");
+}
+
+/// HZ2B00A's six photos show five: the first 420 pt wide on a wide page
+/// and 200 on a narrow one; a click on it opens that picture's address
+/// (Vernon on #3242).
+#[test]
+fn five_photos_show_at_their_size_and_a_click_opens_one() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    c.photos = photos::CalibrePhotos::with(photos::answering(|_| true), None);
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    c.search = "HZ2B00A".into();
+    let hz = calibres::all()
+        .iter()
+        .find(|k| k.calibre == "Hangzhou HZ2B00A")
+        .unwrap();
+    let first = hz.assets.iter().find(|a| calibres::is_picture(a)).unwrap();
+    assert_eq!(
+        hz.assets.iter().filter(|a| calibres::is_picture(a)).count(),
+        6
+    );
+    let size = (2560.0, 1440.0);
+    let shown = photos_shown(&ctx, &mut c, size, 5);
+    assert_eq!(shown.len(), 5);
+    let big = shown[0];
+    assert!((big.width() - 420.0).abs() < 1.0, "{shown:?}");
+    let press = |pressed| egui::Event::PointerButton {
+        pos: big.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    texts_at(
+        &ctx,
+        &mut c,
+        size,
+        vec![egui::Event::PointerMoved(big.center())],
+    );
+    texts_at(&ctx, &mut c, size, vec![press(true)]);
+    let (_, out) = texts_at(&ctx, &mut c, size, vec![press(false)]);
+    let opened: Vec<String> = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![calibres::asset_url(first)]);
+    let narrow = photos_shown(&ctx, &mut c, (800.0, 600.0), 5);
+    assert!((narrow[0].width() - 200.0).abs() < 1.0, "{narrow:?}");
+}
+
+/// One photo had and the rest offline: the one shows, and the offline
+/// line, for when none can be had, doesn't.
+#[test]
+fn one_photo_had_shows_with_no_offline_line() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let hz = calibres::all()
+        .iter()
+        .find(|k| k.calibre == "Hangzhou HZ2B00A")
+        .unwrap();
+    let first = calibres::asset_url(hz.assets.iter().find(|a| calibres::is_picture(a)).unwrap());
+    let mut c = Calibres::in_memory();
+    c.photos = photos::CalibrePhotos::with(photos::answering(move |u| u == first), None);
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    c.search = "HZ2B00A".into();
+    let size = (2560.0, 1440.0);
+    assert_eq!(photos_shown(&ctx, &mut c, size, 1).len(), 1);
+    let (seen, _) = texts_at(&ctx, &mut c, size, vec![]);
+    assert!(!seen.iter().any(|(s, _)| s == detail::PHOTOS_OFFLINE));
+}
+
+/// The page Settings gives Calibres in a `w` × `h` window: less its inset,
+/// its frame's 20 pt margin and stroke on each side, as `settings_window`
+/// draws it (#3240).
+fn settings_page_at(
+    ctx: &egui::Context,
+    c: &mut Calibres,
+    (w, h): (f32, f32),
+) -> (Vec<(String, egui::Rect)>, egui::Rect) {
+    let margin = theme::inset(w) + 21.0;
+    let mut page = egui::Rect::NOTHING;
+    let mut out = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(margin as i8)))
+                .show(ctx, |ui| {
+                    page = ui.max_rect();
+                    c.contents(ui, "", "test");
+                });
+        }));
+    }
+    let texts = out
+        .unwrap()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    (texts, page)
+}
+
+/// At Settings' own page in a 1600 window (1494 pt), the floors hold:
+/// the table at least its 630 when its columns want less, and the
+/// calibre's right column at least its 440 (Vernon on #3242).
+#[test]
+fn the_floors_hold_at_settings_page_in_a_1600_window() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    let size = (1600.0, 1000.0);
+    c.search = "ETA 2824-2".into();
+    c.selected = Some("ETA 2824-2".into());
+    let (seen, page) = settings_page_at(&ctx, &mut c, size);
+    assert!((page.width() - 1494.0).abs() < 1.0, "{page:?}");
+    assert!(seen.iter().any(|(s, _)| s == "Jewels"), "not wide");
+    let pad = f32::from(theme::CARD_PADDING);
+    // The calibre's title starts past the table, the gap and its card's
+    // padding.
+    let title = seen
+        .iter()
+        .filter(|(s, _)| s == "ETA 2824-2")
+        .map(|(_, r)| r.left())
+        .fold(f32::MIN, f32::max);
+    let table = title - pad - DETAIL_GAP - page.left();
+    // The spec's floors, written out so a changed constant fails here.
+    // Its columns want less: the table is its floor exactly, so a wider
+    // gap beside it shows too (Vernon on #3242).
+    assert!((table - 630.0).abs() < 0.5, "table {table}");
+    c.search = "HZ2B00A".into();
+    c.selected = Some("Hangzhou HZ2B00A".into());
+    let (seen, page) = settings_page_at(&ctx, &mut c, size);
+    // The right column starts where its caption does (a group's title
+    // sits a little in).
+    let start = seen
+        .iter()
+        .find(|(s, _)| s.starts_with("Each wheel's time"))
+        .map(|(_, r)| r.left())
+        .unwrap();
+    let right = page.right() - pad - start;
+    assert!(right >= 439.5, "right column {right}");
+}
+
+/// The Lift Angle column in the drawn table holds the not-supported tag
+/// whole, inside its own column (#1872).
+#[test]
+fn the_drawn_lift_column_holds_the_not_supported_tag() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    // A calibre of the user's own, a pin lever: read as a Swiss lever's,
+    // its lift angle said not supported.
+    let mut c = Calibres::in_memory();
+    c.user
+        .custom
+        .push(timegrapher_core::calibre_store::CustomCalibre {
+            name: "Bench Pin Lever".into(),
+            maker: None,
+            aliases: vec![],
+            bph: Some(18000),
+            lift_angle_deg: None,
+            escape_teeth: None,
+            escapement: calibres::Escapement::added_by_you("pin lever"),
+            wheels: vec![],
+            notes: None,
+        });
+    c.search = "Bench Pin Lever".into();
+    for size in [(2560.0, 1440.0), (1600.0, 1000.0), (1000.0, 700.0)] {
+        let (_, out) = texts_at(&ctx, &mut c, size, vec![]);
+        let tags: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == calibres::Escapement::TAG => {
+                    Some((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!tags.is_empty(), "{size:?}: no tag");
+        for (r, clip) in tags {
+            assert!(
+                clip.expand(0.5).contains_rect(r),
+                "{size:?}: {r:?} cut by {clip:?}"
+            );
+        }
+    }
+}
+
+/// A maker's name much longer than its calibre's takes the larger share
+/// of the names' room, measured from the maker's words, and reads whole
+/// (Vernon on #3242).
+#[test]
+fn a_long_maker_name_takes_the_larger_share() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut c = Calibres::in_memory();
+    let longest = calibres::all()
+        .iter()
+        .max_by_key(|k| {
+            let e = Entry::Table(k);
+            c.cell(e, Col::Maker).chars().count() as i64 - calibre_words(e).chars().count() as i64
+        })
+        .unwrap();
+    let maker = c.cell(Entry::Table(longest), Col::Maker);
+    let rows: RowNames = vec![(false, longest.calibre.clone())];
+    let mut got = [0.0; 2];
+    let mut want = 0.0;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            got = c.names_w(ui, &rows);
+            want = ui
+                .painter()
+                .layout_no_wrap(
+                    maker.clone(),
+                    egui::FontId::proportional(CELL_SIZE),
+                    egui::Color32::PLACEHOLDER,
+                )
+                .size()
+                .x
+                + CELL_ROOM;
+        });
+    });
+    assert!((got[0] - want).abs() < 0.5, "{got:?} vs {want}");
+    assert!(got[0] > 1.5 * got[1], "{maker}: {got:?}");
+    c.search = longest.calibre.clone();
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    assert!(seen.iter().any(|(s, _)| *s == maker), "{maker}: {seen:?}");
 }
