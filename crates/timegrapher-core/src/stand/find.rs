@@ -142,12 +142,6 @@ impl Finding {
     }
 }
 
-/// The words when Find couldn't tell, for the stand named `stand` (#3030,
-/// "Pairing").
-pub fn couldnt_tell_text(stand: &str) -> String {
-    format!("Couldn't tell which microphone hears {stand}. Use Wiggle.")
-}
-
 /// Find's whole finding, in a line for the log: `names` are the
 /// microphones' names in the order given. Figures to 0.1 dB.
 pub struct Detail<'a> {
