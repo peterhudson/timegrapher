@@ -114,6 +114,8 @@ Right-clicking a take, or **…** over the table, opens its menu. Chapter
 23 describes each item, with a picture.
 
 - **Open**: on the Bench, read whole.
+- **Open in a New Tab**: in a tab of its own, beside the stations' tabs.
+  That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings.

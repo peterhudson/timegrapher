@@ -434,6 +434,25 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         )
     }
 
+    /// Where a dragged pane will land. egui_tiles draws it in the selection
+    /// stroke's colour, white in both themes: clear on dark, lost on light.
+    /// Light mode draws it in the accent instead (#3262).
+    fn drag_preview_stroke(&self, visuals: &egui::Visuals) -> egui::Stroke {
+        if visuals.dark_mode {
+            visuals.selection.stroke
+        } else {
+            egui::Stroke::new(2.0_f32, theme::LIGHT.accent)
+        }
+    }
+
+    fn drag_preview_color(&self, visuals: &egui::Visuals) -> Color32 {
+        if visuals.dark_mode {
+            visuals.selection.stroke.color.gamma_multiply(0.5)
+        } else {
+            theme::LIGHT.accent.gamma_multiply(0.25)
+        }
+    }
+
     fn tab_outline_stroke(
         &self,
         _visuals: &egui::Visuals,
@@ -700,5 +719,48 @@ fn tab_row_arrows(ctx: &egui::Context, row: TabRow) {
             });
             ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod drop_preview_tests {
+    use super::*;
+    use egui_tiles::Behavior as _;
+
+    fn drawn(dark: bool) -> (egui::Stroke, Color32, egui::Visuals) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let theme = if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        };
+        let visuals = ctx.style_of(theme).visuals.clone();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let b = PaneBehavior {
+            app: &mut app,
+            row: None,
+        };
+        (
+            b.drag_preview_stroke(&visuals),
+            b.drag_preview_color(&visuals),
+            visuals,
+        )
+    }
+
+    /// Light mode's drop preview stands out from the card under it (#3262):
+    /// the white selection stroke it had was 1:1.
+    #[test]
+    fn the_light_drop_preview_stands_out_from_the_card() {
+        let (stroke, _, _) = drawn(false);
+        assert!(theme::contrast(stroke.color, theme::LIGHT.card) > 3.0);
+    }
+
+    /// Dark mode's drop preview is egui_tiles' own.
+    #[test]
+    fn the_dark_drop_preview_is_egui_tiles_own() {
+        let (stroke, fill, v) = drawn(true);
+        assert_eq!(stroke, v.selection.stroke);
+        assert_eq!(fill, v.selection.stroke.color.gamma_multiply(0.5));
     }
 }

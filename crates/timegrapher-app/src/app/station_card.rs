@@ -14,12 +14,12 @@ use super::*;
 
 /// A card's least width: as many columns as fit at this, at most
 /// [`MOST_COLUMNS`].
-const CARD_W: f32 = 440.0;
+pub(super) const CARD_W: f32 = 440.0;
 const MOST_COLUMNS: usize = 3;
 /// Between cards, across and down.
 const CARD_GAP: f32 = 20.0;
 /// A card's inner margin, across and down.
-const CARD_PAD: f32 = 16.0;
+pub(super) const CARD_PAD: f32 = 16.0;
 const HEAD_PAD_Y: f32 = 12.0;
 /// The station's icon in its card's header.
 const HEAD_ICON: f32 = 32.0;
@@ -76,7 +76,7 @@ impl TimegrapherApp {
             ui.add_space(CARD_GAP);
         }
         if let Some(i) = remove {
-            self.remove_station(i);
+            self.remove_station_asked(i);
         }
         self.other_clocks(ui);
     }
@@ -86,7 +86,7 @@ impl TimegrapherApp {
     /// is pressed.
     fn station_card(&mut self, ui: &mut egui::Ui, i: usize, w: f32) -> bool {
         let mut remove = false;
-        egui::Frame::new()
+        let card = egui::Frame::new()
             .fill(theme::panel_fill(ui))
             .corner_radius(egui::CornerRadius::same(theme::CARD_RADIUS))
             .show(ui, |ui| {
@@ -100,6 +100,15 @@ impl TimegrapherApp {
                         theme::rows(ui, |g| remove = self.card_rows(g, i, w));
                     });
             });
+        // Its microphone just tapped: a ring in its colour (#3247).
+        if self.card_heard(i) {
+            ui.painter().rect_stroke(
+                card.response.rect,
+                theme::CARD_RADIUS,
+                egui::Stroke::new(HEARD_RING, self.station_colour(ui, i)),
+                egui::StrokeKind::Inside,
+            );
+        }
         remove
     }
 
@@ -116,10 +125,7 @@ impl TimegrapherApp {
             se: 0,
         };
         let beside = w >= DOTS_BESIDE_W;
-        let state = match self.station_listening(i) {
-            true => "Listening",
-            false => "Not listening",
-        };
+        let heard = self.card_heard(i);
         egui::Frame::new()
             .fill(stations::tab_tint(ui, c))
             .corner_radius(top)
@@ -138,20 +144,21 @@ impl TimegrapherApp {
                     ui.vertical(|ui| {
                         ui.set_width(name_w);
                         let hint = Station::named(i + 1).name;
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.stations[i].name)
-                                .font(theme::display(NAME_PT))
-                                .hint_text(hint)
-                                .frame(false)
-                                .margin(egui::Margin::ZERO)
-                                .desired_width(name_w),
-                        )
-                        .on_hover_text(NAME_HINT);
-                        ui.label(
-                            RichText::new(state)
-                                .size(theme::CAPTION_PT)
-                                .color(theme::pal(ui).text_secondary),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.stations[i].name)
+                                    .font(theme::display(NAME_PT))
+                                    .hint_text(hint)
+                                    .frame(false)
+                                    .margin(egui::Margin::ZERO)
+                                    .desired_width(name_w - HEARD_TAG_W),
+                            )
+                            .on_hover_text(NAME_HINT);
+                            if heard {
+                                heard_tag(ui, c);
+                            }
+                        });
+                        self.card_state(ui, i);
                     });
                     if beside {
                         self.station_swatches(ui, i);
@@ -164,6 +171,34 @@ impl TimegrapherApp {
                     });
                 }
             });
+    }
+
+    /// What station `i` is doing, under its name: its bench listening,
+    /// listening for this page alone (#3247), or not, with why its
+    /// microphone didn't open in the hover.
+    fn card_state(&self, ui: &mut egui::Ui, i: usize) {
+        let words = |ui: &mut egui::Ui, w: &str| {
+            ui.label(
+                RichText::new(w)
+                    .size(theme::CAPTION_PT)
+                    .color(theme::pal(ui).text_secondary),
+            )
+        };
+        let r = match (self.station_listening(i), self.scope_listening(i)) {
+            (true, _) => words(ui, "Listening"),
+            (false, true) => {
+                let r = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    theme::dot(ui, theme::pal(ui).live);
+                    words(ui, LISTENING_FOR_SETTINGS)
+                });
+                r.response.on_hover_text(LISTENING_FOR_SETTINGS_HINT)
+            }
+            (false, false) => words(ui, "Not listening"),
+        };
+        if let Some(why) = self.scope_fault(i) {
+            r.on_hover_text(why);
+        }
     }
 
     /// Station `i`'s icon in colour `c`: a click switches Mic Stand and
@@ -205,18 +240,16 @@ impl TimegrapherApp {
         if paired || (self.stands_shown() && !self.stations[i].cradle) {
             self.card_stand(g, i, w);
         }
-        let key = match Some(i) == self.shown_station() {
-            true => Some(self.whine_key()),
-            false => self.station_mic(i).map(str::to_string),
-        };
+        let key = self.card_whine_key(i);
         g.row(
             "Reduce USB Whine",
             theme::Caption::Text(WHINE_WORDS),
             WHINE_HINT,
             |ui| self.whine_control(ui, key),
         );
+        g.whole(|ui| self.beat_view(ui, i, ui.available_width()));
         self.card_clock(g, i);
-        self.card_remove(g, i)
+        self.card_remove(g)
     }
 
     /// Station `i`'s Microphone: its menu across the card, under it why
@@ -310,7 +343,8 @@ impl TimegrapherApp {
 
     /// Run `f` with station `i`'s input as the bench's, and whether it is
     /// listening: the bench listening for it swapped in, as every bench's
-    /// work is ([`Self::with_bench`]); with no bench, the bench on show
+    /// work is ([`Self::with_bench`]); with no bench, or its card listening
+    /// for Settings on its own, the bench on show
     /// lent the station's microphone and that microphone's own level
     /// reading, kept between frames in `idle_levels`, and put back after.
     /// `f` reads and sets only the input's level and automatic gain.
@@ -320,7 +354,10 @@ impl TimegrapherApp {
         f: impl FnOnce(&mut Self, bool) -> R,
     ) -> R {
         let mut f = Some(f);
-        if let Some(t) = (0..self.bench_count()).find(|&t| self.bench_at(t).listens_for(i)) {
+        // A card listening on its own microphone, its bench idle, reads
+        // what it hears (Vernon 341).
+        let bench = (0..self.bench_count()).find(|&t| self.bench_at(t).listens_for(i));
+        if let Some(t) = bench.filter(|_| !self.scope_listening(i)) {
             let out = self.with_bench(t, |a| {
                 let on = a.running();
                 (f.take().expect("run once"))(a, on)
@@ -329,11 +366,14 @@ impl TimegrapherApp {
                 return out;
             }
         }
-        let mic = self.stations[i].mic.clone();
+        // Its microphone as its card names it: a bench's own, for its
+        // station.
+        let mic = self.station_mic(i).map(str::to_string);
         let mut meter = self.idle_levels.remove(&mic).unwrap_or_default();
         std::mem::swap(&mut self.bench.recording.meter, &mut meter);
         let device = std::mem::replace(&mut self.bench.recording.device, mic.clone());
-        let out = (f.take().expect("run once"))(self, false);
+        let on = self.scope_listening(i);
+        let out = (f.take().expect("run once"))(self, on);
         self.bench.recording.device = device;
         std::mem::swap(&mut self.bench.recording.meter, &mut meter);
         self.idle_levels.insert(mic, meter);
@@ -402,22 +442,23 @@ impl TimegrapherApp {
         }
     }
 
-    /// Station `i`'s Remove Station, at the bottom right, while there is
-    /// another station: greyed while its tab is open. True when pressed.
-    fn card_remove(&mut self, g: &mut theme::Group<'_>, i: usize) -> bool {
+    /// A station's Remove Station, at the bottom right, while there is
+    /// another station: greyed while [`Self::remove_refused`] says why.
+    /// True when pressed.
+    fn card_remove(&mut self, g: &mut theme::Group<'_>) -> bool {
         if self.stations.len() < 2 {
             return false;
         }
-        let open = self.station_has_bench(i);
+        let refused = self.remove_refused();
         g.whole(|ui| {
             // One button high: a right-to-left layout would take the
             // column's whole height, stretching the card.
             let size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
             let rtl = egui::Layout::right_to_left(egui::Align::Center);
             ui.allocate_ui_with_layout(size, rtl, |ui| {
-                ui.add_enabled(!open, theme::secondary(ui, "Remove Station"))
+                ui.add_enabled(refused.is_none(), theme::secondary(ui, "Remove Station"))
                     .on_hover_text(REMOVE_HINT)
-                    .on_disabled_hover_text(REMOVE_OPEN_HINT)
+                    .on_disabled_hover_text(refused.as_deref().unwrap_or_default())
                     .clicked()
             })
             .inner
@@ -555,6 +596,17 @@ impl TimegrapherApp {
     }
 }
 
+/// The "Heard" tag beside a station's name, white on its colour `c`.
+fn heard_tag(ui: &mut egui::Ui, c: Color32) {
+    let font = egui::FontId::proportional(theme::CAPTION_PT);
+    let text = ui.fonts_mut(|f| f.layout_no_wrap(HEARD.into(), font, Color32::WHITE));
+    let size = text.size() + Vec2::new(16.0, 4.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect_filled(rect, size.y / 2.0, c);
+    let at = rect.center() - text.size() / 2.0;
+    ui.painter().galley(at, text, Color32::WHITE);
+}
+
 /// The Microphone row's face for a fault `f` (Hugh 197, Vernon 340 on
 /// #3246): its cause, as core words it ([`capture::error_cause`]); for a
 /// fault with none, the app's lead sentence, "Can't open the input." or
@@ -621,7 +673,7 @@ fn meter_scale(ui: &mut egui::Ui, w: f32) {
 }
 
 /// A dashed outline round `rect`, in `c`.
-fn dashed_outline(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+pub(super) fn dashed_outline(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     let r = rect.shrink(1.0);
     let corners = [
         r.left_top(),
@@ -651,6 +703,14 @@ impl TimegrapherApp {
     }
 }
 
+/// The ring round a card whose microphone was just tapped, pt.
+const HEARD_RING: f32 = 3.0;
+/// Room kept beside the name for the Heard tag.
+const HEARD_TAG_W: f32 = 64.0;
+pub(super) const HEARD: &str = "Heard";
+pub(super) const LISTENING_FOR_SETTINGS: &str = "Listening for Settings";
+const LISTENING_FOR_SETTINGS_HINT: &str = "Listening while Stations is open, to show its level \
+                                           and beat. Nothing is recorded or kept.";
 const NAME_HINT: &str = "What this station is called, and its colour on its tab. Empty, it is \
                          called by its number.";
 const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it.";
@@ -663,9 +723,8 @@ const MIC_HINT: &str = "The microphone this station's watch sits on. A microphon
 const ADD_STATION_HINT: &str =
     "Add a station for another watch, on the first microphone no station has yet";
 const ADD_STATION_WORDS: &str = "For another watch, on the first microphone no station has.";
-const REMOVE_HINT: &str = "Forget this station's name and microphone choice. Nothing recorded is \
-                           touched.";
-const REMOVE_OPEN_HINT: &str = "Close this station's tab first.";
+const REMOVE_HINT: &str = "Forget this station and close its tab, asking first while it \
+                                      listens or holds sound not saved. Nothing saved is touched.";
 pub(super) const SHOW_EVERY_INPUT: &str = "Show Every Input";
 pub(super) const SHOW_EVERY_HINT: &str =
     "List every device the system offers in the microphone menu, with its id";

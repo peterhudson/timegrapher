@@ -231,6 +231,9 @@ pub struct SetUp {
     matched: bool,
     /// My Stand Is Built Differently pressed: positions are taught.
     teaching: bool,
+    /// The servo Which Motor last turned and the count its wiggles aim
+    /// back at ([`Bench::nudge`], #3256).
+    shown_home: Option<(u8, u16)>,
 }
 
 impl SetUp {
@@ -259,6 +262,7 @@ impl SetUp {
             store,
             matched: false,
             teaching: false,
+            shown_home: None,
         }
     }
 
@@ -294,13 +298,17 @@ impl SetUp {
     }
 
     /// Which Motor: turn the servo on `bus_id` a few degrees out and back
-    /// one way ([`Bench::nudge`]), so the person can say what it did.
+    /// one way ([`Bench::nudge`]), so the person can say what it did;
+    /// each time it shows the same servo, back to where it first started.
     /// Gives the way its raw counts went, for the [`Answer`].
     pub fn show(&mut self, bus_id: u8) -> Result<i32, String> {
         if !self.id.bus_ids.contains(&bus_id) {
             return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
         }
-        self.bench.nudge(bus_id).map(|(_, way)| way)
+        let home = (self.shown_home).filter(|h| h.0 == bus_id).map(|h| h.1);
+        let (moved, way) = self.bench.nudge(bus_id, home)?;
+        self.shown_home = moved.wiggle_start.map(|h| (bus_id, h));
+        Ok(way)
     }
 
     /// Keep Which Motor's two answers: each servo's role and direction.

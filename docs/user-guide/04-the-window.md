@@ -74,17 +74,18 @@ can be timed at once, each in its own tab.
 | --- | --- | --- | --- |
 | 1 | **Watches** | Your watches and their takes (chapter 22). | To start a take on a watch: it goes to a free station (below). |
 | 2 | A station's tab | Its bench. A dot before the name says the bench is listening or playing a recording; its hover says what it listens to. Here Station 1 listens behind Station 2. | To look at another watch. Switching tabs never stops, pauses or saves a take. |
-| 3 | The tab on show | The bench under the tabs. Rest the pointer on a tab to see **×**, which closes it (the last bench has none: the window always shows one). | Closing a tab that is listening asks first; one with sound or changes not saved asks to save. |
-| 4 | **+** | Lists the microphones: one a tab already has is greyed, one a station without a tab has opens that station's tab, and one no station has adds a station on it. **Open a Take…** opens a saved take in a tab of its own. | To start listening on another microphone, or to look at an old take beside the ones running. |
+| 3 | The tab on show | The bench under the tabs. Every station always has its tab; a station's tab has no **×** and goes only with its station (**Remove Station** in Settings › Stations). | |
+| 4 | **+** | Lists the microphones no station has, each adding a station on it; then **Open a Take**, each watch's latest takes; then **Open a Take From a Folder…**. | To add a station on another microphone, or to look at an old take beside the ones running. |
 | 5 | The status bar | The take on show: its name, watch and state. | |
 
 - **A station keeps its own layout.** Each bench keeps its panes and
-  their settings, and a station keeps them for the next time its tab
-  opens. A new station's bench starts with the layout of the bench shown
-  before it.
-- **A take's own tab** (from **+ > Open a Take…**) belongs to no
-  station and never listens: Listen, the tests and Quick Listen wait for
-  a station's tab. It is not opened again at the next start.
+  their settings, and a station keeps them for the next start. A new
+  station's bench starts with the layout of the bench shown before it.
+- **A take's own tab** (from **+ > Open a Take**, or **Open in a New
+  Tab** in Watches) belongs to no station and never listens: Listen, the
+  tests and Quick Listen wait for a station's tab. Rest the pointer on it
+  to see **×**, which closes it. It is not opened again at the next
+  start.
 - **A narrow window** cuts the tab names, keeping their last word
   ("Sta… 2"); tabs that don't fit are listed first in **+**, which then
   says how many ("+ 2"). The tab on show always stays in the row.

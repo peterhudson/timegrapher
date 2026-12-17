@@ -15,6 +15,12 @@
      "constants": 0,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/card_scope.rs": {
+     "bounds": 1,
+     "comparisons": 0,
+     "constants": 0,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/charts.rs": {
      "bounds": 1,
      "comparisons": 0,
@@ -99,6 +105,12 @@
      "constants": 54,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/stand_pairing.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/station_card.rs": {
      "bounds": 1,
      "comparisons": 0,
@@ -111,9 +123,15 @@
      "constants": 0,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/tabs.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/take_io.rs": {
      "bounds": 1,
-     "comparisons": 3,
+     "comparisons": 2,
      "constants": 0,
      "defaults": 0
     },
@@ -317,9 +335,9 @@
     }
    },
    "total": {
-    "bounds": 111,
-    "comparisons": 91,
-    "constants": 121,
+    "bounds": 112,
+    "comparisons": 90,
+    "constants": 123,
     "defaults": 2
    }
   },

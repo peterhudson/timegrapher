@@ -48,6 +48,7 @@ use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::{checkpoint, clockstore};
 
 mod bench;
+mod card_scope;
 mod card_turn;
 mod charts;
 use charts::chart_key;
@@ -1649,6 +1650,9 @@ pub struct TimegrapherApp {
     library: Result<Option<library::Library>, String>,
     /// Asking before something throws away unsaved sound.
     confirm: Option<Confirm>,
+    /// The station Remove Station removes once its tab's close question is
+    /// answered ([`Self::remove_station_asked`]).
+    station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
     /// Light, dark or following the system, kept for the next start.
@@ -1668,6 +1672,9 @@ pub struct TimegrapherApp {
     /// Each station with no bench's microphone level, as last read for
     /// its card in Settings › Stations (#3240), by its microphone.
     idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
+    /// Each station card's live view while Settings › Stations is open
+    /// (#3247).
+    scopes: card_scope::CardScopes,
     /// Saved hours still WAVs being kept as FLAC, from start-up (#503):
     /// the library's, whichever bench shows.
     wav_keep: Option<library_folder::WavKeep>,
@@ -1859,6 +1866,7 @@ impl TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
             idle_levels: Default::default(),
+            scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
             shown_at: 0,
@@ -1889,6 +1897,7 @@ impl TimegrapherApp {
             library: Ok(None),
             watches_view: watches_view::WatchesView::default(),
             confirm: None,
+            station_removing: None,
             may_close: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
@@ -3109,6 +3118,7 @@ impl eframe::App for TimegrapherApp {
 
         crate::pump::timed("poll", || self.poll());
         self.take_tab_settled();
+        self.station_tabs_settled();
         self.tend_hidden_benches();
         self.tend_hearing();
 
@@ -3381,6 +3391,10 @@ mod tabs_tests;
 #[cfg(test)]
 #[path = "app_take_tab_tests.rs"]
 mod take_tab_tests;
+
+#[cfg(test)]
+#[path = "app_plus_menu_tests.rs"]
+mod plus_menu_tests;
 
 #[cfg(test)]
 #[path = "app_free_station_tests.rs"]
