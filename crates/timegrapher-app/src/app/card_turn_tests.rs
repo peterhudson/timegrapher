@@ -684,3 +684,111 @@ fn set_up_after_the_cards_no_waits_for_its_stand_to_go() {
     assert_eq!(app.stands.set_up_again, None);
     assert!(app.stands.setup.is_some(), "Set Up opened");
 }
+
+/// After Stop, the card's key still turns the stand, so the watch can be
+/// put in place for the next take (#3255). The pick is the next take's:
+/// nothing is noted in the stopped take, never heard there (Walter 243 on
+/// #3263), and the next take starts in it. A test not yet ended, stopped
+/// too, still sets the position itself: its key sets nothing and turns
+/// nothing.
+#[test]
+fn a_stopped_take_still_turns_the_stand_from_the_card() {
+    let log = Log::default();
+    open_fakes(&log);
+    let (mut app, _gone) = listening("stopped");
+    app.stop_listening();
+    assert!(!app.running() && app.bench.session.paused(), "stopped");
+    let ctx = crate::app::tests::themed();
+    let key = |app: &mut TimegrapherApp, key| {
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.position_keys(ctx));
+    };
+    app.watches_view.view = View::Bench;
+    let before = app.bench.take.position;
+    assert_ne!(before, Position::CrownDown);
+    let history = app.bench.session.stretches();
+    let saved = app.save_metadata();
+    assert!(app.can_resume(), "a stopped take could carry on");
+    key(&mut app, Position::CrownDown.key().unwrap());
+    assert_eq!(app.shown_position(), Position::CrownDown, "on the card");
+    follow_until_let_go(&mut app, None);
+    assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
+    assert_eq!(app.shown_position(), Position::CrownDown, "there");
+    assert_eq!(app.bench.take.position, before, "the stopped take's");
+    assert_eq!(app.bench.session.stretches(), history, "nothing noted");
+    assert!(app.save_metadata() == saved, "nothing to save");
+    // Nor carries on (a test's Restart): the watch has been turned, even
+    // when turned back to where the take was heard (Norm 238).
+    assert!(!app.can_resume(), "the pick is for a new take");
+    key(&mut app, before.key().unwrap());
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.shown_position(), before, "turned back");
+    assert!(!app.can_resume(), "turned twice, still a new take");
+    key(&mut app, Position::CrownDown.key().unwrap());
+    follow_until_let_go(&mut app, None);
+    let turns = log.lock().unwrap().clone();
+    assert_eq!(turns.len(), 3, "{turns:?}");
+    assert_eq!(turns[2], "turn 9H", "{turns:?}");
+
+    app.bench.test.guided = Some(guided::Test::poise());
+    key(&mut app, Position::CrownLeft.key().unwrap());
+    assert_eq!(app.shown_position(), Position::CrownDown, "the test's");
+    assert_eq!(app.position_lock_words(), "The test sets the position.");
+    assert!(app.bench.test.card_turn.is_none());
+    assert_eq!(log.lock().unwrap().len(), 3, "nothing turned");
+
+    // The next take starts where the stand put the watch.
+    app.take_setup();
+    assert_eq!(
+        app.bench.take.position,
+        Position::CrownDown,
+        "the new take's"
+    );
+    assert_eq!(app.bench.take.next_position, None);
+}
+
+/// A pick held after Stop goes when a take is opened: the card shows the
+/// opened take's own position (Vernon 348 on #3263), and the microphone's
+/// setup kept for the next take has the pick (Walter 243).
+#[test]
+fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let log = Log::default();
+    open_fakes(&log);
+    let (mut app, _gone) = listening("opened");
+    app.stop_listening();
+    let before = app.bench.take.position;
+    assert_ne!(before, Position::CrownDown);
+    app.pick_position(Position::CrownDown);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.shown_position(), Position::CrownDown, "held");
+    let cfg = SynthConfig {
+        duration_s: 5.0,
+        ..Default::default()
+    };
+    let dir = std::env::temp_dir().join(format!("otg-card-opened-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("opened.wav");
+    timegrapher_core::audio::write_wav(&wav, &generate(&cfg, |_| 280.0, |_| 0.0)).unwrap();
+    app.start_batch(&wav);
+    assert_eq!(app.bench.take.next_position, None, "let go");
+    assert_eq!(
+        app.shown_position(),
+        app.bench.take.position,
+        "the take's own"
+    );
+    assert_ne!(app.shown_position(), Position::CrownDown);
+    // The next take starts where the stand put the watch (Walter 243).
+    let kept = app.bench.take.mic_setup.as_ref().map(|s| s.position);
+    assert_eq!(kept, Some(Position::CrownDown), "the next take's");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -13,6 +13,10 @@ pub(super) struct TakeSettings {
     /// numeric edits away from it retain the existing default-angle inference.
     pub(super) lift_context: (f64, bool),
     pub(super) position: Position,
+    /// The position picked on the Current Position card after Stop: the
+    /// next take's, where the stand turned the watch. The stopped take
+    /// keeps `position` (Walter 243 on #3263).
+    pub(super) next_position: Option<Position>,
     /// The beat rate the live engine had locked on to, to log a change.
     pub(super) locked_bph: Option<u32>,
     /// When the watch was last fully wound, for a Quick Listen (#1665).
@@ -106,6 +110,7 @@ impl Default for TakeSettings {
             lift_deg: DEFAULT_LIFT_DEG,
             lift_context: (DEFAULT_LIFT_DEG, false),
             position: Position::DialUp,
+            next_position: None,
             locked_bph: None,
             wind: Default::default(),
             average_s: timegrapher_core::live::DEFAULT_AVERAGE_S,
