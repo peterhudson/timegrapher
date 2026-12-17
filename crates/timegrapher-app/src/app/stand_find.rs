@@ -79,6 +79,24 @@ impl Finds {
         self.running.is_some()
     }
 
+    /// A Find running that never answers, in a test.
+    #[cfg(test)]
+    pub(super) fn held() -> Finds {
+        let (_tx, rx) = mpsc::channel();
+        let running = Running {
+            rx,
+            stands: Vec::new(),
+            mics: Vec::new(),
+            ids: Vec::new(),
+            names: Vec::new(),
+            got: Vec::new(),
+        };
+        Finds {
+            running: Some(running),
+            ..Finds::default()
+        }
+    }
+
     /// The stand Find is moving now, if it is running.
     pub(super) fn moving(&self) -> Option<&StandId> {
         let run = self.running.as_ref()?;

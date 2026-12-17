@@ -283,6 +283,12 @@ impl StandSetup {
         sheet
     }
 
+    /// Set Up opening, with no thread behind it, in a test.
+    #[cfg(test)]
+    pub(super) fn opening(title: &str) -> StandSetup {
+        StandSetup::new(title.into()).0
+    }
+
     /// Set Up opening, and the thread's ends of its two channels.
     fn new(title: String) -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
         let (asks, asked) = mpsc::channel();
