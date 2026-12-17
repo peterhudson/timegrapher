@@ -509,7 +509,10 @@ mod tests {
         let mut h = ear.heard(48_000);
         tap.push(&line(4800, at));
         let first = rms(&play(&mut h, 4800));
-        assert!(first < 0.05 * raw, "the first 0.1 s heard: {first} of {raw}");
+        assert!(
+            first < 0.05 * raw,
+            "the first 0.1 s heard: {first} of {raw}"
+        );
     }
 
     /// Letting go of the ear stops it: the output plays silence at once,
