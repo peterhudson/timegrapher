@@ -355,22 +355,31 @@ fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
         to_s: 640.0,
     }];
     let s = until::spans(&visits, 3, 300.0, &pauses, 2000.0);
-    let got: Vec<(&str, f64, f64, bool)> = s
+    // Each visit begins (visit_s) before its Settle.
+    let got: Vec<(&str, f64, f64, f64, bool)> = s
         .iter()
-        .map(|s| (s.position.as_str(), s.from_s, s.to_s, s.whole))
+        .map(|s| (s.position.as_str(), s.visit_s, s.from_s, s.to_s, s.whole))
         .collect();
     assert_eq!(
         got,
         [
-            ("DU", 20.0, 320.0, true),
-            ("CL", 350.0, 500.0, false),
-            ("CR", 530.0, 830.0, false)
+            ("DU", 0.0, 20.0, 320.0, true),
+            ("CL", 330.0, 350.0, 500.0, false),
+            ("CR", 510.0, 530.0, 830.0, false)
         ]
     );
-    // One position: its one visit's whole stretches after the Settle.
+    // One position: its one visit's whole stretches after the Settle, the
+    // first begun with the visit, each later one where it is read.
     let one = until::spans(&[v("CL", 0.0, None)], 1, 300.0, &pauses, 1000.0);
-    let got: Vec<(f64, bool)> = one.iter().map(|s| (s.from_s, s.whole)).collect();
-    assert_eq!(got, [(20.0, true), (320.0, false), (620.0, false)]);
+    let got: Vec<(f64, f64, bool)> = one.iter().map(|s| (s.visit_s, s.from_s, s.whole)).collect();
+    assert_eq!(
+        got,
+        [
+            (0.0, 20.0, true),
+            (320.0, 320.0, false),
+            (620.0, 620.0, false)
+        ]
+    );
 }
 
 #[test]
