@@ -64,8 +64,7 @@ pub const STATIONS: &[&str] = &[
      serves one station: another station's is greyed out in the menu.",
     "- A station's name is yours to change. Empty, it is called by its number.",
     "- Its colour is yours to pick, beside its name: put tape of that colour on its stand. \
-     Its icon is a stand with servos once one is paired; else click it to switch Mic Stand \
-     and Cradle Mic.",
+     Its icon is a mic stand with servos once a servo stand is paired, else a mic stand.",
     "- Remove Station forgets its name and microphone choice. Nothing recorded is touched.",
     "- Each station listens in its own tab. + in the row of tabs opens a station's tab.",
     "## Finding Microphones",

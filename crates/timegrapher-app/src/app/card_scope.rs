@@ -26,6 +26,9 @@ fn open_mic(mic: &str) -> recording::inputs::OpenAway {
 pub(crate) struct CardScopes {
     pub(super) opener: Opener,
     cards: Vec<Option<CardScope>>,
+    /// The selected card while Settings › Stations is open (#3258): the
+    /// headphones hear its microphone.
+    selected: Option<usize>,
 }
 
 impl Default for CardScopes {
@@ -33,11 +36,17 @@ impl Default for CardScopes {
         CardScopes {
             opener: open_mic,
             cards: Vec::new(),
+            selected: None,
         }
     }
 }
 
 impl CardScopes {
+    /// The input station `i`'s card opened itself, while it listens.
+    pub(super) fn own(&self, i: usize) -> Option<&Capture> {
+        self.cards.get(i)?.as_ref()?.own.as_ref()
+    }
+
     /// A bench's sound, `x` at `rate`, for the card `card` names
     /// ([`TimegrapherApp::scope_card`]), while that card listens.
     pub(super) fn hear(&mut self, card: Option<(usize, bool)>, rate: u32, x: &[f32]) {
@@ -87,6 +96,7 @@ impl TimegrapherApp {
     /// listening, every station with a microphone chosen listens for its
     /// card; otherwise none does.
     pub(super) fn follow_scopes(&mut self, ctx: &egui::Context) {
+        self.follow_selection();
         let open = self.settings_tab == Some(Tab::Stations) && self.find_listens_why().is_none();
         if !open {
             self.scopes.cards.clear();
@@ -100,6 +110,31 @@ impl TimegrapherApp {
         if self.scopes.cards.iter().any(Option::is_some) {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
+    }
+
+    /// One card selected while Stations is open (#3258): opening it
+    /// selects the station whose tab is on show (a take's own tab: the
+    /// first); leaving it lets the selection go.
+    fn follow_selection(&mut self) {
+        let last = self.stations.len().saturating_sub(1);
+        self.scopes.selected = match self.settings_tab == Some(Tab::Stations) {
+            false => None,
+            true => Some(
+                (self.scopes.selected)
+                    .unwrap_or_else(|| self.shown_station().unwrap_or(0))
+                    .min(last),
+            ),
+        };
+    }
+
+    /// The selected station card, while Settings › Stations is open.
+    pub(super) fn selected_card(&self) -> Option<usize> {
+        self.scopes.selected
+    }
+
+    /// Select station `i`'s card.
+    pub(super) fn select_card(&mut self, i: usize) {
+        self.scopes.selected = Some(i);
     }
 
     /// Station `i`'s card: fed by its bench while that listens, else its
@@ -129,7 +164,12 @@ impl TimegrapherApp {
         if let Some(done) = card.opening.as_ref().and_then(Away::answer) {
             card.opening = None;
             match done.and_then(|r| r) {
-                Ok(c) => card.own = Some(c),
+                Ok(c) => {
+                    // What the headphones hear of it, filtered as its
+                    // switch says (#3258).
+                    c.set_usb_whine(whine_on);
+                    card.own = Some(c);
+                }
                 Err(e) => card.fault = Some(e),
             }
         }

@@ -622,19 +622,18 @@ fn a_check_tile_is_never_paired_at_once() {
     assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
 }
 
-/// A cradle's microphone is never offered to Find: nothing sits it on a
-/// stand.
+/// Every station's microphone is offered to Find: no station is
+/// skipped for its kind, as none has one (#3258).
 #[test]
-fn a_cradles_microphone_is_not_offered() {
+fn every_stations_microphone_is_offered() {
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
     let c = app.add_station_on(Some("mic-c".into()));
-    app.stations[c].cradle = true;
     let mics: Vec<Mic> = app
         .find_mics(&[], false)
         .into_iter()
         .map(|(m, _)| m)
         .collect();
-    assert_eq!(mics, [Mic::Station(0)]);
+    assert_eq!(mics, [Mic::Station(0), Mic::Station(c)]);
 }
 
 /// Pair and Set Up sets up the first tile's stand first, then the next.

@@ -290,9 +290,6 @@ pub struct Station {
         deserialize_with = "kept"
     )]
     pub colour: Option<Tape>,
-    /// Its microphone is a cradle, not on a stand (#3225): only its icon.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub cradle: bool,
 }
 
 /// A station's colour (#3225), named for common electrical tape so a
@@ -397,7 +394,6 @@ impl Station {
             stand: None,
             panes: None,
             colour: None,
-            cradle: false,
         }
     }
 }
@@ -635,5 +631,20 @@ mod tests {
         }
         let older: Older = serde_json::from_value(kept).unwrap();
         assert_eq!((older.poise_views, older.poise_info), ([true, false], true));
+    }
+
+    /// Settings kept while a station had a Kind still read whole: the
+    /// `cradle` key is passed over, the station's other choices kept
+    /// (#3258).
+    #[test]
+    fn a_station_kept_as_a_cradle_still_reads() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        let mut named = serde_json::to_value(Station::named(2)).unwrap();
+        named["name"] = "Bench Left".into();
+        named["cradle"] = true.into();
+        v["stations"] = serde_json::json!([Station::named(1), named]);
+        let s: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(s.stations.len(), 2);
+        assert_eq!(s.stations[1].name, "Bench Left");
     }
 }

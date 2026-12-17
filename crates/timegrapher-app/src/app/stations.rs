@@ -74,7 +74,6 @@ impl TimegrapherApp {
             s.name == Station::default().name
                 && s.stand.is_none()
                 && s.colour.is_none_or(|c| c == Tape::ALL[0])
-                && !s.cradle
         };
         match kept.as_slice() {
             [only] if plain(only) => (first, Vec::new()),
@@ -122,14 +121,12 @@ impl TimegrapherApp {
         }
     }
 
-    /// Station `i`'s icon (#3225): the stand with servos once a stand is
-    /// paired, else its Kind.
+    /// Station `i`'s icon (#3225), picked by the app (#3258): the stand
+    /// with servos once a stand is paired, else a mic stand.
     pub(super) fn station_icon(&self, i: usize) -> theme::Icon {
-        let s = &self.stations[i];
-        match (s.stand.is_some(), s.cradle) {
-            (true, _) => theme::Icon::ServoStand,
-            (false, true) => theme::Icon::Cradle,
-            (false, false) => theme::Icon::MicStand,
+        match self.stations[i].stand.is_some() {
+            true => theme::Icon::ServoStand,
+            false => theme::Icon::MicStand,
         }
     }
 
@@ -530,25 +527,22 @@ mod tests {
         assert_eq!(back.bench.recording.device.as_deref(), Some("coreaudio:a"));
     }
 
-    /// A station's icon is the stand with servos once a stand is paired,
-    /// whatever its Kind; else its Kind's, a mic stand until it is set to
-    /// a cradle (#3225).
+    /// A station's icon is picked by pairing alone (#3258): the stand
+    /// with servos once a stand is paired, a mic stand before and after.
     #[test]
-    fn a_stations_icon_is_its_paired_stand_then_its_kind() {
+    fn a_stations_icon_is_its_paired_stand_else_a_mic_stand() {
         let mut app = three();
         assert_eq!(app.station_icon(0), theme::Icon::MicStand);
-        app.stations[0].cradle = true;
-        assert_eq!(app.station_icon(0), theme::Icon::Cradle);
         app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));
         assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
-        app.stations[0].cradle = false;
-        assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
+        app.stations[0].stand = None;
+        assert_eq!(app.station_icon(0), theme::Icon::MicStand);
     }
 
     /// A new station takes the first colour no station has, in tape
     /// order, red late; stations kept before colours take theirs so at
-    /// launch. A colour and a Kind picked are kept, the first station's
-    /// too while it is the only one (#3225).
+    /// launch. A colour picked is kept, the first station's too while it
+    /// is the only one (#3225).
     #[test]
     fn a_new_station_takes_the_first_colour_no_station_has() {
         let mut app = three();
@@ -568,24 +562,18 @@ mod tests {
         let colours: Vec<Option<Tape>> = back.stations.iter().map(|s| s.colour).collect();
         let want = [Tape::Blue, Tape::Orange, Tape::Green, Tape::Violet];
         assert_eq!(colours, want.map(Some));
-        // The only station, its colour or its Kind picked, each alone,
-        // is kept so; left as it was, it is kept in the older keys.
-        let kept = |colour: Tape, cradle: bool| {
+        // The only station, its colour picked, is kept so; left as it
+        // was, it is kept in the older keys.
+        let kept = |colour: Tape| {
             let mut app = three();
             app.stations[0].colour = Some(colour);
-            app.stations[0].cradle = cradle;
             let kept = app.settings();
             let mut back = three();
             back.apply_settings(kept.clone());
-            (
-                kept.stations.len(),
-                back.stations[0].colour,
-                back.stations[0].cradle,
-            )
+            (kept.stations.len(), back.stations[0].colour)
         };
-        assert_eq!(kept(Tape::Blue, false), (0, Some(Tape::Blue), false));
-        assert_eq!(kept(Tape::Orange, false), (1, Some(Tape::Orange), false));
-        assert_eq!(kept(Tape::Blue, true), (1, Some(Tape::Blue), true));
+        assert_eq!(kept(Tape::Blue), (0, Some(Tape::Blue)));
+        assert_eq!(kept(Tape::Orange), (1, Some(Tape::Orange)));
     }
 
     /// A station set to Black is drawn in the text colour in the dark

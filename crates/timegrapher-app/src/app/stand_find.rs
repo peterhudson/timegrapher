@@ -135,7 +135,7 @@ impl TimegrapherApp {
             let s = &self.stations[i];
             let free = s.stand.as_ref().is_none_or(|id| checking.contains(id));
             let mic = self.station_mic(i)?;
-            (free && !s.cradle && (listening || !self.station_taking(i)))
+            (free && (listening || !self.station_taking(i)))
                 .then(|| (Mic::Station(i), mic.to_string()))
         });
         let offered = (capture::choices(&self.bench.recording.devices).into_iter())

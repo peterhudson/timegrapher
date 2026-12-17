@@ -190,30 +190,136 @@ fn the_cards_are_three_two_and_one_across() {
     );
 }
 
-/// A cradle's card has no Stand part, while a station with a servo stand
-/// paired shows its stand; the icon switches Mic Stand and Cradle Mic
-/// only while no stand is paired.
+/// A pointer resting at `at` in a window `w` by `h`, hovers shown at
+/// once; the last frame's output. In a fresh window, settled first:
+/// egui holds a hover back after a click.
+fn hovered(app: &mut TimegrapherApp, at: egui::Pos2, (w, h): (f32, f32)) -> egui::FullOutput {
+    let ctx = &themed();
+    settled(app, ctx, w, h);
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let mut out = None;
+    for _ in 0..3 {
+        out = Some(
+            ctx.run(sized(w, h, vec![egui::Event::PointerMoved(at)]), |ctx| {
+                app.settings_window(ctx);
+                theme::popups_above_dialogs(ctx);
+            }),
+        );
+    }
+    out.unwrap()
+}
+
+/// Every card shows its Stand part while stands are shown, and its icon
+/// is picked by pairing and is no button: its hover says what it shows
+/// (#3258).
 #[test]
-fn a_cradle_card_has_no_stand_part() {
+fn every_card_has_its_stand_part_and_its_icon_is_no_button() {
     let ctx = themed();
     let mut app = three();
     app.add_station();
     app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));
-    app.stations[1].cradle = true;
-    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
-    assert_eq!(placed(&out, "Stand").len(), 1, "{}", painted_text(&out));
-    // Station 2's icon, left of its name, switches it back to Mic Stand.
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    assert_eq!(placed(&out, "Stand").len(), 2, "{}", painted_text(&out));
+    // Station 2's icon, left of its name: its hover, and a click there
+    // changes nothing.
     let state = placed(&out, "Not listening")[1];
     let icon = egui::pos2(state.left() - 12.0 - 16.0, state.top() - 4.0);
-    click(&mut app, &ctx, icon, (2560.0, 1440.0));
-    assert!(!app.stations[1].cradle, "switched to Mic Stand");
-    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
-    assert_eq!(placed(&out, "Stand").len(), 2, "{}", painted_text(&out));
-    // Station 1's, paired, doesn't switch.
+    let text = painted_text(&hovered(&mut app, icon, size));
+    assert!(text.contains(UNPAIRED_HINT), "{text}");
+    let before = app.stations.clone();
+    click(&mut app, &ctx, icon, size);
+    assert_eq!(app.stations, before);
+    assert_eq!(app.station_icon(1), theme::Icon::MicStand);
+    // Station 1's, paired.
     let state = placed(&out, "Not listening")[0];
     let icon = egui::pos2(state.left() - 12.0 - 16.0, state.top() - 4.0);
-    click(&mut app, &ctx, icon, (2560.0, 1440.0));
-    assert!(!app.stations[0].cradle);
+    let text = painted_text(&hovered(&mut app, icon, size));
+    assert!(text.contains(PAIRED_HINT), "{text}");
+}
+
+/// The pencil after a station's name selects the whole name, so what is
+/// typed next replaces it; it hides while the name is edited (#3258).
+#[test]
+fn the_pencil_selects_the_name_to_type_over() {
+    let ctx = themed();
+    let mut app = three();
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Station 1")[0];
+    let pencil = egui::pos2(name.right() + 6.0 + 7.0, name.center().y);
+    let text = painted_text(&hovered(&mut app, pencil, size));
+    assert!(text.contains(NAME_HINT), "{text}");
+    click(&mut app, &ctx, pencil, size);
+    let _ = ctx.run(
+        sized(size.0, size.1, vec![egui::Event::Text("Bench".into())]),
+        |ctx| app.settings_window(ctx),
+    );
+    assert_eq!(app.stations[0].name, "Bench");
+}
+
+/// Opening Stations selects the card of the station whose tab is on
+/// show; a click on another card selects that one; leaving lets the
+/// selection go (#3258).
+#[test]
+fn the_selected_card_starts_on_the_tab_on_show_and_follows_a_click() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.show_bench(1);
+    app.settings_tab = Some(Tab::Stations);
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    assert_eq!(app.selected_card(), Some(1));
+    // Its headphones mark shows on the selected card alone.
+    let state = placed(&out, "Not listening");
+    let mark = |s: egui::Rect| egui::pos2(s.right() + 8.0 + 7.0, s.center().y);
+    let text = painted_text(&hovered(&mut app, mark(state[1]), size));
+    assert!(text.contains(HEADPHONES_OFF_HINT), "{text}");
+    let text = painted_text(&hovered(&mut app, mark(state[0]), size));
+    assert!(!text.contains(HEADPHONES_OFF_HINT), "{text}");
+    // A click on Station 1's card's words selects it.
+    click(&mut app, &ctx, state[0].center(), size);
+    assert_eq!(app.selected_card(), Some(0));
+    app.settings_tab = None;
+    settled(&mut app, &ctx, size.0, size.1);
+    assert_eq!(app.selected_card(), None);
+    // Opened again: the tab on show's card.
+    app.settings_tab = Some(Tab::Stations);
+    settled(&mut app, &ctx, size.0, size.1);
+    assert_eq!(app.selected_card(), Some(1));
+}
+
+/// The selected card's headphones mark switches the headphones, its
+/// hover saying which way; greyed on a station with no microphone
+/// (#3258).
+#[test]
+fn the_selected_cards_headphones_mark_switches_the_headphones() {
+    let ctx = themed();
+    let mut app = three();
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let s = placed(&out, "Not listening")[0];
+    let mark = egui::pos2(s.right() + 8.0 + 7.0, s.center().y);
+    click(&mut app, &ctx, mark, size);
+    assert!(app.bench.recording.hearing.on);
+    let text = painted_text(&hovered(&mut app, mark, size));
+    assert!(text.contains(HEADPHONES_ON_HINT), "{text}");
+    click(&mut app, &ctx, mark, size);
+    assert!(!app.bench.recording.hearing.on);
+    // No microphone: greyed, and a click does nothing.
+    app.bench.recording.device = None;
+    click(&mut app, &ctx, mark, size);
+    assert!(!app.bench.recording.hearing.on);
+    let text = painted_text(&hovered(&mut app, mark, size));
+    assert!(
+        text.contains("Choose this station's microphone first"),
+        "{text}"
+    );
 }
 
 /// Show Every Input and Rescan are the microphone menu's last items, and

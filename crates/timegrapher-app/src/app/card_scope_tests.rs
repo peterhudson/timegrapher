@@ -314,6 +314,57 @@ fn switching_the_whine_on_with_the_page_open_starts_its_countdown() {
     assert!(text.contains(&finding), "{text}");
 }
 
+/// With the headphones on, Stations open hears the selected card's
+/// microphone: its bench's while its station listens, else the card's
+/// own; Done goes back to the bench on show's (#3258).
+#[test]
+fn the_headphones_hear_the_selected_card_and_go_back_on_done() {
+    use super::recording::hearing::Heard;
+    let ctx = themed();
+    let mut app = bench_of_three();
+    let base = std::env::temp_dir().join(format!("otg-card-ears-{}", std::process::id()));
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let (capture, _tx) = quiet_input(&base);
+    app.bench.recording.capture = Some(capture);
+    app.bench.recording.hearing.on = true;
+    let opens = || super::recording::hearing::OPENS.with(std::cell::Cell::get);
+    app.settings_tab = None;
+    shown(&mut app, &ctx, 1);
+    app.tend_hearing();
+    let before = opens();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(0)));
+    // Opened on the tab on show's card: the same microphone, not opened
+    // again.
+    app.settings_tab = Some(Tab::Stations);
+    shown(&mut app, &ctx, 2);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(0)));
+    assert_eq!(opens(), before);
+    // Station 2 selected: its card's own microphone.
+    app.select_card(1);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Card(1)));
+    assert!(app.bench.recording.hearing.playing());
+    assert_eq!(opens(), before + 1);
+    // Station 3 has none: nothing heard.
+    app.select_card(2);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), None);
+    assert!(!app.bench.recording.hearing.playing());
+    // Done: the bench on show again.
+    app.settings_tab = None;
+    shown(&mut app, &ctx, 1);
+    app.tend_hearing();
+    assert_eq!(app.heard_from(), Some(Heard::Bench(0)));
+    assert!(app.bench.recording.hearing.playing());
+    assert_eq!(opens(), before + 2);
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn find_listening_lets_every_card_go() {
     let ctx = themed();
