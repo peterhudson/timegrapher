@@ -105,6 +105,12 @@
      "constants": 54,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/stand_pairing.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/station_card.rs": {
      "bounds": 1,
      "comparisons": 0,
