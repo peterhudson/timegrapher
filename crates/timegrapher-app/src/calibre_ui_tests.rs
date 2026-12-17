@@ -1936,7 +1936,9 @@ fn the_floors_hold_at_settings_page_in_a_1600_window() {
         .fold(f32::MIN, f32::max);
     let table = title - pad - DETAIL_GAP - page.left();
     // The spec's floors, written out so a changed constant fails here.
-    assert!(table >= 629.5, "table {table}");
+    // Its columns want less: the table is its floor exactly, so a wider
+    // gap beside it shows too (Vernon on #3242).
+    assert!((table - 630.0).abs() < 0.5, "table {table}");
     c.search = "HZ2B00A".into();
     c.selected = Some("Hangzhou HZ2B00A".into());
     let (seen, page) = settings_page_at(&ctx, &mut c, size);
