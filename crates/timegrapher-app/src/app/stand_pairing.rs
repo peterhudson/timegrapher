@@ -847,7 +847,11 @@ fn find_levels(ui: &mut egui::Ui, levels: &[(String, Option<f64>)], w: f32) {
     let pal = *theme::pal(ui);
     for (name, peak) in levels {
         ui.add_space(4.0);
-        ui.label(RichText::new(name).size(12.0).color(pal.text_secondary));
+        ui.label(
+            RichText::new(name)
+                .size(theme::CAPTION_PT)
+                .color(pal.text_secondary),
+        );
         super::settings_pane::level_bar(ui, w, 10.0, *peak);
     }
 }
