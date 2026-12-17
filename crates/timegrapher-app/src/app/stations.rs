@@ -53,8 +53,8 @@ impl TimegrapherApp {
     }
 
     /// The first station's bench's panes as the settings keep them; while
-    /// it has no bench, as its bench had them when its tab closed (#1862,
-    /// M8), else the bench on show's.
+    /// it has no bench yet (before the first frame adds its tab), as the
+    /// station keeps them, else the bench on show's.
     pub(super) fn first_panes(&self) -> PaneSettings {
         match (self.bench_of_station(0), &self.stations[0].panes) {
             (Some(b), _) => b.panes_view.kept(),
@@ -237,11 +237,21 @@ impl TimegrapherApp {
         new
     }
 
-    /// Remove station `i`, unless a bench listens for it or it is the
-    /// only one.
+    /// Why no station may be removed now, if none may: it is the only
+    /// one, or Find listens, keeping the stations it listens on by their
+    /// place (Walter 218). One rule for Remove Station's button, its
+    /// question and the removal (Vernon 350).
+    pub(super) fn remove_refused(&self) -> Option<String> {
+        match self.stations.len() < 2 {
+            true => Some("The only station stays".to_string()),
+            false => self.find_listens_why(),
+        }
+    }
+
+    /// Remove station `i`, unless a bench listens for it or
+    /// [`Self::remove_refused`] says why not.
     pub(super) fn remove_station(&mut self, i: usize) {
-        // Find keeps the stations it listens on by their place (Walter 218).
-        if self.station_has_bench(i) || self.stations.len() < 2 || self.stands.find.running() {
+        if self.station_has_bench(i) || self.remove_refused().is_some() {
             return;
         }
         applog::info(&format!("station removed: {}", self.station_title(i)));

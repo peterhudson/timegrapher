@@ -123,6 +123,12 @@
      "constants": 0,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/tabs.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/take_io.rs": {
      "bounds": 1,
      "comparisons": 2,
@@ -331,7 +337,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 90,
-    "constants": 122,
+    "constants": 123,
     "defaults": 2
    }
   },
