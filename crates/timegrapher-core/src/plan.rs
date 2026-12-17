@@ -1014,8 +1014,9 @@ pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
 /// reference (Norm 242 and Hugh 199 on #3272); `list` is the Positions
 /// Test's list. A visit is sure when every step before it has a known
 /// length: a test's positions or stops times its Settle and Each
-/// Position, a Cycle's hours, or its hours after the wind. None for every
-/// other step.
+/// Position, a Cycle's hours, or its hours after the wind. A visit counts
+/// from its start, before its Settle, as [`until::fall`] times it. None
+/// for every other step.
 pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Position> {
     let step = plan.steps.get(i)?;
     if !matches!(step.until(), Some(Until::FallenBy { .. })) {

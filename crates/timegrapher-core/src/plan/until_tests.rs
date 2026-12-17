@@ -53,6 +53,7 @@ fn read(step: usize, code: &str, from_h: f64, len_s: f64, amp: f64, rate: f64) -
     Read {
         step,
         position: p(code),
+        visit_unix: T0 + from_h * H,
         from_unix: T0 + from_h * H,
         to_unix: T0 + from_h * H + len_s,
         amplitude_deg: Some(amp),
@@ -653,4 +654,200 @@ fn steady_counts_a_round_with_a_position_twice_as_its_visits() {
         .collect();
     assert_eq!(next(&run, T0 + 3.0 * H, &reads), Next::End(0));
     assert_eq!(next(&run, T0 + 3.0 * H, &reads[..7]), Next::Running(0));
+}
+
+// Vernon 356 on #3281: each of these kills a mutant the cases above let
+// live.
+
+#[test]
+fn a_visit_cut_short_never_counts_toward_the_verticals_mean() {
+    let until = Until::VerticalsAtOrUnder { deg: 190.0 };
+    let run = run_at(vec![cycle(&VERT, until)], 0, 1.0, &VERT);
+    let now = T0 + 3.0 * H;
+    let mut reads = visits(
+        0,
+        &[("CU", 195.0), ("CD", 195.0), ("CL", 195.0), ("CR", 195.0)],
+        2.0,
+    );
+    assert_eq!(next(&run, now, &reads), Next::Running(0));
+    // CL again, cut by a pause at 150°: the mean stays 195°.
+    reads.push(Read {
+        whole: false,
+        ..read(0, "CL", 2.4, 300.0, 150.0, 0.0)
+    });
+    assert_eq!(next(&run, now, &reads), Next::Running(0));
+}
+
+#[test]
+fn a_visit_cut_short_never_counts_toward_the_poise_skip() {
+    let steps = vec![
+        cycle(&["CL", "CR"], Until::HoursAfterWind { h: 20.0 }),
+        Step::dynamic_poise(16),
+    ];
+    let mut run = run_at(steps, 0, 0.5, &["CL", "CR"]);
+    run.end(0, &utc(20.0), None).unwrap();
+    let mut reads = visits(
+        0,
+        &[("CL", 200.0), ("CR", 200.0), ("CL", 200.0), ("CR", 200.0)],
+        19.0,
+    );
+    // The latest visit of each, cut short, at 80°: not read.
+    for r in visits(0, &[("CL", 80.0), ("CR", 80.0)], 19.4) {
+        reads.push(Read { whole: false, ..r });
+    }
+    assert_eq!(next(&run, T0 + 20.0 * H, &reads), Next::Start(1));
+    // A later step whose verticals were all cut short read none: the
+    // latest step that read a whole one decides (here 140°, skipped).
+    let low: Vec<Read> = visits(0, &[("CL", 140.0), ("CR", 140.0)], 19.0)
+        .into_iter()
+        .chain(
+            visits(3, &[("CL", 250.0), ("CR", 250.0)], 19.5)
+                .into_iter()
+                .map(|r| Read { whole: false, ..r }),
+        )
+        .collect();
+    assert_eq!(
+        next(&run, T0 + 20.0 * H, &low),
+        Next::Skip {
+            step: 1,
+            mean_deg: 140.0
+        }
+    );
+}
+
+#[test]
+fn only_a_dynamic_poise_is_skipped() {
+    let steps = vec![
+        cycle(&VERT, Until::HoursAfterWind { h: 20.0 }),
+        cycle(&["DU"], Until::ForH { h: 1.0 }),
+    ];
+    let mut run = run_at(steps, 0, 0.5, &VERT);
+    run.end(0, &utc(20.0), None).unwrap();
+    let low = visits(
+        0,
+        &[("CU", 140.0), ("CD", 140.0), ("CL", 140.0), ("CR", 140.0)],
+        19.5,
+    );
+    assert_eq!(next(&run, T0 + 20.0 * H, &low), Next::Start(1));
+}
+
+#[test]
+fn a_cycle_with_one_vertical_reads_only_that_vertical() {
+    let until = Until::VerticalsAtOrUnder { deg: 190.0 };
+    let run = run_at(vec![cycle(&["DU", "CL"], until)], 0, 1.0, &["DU", "CL"]);
+    let reads = visits(
+        0,
+        &[
+            ("DU", 250.0),
+            ("CL", 185.0),
+            ("DU", 250.0),
+            ("CL", 185.0),
+            ("CL", 185.0),
+        ],
+        2.0,
+    );
+    assert_eq!(next(&run, T0 + 3.0 * H, &reads), Next::End(0));
+}
+
+#[test]
+fn steady_needs_two_windows_of_half_an_hour_each() {
+    let codes = ["DU", "CL"];
+    let run = run_at(vec![cycle(&codes, Until::Steady)], 0, 1.0, &codes);
+    // Two positions at 5 min each: a round is 10 min, flat.
+    let rounds = |n: usize| -> Vec<Read> {
+        (0..2 * n)
+            .map(|k| {
+                read(
+                    0,
+                    codes[k % 2],
+                    1.0 + k as f64 * 300.0 / H,
+                    300.0,
+                    250.0,
+                    1.0,
+                )
+            })
+            .collect()
+    };
+    let now = T0 + 5.0 * H;
+    assert_eq!(next(&run, now, &rounds(2)), Next::Running(0));
+    assert_eq!(next(&run, now, &rounds(5)), Next::Running(0));
+    // The latest 3 rounds (30 min) and the 3 before them.
+    assert_eq!(next(&run, now, &rounds(6)), Next::End(0));
+}
+
+/// Two positions at 15 min each from hour 1, exact in binary: the first
+/// round at `a` degrees and 0 s/d, the second at `b` and `rate` s/d.
+fn two_rounds(a: f64, b: f64, rate: f64) -> Vec<Read> {
+    (0..4)
+        .map(|k| {
+            let at = T0 + H + k as f64 * 900.0;
+            let (amp, r) = if k < 2 { (a, 0.0) } else { (b, rate) };
+            Read {
+                visit_unix: at,
+                from_unix: at,
+                to_unix: at + 900.0,
+                ..read(0, ["DU", "CL"][k % 2], 0.0, 0.0, amp, r)
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn steady_takes_a_drift_exactly_at_either_line() {
+    let codes = ["DU", "CL"];
+    let run = run_at(vec![cycle(&codes, Until::Steady)], 0, 1.0, &codes);
+    let now = T0 + 3.0 * H;
+    // Half an hour apart: 5° is 10°/h, 1 s/d is 2 s/d per hour.
+    assert_eq!(
+        next(&run, now, &two_rounds(250.0, 245.0, 0.0)),
+        Next::End(0)
+    );
+    assert_eq!(
+        next(&run, now, &two_rounds(250.0, 250.0, 1.0)),
+        Next::End(0)
+    );
+    // Just past either: not Steady.
+    assert_eq!(
+        next(&run, now, &two_rounds(250.0, 244.5, 0.0)),
+        Next::Running(0)
+    );
+    assert_eq!(
+        next(&run, now, &two_rounds(250.0, 250.0, 1.5)),
+        Next::Running(0)
+    );
+}
+
+#[test]
+fn the_editor_and_the_fall_time_a_reference_by_the_visits_start() {
+    // CL for 2 h, then DU CL until fallen 70°: DU's first visit begins at
+    // exactly 2 h, its Settle after that.
+    let steps = vec![
+        cycle(&["CL"], Until::ForH { h: 2.0 }),
+        cycle(&["DU", "CL"], Until::FallenBy { deg: 70.0 }),
+    ];
+    let run = run_at(steps, 1, 2.0, &["DU", "CL"]);
+    let list = [p("DU"), p("CL"), p("CR")];
+    assert_eq!(needs_reference(&run.plan, 1, &list), None);
+    let settled = |r: Read| Read {
+        from_unix: r.visit_unix + 20.0,
+        ..r
+    };
+    let reads: Vec<Read> = [
+        read(0, "CL", 0.5, 300.0, 280.0, 0.0),
+        read(0, "CL", 1.0, 300.0, 280.0, 0.0),
+        read(1, "DU", 2.0, 300.0, 300.0, 0.0),
+    ]
+    .into_iter()
+    .chain(visits(
+        1,
+        &[("DU", 220.0), ("CL", 200.0), ("DU", 220.0), ("CL", 200.0)],
+        20.0,
+    ))
+    .map(settled)
+    .collect();
+    assert_eq!(
+        next(&run, T0 + 21.0 * H, &reads),
+        Next::End(1),
+        "fallen 80°"
+    );
 }

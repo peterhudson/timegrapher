@@ -115,6 +115,10 @@ impl Until {
 pub struct Read {
     pub step: usize,
     pub position: Position,
+    /// When the visit began, before its Settle: the instant a full-wind
+    /// reference is timed by, as the editor's [`super::needs_reference`]
+    /// times it (Norm 244 on #3281).
+    pub visit_unix: f64,
     pub from_unix: f64,
     pub to_unix: f64,
     pub amplitude_deg: Option<f64>,
@@ -127,6 +131,9 @@ pub struct Read {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
     pub position: String,
+    /// When its visit began, before the Settle ([`Read::visit_unix`]); a
+    /// one-position stretch after the first begins where it is read.
+    pub visit_s: f64,
     pub from_s: f64,
     pub to_s: f64,
     pub whole: bool,
@@ -146,8 +153,9 @@ pub fn spans(
     end_s: f64,
 ) -> Vec<Span> {
     let paused = |a: f64, b: f64| pauses.iter().any(|p| p.from_s < b && p.to_s > a);
-    let span = |v: &Visit, a: f64, b: f64, whole: bool| Span {
+    let span = |v: &Visit, at: f64, a: f64, b: f64, whole: bool| Span {
         position: v.position.clone(),
+        visit_s: at,
         from_s: a,
         to_s: b,
         whole: whole && !paused(a, b),
@@ -156,13 +164,14 @@ pub fn spans(
     for v in visits {
         let a = v.measure_from_s;
         match v.to_s {
-            Some(b) if b > a => out.push(span(v, a, b, b - a >= each_s)),
+            Some(b) if b > a => out.push(span(v, v.from_s, a, b, b - a >= each_s)),
             Some(_) => {}
             None if positions == 1 && each_s > 0.0 => {
                 let n = ((end_s - a) / each_s).floor().max(0.0) as usize;
                 out.extend((0..n).map(|j| {
                     let from = a + j as f64 * each_s;
-                    span(v, from, from + each_s, true)
+                    let at = if j == 0 { v.from_s } else { from };
+                    span(v, at, from, from + each_s, true)
                 }));
             }
             None => {}
@@ -306,7 +315,8 @@ pub enum Fall {
 /// How far `positions` have fallen from full wind, for a run wound at
 /// `wound_unix`, at `now_unix` (Norm 242 on #3272, ruling 2). A
 /// position's reference is the mean of its first ⌈3/k⌉ whole visits
-/// after the wind, from any step, counting only those begun within
+/// after the wind, from any step, counting only those whose visit
+/// ([`Read::visit_unix`]) began within
 /// [`FULL_WIND_REF_H`] of it (Norm 244 on #3281): fewer while that time
 /// lasts is not yet read; after it, the visits there are, at least one.
 /// Now is its latest ⌈3/k⌉. Never a reference made from a later visit.
@@ -320,7 +330,7 @@ pub fn fall(positions: &[Position], reads: &[Read], wound_unix: f64, now_unix: f
         let reference: Vec<f64> = reads
             .iter()
             .filter(|r| r.whole && r.position == p)
-            .filter(|r| r.from_unix >= wound_unix && r.from_unix <= limit)
+            .filter(|r| r.visit_unix >= wound_unix && r.visit_unix <= limit)
             .filter_map(amplitude)
             .take(m)
             .collect();

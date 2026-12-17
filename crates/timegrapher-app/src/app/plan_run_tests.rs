@@ -836,8 +836,9 @@ fn five_steps() -> Plan {
 /// The watch heard (21,600 bph, 280°) for `ticks_s` seconds, then nothing
 /// for `silent_s`, sent on the take's input a second at a time; after each
 /// second the run's beats are read as the window reads them and the plan
-/// ticks at `now`. Stops once the run has ended in the silence. Gives the
-/// stand's turns as they stood when the silence began.
+/// ticks at `now`, a second later each second. Stops once the run has
+/// ended in the silence. Gives the stand's turns as they stood when the
+/// silence began.
 fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     let tx = b.input.clone().expect("the run-down's input");
     let cfg = SynthConfig {
@@ -869,7 +870,7 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
         assert!(b.app.heard_s() >= to, "second {k} not taken in");
         b.app.bench.recording.audio_at = Some(Instant::now());
         b.app.reserve_follow();
-        b.app.plan_tick_at(now);
+        b.app.plan_tick_at(now + k as f64);
         // The stand's thread answers a turn at once; it is taken in on the
         // next second's read.
         std::thread::sleep(std::time::Duration::from_millis(3));
@@ -1457,4 +1458,91 @@ fn a_copy_that_only_reads_the_library_starts_no_plan() {
     let runs = b.watch_dir.join(store::RUNS);
     let written = std::fs::read_dir(&runs).map_or(0, |d| d.count());
     assert_eq!(written, 0, "nothing in {}", runs.display());
+}
+
+/// A plan of a Cycle through the six for `h` hours, then a Positions Test.
+fn six_for(h: f64) -> Plan {
+    Plan {
+        name: "Six For".into(),
+        steps: vec![
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h }),
+            Step::positions_test(Wind::FullWind),
+        ],
+    }
+}
+
+/// A Cycle through the six for 1 h runs as the Power Reserve Test and
+/// ends when its hour is up: its take kept, and the next step starts
+/// (Vernon 356 on #3281, ask 8a).
+#[test]
+fn a_cycle_for_an_hour_ends_at_the_hour_and_the_next_step_starts() {
+    let mut b = bench("six-hour", &[six_for(1.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 70, 0, T0);
+    assert!(b.app.reserve_running(), "still running before the hour");
+    b.until_within(T0 + H, "the cycle kept its take", 120, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    });
+    assert!(!b.run().steps[0].watch_stopped);
+    assert_eq!(run_down_results(&b, 0).ending, Ending::ByHand);
+    b.until(T0 + H, "the Positions Test began", |a| a.guided_running());
+    assert_eq!(b.app.plan_step(), Some(1));
+}
+
+/// The watch stopping in a Cycle until its 12 h are up ends the plan: the
+/// row says when, to the last beat, and the next step never starts
+/// (Vernon 356, ask 8b; Walter 250 on #3281).
+#[test]
+fn a_watch_stopping_in_a_cycle_for_hours_ends_the_plan_at_its_last_beat() {
+    let mut b = bench("six-stops", &[six_for(12.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    // Heard until 3 h after the wind, then silent.
+    let from = T0 + 3.0 * H - 70.0;
+    hear_run(&mut b, 70, 700, from);
+    let end = from + 770.0;
+    b.until_within(end, "the cycle kept its take", 120, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    });
+    assert!(!b.app.plan_running_at(end), "the plan is done");
+    let run = b.run();
+    assert!(run.steps[0].watch_stopped);
+    let row = |i| plan::words::row_state(plan::row_state(run, i, end).unwrap());
+    assert_eq!(row(0), "Stopped at 3.0 h, before its 12 h were up");
+    assert_eq!(row(1), "Never starts: the plan ends when the watch stops");
+}
+
+/// A Cycle of Dial Up until it stops runs as the Power Reserve Test
+/// through Dial Up alone, the stand turning the watch there first
+/// (Vernon 356, ask 8c).
+#[test]
+fn a_cycle_of_one_position_until_it_stops_turns_the_watch_there_first() {
+    let plan = Plan {
+        name: "DU Down".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::One("DU".into()),
+            plan::Until::Stops,
+        )],
+    };
+    let mut b = bench("du-down", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    for _ in 0..5000 {
+        b.app.reserve_follow();
+        b.app.poll();
+        b.app.plan_tick_at(T0);
+        if !b.turns().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(b.turns(), [turn(Position::DialUp)]);
+    assert_eq!(b.run().positions(0), [CorePosition::CH]);
+    assert!(b.app.reserve_running());
+    assert!(!b.app.guided_running(), "not a hold");
 }
