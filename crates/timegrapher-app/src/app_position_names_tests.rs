@@ -95,6 +95,42 @@ fn the_card_names_positions_as_chosen_and_each_code_fits() {
     }
 }
 
+/// In Hour Down at 2560 the six-button card is taller than a readings
+/// card by its wrapped row, so the rows don't run up into the name above
+/// them (Vernon 346 on #3254).
+#[test]
+fn the_card_grows_by_its_wrapped_row() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.position_names = Names::HourDown;
+    let found = sized(&mut app, &ctx, 2560.0);
+    assert_eq!(
+        app.readings_card_h(&ctx),
+        theme::READINGS_CARD_H + theme::CONTROL_H + super::listen_card::POSITION_TEN_GAP
+    );
+    let at = |t: &str| {
+        found
+            .iter()
+            .filter(|(x, _, _)| x == t)
+            .map(|(_, r, _)| *r)
+            .max_by(|a, b| a.center().y.total_cmp(&b.center().y))
+            .unwrap_or_else(|| panic!("{t}: {found:?}"))
+    };
+    let (name, top_row) = (at("Dial Up"), at("9 Down"));
+    assert!(name.bottom() < top_row.top(), "{name:?} over {top_row:?}");
+}
+
+/// The strip's track as the app builds it names a stretch by its label and
+/// tags it by core's tag: "9" for 9 Down (Vernon 346 on #3254).
+#[test]
+fn the_strip_track_is_tagged_by_the_hour_alone() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.position_names = Names::HourDown;
+    app.bench.take.position = Position::CrownUp;
+    let (track, _) = app.strip_tracks();
+    assert_eq!((track[0].2, track[0].3), ("9 Down", "9"));
+}
+
 /// The texts one frame of the whole window draws at `w` × 800, each with
 /// where it is drawn and the size it is set at, points.
 fn sized(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, egui::Rect, f32)> {

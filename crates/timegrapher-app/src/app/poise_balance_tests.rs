@@ -1611,7 +1611,10 @@ fn hour_down_names_the_trial_and_two_test_words_with_no_h() {
     // The Balance view's share hover.
     assert_eq!(share_words(Some(&c), Names::Crown), c.text);
     let hover = share_words(Some(&c), Names::HourDown);
-    assert!(!h_code(&hover) && hover.contains(" Down ("), "{hover}");
+    assert!(
+        !h_code(&hover) && hover.contains("hangs lowest in 10:30 Down."),
+        "{hover}"
+    );
     // Record Trial…'s Where, as the dialog draws it.
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let ctx = themed();

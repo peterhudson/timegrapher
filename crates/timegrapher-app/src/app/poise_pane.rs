@@ -44,6 +44,11 @@ pub const POISE_VIEWS: [bool; 3] = [true, false, true];
 /// The picture's height, points, and the width below which it goes over
 /// the table rather than beside it (Hugh, #1499).
 const PICTURE_H: f32 = 300.0;
+/// The least the Plot shrinks to where the pane is shorter than
+/// [`PICTURE_H`], so its hours stay in the pane (Walter 241 on #3254),
+/// points. The Dial and the Balance keep [`PICTURE_H`]: their names need
+/// the room.
+const PLOT_FLOOR: f32 = 270.0;
 const PICTURE_MIN_W: f32 = 320.0;
 /// The plot's height to its width at most, as in Hugh's spec.
 const PLOT_ASPECT: f32 = 0.5;
@@ -818,7 +823,7 @@ fn picture_block(
                     ui.add_space(gap - ui.spacing().item_spacing.x);
                 }
                 let size = match view {
-                    PoiseView::Plot => Vec2::new(plot_w, d),
+                    PoiseView::Plot => Vec2::new(plot_w, d.min(room).max(PLOT_FLOOR)),
                     _ => Vec2::splat(d),
                 };
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -885,14 +890,14 @@ fn stacked(views: &[PoiseView], w: f32, share: f32) -> (Vec<(PoiseView, Vec2)>, 
     let sized: Vec<(PoiseView, Vec2)> = views
         .iter()
         .map(|&view| {
-            // The room left in the pane, never under PICTURE_H; the dial
-            // and the balance never taller than wide, the plot half as
-            // tall.
-            let tallest = match view {
-                PoiseView::Plot => w * PLOT_ASPECT,
-                _ => w,
+            // The room left in the pane, never under PICTURE_H (the plot
+            // PLOT_FLOOR); the dial and the balance never taller than wide,
+            // the plot half as tall.
+            let (tallest, floor) = match view {
+                PoiseView::Plot => (w * PLOT_ASPECT, PLOT_FLOOR),
+                _ => (w, PICTURE_H),
             };
-            (view, Vec2::new(w, share.min(tallest).max(PICTURE_H)))
+            (view, Vec2::new(w, share.min(tallest).max(floor)))
         })
         .collect();
     let ring = sized
@@ -1001,13 +1006,13 @@ fn facts_lines(ui: &mut egui::Ui, rows: &[(String, String)]) {
 }
 
 /// The room above `bottom` from where the picture starts, never under
-/// [`PICTURE_H`], as if its scroll area were at its top: scrolled, the
+/// [`PLOT_FLOOR`], as if its scroll area were at its top: scrolled, the
 /// cursor moves up, and the picture mustn't grow with it (#1777).
 fn picture_room(ui: &egui::Ui, bottom: f32) -> f32 {
     // A scroll area clips a margin wider than what it shows.
     let shown_top = ui.clip_rect().top() + ui.visuals().clip_rect_margin;
     let scrolled = (shown_top - ui.max_rect().top()).max(0.0);
-    (bottom - ui.cursor().top() - scrolled).max(PICTURE_H)
+    (bottom - ui.cursor().top() - scrolled).max(PLOT_FLOOR)
 }
 
 /// What the pane says before a test: how the test runs, led by the
@@ -2173,6 +2178,29 @@ mod tests {
                 seen >= 3,
                 "both ends and the fastest at {size:?}: {shapes:?}"
             );
+        }
+    }
+
+    /// A pane shorter than the pictures' usual height shrinks them to fit,
+    /// so the plot's hours stay in it (Walter 241 on #3254).
+    #[test]
+    fn the_plot_fits_a_short_pane() {
+        use super::super::position::Names;
+        let stops = eight_stops();
+        for h in [330.0, 345.0] {
+            let case = Case {
+                size: Vec2::new(1600.0, h),
+                ..Case::new([true, false, false], Some(&stops))
+            };
+            let shapes = case_shapes_in(&case, Names::HourDown);
+            let hours: Vec<_> = shapes.iter().filter(|(t, _, _)| t == "6 Down").collect();
+            assert!(!hours.is_empty(), "{shapes:?}");
+            for (t, r, clip) in hours {
+                assert!(
+                    r.bottom() <= h && clip.contains_rect(*r),
+                    "{t} at {h}: {r:?} {clip:?}"
+                );
+            }
         }
     }
 

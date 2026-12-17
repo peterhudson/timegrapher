@@ -321,9 +321,7 @@ impl Position {
     /// on #3254); the short name elsewhere, "CU", "3H", "DU".
     pub fn tag_in(self, names: PositionNames) -> String {
         match top_quarters(self) {
-            Some(q) if names == PositionNames::HourDown && !self.is_typed() => {
-                clock_quarter(bottom_quarters(q))
-            }
+            Some(q) if names == PositionNames::HourDown => clock_quarter(bottom_quarters(q)),
             _ => self.short_in(names),
         }
     }

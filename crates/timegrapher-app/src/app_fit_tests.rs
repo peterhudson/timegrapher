@@ -571,6 +571,34 @@ fn position_names_tiles_are_never_narrower_than_the_card() {
             .map(|(p, g)| g.rect.translate(p.to_vec2()))
             .collect();
         assert_eq!(codes.len(), 6 * 4, "every tile's six at {w}: {codes:?}");
+        // Each tile's card holds its wrapped rows: its buttons all under
+        // the position's name, with the picture's room above them (Vernon
+        // 346 on #3254).
+        let all = galleys(&out);
+        for (title, _) in all.iter().filter(|(_, g)| g.text() == "Current Position") {
+            let left = title.x - f32::from(theme::CARD_PADDING);
+            let inside = |x: f32| (left..left + POSITION_W).contains(&x);
+            let top_row = codes
+                .iter()
+                .filter(|c| inside(c.center().x) && c.top() > title.y)
+                .map(|c| c.top())
+                .fold(f32::INFINITY, f32::min);
+            let name = all
+                .iter()
+                .filter(|(p, g)| {
+                    inside(p.x)
+                        && ["Crown Up", "3 Up", "9 Down", "Pendant Up"].contains(&g.text())
+                        && (g.job.sections.iter()).all(|s| s.format.font_id != lit)
+                })
+                .map(|(p, g)| g.rect.translate(p.to_vec2()))
+                .find(|r| r.top() > title.y)
+                .unwrap_or_else(|| panic!("the name in the tile at {title:?}, {w}"));
+            assert!(name.bottom() < top_row, "{name:?} over {top_row} at {w}");
+            // As much room over the rows as the card's title and figure
+            // rows have: wrapped rows grow the tile, not eat the picture.
+            let room = theme::TITLE_ROW_H + theme::FIGURE_ROW_H + 2.0 * theme::ROW_GAP;
+            assert!(top_row - title.y >= room, "{} at {w}", top_row - title.y);
+        }
         for a in &codes {
             for b in &codes {
                 if a != b && (a.center().y - b.center().y).abs() < 1.0 {

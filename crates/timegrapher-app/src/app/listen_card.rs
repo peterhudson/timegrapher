@@ -593,9 +593,11 @@ impl TimegrapherApp {
             // it, clear of it (#1752).
             let heard = self.recorded_in(p);
             let full = heard / self.bench.test.guided_measure_s;
+            // Thin and low, so a wrapped row's full-size code stays clear
+            // of it (Walter 241 on #3254).
             let bar = egui::Rect::from_min_max(
-                egui::pos2(r.left() + 4.0, r.bottom() - 5.5),
-                egui::pos2(r.right() - 4.0, r.bottom() - 2.0),
+                egui::pos2(r.left() + 4.0, r.bottom() - 3.0),
+                egui::pos2(r.right() - 4.0, r.bottom() - 1.0),
             );
             let live = self.bench.recording.live.is_some();
             let code_y = if live {
