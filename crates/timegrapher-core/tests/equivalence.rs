@@ -2226,31 +2226,6 @@ fn a_live_rate_takes_the_usb_lines_a_reopened_real_take_takes() {
     std::fs::remove_dir(&dir).unwrap();
 }
 
-/// How long, seconds, `samples` take to read as a file reads them.
-fn read_time(samples: &[f32], fs: u32) -> f64 {
-    let t0 = std::time::Instant::now();
-    let _ = timegrapher_core::stream::analyze_samples(samples, fs, &StreamConfig::default());
-    t0.elapsed().as_secs_f64()
-}
-
-/// Heard as it comes nothing waits: the figures trail by two reads at
-/// most, which must stay within this (Norm's ruling on #1987). A runner
-/// other jobs share counts their queue for cores in the wall clock, so CI
-/// sets `OTG_SHARED_RUNNER` there and the check is skipped (#2609).
-/// Everywhere else, the check runs.
-fn lag_within_cap(read: f64) {
-    const LIVE_LAG_MAX_S: f64 = 2.0;
-    if std::env::var_os("OTG_SHARED_RUNNER").is_some_and(|v| !v.is_empty()) {
-        eprintln!("the lag check is skipped on a shared runner");
-        return;
-    }
-    assert!(
-        2.0 * read <= LIVE_LAG_MAX_S,
-        "the figures trail by {} s",
-        2.0 * read
-    );
-}
-
 /// A reading's figures, their ±s and the caveats on them, as text: what
 /// a read as a file gives (#1987), not the listening state.
 fn figures(r: &LiveReading) -> String {
@@ -2292,9 +2267,9 @@ fn figures(r: &LiveReading) -> String {
 /// Before live builds its template again (#1327), every figure it shows is
 /// the saved take's of the sound its reading states (#1987): listening
 /// on, the newest read of what was heard, read as a file reads it; and
-/// stopped, everything heard, at 10, 20, 30 and 46 s. The stop's read and
-/// the lag of the figures behind the sound are timed and printed: about
-/// twice a read of the most heard before the template is built again.
+/// stopped, everything heard, at 10, 20, 30 and 46 s. The stop's read is
+/// timed and printed; the lag of the figures behind the sound is checked
+/// in `live_lag.rs`, a binary of its own (#3244).
 ///
 /// Runs where `TIMEGRAPHER_CORPUS` is set.
 #[test]
@@ -2390,16 +2365,10 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
     }
     assert_eq!(stops.next(), None, "every stop came before the switch");
     assert!(listening > 0, "a read finished while listening");
-    // The longest read: the most heard before the switch.
-    let read = read_time(&a.samples[..heard_most], fs);
     eprintln!(
-        "switch after {:.1} s heard: its read {read:.3} s, so the figures lag the sound by \
-         {:.3} s at most",
-        heard_most as f64 / f64::from(fs),
-        2.0 * read
+        "switch after {:.1} s heard; fed fast, the figures were {most_behind:.3} s behind at most",
+        heard_most as f64 / f64::from(fs)
     );
-    eprintln!("fed fast, the figures were {most_behind:.3} s behind at most");
-    lag_within_cap(read);
     std::fs::remove_dir(&dir).unwrap();
 }
 

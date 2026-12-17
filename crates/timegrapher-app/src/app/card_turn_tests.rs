@@ -255,7 +255,7 @@ fn a_stand_not_connected_leaves_the_turn_to_the_hand() {
     assert_eq!(app.message, Some((said, false)));
 }
 
-/// While the card's stand turns, no wiggle or Set Up opens its port; and
+/// While the card's stand turns, no stand move or Set Up opens its port; and
 /// a pick while a look runs leaves the turn to the hand (a port opens for
 /// one at a time, Vernon 332 on #3237).
 #[test]
@@ -266,7 +266,7 @@ fn the_card_and_the_stations_page_never_hold_the_stand_at_once() {
     let mut app = idle();
     let id = app.station().stand.clone().unwrap();
     app.stands.connected = Some(vec![found(&id)]);
-    assert_eq!(app.wiggle_refused(0), None);
+    assert_eq!(app.stand_move_refused(0), None);
     app.pick_position(Position::CrownDown);
     assert!(app.bench.test.card_turn.is_some(), "connected: it turns");
     assert!(
@@ -274,11 +274,11 @@ fn the_card_and_the_stations_page_never_hold_the_stand_at_once() {
         "drawn on as it turns, not listening"
     );
     let waits = Some("Wait for the stand to stop turning the watch");
-    assert_eq!(app.wiggle_refused(0), waits);
+    assert_eq!(app.stand_move_refused(0), waits);
     assert_eq!(app.look_refused(), waits);
     release.store(true, Ordering::Relaxed);
     follow_until_let_go(&mut app, None);
-    assert_eq!(app.wiggle_refused(0), None);
+    assert_eq!(app.stand_move_refused(0), None);
     assert_eq!(app.look_refused(), None);
     let (_tx, rx) = std::sync::mpsc::channel();
     app.stands.finding = Some(rx);
@@ -449,18 +449,14 @@ fn every_opener_lets_the_cards_turn_go_first() {
     assert!(b.app.bench.test.card_turn.is_none(), "plan");
 }
 
-/// Set Up, a wiggle or a Find has the stand: a pick takes the position
+/// Set Up or a Find has the stand: a pick takes the position
 /// and turns nothing (Vernon 332 on #3237).
 #[test]
-fn set_up_a_wiggle_or_a_find_has_the_stand() {
+fn set_up_or_a_find_has_the_stand() {
     let log = Log::default();
     open_fakes(&log);
-    let holders: [fn(&mut TimegrapherApp); 3] = [
+    let holders: [fn(&mut TimegrapherApp); 2] = [
         |app| app.stands.setup = Some(stand_setup::StandSetup::opening("t")),
-        |app| {
-            let id = app.station().stand.clone().unwrap();
-            app.stands.wiggling = Some((id, std::sync::mpsc::channel().1));
-        },
         |app| app.stands.find = stand_find::Finds::held(),
     ];
     for (n, hold) in holders.iter().enumerate() {

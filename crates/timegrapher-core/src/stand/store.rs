@@ -495,7 +495,6 @@ impl StandStore {
     /// Keep every stand kept by the controller `from` by `to` instead
     /// (#3220): the same board, known now by its USB port path
     /// ([`super::pairing::key_again`]).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn rekey(&mut self, from: &ControllerKey, to: &ControllerKey) {
         (self.stands.iter_mut())
             .filter(|s| s.controller == *from)

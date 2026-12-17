@@ -61,7 +61,7 @@ impl TimegrapherApp {
     }
 
     /// Whether something else has the stand: a test or a plan on the
-    /// bench, or Set Up, a wiggle or a look on the Stations page (a port
+    /// bench, or Set Up, a look or Find on the Stations page (a port
     /// opens for one at a time, Vernon 239).
     fn stand_taken(&self) -> bool {
         let stands = &self.stands;
@@ -69,7 +69,6 @@ impl TimegrapherApp {
             || self.reserve_running()
             || self.plan_running()
             || stands.setup.is_some()
-            || stands.wiggling.is_some()
             || stands.finding.is_some()
             || stands.find.running()
     }
