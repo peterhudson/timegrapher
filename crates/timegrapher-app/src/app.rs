@@ -1650,6 +1650,9 @@ pub struct TimegrapherApp {
     library: Result<Option<library::Library>, String>,
     /// Asking before something throws away unsaved sound.
     confirm: Option<Confirm>,
+    /// The station Remove Station removes once its tab's close question is
+    /// answered ([`Self::remove_station_asked`]).
+    station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
     /// Light, dark or following the system, kept for the next start.
@@ -1894,6 +1897,7 @@ impl TimegrapherApp {
             library: Ok(None),
             watches_view: watches_view::WatchesView::default(),
             confirm: None,
+            station_removing: None,
             may_close: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
@@ -3114,6 +3118,7 @@ impl eframe::App for TimegrapherApp {
 
         crate::pump::timed("poll", || self.poll());
         self.take_tab_settled();
+        self.station_tabs_settled();
         self.tend_hidden_benches();
         self.tend_hearing();
 
@@ -3386,6 +3391,10 @@ mod tabs_tests;
 #[cfg(test)]
 #[path = "app_take_tab_tests.rs"]
 mod take_tab_tests;
+
+#[cfg(test)]
+#[path = "app_plus_menu_tests.rs"]
+mod plus_menu_tests;
 
 #[cfg(test)]
 #[path = "app_free_station_tests.rs"]

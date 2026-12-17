@@ -3,18 +3,19 @@
 //!
 //! - A bench's tab is named for its station; a dot in the live colour
 //!   marks a bench listening or playing a recording.
-//! - "+" works like a new browser tab: it lists the microphones. One a
-//!   station's tab already has is greyed, naming the station; one a station
-//!   without a tab has opens that station's tab; one no station has adds a
-//!   station on it and opens its tab.
-//! - Every bench's tab shows a × on hover, but the last bench's: the app
-//!   always holds one. Closing a bench that is recording, or holds sound
-//!   not saved, asks first ([`Confirm::CloseBench`]).
-//!
-//! - "+" › Open a Take… opens a saved take in a tab of its own (M8b): a
-//!   bench that shows the take and belongs to no station
-//!   ([`bench::Bench::take_only`]). It is named for the take, never
-//!   listens, and closing it keeps nothing for a station.
+//! - Every station always has its tab (#3259): one is added for each
+//!   station that has none, at launch and when a station is added
+//!   ([`TimegrapherApp::station_tabs_settled`]). A station's tab has no ×;
+//!   Remove Station in Settings › Stations closes it, asking first where
+//!   the tab is recording or holds sound not saved
+//!   ([`Confirm::CloseBench`]).
+//! - "+" lists, a separator between each group: the microphones no
+//!   station has, each adding a station on it; Open a Take ›, every
+//!   watch's latest takes; and Open a Take From a Folder….
+//! - A take opened from "+" or from Watches' Open in a New Tab opens in a
+//!   tab of its own (M8b): a bench that shows the take and belongs to no
+//!   station ([`bench::Bench::take_only`]). It is named for the take,
+//!   never listens, and its × closes it.
 
 use super::*;
 
@@ -59,11 +60,25 @@ struct TabFit {
 const REST_ID: &str = "tab row rest";
 /// The "+" button's hover.
 pub(super) const PLUS_HINT: &str =
-    "Open a station's tab by its microphone. A microphone no station has gets a new station. \
-     Open a Take… opens a saved take in a tab of its own.";
-/// "+" › Open a Take…'s words and hover.
+    "Add a station on a free microphone, or open a take in a tab of its own.";
+/// "+" with every microphone listed held by a station.
+pub(super) const EVERY_MIC_HAS_A_STATION: &str = "Every microphone has a station";
+/// "+" › Open a Take, its watches' menus, and Unsorted Takes'.
+pub(super) const OPEN_A_TAKE: &str = "Open a Take";
+pub(super) const UNSORTED_TAKES: &str = "Unsorted Takes";
+/// A watch's menu under Open a Take: its latest takes, at most this many.
+pub(super) const TAKES_LISTED: usize = 10;
+/// Beside a take being recorded, in a watch's menu.
+pub(super) const RECORDING: &str = "Recording";
+/// The last item of a watch's menu.
+pub(super) const SHOW_ALL: &str = "Show All in Watches";
+/// The hover of a watch with no takes, greyed.
+pub(super) const NO_TAKES_YET: &str = "No takes yet";
+/// Open a Take's hover, greyed with no Watches folder to list.
+pub(super) const NO_WATCHES_FOLDER: &str = "There is no Watches folder";
+/// "+" › Open a Take From a Folder…'s words and hover.
 pub(super) const OPEN_TAKE: (&str, &str) = (
-    "Open a Take…",
+    "Open a Take From a Folder…",
     "Choose a saved take and open it in a tab of its own, beside the stations' tabs. That tab \
      doesn't listen.",
 );
@@ -85,12 +100,20 @@ pub(super) enum TabPress {
 /// What a pick in the "+" menu does with a microphone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PlusPick {
-    /// Station `i`'s tab has it: greyed.
+    /// Station `i` has it: not listed.
     Held(usize),
-    /// Station `i` has it and no tab: open its tab.
-    Station(usize),
     /// No station has it: add one on it and open its tab.
     New(String),
+}
+
+/// A pick in "+" › Open a Take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TakePick {
+    /// A take, by its folder: opened in a tab of its own.
+    Take(PathBuf),
+    /// Show All in Watches on the watch of this id; Unsorted Takes' is
+    /// empty.
+    Watch(String),
 }
 
 impl TimegrapherApp {
@@ -162,10 +185,10 @@ impl TimegrapherApp {
                     {
                         press = Some(TabPress::Watches);
                     }
-                    let closable = self.bench_count() > 1;
                     let f = self.tab_fit(ui);
                     for (i, text) in &f.drawn {
                         let picked = !on_watches && *i == self.shown_at;
+                        let closable = self.closable(*i);
                         if let Some(p) = self.bench_tab(ui, *i, text, picked, closable) {
                             press = Some(p);
                         }
@@ -261,8 +284,8 @@ impl TimegrapherApp {
         let names: Vec<String> = (0..n).map(|i| self.tab_name(i)).collect();
         let whole: Vec<f32> = names.iter().map(|t| w(t)).collect();
         let floor: Vec<f32> = names.iter().map(|t| w(&cut_name(t, 0.0, &w))).collect();
-        let close = if n > 1 { CLOSE_W } else { 0.0 };
-        let around = TAB_PAD * 2.0 + DOT_W + ICON_W + close + ui.spacing().item_spacing.x;
+        let close = |i: usize| if self.closable(i) { CLOSE_W } else { 0.0 };
+        let around = TAB_PAD * 2.0 + DOT_W + ICON_W + ui.spacing().item_spacing.x;
         let rest = ui
             .ctx()
             .data(|d| d.get_temp::<f32>(egui::Id::new(REST_ID)))
@@ -277,7 +300,9 @@ impl TimegrapherApp {
                 drawn[k - 1] = self.shown_at;
             }
             let folded: Vec<usize> = (0..n).filter(|i| !drawn.contains(i)).collect();
-            let left = room - if folded.is_empty() { 0.0 } else { more } - k as f32 * around;
+            let closes: f32 = drawn.iter().map(|&i| close(i)).sum();
+            let left =
+                room - if folded.is_empty() { 0.0 } else { more } - k as f32 * around - closes;
             let used = |cap: f32| drawn.iter().map(|&i| whole[i].min(cap)).sum::<f32>();
             // The widest even share that fits: halve the step towards it.
             let (mut cap, mut step) = (0.0, whole.iter().copied().fold(0.0, f32::max));
@@ -420,48 +445,13 @@ impl TimegrapherApp {
         press
     }
 
-    /// The "+" menu: each microphone listed, as [`Self::plus_pick`] says
-    /// it acts; listing them first if they haven't been.
+    /// The "+" menu, a separator between each group: the microphones no
+    /// station has, listing them first if they haven't been; Open a Take
+    /// ([`Self::take_menu`]); and Open a Take From a Folder….
     fn plus_menu(&mut self, ui: &mut egui::Ui) {
-        if !self.bench.recording.devices_listed {
-            ui.weak("Looking for microphones…");
-            self.ensure_devices();
-            ui.ctx().request_repaint();
-            return;
-        }
-        let choices = self.input_choices();
-        if choices.is_empty() {
-            ui.weak("No microphone found");
-        }
-        let mut chosen = None;
-        for c in choices {
-            let pick = self.plus_pick(&c.id);
-            let (label, hint) = match &pick {
-                PlusPick::Held(j) | PlusPick::Station(j) => {
-                    (format!("{} · {}", self.station_title(*j), c.label), {
-                        let t = self.station_title(*j);
-                        match pick {
-                            PlusPick::Held(_) => format!("{t}'s tab is open on this microphone"),
-                            _ => format!("Open {t}'s tab"),
-                        }
-                    })
-                }
-                PlusPick::New(_) => (
-                    c.label.clone(),
-                    "Add a station on this microphone and open its tab".to_string(),
-                ),
-            };
-            let free = !matches!(pick, PlusPick::Held(_));
-            let r = ui.add_enabled(free, egui::Button::new(label));
-            let r = match free {
-                true => r.on_hover_text(hint),
-                false => r.on_disabled_hover_text(hint),
-            };
-            if r.clicked() {
-                chosen = Some(pick);
-                ui.close();
-            }
-        }
+        let chosen = self.free_mics_menu(ui);
+        ui.separator();
+        let take = self.take_menu(ui);
         ui.separator();
         if ui.button(OPEN_TAKE.0).on_hover_text(OPEN_TAKE.1).clicked() {
             ui.close();
@@ -470,9 +460,131 @@ impl TimegrapherApp {
         if let Some(pick) = chosen {
             self.plus_picked(pick);
         }
+        if let Some(pick) = take {
+            self.take_picked(pick);
+        }
     }
 
-    /// "+" › Open a Take…: ask which take, in a dialog starting in the
+    /// "+"'s microphones no station has, each adding a station on it; or,
+    /// with none, a dim line saying why. The one picked, if any.
+    fn free_mics_menu(&mut self, ui: &mut egui::Ui) -> Option<PlusPick> {
+        if !self.bench.recording.devices_listed {
+            ui.weak("Looking for microphones…");
+            self.ensure_devices();
+            ui.ctx().request_repaint();
+            return None;
+        }
+        let choices = self.input_choices();
+        if choices.is_empty() {
+            ui.weak("No microphone found");
+            return None;
+        }
+        let free: Vec<_> = choices
+            .into_iter()
+            .filter(|c| matches!(self.plus_pick(&c.id), PlusPick::New(_)))
+            .collect();
+        if free.is_empty() {
+            ui.weak(EVERY_MIC_HAS_A_STATION);
+        }
+        let mut chosen = None;
+        for c in free {
+            if ui
+                .button(&c.label)
+                .on_hover_text("Add a station on this microphone and open its tab")
+                .clicked()
+            {
+                chosen = Some(PlusPick::New(c.id));
+                ui.close();
+            }
+        }
+        chosen
+    }
+
+    /// "+" › Open a Take: the watches in the Watches list's order, then
+    /// Unsorted Takes, each a menu of its latest takes
+    /// ([`Self::watch_takes_menu`]). Greyed with no Watches folder.
+    fn take_menu(&self, ui: &mut egui::Ui) -> Option<TakePick> {
+        let Ok(Some(l)) = &self.library else {
+            ui.add_enabled(false, egui::Button::new(OPEN_A_TAKE))
+                .on_disabled_hover_text(NO_WATCHES_FOLDER);
+            return None;
+        };
+        let mut pick = None;
+        ui.menu_button(OPEN_A_TAKE, |ui| {
+            for e in watches::shown(l, "", self.watches_view.watch_sort) {
+                pick = pick.take().or(self.watch_takes_menu(ui, e, &e.watch.name));
+            }
+            ui.separator();
+            pick = pick
+                .take()
+                .or(self.watch_takes_menu(ui, &l.unsorted, UNSORTED_TAKES));
+        });
+        pick
+    }
+
+    /// A watch's menu under "+" › Open a Take, named `name`: its takes,
+    /// newest first, at most [`TAKES_LISTED`], each by its start and
+    /// position, one being recorded marked so; then Show All in Watches.
+    /// Greyed with no takes.
+    fn watch_takes_menu(
+        &self,
+        ui: &mut egui::Ui,
+        e: &library::WatchEntry,
+        name: &str,
+    ) -> Option<TakePick> {
+        if e.takes.is_empty() {
+            ui.add_enabled(false, egui::Button::new(name))
+                .on_disabled_hover_text(NO_TAKES_YET);
+            return None;
+        }
+        let mut pick = None;
+        ui.menu_button(name, |ui| {
+            for t in e.takes.iter().take(TAKES_LISTED) {
+                let dir = e.take_dir(t);
+                let mut b = egui::Button::new(watches::take_menu_words(t, &dir));
+                if self.take_recorded_on(&dir).is_some() {
+                    b = b.shortcut_text(RECORDING);
+                }
+                if ui.add(b).clicked() {
+                    pick = Some(TakePick::Take(dir));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button(SHOW_ALL).clicked() {
+                pick = Some(TakePick::Watch(e.watch.id.clone()));
+                ui.close();
+            }
+        });
+        pick
+    }
+
+    /// The bench recording into the take in `dir`, in tab order, if any.
+    pub(super) fn take_recorded_on(&self, dir: &Path) -> Option<usize> {
+        (0..self.bench_count()).find(|&i| {
+            let b = self.bench_at(i);
+            b.running() && b.session.mic() && b.take_held().as_deref() == Some(dir)
+        })
+    }
+
+    /// Do a pick in "+" › Open a Take: a take opens in a tab of its own,
+    /// or shows the tab that has it ([`Self::open_take_tab`]); Show All
+    /// in Watches shows the watch in Watches, as picking it in the list
+    /// does.
+    pub(super) fn take_picked(&mut self, pick: TakePick) {
+        match pick {
+            TakePick::Take(dir) => self.open_take_tab(dir),
+            TakePick::Watch(id) => {
+                self.watches_view.view = View::Watches;
+                match id.is_empty() {
+                    true => self.unsorted_clicked(),
+                    false => self.list_pick(id),
+                }
+            }
+        }
+    }
+
+    /// "+" › Open a Take From a Folder…: ask which take, in a dialog starting in the
     /// Watches folder, then open it in a tab of its own
     /// ([`Self::open_take_tab`]).
     pub(super) fn open_take_tab_asked(&mut self) {
@@ -511,9 +623,8 @@ impl TimegrapherApp {
     /// deleted or kept elsewhere (Vernon 259, Walter 192), or Stop while
     /// it is read, which keeps nothing of a read whole. One that never
     /// showed its take brings back the tab and view shown before it; any
-    /// other closes as × closes it, and the tab on show stays. A lone one
-    /// becomes the first station's tab, since the app always holds a
-    /// bench. Each frame, for every bench.
+    /// other closes as × closes it, and the tab on show stays. Each frame,
+    /// for every bench.
     pub(super) fn take_tab_settled(&mut self) {
         let empty = (0..self.bench_count()).find(|&i| {
             let b = self.bench_at(i);
@@ -537,11 +648,7 @@ impl TimegrapherApp {
             return;
         };
         if self.bench_count() < 2 {
-            // The app always holds a bench: the lone one becomes the
-            // first station's, as the app opens.
-            self.bench.take_only = false;
-            self.bench.station = 0;
-            self.bench.recording.device = self.stations[0].mic.clone();
+            // Every station has its tab beside it: never alone.
             return;
         }
         let (shown, view) = (self.shown_at, self.watches_view.view);
@@ -566,28 +673,56 @@ impl TimegrapherApp {
     /// What picking microphone `id` in the "+" menu does.
     pub(super) fn plus_pick(&self, id: &str) -> PlusPick {
         match (0..self.stations.len()).find(|&j| self.station_mic(j) == Some(id)) {
-            Some(j) if self.station_has_bench(j) => PlusPick::Held(j),
-            Some(j) => PlusPick::Station(j),
+            Some(j) => PlusPick::Held(j),
             None => PlusPick::New(id.to_string()),
         }
     }
 
-    /// Do a pick in the "+" menu: open the station's tab, adding the
-    /// station first for a microphone no station has, and show it.
+    /// Do a pick in the "+" menu: add a station on the microphone, and
+    /// show its tab.
     pub(super) fn plus_picked(&mut self, pick: PlusPick) {
-        let station = match pick {
-            PlusPick::Held(_) => return,
-            PlusPick::Station(j) => j,
-            PlusPick::New(id) => {
-                self.add_station();
-                let j = self.stations.len() - 1;
-                self.stations[j].mic = Some(id);
-                j
-            }
+        let PlusPick::New(id) = pick else {
+            return;
         };
-        if let Some(i) = self.add_bench(station) {
-            self.show_bench(i);
-            self.watches_view.view = View::Bench;
+        let station = self.add_station_on(Some(id));
+        self.station_tabs_settled();
+        self.show_station(station);
+        self.watches_view.view = View::Bench;
+    }
+
+    /// Every station has its tab (#3259): one is added, last in tab
+    /// order, for each station that has none, at launch and when a
+    /// station is added. Each frame.
+    pub(super) fn station_tabs_settled(&mut self) {
+        for s in 0..self.stations.len() {
+            self.add_bench(s);
+        }
+    }
+
+    /// Whether bench `i`'s tab has a ×: only a take's own tab, and never
+    /// the last bench (the app always holds one). A station's tab goes
+    /// only with its station ([`Self::remove_station_asked`]).
+    pub(super) fn closable(&self, i: usize) -> bool {
+        self.bench_count() > 1 && self.bench_at(i).take_only
+    }
+
+    /// Remove Station on station `i`'s card: its tab is closed first,
+    /// asking what the × asks where it is recording or holds sound not
+    /// saved ([`Confirm::CloseBench`]; the station goes once that is
+    /// answered, in [`Self::close_bench_now`]), then the station is
+    /// removed. The only station stays.
+    pub(super) fn remove_station_asked(&mut self, i: usize) {
+        if self.stations.len() < 2 || i >= self.stations.len() {
+            return;
+        }
+        let Some(tab) = (0..self.bench_count()).find(|&t| self.bench_at(t).listens_for(i)) else {
+            return self.remove_station(i);
+        };
+        self.show_bench(tab);
+        self.station_removing = Some(i);
+        match self.close_asks() {
+            true => self.confirm = Some(Confirm::CloseBench),
+            false => self.close_bench_now(true),
         }
     }
 
@@ -597,10 +732,10 @@ impl TimegrapherApp {
         self.running() || self.needs_save_confirmation()
     }
 
-    /// The × on bench `i`'s tab: it shows, then closes, asking first where
-    /// [`Self::close_asks`] says. The last bench stays.
+    /// The × on bench `i`'s tab, a take's own: it shows, then closes,
+    /// asking first where [`Self::close_asks`] says. The last bench stays.
     pub(super) fn close_tab(&mut self, i: usize) {
-        if self.bench_count() < 2 || i >= self.bench_count() {
+        if i >= self.bench_count() || !self.closable(i) {
             return;
         }
         self.show_bench(i);
@@ -613,23 +748,19 @@ impl TimegrapherApp {
 
     /// Close the bench on show: it stops and finishes its save as at a
     /// quit ([`Self::bench_exit`]; with `answered` false its unsaved sound
-    /// is kept for the next start to offer back), its station keeps its
-    /// pane layout for the next time it has a tab (#1862, M7), and the tab
-    /// before it shows (the one after, for the first).
+    /// is kept for the next start to offer back), and the tab before it
+    /// shows (the one after, for the first). A station's tab closes only
+    /// for Remove Station ([`Self::remove_station_asked`]): its station
+    /// goes with it.
     pub(super) fn close_bench_now(&mut self, answered: bool) {
+        let removing = self.station_removing.take();
         if self.bench_count() < 2 {
             return;
         }
+        let station = self.shown_station();
         let i = self.shown_at;
         let name = self.tab_name(i);
         self.bench_exit(answered);
-        // The station keeps what was picked on its bench: its layout and
-        // its microphone, so neither falls back when the tab goes. A
-        // take's own tab is no station's, and keeps nothing.
-        if let Some(station) = self.shown_station() {
-            self.stations[station].panes = Some(self.bench.panes_view.kept());
-            self.stations[station].mic = self.bench.recording.device.clone();
-        }
         self.show_bench(if i > 0 { i - 1 } else { 1 });
         let h = self.hidden_index(i);
         self.hidden.remove(h);
@@ -637,6 +768,9 @@ impl TimegrapherApp {
             self.shown_at -= 1;
         }
         applog::info(&format!("bench closed for {name}"));
+        if let Some(s) = station.filter(|&s| removing == Some(s)) {
+            self.remove_station(s);
+        }
     }
 }
 

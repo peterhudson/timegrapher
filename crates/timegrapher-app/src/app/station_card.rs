@@ -76,7 +76,7 @@ impl TimegrapherApp {
             ui.add_space(CARD_GAP);
         }
         if let Some(i) = remove {
-            self.remove_station(i);
+            self.remove_station_asked(i);
         }
         self.other_clocks(ui);
     }
@@ -249,7 +249,7 @@ impl TimegrapherApp {
         );
         g.whole(|ui| self.beat_view(ui, i, ui.available_width()));
         self.card_clock(g, i);
-        self.card_remove(g, i)
+        self.card_remove(g)
     }
 
     /// Station `i`'s Microphone: its menu across the card, under it why
@@ -442,22 +442,20 @@ impl TimegrapherApp {
         }
     }
 
-    /// Station `i`'s Remove Station, at the bottom right, while there is
-    /// another station: greyed while its tab is open. True when pressed.
-    fn card_remove(&mut self, g: &mut theme::Group<'_>, i: usize) -> bool {
+    /// A station's Remove Station, at the bottom right, while there is
+    /// another station. True when pressed.
+    fn card_remove(&mut self, g: &mut theme::Group<'_>) -> bool {
         if self.stations.len() < 2 {
             return false;
         }
-        let open = self.station_has_bench(i);
         g.whole(|ui| {
             // One button high: a right-to-left layout would take the
             // column's whole height, stretching the card.
             let size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
             let rtl = egui::Layout::right_to_left(egui::Align::Center);
             ui.allocate_ui_with_layout(size, rtl, |ui| {
-                ui.add_enabled(!open, theme::secondary(ui, "Remove Station"))
+                ui.add(theme::secondary(ui, "Remove Station"))
                     .on_hover_text(REMOVE_HINT)
-                    .on_disabled_hover_text(REMOVE_OPEN_HINT)
                     .clicked()
             })
             .inner
@@ -724,7 +722,6 @@ const ADD_STATION_HINT: &str =
 const ADD_STATION_WORDS: &str = "For another watch, on the first microphone no station has.";
 const REMOVE_HINT: &str = "Forget this station's name and microphone choice. Nothing recorded is \
                            touched.";
-const REMOVE_OPEN_HINT: &str = "Close this station's tab first.";
 pub(super) const SHOW_EVERY_INPUT: &str = "Show Every Input";
 pub(super) const SHOW_EVERY_HINT: &str =
     "List every device the system offers in the microphone menu, with its id";

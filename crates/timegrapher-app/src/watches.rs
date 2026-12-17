@@ -579,6 +579,8 @@ pub enum TakeAction {
     /// Picked in the list, not opened.
     Pick(PathBuf),
     Open(PathBuf),
+    /// Open in a New Tab: the take in a tab of its own (#3259).
+    OpenInTab(PathBuf),
     Show(PathBuf),
     KeepAnalysis(PathBuf),
     /// To the watch of this id.
@@ -1170,6 +1172,22 @@ fn take_kept_by_name(dir: &Path) -> Option<String> {
         .map(|why| format!("The sound can't be removed: {why}."))
 }
 
+/// A take's menu's Open in a New Tab, and its hover.
+pub const OPEN_IN_TAB: (&str, &str) = (
+    "Open in a New Tab",
+    "Open this take in a tab of its own, beside the stations' tabs. That tab doesn't listen.",
+);
+
+/// A take as "+" › Open a Take lists it: its start, then its position,
+/// as the takes table words them ("17 Dec, 9:02 am · Dial Up").
+pub fn take_menu_words(t: &Take, dir: &Path) -> String {
+    let cells = take_cells(t, row_test(dir), None);
+    match cells[1].is_empty() {
+        true => cells[0].clone(),
+        false => format!("{} · {}", cells[0], cells[1]),
+    }
+}
+
 /// A take's menu, for its right click and the Takes row's "…".
 fn take_menu(
     ui: &mut egui::Ui,
@@ -1194,6 +1212,15 @@ fn take_menu(
         .clicked()
     {
         act = Some(TakeAction::Open(dir.clone()));
+    }
+    let gone = removing.then_some(why);
+    if ui
+        .add_enabled(gone.is_none(), egui::Button::new(OPEN_IN_TAB.0))
+        .on_hover_text(OPEN_IN_TAB.1)
+        .on_disabled_hover_text(gone.unwrap_or_default())
+        .clicked()
+    {
+        act = Some(TakeAction::OpenInTab(dir.clone()));
     }
     if ui
         .button(crate::settings_window::show_in_words())

@@ -104,6 +104,7 @@ impl TimegrapherApp {
             Some(1) => {}
             Some(_) => {
                 self.confirm = None;
+                self.station_removing = None;
                 self.bench.test.guided_after_ask = None;
                 return;
             }
@@ -202,7 +203,10 @@ impl TimegrapherApp {
                 self.confirm = None;
                 self.close_bench_now(false);
             }
-            Some(_) => self.confirm = None,
+            Some(_) => {
+                self.confirm = None;
+                self.station_removing = None;
+            }
             None => {}
         }
     }

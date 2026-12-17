@@ -323,13 +323,14 @@ fn a_clock_kept_by_a_shared_name_is_listed_under_the_grid() {
     assert_eq!(placed(&out, "Forget").len(), 1, "{}", painted_text(&out));
 }
 
-/// Remove Station is greyed on the card of a station whose tab is open,
-/// and live on one with no tab.
+/// Remove Station is live on every card, the one of the station whose
+/// tab is on show included (#3259): it closes that tab first.
 #[test]
-fn remove_station_is_greyed_while_its_tab_is_open() {
+fn remove_station_is_live_on_every_card() {
     let ctx = themed();
     let mut app = three();
     app.add_station();
+    app.station_tabs_settled();
     // Each Remove Station's alpha: a greyed one is drawn at about half.
     let alphas = |out: &egui::FullOutput| -> Vec<f32> {
         (out.shapes.iter())
@@ -344,12 +345,7 @@ fn remove_station_is_greyed_while_its_tab_is_open() {
     let out = settled(&mut app, &ctx, 2560.0, 1440.0);
     let a = alphas(&out);
     assert_eq!(a.len(), 2, "{}", painted_text(&out));
-    assert!(a[0] < 0.7 * a[1], "Station 1's greyed: {a:?}");
-    // Its tab now Station 2's: Station 2's is greyed instead.
-    app.with_bench(0, |a| a.bench.station = 1);
-    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
-    let a = alphas(&out);
-    assert!(a[1] < 0.7 * a[0], "Station 2's greyed: {a:?}");
+    assert_eq!(a[0], a[1], "neither is greyed: {a:?}");
 }
 
 /// The shown station's Reduce USB Whine follows the device it listens

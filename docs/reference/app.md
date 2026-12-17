@@ -20,7 +20,8 @@ Where today's app differs from them, the app changes.
 ## The screen
 
 The row under the menus holds the tabs: **Watches**, then a tab for each
-station's bench, named for its station (Station 1, or the name given in
+station's bench (every station always has its tab, from the start and
+as soon as a station is added), named for its station (Station 1, or the name given in
 Settings › Stations), then **+**. A station's tab shows its icon in its
 colour before its name, and the tab on show is tinted that colour. Each
 station's colour is picked in Settings › Stations (eight, named for
@@ -37,24 +38,42 @@ saves a take, and the status bar shows the take's state in every tab.
 Open on a take, or starting Listen or a test from a watch, goes to the
 bench.
 
-**+** lists the microphones. One a station's tab already has is greyed.
-One a station without a tab has opens that station's tab; one no station
-has adds a station on it and opens its tab. In a narrow window the tab
-names are cut, keeping their last word ("Sta… 2"; the hover names the
-station in full), and tabs past the room are listed first in **+**, which
-then shows how many ("+ 2"); the tab on show always stays on the row.
+**+** (hover: "Add a station on a free microphone, or open a take in a
+tab of its own.") lists three groups, a separator between each:
 
-**+** › **Open a Take…** opens a saved take in a tab of its own, named for
-the take. That tab belongs to no station and never listens: Listen, the
-tests' New Take and Quick Listen are greyed or say so there, and the
-microphone setup waits for a station's tab. Opening a take some tab
-already shows goes to that tab. Closing a take's tab keeps nothing for a
-station. Take tabs are not reopened at the next start.
+1. The microphones no station has. Picking one adds a station on it and
+   shows its tab. A microphone a station has isn't listed; with none
+   free, one dim line says "Every microphone has a station".
+2. **Open a Take** › your watches in the Watches list's order, then a
+   separator and **Unsorted Takes**. Each is a menu of its takes, newest
+   first, at most 10, each by its start and position as the Watches list
+   words them ("2026-12-17 09:02 · DU"); one being recorded has
+   "Recording" at its right, and picking it shows its station's tab. Then
+   a separator and **Show All in Watches**, which shows that watch in
+   Watches as picking it in the list does. A watch with no takes is
+   greyed, its hover "No takes yet". With no Watches folder, Open a Take
+   is greyed.
+3. **Open a Take From a Folder…**: the same dialog as before, starting in
+   the Watches folder.
 
-A bench's tab shows **×** on hover, but the last one: the window always
-shows a bench. Closing a tab that is listening asks first, and says what
-becomes of its sound; one holding sound or changes not saved asks to
-save. A station keeps its pane layout for the next time its tab opens.
+In a narrow window the tab names are cut, keeping their last word ("Sta…
+2"; the hover names the station in full), and tabs past the room are
+listed first in **+**, which then shows how many ("+ 2"); the tab on
+show always stays on the row.
+
+A take picked in **+**, or with **Open in a New Tab** in Watches, opens
+in a tab of its own, named for the take. That tab belongs to no station
+and never listens: Listen, the tests' New Take and Quick Listen are
+greyed or say so there, and the microphone setup waits for a station's
+tab. Opening a take some tab already shows, or records into, goes to
+that tab. A take's tab shows **×** on hover; closing it keeps nothing
+for a station. Take tabs are not reopened at the next start.
+
+A station's tab has no **×**: it goes only with its station, by Remove
+Station in Settings › Stations. Where that tab is listening, Remove
+Station asks first what closing it does with its sound; where it holds
+sound or changes not saved, it asks to save. Cancel keeps the station
+and its tab.
 
 Along the very top, the menu bar. **File**: Open Recording… (Ctrl+O, or
 Cmd+O on a Mac), Open Folder…, Save… or Save Again (Ctrl+S), Save As…
@@ -495,7 +514,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   and **Delete…**, asking first; one that can't be read shows
   its name and "Can't be shown" instead).
 
-Right-clicking a take, or **…**, offers **Open**,
+Right-clicking a take, or **…**, offers **Open**, **Open in a New Tab**
+(the take in a tab of its own, beside the stations' tabs; greyed while
+its sound is being removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
@@ -2584,8 +2605,9 @@ station's colour and a "Heard" tag beside its name, white on that
 colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,
-forgets its name and microphone choice and touches nothing recorded; it
-is greyed while the station's tab is open. The **Add Station** tile adds a station named "Station N" by the first
+forgets its name and microphone choice, closes its tab (asking first, as
+above, where the tab is listening or holds sound not saved) and touches
+nothing recorded. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Beside it,
 **Look for Stands** is the one place a look for stands starts: it opens
