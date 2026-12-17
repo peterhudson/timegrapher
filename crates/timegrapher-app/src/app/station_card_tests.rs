@@ -346,6 +346,11 @@ fn remove_station_is_live_on_every_card() {
     let a = alphas(&out);
     assert_eq!(a.len(), 2, "{}", painted_text(&out));
     assert_eq!(a[0], a[1], "neither is greyed: {a:?}");
+    assert_eq!(
+        REMOVE_HINT,
+        "Forget this station and close its tab, asking first while it listens or holds sound \
+         not saved. Nothing saved is touched."
+    );
 }
 
 /// The shown station's Reduce USB Whine follows the device it listens

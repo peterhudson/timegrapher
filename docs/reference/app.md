@@ -2607,7 +2607,7 @@ it is. **Remove
 Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice, closes its tab (asking first, as
 above, where the tab is listening or holds sound not saved) and touches
-nothing recorded. The **Add Station** tile adds a station named "Station N" by the first
+nothing saved. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Beside it,
 **Look for Stands** is the one place a look for stands starts: it opens
