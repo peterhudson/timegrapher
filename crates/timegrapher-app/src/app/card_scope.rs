@@ -171,7 +171,8 @@ impl TimegrapherApp {
             s.set_whine(whine_on);
         }
         if by_bench {
-            (card.own, card.opening) = (None, None);
+            // Its bench's listen is the newer fact (Vernon 370 on #3313).
+            (card.own, card.opening, card.fault, card.failed_at) = (None, None, None, None);
             return;
         }
         // A failed open is tried again every RETRY_S while the page is

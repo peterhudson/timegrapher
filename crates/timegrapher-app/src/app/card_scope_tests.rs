@@ -587,3 +587,59 @@ fn a_cards_own_fault_takes_the_benchs_place() {
     let caption = super::station_card::MIC_CAPTION;
     assert_eq!(text.matches(caption).count(), 3, "{text}");
 }
+
+/// A card whose open failed, then its bench listens: its old failure
+/// goes, so "Listening" carries no hover of it (Vernon 370 on #3313).
+#[test]
+fn a_cards_failure_goes_once_its_bench_listens() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    app.scopes.opener = flaky_open;
+    FAILS.with(|f| f.set(1));
+    shown(&mut app, &ctx, 1);
+    assert!(app.scope_fault(0).is_some(), "Station 1's card failed");
+    let base = std::env::temp_dir().join(format!("otg-card-scope-fail-{}", std::process::id()));
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let (capture, _tx) = quiet_input(&base);
+    app.bench.recording.capture = Some(capture);
+    app.bench.recording.opened_at = std::time::Instant::now();
+    shown(&mut app, &ctx, 1);
+    assert!(app.station_listening(0));
+    assert!(app.scope_fault(0).is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An input that errors while its card listens (a microphone pulled
+/// with the page open): the header says why, and the card opens it again
+/// after RETRY_S, not every frame (Vernon 370 on #3313).
+#[test]
+fn a_card_whose_input_errors_tries_again_after_retry() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    shown(&mut app, &ctx, 1);
+    assert!(app.scope_listening(1));
+    OPENED.with(|o| {
+        let o = o.borrow();
+        let tx = &o
+            .iter()
+            .find(|(m, _)| m == "coreaudio:b")
+            .expect("opened")
+            .1;
+        tx.send(Event::Error(BUSY.to_string())).unwrap();
+    });
+    let text = painted_text(&shown(&mut app, &ctx, 3));
+    assert!(!app.scope_listening(1));
+    let cause = capture::error_cause(BUSY).expect("its cause");
+    let words = format!("{}: {cause}", super::station_card::NOT_LISTENING);
+    assert_eq!(text.matches(&words).count(), 1, "{text}");
+    assert_eq!(opened().len(), 2, "no try again before RETRY_S");
+    let card = app.scopes.cards[1].as_mut().expect("its card");
+    let retry = std::time::Duration::from_secs_f64(station_scope::RETRY_S);
+    card.failed_at = card.failed_at.map(|t| t - retry);
+    shown(&mut app, &ctx, 1);
+    assert_eq!(opened(), ["coreaudio:a", "coreaudio:b", "coreaudio:b"]);
+    assert!(app.scope_listening(1) && app.scope_fault(1).is_none());
+}
