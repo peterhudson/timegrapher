@@ -31,7 +31,8 @@ const NAME_PT: f32 = 19.0;
 const KIND_W: f32 = 130.0;
 const SETTING_W: f32 = 120.0;
 const POSITIONS_W: f32 = 150.0;
-/// The gap between line 2's groups (Hugh 199).
+/// The gap within line 2's groups, label to field; twice it between groups
+/// (Hugh 199).
 const LINE_2_GAP: f32 = 8.0;
 /// A step's number, and line 2's indent under the kind menu.
 const ROW_NUMBER_W: f32 = 12.0;
@@ -472,9 +473,11 @@ fn step_row(
     // Line 2, one line under the kind: a Cycle's Until, then Settle and
     // Each Position.
     let verticals = verticals_of(step, &ctx.list);
+    // Under the kind: line 1's own spacing, taken before line 2's.
+    let indent = ROW_NUMBER_W + ui.spacing().item_spacing.x;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = LINE_2_GAP;
-        ui.add_space(ROW_NUMBER_W + ui.spacing().item_spacing.x);
+        ui.add_space(indent);
         if let Step::Cycle { until, note, .. } = step {
             until_group(ui, (c, i), until, note, verticals);
         }
@@ -516,6 +519,11 @@ fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
 fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
     let (mut settle, mut each) = step.timings();
     let each_name = each_name(step);
+    // 8 within a group, 16 between groups (Hugh 199): none before
+    // Settle where it starts the line.
+    if matches!(step, Step::Cycle { .. }) {
+        ui.add_space(LINE_2_GAP);
+    }
     ui.label("Settle");
     let a = fields::entry(
         ui,
@@ -525,6 +533,7 @@ fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
         &DURATION,
         TIMING_W,
     );
+    ui.add_space(LINE_2_GAP);
     ui.label(each_name);
     let b = fields::entry(
         ui,
