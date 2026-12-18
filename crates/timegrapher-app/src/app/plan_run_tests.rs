@@ -301,6 +301,7 @@ fn hold_an_hour_in_crown_left(b: &mut Bench, held_from: f64) {
 /// after the wind, not before, and set against the run's own full wind.
 fn day_after(b: &mut Bench, after: f64) {
     // 4: due 24 h after the wind, not before.
+    let turned = b.turns().len();
     b.app.plan_tick_at(after);
     assert_eq!(b.run().steps[3].began, None);
     assert_eq!(
@@ -344,6 +345,20 @@ fn day_after(b: &mut Bench, after: f64) {
     let test = b.app.bench.test.guided.as_ref().unwrap();
     assert!(test.full.is_some(), "set against the run's full wind");
     assert_eq!(test.wind_h(), Some(24.0), "hours since the run's wind");
+    // Ended once its stand is there (Vernon 359 on #3289).
+    let log = Arc::clone(&b.log);
+    b.until(
+        T0 + 24.0 * H,
+        "the stand turned for the 24 h test",
+        move |_| {
+            log.lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.starts_with("turn"))
+                .count()
+                > turned
+        },
+    );
     b.end_test(3, T0 + 24.2 * H);
     assert_eq!(b.kept_take(3).step, 4);
 }
