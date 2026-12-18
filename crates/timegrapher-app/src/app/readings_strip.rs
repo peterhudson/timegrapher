@@ -3,7 +3,7 @@
 //! strip 44 pt tall saying the position, the watch, ▶ with the take's
 //! length, and the three figures, which opens the full cards over the
 //! panes on a click, so nothing below them moves. They close when the
-//! pointer leaves them, or on Esc. The pin, at the strip's right end,
+//! pointer leaves them. The pin, at the strip's right end,
 //! stays where it is either way.
 
 use super::readouts::{
@@ -138,7 +138,7 @@ impl TimegrapherApp {
     }
 
     /// The full cards over the panes, from the strip's top left, with a
-    /// shadow; they close when the pointer leaves them, or on Esc.
+    /// shadow; they close when the pointer leaves them.
     fn cards_over(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let ctx = ui.ctx().clone();
         let high = self.readings_card_h(&ctx);
@@ -158,11 +158,10 @@ impl TimegrapherApp {
                 self.full_cards(ui);
             });
         let over = area.response.rect.expand(SPACE / 2.0);
-        let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         // A menu or list opened from a card stays open over them.
         let away = ctx.pointer_hover_pos().is_some_and(|p| !over.contains(p))
             && !egui::Popup::is_any_open(&ctx);
-        if esc || away {
+        if away {
             set_open(&ctx, false);
         }
     }

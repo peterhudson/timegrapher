@@ -639,7 +639,7 @@ fn the_stands_thread_turns_to_any_stop() {
         ask.send(a).unwrap();
     }
     drop(ask);
-    run(move || Ok(Box::new(stand)), asks, answer);
+    run(move || Ok(Box::new(stand)), &Flags::default(), asks, answer);
     assert_eq!(
         *log.lock().unwrap(),
         ["turn Wrist Out", "turn 3H", "turn CH"]
@@ -815,7 +815,7 @@ fn a_confirmed_stand_asks_nothing() {
     ask.send(Ask::Turn(StandPosition::H3.into())).unwrap();
     drop(ask);
     let stand = fake(&log);
-    run(move || Ok(Box::new(stand)), asks, answer);
+    run(move || Ok(Box::new(stand)), &Flags::default(), asks, answer);
     assert_eq!(*log.lock().unwrap(), ["turn 3H"]);
     assert_eq!(answers.iter().collect::<Vec<_>>(), [Answer::Arrived]);
 }

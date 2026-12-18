@@ -209,7 +209,7 @@ impl Stop {
 
     /// The name in words in `names`: a position's, a dial stop's "12:45
     /// Up" or in Hour Down "6:45 Down"; typed angles' own name.
-    pub(crate) fn words_in(&self, names: PositionNames) -> String {
+    pub fn words_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.words_in(names),
             Stop::Typed { name, .. } => name.clone(),

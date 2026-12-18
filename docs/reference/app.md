@@ -177,7 +177,22 @@ position (#3265). A turn the stand can't make says why on the status bar and
 stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
-connected, the status bar says why it didn't turn (#3236). With a take
+connected, the status bar says why it didn't turn (#3236).
+**Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
+it stops every servo stand on every station at once, each where it is,
+torque off, and holds it: no move starts until All Clear. Each held stand
+is read back. Takes keep recording; what is heard from the stop until All
+Clear is masked, and a Positions Test or Dynamic Poise measuring pauses.
+The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
+and a held station's card says **Held by E-STOP**, its buttons replaced
+by a red **Held · All Clear…**; either opens **All Clear**: a row per held
+station, ticked, with where its stand is and what resumes. A stand that
+couldn't be read back is **Not known**, can't be ticked, and offers
+**Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's
+interrupted turn, asking first whether it matches its drawing where the
+app lost track of it, and its test settles and measures that position
+again; **Keep All Held** or a click outside keeps them held, and an
+unticked stand stays held. With no stand paired, Esc does nothing. With a take
 opened from Watches or a folder, and during a test not yet ended (stopped
 too) or a Power Reserve Test, the buttons only show the position, the
 take's latest or the one the test set: an opened take's positions can't
@@ -211,7 +226,7 @@ end of the readings) folds the six cards into a strip 44 points tall
 across the top: the position, the watch, ▶ with the take's length and
 state, and the three figures. Clicking the strip opens the full cards
 over the panes, so nothing under them moves; they close when the pointer
-leaves them, or on Esc. The pin stays where it is either way: lit, it
+leaves them. The pin stays where it is either way: lit, it
 keeps the cards open in the layout, as they are with Compact Readings
 off.
 
@@ -2100,7 +2115,7 @@ runs, which keeps one position.
   back what was recorded there, its changes and settling with it (the
   app has no Undo, so this is the way back). Hovering a painted stretch
   there says so.
-- **Stop Painting** at the end of its menu, or Esc, puts the brush down.
+- **Stop Painting** at the end of its menu puts the brush down.
   It and Mask turn each other off. It isn't offered during a Positions
   Test, which sets each position itself.
 - Dragging a change of position along the track moves it, brush on or
@@ -2693,7 +2708,7 @@ it listens, the clock as it is timed, with Keep once offered. Under the
 grid, "Kept clocks of 2 other microphones ›" opens the rows of clocks
 kept for microphones no station has, each with Forget. **Calibres** (Manage Calibres, below). It
 opens at the page it was last left on, kept with the app's settings across
-restarts. **Done**, at the top right, Escape or a click outside closes it. What belongs to
+restarts. **Done**, at the top right, or a click outside closes it. What belongs to
 the take on show (its calibre, lift angle, beat rate, position and
 Average Over) stays on the readings' cards, beside what it sets.
 
@@ -2907,8 +2922,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       With the box empty the highlight starts on the current calibre, or
       on nothing when it isn't listed, so Enter straight after opening
       never changes it.
-    - A ⊗ clears the search, and so does Esc. Esc in an empty box closes
-      the menu, and never the New Watch form behind it.
+    - A ⊗ or Backspace clears the search; a click outside closes the
+      menu, never the New Watch form behind it.
     - Tab stays in the menu. Empty, the menu offers Not
     Set, then **Recent**, the **Short List** by maker and **Custom** (your
     own calibres). The list keeps one height while you search, and
@@ -2956,11 +2971,11 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       **(Select All Search Results)** and picks just the values the search
       lists, as a spreadsheet's does. The star column's funnel with only
       Starred ticked shows just the short list. The
-      ticks apply on **OK** or Enter. **Cancel**, or Esc with the search
-      empty, leaves the filter as it was, and OK needs at least one value
+      ticks apply on **OK** or Enter. **Cancel**, or a click outside,
+      leaves the filter as it was, and OK needs at least one value
       ticked. With a search typed, OK keeps only the ticked values the
       search lists. Its search works as the Calibre menu's: a click in it keeps the
-      menu open, a ⊗ or Esc clears it, and Tab stays in the menu. It lists the values the other
+      menu open, a ⊗ clears it, and Tab stays in the menu. It lists the values the other
       filters let through; the funnels combine, so a row shows only when
       every column's value is ticked, and the search over the table
       narrows them too.
@@ -2969,8 +2984,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       names it goes by under it), then for a custom calibre its name,
       maker, beat rate, lift angle and escapement (Swiss lever, co-axial,
       pin lever or detent; Swiss lever until another is picked, #2387);
-      each box is kept on Return or clicking away and Escape puts it back
-      (#2518), and a name the list already has stays as it was, saying
+      each box is kept on Return or clicking away (#2518), and a name the list already has stays as it was, saying
       so under the box (#2481); then the **Wheels** group, a row
       for each wheel's time for one turn, a caption under the group saying
       so:
@@ -3111,12 +3125,12 @@ folder can't be moved while another copy has it open. The Watches view adds watc
 
 Every question the app asks lays its buttons out as a Mac dialog does:
 the default, filled, at the right, which Return presses; **Cancel** to its
-left, which Escape presses; and a button that throws something away
+left; and a button that throws something away
 (**Don't Save**, **Throw Away**, **Delete**) at the far left. Where
 throwing away is all the question offers, nothing is the default and
 Return does nothing.
-While a menu or drop-down in the question is open, Escape closes only
-that menu and Return does nothing; the next Escape is Cancel.
+While a menu or drop-down in the question is open, Return does nothing.
+Esc never answers a question: it is the E-STOP alone (#3285).
 
 At the first launch the app shows **Set Up the Microphone**, and listens
 while it is open. It is three numbered steps: **1, Choose the microphone
@@ -3131,7 +3145,7 @@ dot and "Listening to …", a failure (the red icon, then its words, cut at
 two lines with the whole of it on hover), "Opening the microphone…" while the microphone opens, a warning such as "Clipping:
 lower the Input Level.", or "Not listening.". It changes nothing around
 it. At the bottom are two notes and **Not Now** and **Done**; Return
-presses Done and Escape presses Not Now. Choosing another microphone
+presses Done, and a click outside presses Not Now. Choosing another microphone
 listens to that one instead. Done keeps Quick Listen running and counts
 the microphone as set up. Not Now stops listening and closes the sheet,
 which then doesn't come back by itself (Settings > Stations sets it

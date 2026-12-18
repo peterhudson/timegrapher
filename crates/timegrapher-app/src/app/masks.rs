@@ -261,11 +261,7 @@ impl TimegrapherApp {
         if self.bench.take.brush.is_some() {
             ui.separator();
             if ui
-                .add(
-                    egui::Button::new("Stop Painting")
-                        .shortcut_text("Esc")
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                )
+                .add(egui::Button::new("Stop Painting").wrap_mode(egui::TextWrapMode::Extend))
                 .clicked()
             {
                 self.bench.take.brush = None;

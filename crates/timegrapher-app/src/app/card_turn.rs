@@ -35,11 +35,23 @@ pub(crate) struct CardTurn {
     from: Option<f64>,
 }
 
+impl CardTurn {
+    /// Its stand, for the E-STOP to hold (#3285).
+    pub(super) fn stand_mut(&mut self) -> &mut stand_turn::TestStand {
+        &mut self.stand
+    }
+}
+
 impl TimegrapherApp {
     /// Position `p` picked on the Current Position card: taken at once,
     /// and turned to by the station's stand when it is set up and no test
     /// or plan has it; a stand not set up says why on the status bar.
     pub(super) fn pick_position(&mut self, p: Position) {
+        // Held by the E-STOP: nothing is taken or turned until All Clear
+        // (#3285).
+        if self.held_here() {
+            return self.info_msg(e_stop::HELD_LINE.into());
+        }
         let stand = (self.station().stand.clone()).filter(|_| !self.stand_taken());
         let was = self.shown_position();
         self.card_takes(p);
@@ -146,6 +158,7 @@ impl TimegrapherApp {
         if let (Some(from), Some(now)) = (turning, now) {
             v.extend((now > from).then_some((from, now)));
         }
+        v.extend(self.e_stop_masked());
         v
     }
 

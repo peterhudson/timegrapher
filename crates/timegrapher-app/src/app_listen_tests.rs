@@ -1764,9 +1764,31 @@ fn listen_over_a_recording_opened_asks_before_closing_it() {
             "{starts}"
         );
     }
-    // Esc (as Cancel): the recording stays on show, nothing listens.
+    // Cancel (Esc is the E-STOP alone, #3285): the recording stays on
+    // show, nothing listens.
     let (mut app, _, ctx) = listen_pressed_over_opened(&base, &root, &pepsi, false);
-    let _ = ctx.run(key(egui::Key::Escape), |ctx| app.confirm_dialog(ctx));
+    let out = ctx.run(egui::RawInput::default(), |ctx| app.confirm_dialog(ctx));
+    let at = (drawn_at(&out).into_iter())
+        .find(|(t, _)| t == "Cancel")
+        .expect("Cancel drawn")
+        .1;
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for events in [
+        vec![egui::Event::PointerMoved(at)],
+        vec![button(true)],
+        vec![button(false)],
+    ] {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.confirm_dialog(ctx));
+    }
     assert_eq!(app.confirm, None);
     assert!(
         !app.running() && app.take_on_show().is_some(),

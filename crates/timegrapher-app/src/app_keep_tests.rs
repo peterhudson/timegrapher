@@ -545,20 +545,22 @@ fn keeping_a_recording_asks_only_what_is_not_on_show() {
     for not_asked in ["Choose a Position", "Choose a Beat Rate", "Lift Angle"] {
         assert!(!text.contains(not_asked), "{not_asked}");
     }
-    // The watch shows while asked; Esc (as Cancel) puts back what was
-    // picked before, here no watch.
+    // The watch shows while asked; a click outside (as Cancel; Esc is
+    // the E-STOP alone, #3285) puts back what was picked before, here no
+    // watch.
     assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
-    let esc = egui::RawInput {
-        events: vec![egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
+    let at = egui::pos2(1.0, 1.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let outside = egui::RawInput {
+        events: vec![egui::Event::PointerMoved(at), button(true), button(false)],
         ..Default::default()
     };
-    let _ = ctx.run(esc, |ctx| app.open_ask_dialog(ctx));
+    let _ = ctx.run(outside, |ctx| app.open_ask_dialog(ctx));
     assert!(app.bench.keeping.open_ask.is_none());
     assert_eq!(app.watches_view.watch_open, None);
     app.keep_into(&pepsi);

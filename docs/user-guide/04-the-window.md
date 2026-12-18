@@ -56,7 +56,7 @@ and **Listen**, then **Rate**, **Amplitude** and **Beat Error**.
 - **Unpinned:** the cards fold into a strip 44 points tall: the
   position, the watch, ▶ with the take's length, and the three figures.
   A click on the strip opens the full cards over the panes; they close
-  when the pointer leaves, or on Escape.
+  when the pointer leaves.
 - **Pinned** (lit): the cards stay open in the layout.
 - **Why:** more room for the panes on a small screen, with the figures
   still in sight. **View > Compact Readings** does the same.
@@ -211,7 +211,7 @@ In Watches, all but Bench and Watches are dimmed.
 | **U**, **D** | Sets the position lying flat: Dial Up (DU), Dial Down (DD). On the Bench, while listening or before anything is on show. Not while typing, behind a dialog, or while a guided test (Positions, Dynamic Poise or Complication) or a Power Reserve Test runs. |
 | **3**, **6**, **9**, **2** | Sets the position standing, by the last digit of the hour at the top: Crown Up (CU, 3H), Crown Left (CL, 6H), Crown Down (CD, 9H), Crown Right (CR, 12H). As U and D. |
 | **1**, **4**, **7**, **0** | Sets a 45° stop in the same way: 1:30 Up (1H30), 4:30 Up, 7:30 Up, 10:30 Up, and turns the Current Position card to **10**. As U and D. |
-| **Esc** | Puts down the Position Brush or the Mask tool. |
+| **Esc** | The E-STOP: stops every servo stand on every station, each held where it stopped until **All Clear**. Esc does nothing else. |
 | **Ctrl+1**, **Ctrl+2** | Bench, Watches. |
 | **Ctrl+O** | Open Recording. |
 | **Ctrl+S**, **Ctrl+Shift+S** | Save, Save As. |

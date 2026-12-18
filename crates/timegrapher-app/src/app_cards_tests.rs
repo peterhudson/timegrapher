@@ -1579,15 +1579,11 @@ fn the_readings_strip_opens_its_cards_over_the_panes() {
     let (open, at_open) = pass(&mut app, pointer(rate, false));
     assert!(open.contains("Wind"), "{open}");
     assert_eq!(at_open, Some(closed), "the panes stay where they were");
-    // Esc closes them.
-    let esc = egui::Event::Key {
-        key: egui::Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    pass(&mut app, vec![esc]);
+    // The pointer leaving closes them (Esc is the E-STOP alone, #3285).
+    pass(
+        &mut app,
+        vec![egui::Event::PointerMoved(egui::pos2(640.0, 700.0))],
+    );
     let (shut, _) = pass(&mut app, Vec::new());
     assert!(!shut.contains("Wind"), "{shut}");
     // The pin is kept.

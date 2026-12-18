@@ -374,8 +374,8 @@ pub const STRIP: &[&str] = &[
     "## Position Brush",
     "- Position Brush marks a stretch as one position: pick the position from its menu, then \
      drag along the strip.",
-    "- Drag a change of position along the track to move it. Esc, or Stop Painting, puts the \
-     brush down.",
+    "- Drag a change of position along the track to move it. Stop Painting in its menu puts \
+     the brush down.",
 ];
 
 pub const PROFILE: &[&str] = &[

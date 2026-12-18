@@ -21,7 +21,7 @@
 //! the stand is. Every move, angle and word of fact is core's
 //! ([`timegrapher_core::stand::setup`]); this only asks for them and shows
 //! what is running. A handle or arrow key held keeps the stand moving
-//! until it is let go; Space or Escape stops it.
+//! until it is let go; Space stops it, and so does the E-STOP (Esc, #3285).
 
 use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
@@ -450,7 +450,7 @@ impl StandSetup {
             Some(Busy::Keeping) => self.step = Step::Match,
             Some(Busy::Starting) => self.step = Step::Teach,
             Some(Busy::Matching) => self.try_it(0),
-            // Stopped (Escape), it asks at once.
+            // Stopped (Space or the E-STOP), it asks at once.
             Some(Busy::Trying(n))
                 if n + 1 < setup::TRY_MOVES && !self.stop.load(Ordering::Relaxed) =>
             {
@@ -535,13 +535,13 @@ impl StandSetup {
         self.held = Some(Held { role, sign, by });
     }
 
-    /// Let go of a held jog, or stop one (Space, Escape).
-    fn let_go(&mut self) {
+    /// Let go of a held jog, or stop one (Space, the E-STOP).
+    pub(super) fn let_go(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         self.held = None;
     }
 
-    /// A held jog or a Try It move is running: Escape stops it first.
+    /// A held jog or a Try It move is running: a click outside stops it first.
     fn moving(&self) -> bool {
         matches!(self.busy, Some(Busy::Jogging) | Some(Busy::Trying(_)))
     }
@@ -746,7 +746,7 @@ impl TimegrapherApp {
         if !egui::Popup::is_any_open(ctx) {
             ctx.move_to_top(modal.response.layer_id);
         }
-        // Escape (or a click outside) stops a moving stand first.
+        // A click outside stops a moving stand first.
         let s = self.stands.setup.as_mut().expect("shown above");
         if modal.should_close() {
             match s.moving() {
