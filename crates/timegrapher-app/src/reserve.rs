@@ -1931,6 +1931,17 @@ mod tests {
             info[0],
             "Running in Dial Up (DU). The power reserve so far, from the plan's full wind to now."
         );
+        // Once ended, its title gives the power reserve from the wind too,
+        // the figure its results keep (Vernon 361 on #3291).
+        t.ending = Some(Ending::Stopped);
+        let mut r = Results::of(&t.heard, Ending::Stopped, "", "DU", false, |s| s).unwrap();
+        t.results = Some(r.clone());
+        let own = run_title(&t);
+        assert!(own.starts_with("Ran 31 s"), "{own}");
+        r.wind_s = 24.0 * 3600.0;
+        t.results = Some(r);
+        let from_wind = run_title(&t);
+        assert!(from_wind.starts_with("Ran 24 h 00 min"), "{from_wind}");
     }
 
     /// A running run's title says how the beats stand: waiting for the
