@@ -522,6 +522,22 @@ mod tests {
         assert_eq!(scale(&[], None), crate::chart_scale::round_ends(-1.0, 1.0));
     }
 
+    #[test]
+    fn the_eight_dots_carry_their_stops_codes_from_9h() {
+        let readings: Vec<Reading> = Position::UPRIGHT
+            .iter()
+            .map(|&p| upright(p, 1.0, Some(280.0)))
+            .collect();
+        let points = picture(&readings, None).points;
+        let codes: Vec<&str> = points.iter().map(|d| d.code).collect();
+        let wanted: Vec<&str> = Position::UPRIGHT.iter().map(|p| p.code()).collect();
+        assert_eq!(codes, wanted);
+        assert_eq!(codes[0], "9H");
+        for (dot, p) in points.iter().zip(Position::UPRIGHT) {
+            assert_eq!(Some(dot.angle_deg), p.top_deg(), "{}", dot.code);
+        }
+    }
+
     /// An upright reading at `position` with `amp`.
     fn upright(position: Position, rate: f64, amp: Option<f64>) -> Reading {
         let s = crate::scenarios::steady_red(330.0, 0.0, 7);

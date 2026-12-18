@@ -411,6 +411,25 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
     ]);
     assert_eq!(needs_reference(&unknown, 1, &list), Some(p("DU")));
+    // A Dynamic Poise step is timed as its eight stops: at 920 s each
+    // they end at 7,360 s, past the 2 h, so DU is not visited in time
+    // (timed as four, 3,680 s, it would be).
+    let poise_first = plan(vec![
+        Step::DynamicPoise {
+            settle_s: 20.0,
+            each_s: 900.0,
+        },
+        fallen.clone(),
+    ]);
+    assert_eq!(needs_reference(&poise_first, 1, &list), Some(p("DU")));
+    let short_poise = plan(vec![
+        Step::DynamicPoise {
+            settle_s: 20.0,
+            each_s: 860.0,
+        },
+        fallen.clone(),
+    ]);
+    assert_eq!(needs_reference(&short_poise, 1, &list), None);
     assert_eq!(
         words::needs_reference(p("DU"), PositionNames::Crown),
         "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU."
