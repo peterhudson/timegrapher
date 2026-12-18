@@ -72,7 +72,7 @@ A Cycle's **Until** is one of:
 | **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. A row says so if no step before it visits a position in time, and Start Plan is greyed. |
 | **until Steady** | two half-hour stretches of whole rounds agree: amplitude moving no more than 10° an hour and rate no more than 2 s/d an hour. A pause starts the count again. |
 | **until it stops** | the watch stops (10 min with no beat). Steps after it never start. |
-| **until Continue…** | you press **Continue**. The note you type ("Rewind it fully") shows on the pane and the status bar while it waits, and the watch keeps cycling. |
+| **until Continue…** | you press **Continue**. The note you type ("Note the dial time") shows on the pane and the status bar while it waits, and the watch keeps cycling. A run is one wind: don't wind the watch until the plan ends. |
 
 A Cycle that waits on its visits says how it stands, on the pane and the
 status bar: "Step 4 waits: the verticals average 196°, Poise starts at
@@ -105,6 +105,9 @@ change them on its card.
    In the Watches view, the run's takes sit under one row: when the
    plan started, how many steps are done and the plan's name. Click the
    row to show or hide them.
+   A Cycle's Power Reserve counts from the plan's wind, not from its own
+   first beat: a Cycle that began 24 h after Start Plan and stopped 17 h
+   later reads a power reserve of 41 h.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before

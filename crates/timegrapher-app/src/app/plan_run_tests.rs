@@ -55,6 +55,8 @@ pub(in crate::app) struct Bench {
     /// how many have opened.
     pub(in crate::app) input: Option<std::sync::mpsc::Sender<Event>>,
     opened: usize,
+    /// The Power Reserve pane's title as the last run heard fell silent.
+    running_title: Option<String>,
 }
 
 impl Drop for Bench {
@@ -99,6 +101,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
         watch_dir,
         input: None,
         opened: 0,
+        running_title: None,
     }
 }
 
@@ -896,6 +899,13 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     for k in 0..ticks_s + silent_s {
         if k == ticks_s {
             turns_at_silence = b.turns().len();
+            b.running_title = b
+                .app
+                .bench
+                .test
+                .reserve
+                .as_ref()
+                .map(crate::reserve::run_title);
         }
         let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
         let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
@@ -985,6 +995,25 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     // the stand held, each visit kept.
     let r = run_down_results(&b, 4);
     assert_eq!(r.ending, Ending::Stopped);
+    // Its power reserve counts from the wind Start Plan set, a day
+    // before the run-down began, not from its own first beat (#3272).
+    let began = b.run().began_unix(4).unwrap() - b.run().wound_unix();
+    assert!(began > 24.0 * H, "{began}");
+    let before_first = r.wind_s - began;
+    assert!(
+        (0.0..120.0).contains(&before_first),
+        "from the wind: {}",
+        r.wind_s
+    );
+    assert_eq!(r.reserve_s(), r.wind_s + r.run_s);
+    assert!(r.run_words().starts_with("24 h"), "{}", r.run_words());
+    // While it ran, after its first beat, its title counted from the wind
+    // too, so it doesn't jump as the run ends (Hugh 199 on #3291).
+    let live = b
+        .running_title
+        .clone()
+        .expect("the run's title while it ran");
+    assert!(live.starts_with("24 h"), "{live}");
     let cycle = r.cycle.expect("the cycle kept");
     let codes: Vec<&str> = CorePosition::ALL.iter().map(|p| p.common()).collect();
     assert_eq!(cycle.positions, codes);
@@ -1511,6 +1540,28 @@ fn a_cycle_for_an_hour_ends_at_the_hour_and_the_next_step_starts() {
     assert_eq!(run_down_results(&b, 0).ending, Ending::ByHand);
     b.until(T0 + H, "the Positions Test began", |a| a.guided_running());
     assert_eq!(b.app.plan_step(), Some(1));
+}
+
+/// Stop Plan during a Cycle keeps its run counted from the plan's wind,
+/// as its title counted it up to the stop (Walter 251 on #3291).
+#[test]
+fn a_cycle_stopped_with_its_plan_keeps_its_wind() {
+    let mut b = bench("six-stop-plan", &[six_for(12.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    let held = b.app.bench.test.reserve.as_ref().unwrap().wind_s;
+    assert!(held > 0.0, "the wind known once a beat is heard: {held}");
+    b.app.stop_plan_at(T0 + 60.0);
+    b.until_within(T0 + 60.0, "the cycle kept its take", 120, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    });
+    let r = run_down_results(&b, 0);
+    assert_eq!(r.ending, Ending::ByHand);
+    assert_eq!(r.wind_s, held);
+    assert_eq!(r.reserve_s(), r.wind_s + r.run_s);
 }
 
 /// The watch stopping in a Cycle until its 12 h are up ends the plan: the

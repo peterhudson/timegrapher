@@ -948,7 +948,11 @@ the stand turning the watch there, torque off, and a take listening until
 its time is up; a 24 Hours After step waiting for its time. Each step
 keeps its own take in the watch, its session file naming the run, and
 the run file in the watch's folder notes when each step began and ended
-and which take it kept. **Stop Plan…** asks "Stop the Test Plan?", Keep
+and which take it kept. A Cycle's Power Reserve Test keeps the true time
+from the run's wind to its first beat (`power_reserve::Results::wind_s`,
+left out of the file at 0), and its power reserve, title and library line
+count from the wind (`Results::reserve_s`), the pane saying so
+(`Results::measured`; #3272). **Stop Plan…** asks "Stop the Test Plan?", Keep
 Measuring the default (Keep Waiting while no take is being made); stopping
 keeps every step's take and starts no more. The plan runs only while the
 app is open. **After a cut** (#3198: no Resume): at launch the app ends

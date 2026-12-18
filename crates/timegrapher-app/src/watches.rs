@@ -2650,6 +2650,7 @@ mod tests {
         let pr = Take {
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 166_320.0,
+                wind_s: 0.0,
                 ending: timegrapher_core::power_reserve::Ending::Stopped,
                 position: "CL".into(),
             }),
@@ -2696,6 +2697,7 @@ mod tests {
             at_end: None,
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 113.6,
+                wind_s: 0.0,
                 ending: timegrapher_core::power_reserve::Ending::ByHand,
                 position: "DU".into(),
             }),
