@@ -1,20 +1,26 @@
 use super::*;
-use crate::position_names::PositionNames;
-
-fn codes(ps: &[Position]) -> Vec<String> {
-    ps.iter()
-        .map(|p| p.short_in(PositionNames::HourDown))
-        .collect()
-}
 
 /// The order at 6 and at 10, as Hugh 200's spec lists it: Dial up, Dial
-/// down, then round the dial from 6 down.
+/// down, then round the dial from 6 down (12 at the top): 6, 9, 12 and 3
+/// down, the 45° stops between them at 10.
 #[test]
 fn the_cursor_goes_dial_up_dial_down_then_round_from_6_down() {
-    assert_eq!(codes(&order(false)), ["DU", "DD", "6D", "9D", "12D", "3D"]);
+    use Position as P;
+    assert_eq!(order(false), [P::CH, P::CB, P::H12, P::H3, P::H6, P::H9]);
     assert_eq!(
-        codes(&order(true)),
-        ["DU", "DD", "6D", "7:30D", "9D", "10:30D", "12D", "1:30D", "3D", "4:30D"]
+        order(true),
+        [
+            P::CH,
+            P::CB,
+            P::H12,
+            P::H1h30,
+            P::H3,
+            P::H4h30,
+            P::H6,
+            P::H7h30,
+            P::H9,
+            P::H10h30
+        ]
     );
 }
 
