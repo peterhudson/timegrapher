@@ -547,14 +547,10 @@ fn state_lines_listed(
         .collect()
 }
 
-/// The positions a test's lanes are over: the ten, then each dial stop
-/// of `figures` round the dial from 9H (a My List holding one, #3062
-/// step A2), then each of its typed stops in the order read (step A1d2).
+/// The positions a test's lanes are over: the ten, then each of its
+/// typed stops in the order read (#3062 step A1d2).
 fn lane_positions(figures: &[SourcedFigures]) -> Vec<Position> {
-    let dial = Position::upright_round()
-        .into_iter()
-        .filter(|p| matches!(p, Position::Dial(_)) && figures.iter().any(|f| f.0 == *p));
-    let mut lanes: Vec<Position> = Position::TEN.into_iter().chain(dial).collect();
+    let mut lanes: Vec<Position> = Position::TEN.to_vec();
     for f in figures.iter().filter(|f| f.0.is_typed()) {
         if !lanes.contains(&f.0) {
             lanes.push(f.0);
@@ -1142,26 +1138,6 @@ mod tests {
         assert_eq!(bare["figure_pm"], "+4.0");
     }
 
-    /// A test holding a dial stop (a My List of 12H45, #3062 step A2)
-    /// draws it a lane of its own, after the ten, named as the table
-    /// names it (Walter 212 on #3148).
-    #[test]
-    fn a_dial_stop_gets_a_lane_of_its_own() {
-        let dial = Position::at_quarters(3);
-        let mut more = six(0.0);
-        more.push((dial, Some(7.0), Some(260.0), None, None, FigureSes::NONE));
-        let lines = test_lines(None, (&six(0.0), &Position::ALL), &more, None, [None; 2]);
-        let lane = lines
-            .rate
-            .lanes
-            .iter()
-            .find(|l| l.position == "12H45")
-            .expect("a lane for 12H45");
-        assert_eq!(lane.value, Some(7.0));
-        assert_eq!(lane.name, dial.display_label());
-        assert_eq!(lines.rate.lanes.last().map(|l| l.position), Some("12H45"));
-    }
-
     /// A test holding typed angles (a My List of DU, Wrist Out and Flat
     /// Typed on dial up's angles, #3062 step A1d2) draws a lane for each
     /// stop the table has: DU in Horizontal, then each typed stop in a
@@ -1222,18 +1198,11 @@ mod tests {
     /// A test of a list other than the six draws its table's Average,
     /// over every stop of the list read, and no Vertical or Horizontal
     /// line unless all their positions are in the list (Norm 203 on
-    /// #3150): the issue's My List of DU, 3D, 6:45D and 12:45D (Hour
-    /// Down; 9H, two dial stops), one of DU, 3D and 1:30D (7H30), and
-    /// one of DU, 3D and 6D (two of the four verticals).
+    /// #3150): a My List of DU, 3D and 1:30D (Hour Down; 7H30), and one
+    /// of DU, 3D and 6D (two of the four verticals).
     #[test]
     fn a_list_draws_its_tables_average() {
         let lists = [
-            vec![
-                Position::CH,
-                Position::H9,
-                Position::at_quarters(3),
-                Position::at_quarters(27),
-            ],
             vec![Position::CH, Position::H9, Position::H7h30],
             // Two of the verticals, not all four (Vernon 292's mutant M4).
             vec![Position::CH, Position::H9, Position::H12],

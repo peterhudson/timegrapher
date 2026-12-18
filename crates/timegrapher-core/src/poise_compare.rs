@@ -792,8 +792,7 @@ pub const SCATTER_HINT_UNDER: usize = crate::session::Position::UPRIGHT.len();
 
 /// The scatter words' last sentence, " Eight positions in each test can
 /// show why.", only while a test of `positions` has fewer than
-/// [`SCATTER_HINT_UNDER`]: a 12 or 16 stop test already has more (Hugh
-/// 171 on #3062, (e)).
+/// [`SCATTER_HINT_UNDER`] (Hugh 171 on #3062, (e)).
 pub(crate) fn scatter_hint(positions: &[usize]) -> &'static str {
     if positions.iter().any(|&n| n < SCATTER_HINT_UNDER) {
         " Eight positions in each test can show why."

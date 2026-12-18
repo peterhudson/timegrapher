@@ -49,8 +49,8 @@ const NOT_MATCHED: &str = "you said it doesn't match its drawing";
 
 /// What a test asks of its stand: core's [`Turner`], or one in a test.
 pub(crate) trait Drive: Send {
-    /// Turn the watch to `stop`, a named position, a dial stop or typed
-    /// angles (#3062), waiting until it is there, torque off.
+    /// Turn the watch to `stop`, a named position or typed angles
+    /// (#3062), waiting until it is there, torque off.
     fn turn(&mut self, stop: Stop) -> Result<(), String>;
     /// A reading starts: both servos read.
     fn reading_starts(&mut self) -> Result<(), String>;

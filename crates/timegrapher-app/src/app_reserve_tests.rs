@@ -2761,7 +2761,7 @@ fn cycling_the_positions_tests_list_follows_its_menu() {
     use timegrapher_core::stop::Stop;
     app.my_list.stops = vec![
         Stop::Position(Core::H6),
-        Stop::Position(Core::at_quarters(1)),
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
         Stop::Position(Core::CH),
     ];
     app.bench.test.positions_list = crate::guided::List::Mine;
@@ -2815,8 +2815,8 @@ fn a_my_list_with_no_named_position_cant_be_cycled() {
     app.station_mut().stand = Some(stand);
     app.bench.test.positions_list = crate::guided::List::Mine;
     app.my_list.stops = vec![
-        Stop::Position(Core::at_quarters(1)),
-        Stop::Position(Core::at_quarters(3)),
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
+        Stop::typed("Wrist In", -30.0, 90.0).unwrap(),
     ];
     assert!(app.cycle_list_unnamed());
     assert_eq!(
@@ -2841,7 +2841,7 @@ fn a_my_list_with_no_named_position_cant_be_cycled() {
     // A mixed list: live, its hover naming what is left out.
     app.my_list.stops = vec![
         Stop::Position(Core::H6),
-        Stop::Position(Core::at_quarters(1)),
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
         Stop::Position(Core::CH),
     ];
     assert!(!app.reserve_positions_blocked());
@@ -2849,7 +2849,7 @@ fn a_my_list_with_no_named_position_cant_be_cycled() {
         app.cycle_list_hover().as_deref(),
         Some(
             "Turns the watch through My List's named positions, in its order, leaving out \
-             12H15: a run-down turns only to named positions"
+             Wrist Out: a run-down turns only to named positions"
         )
     );
     // Six: the menu's own hover.

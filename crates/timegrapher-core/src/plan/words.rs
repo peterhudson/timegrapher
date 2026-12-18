@@ -122,7 +122,7 @@ pub fn step_name(step: &Step) -> &'static str {
 }
 
 /// A step's settings, on the small line under its name, positions in
-/// `names`: "Full Wind", "24 Hours After", "12 Stops", "CL for 2 h",
+/// `names`: "Full Wind", "24 Hours After", "8 Stops", "CL for 2 h",
 /// "CL until 24 h after winding", "Cycle DU DD CD CL CU CR until it
 /// stops", "Cycle DU DD CD CL CU CR until the verticals average 190°".
 pub fn settings_line(step: &Step, names: PositionNames) -> String {
@@ -135,7 +135,7 @@ pub fn settings_line(step: &Step, names: PositionNames) -> String {
             wind: Wind::DayAfter,
             ..
         } => "24 Hours After".into(),
-        Step::DynamicPoise { stops, .. } => format!("{stops} Stops"),
+        Step::DynamicPoise { .. } => format!("{} Stops", Position::UPRIGHT.len()),
         Step::Cycle {
             positions, until, ..
         } => {

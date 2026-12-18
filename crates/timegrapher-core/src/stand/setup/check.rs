@@ -86,7 +86,7 @@ pub fn try_turn_name(names: PositionNames) -> String {
     // Turned clockwise by r, the dial's hour −r is at the top.
     let deg = -try_poses()[0].rotation_deg;
     match names {
-        PositionNames::HourDown => hour_words(top_half_hours(deg) * 2, names),
+        PositionNames::HourDown => hour_words(top_half_hours(deg), names),
         _ => hour_at_top_in(deg, names),
     }
 }

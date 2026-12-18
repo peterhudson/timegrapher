@@ -173,9 +173,8 @@ pub fn positions_listed(
     out
 }
 
-/// The Dynamic Poise report: the heading, the upright stops read in the
-/// pane's order ([`Position::upright_round`]: the eight, or a 12 or 16
-/// stop test's) with the same columns as the
+/// The Dynamic Poise report: the heading, the eight upright stops in the
+/// pane's order ([`Position::UPRIGHT`]) with the same columns as the
 /// Positions Test's table and an Average row, each stop named as the
 /// pane names it ([`Position::label`], "Crown Down (9H)", Hugh on #2128),
 /// then core's full sentence on
@@ -184,7 +183,7 @@ pub fn positions_listed(
 pub fn poise(header: &Header, readings: &[Reading]) -> String {
     let mut out = heading("Dynamic Poise Test", header);
     let figures = figures(readings);
-    let ix = session::sourced_indices_over(None, &figures, &Position::upright_round());
+    let ix = session::sourced_indices_over(None, &figures, &Position::UPRIGHT);
     let name = |p: Position| p.poise_label_in(header.names);
     let mut rows = table_rows(&ix, "From Average", &name);
     rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
