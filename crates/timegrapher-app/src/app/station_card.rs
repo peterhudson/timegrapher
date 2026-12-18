@@ -369,10 +369,12 @@ impl TimegrapherApp {
     fn card_microphone(&mut self, g: &mut theme::Group<'_>, i: usize) {
         let shown = Some(i) == self.shown_station();
         // A bench's failure is older news while the card listens on
-        // that input (#3306).
+        // that input, or while the card's header says its own cause
+        // (#3306, Hugh 205 on #3313).
+        let own_cause = self.scope_fault(i).and_then(capture::error_cause);
         let fault = (self.bench_of_station(i))
             .and_then(|b| b.recording.input_fault.clone())
-            .filter(|_| !self.scope_listening(i));
+            .filter(|_| !self.scope_listening(i) && own_cause.is_none());
         let opening = shown && self.opening_input();
         let face = fault.as_deref().map(fault_face).unwrap_or_default();
         // An earlier failure isn't this opening's (#2733).

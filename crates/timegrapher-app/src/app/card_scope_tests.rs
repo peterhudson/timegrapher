@@ -562,3 +562,28 @@ fn a_benchs_old_fault_goes_while_its_card_listens() {
     let caption = super::station_card::MIC_CAPTION;
     assert_eq!(text.matches(caption).count(), 3, "{text}");
 }
+
+/// A bench's fault and its card's own on the same input: the header says
+/// the card's cause, and Microphone doesn't say it again (Hugh 205 on
+/// #3313).
+#[test]
+fn a_cards_own_fault_takes_the_benchs_place() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    app.scopes.opener = flaky_open;
+    FAILS.with(|f| f.set(2));
+    let fault = format!(
+        "Can't open the input. {}",
+        capture::no_input_error(Some("a"))
+    );
+    app.bench.recording.input_fault = Some(fault.clone());
+    let text = painted_text(&shown(&mut app, &ctx, 2));
+    assert!(app.scope_fault(0).is_some() && !app.scope_listening(0));
+    let cause = capture::error_cause(BUSY).expect("its cause");
+    let words = format!("{}: {cause}", super::station_card::NOT_LISTENING);
+    assert_eq!(text.matches(&words).count(), 2, "{text}");
+    let face = super::station_card::fault_face(&fault);
+    assert!(!text.contains(&face), "{text}");
+    let caption = super::station_card::MIC_CAPTION;
+    assert_eq!(text.matches(caption).count(), 3, "{text}");
+}
