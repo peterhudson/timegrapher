@@ -20,11 +20,18 @@
 //! same stretch, and the moves are given in seconds from its start. A
 //! microphone whose sound doesn't cover the whole quiet either side is a
 //! fault, never a shorter quiet.
+//!
+//! **A dead microphone is left out** (#3307). One that won't open, or
+//! sends nothing in [`START_MAX_S`], is dropped before the quiet starts,
+//! and Find listens on the rest: a computer's own analog input with
+//! nothing plugged in can't stop Find for every stand. Which were dropped,
+//! and why, comes back with the finding ([`Answer`]). Only with none left
+//! is it a fault.
 
 use std::ops::Range;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::find::{find, Finding, MIN_MOVES};
+use super::find::{find, Doubt, Finding, Next, Pairing, MIN_MOVES};
 use super::pairing::{self, StandId, WiggleFault};
 use crate::audio::Audio;
 use crate::capture::{Block, Capture, Event};
@@ -72,6 +79,25 @@ pub enum FindFault {
     /// The microphone at `input`, in the list given, didn't open or lost
     /// sound while it listened.
     Listen { input: usize, detail: String },
+}
+
+/// What Find made of one stand, and the microphones it listened without.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The finding, its inputs by their place in the list given.
+    pub finding: Finding,
+    /// Each microphone dropped before the quiet, by its place in the list
+    /// given, and why.
+    pub dropped: Vec<(usize, String)>,
+}
+
+impl From<Finding> for Answer {
+    fn from(finding: Finding) -> Answer {
+        Answer {
+            finding,
+            dropped: Vec::new(),
+        }
+    }
 }
 
 /// One microphone's sound, block by block, each with the time it arrived.
@@ -133,53 +159,115 @@ impl Listener for Live {
 
 /// Which of the microphones `mics` (input ids, in order) hears stand `id`:
 /// each is opened with `open`, the stand wiggles [`WIGGLES`] times
-/// between the quiet stretches, and [`find`] decides. Takes about 10 s:
-/// call it off the screen's thread. The microphones close when it ends.
+/// between the quiet stretches, and [`find`] decides. One that won't open
+/// is dropped. Takes about 10 s: call it off the screen's thread. The
+/// microphones close when it ends.
 pub fn find_stand(
     id: &StandId,
     mics: &[&str],
     open: impl Fn(&str) -> Result<Capture, String>,
-) -> Result<Finding, FindFault> {
-    let mut listeners: Vec<Box<dyn Listener>> = Vec::new();
-    for (input, mic) in mics.iter().enumerate() {
-        let c = open(mic).map_err(|detail| FindFault::Listen { input, detail })?;
-        listeners.push(Box::new(Live {
-            capture: c,
+) -> Result<Answer, FindFault> {
+    let live = |m: &str| -> Result<Box<dyn Listener>, String> {
+        Ok(Box::new(Live {
+            capture: open(m)?,
             blocks: Vec::new(),
             fault: None,
-        }));
-    }
-    listen(
-        listeners,
+        }))
+    };
+    opened(
+        mics,
+        live,
         |n| pairing::wiggle_moves(id, n),
         std::thread::sleep,
     )
 }
 
+/// [`find_stand`] with its microphones opened by `open`: each that won't
+/// open is dropped, and [`listen`] hears the rest, its inputs given back
+/// by their place in `mics`.
+pub(crate) fn opened(
+    mics: &[&str],
+    open: impl Fn(&str) -> Result<Box<dyn Listener>, String>,
+    wiggle: impl FnOnce(u32) -> Result<Vec<Range<SystemTime>>, WiggleFault>,
+    wait: impl FnMut(Duration),
+) -> Result<Answer, FindFault> {
+    let mut listeners = Vec::new();
+    let mut opened = Vec::new();
+    let mut dropped = Vec::new();
+    for (input, mic) in mics.iter().enumerate() {
+        match open(mic) {
+            Ok(l) => {
+                opened.push(input);
+                listeners.push(l);
+            }
+            Err(detail) => dropped.push((input, detail)),
+        }
+    }
+    if let (true, Some((input, detail))) = (listeners.is_empty(), dropped.first()) {
+        return Err(FindFault::Listen {
+            input: *input,
+            detail: detail.clone(),
+        });
+    }
+    let found = listen(listeners, wiggle, wait);
+    let to = |i: usize| opened.get(i).copied().unwrap_or(i);
+    match found {
+        Ok(f) => {
+            dropped.extend(f.dropped.into_iter().map(|(i, d)| (to(i), d)));
+            dropped.sort_by_key(|d| d.0);
+            Ok(Answer {
+                finding: renumbered(f.finding, to),
+                dropped,
+            })
+        }
+        Err(FindFault::Listen { input, detail }) => Err(FindFault::Listen {
+            input: to(input),
+            detail,
+        }),
+        Err(e) => Err(e),
+    }
+}
+
 /// [`find_stand`] on microphones listening already: wait out the slack
 /// and the quiet with `wait`, `wiggle` [`WIGGLES`] times (each move, there
-/// and back, by the wall clock), wait again, and decide on the sound.
+/// and back, by the wall clock), wait again, and decide on the sound. One
+/// that sends nothing in [`START_MAX_S`] is dropped; with none left, the
+/// first of them is the fault.
 pub(crate) fn listen(
-    mut listeners: Vec<Box<dyn Listener>>,
+    listeners: Vec<Box<dyn Listener>>,
     wiggle: impl FnOnce(u32) -> Result<Vec<Range<SystemTime>>, WiggleFault>,
     mut wait: impl FnMut(Duration),
-) -> Result<Finding, FindFault> {
+) -> Result<Answer, FindFault> {
     // The quiet starts once every microphone is sending (Walter 218).
+    let mut listeners: Vec<(usize, Box<dyn Listener>)> =
+        listeners.into_iter().enumerate().collect();
     let mut polls = 0;
-    while let Some(input) = listeners.iter_mut().position(|l| !l.started()) {
-        if polls >= start_polls() {
-            return Err(FindFault::Listen {
-                input,
-                detail: format!("it sent no sound in {START_MAX_S:.0} s"),
-            });
+    let silent = loop {
+        let silent: Vec<bool> = (listeners.iter_mut()).map(|(_, l)| !l.started()).collect();
+        if !silent.contains(&true) || polls >= start_polls() {
+            break silent;
         }
         wait(Duration::from_secs_f64(START_POLL_S));
         polls += 1;
+    };
+    let dropped: Vec<(usize, String)> = (listeners.iter().zip(&silent))
+        .filter(|(_, s)| **s)
+        .map(|((i, _), _)| (*i, format!("it sent no sound in {START_MAX_S:.0} s")))
+        .collect();
+    let mut silent = silent.into_iter();
+    listeners.retain(|_| !silent.next().unwrap_or(false));
+    if let (true, Some((input, detail))) = (listeners.is_empty(), dropped.first()) {
+        return Err(FindFault::Listen {
+            input: *input,
+            detail: detail.clone(),
+        });
     }
+    let kept: Vec<usize> = listeners.iter().map(|(i, _)| *i).collect();
+    let to = |i: usize| kept.get(i).copied().unwrap_or(i);
     wait(Duration::from_secs_f64(SLACK_S + QUIET_BEFORE_S));
     let moves = wiggle(WIGGLES).map_err(FindFault::Wiggle)?;
     wait(Duration::from_secs_f64(QUIET_AFTER_S + SLACK_S));
-    let sounds = (listeners.into_iter().enumerate())
+    let sounds = (listeners.into_iter())
         .map(|(input, l)| {
             l.heard()
                 .map_err(|detail| FindFault::Listen { input, detail })
@@ -191,14 +279,73 @@ pub(crate) fn listen(
         _ => 0.0..0.0,
     };
     if let Some((input, detail)) = short_of(&sounds, &span) {
-        return Err(FindFault::Listen { input, detail });
+        return Err(FindFault::Listen {
+            input: to(input),
+            detail,
+        });
     }
     let (audios, start) = aligned(&sounds, span);
     let moves: Vec<Range<f64>> = (moves.iter())
         .map(|m| m.start - start..m.end - start)
         .collect();
     let refs: Vec<&Audio> = audios.iter().collect();
-    Ok(find(&refs, &moves))
+    Ok(Answer {
+        finding: renumbered(find(&refs, &moves), to),
+        dropped,
+    })
+}
+
+/// `f` with each input `i` (by its place among the microphones heard)
+/// given as `to(i)` (its place in the list given).
+fn renumbered(f: Finding, to: impl Fn(usize) -> usize) -> Finding {
+    match f {
+        Finding::Paired(p) => Finding::Paired(Pairing {
+            input: to(p.input),
+            next: p.next.map(|n| Next {
+                input: to(n.input),
+                ..n
+            }),
+            ..p
+        }),
+        Finding::CouldntTell(d) => Finding::CouldntTell(match d {
+            Doubt::TooLittleQuiet { input, windows } => Doubt::TooLittleQuiet {
+                input: to(input),
+                windows,
+            },
+            Doubt::NotHeard {
+                input,
+                rise_db,
+                chance_db,
+            } => Doubt::NotHeard {
+                input: to(input),
+                rise_db,
+                chance_db,
+            },
+            Doubt::NotLoudestEveryMove {
+                input,
+                other,
+                moves_lost,
+            } => Doubt::NotLoudestEveryMove {
+                input: to(input),
+                other: to(other),
+                moves_lost,
+            },
+            Doubt::NoClearMargin {
+                input,
+                next,
+                rise_db,
+                next_db,
+                margin_db,
+            } => Doubt::NoClearMargin {
+                input: to(input),
+                next: to(next),
+                rise_db,
+                next_db,
+                margin_db,
+            },
+            d @ (Doubt::NoMicrophone | Doubt::TooFewMoves { .. }) => d,
+        }),
+    }
 }
 
 /// `t` in seconds since the Unix epoch.

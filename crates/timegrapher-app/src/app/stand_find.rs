@@ -19,21 +19,21 @@ use super::input_meter::InputMeter;
 use super::*;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
-use timegrapher_core::stand::find::{Detail, Finding};
-use timegrapher_core::stand::find_run::{self, FindFault};
+use timegrapher_core::stand::find::Detail;
+use timegrapher_core::stand::find_run::{self, Answer, FindFault};
 use timegrapher_core::stand::pairing::StandId;
 
 /// Which of the microphones (input ids, in order) hears a stand: core's
 /// [`find_run::find_stand`], another in tests. It keeps each
 /// microphone's level on its meter in [`Peaks`] as it hears.
-pub(super) type Finder = fn(&StandId, &[String], &Peaks) -> Result<Finding, FindFault>;
+pub(super) type Finder = fn(&StandId, &[String], &Peaks) -> Result<Answer, FindFault>;
 
 /// Each microphone's meter while Find listens, in the order Find listens
 /// on them.
 pub(super) type Peaks = Arc<Mutex<Vec<InputMeter>>>;
 
 /// Core's Find on this computer's microphones.
-fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
+fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Answer, FindFault> {
     find_stand_with(id, mics, peaks, |m| {
         recording::inputs::open_input(Some(m), None)
     })
@@ -47,7 +47,7 @@ pub(super) fn find_stand_with(
     mics: &[String],
     peaks: &Peaks,
     open: impl Fn(&str) -> Result<capture::Capture, String>,
-) -> Result<Finding, FindFault> {
+) -> Result<Answer, FindFault> {
     let refs: Vec<&str> = mics.iter().map(String::as_str).collect();
     find_run::find_stand(id, &refs, |m| {
         let k = mics.iter().position(|x| x == m).unwrap_or(usize::MAX);
@@ -113,14 +113,14 @@ impl Default for Finds {
 /// listens on, with their input ids when it began; and each stand's
 /// answer as it comes.
 struct Running {
-    rx: Receiver<(usize, Result<Finding, FindFault>)>,
+    rx: Receiver<(usize, Result<Answer, FindFault>)>,
     stands: Vec<StandId>,
     mics: Vec<Mic>,
     ids: Vec<String>,
     /// Each microphone's name as Find began, for its words.
     names: Vec<String>,
     peaks: Peaks,
-    got: Vec<Option<Result<Finding, FindFault>>>,
+    got: Vec<Option<Result<Answer, FindFault>>>,
 }
 
 impl Finds {
@@ -299,9 +299,21 @@ impl TimegrapherApp {
     fn found_microphones(&self, run: &Running) -> Vec<Heard> {
         let names = &run.names;
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let heard: Vec<Option<usize>> = (run.got.iter())
-            .map(|g| match g {
-                Some(Ok(f)) => f.input(),
+        // A stand whose own station's microphone was left out can't be
+        // checked: its tile says so (#3307).
+        let own_dropped = |id: &StandId, found: &Answer| {
+            (found.dropped.iter()).find_map(|(k, _)| match run.mics.get(*k) {
+                Some(Mic::Station(i))
+                    if self.stations.get(*i).and_then(|s| s.stand.as_ref()) == Some(id) =>
+                {
+                    Some(*k)
+                }
+                _ => None,
+            })
+        };
+        let heard: Vec<Option<usize>> = (run.stands.iter().zip(&run.got))
+            .map(|(id, g)| match g {
+                Some(Ok(f)) if own_dropped(id, f).is_none() => f.finding.input(),
                 _ => None,
             })
             .collect();
@@ -309,7 +321,12 @@ impl TimegrapherApp {
         let stand = |id: &StandId| id.detail();
         (run.stands.iter().zip(&run.got).zip(&paired))
             .map(|((id, got), pick)| match got {
-                Some(Ok(finding)) => {
+                Some(Ok(found)) => {
+                    for (k, detail) in &found.dropped {
+                        let mic = names.get(*k).map_or("a microphone", String::as_str);
+                        applog::info(&format!("find {}: left out {mic}: {detail}", stand(id)));
+                    }
+                    let finding = &found.finding;
                     applog::info(&format!(
                         "find {}: {}",
                         stand(id),
@@ -318,14 +335,24 @@ impl TimegrapherApp {
                             names: &name_refs
                         }
                     ));
-                    match pick.and_then(|m| Some((run.mics.get(m)?, run.ids.get(m)?))) {
+                    match (
+                        own_dropped(id, found),
+                        pick.and_then(|m| Some((run.mics.get(m)?, run.ids.get(m)?))),
+                    ) {
+                        (Some(k), _) => Heard::Fault(format!(
+                            "Couldn't listen on {}'s microphone.",
+                            names.get(k).map_or("its station", String::as_str)
+                        )),
                         // The station is still the one Find listened on,
                         // with the same microphone (Walter 218).
-                        Some((Mic::Station(i), mic)) if !self.still_on(*i, mic) => Heard::Fault(
-                            format!("{} changed while Find listened.", names[pick.unwrap_or(0)]),
-                        ),
-                        Some((m, _)) => Heard::On(m.clone()),
-                        None => Heard::CouldntTell,
+                        (None, Some((Mic::Station(i), mic))) if !self.still_on(*i, mic) => {
+                            Heard::Fault(format!(
+                                "{} changed while Find listened.",
+                                names[pick.unwrap_or(0)]
+                            ))
+                        }
+                        (None, Some((m, _))) => Heard::On(m.clone()),
+                        (None, None) => Heard::CouldntTell,
                     }
                 }
                 Some(Err(FindFault::Wiggle(e))) => {

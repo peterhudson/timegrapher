@@ -134,10 +134,18 @@ impl Pairing {
         }
     }
 
-    /// The tiles paired: heard on a microphone.
-    fn paired(&self) -> usize {
+    /// The tiles heard on a microphone: what Pair keeps.
+    fn heard(&self) -> usize {
         (self.tiles.iter())
             .filter(|t| matches!(t.state, State::Heard(Heard::On(_))))
+            .count()
+    }
+
+    /// The tiles paired: heard on a microphone, or a Check's, whose
+    /// station keeps it already (#3307).
+    fn paired(&self) -> usize {
+        (self.tiles.iter())
+            .filter(|t| t.check.is_some() || matches!(t.state, State::Heard(Heard::On(_))))
             .count()
     }
 }
@@ -625,6 +633,7 @@ impl TimegrapherApp {
                 }
             });
         let paired = self.stands.pairing.paired();
+        let heard = self.stands.pairing.heard();
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -633,7 +642,7 @@ impl TimegrapherApp {
                         .color(pal.text_secondary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can = paired > 0 && !finding;
+                    let can = heard > 0 && !finding;
                     if ui
                         .add_enabled(can, theme::primary(ui, "Pair and Set Up"))
                         .on_hover_text(PAIR_SET_UP_HINT)

@@ -10,7 +10,7 @@ use crate::settings::Tape;
 use std::sync::Mutex;
 use timegrapher_core::capture::InputDevice;
 use timegrapher_core::stand::find::Finding;
-use timegrapher_core::stand::find_run::FindFault;
+use timegrapher_core::stand::find_run::{Answer, FindFault};
 use timegrapher_core::stand::pairing::{Found, FoundStand};
 
 /// `n` stands found: Stand A on simulated controller 1, and so on.
@@ -64,7 +64,7 @@ fn usb(n: usize) -> InputDevice {
     }
 }
 
-fn never(_: &StandId, _: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+fn never(_: &StandId, _: &[String], _: &Peaks) -> Result<Answer, FindFault> {
     panic!("Find ran")
 }
 
@@ -184,8 +184,8 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
         CHECK_KEPT.lock().unwrap().push(id.clone());
         Ok(None)
     }
-    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
-        Ok(heard_on(id, mics))
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
+        Ok(heard_on(id, mics).into())
     }
     let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, rekey);
     app.stands.find = Finds::with(finder);
@@ -213,6 +213,60 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
     assert_eq!(*CHECK_KEPT.lock().unwrap(), [sim_stand(1)]);
     assert_eq!(app.stations[0].stand, Some(sim_stand(1)));
     assert!(app.stands.pairing.read_mics.is_empty());
+}
+
+/// A Check tile is a pair its station keeps already: before Find it
+/// counts as paired, "1 of 1 paired", not "0 of 1" (#3307). Pair stays
+/// off: nothing has been heard to keep.
+#[test]
+fn a_check_tile_counts_as_paired_before_find() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: false,
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    tick(&mut app);
+    app.stands_found(found(1));
+    assert_eq!(app.stands.pairing.tiles[0].check, Some(0));
+    assert_eq!(app.stands.pairing.paired(), 1);
+    assert_eq!(app.stands.pairing.heard(), 0);
+    let text = painted(&mut app);
+    assert!(text.contains("1 of 1 paired"), "{text}");
+}
+
+/// The Check tile's own station's microphone left out of Find (it sent
+/// nothing): the tile says Find couldn't listen there, never "Couldn't
+/// tell" or another microphone (#3307).
+#[test]
+fn a_check_whose_own_microphone_is_left_out_says_so() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: false,
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
+        let mut a: Answer = heard_on(id, mics).into();
+        a.dropped = vec![(0, "it sent no sound in 5 s".into())];
+        Ok(a)
+    }
+    let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
+    app.stands.find = Finds::with(finder);
+    tick(&mut app);
+    app.stands_found(found(1));
+    app.find_pairs(&[0]);
+    finish(&mut app);
+    assert_eq!(
+        app.stands.pairing.tiles[0].state,
+        State::Heard(Heard::Fault(
+            "Couldn't listen on Station 1's microphone.".into()
+        ))
+    );
 }
 
 /// A station listening keeps its stand unmoved: its Check tile says so,
@@ -255,12 +309,12 @@ fn a_microphone_no_station_has_gets_a_new_station() {
             "alsa:hw:CARD=Mic2,DEV=0"
         ]
     );
-    fn by_card(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+    fn by_card(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
         let n = crate::app::stand_find::tests::controller(id);
         let renamed: Vec<String> = (mics.iter())
             .map(|m| m.replace(&format!("alsa:hw:CARD=Mic{n},DEV=0"), &on(n)))
             .collect();
-        Ok(heard_on(id, &renamed))
+        Ok(heard_on(id, &renamed).into())
     }
     app.stands.find = Finds::with(by_card);
     app.stands.pairing.open = true;
@@ -443,12 +497,12 @@ static QUICK_ASKED: Mutex<Vec<(StandId, Vec<String>)>> = Mutex::new(Vec::new());
 /// it, then asks both stands on that microphone (Hugh 194 on #3235).
 #[test]
 fn find_pairs_stops_a_quick_listen_then_finds() {
-    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
         QUICK_ASKED
             .lock()
             .unwrap()
             .push((id.clone(), mics.to_vec()));
-        Ok(heard_on(id, mics))
+        Ok(heard_on(id, mics).into())
     }
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
     app.stands.find = Finds::with(finder);
@@ -531,13 +585,14 @@ fn a_microphone_plugged_in_while_the_screen_is_open_is_offered() {
 }
 
 /// Always hears the stand on the first microphone offered.
-fn first(_: &StandId, _: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+fn first(_: &StandId, _: &[String], _: &Peaks) -> Result<Answer, FindFault> {
     Ok(Finding::Paired(timegrapher_core::stand::find::Pairing {
         input: 0,
         rise_db: 7.0,
         chance_db: 1.1,
         next: None,
-    }))
+    })
+    .into())
 }
 
 /// Wiggle Again never pairs a second stand with a microphone another tile
@@ -701,7 +756,7 @@ fn stop_and_find_stops_the_take_then_finds() {
         }
     }
     let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
-    app.stands.find = Finds::with(|id, mics, _| Ok(heard_on(id, mics)));
+    app.stands.find = Finds::with(|id, mics, _| Ok(heard_on(id, mics).into()));
     let base = std::env::temp_dir().join(format!("otg-app-pairing-stop-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
     tick(&mut app);
@@ -792,9 +847,9 @@ static RELISTED: Mutex<usize> = Mutex::new(0);
 /// has open stay as they are (Vernon 330).
 #[test]
 fn the_inputs_are_not_listed_again_while_find_listens() {
-    fn slow(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+    fn slow(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
         std::thread::sleep(std::time::Duration::from_millis(300));
-        Ok(heard_on(id, mics))
+        Ok(heard_on(id, mics).into())
     }
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
     app.stands.find = Finds::with(slow);
@@ -847,12 +902,12 @@ fn painted_tops(app: &mut TimegrapherApp, input: egui::RawInput) -> Vec<(String,
 /// Find ends, there is no strip (Hugh 197 on #3250).
 #[test]
 fn the_listening_strip_shows_each_microphones_level_when_wide() {
-    fn finder(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Answer, FindFault> {
         for (k, m) in peaks.lock().unwrap().iter_mut().enumerate() {
             m.hear(&[0.5 / (k + 1) as f32]);
         }
         std::thread::sleep(Duration::from_millis(500));
-        Ok(heard_on(id, mics))
+        Ok(heard_on(id, mics).into())
     }
     let mut app = three(["mic-a", "mic-b", "mic-c"], finder);
     let names: Vec<String> = (0..3).map(|i| app.station_title(i)).collect();
@@ -911,9 +966,9 @@ fn the_listening_strip_shows_each_microphones_level_when_wide() {
 /// a row of its own below them (Vernon 342).
 #[test]
 fn the_listening_strip_wraps_after_four_microphones() {
-    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Finding, FindFault> {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
         std::thread::sleep(Duration::from_millis(300));
-        Ok(heard_on(id, mics))
+        Ok(heard_on(id, mics).into())
     }
     let mut app = three(["mic-a", "mic-b", "mic-c"], finder);
     for mic in ["mic-d", "mic-e"] {
