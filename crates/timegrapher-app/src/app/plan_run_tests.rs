@@ -55,6 +55,8 @@ pub(in crate::app) struct Bench {
     /// how many have opened.
     pub(in crate::app) input: Option<std::sync::mpsc::Sender<Event>>,
     opened: usize,
+    /// The Power Reserve pane's title as the last run heard fell silent.
+    running_title: Option<String>,
 }
 
 impl Drop for Bench {
@@ -99,6 +101,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
         watch_dir,
         input: None,
         opened: 0,
+        running_title: None,
     }
 }
 
@@ -865,6 +868,13 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     for k in 0..ticks_s + silent_s {
         if k == ticks_s {
             turns_at_silence = b.turns().len();
+            b.running_title = b
+                .app
+                .bench
+                .test
+                .reserve
+                .as_ref()
+                .map(crate::reserve::run_title);
         }
         let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
         let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
@@ -966,6 +976,13 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     );
     assert_eq!(r.reserve_s(), r.wind_s + r.run_s);
     assert!(r.run_words().starts_with("24 h"), "{}", r.run_words());
+    // While it ran, after its first beat, its title counted from the wind
+    // too, so it doesn't jump as the run ends (Hugh 199 on #3291).
+    let live = b
+        .running_title
+        .clone()
+        .expect("the run's title while it ran");
+    assert!(live.starts_with("24 h"), "{live}");
     let cycle = r.cycle.expect("the cycle kept");
     let codes: Vec<&str> = CorePosition::ALL.iter().map(|p| p.common()).collect();
     assert_eq!(cycle.positions, codes);

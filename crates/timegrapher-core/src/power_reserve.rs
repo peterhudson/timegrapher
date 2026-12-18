@@ -1100,11 +1100,17 @@ where
     Some(t.with_timezone(tz).format("%-d %b %H:%M").to_string())
 }
 
+/// The power reserve, seconds: from the full wind to the last beat (or
+/// to now, while it runs), the run `run_s` and the time before its first
+/// beat, `wind_s` (0 for a test begun at full wind; #3272).
+pub fn reserve_s(wind_s: f64, run_s: f64) -> f64 {
+    wind_s + run_s
+}
+
 impl Results {
-    /// The power reserve, seconds: from the full wind to the last beat,
-    /// the run and the time before its first beat ([`Results::wind_s`]).
+    /// [`reserve_s`] of this run ([`Results::wind_s`]).
     pub fn reserve_s(&self) -> f64 {
-        self.wind_s + self.run_s
+        reserve_s(self.wind_s, self.run_s)
     }
 
     /// What the run is measured from, as the pane says it under the run:

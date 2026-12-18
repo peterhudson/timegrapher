@@ -388,6 +388,12 @@ impl TimegrapherApp {
             self.end_reserve();
             return;
         }
+        // A plan Cycle's run so far counts from the wind once its first
+        // beat is heard, as its results will (Hugh 199 on #3291).
+        let wind_s = self.plan_wind_s();
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.wind_s = wind_s;
+        }
         self.reserve_cycle_turn(now, beat_s);
         // The hours so far, about once a minute: the whole hours kept,
         // the newest measured again.
