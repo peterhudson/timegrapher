@@ -754,13 +754,15 @@ impl TimegrapherApp {
         let pal = *theme::pal(ui);
         let t = &self.stands.pairing.tiles[k];
         let quiet = |ui: &mut egui::Ui, words: &str| {
-            ui.label(RichText::new(words).size(13.0).color(pal.text_secondary));
+            ui.add(
+                egui::Label::new(RichText::new(words).size(13.0).color(pal.text_secondary)).wrap(),
+            );
         };
         let mut act = None;
         match &t.state {
             State::Ready => match t.check {
                 Some(i) => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
                         super::stations::mark(ui, self.station_mark(i));
                         let kept =
                             format!("Kept by {}. Find Pairs checks it.", self.station_title(i));
@@ -773,7 +775,7 @@ impl TimegrapherApp {
             State::Finding if self.stands.find.answered(&t.id) => quiet(ui, "Wiggled"),
             State::Finding => quiet(ui, "Waiting"),
             State::Listening(i) => {
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     super::stations::mark(ui, self.station_mark(*i));
                     quiet(ui, &format!("{} is listening.", self.station_title(*i)));
                 });

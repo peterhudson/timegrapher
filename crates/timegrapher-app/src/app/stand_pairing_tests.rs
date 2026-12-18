@@ -649,6 +649,38 @@ fn a_check_tile_is_never_paired_at_once() {
     let violet = crate::app::stations::tape_in(crate::settings::Tape::Violet);
     let kept = "Kept by Station 1. Find Pairs checks it.";
     assert!(crate::app::stations::marked(&out, kept, violet));
+    // At 800 wide a long name wraps beside the mark, and the tile keeps
+    // its width (Hugh 204 on #3304).
+    let narrow = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(800.0, 600.0),
+        )),
+        ..Default::default()
+    };
+    let drawn = |app: &mut TimegrapherApp| {
+        let _ = ctx.run(narrow.clone(), |ctx| app.pairing_screen(ctx));
+        ctx.run(narrow.clone(), |ctx| app.pairing_screen(ctx))
+    };
+    let right = |out: &egui::FullOutput| {
+        (out.shapes.iter())
+            .map(|c| c.shape.visual_bounding_rect().right())
+            .fold(f32::MIN, f32::max)
+    };
+    let before = right(&drawn(&mut app));
+    let long = "Weishi QC bench, left end of the second shelf";
+    app.stations[0].name = long.into();
+    let out = drawn(&mut app);
+    let kept = format!("Kept by {long}. Find Pairs checks it.");
+    let rows = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == kept => Some(t.galley.rows.len()),
+            _ => None,
+        })
+        .expect("the long line");
+    assert!(rows >= 2, "{rows} rows");
+    assert_eq!(right(&out), before, "the tile kept its width");
+    assert!(crate::app::stations::marked(&out, &kept, violet));
 }
 
 /// Every station's microphone is offered to Find: no station is

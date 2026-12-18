@@ -359,9 +359,9 @@ impl TimegrapherApp {
     }
 
     /// Bench `i`'s tab: the live dot while it listens, its station's icon
-    /// in its colour (in the text colour on show, over the tint), its name, and on hover a × where it can close. On
-    /// show, a station's tab is tinted its colour (#3225). Returns what
-    /// was pressed on it.
+    /// in its colour (in the text colour on show, over the tint), its
+    /// name, and on hover a × where it can close. On show, a station's tab
+    /// is tinted its colour (#3225). Returns what was pressed on it.
     fn bench_tab(
         &self,
         ui: &mut egui::Ui,

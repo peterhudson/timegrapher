@@ -660,7 +660,7 @@ mod tests {
     /// A station's icon is picked by pairing alone (#3258): the stand
     /// with servos once a stand is paired, a mic stand before and after.
     #[test]
-    fn a_stations_icon_is_its_paired_stand_else_a_mic_stand() {
+    fn a_stations_icon_is_its_paired_stand_else_the_cradle() {
         let mut app = three();
         assert_eq!(app.station_icon(0), theme::Icon::Cradle);
         app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));

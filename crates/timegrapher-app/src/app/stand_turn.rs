@@ -862,9 +862,9 @@ impl TimegrapherApp {
         theme::sheet(egui::Id::new("stand confirm")).show(ctx, |ui| {
             ui.set_width(CONFIRM_W);
             let q = format!("Does {title}'s stand match its drawing?");
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 super::stations::mark(ui, mark);
-                ui.label(RichText::new(q).font(theme::semibold(15.0)));
+                ui.add(egui::Label::new(RichText::new(q).font(theme::semibold(15.0))).wrap());
             });
             ui.add_space(4.0);
             let d = drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
