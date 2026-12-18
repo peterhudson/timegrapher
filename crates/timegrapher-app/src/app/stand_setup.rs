@@ -23,7 +23,7 @@
 //! what is running. A handle or arrow key held keeps the stand moving
 //! until it is let go; Space or Escape stops it.
 
-use super::stand_drawing::{Pose, StandDrawing};
+use super::stand_drawing::{Pose, StandDrawing, Swing};
 use super::*;
 use crate::settings::Tape;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,6 +158,9 @@ struct Held {
 pub(crate) struct StandSetup {
     /// The station's name, after Set Up in the header.
     title: String,
+    /// The stand as Set Up's messages name it, by its station: "Station
+    /// 1's stand is outside its limits." (#3260).
+    named: String,
     /// The station's icon and colour, before its name (#3225).
     mark: Option<(theme::Icon, Tape)>,
     /// The stand, once Set Up opened it.
@@ -278,6 +281,13 @@ impl StandSetup {
     fn open(ctx: &egui::Context, id: StandId, title: String, name: String) -> StandSetup {
         let (mut sheet, asked, answered) = StandSetup::new(title);
         sheet.id = Some(id.clone());
+        sheet.named = name.clone();
+        applog::info(&format!(
+            "Set Up {} · {}: {}",
+            sheet.named,
+            sheet.title,
+            id.detail()
+        ));
         let (stop, ctx) = (Arc::clone(&sheet.stop), ctx.clone());
         std::thread::Builder::new()
             .name("stand set up".into())
@@ -298,6 +308,7 @@ impl StandSetup {
         let (answered, answers) = mpsc::channel();
         let sheet = StandSetup {
             title,
+            named: String::new(),
             mark: None,
             id: None,
             servos: None,
@@ -647,12 +658,7 @@ impl TimegrapherApp {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
-        // A stand a look has named goes by that name; one only kept,
-        // named by no look yet, is just "Stand" (#3044 keeps names).
-        let named = self.stand_name(&id).unwrap_or_else(|| "Stand".into());
-        let title = self.station_title(i);
-        applog::info(&format!("Set Up {named} · {title}: {}", id.detail()));
-        let mut s = StandSetup::open(ctx, id, title, named);
+        let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
         s.mark = Some((self.station_icon(i), self.station_tape(i)));
         self.stands.setup = Some(s);
     }
