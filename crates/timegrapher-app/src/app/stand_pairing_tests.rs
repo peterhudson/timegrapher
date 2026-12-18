@@ -195,6 +195,14 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
     app.stands_found(found(1));
     let tile = &app.stands.pairing.tiles[0];
     assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
+    // Its station's stand, named by that station, not by its letter
+    // (#3260).
+    assert_eq!(tile.name, "Station 1's stand");
+    let text = painted(&mut app);
+    assert!(
+        text.contains("Find which microphone hears Station 1's stand?"),
+        "{text}"
+    );
     app.find_pairs(&[0]);
     finish(&mut app);
     assert_eq!(
@@ -625,6 +633,14 @@ fn a_check_tile_is_never_paired_at_once() {
     app.stands_found(found(1));
     let tile = &app.stands.pairing.tiles[0];
     assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
+    // Its station's stand, named by that station, not by its letter
+    // (#3260).
+    assert_eq!(tile.name, "Station 1's stand");
+    let text = painted(&mut app);
+    assert!(
+        text.contains("Find which microphone hears Station 1's stand?"),
+        "{text}"
+    );
 }
 
 /// Every station's microphone is offered to Find: no station is
