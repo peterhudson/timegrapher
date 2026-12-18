@@ -641,6 +641,14 @@ fn a_check_tile_is_never_paired_at_once() {
         text.contains("Find which microphone hears Station 1's stand?"),
         "{text}"
     );
+    // The line naming its station has the station's mark (#3225).
+    app.stations[0].colour = Some(crate::settings::Tape::Violet);
+    let ctx = themed();
+    let _ = ctx.run(wide(), |ctx| app.pairing_screen(ctx));
+    let out = ctx.run(wide(), |ctx| app.pairing_screen(ctx));
+    let violet = crate::app::stations::tape_in(crate::settings::Tape::Violet);
+    let kept = "Kept by Station 1. Find Pairs checks it.";
+    assert!(crate::app::stations::marked(&out, kept, violet));
 }
 
 /// Every station's microphone is offered to Find: no station is

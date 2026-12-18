@@ -886,6 +886,12 @@ fn the_confirm_sheet_asks_three_things_and_no_opens_set_up() {
     for w in &want {
         assert!(words.contains(w), "{w} not in {words:?}");
     }
+    // The question names one station: its mark before it (#3225).
+    let colour = crate::app::stations::tape_in(app.station_tape(station));
+    assert!(
+        crate::app::stations::marked(&out, &want[0], colour),
+        "no station mark before the question"
+    );
     let no = (out.shapes.iter())
         .find_map(|c| match &c.shape {
             egui::Shape::Text(t) if t.galley.text() == "No, Open Set Up" => {
