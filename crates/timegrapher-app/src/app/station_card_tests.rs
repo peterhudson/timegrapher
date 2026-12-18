@@ -261,6 +261,56 @@ fn the_pencil_selects_the_name_to_type_over() {
     assert_eq!(app.stations[0].name, "Bench");
 }
 
+/// A name typed over Station 1's that another station is shown by, or
+/// that makes its stand read "This station's stand", goes back as it was
+/// once the edit ends; a free one is kept (#3269).
+#[test]
+fn a_name_not_free_goes_back_when_its_edit_ends() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    let size = (2560.0, 1440.0);
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    let typed = |app: &mut TimegrapherApp, words: &str| {
+        let out = settled(app, &ctx, size.0, size.1);
+        let name = placed(&out, &app.station_title(0))[0];
+        let pencil = egui::pos2(name.right() + 6.0 + 7.0, name.center().y);
+        click(app, &ctx, pencil, size);
+        for e in [
+            vec![egui::Event::Text(words.into())],
+            vec![enter.clone()],
+            vec![],
+        ] {
+            let _ = ctx.run(sized(size.0, size.1, e), |ctx| app.settings_window(ctx));
+        }
+        app.stations[0].name.clone()
+    };
+    assert_eq!(typed(&mut app, "Station 2"), "Station 1");
+    assert_eq!(typed(&mut app, "This station"), "Station 1");
+    assert_eq!(typed(&mut app, "Bench"), "Bench");
+}
+
+/// Removing a station leaves no station left empty shown by another's
+/// name: Station 3, left empty, stays "Station 3" (#3269).
+#[test]
+fn a_station_left_empty_keeps_its_number_when_one_before_it_goes() {
+    let mut app = three();
+    app.add_station();
+    app.add_station();
+    app.stations[0].name = "Station 2".into();
+    app.stations[1].name = "Bench".into();
+    app.stations[2].name = String::new();
+    app.remove_station(1);
+    assert_eq!(app.station_title(0), "Station 2");
+    assert_eq!(app.station_title(1), "Station 3");
+}
+
 /// Opening Stations selects the card of the station whose tab is on
 /// show; a click on another card selects that one; leaving lets the
 /// selection go (#3258).

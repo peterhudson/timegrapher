@@ -227,18 +227,34 @@ impl TimegrapherApp {
             true => w,
             false => text_w.min(w - PENCIL_GAP - PENCIL).max(0.0),
         };
+        // The name as it was when its edit began: put back once the edit
+        // ends on a name not free (#3269).
+        let was = id.with("name before");
+        let before = self.stations[i].name.clone();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add(
-                egui::TextEdit::singleline(&mut self.stations[i].name)
-                    .id(id)
-                    .font(theme::display(NAME_PT))
-                    .hint_text(&hint)
-                    .frame(false)
-                    .margin(egui::Margin::ZERO)
-                    .desired_width(field_w),
-            )
-            .on_hover_text(NAME_HINT);
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.stations[i].name)
+                        .id(id)
+                        .font(theme::display(NAME_PT))
+                        .hint_text(&hint)
+                        .frame(false)
+                        .margin(egui::Margin::ZERO)
+                        .desired_width(field_w),
+                )
+                .on_hover_text(NAME_HINT);
+            if r.has_focus() {
+                ui.data_mut(|d| {
+                    d.get_temp_mut_or(was, before);
+                });
+            } else {
+                if let Some(old) = ui.data_mut(|d| d.remove_temp::<String>(was)) {
+                    if !self.title_free(i, &self.station_title(i)) {
+                        self.stations[i].name = old;
+                    }
+                }
+            }
             if editing {
                 return;
             }
@@ -513,11 +529,14 @@ impl TimegrapherApp {
         });
     }
 
-    /// Station `i`'s Clock: its microphone's clock as it is timed while it
-    /// listens, with Keep when offered; the clock kept for it, with
-    /// Forget; or that none is kept yet.
+    /// Station `i`'s Clock: its microphone's clock as it is timed while its
+    /// own bench listens, with Keep when offered; the clock kept for it,
+    /// with Forget; or that none is kept yet. A card listening for
+    /// Settings on its own times no clock (#3276).
     fn card_clock(&mut self, g: &mut theme::Group<'_>, i: usize) {
-        let timing = self.with_station_input(i, |a, on| on.then(|| a.clock_timing()).flatten());
+        let timing = (self.bench_tab_of_station(i))
+            .and_then(|b| self.with_bench(b, |a| a.clock_timing()))
+            .flatten();
         if let Some(t) = &timing {
             if settings_window::timing_row(g, t) {
                 if let Some(b) = self.bench_tab_of_station(i) {
@@ -812,7 +831,7 @@ pub(super) const LISTENING_FOR_SETTINGS: &str = "Listening for Settings";
 const LISTENING_FOR_SETTINGS_HINT: &str = "Listening while Stations is open, to show its level \
                                            and beat. Nothing is recorded or kept.";
 const NAME_HINT: &str = "What this station is called, and its colour on its tab. Empty, it is \
-                         called by its number.";
+                         called by its number. A name another station has isn't kept.";
 const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it.";
 const UNPAIRED_HINT: &str =
     "This station's microphone. Once a servo stand is paired here, the icon shows it.";
@@ -843,7 +862,7 @@ pub(super) const SHOW_EVERY_INPUT: &str = "Show Every Input";
 pub(super) const SHOW_EVERY_HINT: &str =
     "List every device the system offers in the microphone menu, with its id";
 pub(super) const RESCAN: &str = "Rescan";
-const NO_CLOCK: &str = "No clock kept yet. It is timed while this station listens.";
+pub(super) const NO_CLOCK: &str = "No clock kept yet. It is timed while this station listens.";
 const NO_MIC_CLOCK: &str = "Choose this station's microphone: its clock is timed while it \
                             listens.";
 /// Where the list of other microphones' clocks keeps whether it is open.

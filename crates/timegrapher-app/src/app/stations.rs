@@ -125,6 +125,15 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether station `i` may be shown as `title` (#3269): no other
+    /// station is shown so, and its stand wouldn't read as the words a
+    /// card uses for its own stand.
+    pub(super) fn title_free(&self, i: usize, title: &str) -> bool {
+        use timegrapher_core::stand::pairing::{called, THIS_STATIONS_STAND};
+        called(Some(title), "") != THIS_STATIONS_STAND
+            && !(0..self.stations.len()).any(|j| j != i && self.station_title(j) == title)
+    }
+
     /// Station `i`'s icon (#3225), picked by the app (#3258): the stand
     /// with servos once a stand is paired, else a mic stand.
     pub(super) fn station_icon(&self, i: usize) -> theme::Icon {
@@ -255,6 +264,13 @@ impl TimegrapherApp {
             return;
         }
         applog::info(&format!("station removed: {}", self.station_title(i)));
+        // A station left empty keeps the number it is shown by, so none
+        // moves onto another's name (#3269).
+        for j in 0..self.stations.len() {
+            if self.stations[j].name.trim().is_empty() {
+                self.stations[j].name = self.station_title(j);
+            }
+        }
         self.stations.remove(i);
         // Each card's stand drawing moves with its station.
         if i < self.stands.card_drawings.len() {
