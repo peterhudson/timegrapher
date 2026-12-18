@@ -88,8 +88,9 @@ mod pane_room;
 mod pane_view;
 mod paper_strip;
 mod picks;
+mod plan_cards;
+mod plan_reads;
 mod plan_run;
-mod plan_sheet;
 mod poise_pane;
 pub(crate) mod position;
 mod positions_test;
@@ -1698,7 +1699,8 @@ impl TimegrapherApp {
         app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
-        app.plans = test_plan_pane::Plans::at(timegrapher_core::plan::store::path());
+        app.plans =
+            test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
         app.stop_cut_short_plans();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
@@ -1726,12 +1728,12 @@ impl TimegrapherApp {
             view: self.first_panes(),
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
-            positions_settle_s: self.bench.session.settle_len(),
+            positions_settle_s: self.plan_timings().0,
             ten_positions: self.bench.test.ten_positions,
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             positions_list: self.bench.test.positions_list,
             my_list: self.my_list.kept(),
-            positions_measure_s: self.bench.test.guided_measure_s,
+            positions_measure_s: self.plan_timings().1,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
             recent_calibres: self.cal.recent.clone(),
@@ -1847,7 +1849,7 @@ impl TimegrapherApp {
 
     /// The Positions Test's settle and measure times, each kept in its
     /// range.
-    fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
+    pub(crate) fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
         self.bench.session.set_settle_s(
             settle_s.clamp(*guided::SETTLE_RANGE.start(), *guided::SETTLE_RANGE.end()),
         );
@@ -3133,7 +3135,7 @@ impl eframe::App for TimegrapherApp {
         self.stop_test_dialog(ctx);
         self.stand_confirm_dialog(ctx);
         self.stop_plan_dialog(ctx);
-        self.plan_sheet_dialog(ctx);
+        self.delete_plan_dialog(ctx);
         self.choose_positions_dialog(ctx);
         self.my_list_dialog(ctx);
         self.open_ask_dialog(ctx);

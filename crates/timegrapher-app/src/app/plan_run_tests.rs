@@ -83,7 +83,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
     for p in plans {
         store::PlanStore::update_at(&plans_at, |s| s.save(p.clone(), None)).unwrap();
     }
-    app.plans = test_plan_pane::Plans::at(Some(plans_at));
+    app.plans = test_plan_pane::Plans::at(Some(plans_at), app.plan_timings());
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
@@ -103,6 +103,25 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
 }
 
 impl Bench {
+    /// The app's Settle and Each Position, and every kept step's: a step
+    /// runs with its own (#3272).
+    fn timings(&mut self, settle_s: f64, each_s: f64) {
+        self.app.set_positions_times(settle_s, each_s);
+        let plans_at = self.base.join("settings").join("plans.json");
+        store::PlanStore::update_at(&plans_at, |s| {
+            for p in s.plans.iter_mut() {
+                let steps = std::mem::take(&mut p.steps);
+                p.steps = steps
+                    .into_iter()
+                    .map(|t| t.timed(settle_s, each_s))
+                    .collect();
+            }
+            Ok(())
+        })
+        .unwrap();
+        self.app.plans = test_plan_pane::Plans::at(Some(plans_at), (settle_s, each_s));
+    }
+
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
     pub(in crate::app) fn until(
@@ -902,7 +921,7 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     let before = b.turns().len();
 
     // 5: the run-down, each visit the one Settle and Each Position.
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     let now = T0 + 24.3 * H;
     b.app.plan_tick_at(now);
     b.until(now, "the run-down began", |a| a.reserve_running());
@@ -1074,7 +1093,7 @@ fn a_run_down_counts_no_beat_before_the_stand_arrives() {
     let mut b = bench("first-slow", &[run_down_only()]);
     let release = Arc::new(AtomicBool::new(false));
     open_fakes_holding(&b.log, CorePosition::CH, &release);
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down's input opened", |a| a.reserve_running());
     hear_run(&mut b, 10, 0, T0);
@@ -1123,7 +1142,7 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
     let mut b = bench("stop-mid-turn", &[run_down_only()]);
     let release = Arc::new(AtomicBool::new(false));
     open_fakes_holding(&b.log, CorePosition::CB, &release);
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down began", |a| a.reserve_running());
     hear_run(&mut b, 40, 0, T0);
@@ -1179,7 +1198,7 @@ fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position(
 fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
     let mut b = bench("part-way", &[run_down_only()]);
     open_fakes_failing_at(&b.log, CorePosition::H9);
-    b.app.set_positions_times(5.0, 20.0);
+    b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down began", |a| a.reserve_running());
     hear_run(&mut b, 70, 0, T0);
@@ -1516,4 +1535,436 @@ fn a_cycle_of_one_position_until_it_stops_turns_the_watch_there_first() {
     assert_eq!(b.run().positions(0), [CorePosition::CH]);
     assert!(b.app.reserve_running());
     assert!(!b.app.guided_running(), "not a hold");
+}
+
+/// A step runs with its own Settle and Each Position, never the app's;
+/// the app's are put back when it ends, and are what the settings keep
+/// meanwhile (#3272, Hugh 199's spec).
+#[test]
+fn a_step_runs_with_its_own_settle_and_each_position() {
+    let plan = Plan {
+        name: "Own Times".into(),
+        steps: vec![Step::positions_test(Wind::FullWind).timed(5.0, 20.0)],
+    };
+    let mut b = bench("own-times", &[plan]);
+    b.app.set_positions_times(30.0, 90.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let read = |a: &TimegrapherApp| (a.bench.session.settle_len(), a.bench.test.guided_measure_s);
+    assert_eq!(read(&b.app), (5.0, 20.0));
+    assert_eq!(b.app.plan_timings(), (30.0, 90.0));
+    b.end_test(0, T0 + 600.0);
+    assert_eq!(read(&b.app), (30.0, 90.0));
+    assert_eq!(b.app.plan_timings(), (30.0, 90.0));
+    // Stop Plan mid-step puts the app's back too (Vernon 357).
+    let mut b = bench("own-times-stopped", &[b.run().plan.clone()]);
+    b.app.set_positions_times(30.0, 90.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    assert_eq!(read(&b.app), (5.0, 20.0));
+    b.app.stop_plan_at(T0 + 60.0);
+    b.until_within(T0 + 60.0, "the plan stopped", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert_eq!(read(&b.app), (30.0, 90.0));
+}
+
+/// A Cycle until it has fallen, with no visit to its position within 2 h
+/// of the wind before it, greys Start Plan with its card's words (Hugh
+/// 199 on #3272).
+#[test]
+fn start_plan_is_greyed_for_a_fall_with_no_full_wind_visit() {
+    let plan = Plan {
+        name: "Late Fall".into(),
+        steps: vec![
+            Step::cycle(
+                RunDownPositions::One("CL".into()),
+                plan::Until::ForH { h: 30.0 },
+            ),
+            Step::cycle(
+                RunDownPositions::One("DU".into()),
+                plan::Until::FallenBy { deg: 70.0 },
+            ),
+        ],
+    };
+    let b = bench("late-fall", &[plan]);
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some("Needs a visit in DU within 2 h of the wind: add a step before it that visits DU.")
+    );
+}
+
+/// The watch heard (21,600 bph, 280°) a second at a time for up to
+/// `secs` seconds from `now`, the plan ticking a second later each
+/// second, until `done` holds; whether it did.
+fn hear_until(
+    b: &mut Bench,
+    secs: usize,
+    now: f64,
+    done: impl Fn(&TimegrapherApp) -> bool,
+) -> bool {
+    hear_until_at(b, 280.0, secs, now, done)
+}
+
+/// [`hear_until`] with the watch at `deg` of amplitude.
+fn hear_until_at(
+    b: &mut Bench,
+    deg: f64,
+    secs: usize,
+    now: f64,
+    done: impl Fn(&TimegrapherApp) -> bool,
+) -> bool {
+    let tx = b.input.clone().expect("the cycle's input");
+    let cfg = SynthConfig {
+        duration_s: secs as f64,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| deg, |_| 0.0).samples;
+    for (k, chunk) in ticks.chunks(48_000).enumerate() {
+        if done(&b.app) {
+            return true;
+        }
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        if tx
+            .send(Event::Audio(timegrapher_core::capture::Block {
+                samples: chunk.to_vec(),
+                at,
+            }))
+            .is_err()
+        {
+            break;
+        }
+        let to = b.app.heard_s() + 0.9;
+        for _ in 0..500 {
+            b.app.poll_for(std::time::Duration::from_millis(50));
+            if b.app.heard_s() >= to {
+                break;
+            }
+        }
+        b.app.bench.recording.audio_at = Some(Instant::now());
+        b.app.reserve_follow();
+        b.app.plan_tick_at(now + k as f64);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    done(&b.app)
+}
+
+/// A Cycle until the verticals average a line ends on its own visits,
+/// read from its run's beats: once Crown Left's last three are at or
+/// under it, the next step starts; above it, it keeps cycling (#3272).
+#[test]
+fn a_cycle_ends_when_its_visits_meet_its_until() {
+    let plan = |deg: f64| Plan {
+        name: format!("Under {deg}"),
+        steps: vec![
+            Step::cycle(
+                RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+                plan::Until::VerticalsAtOrUnder { deg },
+            )
+            .timed(5.0, 20.0),
+            Step::positions_test(Wind::FullWind),
+        ],
+    };
+    let step_kept = |a: &TimegrapherApp| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    };
+    // Heard at 280°: a line of 300° is met.
+    let mut b = bench("under-300", &[plan(300.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let reads = |a: &TimegrapherApp| a.bench.test.plan_run.as_ref().unwrap().reads.len();
+    let ended = hear_until(&mut b, 300, T0, |a| !a.reserve_running());
+    assert!(ended, "the cycle never ended on its visits");
+    b.until_within(T0 + 400.0, "the cycle kept its take", 120, step_kept);
+    assert!(
+        reads(&b.app) >= 3,
+        "its visits are kept for the steps after"
+    );
+    assert!(!b.run().steps[0].watch_stopped);
+    b.until(T0 + 400.0, "the next step began", |a| a.guided_running());
+    // A line of 200° is not: still cycling after the same time.
+    let mut b = bench("under-200", &[plan(200.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(!hear_until(&mut b, 220, T0, |a| !a.reserve_running()));
+    assert_eq!(b.app.plan_step(), Some(0));
+}
+
+/// A Cycle until Continue keeps cycling, its note on the pane and the
+/// status bar with Continue, until Continue is pressed: then it ends, its
+/// take kept, and the plan goes on (#3272: "I want until continue to stay
+/// in").
+#[test]
+fn a_cycle_until_continue_waits_for_continue() {
+    let mut cycle = Step::cycle(RunDownPositions::One("CH".into()), plan::Until::Continue);
+    if let Step::Cycle { note, .. } = &mut cycle {
+        *note = "Rewind it fully".into();
+    }
+    let plan = Plan {
+        name: "Rewind".into(),
+        steps: vec![cycle, Step::positions_test(Wind::FullWind)],
+    };
+    let mut b = bench("continue", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(!hear_until(&mut b, 60, T0, |a| !a.reserve_running()));
+    assert_eq!(
+        b.app.plan_waits(),
+        Some(("Step 1 waits: Rewind it fully".to_string(), true))
+    );
+    assert!(
+        b.app
+            .status_words()
+            .ends_with("Step 1 waits: Rewind it fully"),
+        "{}",
+        b.app.status_words()
+    );
+    b.app.plan_continue();
+    b.until_within(T0 + 60.0, "the cycle kept its take", 120, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    });
+    assert!(!b.run().steps[0].watch_stopped);
+    b.until(T0 + 60.0, "the next step began", |a| a.guided_running());
+    assert_eq!(b.app.plan_waits(), None);
+
+    // Stopped while it waits: no waiting words and no Continue (Walter 251).
+    let mut b = bench("continue-stopped", &[b.run().plan.clone()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(!hear_until(&mut b, 20, T0, |a| !a.reserve_running()));
+    assert!(b.app.plan_waits().is_some());
+    b.app.stop_plan_at(T0 + 20.0);
+    b.until_within(T0 + 20.0, "the plan stopped", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert_eq!(b.app.plan_waits(), None);
+    assert!(
+        !b.app.status_words().contains("waits"),
+        "{}",
+        b.app.status_words()
+    );
+}
+
+/// The watch heard a second at a time for up to `secs` seconds from
+/// `now`, at 300° while a Positions Test runs and 250° otherwise, each
+/// step's input opened as it asks, the plan ticking a second later each
+/// second, until `done` holds; whether it did.
+fn hear_steps(
+    b: &mut Bench,
+    secs: usize,
+    now: f64,
+    done: impl Fn(&TimegrapherApp) -> bool,
+) -> bool {
+    let cfg = SynthConfig {
+        duration_s: secs as f64,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let full = generate(&cfg, |_| 300.0, |_| 0.0).samples;
+    let fallen = generate(&cfg, |_| 250.0, |_| 0.0).samples;
+    let ctx = egui::Context::default();
+    for k in 0..secs {
+        if done(&b.app) {
+            return true;
+        }
+        CLOCK.with(|c| c.set(Some(now + k as f64)));
+        if b.app.opening_input() {
+            b.opened += 1;
+            let (capture, tx) = quiet_input(&b.base.join(format!("input-{}", b.opened)));
+            b.app.opened_with(capture);
+            b.input = Some(tx);
+        }
+        let testing = b.app.guided_running();
+        if !testing && !b.app.reserve_running() {
+            // Between steps: the take is kept and the next opened.
+            b.until_within(now + k as f64, "the next step", 120, |a| {
+                a.guided_running() || a.reserve_running() || done(a)
+            });
+            continue;
+        }
+        let audio = if testing { &full } else { &fallen };
+        if let (Some(tx), Some(chunk)) = (b.input.clone(), audio.chunks(48_000).nth(k)) {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+            let sent = tx.send(Event::Audio(timegrapher_core::capture::Block {
+                samples: chunk.to_vec(),
+                at,
+            }));
+            if sent.is_ok() {
+                let to = b.app.heard_s() + 0.9;
+                for _ in 0..500 {
+                    b.app.poll_for(std::time::Duration::from_millis(50));
+                    if b.app.heard_s() >= to {
+                        break;
+                    }
+                }
+            }
+        }
+        b.app.poll();
+        b.app.bench.recording.audio_at = Some(Instant::now());
+        if testing {
+            b.app.guided_tick(&ctx);
+        }
+        b.app.reserve_follow();
+        b.app.plan_tick_at(now + k as f64);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    done(&b.app)
+}
+
+/// A Cycle until fallen reads its fall from the Positions Test before it
+/// (Norm 246): heard at 300° in the test and 250° after, its reference is
+/// the mean of the test's Dial Up and its own first two visits, all
+/// within 2 h of the wind (about 267°), so a fall of 15° is met once its
+/// latest visits are read and a fall of 30° is not. Without the test's
+/// reads its own first visits would be the reference, and no fall would
+/// be met.
+#[test]
+fn a_cycle_until_fallen_reads_its_fall_from_the_positions_test_before_it() {
+    let plan = |deg: f64| Plan {
+        name: format!("Fallen {deg}"),
+        steps: vec![
+            Step::positions_test(Wind::FullWind).timed(2.0, 10.0),
+            Step::cycle(
+                RunDownPositions::One("CH".into()),
+                plan::Until::FallenBy { deg },
+            )
+            .timed(2.0, 10.0),
+            Step::positions_test(Wind::FullWind),
+        ],
+    };
+    let cycling = |a: &TimegrapherApp| a.plan_step() == Some(1) && a.reserve_running();
+    let mut b = bench("fallen-15", &[plan(15.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let began = hear_steps(&mut b, 400, T0, cycling);
+    assert!(
+        began,
+        "the cycle never began: step {:?}, guided {}, reserve {}, {:?}, {:?}",
+        b.app.plan_step(),
+        b.app.guided_running(),
+        b.app.reserve_running(),
+        b.app.message,
+        b.run()
+            .steps
+            .iter()
+            .map(|s| (s.began.clone(), s.ended.clone()))
+            .collect::<Vec<_>>()
+    );
+    let tested = b.app.bench.test.plan_run.as_ref().unwrap().reads.clone();
+    assert!(
+        tested
+            .iter()
+            .any(|r| r.step == 0 && r.position == CorePosition::CH),
+        "the Positions Test's Dial Up kept: {tested:?}"
+    );
+    let ended = hear_steps(&mut b, 200, T0 + 400.0, |a| a.plan_step() == Some(2));
+    assert!(
+        ended,
+        "a fall of 15° never met: {:?} {:?} {:?}",
+        b.app.plan_waits(),
+        b.app.plan_reads(T0 + 600.0),
+        b.app.plan_step()
+    );
+
+    let mut b = bench("fallen-30", &[plan(30.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let began = hear_steps(&mut b, 400, T0, cycling);
+    assert!(
+        began,
+        "the cycle never began: step {:?}, guided {}, reserve {}, {:?}, {:?}",
+        b.app.plan_step(),
+        b.app.guided_running(),
+        b.app.reserve_running(),
+        b.app.message,
+        b.run()
+            .steps
+            .iter()
+            .map(|s| (s.began.clone(), s.ended.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(!hear_steps(&mut b, 120, T0 + 400.0, |a| a.plan_step() == Some(2)));
+    assert!(cycling(&b.app), "still cycling short of 30°");
+}
+
+/// A mask added after a Cycle's visits were read has them read again
+/// (Vernon 357): the rule decides on the figures read over the masked
+/// take, as the chart does.
+#[test]
+fn a_mask_added_after_a_visit_is_read_has_it_read_again() {
+    let plan = Plan {
+        name: "Under 100".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+            plan::Until::VerticalsAtOrUnder { deg: 100.0 },
+        )
+        .timed(5.0, 20.0)],
+    };
+    let mut b = bench("mask-read", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(!hear_until(&mut b, 60, T0, |a| !a.reserve_running()));
+    let read = b.app.plan_reads(T0 + 60.0);
+    assert!(!read.is_empty(), "a closed visit read");
+    assert!(read.iter().all(|r| r.amplitude_deg.is_some()), "{read:?}");
+    let end = b.app.heard_s();
+    b.app.mask(0.0, end);
+    let again = b.app.plan_reads(T0 + 60.0);
+    assert_eq!(again.len(), read.len());
+    assert!(
+        again.iter().all(|r| r.amplitude_deg.is_none()),
+        "read again over the mask: {again:?}"
+    );
+}
+
+/// A step after a Cycle is decided on the run's reads (Vernon 357, Norm
+/// 242): a Cycle until the verticals average 190°, heard at 140°, ends,
+/// and the Dynamic Poise after it is skipped where it was due, never run,
+/// since the verticals average under 150°.
+#[test]
+fn a_poise_after_a_cycle_under_150_is_skipped() {
+    let plan = Plan {
+        name: "Tired".into(),
+        steps: vec![
+            Step::cycle(
+                RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+                plan::Until::VerticalsAtOrUnder { deg: 190.0 },
+            )
+            .timed(5.0, 20.0),
+            Step::dynamic_poise(),
+        ],
+    };
+    let mut b = bench("poise-skipped", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let ended = hear_until_at(&mut b, 140.0, 300, T0, |a| !a.reserve_running());
+    assert!(ended, "the cycle never ended at 140°");
+    b.until_within(T0 + 300.0, "the poise step decided", 120, |a| {
+        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+        r.steps[1].began.is_some()
+    });
+    let step = &b.run().steps[1];
+    assert!(step.skipped_deg.is_some(), "skipped: {step:?}");
+    assert!(step.skipped_deg.unwrap() < 150.0, "{step:?}");
+    assert_eq!(step.began, step.ended, "skipped where it was due");
+    assert!(!b.app.guided_running(), "the poise never ran");
 }
