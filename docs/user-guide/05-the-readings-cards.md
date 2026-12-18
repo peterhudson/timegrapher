@@ -291,8 +291,8 @@ position, the watch, the take's length and the three figures. See
 
 On a narrow window the cards also take smaller forms by themselves:
 
-- **Current Position** becomes **Position**, with the code beside the
-  picture and the picker's menu alone, of the six positions, all ten when
+- **Current Position** becomes **Position**: a smaller picture, and the
+  picker's menu alone, naming the position, of the six, all ten when
   a 45° stop is current. Cmd + arrows (Ctrl + arrows) still work.
 - **Listen** gives the length beside its caption, and its two boxes take
   the widest form that fits whole, down to **10 s** and **Wind** without

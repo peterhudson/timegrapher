@@ -280,9 +280,9 @@ their short captions (**Amp.**, **B.E.**) at 800. In a watch's take, a
 test or a recording opened it holds two icons and keeps 140 and 126.
 The three figures share
 one size, the largest at which every card's figure and unit fit whole. Compact,
-Current Position is captioned **Position**, with a smaller picture, the
-position's two-letter code beside it ("CR"; the name is in its hover),
-and under it the picker's menu alone, naming the code; Cmd + arrows
+Current Position is captioned **Position**, with a smaller picture and
+nothing beside it, and under it the picker's menu alone, naming the
+position ("10:30 Down ▾"); Cmd + arrows
 (Ctrl + arrows) still work. Listen keeps
 its icons, gives the take's length beside its caption ("Listen
 12:48"; on the narrowest windows in the Listen icon's hover instead),

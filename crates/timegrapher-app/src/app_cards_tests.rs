@@ -414,7 +414,8 @@ fn an_old_layout_starts_afresh_on_the_quick_listen_layout() {
 /// for every card's full form (1610), the name beside the picture and
 /// one picker, ‹ name ▾ › on one row under it, no button for each
 /// position. Narrower (1000, 800), the card is captioned Position, with
-/// the code beside the picture and the menu alone. Either way every card
+/// nothing beside the picture and the menu alone, naming the position
+/// (Hugh 200 on #3290). Either way every card
 /// of the row stays inside the window with the Calibre card's caption
 /// whole.
 #[test]
@@ -467,7 +468,7 @@ fn the_position_card_has_one_picker() {
             assert_eq!(picker.len(), 2, "{w}: the name and the picker's: {found:?}");
         } else {
             assert!(!found.iter().any(|(t, _)| t == "‹"), "{w}: {found:?}");
-            at(&found, "DU");
+            at(&found, "Dial Up");
         }
         assert!(!found.iter().any(|(t, _)| t == "CR"), "{w}: {found:?}");
         // The Calibre card's title, its Watch line.
@@ -535,8 +536,8 @@ fn the_calibre_cards_fields_end_on_one_right_edge() {
 /// The Current Position card sets the position only while it can:
 /// before anything is on show its picker can be used; with a take on
 /// show it only names the position, as history. Either way the card
-/// names the position, and compact gives its code beside the picture
-/// and in the menu, not the name, which a compact card cuts short.
+/// names the position, and compact names it once, in the menu, with
+/// nothing beside the picture (Hugh 200 on #3290).
 #[test]
 fn the_position_card_only_shows_a_takes_position() {
     let ctx = themed();
@@ -553,9 +554,10 @@ fn the_position_card_only_shows_a_takes_position() {
     assert!(texts.iter().any(|t| t == "Position"), "{texts:?}");
     // The cards are drawn before the panes; the Paper Strip's Position
     // Brush shows a code of its own.
-    let cards = texts.iter().take_while(|t| *t != "Paper Strip");
-    assert_eq!(cards.filter(|t| *t == "DU").count(), 2, "{texts:?}");
-    for gone in ["Dial", "Up", "Dial Up"] {
+    let cards = || texts.iter().take_while(|t| *t != "Paper Strip");
+    assert_eq!(cards().filter(|t| *t == "Dial Up").count(), 1, "{texts:?}");
+    assert!(!cards().any(|t| t == "DU"), "{texts:?}");
+    for gone in ["Dial", "Up"] {
         assert!(!texts.iter().any(|t| t == gone), "{gone}: {texts:?}");
     }
 }
@@ -1069,7 +1071,14 @@ fn the_readings_cards_carry_the_take_controls() {
         } else {
             format!("{NO_WATCH_SHORT} ⏷")
         };
-        let mut wants = vec!["DU", "Listen", "Not Set", "Watches", "Lift", line.as_str()];
+        let mut wants = vec![
+            "Dial Up",
+            "Listen",
+            "Not Set",
+            "Watches",
+            "Lift",
+            line.as_str(),
+        ];
         if w > 800.0 {
             // At 800 the beat rate heads the Calibre menu, and the lift
             // has the row: nothing finds the lift, Auto finds the rate.
@@ -1629,12 +1638,13 @@ fn the_compact_pop_up_offers_ten_while_a_45_degree_stop_is_current() {
     };
     let _ = run(&mut app, Vec::new());
     let texts = run(&mut app, Vec::new());
-    // The menu names the current position by its code, under the code
-    // beside the picture; the cards are drawn before the panes.
+    // The menu names the current position; the cards are drawn before
+    // the panes.
+    let shown = Position::Up4h30.name_in(app.position_names);
     let set = texts
         .iter()
         .take_while(|(t, _)| t != "Paper Strip")
-        .filter(|(t, _)| t == "4H30")
+        .filter(|(t, _)| *t == shown)
         .map(|(_, p)| *p)
         .max_by(|a, b| a.y.total_cmp(&b.y))
         .expect("the menu");
@@ -2694,13 +2704,11 @@ fn the_cursor_steps_the_ten_while_a_45_degree_stop_is_on_show() {
     );
 }
 
-/// On a compact card in Hour Down, the position beside the picture
-/// wraps by word, as #3254 drew it: "10:30" over "Down", each word whole,
-/// never shrunk onto one line (Hugh 200 on #3290). Beside the compact
-/// picture there are 32 points, so the words are set smaller to fit, but
-/// half as large again as one line would be.
+/// On a compact card nothing is drawn beside the picture: the picker
+/// names the position, at the control size, "10:30 Down" in Hour Down,
+/// not its code set smaller (Hugh 200 on #3290).
 #[test]
-fn the_compact_cards_hour_down_name_wraps_by_word() {
+fn the_compact_card_names_the_position_in_its_picker_alone() {
     use timegrapher_core::position_names::PositionNames;
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -2723,20 +2731,14 @@ fn the_compact_cards_hour_down_name_wraps_by_word() {
         let out = ctx.run(input, |ctx| app.panels(ctx));
         drawn = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == "10:30 Down" => Some((
-                    (t.galley.rows.iter())
-                        .map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>())
-                        .map(|r| r.trim().to_string())
-                        .collect::<Vec<_>>(),
+                egui::Shape::Text(t) if t.galley.text().contains("10:30") => Some((
+                    t.galley.text().to_string(),
                     t.galley.job.sections[0].format.font_id.size,
                 )),
                 _ => None,
             })
             .collect();
     }
-    // The picker's menu names it too, on one line at the menu's size.
-    let (_, size) = (drawn.iter())
-        .find(|(rows, _)| *rows == ["10:30", "Down"])
-        .unwrap_or_else(|| panic!("a word a line: {drawn:?}"));
-    assert!(*size >= 8.0, "{drawn:?}");
+    let control = ctx.style().text_styles[&egui::TextStyle::Button].size;
+    assert_eq!(drawn, [("10:30 Down".to_string(), control)]);
 }

@@ -215,7 +215,8 @@ impl TimegrapherApp {
     /// title row with its 6 | 10, the watch as it lies at the left with
     /// the name beside it (and the line under it, where there is one),
     /// and the picker across the foot. On a compact card, the picture
-    /// smaller with the code beside it, and the picker's menu alone.
+    /// smaller with nothing beside it, and the picker's menu alone,
+    /// naming the position.
     pub(super) fn position_card(&mut self, ui: &mut egui::Ui, compact: bool) {
         self.bench.test.position_card_title = if compact {
             "Position"
@@ -239,7 +240,7 @@ impl TimegrapherApp {
         self.position_picture(ui, pic, &settle);
         if compact {
             compact_caption(ui, rows.title, self.bench.test.position_card_title);
-            self.position_code_compact(ui, &rows, pic);
+            self.position_typed_compact(ui, &rows, pic);
         } else {
             self.position_caption(ui, rows.title);
             paint_position_lines(
@@ -280,56 +281,25 @@ impl TimegrapherApp {
             });
     }
 
-    /// A compact card's code for the position shown, beside the picture
-    /// `pic`, a word a line where it is wider than the room, and set
-    /// smaller only where a word is still wider, so a 45° stop's longer
-    /// code ("10H30", "10:30 Down") fits whole. Typed angles, which have no code
-    /// and no picture, give their name in both rooms, folding as it needs
-    /// (Hugh 180).
-    fn position_code_compact(&self, ui: &egui::Ui, rows: &CardRows, pic: egui::Rect) {
-        let pal = theme::pal(ui);
+    /// On a compact card, typed angles' name in place of the picture
+    /// `pic`, which they have none of, folding as it needs (Hugh 180).
+    /// Nothing else is drawn beside the picture: the picker names the
+    /// position (Hugh 200 on #3290).
+    fn position_typed_compact(&self, ui: &egui::Ui, rows: &CardRows, pic: egui::Rect) {
         let here = self.shown_position();
-        let painter = ui.painter();
-        if here.is_typed() {
-            let name = painter.layout(
-                here.name_in(self.position_names).to_string(),
-                theme::semibold(TYPED_NAME_PT),
-                pal.text,
-                rows.figure.right() - pic.left(),
-            );
-            let at = egui::pos2(pic.left(), pic.center().y - name.size().y / 2.0);
-            painter.galley(at, name, pal.text);
+        if !here.is_typed() {
             return;
         }
-        let x = pic.right() + 8.0;
-        let room = rows.figure.right() - x;
-        let code = here.code_in(self.position_names);
-        // Hour Down's code is words, "10:30 Down": a line each where they
-        // don't fit on one, at full size (#3137, Hugh 200 on #3290); set
-        // smaller only where a word is still wider or the lines too tall.
-        let laid = |pt: f32| painter.layout(code.to_string(), theme::semibold(pt), pal.text, room);
-        let widest = code
-            .split(' ')
-            .map(|w| {
-                painter
-                    .layout_no_wrap(w.to_string(), theme::semibold(20.0), pal.text)
-                    .size()
-                    .x
-            })
-            .fold(0.0, f32::max);
-        let full = laid(20.0);
-        let shrink = (room / widest)
-            .min(rows.figure.height() / full.size().y)
-            .min(1.0);
-        let galley = if shrink < 1.0 {
-            laid(20.0 * shrink)
-        } else {
-            full
-        };
-        let at = egui::pos2(x, pic.center().y - galley.size().y / 2.0);
-        painter
-            .with_clip_rect(rows.figure)
-            .galley(at, galley, pal.text);
+        let pal = theme::pal(ui);
+        let painter = ui.painter();
+        let name = painter.layout(
+            here.name_in(self.position_names).to_string(),
+            theme::semibold(TYPED_NAME_PT),
+            pal.text,
+            rows.figure.right() - pic.left(),
+        );
+        let at = egui::pos2(pic.left(), pic.center().y - name.size().y / 2.0);
+        painter.galley(at, name, pal.text);
     }
 
     /// The card's caption in `rect`, with its 6 | 10 switch and help at
@@ -387,11 +357,7 @@ impl TimegrapherApp {
         let cursor = self.bench.test.cursor;
         let shown = cursor.map_or(here, |c| c.at);
         let names = self.position_names;
-        let label = if compact && !shown.is_typed() {
-            shown.code_in(names)
-        } else {
-            shown.name_in(names)
-        };
+        let label = shown.name_in(names);
         let text = match cursor {
             Some(_) => RichText::new(label).color(pal.accent),
             None => RichText::new(label),
