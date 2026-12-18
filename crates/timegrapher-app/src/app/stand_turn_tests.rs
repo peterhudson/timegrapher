@@ -1043,3 +1043,63 @@ fn a_move_stopped_part_way_leaves_the_stand_not_known() {
     assert_eq!(app.position_sub_line(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A turn asked, then let go before the stand's thread takes it up (its
+/// controller still opening): the thread ends without the turn, so the
+/// stand isn't left turning for the rest of the run, and isn't known
+/// (Vernon 360 on #3290).
+#[test]
+fn a_turn_let_go_before_it_starts_leaves_nothing_turning() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let motion = Arc::new(Motion::default());
+    motion.set_lost(false);
+    let opening = Arc::clone(&stop);
+    let mut stand = TestStand::with(stop, Arc::clone(&motion), move || {
+        let began = Instant::now();
+        while !opening.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err("let go while opening".into())
+    });
+    stand.turn(guided::ORDER[0].core().into());
+    assert!(motion.moving(), "turning from the ask");
+    stand.let_go();
+    drop(stand);
+    assert!(!motion.moving(), "still turning after it was let go");
+    assert!(motion.lost());
+}
+
+/// A reading core refuses to start (a servo more than 2° off, Norm 200):
+/// the stand isn't where the card says, so the card and the Stand pane
+/// no longer say it holds the watch (Vernon 360 on #3290).
+#[test]
+fn a_refused_reading_start_leaves_the_stand_not_known() {
+    use crate::app::position_card::StandDoing;
+    use crate::app::stand_row::tests::{sim_stand, two_found};
+    let log = Log::default();
+    let stand = Fake {
+        refuse_start: Some("more than 2° off".into()),
+        ..fake(&log)
+    };
+    let dir = std::env::temp_dir().join(format!("otg-stand-turn-refused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = synthetic(20.0, 0.0);
+    app.stands_found(two_found());
+    let id = sim_stand(2);
+    app.station_mut().stand = Some(id.clone());
+    app.bench.session.listen();
+    let _tx = queued_capture(&mut app, &dir);
+    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let motion = app.stand_motion(&id);
+    app.test_stand_turns(TestStand::with(stop, motion, move || Ok(Box::new(stand))));
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    assert_eq!(app.stand_doing(), Some(StandDoing::Held), "arrived");
+    for t in [100.0, 100.25, 101.0] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 101.0, |a| a.bench.test.stand.is_none());
+    assert_eq!(app.stand_doing(), Some(StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
