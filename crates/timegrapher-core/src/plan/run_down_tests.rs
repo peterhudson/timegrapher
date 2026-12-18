@@ -16,6 +16,7 @@ fn visits(positions: &[&str], settle_s: f64, each_s: f64, end_s: f64) -> Vec<Vis
                 from_s,
                 measure_from_s: from_s + settle_s,
                 to_s: Some(from_s + step),
+                held: Vec::new(),
             }
         })
         .collect()
@@ -366,4 +367,123 @@ fn walk_run() -> Run {
         None,
     )
     .unwrap()
+}
+
+/// A stretch the E-STOP held a Cycle's visit is read as nothing (Norm 250
+/// on #3295): a visit held while its amplitude read 50° low and its rate
+/// off gives the same curve as the visit read in two pieces around it.
+#[test]
+fn a_stretch_the_e_stop_held_is_left_out_of_the_curve() {
+    let amp = |t: f64| {
+        let base = 280.0 - 40.0 * t / TAKE_S;
+        if (1500.0..1700.0).contains(&t) {
+            base - 50.0
+        } else {
+            base
+        }
+    };
+    // Off the watch's law only where held: what the stand's stop did.
+    let rate = |a: f64| 4.0 + 0.05 * (a - 250.0) + if a < 235.0 { 30.0 } else { 0.0 };
+    let du = visits(&["DU"], 60.0, 600.0, TAKE_S);
+    let mut held = du.clone();
+    // The third visit, 1320 s to 1980 s, read from 1380 s.
+    held[2].held = vec![(1500.0, 1700.0)];
+    let mut apart = du.clone();
+    let third = apart.remove(2);
+    apart.insert(
+        2,
+        Visit {
+            measure_from_s: 1700.0,
+            from_s: 1700.0,
+            ..third.clone()
+        },
+    );
+    apart.insert(
+        2,
+        Visit {
+            to_s: Some(1500.0),
+            ..third
+        },
+    );
+    // The curve in full, as its debug print gives every figure.
+    let read = |v: Vec<Visit>| {
+        let t = take(0, amp, rate, 0.0, v, ("", 0.0));
+        let c = isochronism(&[t], crate::scenarios::BPH).by_position[0]
+            .curve
+            .clone()
+            .expect("a curve");
+        format!("{c:?}")
+    };
+    let (with_held, in_pieces) = (read(held.clone()), read(apart));
+    assert_eq!(with_held, in_pieces);
+    // Read whole, the held stretch would bend it.
+    held[2].held.clear();
+    assert_ne!(read(held), in_pieces);
+}
+
+/// A run of a Positions Test, a Dynamic Poise and a Cycle, each with a
+/// take: the run-down reads the test and the Cycle, never the poise's
+/// stops (Vernon 363 on #3295, (a)); one take read offers no button and
+/// two do ((b), Hugh 199's rule).
+#[test]
+fn the_run_down_reads_every_take_but_a_dynamic_poises() {
+    let plan = Plan {
+        name: "Three".into(),
+        steps: vec![
+            Step::positions_test(super::super::Wind::FullWind),
+            Step::dynamic_poise(),
+            Step::cycle(
+                super::super::RunDownPositions::CycleSix,
+                super::super::Until::Stops,
+            ),
+        ],
+    };
+    let mut run = Run::new(
+        "6c3ab5aa1dce68e1".into(),
+        "w",
+        &plan,
+        "2026-12-18T13:43:21Z",
+        None,
+    )
+    .unwrap();
+    assert!(!offered(&plan, &run), "no take yet");
+    run.steps[1].take = Some("poise".into());
+    run.steps[2].take = Some("cycle".into());
+    assert_eq!(read_steps(&plan, &run), [(2, "cycle".to_string())]);
+    assert!(
+        !offered(&plan, &run),
+        "a Cycle and a Dynamic Poise: one take read"
+    );
+    run.steps[0].take = Some("test".into());
+    assert_eq!(
+        read_steps(&plan, &run),
+        [(0, "test".to_string()), (2, "cycle".to_string())]
+    );
+    assert!(offered(&plan, &run), "two takes read");
+}
+
+/// The run is read at its last Cycle's rate, the take that ran down
+/// (Vernon 363 on #3295, (c)).
+#[test]
+fn the_run_is_read_at_its_last_cycles_rate() {
+    let hour: Hour = serde_json::from_str(
+        r#"{"hour":0,"span_s":3600.0,"rate_s_per_day":null,"amplitude_deg":null,"beat_error_ms":null,"read_s":3600.0}"#,
+    )
+    .unwrap();
+    let du = |end| visits(&["DU"], 60.0, 600.0, end);
+    let cycle = |step, bph| {
+        let mut t = take(step, |_| 270.0, |_| 4.0, 0.0, du(600.0), ("", 0.0));
+        t.log.bph = bph;
+        t.hours = vec![hour.clone()];
+        t
+    };
+    let test = {
+        let mut t = take(0, |_| 270.0, |_| 4.0, 0.0, du(600.0), ("", 0.0));
+        t.log.bph = 36_000;
+        t
+    };
+    let takes = [test, cycle(1, 28_800), cycle(2, 21_600)];
+    assert_eq!(run_bph(&takes), Some(21_600));
+    // With no Cycle, its first take's.
+    assert_eq!(run_bph(&takes[..1]), Some(36_000));
 }

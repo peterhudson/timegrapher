@@ -105,14 +105,25 @@ pub struct Isochronism {
 /// joined, its hours would be wrong.
 pub fn isochronism(takes: &[Take], bph: u32) -> Isochronism {
     let (kept, left): (Vec<&Take>, Vec<&Take>) = takes.iter().partition(|t| t.log.bph == bph);
-    let spans: Vec<Vec<(f64, f64)>> = kept
+    // Each visit as the run reads it, less what the E-STOP held
+    // ([`power_reserve::cycle::measured`], Norm 250 on #3295): each kept
+    // piece a span of its own, in that visit's position.
+    let pieces: Vec<Vec<(&str, (f64, f64))>> = kept
         .iter()
         .map(|t| {
             t.visits
                 .iter()
-                .map(|v| (v.measure_from_s, v.to_s.unwrap_or(t.log.duration_s)))
+                .flat_map(|v| {
+                    power_reserve::cycle::measured(std::slice::from_ref(v), t.log.duration_s)
+                        .into_iter()
+                        .map(move |s| (v.position.as_str(), s))
+                })
                 .collect()
         })
+        .collect();
+    let spans: Vec<Vec<(f64, f64)>> = pieces
+        .iter()
+        .map(|p| p.iter().map(|(_, s)| *s).collect())
         .collect();
     let parts: Vec<joined::Part> = kept
         .iter()
@@ -131,17 +142,18 @@ pub fn isochronism(takes: &[Take], bph: u32) -> Isochronism {
             left_out,
         };
     };
-    // Each visit where its span landed: measured from its start.
-    let visits: Vec<Visit> = kept
+    // Each piece where its span landed: a visit measured from its start.
+    let visits: Vec<Visit> = pieces
         .iter()
         .zip(&j.spans)
-        .flat_map(|(t, landed)| t.visits.iter().zip(landed))
-        .filter_map(|(v, at)| {
+        .flat_map(|(p, landed)| p.iter().zip(landed))
+        .filter_map(|((position, _), at)| {
             at.map(|(a, b)| Visit {
-                position: v.position.clone(),
+                position: (*position).to_string(),
                 from_s: a,
                 measure_from_s: a,
                 to_s: Some(b),
+                held: Vec::new(),
             })
         })
         .collect();
@@ -360,6 +372,7 @@ fn cycle_visits(r: &power_reserve::Results) -> Vec<Visit> {
             from_s: r.first_beat_s,
             measure_from_s: r.first_beat_s,
             to_s: Some(r.last_beat_s),
+            held: Vec::new(),
         }],
     }
 }
@@ -376,6 +389,7 @@ fn positions_visits(ctx: &crate::take_context::TakeContext, m: &Manifest) -> Vec
             from_s,
             measure_from_s,
             to_s,
+            held: Vec::new(),
         })
         .collect()
 }

@@ -2071,6 +2071,32 @@ fn run_down_holds(b: &mut Bench) -> (PathBuf, PathBuf) {
     (held, root)
 }
 
+/// The run-down read, waited for: its caption gives the run's time as
+/// the power reserve words it, from the Cycle's own results, never "0 s",
+/// and the Isochronism pane says the same (Hugh 199, Norm 250 on #3295).
+fn run_down_caption_said(b: &mut Bench) {
+    for _ in 0..1200 {
+        if b.app.run_down_shown().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        b.app.run_down_shown().is_some(),
+        "the run-down read: {:?}",
+        b.app.message
+    );
+    let expected = timegrapher_core::plan::run_down::caption(
+        "Down",
+        2,
+        timegrapher_core::plan::run_down::run_s(b.run(), Some(run_down_results(b, 1).reserve_s())),
+    );
+    assert_eq!(b.app.run_down_read().unwrap().read.caption, expected);
+    assert!(!expected.ends_with(" 0 s from the wind"), "{expected}");
+    assert_eq!(b.app.run_down_caption(), Some(expected.as_str()));
+    assert_eq!(b.app.run_down_iso_lines().unwrap().first(), Some(&expected));
+}
+
 /// Open Run-Down (#3272 step 3, Hugh 199): once a run of a Positions Test
 /// and a Cycle has ended (here by Stop Plan), its row offers the button, and
 /// the run's two takes are read as one run-down: core's caption, the
@@ -2118,6 +2144,8 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
         "the reading line"
     );
     let (held, root) = run_down_holds(&mut b);
+    // Its toolbar names no positions to run in (Hugh 199 on #3295).
+    assert!(!b.app.reserve_positions_shown());
     // The press brings the Power Reserve pane into view on the next frame
     // (Walter 256 on #3295).
     b.app.run_down_follow();
@@ -2125,45 +2153,12 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
         &b.app.bench.panes_view.panes.tiles,
         Pane::PowerReserve
     ));
-    for _ in 0..1200 {
-        if b.app.run_down_shown().is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
     let cycle_began_h = {
         let run = b.run();
         run.wind_h_at(run.began_unix(1).unwrap())
     };
-    assert!(
-        b.app.run_down_shown().is_some(),
-        "the run-down read: {:?}",
-        b.app.message
-    );
+    run_down_caption_said(&mut b);
     let shown = b.app.run_down_read().unwrap();
-    assert!(
-        shown
-            .read
-            .caption
-            .starts_with("Run-down of Down: 2 takes, "),
-        "{}",
-        shown.read.caption
-    );
-    // The caption gives the run's time as the power reserve words it, and
-    // the Isochronism pane says the same (Hugh 199 on #3295).
-    let expected = timegrapher_core::plan::run_down::caption(
-        "Down",
-        2,
-        timegrapher_core::plan::run_down::run_s(b.run(), Some(run_down_results(&b, 1).reserve_s())),
-    );
-    assert_eq!(shown.read.caption, expected);
-    assert!(!expected.ends_with(" 0 s from the wind"), "{expected}");
-    assert_eq!(b.app.run_down_caption(), Some(expected.as_str()));
-    let shown = b.app.run_down_read().unwrap();
-    assert_eq!(
-        b.app.run_down_iso_lines().unwrap().first(),
-        Some(&shown.read.caption)
-    );
     assert!(!shown.read.hours.is_empty(), "the Cycle's hours");
     assert!(shown.read.hours.iter().all(|h| h.step == 1));
     assert!(
@@ -2184,7 +2179,21 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
     // Read, it holds them no more.
     assert_eq!(b.app.take_busy(&held, false), None);
     assert_eq!(b.app.move_wait(&root), None);
-    // A new take lets the run-down go.
+    // Opening one of its takes lets the run-down go: the panes show that
+    // take's own results (Vernon 363 on #3295), the positions line back.
+    b.app.open_recording(&held, false);
+    assert!(b.app.run_down_read().is_none());
+    assert!(b.app.reserve_positions_shown());
+    let own = b
+        .app
+        .bench
+        .test
+        .reserve
+        .as_ref()
+        .and_then(|t| t.results.as_ref());
+    assert_eq!(own, Some(&run_down_results(&b, 1)));
+    // So does a new take.
+    b.app.open_run_down(&ctx);
     b.app.new_session();
     assert!(b.app.run_down_read().is_none());
 }

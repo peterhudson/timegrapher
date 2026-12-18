@@ -131,6 +131,9 @@ impl TimegrapherApp {
         self.bench.test.guided = None;
         self.bench.test.stand = None;
         self.bench.test.reserve = None;
+        // A run-down open is the run's, not the take's to come or opened
+        // (#3272; Vernon 363 on #3295).
+        self.bench.test.run_down = None;
         self.bench.results.bg.reserve_live = None;
         self.bench.results.bg.reserve_live_s = 0.0;
         self.bench.no_beat = Default::default();
@@ -468,8 +471,6 @@ impl TimegrapherApp {
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.bench.recording.take_no += 1;
-        // A run-down open is the run's, not the take's to come (#3272).
-        self.bench.test.run_down = None;
         // The position picked after Stop is the new take's.
         if let Some(p) = self.bench.take.next_position.take() {
             self.bench.take.position = p;
