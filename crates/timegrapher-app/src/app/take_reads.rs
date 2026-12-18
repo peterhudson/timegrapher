@@ -831,11 +831,8 @@ pub(super) fn stretches_in(
     session: &crate::session::Session,
     now: Position,
 ) -> Vec<(core_session::Position, f64, f64)> {
-    // Every other upright stop: the 45° ones and the dial stops of a 12
-    // or 16 stop test (#3062, step A2).
-    let between = Position::every()
-        .iter()
-        .filter(|p| !guided::ORDER.contains(p));
+    // Every other upright stop: the 45° ones.
+    let between = Position::TEN.iter().filter(|p| !guided::ORDER.contains(p));
     guided::ORDER
         .iter()
         .chain(between)
@@ -888,15 +885,8 @@ pub(super) fn read_table(
         stretches,
         core_session::POSITION_MIN_S,
     );
-    // The eight, and each dial stop read, round the dial (#3062, step A2).
-    let over: Vec<core_session::Position> = core_session::Position::upright_round()
-        .into_iter()
-        .filter(|p| {
-            core_session::Position::UPRIGHT.contains(p) || stretches.iter().any(|s| s.0 == *p)
-        })
-        .collect();
     let mut upright = core_session::position_rows(
-        &over,
+        &core_session::Position::UPRIGHT,
         (log, clock, breaks, masked),
         stretches,
         core_session::POSITION_MIN_S,

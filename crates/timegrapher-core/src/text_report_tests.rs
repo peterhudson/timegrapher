@@ -396,33 +396,3 @@ fn a_poise_report_under_five_angles_says_how_a_test_fits() {
     );
     assert!(!flat.contains("Needs "), "{text}");
 }
-
-/// A 16 stop take's Average, in the picture (its line and ring) and in
-/// the report's Average row, is the mean over all 16 stops, not over the
-/// eight named ones (Vernon 280 on #3128).
-#[test]
-fn a_sixteen_stop_takes_average_is_over_every_stop() {
-    let readings: Vec<Reading> = crate::stop::Stop::poise(16)
-        .unwrap()
-        .iter()
-        .map(|s| s.position().unwrap())
-        .map(|p| {
-            at_rate(
-                p,
-                if Position::UPRIGHT.contains(&p) {
-                    1.0
-                } else {
-                    5.0
-                },
-            )
-        })
-        .collect();
-    let mean = crate::poise_picture::mean(&readings).unwrap();
-    assert!((mean - 3.0).abs() < 1e-9, "{mean}");
-    let text = poise(&Header::default(), &readings);
-    let average = text
-        .lines()
-        .find(|l| l.starts_with(crate::poise_picture::AVERAGE))
-        .unwrap();
-    assert!(average.contains("+3.0"), "{average}");
-}

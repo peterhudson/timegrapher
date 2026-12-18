@@ -893,7 +893,7 @@ row per step (its kind, its setting, ↑, ↓ and **Remove**), **Add Step**,
 name) and **Cancel**. Steps: **Positions Test** at **Full Wind** or **24
 Hours After** (due 24 h after Start Plan; a plan with one and no Full
 Wind Positions Test before it is kept but can't start); **Dynamic
-Poise** of 8, 12 or 16 stops; **Cycle** (#3272), its positions (the
+Poise** (its eight stops); **Cycle** (#3272), its positions (the
 current one, one of the six, the six in turn, or the Positions Test's
 list) and its Until (for 1, 2, 4, 8 or 12 h, until 24 h after winding,
 or until it stops, after which no step starts). A Cycle of one named
@@ -2743,7 +2743,7 @@ the rotation, ↑ and ↓ the tilt; Space stops). Under the drawing: "For a
 perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam
 lies where the reference limits want it (the rotation's at +191.25°,
-between two of the 16 poise stops; the tilt's at 180°), and moves back
+11.25° past 12 down, the nearest poise stop; the tilt's at 180°), and moves back
 to 0°; jogs never
 cross a seam (one that would is refused and moves nothing, plan #3198),
 so one reading of each servo gives its angle and no turn is counted.

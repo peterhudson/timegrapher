@@ -115,9 +115,9 @@ fn the_lowest_moving_part_at_rest_is_the_cradle_67_mm_up() {
     assert!((low - 67.0).abs() < 1.0, "{low}");
 }
 
-/// Every 16-stop poise stop (22.5° apart from rest, inside the reference
-/// stand's rotation limits) and both limits, at tilt 0 and at dial up and
-/// down.
+/// A rotation every 22.5° from rest, twice as fine as the poise stops
+/// (inside the reference stand's rotation limits), and both limits, at
+/// tilt 0 and at dial up and down.
 fn stop_poses() -> Vec<Pose> {
     let [lo, hi] = StandLimits::REFERENCE.rotation;
     let mut rotations: Vec<f64> = (0..16)
@@ -183,7 +183,7 @@ fn crosses(a: V3, b: V3, t: [V3; 3]) -> bool {
 
 /// The lead's centre line, past the piece that leaves each port (its
 /// ends lie on the parts' faces), crosses no face of any part: at 6 down,
-/// the pose the person checks, at every 16-stop pose and at both limits,
+/// the pose the person checks, at every 22.5° pose and at both limits,
 /// dial up and down included (Hugh 188).
 #[test]
 fn the_lead_keeps_out_of_every_part_at_6_down_and_every_stop() {

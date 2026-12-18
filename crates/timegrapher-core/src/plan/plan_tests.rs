@@ -26,7 +26,7 @@ fn morning() -> Plan {
         name: "Morning Check".into(),
         steps: vec![
             Step::positions_test(Wind::FullWind),
-            Step::dynamic_poise(12),
+            Step::dynamic_poise(),
             Step::hold("CL", None),
             Step::positions_test(Wind::DayAfter),
             Step::cycle(RunDownPositions::CycleSix, Until::Stops),
@@ -135,7 +135,7 @@ fn a_hold_for_a_time_ends_after_it_and_until_24_h_ends_at_once_when_past() {
     assert_eq!(until.ends_unix(at(2.0), at(0.0)), Some(at(24.0)));
     assert_eq!(until.ends_unix(at(25.0), at(0.0)), Some(at(25.0)));
     assert_eq!(until.held(), Some(Position::H6));
-    assert_eq!(Step::dynamic_poise(8).ends_unix(at(2.0), at(0.0)), None);
+    assert_eq!(Step::dynamic_poise().ends_unix(at(2.0), at(0.0)), None);
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn the_pane_and_status_bar_say_the_specs_words_whole() {
     assert_eq!(words::plan_title(&plan), "Morning Check · 5 steps");
     let one = Plan {
         name: " Quick ".into(),
-        steps: vec![Step::dynamic_poise(8)],
+        steps: vec![Step::dynamic_poise()],
     };
     assert_eq!(words::plan_title(&one), "Quick · 1 step");
     assert_eq!(
@@ -310,7 +310,7 @@ fn each_step_names_itself_and_its_settings() {
         lines,
         [
             "Positions Test / Full Wind",
-            "Dynamic Poise / 12 Stops",
+            "Dynamic Poise / 8 Stops",
             "Cycle / CL until 24 h after winding",
             "Positions Test / 24 Hours After",
             "Cycle / Cycle DU DD CD CL CU CR until it stops",
@@ -349,8 +349,7 @@ fn a_plan_with_a_bad_step_is_refused() {
         name: "P".into(),
         steps: vec![s],
     };
-    assert!(with(Step::dynamic_poise(16)).check().is_ok());
-    assert!(with(Step::dynamic_poise(10)).check().is_err());
+    assert!(with(Step::dynamic_poise()).check().is_ok());
     for bad in [Some(0.0), Some(-5.0), Some(f64::NAN), Some(f64::INFINITY)] {
         let s = Step::hold("DU", bad);
         assert!(with(s).check().is_err(), "{bad:?}");
@@ -395,6 +394,14 @@ fn a_plan_is_kept_in_this_form() {
     // refused, not dropped.
     assert!(serde_json::from_str::<Step>(r#"{"kind":"warp"}"#).is_err());
     assert!(serde_json::from_str::<Step>(r#"{"kind":"dynamic-poise","stops":8,"x":1}"#).is_err());
+    // A Dynamic Poise step a build before #3284 kept with its stops still
+    // opens, as the eight stops, and is written without them.
+    for stops in [8, 12, 16] {
+        let kept = format!(r#"{{"kind":"dynamic-poise","stops":{stops}}}"#);
+        let step = serde_json::from_str::<Step>(&kept).unwrap();
+        assert_eq!(step, Step::dynamic_poise(), "{stops}");
+        assert!(!serde_json::to_string(&step).unwrap().contains("stops"));
+    }
 }
 
 #[test]

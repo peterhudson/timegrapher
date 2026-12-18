@@ -136,8 +136,7 @@ impl TimegrapherApp {
     /// 24 Hours After step with no Full Wind Positions Test before it to
     /// pair with; a Run Down cycling My List with no named position; the
     /// stand not set up, or set up by Teach, as a test begun on it would
-    /// refuse it (#3107); no watch picked. Every step runs (12 and 16 stop
-    /// Dynamic Poise since #3062 step A2).
+    /// refuse it (#3107); no watch picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
         // A copy that only reads the library (another copy holds its lock)
         // writes no run into it (Felix 52, #3162).
@@ -617,10 +616,8 @@ impl TimegrapherApp {
                 self.start_guided(half);
                 self.plan_doing(Doing::Test { i });
             }
-            Step::DynamicPoise { stops, .. } => {
+            Step::DynamicPoise { .. } => {
                 self.plan_take(i);
-                // The step's stops, shown on the pane's Stops as it runs.
-                self.bench.test.poise_stops = stops;
                 self.start_poise();
                 self.plan_doing(Doing::Test { i });
             }

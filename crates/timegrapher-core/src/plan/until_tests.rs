@@ -139,7 +139,7 @@ fn n3_two_verticals_read_two_visits_each_never_three_mixed() {
 fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
     let steps = vec![
         cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 0, 1.0, &VERT);
     run.end(0, &utc(30.0), None).unwrap();
@@ -308,7 +308,7 @@ fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
     let steps = vec![
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
-        Step::dynamic_poise(8),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 0, 0.0, &["CL"]);
     // Any number of hours, past 24.
@@ -514,7 +514,7 @@ fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
     let now = T0 + 3.0 * H;
     let steps = vec![
         cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let run = run_at(steps, 0, 1.0, &VERT);
     assert_eq!(
@@ -620,7 +620,7 @@ fn norm_244_the_poise_skip_reads_only_the_latest_steps_verticals() {
     let steps = vec![
         Step::positions_test(Wind::FullWind),
         cycle(&["CL", "CR"], Until::HoursAfterWind { h: 20.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 1, 0.5, &["CL", "CR"]);
     run.end(1, &utc(20.0), None).unwrap();
@@ -691,7 +691,7 @@ fn a_visit_cut_short_never_counts_toward_the_verticals_mean() {
 fn a_visit_cut_short_never_counts_toward_the_poise_skip() {
     let steps = vec![
         cycle(&["CL", "CR"], Until::HoursAfterWind { h: 20.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 0, 0.5, &["CL", "CR"]);
     run.end(0, &utc(20.0), None).unwrap();
