@@ -581,3 +581,154 @@ fn a_stand_not_known_is_read_back_again_when_set_up_closes() {
     assert!(app.e_stop.as_ref().unwrap().rows[0].tick, "ticked again");
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// Vernon 359 ask 3: a test measuring is paused while held and goes on
+/// at All Clear.
+#[test]
+fn a_test_measuring_is_paused_while_held_and_goes_on_at_all_clear() {
+    open_reads(None);
+    let (mut app, _gone) = listening("paused");
+    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 60.0));
+    press_esc(&mut app);
+    let t = app.bench.test.guided.as_ref().unwrap();
+    assert!(t.is_paused() && app.bench.test.e_stop_paused, "paused");
+    hear(&mut app, 20);
+    app.all_clear();
+    let t = app.bench.test.guided.as_ref().unwrap();
+    assert!(!t.is_paused(), "goes on at All Clear");
+    assert!(!app.bench.test.e_stop_paused);
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 359 ask 4: a test whose stand is turning isn't paused: its
+/// turn is held, and finishes at All Clear.
+#[test]
+fn a_test_whose_stand_turns_is_not_paused() {
+    open_reads(None);
+    let (mut app, _gone) = listening("turning");
+    let mut t = guided::Test::new().timed(0.5, 60.0);
+    t.stand_moving = true;
+    app.bench.test.guided = Some(t);
+    press_esc(&mut app);
+    assert!(!app.bench.test.guided.as_ref().unwrap().is_paused());
+    assert!(!app.bench.test.e_stop_paused);
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Stands opened on this thread note each turn to `log`, arriving at
+/// once.
+fn open_logging(log: &Log) {
+    let log = Arc::clone(log);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            Ok(Box::new(Slow {
+                log: Arc::clone(&log),
+                stop: Arc::new(AtomicBool::new(true)),
+                first: false,
+                unread: None,
+            }) as Box<dyn Drive>)
+        }))
+    });
+}
+
+/// Vernon 359 ask 5: a stand opened while its station is held is held
+/// at once: nothing turns until All Clear.
+#[test]
+fn a_stand_opened_while_held_turns_nothing_until_all_clear() {
+    let log = Log::default();
+    open_logging(&log);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.e_stop();
+    assert!(app.held_here());
+    let names = app.position_names;
+    let mut s = app.held_if_stopped(TestStand::open(sim_stand(1), names));
+    s.turn(Stop::from(Position::DialUp.core()));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(log.lock().unwrap().is_empty(), "turned while held");
+    s.release();
+    wait("never turned after All Clear", || {
+        !log.lock().unwrap().is_empty()
+    });
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 359 ask 6: a position picked on the card while held turns
+/// nothing, and the status bar says why.
+#[test]
+fn a_pick_while_held_turns_nothing() {
+    let log = Log::default();
+    open_logging(&log);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.stands.lister = |ids| {
+        (ids.iter())
+            .map(|id| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand A".into(),
+                detail: String::new(),
+                set_up: true,
+            })
+            .collect()
+    };
+    app.e_stop();
+    let was = app.shown_position();
+    let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
+    app.pick_position(to);
+    assert!(app.bench.test.card_turn.is_none(), "a turn asked");
+    assert_eq!(app.shown_position(), was);
+    let said = app.message.as_ref().map(|(m, _)| m.as_str());
+    assert_eq!(said, Some(HELD_LINE));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(log.lock().unwrap().is_empty());
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 359 ask 7: held, the Current Position card draws the red
+/// All Clear button in place of its position controls, wide or narrow;
+/// not held, it doesn't.
+#[test]
+fn the_card_draws_the_held_button_in_place_of_its_controls() {
+    open_reads(None);
+    let ctx = themed();
+    for w in [1280.0, 700.0] {
+        let (mut app, _gone) = listening(&format!("card-{w}"));
+        let draw = |app: &mut TimegrapherApp| {
+            let mut out = None;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, 820.0),
+                    )),
+                    ..Default::default()
+                };
+                out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+            }
+            crate::app::tests::painted_text(&out.unwrap())
+        };
+        assert!(!draw(&mut app).contains(HELD_BUTTON), "not held, at {w}");
+        press_esc(&mut app);
+        assert!(draw(&mut app).contains(HELD_BUTTON), "held, at {w}");
+    }
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 359 ask 2: a stand let go while held (Stop Test), then
+/// released, turns nothing.
+#[test]
+fn a_stand_let_go_while_held_never_turns() {
+    let log = Log::default();
+    open_logging(&log);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.e_stop();
+    let names = app.position_names;
+    let mut s = app.held_if_stopped(TestStand::open(sim_stand(1), names));
+    s.turn(Stop::from(Position::DialUp.core()));
+    s.let_go();
+    s.release();
+    drop(s);
+    assert!(log.lock().unwrap().is_empty(), "turned after Stop Test");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
