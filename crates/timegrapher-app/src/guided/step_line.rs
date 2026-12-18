@@ -12,6 +12,7 @@ fn details(test: &Test) -> Vec<String> {
         Phase::Settling(test.settle_s),
         Phase::Measuring(test.measure_s),
         Phase::Paused,
+        Phase::Held,
         Phase::Turn,
         Phase::Moving,
     ];

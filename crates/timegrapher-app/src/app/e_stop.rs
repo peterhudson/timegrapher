@@ -331,23 +331,29 @@ impl TimegrapherApp {
         if self.bench.test.card_turn.is_some() {
             self.info_msg(HELD_LINE.into());
         }
-        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        let Some(now) = self.bench.recording.live.as_ref().map(|l| l.duration_s()) else {
+            return;
+        };
+        // A cycled run's visit stops counting its time (Norm 245 on
+        // #3285).
+        if let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) {
+            c.hold(now);
+        }
         let Some(t) = self.bench.test.guided.as_mut() else {
             return;
         };
         if t.stand_moving || t.is_paused() || t.readings.is_some() {
             return;
         }
-        if let Some(now) = now {
-            t.pause(now);
-            self.bench.test.e_stop_paused = true;
-        }
+        t.hold(now);
     }
 
-    /// All Clear on this bench: its stands go on, a test it paused
-    /// settles and measures that position again, and the held stretch is
-    /// masked. A turn still to finish settles the watch at its arrival;
-    /// otherwise it settles from now, with a break (Norm 247 on #3289).
+    /// All Clear on this bench: its stands go on, and the held stretch is
+    /// masked. A test or cycled visit held part way settles, then
+    /// measures the time it had left: the held stretch, to the end of
+    /// that settle, is owed back and masked (Norm 245 on #3285). A turn
+    /// still to finish settles the watch at its arrival; otherwise it
+    /// settles from now, with a break (Norm 247 on #3289).
     fn clear_bench(&mut self) {
         let turning = self.bench_held_at().is_some_and(|h| h.to.is_some());
         for s in self.bench_stands() {
@@ -361,17 +367,33 @@ impl TimegrapherApp {
         }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let from = self.bench.test.e_stop_from.take();
-        self.mask_turn(from, now);
+        let settled = now.map(|n| n + self.owed_settle(n));
+        self.mask_turn(from, settled);
         if let (Some(from), Some(now)) = (from, now) {
             if !turning && self.settles_now() {
                 self.bench.session.settle_after_turn(from, now);
                 self.bench.take.rev.breaks += 1;
             }
         }
-        if std::mem::take(&mut self.bench.test.e_stop_paused) {
-            if let (Some(t), Some(now)) = (self.bench.test.guided.as_mut(), now) {
-                t.resume(now);
+    }
+
+    /// At All Clear at `now`: the settle a test or cycled visit held part
+    /// way takes before measuring the time it had left, its own; the
+    /// held stretch runs to its end. None held: none.
+    fn owed_settle(&mut self, now: f64) -> f64 {
+        let test = &mut self.bench.test;
+        if let Some(t) = test.guided.as_mut().filter(|t| t.is_held()) {
+            t.unhold(now + t.settle_s);
+            return t.settle_s;
+        }
+        let cycle = (test.reserve.as_mut()).and_then(|t| t.cycle.as_mut());
+        match cycle.filter(|c| c.is_held()) {
+            Some(c) => {
+                let s = c.settle_s();
+                c.unhold(now + s);
+                s
             }
+            None => 0.0,
         }
     }
 
@@ -429,7 +451,7 @@ impl TimegrapherApp {
         let finishes = |name: &str| match to {
             Some(to) => format!("{name}: finishes the turn to {to}, then settles"),
             None => format!(
-                "{name}: settles at {} and measures it again",
+                "{name}: settles at {}, then measures the time it had left",
                 self.shown_position().name_in(names)
             ),
         };

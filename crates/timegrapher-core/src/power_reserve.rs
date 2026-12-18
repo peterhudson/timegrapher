@@ -218,13 +218,19 @@ pub struct Pause {
 /// One visit of a cycled run ([`cycle`]): the stand held the watch in
 /// `position` from `from_s` (its arrival) to `to_s` (the next turn's
 /// start; `None` for the last), measured from `measure_from_s`, after its
-/// Settle. Audio seconds of the take.
+/// Settle, except where the E-STOP held it (`held`). Audio seconds of the
+/// take.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Visit {
     pub position: String,
     pub from_s: f64,
     pub measure_from_s: f64,
     pub to_s: Option<f64>,
+    /// Each stretch the E-STOP held the visit, to the end of the settle
+    /// after All Clear (#3285): measured as nothing, in no position, and
+    /// owed back to the visit (Norm 245).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<(f64, f64)>,
 }
 
 /// Where the beats heard so far put the run.
