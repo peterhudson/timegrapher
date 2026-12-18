@@ -37,7 +37,7 @@ open it in any web browser, or attach it to an email to send it.
 in the summary, `report.html` and the text reports as the app's
 Settings > General > Position Names does: `crown` (the default, "Crown
 Up (CU, 3H)"), `hour-up` ("3 Up (3H)"), `hour-down` by the hour at the
-bottom ("9 Down (9D)", "7:30 Down (7:30D)") or `pendant` ("Pendant Up
+bottom ("9 Down", "7:30 Down") or `pendant` ("Pendant Up
 (PU)"). `summary.json` and `session.toml` keep their codes whichever is
 chosen, and a session file takes every one of these names (#1994).
 

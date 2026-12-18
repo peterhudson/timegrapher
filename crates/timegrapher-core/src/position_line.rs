@@ -472,8 +472,8 @@ pub struct StateLines {
 }
 
 impl Lane {
-    /// The lane with its name and hover in `names` (#1994): "9 Down
-    /// (9D)" for crown up in Hour Down. Its `position` keeps the stable
+    /// The lane with its name and hover in `names` (#1994): "9 Down"
+    /// for crown up in Hour Down. Its `position` keeps the stable
     /// code it is matched by.
     pub fn named_in(&self, names: PositionNames) -> Lane {
         let mut l = self.clone();
@@ -1198,8 +1198,8 @@ mod tests {
     /// A test of a list other than the six draws its table's Average,
     /// over every stop of the list read, and no Vertical or Horizontal
     /// line unless all their positions are in the list (Norm 203 on
-    /// #3150): a My List of DU, 3D and 1:30D (Hour Down; 7H30), and one
-    /// of DU, 3D and 6D (two of the four verticals).
+    /// #3150): a My List of DU, 3 Down and 1:30 Down (Hour Down; 7H30),
+    /// and one of DU, 3 Down and 6 Down (two of the four verticals).
     #[test]
     fn a_list_draws_its_tables_average() {
         let lists = [

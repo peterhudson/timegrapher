@@ -7,7 +7,7 @@
 //! each way; the person taps the one that moved like the real stand,
 //! which gives that servo's role and direction. A stand on the same bus
 //! IDs as one set up already copies its motors and starts at Match.
-//! **Match** fills the window with the drawing at 6D, with hold-to-move
+//! **Match** fills the window with the drawing at 6 Down, with hold-to-move
 //! handles on it; It Looks Like This keeps both zeros. **Try It** turns
 //! the stand to 4:30 down, tilts it and brings it back, the drawing
 //! following the stand; Yes keeps the reference limits (Finish), No goes
@@ -596,7 +596,7 @@ type Jogs = [JogRow; 2];
 /// The jog buttons: each role's two ways, in the words of
 /// docs/reference/stand-vocabulary.md (section 3): the rotation clockwise
 /// or anticlockwise as seen from the front, the tilt's + way the clamp
-/// toward you, which at 6D turns the dial to face your left and at 3D to
+/// toward you, which at 6 Down turns the dial to face your left and at 3 Down to
 /// face up (Norm 166). Positions are named in `names`; each hint gives the
 /// arrow key that jogs that way.
 fn jogs(names: PositionNames) -> Jogs {

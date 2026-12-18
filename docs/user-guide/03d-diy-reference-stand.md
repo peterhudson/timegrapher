@@ -10,7 +10,7 @@ This page lists what the reference stand is made of and how it goes
 together. **Not yet in this guide:** photographs, a step-by-step build,
 and files for printed parts.
 
-![The reference stand as Set Up draws it at 6D, seen from the front and a little to one side: the U-shaped base, the riser, the two servos, the silver tube upright with its brass cap at the top and the cradle below it, the watch's dial toward you](images/reference-stand.png)
+![The reference stand as Set Up draws it at 6 Down, seen from the front and a little to one side: the U-shaped base, the riser, the two servos, the silver tube upright with its brass cap at the top and the cradle below it, the watch's dial toward you](images/reference-stand.png)
 
 The drawing from Set Up's Match step (chapter 3c), turned to look at the
 front. In the app, drag it to turn it.
@@ -40,11 +40,11 @@ servo's horn faces ([chapter 3c](03c-motorised-stand.md#the-words)).
 3. **The tilt servo** is bolted to the rotation servo's horn, so the
    rotation carries it round.
 4. **The silver tube** is held by the tilt servo's bracket, through the
-   tube's M6 tapped hole, 33 mm from the brass cap's tip. At 6D the
+   tube's M6 tapped hole, 33 mm from the brass cap's tip. At 6 Down the
    tube is upright, brass cap at the top, and the cradle hangs level
    below the servos.
 5. **The watch** lies on the cradle with its crown toward the clamp, so
-   a strap passes under the cradle. At 6D the dial faces you with 12 at
+   a strap passes under the cradle. At 6 Down the dial faces you with 12 at
    the top.
 6. **The controller** sits on the desk outside the U, behind its back
    bar.
@@ -62,7 +62,7 @@ has a 44 mm spacer on its riser.
 | **Tilt cable** | Rotation servo to the tilt servo. | The rotation winds it round. Route it so it can't wrap round the riser or the controller cable. It can snag on the cradle. |
 | **Microphone cable** | Brass cap to computer. | It winds with the rotation too. Leave it slack. |
 
-**Rotation range:** with the tilt cable unwound at 6D, the reference
+**Rotation range:** with the tilt cable unwound at 6 Down, the reference
 stand's rotation turns from −163.75° to +186.25°, well inside the
 roughly 340° each way it could turn before the tilt cable is taut
 (chapter 3c).

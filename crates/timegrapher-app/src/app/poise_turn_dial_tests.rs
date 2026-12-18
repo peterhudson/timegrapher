@@ -144,9 +144,9 @@ fn each_stop_turned_to_is_drawn_at_the_top_with_its_words_upright() {
 }
 
 /// In Hour Down the case turns as in the other names, but each stop is
-/// drawn at the hour that names it: turned to a stop, its D name is the
+/// drawn at the hour that names it: turned to a stop, its Down name is the
 /// lowest and its dot straight below the middle, at the bottom of the
-/// watch (#3014: at 3D, "3D" beside the 3 o'clock, not the 9).
+/// watch (#3014: at 3 Down, "3 Down" beside the 3 o'clock, not the 9).
 #[test]
 fn in_hour_down_each_stop_turned_to_is_marked_at_the_bottom() {
     let pic = eight_points();
@@ -228,7 +228,7 @@ fn lit_name_at_crown(names: PositionNames, lit: Stop) -> egui::Rect {
         .unwrap_or_else(|| panic!("{name} drawn"))
 }
 
-/// In Hour Down the name at the crown, 3D, lit, sits where Crown's lit 3H
+/// In Hour Down the name at the crown, 3 Down, lit, sits where Crown's lit 3H
 /// does: past the crown and pushed out along the crown's spoke, never on
 /// it (Vernon 218 on #3016: placed by the hour it is drawn at, #3014).
 #[test]
@@ -241,8 +241,8 @@ fn in_hour_down_the_lit_name_at_the_crown_sits_where_crowns_does() {
     );
 }
 
-/// In Hour Down, turned to 3D (9H at the top), the pointer below the
-/// middle names 3D, the stop drawn there, and above it 9D (#3014).
+/// In Hour Down, turned to 3 Down (9H at the top), the pointer below the
+/// middle names 3 Down, the stop drawn there, and above it 9 Down (#3014).
 #[test]
 fn in_hour_down_the_pointer_names_the_stop_drawn_under_it() {
     let pic = eight_points();
@@ -648,4 +648,49 @@ fn clearing_the_bench_turns_the_dial_back_to_twelve() {
     app.dial_follows(&ctx);
     assert!(top(&ctx) < 1e-9, "{}", top(&ctx));
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// At the Plot's least width the Hour Down hours crowd: the half hours'
+/// names go, the whole hours' stay, and none overlaps (Hugh 197, Vernon
+/// 346 on #3254).
+#[test]
+fn the_plots_half_hours_give_way_at_its_least_width() {
+    let pic = eight_points();
+    let ctx = egui::Context::default();
+    crate::app::position::set_names(&ctx, PositionNames::HourDown);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(PICTURE_MIN_W, 270.0));
+    let mut out = None;
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::splat(600.0),
+            )),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    draw_plot(ui, rect, &pic);
+                });
+        }));
+    }
+    let texts = texts_and_dots(&out.expect("drawn").shapes).0;
+    let has = |t: &str| texts.iter().any(|x| x.0 == t);
+    for whole in ["6", "9", "12", "3"] {
+        assert!(has(whole), "{whole}: {texts:?}");
+    }
+    for half in ["7:30", "10:30", "1:30", "4:30"] {
+        assert!(!has(half), "{half}: {texts:?}");
+    }
+    let mut axis: Vec<egui::Rect> = texts
+        .iter()
+        .filter(|t| ["6", "9", "12", "3"].contains(&t.0.as_str()))
+        .map(|t| t.1)
+        .collect();
+    axis.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    for pair in axis.windows(2) {
+        assert!(pair[0].right() < pair[1].left(), "{pair:?}");
+    }
 }

@@ -40,7 +40,7 @@ impl PoiseTrial {
     /// correction's hours named as `names` names them (core
     /// `PositionNames::poise_text`, #2940), or why none. An error is
     /// given as it is: the folder or path it names keeps its real name,
-    /// "Poise 6H" never read as "Poise 12D" (Max 125 on #2972).
+    /// "Poise 6H" never read as "Poise 12 Down" (Max 125 on #2972).
     pub fn text_in(&self, names: timegrapher_core::position_names::PositionNames) -> String {
         match self {
             PoiseTrial::Found { correction, .. } => names.poise_text(&correction.text),

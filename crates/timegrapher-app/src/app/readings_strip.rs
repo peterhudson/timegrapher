@@ -176,10 +176,13 @@ impl TimegrapherApp {
             ui,
             inner(cells[0]),
             &[
-                vec![
-                    strong(here.name_in(self.position_names), 15.0),
-                    quiet(here.code_in(self.position_names), 13.0),
-                ],
+                // The code after the name where it is not the name (#3137).
+                std::iter::once(strong(here.name_in(self.position_names), 15.0))
+                    .chain(
+                        here.code_beside(self.position_names)
+                            .map(|c| quiet(c, 13.0)),
+                    )
+                    .collect(),
                 vec![strong(here.code_in(self.position_names), 15.0)],
             ],
         );

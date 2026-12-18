@@ -108,7 +108,7 @@ fn station(rotation: Axis, tilt: Axis) -> (Turner, Watched, Stand) {
 }
 
 /// Full tilt both ways, rotation −50° to +300°: dial up and dial down
-/// both from 3D.
+/// both from 3 Down.
 fn wide() -> (Turner, Watched, Stand) {
     station(
         axis(Role::Rotation, Direction::Forward, -50.0, 300.0),
@@ -117,7 +117,7 @@ fn wide() -> (Turner, Watched, Stand) {
 }
 
 /// Tilt one side only and the rotation servo reversed: dial down is
-/// reached from 9D (math ruling on #3030).
+/// reached from 9 Down (math ruling on #3030).
 fn one_sided() -> (Turner, Watched, Stand) {
     station(
         axis(Role::Rotation, Direction::Reversed, -10.0, 340.0),
@@ -147,7 +147,7 @@ fn holds(a: Angles, p: Position) -> bool {
 /// Run `order` as a guided test would: turn, (settle,) read, read back.
 /// Each stop holds the watch in its position with both torques off, the
 /// rotation only ever turned with the tilt level, the tilt only ever
-/// turned at 3D or 9D, where its axis is level, and no reading flagged.
+/// turned at 3 Down or 9 Down, where its axis is level, and no reading flagged.
 fn run(t: &mut Turner, w: &Watched, stand: &Stand, order: &[Position]) {
     let deg = |role: Role, raw: u16| match stand.axis(role).reading(raw) {
         Reading::Inside { deg } => deg,
@@ -201,9 +201,9 @@ fn two_stations_run_a_positions_test_and_a_dynamic_poise_at_once() {
     });
 }
 
-/// Into dial up the stand rotates to 3D first, then tilts; dial up to
+/// Into dial up the stand rotates to 3 Down first, then tilts; dial up to
 /// dial down at the same rotation is a tilt alone; and with the tilt on
-/// one side, dial down from dial up tilts back to level, rotates to 9D,
+/// one side, dial down from dial up tilts back to level, rotates to 9 Down,
 /// then tilts (math ruling on #3030). A version that tilts before it
 /// rotates fails the level check in `run`; this checks the moves made.
 #[test]
@@ -348,7 +348,7 @@ fn a_position_out_of_reach_moves_nothing() {
 }
 
 /// A refusal names the position as the user names positions (stand
-/// vocabulary, section 4): 12D to an Hour Down user, never Witschi's 6H.
+/// vocabulary, section 4): 12 Down to an Hour Down user, never Witschi's 6H.
 #[test]
 fn a_refusal_names_the_position_in_the_users_names() {
     let (mut t, _, _) = station(
@@ -359,7 +359,7 @@ fn a_refusal_names_the_position_in_the_users_names() {
     let e = t.turn(Position::H6).unwrap_err();
     assert_eq!(
         e,
-        "the stand's rotation servo can't reach 12D: 180° is outside its limits"
+        "the stand's rotation servo can't reach 12 Down: 180° is outside its limits"
     );
     t.names = PositionNames::Crown;
     let e = t.turn(Position::H6).unwrap_err();

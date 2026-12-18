@@ -1840,7 +1840,7 @@ mod tests {
         );
         assert_eq!(
             analysing_line("cu.flac", Position::H3, PositionNames::HourDown),
-            "analysing cu.flac: 9 Down (9D)"
+            "analysing cu.flac: 9 Down"
         );
         for p in Position::TEN {
             assert!(analysing_line("x", p, PositionNames::Crown).ends_with(&p.display_label()));

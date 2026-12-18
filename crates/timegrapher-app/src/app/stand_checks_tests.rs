@@ -136,7 +136,7 @@ fn finish_marks_the_stand_set_up_and_says_what_its_limits_miss() {
     let (mut s, _asked, answer) = at_match();
     s.id = Some(sim_stand(1));
     s.step = Step::TryIt(3);
-    let missed = "Rotation needs to reach 12D (+180°). Your limits stop at +170°.";
+    let missed = "Rotation needs to reach 12 Down (+180°). Your limits stop at +170°.";
     answer
         .send(Answer::Finished(Ok(vec![missed.into()])))
         .unwrap();

@@ -23,9 +23,20 @@ fn the_names_chosen_are_kept_and_the_crown_is_the_default() {
     assert_eq!(again.position_names, Names::HourDown);
 }
 
+/// The strip's track as the app builds it names a stretch by its label and
+/// tags it by core's tag: "9" for 9 Down (Vernon 346 on #3254).
+#[test]
+fn the_strip_track_is_tagged_by_the_hour_alone() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.position_names = Names::HourDown;
+    app.bench.take.position = Position::CrownUp;
+    let (track, _) = app.strip_tracks();
+    assert_eq!((track[0].2, track[0].3), ("9 Down", "9"));
+}
+
 /// The texts one frame of the whole window draws at `w` × 800, each with
-/// where it is drawn.
-fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, egui::Rect)> {
+/// where it is drawn and the size it is set at, points.
+fn sized(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, egui::Rect, f32)> {
     let mut found = Vec::new();
     for _ in 0..3 {
         let input = egui::RawInput {
@@ -39,7 +50,13 @@ fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, 
         found.clear();
         for c in &out.shapes {
             if let egui::Shape::Text(t) = &c.shape {
-                found.push((t.galley.text().to_string(), t.visual_bounding_rect()));
+                let pt = t
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map_or(0.0, |s| s.format.font_id.size);
+                found.push((t.galley.text().to_string(), t.visual_bounding_rect(), pt));
             }
         }
     }
@@ -56,12 +73,18 @@ fn the_card_names_positions_as_chosen() {
     app.position_names = Names::HourDown;
     app.bench.test.ten_positions = true;
     app.set_position(Position::CrownUp);
-    let found = drawn(&mut app, &ctx, 1610.0);
-    let named = found.iter().filter(|(t, _)| t == "9 Down").count();
+    let found = sized(&mut app, &ctx, 1610.0);
+    // On the card, above the panes: the Paper Strip names it too (#3254).
+    let strip = (found.iter())
+        .find(|(t, _, _)| t == "Paper Strip")
+        .map_or(f32::INFINITY, |(_, r, _)| r.top());
+    let named = (found.iter())
+        .filter(|(t, r, _)| t == "9 Down" && r.top() < strip)
+        .count();
     assert_eq!(named, 2, "beside the picture and in the picker: {found:?}");
     for crown in ["CU", "CD", "CL", "CR", "Crown Up", "DU · CH", "1H30"] {
         assert!(
-            !found.iter().any(|(t, _)| t == crown),
+            !found.iter().any(|(t, _, _)| t == crown),
             "{crown} in Hour Down: {found:?}"
         );
     }
@@ -77,7 +100,7 @@ fn a_tables_rows_show_the_names_chosen() {
     assert_eq!(positions, "Crown Up (CU, 3H)");
     assert_eq!(
         Kind::Positions.shown_row(&positions, Names::HourDown),
-        "9 Down (9D)"
+        "9 Down"
     );
     assert_eq!(
         Kind::Positions.shown_row(&positions, Names::Crown),
@@ -85,10 +108,7 @@ fn a_tables_rows_show_the_names_chosen() {
     );
     let poise = Kind::Poise.row_label(P::H9);
     assert_eq!(poise, "Crown Down (9H)");
-    assert_eq!(
-        Kind::Poise.shown_row(&poise, Names::HourDown),
-        "3 Down (3D)"
-    );
+    assert_eq!(Kind::Poise.shown_row(&poise, Names::HourDown), "3 Down");
     assert_eq!(Kind::Poise.shown_row(&poise, Names::Crown), poise);
     assert_eq!(
         Kind::Positions.shown_row("Average", Names::Pendant),
@@ -121,7 +141,7 @@ fn the_strip_and_a_tests_words_follow_the_choice() {
 
 /// The lines under a table, written by core in Crown's labels, are drawn
 /// in the names chosen: in Hour Down the largest beat error and a drop
-/// note name "3 Down (3D)", and no "Crown" shows (Vernon on #1994).
+/// note name "3 Down", and no "Crown" shows (Vernon on #1994).
 #[test]
 fn the_lines_under_a_table_follow_the_choice() {
     let ctx = themed();
@@ -148,23 +168,23 @@ fn the_lines_under_a_table_follow_the_choice() {
         })
         .collect();
     assert!(
-        texts.contains(&"Largest beat error: 0.70 ms in 3 Down (3D).".to_string()),
+        texts.contains(&"Largest beat error: 0.70 ms in 3 Down.".to_string()),
         "{texts:?}"
     );
     assert!(
-        texts.contains(&"3 Down (3D), read from the drop, is left out.".to_string()),
+        texts.contains(&"3 Down, read from the drop, is left out.".to_string()),
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t.contains("Crown")), "{texts:?}");
 }
 
 /// The Compact Readings, the brush chip and a step's picture take their
-/// code from the choice: in Hour Down 1H30 is "7:30D" everywhere.
+/// code from the choice: in Hour Down 1H30 is "7:30 Down" everywhere.
 #[test]
 fn a_positions_code_in_hour_down_has_no_h() {
     for p in Position::TEN {
         let code = p.code_in(Names::HourDown);
         assert!(!code.contains('H'), "{p:?} {code}");
     }
-    assert_eq!(Position::Up1h30.code_in(Names::HourDown), "7:30D");
+    assert_eq!(Position::Up1h30.code_in(Names::HourDown), "7:30 Down");
 }

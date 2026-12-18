@@ -1,5 +1,5 @@
 //! The drawn stand matches the owner's model and core's angles: at rest
-//! (core's 6D) the silver tube stands upright with the cradle level below
+//! (core's 6 Down) the silver tube stands upright with the cradle level below
 //! and the dial toward you, 12 at the top; dial up and down face up and
 //! down; the heights are the model's; the rotation-to-tilt lead stays on
 //! its ports at every stop and draws the same however the stand got
@@ -18,7 +18,7 @@ fn rest() -> Pose {
 }
 
 /// The watch's dial centre and a point 1 mm out from it, written with Y
-/// toward the user at 3D (level 2), as `level2` builds them.
+/// toward the user at 3 Down (level 2), as `level2` builds them.
 fn dial() -> (V3, V3) {
     use dims::*;
     let fy = TUBE_Y + FLAT + 11.6;
@@ -51,7 +51,7 @@ fn the_rotation_axis_is_where_the_owner_measured_it() {
 fn at_rest_the_dial_faces_you_with_12_at_the_top() {
     let p = rest();
     assert!(near(facing(p), [0.0, -1.0, 0.0]), "{:?}", facing(p));
-    // The 12 mark is toward +X at 3D (where `watch` draws it).
+    // The 12 mark is toward +X at 3 Down (where `watch` draws it).
     let (c, _) = dial();
     let twelve = [c[0] + 14.0, c[1], c[2]];
     let up = unit(sub(at(p, twelve), at(p, c)));
@@ -90,7 +90,7 @@ fn dial_up_and_dial_down_face_up_and_down() {
     };
     assert!(near(facing(du), [0.0, 0.0, 1.0]), "{:?}", facing(du));
     assert!(near(facing(dd), [0.0, 0.0, -1.0]), "{:?}", facing(dd));
-    // The 9D way, with the tilt's sign reversed (Norm 172).
+    // The 9 Down way, with the tilt's sign reversed (Norm 172).
     let du_9d = Pose {
         rotation_deg: -90.0,
         tilt_deg: -90.0,

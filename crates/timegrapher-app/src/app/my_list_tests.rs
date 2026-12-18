@@ -169,7 +169,7 @@ fn my_list_names_its_stops_or_why_it_cant_run() {
     );
     assert_eq!(
         m.hint(Names::HourDown, false),
-        "The stops of My List, in this order: 9D, DU, 1:30D"
+        "The stops of My List, in this order: 9 Down, DU, 1:30 Down"
     );
     m.stops.push(Stop::typed("Wrist Out", 30.0, 90.0).unwrap());
     assert_eq!(name_of(m.stops.len()), "My List (4)");
