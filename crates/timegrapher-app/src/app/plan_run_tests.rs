@@ -1511,6 +1511,28 @@ fn a_cycle_for_an_hour_ends_at_the_hour_and_the_next_step_starts() {
     assert_eq!(b.app.plan_step(), Some(1));
 }
 
+/// Stop Plan during a Cycle keeps its run counted from the plan's wind,
+/// as its title counted it up to the stop (Walter 251 on #3291).
+#[test]
+fn a_cycle_stopped_with_its_plan_keeps_its_wind() {
+    let mut b = bench("six-stop-plan", &[six_for(12.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    let held = b.app.bench.test.reserve.as_ref().unwrap().wind_s;
+    assert!(held > 0.0, "the wind known once a beat is heard: {held}");
+    b.app.stop_plan_at(T0 + 60.0);
+    b.until_within(T0 + 60.0, "the cycle kept its take", 120, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    });
+    let r = run_down_results(&b, 0);
+    assert_eq!(r.ending, Ending::ByHand);
+    assert_eq!(r.wind_s, held);
+    assert_eq!(r.reserve_s(), r.wind_s + r.run_s);
+}
+
 /// The watch stopping in a Cycle until its 12 h are up ends the plan: the
 /// row says when, to the last beat, and the next step never starts
 /// (Vernon 356, ask 8b; Walter 250 on #3281).

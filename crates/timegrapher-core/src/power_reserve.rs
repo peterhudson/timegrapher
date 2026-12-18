@@ -706,26 +706,6 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
     }
 }
 
-/// What Stop Test keeps of a running test, as its question says it:
-/// the run so far `run_s` from the first beat heard, or a plan Cycle's
-/// power reserve so far from the plan's full wind (`wind_s` above 0), the
-/// title's figure ([`reserve_s`]; Hugh 199 on #3291). `kept` is where the
-/// take is kept (" in Seiko"), or empty.
-pub fn stop_kept(wind_s: f64, run_s: f64, kept: &str) -> String {
-    let so_far = if wind_s > 0.0 {
-        format!(
-            "The power reserve so far, {} from the plan's full wind,",
-            run_text(reserve_s(wind_s, run_s))
-        )
-    } else {
-        format!(
-            "The run so far, {} from the first beat heard,",
-            run_text(run_s)
-        )
-    };
-    format!("{so_far} is kept{kept}. Its run time then says it was stopped by hand.")
-}
-
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
 fn is_zero(v: &f64) -> bool {
     *v == 0.0

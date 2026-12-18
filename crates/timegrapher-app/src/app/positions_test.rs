@@ -180,11 +180,20 @@ impl TimegrapherApp {
             None => String::new(),
         };
         let (title, body) = if self.reserve_running() {
-            let body = self.bench.test.reserve.as_ref().map_or_else(
-                || power_reserve::stop_kept(0.0, 0.0, &kept),
-                |t| t.stop_kept(&kept),
-            );
-            ("Stop the Power Reserve Test?".to_string(), body)
+            let run = self
+                .bench
+                .test
+                .reserve
+                .as_ref()
+                .map_or(0.0, |t| t.run_so_far_s());
+            (
+                "Stop the Power Reserve Test?".to_string(),
+                format!(
+                    "The run so far, {} from the first beat heard, is kept{kept}. Its run time \
+                     then says it was stopped by hand.",
+                    power_reserve::run_text(run)
+                ),
+            )
         } else {
             let test = self.bench.test.guided.as_ref();
             let name = test.map_or("Positions Test", |t| t.kind.name());

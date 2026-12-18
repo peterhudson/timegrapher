@@ -612,6 +612,12 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
+        // Stop Plan lets the step go before the run ends: the wind the run
+        // already holds stands (Walter 251 on #3291).
+        if wind_s > 0.0 {
+            t.wind_s = wind_s;
+        }
+        let wind_s = t.wind_s;
         if let Some(e) = t.ending {
             applog::info(&format!("power reserve test ended: {}", e.text()));
         }
