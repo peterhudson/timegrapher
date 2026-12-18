@@ -601,13 +601,15 @@ fn tap(s: &mut SetUp, step_deg: f64) {
         .unwrap();
 }
 
-/// Norm 253 on #3308: on a servo that turns as asked, ten 0.1° taps turn
-/// 1° to within a count, and one 1° or 10° tap its step.
+/// Norm 253 on #3308 and #3319: on a servo that turns as asked, n 0.1°
+/// taps turn n × 0.1° to within a count, for 10, 20 and 100 taps, so no
+/// rounding drift builds up; one 1° or 10° tap turns its step.
 #[test]
 fn each_tap_step_turns_its_degrees() {
     let counts = crate::stand::geometry::counts_of;
-    for (step, taps, want) in [(0.1, 10, 1.0), (1.0, 1, 1.0), (10.0, 1, 10.0)] {
-        let p = scratch(&format!("tap-{step}"));
+    let runs = [(0.1, 10), (0.1, 20), (0.1, 100), (1.0, 1), (10.0, 1)];
+    for (step, taps) in runs {
+        let p = scratch(&format!("tap-{step}-{taps}"));
         let (bus, mut s) = set_up([2048, 2048], &p);
         s.keep_roles(PROTOTYPE).unwrap();
         let start = position(&bus, HIGH);
@@ -615,10 +617,10 @@ fn each_tap_step_turns_its_degrees() {
             tap(&mut s, step);
         }
         let turned = f64::from(position(&bus, HIGH).abs_diff(start));
+        let want = counts(step * f64::from(taps));
         assert!(
-            (turned - counts(want)).abs() <= 1.0,
-            "{taps} taps of {step}°: {turned} counts for {}",
-            counts(want)
+            (turned - want).abs() <= 1.0,
+            "{taps} taps of {step}°: {turned} counts for {want}"
         );
     }
 }

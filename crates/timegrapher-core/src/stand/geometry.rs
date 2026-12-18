@@ -78,7 +78,7 @@ pub(crate) const ROTATION_LIMITS_DEG: [f64; 2] = [
 /// (bench, #3199); it wasn't measured at other rotations.
 pub(crate) const TILT_LIMITS_DEG: [f64; 2] = [-95.0, 95.0];
 
-const DEG_PER_TURN: f64 = 360.0;
+pub(crate) const DEG_PER_TURN: f64 = 360.0;
 
 /// The pose where both servos' angles are 0: 6 Down in Hour Down names, dial
 /// toward you, 12 at the top, which is 12H in Witschi's naming
@@ -272,8 +272,8 @@ pub(crate) struct Axis {
 }
 
 /// Raw counts per degree, both ways round.
-pub(crate) fn counts_of(deg: f64) -> f64 {
-    deg * f64::from(COUNTS_PER_TURN) / DEG_PER_TURN
+pub(crate) const fn counts_of(deg: f64) -> f64 {
+    deg * COUNTS_PER_TURN as f64 / DEG_PER_TURN
 }
 
 fn deg_of(counts: f64) -> f64 {

@@ -2804,7 +2804,7 @@ step, hold to keep moving. Keys: ← → turn, ↑ ↓ tilt, Space stops." A tap
 step; a hold keeps moving at 10°/s until let go (← and → the rotation, ↑
 and ↓ the tilt). What a tap asks for and the servo doesn't turn (a 0.1°
 tap is about one count, and a servo can stop a count short) carries into
-the next tap the same way and size, at most 1° (as a held tick), so ten 0.1° taps turn
+the next tap the same way and size, at most 1° (as a held tick); an overshoot from rounding to the count is paid back, up to half a count, so ten 0.1° taps turn
 1° (Norm 253 on #3308 and #3319). Under the drawing: "For a
 perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam

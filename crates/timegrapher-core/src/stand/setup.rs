@@ -79,6 +79,12 @@ pub const HOLD_TICK: Duration = Duration::from_millis(100);
 /// never asked for more than its tick and this.
 pub const HOLD_OWED_DEG: f64 = 1.0;
 
+/// Half of one encoder count, degrees: the most below zero a tap's or a
+/// held tick's carry goes, so the overshoot rounding to the count makes is
+/// paid back, and no ask turns negative (Norm 253 on #3319).
+pub const HALF_COUNT_DEG: f64 =
+    super::geometry::DEG_PER_TURN / super::geometry::COUNTS_PER_TURN as f64 / 2.0;
+
 /// How often a held jog looks whether it was let go while it waits.
 const STOP_POLL: Duration = Duration::from_millis(10);
 
@@ -90,6 +96,9 @@ pub const HOLD_TICK_DEG: f64 = HOLD_DEG_PER_S * HOLD_TICK.as_secs_f64();
 // smallest first.
 const _: () = assert!(JOG_STEPS_DEG[0] < JOG_STEPS_DEG[1] && JOG_STEPS_DEG[1] < JOG_STEPS_DEG[2]);
 const _: () = assert!(JOG_STEPS_DEG[2] + HOLD_OWED_DEG <= super::bench::MAX_UNSET_JOG_DEG);
+// The smallest step, after the most a carry goes below zero, still asks
+// for a whole count: no tap or tick asks for none.
+const _: () = assert!(super::geometry::counts_of(JOG_STEPS_DEG[0]) - 0.5 >= 0.5);
 const _: () = assert!(HOLD_TICK_DEG <= super::bench::MAX_UNSET_JOG_DEG);
 
 /// What a Which Motor picture shows the servo that just moved do, as
@@ -508,8 +517,9 @@ impl SetUp {
     }
 
     /// Jog `role` by `step_deg` and `owed` more the same way: whether it
-    /// moved, and what of that the servo hasn't turned, at most `cap`
-    /// (Norm 222 on #3221, Norm 253 on #3308). A tap and a held tick both
+    /// moved, and what of that the servo hasn't turned, at most `cap`, and
+    /// below zero by at most [`HALF_COUNT_DEG`] when rounding to the count
+    /// overshot (Norm 222 on #3221, Norm 253 on #3308 and #3319). A tap and a held tick both
     /// jog through this.
     fn jog_owed(
         &mut self,
@@ -525,7 +535,7 @@ impl SetUp {
         let turned = i32::from(self.bench.raw(id)?) - i32::from(before);
         Ok((
             moved,
-            (ask - check::deg_of_counts(turned.abs())).clamp(0.0, cap),
+            (ask - check::deg_of_counts(turned.abs())).clamp(-HALF_COUNT_DEG, cap),
         ))
     }
 
