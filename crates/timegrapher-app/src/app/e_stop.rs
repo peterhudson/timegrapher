@@ -141,6 +141,8 @@ enum Read {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RowWords {
     pub(crate) name: String,
+    /// The station's mark before its name (#3225).
+    pub(crate) mark: super::stations::Mark,
     /// Where the stand is.
     pub(crate) at: String,
     /// What resumes, or the red line when the stand isn't known.
@@ -561,6 +563,7 @@ impl TimegrapherApp {
         };
         Some(RowWords {
             name,
+            mark: self.station_mark(station),
             at,
             resumes,
             known,
@@ -652,6 +655,7 @@ impl TimegrapherApp {
             for (r, w) in e.rows.iter_mut().zip(&words) {
                 ui.horizontal(|ui| {
                     ui.add_enabled(w.known, egui::Checkbox::without_text(&mut r.tick));
+                    super::stations::mark(ui, w.mark);
                     ui.label(RichText::new(&w.name).strong());
                     ui.label(&w.at);
                 });

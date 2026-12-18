@@ -1109,3 +1109,22 @@ fn listening_on_the_cards_say_masked_back_in_the_hold() {
     assert_eq!(app.waiting(r.as_ref()), masked, "in a masked settle");
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// Each All Clear row names one station: its mark before its name
+/// (#3225).
+#[test]
+fn each_all_clear_row_marks_its_station() {
+    open_reads(Some("no answer from bus ID 1"));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.stations[0].colour = Some(crate::settings::Tape::Violet);
+    app.e_stop();
+    app.e_stop.as_mut().unwrap().open = true;
+    let _ = ctx.run(screen(), |ctx| app.all_clear_dialog(ctx));
+    let out = ctx.run(screen(), |ctx| app.all_clear_dialog(ctx));
+    let violet = crate::app::stations::tape_in(crate::settings::Tape::Violet);
+    let name = app.station_title(0);
+    assert!(crate::app::stations::marked(&out, &name, violet));
+    OPENER.with(|o| *o.borrow_mut() = None);
+}

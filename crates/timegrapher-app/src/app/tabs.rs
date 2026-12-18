@@ -359,9 +359,9 @@ impl TimegrapherApp {
     }
 
     /// Bench `i`'s tab: the live dot while it listens, its station's icon
-    /// in its colour, its name, and on hover a × where it can close. On
-    /// show, a station's tab is tinted its colour (#3225). Returns what
-    /// was pressed on it.
+    /// in its colour (in the text colour on show, over the tint), its
+    /// name, and on hover a × where it can close. On show, a station's tab
+    /// is tinted its colour (#3225). Returns what was pressed on it.
     fn bench_tab(
         &self,
         ui: &mut egui::Ui,
@@ -417,7 +417,10 @@ impl TimegrapherApp {
                 egui::pos2(left, rect.center().y - ICON / 2.0),
                 Vec2::splat(ICON),
             );
-            crate::icons::draw(painter, at, self.station_icon(s), c);
+            // On the tab on show, tinted in the station's colour, the icon
+            // is in the tab's text colour (Hugh 205).
+            let ink = if picked { color } else { c };
+            crate::icons::draw(painter, at, self.station_icon(s), ink);
             left += ICON_W;
         }
         let top = rect.center().y - galley.size().y / 2.0;
