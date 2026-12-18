@@ -28,7 +28,7 @@ station's colour is picked in Settings › Stations (seven, named for
 electrical tape (no green, the listening dot's colour), so a stand can
 wear its tab's); a new station takes the first no station has, and a
 station kept as green by an earlier build takes it at launch. Its icon is a mic stand with servos once a servo
-stand is paired, else a mic stand. A bench
+stand is paired, else a cradle mic. A bench
 listening or playing a recording has a dot before its icon; its hover
 says what it listens to. A bench is
 the take on its microphone or opened: the readings cards and the panes.
@@ -2599,7 +2599,7 @@ station is one microphone and the watch on it. A card for each station
 three (three at 2560 wide, two at 1000, one at 800), then the **Add
 Station** tile in the next free cell. A card's header is tinted in the
 station's colour: its icon (a mic stand with servos once a servo stand
-is paired, else a mic stand; not a button, its hover says which), its
+is paired, else a cradle mic; not a button, its hover says which), its
 name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
 whole name to type over and hides while the name is edited, "Listening"

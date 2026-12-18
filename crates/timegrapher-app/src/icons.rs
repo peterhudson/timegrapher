@@ -100,7 +100,7 @@ const ALL: [Icon; 93] = [
     Icon::IsoWalk,
     Icon::StillPaper,
     Icon::TimeOfDay,
-    Icon::MicStand,
+    Icon::Cradle,
     Icon::ServoStand,
 ];
 
@@ -449,9 +449,11 @@ fn drawing(icon: Icon) -> &'static str {
         Icon::Highlighter => {
             r#"<path d="M15 3l6 6-8.5 8.5-6-6z"/><path d="M6.5 11.5L5 16l3 3 4.5-1.5"/><path d="M3 21.5h9" stroke-width="2.6"/>"#
         }
-        // A station's icon (#3225), in its colour. A mic stand: a base, a post, an arm and the watch hung from it.
-        Icon::MicStand => {
-            r#"<path d="M4 21h16"/><path d="M18 21V4.5"/><path d="M18 4.5h-7"/><path d="M11 4.5v4"/><circle cx="11" cy="13.5" r="4.8"/><path d="M11 13.5v-2.4M11 13.5l1.7 1.1"/>"#
+        // A station's icon (#3225), in its colour, with no stand paired
+        // (Hugh 205): a grey cradle mic, its slot for the watch, the clamp
+        // under it and its cable.
+        Icon::Cradle => {
+            r#"<rect x="6" y="3" width="12" height="18" rx="2.2"/><rect x="10.5" y="5.5" width="3" height="7" rx="1"/><path d="M8.8 15v1.5a1.2 1.2 0 0 0 1.2 1.2h4a1.2 1.2 0 0 0 1.2-1.2V15"/><path d="M10 3c0-1.3-1.4-1.9-3.2-1.5"/>"#
         }
         // A mic stand with the servo upgrade: two servos where the arm was.
         Icon::ServoStand => {

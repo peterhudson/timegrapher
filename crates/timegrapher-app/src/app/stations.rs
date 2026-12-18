@@ -157,11 +157,11 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s icon (#3225), picked by the app (#3258): the stand
-    /// with servos once a stand is paired, else a mic stand.
+    /// with servos once a stand is paired, else the cradle mic (Hugh 205).
     pub(super) fn station_icon(&self, i: usize) -> theme::Icon {
         match self.stations[i].stand.is_some() {
             true => theme::Icon::ServoStand,
-            false => theme::Icon::MicStand,
+            false => theme::Icon::Cradle,
         }
     }
 
@@ -662,11 +662,11 @@ mod tests {
     #[test]
     fn a_stations_icon_is_its_paired_stand_else_a_mic_stand() {
         let mut app = three();
-        assert_eq!(app.station_icon(0), theme::Icon::MicStand);
+        assert_eq!(app.station_icon(0), theme::Icon::Cradle);
         app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));
         assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
         app.stations[0].stand = None;
-        assert_eq!(app.station_icon(0), theme::Icon::MicStand);
+        assert_eq!(app.station_icon(0), theme::Icon::Cradle);
     }
 
     /// A new station takes the first colour no station has, in tape
