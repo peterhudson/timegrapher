@@ -2762,7 +2762,7 @@ mod tests {
             Vec<(f64, f64)>,
             f64,
         );
-        let cases: [Case; 9] = [
+        let cases: [Case; 10] = [
             (
                 "a plain move",
                 200.0,
@@ -2834,6 +2834,15 @@ mod tests {
                 50.0,
                 vec![(0.0, 20.0, SETTLING), (50.0, 70.0, SETTLING)],
                 vec![(20.0, 50.0)],
+                20.0,
+            ),
+            // Esc while settling, never cleared: the held stretch is
+            // masked, not Settling (Vernon 362).
+            (
+                "E-STOP while settling, held",
+                100.0,
+                vec![(0.0, 20.0, SETTLING)],
+                vec![(5.0, 100.0)],
                 20.0,
             ),
         ];
