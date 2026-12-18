@@ -248,11 +248,9 @@ impl TimegrapherApp {
                 ui.data_mut(|d| {
                     d.get_temp_mut_or(was, before);
                 });
-            } else {
-                if let Some(old) = ui.data_mut(|d| d.remove_temp::<String>(was)) {
-                    if !self.title_free(i, &self.station_title(i)) {
-                        self.stations[i].name = old;
-                    }
+            } else if let Some(old) = ui.data_mut(|d| d.remove_temp::<String>(was)) {
+                if !self.title_free(i, &self.station_title(i)) {
+                    self.stations[i].name = old;
                 }
             }
             if editing {
