@@ -743,7 +743,7 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
         ui.add(
             egui::TextEdit::singleline(note)
                 .id_salt(("plan cycle note", c, i))
-                .hint_text("Rewind it fully")
+                .hint_text("Note the dial time")
                 .desired_width(NOTE_W),
         )
         .on_hover_text(if note.is_empty() {

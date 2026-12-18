@@ -18,8 +18,11 @@
 //!
 //! **Two origins.** A 24 Hours After step is due 24.0 h after the wind
 //! (the run's wound moment, as [`crate::full_wind`] keeps it), never after
-//! the first beat; the Power Reserve's run time counts from the first beat.
-//! They are different quantities (Norm 175 on #3062, Q5).
+//! the first beat. A Power Reserve take's run time (`run_s`) counts from
+//! its first beat; a plan Cycle's power reserve
+//! ([`crate::power_reserve::Results::reserve_s`]) counts from the run's
+//! wind, since a run is one wind (#3272, Norm 246, Hugh 199). They are
+//! different quantities (Norm 175 on #3062, Q5).
 
 pub mod store;
 pub mod takes;

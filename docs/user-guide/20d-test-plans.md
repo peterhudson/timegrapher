@@ -72,7 +72,7 @@ A Cycle's **Until** is one of:
 | **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. A row says so if no step before it visits a position in time, and Start Plan is greyed. |
 | **until Steady** | two half-hour stretches of whole rounds agree: amplitude moving no more than 10° an hour and rate no more than 2 s/d an hour. A pause starts the count again. |
 | **until it stops** | the watch stops (10 min with no beat). Steps after it never start. |
-| **until Continue…** | you press **Continue**. The note you type ("Rewind it fully") shows on the pane and the status bar while it waits, and the watch keeps cycling. |
+| **until Continue…** | you press **Continue**. The note you type ("Note the dial time") shows on the pane and the status bar while it waits, and the watch keeps cycling. A run is one wind: don't wind the watch until the plan ends. |
 
 A Cycle that waits on its visits says how it stands, on the pane and the
 status bar: "Step 4 waits: the verticals average 196°, Poise starts at
