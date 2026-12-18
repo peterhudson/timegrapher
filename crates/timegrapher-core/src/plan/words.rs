@@ -547,7 +547,7 @@ pub fn continue_line(note: &str) -> String {
 /// pane and the status bar (Hugh 199 on #3272): "Step 2 waits: amplitude
 /// 41° below full wind, ends at 70°", "Step 4 waits: not Steady yet, 12
 /// of 60 min", "Step 4 waits: the verticals average 196°, Poise starts at
-/// 190°", "Step 3 waits: Rewind it fully". None for a step whose Until
+/// 190°", "Step 3 waits: Note the dial time". None for a step whose Until
 /// is the clock's or the watch stopping, and for one not running.
 pub fn waiting(
     run: &Run,

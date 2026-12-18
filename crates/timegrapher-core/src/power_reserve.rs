@@ -691,6 +691,26 @@ pub fn chart_axis(hours: &[Hour], kind: SeriesKind) -> Option<[f64; 3]> {
     Some([lo, hi, step])
 }
 
+/// What a test's run is measured from, as the pane says it under the run.
+pub const RUN_MEASURED: &str = "The run is from the first beat heard to the last, in true time.";
+
+/// What a running test's run so far is measured from, as the pane says
+/// it under the run: the first beat heard, or for a plan Cycle
+/// (`wind_s` above 0), the plan's full wind, as its title counts it
+/// ([`reserve_s`], #3272).
+pub fn measured_so_far(wind_s: f64) -> &'static str {
+    if wind_s > 0.0 {
+        "The power reserve so far, from the plan's full wind to now."
+    } else {
+        "The run so far, from the first beat heard to now."
+    }
+}
+
+/// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 /// A run's results, as `power-reserve.json` keeps them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Results {
@@ -709,6 +729,12 @@ pub struct Results {
     pub last_beat_s: f64,
     /// True time from the first beat heard to the last, seconds.
     pub run_s: f64,
+    /// True time from the watch's full wind to the first beat heard,
+    /// seconds: a plan's Cycle begun after the wind Start Plan set counts
+    /// its power reserve from that wind ([`Results::reserve_s`], #3272).
+    /// 0 for a test begun at full wind, and in results saved before it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wind_s: f64,
     /// Silences inside the run after which the beats came back.
     #[serde(default)]
     pub pauses: Vec<Pause>,
@@ -747,6 +773,7 @@ impl Results {
             first_beat_s: a,
             last_beat_s: b,
             run_s: to_true(b) - to_true(a),
+            wind_s: 0.0,
             pauses: heard.pauses.clone(),
             hours: Vec::new(),
             source: Source::Test,
@@ -1085,10 +1112,33 @@ where
     Some(t.with_timezone(tz).format("%-d %b %H:%M").to_string())
 }
 
+/// The power reserve, seconds: from the full wind to the last beat (or
+/// to now, while it runs), the run `run_s` and the time before its first
+/// beat, `wind_s` (0 for a test begun at full wind; #3272).
+pub fn reserve_s(wind_s: f64, run_s: f64) -> f64 {
+    wind_s + run_s
+}
+
 impl Results {
-    /// [`run_words`] of this run.
+    /// [`reserve_s`] of this run ([`Results::wind_s`]).
+    pub fn reserve_s(&self) -> f64 {
+        reserve_s(self.wind_s, self.run_s)
+    }
+
+    /// What the run is measured from, as the pane says it under the run:
+    /// the first beat heard, or a plan's full wind (#3272).
+    pub fn measured(&self) -> &'static str {
+        if self.wind_s > 0.0 {
+            "The power reserve is from the plan's full wind to the last beat heard, in true time."
+        } else {
+            RUN_MEASURED
+        }
+    }
+
+    /// [`run_words`] of this run, from the full wind
+    /// ([`Results::reserve_s`]).
     pub fn run_words(&self) -> String {
-        run_words(self.run_s, self.ending, self.source)
+        run_words(self.reserve_s(), self.ending, self.source)
     }
 
     /// What the run time is, as a table's row names it: "Power reserve"
@@ -1147,6 +1197,9 @@ impl Results {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
     pub run_s: f64,
+    /// [`Results::wind_s`]: the power reserve is `wind_s + run_s`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wind_s: f64,
     pub ending: Ending,
     pub position: String,
 }
@@ -1155,6 +1208,7 @@ impl Results {
     pub fn summary(&self) -> Summary {
         Summary {
             run_s: self.run_s,
+            wind_s: self.wind_s,
             ending: self.ending,
             position: self.position.clone(),
         }
@@ -1225,6 +1279,27 @@ mod title_tests {
         );
         assert_eq!(Source::Test.chip(), None);
         assert!(Source::LongTake.chip().is_some());
+    }
+
+    /// A plan's Cycle begun after the wind counts its power reserve from
+    /// the wind, says so, and keeps it in its file; a test begun at full
+    /// wind writes no `wind_s` and reads as before (#3272).
+    #[test]
+    fn a_run_begun_after_the_wind_counts_its_reserve_from_it() {
+        let heard = Heard {
+            first_s: Some(10.0),
+            last_s: Some(10.0 + 18.0 * 3600.0),
+            ..Heard::default()
+        };
+        let mut r = Results::of(&heard, Ending::Stopped, "", "DU", false, |s| s).unwrap();
+        assert_eq!(r.measured(), RUN_MEASURED);
+        assert!(!r.to_json().contains("wind_s"), "left out at 0");
+        r.wind_s = 23.2 * 3600.0;
+        assert_eq!(r.run_words(), "41 h 12 min");
+        assert_eq!(r.summary().wind_s, r.wind_s);
+        assert!(r.measured().contains("plan's full wind"));
+        let back = Results::from_json(&r.to_json()).unwrap();
+        assert_eq!(back.reserve_s(), r.reserve_s());
     }
 }
 

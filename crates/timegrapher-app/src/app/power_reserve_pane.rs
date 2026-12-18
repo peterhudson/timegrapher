@@ -63,7 +63,7 @@ impl TimegrapherApp {
 
     /// Audio seconds to true seconds for the session: the input's clock
     /// as measured while listening, else its stored correction.
-    fn to_true(&self) -> impl Fn(f64) -> f64 + use<> {
+    pub(super) fn to_true(&self) -> impl Fn(f64) -> f64 + use<> {
         let fit = self
             .bench
             .recording
@@ -387,6 +387,12 @@ impl TimegrapherApp {
             self.end_reserve();
             return;
         }
+        // A plan Cycle's run so far counts from the wind once its first
+        // beat is heard, as its results will (Hugh 199 on #3291).
+        let wind_s = self.plan_wind_s();
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.wind_s = wind_s;
+        }
         self.reserve_cycle_turn(now, beat_s);
         // The hours so far, about once a minute: the whole hours kept,
         // the newest measured again.
@@ -604,12 +610,16 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
+        // The wind each read set once a beat was heard: Stop Plan lets the
+        // step go before the run ends (Walter 251 on #3291).
+        let wind_s = t.wind_s;
         if let Some(e) = t.ending {
             applog::info(&format!("power reserve test ended: {}", e.text()));
         }
         let mut results = t.finish(to_true).cloned();
         if let Some(r) = results.as_mut() {
             r.hours = self.reserve_hours(r.first_beat_s, r.last_beat_s, 0);
+            r.wind_s = wind_s;
         }
         let h = results
             .as_ref()

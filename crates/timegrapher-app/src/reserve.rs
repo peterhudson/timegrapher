@@ -97,6 +97,11 @@ pub struct Test {
     /// began: a stop found later lets the watch's wind go, never the
     /// take's (#2001).
     pub wind_h: Option<f64>,
+    /// A plan Cycle's true seconds from the plan's wind to its first beat,
+    /// once that beat is heard, so the run so far counts from the wind
+    /// as its results will ([`power_reserve::reserve_s`], #3272). 0
+    /// outside a plan.
+    pub wind_s: f64,
     /// A run the station's stand turns through several positions (#3062,
     /// pick 2A): the cycle and where it has been, kept into its results
     /// as it ends ([`power_reserve::cycle`]). None for a run in one
@@ -126,6 +131,7 @@ impl Test {
             unwritten: None,
             bph: None,
             wind_h: None,
+            wind_s: 0.0,
             cycle: None,
             first_turn: None,
         }
@@ -271,7 +277,7 @@ pub fn pane_first(
 /// The run's title line (#1528): while it runs, the run so far and how
 /// the beats stand ("4 h 12 min · Running"); once it ends, core's
 /// [`power_reserve::title`] ("Ran 9 h 46 min · No beat heard").
-fn run_title(t: &Test) -> String {
+pub(crate) fn run_title(t: &Test) -> String {
     let restarts = t.heard.pauses.len();
     if t.running() {
         let state = match t.heard.silent_s(t.now_s) {
@@ -281,7 +287,7 @@ fn run_title(t: &Test) -> String {
         };
         let mut line = format!(
             "{} \u{b7} {state}",
-            power_reserve::run_text(t.run_so_far_s())
+            power_reserve::run_text(power_reserve::reserve_s(t.wind_s, t.run_so_far_s()))
         );
         if restarts > 0 {
             line += &format!(" \u{b7} {}", power_reserve::restarted_text(restarts));
@@ -289,11 +295,11 @@ fn run_title(t: &Test) -> String {
         return line;
     }
     match t.results.as_ref() {
-        Some(r) => power_reserve::title(r.run_s, r.ending, r.source, restarts),
+        Some(r) => power_reserve::title(r.reserve_s(), r.ending, r.source, restarts),
         None => {
             let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
             power_reserve::title(
-                t.run_so_far_s(),
+                power_reserve::reserve_s(t.wind_s, t.run_so_far_s()),
                 ending,
                 power_reserve::Source::Test,
                 restarts,
@@ -339,7 +345,7 @@ pub(crate) fn info_lines_in(
             first.label_in(names)
         ));
     } else if t.running() {
-        let mut run = "The run so far, from the first beat heard to now.".to_string();
+        let mut run = power_reserve::measured_so_far(t.wind_s).to_string();
         if t.heard
             .silent_s(t.now_s)
             .is_some_and(|s| s >= power_reserve::PAUSE_S)
@@ -367,9 +373,8 @@ pub(crate) fn info_lines_in(
             },
             |r| r.sentence(position),
         );
-        lines.push(format!(
-            "{sentence} The run is from the first beat heard to the last, in true time."
-        ));
+        let measured = (t.results.as_ref()).map_or(power_reserve::RUN_MEASURED, |r| r.measured());
+        lines.push(format!("{sentence} {measured}"));
         if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             lines.push(c.text(names));
         }
@@ -1891,6 +1896,63 @@ mod tests {
         for l in &lines {
             assert!(has(&open, l), "{l}: {open:?}");
         }
+    }
+
+    /// A plan Cycle's run so far counts from the plan's wind, as its
+    /// results will, so its title doesn't jump as it ends (Hugh 199 on
+    /// #3291); a test outside a plan reads its own run, as before.
+    #[test]
+    fn a_plan_cycles_running_title_counts_from_the_wind() {
+        let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+        let beats: Vec<Beat> = (0..160)
+            .map(|i| Beat {
+                index: i,
+                time: i as f64 * 0.2,
+                quality: 1.0,
+            })
+            .collect();
+        t.update(&beats, 0.2, 32.0);
+        let own = run_title(&t);
+        assert!(own.starts_with("32 s \u{b7} Running"), "{own}");
+        // The Info line under it says what the title counts (Vernon 361).
+        let info = info_lines(&t, "", &[]);
+        assert_eq!(
+            info[0],
+            "Running in Dial Up (DU). The run so far, from the first beat heard to now."
+        );
+        t.wind_s = 24.0 * 3600.0;
+        let from_wind = run_title(&t);
+        assert!(
+            from_wind.starts_with("24 h 00 min \u{b7} Running"),
+            "{from_wind}"
+        );
+        let info = info_lines(&t, "", &[]);
+        assert_eq!(
+            info[0],
+            "Running in Dial Up (DU). The power reserve so far, from the plan's full wind to now."
+        );
+        // Once ended, its title gives the power reserve from the wind too,
+        // the figure its results keep (Vernon 361 on #3291).
+        t.ending = Some(Ending::Stopped);
+        let mut r = Results::of(&t.heard, Ending::Stopped, "", "DU", false, |s| s).unwrap();
+        t.results = Some(r.clone());
+        let own = run_title(&t);
+        assert!(own.starts_with("Ran 31 s"), "{own}");
+        let info = info_lines(&t, "", &[]);
+        assert!(info[0].ends_with(power_reserve::RUN_MEASURED), "{info:?}");
+        r.wind_s = 24.0 * 3600.0;
+        t.results = Some(r);
+        let from_wind = run_title(&t);
+        assert!(from_wind.starts_with("Ran 24 h 00 min"), "{from_wind}");
+        // And its Info line says the figure is from the plan's wind.
+        let info = info_lines(&t, "", &[]);
+        assert!(
+            info[0].ends_with(
+                "The power reserve is from the plan's full wind to the last beat heard, in \
+                 true time."
+            ),
+            "{info:?}"
+        );
     }
 
     /// A running run's title says how the beats stand: waiting for the
