@@ -2045,6 +2045,13 @@ mod tests {
             )
         );
         assert_eq!(
+            says(Wait::Masked),
+            pair(
+                "Masked",
+                "This moment is masked: nothing in a masked stretch is read."
+            )
+        );
+        assert_eq!(
             says(Wait::NotListening),
             pair(
                 "Not Listening",

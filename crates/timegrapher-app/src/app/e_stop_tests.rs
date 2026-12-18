@@ -1058,5 +1058,54 @@ fn stopped_while_held_the_cards_say_masked() {
         let r = app.card_reading();
         assert_eq!(app.waiting(r.as_ref()), masked, "{back} s back");
     }
+    // Before the press, the cards read that moment's figures, not the
+    // newest moment's Masked (Vernon 367 ask 3).
+    app.bench.panes_view.strip_end = Some(pressed - 5.0);
+    let r = app.card_reading();
+    assert_eq!(app.waiting(r.as_ref()), None, "5 s before the press");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Hugh 203 on #3302: live and still held, at the newest moment, the
+/// cards count the settle; Masked only looking back (Vernon 367 ask 1).
+#[test]
+fn live_and_held_the_cards_count_the_settle() {
+    open_reads(None);
+    let (mut app, _gone) = listening("liveheld");
+    hear(&mut app, 28);
+    press_esc(&mut app);
+    hear(&mut app, 30);
+    let r = app.card_reading();
+    let (title, _) = app.waiting(r.as_ref()).expect("a wait");
+    assert!(title.starts_with("Settling, "), "{title}");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Still listening after All Clear, the strip moved back into the old
+/// hold: Masked (Vernon 367 ask 2).
+#[test]
+fn listening_on_the_cards_say_masked_back_in_the_hold() {
+    use timegrapher_core::measure::Wait;
+    open_reads(None);
+    let (mut app, _gone) = listening("backhold");
+    hear(&mut app, 28);
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    hear(&mut app, 10);
+    app.all_clear();
+    hear(&mut app, 40);
+    let masked = Some((Wait::Masked.title(), Wait::Masked.text()));
+    app.bench.panes_view.strip_end = Some(pressed + 5.0);
+    let r = app.card_reading();
+    assert_eq!(app.waiting(r.as_ref()), masked);
+    // A move's settle masked by hand, looked back on while listening:
+    // Masked, not the settle counted inside the mask.
+    let moved = heard(&app);
+    app.bench.session.start_settle(moved);
+    app.set_masked(vec![(moved, moved + 10.0)]);
+    hear(&mut app, 30);
+    app.bench.panes_view.strip_end = Some(moved + 5.0);
+    let r = app.card_reading();
+    assert_eq!(app.waiting(r.as_ref()), masked, "in a masked settle");
     OPENER.with(|o| *o.borrow_mut() = None);
 }
