@@ -340,23 +340,6 @@ impl TimegrapherApp {
             .collect();
         let paired = find_run::one_each(&heard);
         let stand = |id: &StandId| id.detail();
-        let left_out = |got: &Option<Result<Answer, FindFault>>| -> LeftOut {
-            let Some(Ok(found)) = got else {
-                return Vec::new();
-            };
-            (found.dropped.iter())
-                .map(|(k, why)| {
-                    let mic = names.get(*k).map_or("a microphone", String::as_str);
-                    // A station's is its microphone, as the fault line
-                    // names it, never the station (Hugh 205).
-                    let mic = match run.mics.get(*k) {
-                        Some(Mic::Station(_)) => format!("{mic}'s microphone"),
-                        _ => mic.to_string(),
-                    };
-                    (mic, why.clone())
-                })
-                .collect()
-        };
         (run.stands.iter().zip(&run.got).zip(&paired))
             .map(|((id, got), pick)| {
                 (
@@ -421,8 +404,27 @@ impl TimegrapherApp {
                         }
                         None => Heard::Fault("Find stopped before this stand moved.".into()),
                     },
-                    left_out(got),
+                    Self::left_out(run, got),
                 )
+            })
+            .collect()
+    }
+
+    /// The microphones Find left out for answer `got`, by name, each with
+    /// why. A station's is its microphone, as the fault line names it,
+    /// never the station (Hugh 205).
+    fn left_out(run: &Running, got: &Option<Result<Answer, FindFault>>) -> LeftOut {
+        let Some(Ok(found)) = got else {
+            return Vec::new();
+        };
+        (found.dropped.iter())
+            .map(|(k, why)| {
+                let mic = run.names.get(*k).map_or("a microphone", String::as_str);
+                let mic = match run.mics.get(*k) {
+                    Some(Mic::Station(_)) => format!("{mic}'s microphone"),
+                    _ => mic.to_string(),
+                };
+                (mic, why.clone())
             })
             .collect()
     }
