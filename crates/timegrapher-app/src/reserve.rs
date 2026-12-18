@@ -193,14 +193,14 @@ impl Test {
         self.results.as_ref()
     }
 
-    /// Seconds from the first beat heard to now, or to the last beat once
-    /// ended, in audio seconds.
     /// What Stop Test keeps of it, as its question says it, the title's
     /// figure ([`power_reserve::stop_kept`]).
     pub fn stop_kept(&self, kept: &str) -> String {
         power_reserve::stop_kept(self.wind_s, self.run_so_far_s(), kept)
     }
 
+    /// Seconds from the first beat heard to now, or to the last beat once
+    /// ended, in audio seconds.
     pub fn run_so_far_s(&self) -> f64 {
         match (self.heard.first_s, self.heard.last_s) {
             (Some(a), Some(b)) if !self.running() => b - a,
