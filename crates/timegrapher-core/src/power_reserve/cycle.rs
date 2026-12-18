@@ -101,6 +101,8 @@ pub struct Cycle {
     /// Where the next turn goes, as an index into `positions`.
     next: usize,
     visits: Vec<Visit>,
+    /// Held by the E-STOP since this audio second, until All Clear.
+    holding: Option<f64>,
 }
 
 impl Cycle {
@@ -116,6 +118,7 @@ impl Cycle {
             each_s,
             next: 1 % positions.len(),
             visits: vec![visit(first, at_s, settle_s)],
+            holding: None,
         })
     }
 
@@ -134,14 +137,48 @@ impl Cycle {
         let Some(to) = self.target() else {
             return Next::Stay;
         };
+        // Held by the E-STOP: no turn until All Clear (#3285).
+        if self.holding.is_some() {
+            return Next::Stay;
+        }
         let came_back = heard.pauses.last().is_some_and(|p| p.to_s >= here.from_s);
-        if !came_back && now_s < here.measure_from_s + self.each_s {
+        let counted: f64 = measured(std::slice::from_ref(here), now_s)
+            .iter()
+            .map(|(a, b)| b - a)
+            .sum();
+        if !came_back && counted < self.each_s {
             return Next::Stay;
         }
         if silent_s.is_none_or(|s| s > RUN_GAP_BEATS * beat_s) {
             return Next::Unheard;
         }
         Next::Turn(self.positions[to])
+    }
+
+    /// Held by the E-STOP from audio second `at_s` (#3285): no turn, and
+    /// the visit's time stops counting, until [`Self::unhold`].
+    pub fn hold(&mut self, at_s: f64) {
+        self.holding.get_or_insert(at_s);
+    }
+
+    /// Whether the E-STOP holds the cycle.
+    pub fn is_held(&self) -> bool {
+        self.holding.is_some()
+    }
+
+    /// All Clear: the held stretch runs to `to_s`, the end of the settle
+    /// after it, measured as nothing and in no position; the visit held
+    /// gets its time back, and later turns come that much later (Norm 245
+    /// on #3285).
+    pub fn unhold(&mut self, to_s: f64) {
+        if let (Some(from), Some(v)) = (self.holding.take(), self.visits.last_mut()) {
+            v.held.push((from, to_s.max(from)));
+        }
+    }
+
+    /// Each visit's Settle, seconds.
+    pub fn settle_s(&self) -> f64 {
+        self.settle_s
     }
 
     /// The visits so far, in order: the last one open while the watch is
@@ -259,18 +296,29 @@ fn visit(p: Position, at_s: f64, settle_s: f64) -> Visit {
         from_s: at_s,
         measure_from_s: at_s + settle_s,
         to_s: None,
+        held: Vec::new(),
     }
 }
 
 /// What a cycled run reads of its take up to audio second `end_s`: each
 /// visit from the end of its Settle to the next turn's start (or
-/// `end_s`), in order. What [`left_out`] leaves is the rest.
+/// `end_s`), less what the E-STOP held, in order. What [`left_out`]
+/// leaves is the rest.
 pub fn measured(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
-    visits
-        .iter()
-        .map(|v| (v.measure_from_s, v.to_s.unwrap_or(end_s).min(end_s)))
-        .filter(|(a, b)| b > a)
-        .collect()
+    let mut out = Vec::new();
+    for v in visits {
+        let mut at = v.measure_from_s;
+        let end = v.to_s.unwrap_or(end_s).min(end_s);
+        for &(a, b) in &v.held {
+            if a > at {
+                out.push((at, a.min(end)));
+            }
+            at = at.max(b);
+        }
+        out.push((at, end));
+    }
+    out.retain(|(a, b)| b > a);
+    out
 }
 
 /// What a cycled run's readings leave out of its take up to audio second
@@ -299,6 +347,7 @@ pub(super) fn position_at(visits: &[Visit], t: f64) -> Option<&str> {
     visits
         .iter()
         .find(|v| v.from_s <= t && v.to_s.is_none_or(|e| t < e))
+        .filter(|v| !v.held.iter().any(|&(a, b)| a <= t && t < b))
         .map(|v| v.position.as_str())
 }
 

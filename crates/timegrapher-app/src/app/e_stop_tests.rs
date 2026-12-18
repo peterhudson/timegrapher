@@ -582,36 +582,58 @@ fn a_stand_not_known_is_read_back_again_when_set_up_closes() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Vernon 359 ask 3: a test measuring is paused while held and goes on
-/// at All Clear.
+/// Norm 245 point 2 on #3285 (Vernon 359 ask 3 on #3289): a test held
+/// while measuring isn't paused but held; at All Clear it settles for its
+/// own Settle, then measures the time it had left: the time measured just
+/// before the press is the time measured just after that settle, and the
+/// held stretch, to the settle's end, is masked.
 #[test]
-fn a_test_measuring_is_paused_while_held_and_goes_on_at_all_clear() {
+fn a_test_held_while_measuring_measures_the_time_it_had_left() {
     open_reads(None);
-    let (mut app, _gone) = listening("paused");
-    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 60.0));
+    let (mut app, _gone) = listening("owed");
+    let mut t = guided::Test::new().timed(0.5, 60.0);
+    assert_eq!(t.tick(5.0), guided::Phase::Settling(0.5));
+    app.bench.test.guided = Some(t);
+    let pressed = heard(&app);
+    let before = app.bench.test.guided.as_mut().unwrap().tick(pressed);
     press_esc(&mut app);
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert!(t.is_paused() && app.bench.test.e_stop_paused, "paused");
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(t.is_held() && !t.is_paused());
+    assert_eq!(t.tick(pressed + 5.0), guided::Phase::Held);
     hear(&mut app, 20);
+    let cleared = heard(&app);
     app.all_clear();
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert!(!t.is_paused(), "goes on at All Clear");
-    assert!(!app.bench.test.e_stop_paused);
+    let settled = cleared + 0.5;
+    assert_eq!(app.bench.take.masked, [(pressed, settled)]);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(!t.is_held());
+    assert!(matches!(t.tick(cleared + 0.2), guided::Phase::Settling(_)));
+    let after = t.tick(settled);
+    let (guided::Phase::Measuring(a), guided::Phase::Measuring(b)) = (before, after) else {
+        panic!("{before:?} {after:?}");
+    };
+    assert!((a - b).abs() < 1e-9, "{a} then {b}");
+    // It ends the held stretch's length later, measuring 60 s outside it.
+    let end = settled + (60.0 - a);
+    assert!(matches!(t.tick(end - 0.01), guided::Phase::Measuring(_)));
+    assert_eq!(t.tick(end + 0.01), guided::Phase::Turn);
+    let &(_, from, to) = t.stretches().last().unwrap();
+    assert!((to - from - (settled - pressed) - 60.0).abs() < 1e-9);
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Vernon 359 ask 4: a test whose stand is turning isn't paused: its
-/// turn is held, and finishes at All Clear.
+/// Vernon 359 ask 4: a test whose stand is turning isn't held: its turn
+/// is, and finishes at All Clear.
 #[test]
-fn a_test_whose_stand_turns_is_not_paused() {
+fn a_test_whose_stand_turns_is_not_held() {
     open_reads(None);
     let (mut app, _gone) = listening("turning");
     let mut t = guided::Test::new().timed(0.5, 60.0);
     t.stand_moving = true;
     app.bench.test.guided = Some(t);
     press_esc(&mut app);
-    assert!(!app.bench.test.guided.as_ref().unwrap().is_paused());
-    assert!(!app.bench.test.e_stop_paused);
+    let t = app.bench.test.guided.as_ref().unwrap();
+    assert!(!t.is_held() && !t.is_paused());
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
@@ -805,5 +827,32 @@ fn only_a_stand_not_known_is_read_back_and_only_as_set_up_closes() {
     assert!(e.rows[0].tick);
     assert!(matches!(e.rows[1].read, Some(Read::Done(Ok(())))));
     assert!(!e.rows[1].tick, "the known one keeps its untick");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Norm 245 point 4 on #3285: a cycled Power Reserve run held mid-visit
+/// owes the visit the held stretch, to the end of its settle after All
+/// Clear, and names no position inside it.
+#[test]
+fn a_cycled_visit_held_mid_visit_is_owed_its_time() {
+    use timegrapher_core::power_reserve::cycle::Cycle;
+    open_reads(None);
+    let (mut app, _gone) = listening("cycle");
+    let mut t = crate::reserve::Test::new(Position::DialUp, true, String::new(), 0.0);
+    let (du, dd) = (Position::DialUp.core(), Position::DialDown.core());
+    t.cycle = Cycle::start(&[du, dd], 10.0, 600.0, 0.0);
+    app.bench.test.reserve = Some(t);
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    let cycle = |a: &TimegrapherApp| a.bench.test.reserve.as_ref().unwrap().cycle.clone();
+    assert!(cycle(&app).unwrap().is_held());
+    hear(&mut app, 5);
+    let cleared = heard(&app);
+    app.all_clear();
+    let c = cycle(&app).unwrap();
+    assert!(!c.is_held());
+    let settled = cleared + 10.0;
+    assert_eq!(c.visits()[0].held, [(pressed, settled)]);
+    assert!(app.bench.take.masked.contains(&(pressed, settled)));
     OPENER.with(|o| *o.borrow_mut() = None);
 }

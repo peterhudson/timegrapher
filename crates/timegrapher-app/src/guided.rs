@@ -449,6 +449,9 @@ pub enum Phase {
     /// Paused by the watchmaker: this position is settled and measured
     /// again from the start on Resume.
     Paused,
+    /// Held by the E-STOP (#3285): after All Clear this position settles
+    /// and measures the time it has left.
+    Held,
     Finished,
 }
 
@@ -510,6 +513,12 @@ pub struct Test {
     pub measure_s: f64,
     /// Paused at this second of the session's sound.
     paused: Option<f64>,
+    /// Held by the E-STOP since this second of the session's sound.
+    holding: Option<f64>,
+    /// Each stretch the E-STOP held the test, to the end of the settle
+    /// after All Clear, in order: owed back, so a position held part way
+    /// finishes its own remaining time (Norm 245 on #3285).
+    held: Vec<(f64, f64)>,
     /// When the test was started, Unix seconds.
     pub began_unix: f64,
     /// For the 24 hour half: the full-wind test it follows, and the hours
@@ -597,6 +606,8 @@ impl Test {
             settle_s: SETTLE_S,
             measure_s: MEASURE_S,
             paused: None,
+            holding: None,
+            held: Vec::new(),
             began_unix: unix_now(),
             full: None,
             saved_read: SavedRead::NotRead,
@@ -877,7 +888,7 @@ impl Test {
     /// #2036). Paused, nothing settles: `pause` clears `start` until
     /// Resume starts the settle again.
     pub fn settling_left(&self, now: f64) -> Option<f64> {
-        if self.readings.is_some() {
+        if self.readings.is_some() || self.holding.is_some() {
             return None;
         }
         let (from, _) = self.window(self.start?);
@@ -893,6 +904,9 @@ impl Test {
         if self.paused.is_some() {
             return Phase::Paused;
         }
+        if self.holding.is_some() {
+            return Phase::Held;
+        }
         // The stand turns the watch: to the first position before the test
         // begins (its settle starts once it is there), or on from one
         // measured.
@@ -904,9 +918,13 @@ impl Test {
         if let Some(left) = self.settling_left(now) {
             return Phase::Settling(left);
         }
+        // All Clear's settle, at the end of a held stretch.
+        if let Some(&(_, b)) = self.held.iter().find(|&&(a, b)| a <= now && now < b) {
+            return Phase::Settling(b - now);
+        }
         let (from, to) = self.window(start);
         if now < to {
-            return Phase::Measuring(now - from);
+            return Phase::Measuring(now - from - self.held_in(from, now));
         }
         if self.spans.len() <= self.step {
             self.spans.push((self.position(), from, to));
@@ -930,6 +948,47 @@ impl Test {
     /// Whether settling and measuring are paused, until Resume.
     pub fn is_paused(&self) -> bool {
         self.paused.is_some()
+    }
+
+    /// Held by the E-STOP from `now`: nothing settles or is measured
+    /// until [`Self::unhold`].
+    pub fn hold(&mut self, now: f64) {
+        if self.readings.is_none() && self.holding.is_none() {
+            self.holding = Some(now);
+        }
+    }
+
+    /// Whether the E-STOP holds the test.
+    pub fn is_held(&self) -> bool {
+        self.holding.is_some()
+    }
+
+    /// All Clear: the held stretch runs to `to`, the end of the settle
+    /// after it, and is owed back: the position held part way settles
+    /// and measures the time it had left from there.
+    pub fn unhold(&mut self, to: f64) {
+        if let Some(from) = self.holding.take() {
+            self.held.push((from, to.max(from)));
+        }
+    }
+
+    /// Seconds held between `a` and `b`.
+    fn held_in(&self, a: f64, b: f64) -> f64 {
+        let span = |&(x, y): &(f64, f64)| (y.min(b) - x.max(a)).max(0.0);
+        self.held.iter().map(span).sum()
+    }
+
+    /// The second at which `d` seconds have gone by from `t0`, not
+    /// counting the held stretches.
+    fn past_held(&self, t0: f64, d: f64) -> f64 {
+        let mut t = t0 + d;
+        for &(a, b) in &self.held {
+            let a = a.max(t0);
+            if b > a && a < t {
+                t += b - a;
+            }
+        }
+        t
     }
 
     /// Settle and measure this position again, from `now`.
@@ -1106,6 +1165,7 @@ impl Test {
         if let Some(p) = self.paused.take().filter(|&p| now > p) {
             self.unused.push((p, now, self.kind.not_used()));
         }
+        self.unhold(now);
         self.start = None;
     }
 
@@ -1131,7 +1191,10 @@ impl Test {
     /// What a position started at `start` measures, as core places a session entry's.
     fn window(&self, start: f64) -> (f64, f64) {
         let (settle, measure) = (Some(self.settle_s), Some(self.measure_s));
-        timegrapher_core::take::measured(start, f64::INFINITY, settle, measure)
+        let (from, to) = timegrapher_core::take::measured(start, f64::INFINITY, settle, measure);
+        // The held stretches owed back (Norm 245 on #3285).
+        let owed = self.past_held(start, from - start);
+        (owed, self.past_held(owed, to - from))
     }
 
     #[cfg(test)]
@@ -1534,6 +1597,15 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
             ),
             0.0,
         ),
+        Phase::Held => (
+            step_title_at(test, step),
+            format!(
+                "Held by E-STOP. After All Clear, {} settles, then measures the time it \
+                 has left.",
+                test.step_name(step)
+            ),
+            0.0,
+        ),
         Phase::Turn => match test.order().get(step + 1).copied() {
             Some(_) if test.kind == Kind::Complication => {
                 let next = test.step_code(step + 1);
@@ -1686,7 +1758,7 @@ fn step_buttons(
         }
         // The stand turns the watch: nothing to press until it is there
         // (Stop Test stays on the Listen card).
-        Phase::Moving => {
+        Phase::Moving | Phase::Held => {
             no_first(ui);
             blank(ui, restart_w);
         }
@@ -2665,6 +2737,7 @@ pub(crate) fn row_status(t: &Test, phase: Option<Phase>) -> Option<&'static str>
         Some(Phase::Settling(_)) => Some("Settling…"),
         Some(Phase::Measuring(_)) => Some("Measuring…"),
         Some(Phase::Paused) => Some("Paused"),
+        Some(Phase::Held) => Some("Held"),
         Some(Phase::Turn | Phase::Moving) if t.needs_reading() => Some("Reading…"),
         // Nothing moves while the person checks the stand (Hugh 196).
         Some(Phase::Moving) if t.stand_checking => Some("Waiting…"),

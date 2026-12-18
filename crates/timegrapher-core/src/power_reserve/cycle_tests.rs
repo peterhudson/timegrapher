@@ -309,6 +309,7 @@ fn a_cycled_run_reads_each_visit_after_its_settle_and_leaves_out_the_rest() {
         from_s,
         measure_from_s: from_s + SETTLE,
         to_s,
+        held: Vec::new(),
     };
     // On at 50 s, a turn from 150 s to 155 s, then on to the end.
     let visits = [v(50.0, Some(150.0)), v(155.0, None)];
@@ -323,4 +324,34 @@ fn a_cycled_run_reads_each_visit_after_its_settle_and_leaves_out_the_rest() {
     // Before the first Settle has run out nothing is read.
     assert!(measured(&visits, 60.0).is_empty());
     assert_eq!(left_out(&visits, 60.0), [(0.0, 60.0)]);
+}
+
+/// Norm 245 point 4, test 4 (#3285): an E-STOP mid-visit. The visit's
+/// counted time is still Each Position, the next turn comes the held
+/// stretch's length later, and no position is named inside it.
+#[test]
+fn a_visit_held_by_the_e_stop_gets_its_time_back() {
+    let (du, dd) = (Position::CH, Position::CB);
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    let heard = |now: f64| Heard {
+        first_s: Some(0.0),
+        last_s: Some(now),
+        pauses: Vec::new(),
+    };
+    // Held at 30 s, All Clear at 50 s, its settle to 60 s.
+    c.hold(30.0);
+    assert!(c.is_held());
+    assert_eq!(c.next(&heard(90.0), 90.0, 0.2), Next::Stay, "held");
+    c.unhold(60.0);
+    assert!(!c.is_held());
+    // 20 s counted before, 40 s owed after: the turn is due at 100 s,
+    // not at 70 s.
+    assert_eq!(c.next(&heard(99.9), 99.9, 0.2), Next::Stay);
+    assert_eq!(c.next(&heard(100.1), 100.1, 0.2), Next::Turn(dd));
+    let counted: f64 = measured(c.visits(), 100.0).iter().map(|(a, b)| b - a).sum();
+    assert!((counted - 60.0).abs() < 1e-9, "{counted}");
+    assert_eq!(measured(c.visits(), 100.0), [(10.0, 30.0), (60.0, 100.0)]);
+    assert_eq!(c.position_at(45.0), None, "no position while held");
+    assert_eq!(c.position_at(65.0), Some(du.common()));
+    assert!(left_out(c.visits(), 100.0).contains(&(30.0, 60.0)));
 }
