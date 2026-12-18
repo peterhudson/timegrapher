@@ -1082,6 +1082,28 @@ fn a_run_down_whose_first_turn_fails_stops_the_plan_saying_why() {
     assert!(!b.app.reserve_running());
 }
 
+/// While a plan's Cycle runs, the Power Reserve pane's greyed Positions
+/// menu shows the step's own positions, not the pane's choice; once the
+/// run is over, the pane's choice again (Walter 250, #3282).
+#[test]
+fn the_positions_menu_shows_a_plan_cycles_own_positions_while_it_runs() {
+    let mut b = bench("menu-shows-step", &[run_down_only()]);
+    assert_eq!(
+        b.app.bench.test.reserve_positions,
+        RunDownPositions::Current
+    );
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    assert_eq!(
+        b.app.reserve_positions_shown_now(true),
+        RunDownPositions::CycleSix
+    );
+    assert_eq!(
+        b.app.reserve_positions_shown_now(false),
+        RunDownPositions::Current
+    );
+}
+
 /// The Power Reserve pane's own run, its first turn failing: the run never
 /// began, so it keeps no take and asks nothing, listening stops, and the
 /// stand's reason stays on the status bar (Walter 203 on #3114).
