@@ -168,7 +168,8 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
 
 /// A take moved to another watch while it is read for the Watches list
 /// isn't refused for good: the app says it moves once its figures are
-/// read, and moves it when that read ends (#3311).
+/// read, and moves it once nothing that ends by itself holds it, an
+/// analysis started meanwhile included (#3311, Walter 262 on #3312).
 #[test]
 fn a_take_moved_while_read_for_the_list_moves_once_read() {
     let base = std::env::temp_dir().join(format!("tg-app-move-read-{}", std::process::id()));
@@ -181,7 +182,20 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
     drop(lib);
     let take = daytona.join(library::TAKES).join("2026-12-17 09.50");
     std::fs::create_dir_all(&take).unwrap();
-    std::fs::write(take.join(MANIFEST), "watch = \"Daytona\"\nbph = 28800\n").unwrap();
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    timegrapher_core::audio::write_wav(&take.join("take_part01-001.wav"), &audio).unwrap();
+    std::fs::write(
+        take.join(MANIFEST),
+        "watch = \"Daytona\"\nbph = 28800\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n",
+    )
+    .unwrap();
     let at = root
         .join("Reverso")
         .join(library::TAKES)
@@ -191,16 +205,53 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
     app.watches_view.take_readings.set_now(Some(take.clone()));
     app.move_take(&take, &reverso);
     assert!(take.exists() && !at.exists(), "not moved while it is read");
-    let said = app.message.as_ref().map(|(m, _)| m.clone()).unwrap();
-    assert!(said.contains("moves to Reverso once"), "{said}");
-    // Still read: it waits, without saying so again every frame.
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some("\"2026-12-17 09.50\" moves to Reverso once its figures are read.")
+    );
+    // Opened meanwhile: when the list's read ends, the analysis still
+    // holds it, and the move waits for that too, saying nothing new.
+    app.take_action(Some(watches::TakeAction::Open(take.clone())));
+    assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+    app.watches_view.take_readings.set_now(None);
     app.message = None;
     app.move_when_read();
     assert!(take.exists() && app.message.is_none());
+    assert!(app.watches_view.move_waiting.is_some(), "still waits");
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.move_when_read();
+    assert!(!take.exists() && at.exists(), "moved once analysed");
+    assert_eq!(app.watches_view.move_waiting, None);
+
+    // Played when the read ends, which only the person can end: the move
+    // is dropped, and a warning names it (Hugh 205 on #3312).
+    let daytona_id = match &app.library {
+        Ok(Some(l)) => l.find("Daytona").unwrap().watch.id.clone(),
+        _ => panic!("no library"),
+    };
+    app.watches_view.take_readings.set_now(Some(at.clone()));
+    app.move_take(&at, &daytona_id);
+    let (capture, _tx) = super::tests::quiet_input(&base);
+    app.bench.recording.capture = Some(capture);
+    app.bench.keeping.opened_path = at.join("take_part01-001.wav").display().to_string();
     app.watches_view.take_readings.set_now(None);
     app.move_when_read();
-    assert!(!take.exists() && at.exists(), "moved once read");
     assert_eq!(app.watches_view.move_waiting, None);
+    assert_eq!(
+        app.message.clone(),
+        Some((
+            "\"2026-12-17 09.50\" didn't move to Daytona. This take is being played. Press \
+             Stop first."
+                .to_string(),
+            true
+        ))
+    );
+    assert!(at.exists(), "stays put");
+    app.bench.recording.capture = None;
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

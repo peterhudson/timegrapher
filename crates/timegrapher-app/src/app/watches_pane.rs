@@ -3,10 +3,20 @@
 use super::*;
 
 /// Why a take can't be moved now while the Watches list reads it: its
-/// sound is open (Windows refuses to move it). A move asked for meanwhile
-/// waits for the read ([`TimegrapherApp::move_when_read`]).
-pub(super) const READ_FOR_LIST: &str =
+/// sound is open (Windows refuses to move it).
+const READ_FOR_LIST: &str =
     "This take is being read for the Watches list. Wait for its figures, then try again.";
+
+/// Why a take can't be moved, deleted or kept now
+/// ([`TimegrapherApp::take_refusal`]).
+pub(super) struct Busy {
+    /// The refusal, as the status bar gives it.
+    pub(super) why: String,
+    /// It ends by itself (a read or an analysis), so a move asked for
+    /// meanwhile waits for it ([`TimegrapherApp::move_when_read`]);
+    /// otherwise only the person ends it.
+    pub(super) ends: bool,
+}
 
 /// What Keep Analysis Only reads a take from: its sound files, their
 /// length in seconds, the companion files, the settings and the shape
@@ -551,24 +561,19 @@ impl TimegrapherApp {
     }
 
     /// Move a take into another watch (by its id): one in Unsorted is
-    /// filed under it. One being read for the Watches list moves once
-    /// that read ends ([`Self::move_when_read`], #3311).
+    /// filed under it. One being read or analysed moves once that ends
+    /// ([`Self::move_when_read`], #3311).
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
-        if let Some(why) = self.take_busy(take, false) {
-            if why == READ_FOR_LIST {
-                let name = match &self.library {
-                    Ok(Some(l)) => l.watches.iter().find(|w| w.watch.id == id),
-                    _ => None,
-                }
-                .map(|w| w.watch.name.clone())
-                .unwrap_or_default();
+        if let Some(busy) = self.take_refusal(take, false) {
+            if busy.ends {
                 self.watches_view.move_waiting = Some((take.to_path_buf(), id.to_string()));
                 return self.info_msg(format!(
-                    "\"{}\" moves to {name} once its figures are read.",
-                    file_name(take)
+                    "\"{}\" moves to {} once its figures are read.",
+                    file_name(take),
+                    self.watch_name(id)
                 ));
             }
-            return self.info_msg(why);
+            return self.info_msg(busy.why);
         }
         let mut filed = false;
         let moved = match &mut self.library {
@@ -716,25 +721,54 @@ impl TimegrapherApp {
         self.running() && Path::new(&self.bench.keeping.opened_path).starts_with(dir)
     }
 
-    /// The take asked to move while it was read for the Watches list
-    /// ([`Self::move_take`]), moved once that read ends (#3311).
+    /// The take asked to move while it was busy with something that ends
+    /// by itself ([`Self::move_take`], #3311), moved once nothing holds
+    /// it. Busy then with something only the person can end (recording,
+    /// playing, being copied or kept), the move is dropped, and a warning
+    /// names it (Hugh 205 on #3312).
     pub(super) fn move_when_read(&mut self) {
-        let Some((take, _)) = &self.watches_view.move_waiting else {
+        let Some((take, id)) = self.watches_view.move_waiting.clone() else {
             return;
         };
-        if self.watches_view.take_readings.being_read(take) {
-            return;
+        match self.take_refusal(&take, false) {
+            Some(Busy { ends: true, .. }) => {}
+            Some(Busy { why, .. }) => {
+                self.watches_view.move_waiting = None;
+                self.error(format!(
+                    "\"{}\" didn't move to {}. {why}",
+                    file_name(&take),
+                    self.watch_name(&id)
+                ));
+            }
+            None => {
+                self.watches_view.move_waiting = None;
+                self.move_take(&take, &id);
+            }
         }
-        if let Some((take, id)) = self.watches_view.move_waiting.take() {
-            self.move_take(&take, &id);
+    }
+
+    /// The name of the watch whose id is `id`, or none.
+    fn watch_name(&self, id: &str) -> String {
+        match &self.library {
+            Ok(Some(l)) => l.watches.iter().find(|w| w.watch.id == id),
+            _ => None,
         }
+        .map(|w| w.watch.name.clone())
+        .unwrap_or_default()
     }
 
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
     /// as its analysis), if it can't, for any bench
-    /// ([`Self::bench_take_busy`]): a take recorded on a bench not on
-    /// show is as busy (#1862).
+    /// ([`Self::take_refusal`]).
     pub(super) fn take_busy(&mut self, take: &Path, keep: bool) -> Option<String> {
+        self.take_refusal(take, keep).map(|b| b.why)
+    }
+
+    /// Why `take` can't be moved or deleted now (or, with `keep`, kept
+    /// as its analysis), and whether that ends by itself, if it can't,
+    /// for any bench ([`Self::bench_take_busy`]): a take recorded on a
+    /// bench not on show is as busy (#1862).
+    pub(super) fn take_refusal(&mut self, take: &Path, keep: bool) -> Option<Busy> {
         self.any_bench(|a| a.bench_take_busy(take, keep))
     }
 
@@ -742,13 +776,17 @@ impl TimegrapherApp {
     /// as its analysis) for the bench, if it can't: it is being recorded
     /// or read, or its analysis is being kept. A stopped session saved
     /// into it is let go of first, by [`Self::answer_take_ask`].
-    fn bench_take_busy(&self, take: &Path, keep: bool) -> Option<String> {
+    fn bench_take_busy(&self, take: &Path, keep: bool) -> Option<Busy> {
         let inside = |p: &Path| p.starts_with(take);
+        // Only the person ends these: a move waiting for them is dropped.
+        let person = |why: String| Some(Busy { why, ends: false });
+        // These end by themselves: a move waits for them.
+        let ends = |why: String| Some(Busy { why, ends: true });
         if self.running() && self.bench.session.saved_to().is_some_and(inside) {
-            return Some(crate::take_note::RECORDING.into());
+            return person(crate::take_note::RECORDING.into());
         }
         if self.playing_in(take) {
-            return Some("This take is being played. Press Stop first.".into());
+            return person("This take is being played. Press Stop first.".into());
         }
         if self
             .bench
@@ -757,7 +795,7 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|a| a.from().starts_with(take))
         {
-            return Some(self.adding_already());
+            return person(self.adding_already());
         }
         if self
             .bench
@@ -766,30 +804,30 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|(t, _)| t == take)
         {
-            return Some(
+            return person(
                 "This take's sound is already being removed. Wait for it to finish, or press \
                  Cancel."
                     .into(),
             );
         }
         if self.watches_view.take_readings.being_read(take) {
-            return Some(READ_FOR_LIST.into());
+            return ends(READ_FOR_LIST.into());
         }
         if self.poise_reading_under(take) {
-            return Some(
+            return ends(
                 "This take is being read for the Dynamic Poise test. Wait for it to finish, then \
                  try again."
                     .into(),
             );
         }
         if self.run_down_reading_under(take) {
-            return Some(super::run_down_view::RUN_DOWN_READING.into());
+            return ends(super::run_down_view::RUN_DOWN_READING.into());
         }
         if !keep
             && self.bench.recording.batch.is_some()
             && inside(Path::new(&self.bench.keeping.opened_path))
         {
-            return Some(
+            return ends(
                 "This take is still being analysed. Wait for it to finish, or press Cancel.".into(),
             );
         }
