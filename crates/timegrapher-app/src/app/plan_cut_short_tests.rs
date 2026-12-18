@@ -19,12 +19,12 @@ fn left_running(b: &mut Bench, plan: &Plan, ended: &[f64]) -> Run {
     let mut run = Run::new(store::new_run_id(), &id, plan, &utc(T0), None).unwrap();
     let mut from = 0.0;
     for (i, &h) in ended.iter().enumerate() {
-        run.begin(i, &utc(T0 + from * H)).unwrap();
+        run.begin(i, &utc(T0 + from * H), &[]).unwrap();
         let take = (i == 0).then_some("full wind");
         run.end(i, &utc(T0 + h * H), take).unwrap();
         from = h;
     }
-    run.begin(ended.len(), &utc(T0 + from * H)).unwrap();
+    run.begin(ended.len(), &utc(T0 + from * H), &[]).unwrap();
     store::create_run(&b.watch_dir, &run).unwrap();
     b.app.scan_library();
     run
@@ -89,10 +89,7 @@ fn a_copy_that_only_reads_the_library_never_touches_a_run() {
 fn hold_cut_with_its_take(tag: &str) -> (Bench, Run, String, f64) {
     let hold = Plan {
         name: "Hold It".into(),
-        steps: vec![Step::HoldAPosition {
-            position: "CL".into(),
-            for_s: Some(H),
-        }],
+        steps: vec![Step::hold("CL", Some(H))],
     };
     let mut b = bench(tag, std::slice::from_ref(&hold));
     b.app.start_plan_at(T0);

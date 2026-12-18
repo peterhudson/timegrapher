@@ -109,9 +109,7 @@ fn a_flagged_dynamic_poise_takes_hover_gives_the_note() {
 fn a_closed_plan_run_with_a_flagged_take_is_tagged() {
     let plan = Plan {
         name: "Check".into(),
-        steps: vec![Step::PositionsTest {
-            wind: Wind::FullWind,
-        }],
+        steps: vec![Step::positions_test(Wind::FullWind)],
     };
     let run = Run::new(
         "0123456789abcdef".into(),
