@@ -196,7 +196,7 @@ impl TimegrapherApp {
             StandDoing::Turning
         } else if found.is_none() && self.stands_known() {
             StandDoing::NotConnected
-        } else if set_up && !motion.is_some_and(|m| m.lost()) {
+        } else if set_up && motion.is_some_and(|m| !m.lost()) {
             StandDoing::Held
         } else {
             StandDoing::NotKnown

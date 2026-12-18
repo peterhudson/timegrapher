@@ -1015,6 +1015,8 @@ fn a_move_stopped_part_way_leaves_the_stand_not_known() {
     app.stands_found(two_found());
     let id = sim_stand(2);
     app.station_mut().stand = Some(id.clone());
+    // Known once turned there this run (Vernon 360).
+    app.stand_motion(&id).set_lost(false);
     assert_eq!(app.stand_doing(), Some(StandDoing::Held));
     app.bench.session.listen();
     let _tx = queued_capture(&mut app, &dir);

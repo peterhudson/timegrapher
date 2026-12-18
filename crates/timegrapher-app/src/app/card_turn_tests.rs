@@ -802,7 +802,8 @@ fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
 }
 
 /// The stand's state for the card's line and the Stand pane, one rule
-/// (Vernon 360 on #3290): a set-up stand holds the watch, but once a pick
+/// (Vernon 360 on #3290): a set-up stand nothing has turned yet this run
+/// isn't known; once a turn arrives it holds the watch; but once a pick
 /// finds it unplugged it never moved there, so where it is isn't known:
 /// the card shows no line and the pane says so, drawing nothing.
 #[test]
@@ -813,6 +814,10 @@ fn an_unplugged_stand_is_not_known_to_hold_the_watch() {
     let mut app = idle();
     let id = app.station().stand.clone().unwrap();
     app.stands.connected = Some(vec![found(&id)]);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+    app.pick_position(Position::CrownUp);
+    follow_until_let_go(&mut app, None);
     assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Held));
     assert_eq!(
         app.position_sub_line().as_deref(),

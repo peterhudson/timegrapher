@@ -3025,7 +3025,8 @@ impl TimegrapherApp {
                 self.run_menu_command(ctx, c);
             }
         }
-        // The position keys (U, D and the hour digits), alone.
+        self.list_stands();
+        // The position cursor's keys, alone.
         self.position_cursor(ctx);
         egui::CentralPanel::default()
             .frame(bar.inner_margin(egui::Margin {

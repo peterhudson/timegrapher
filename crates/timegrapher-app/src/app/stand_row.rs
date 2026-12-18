@@ -112,10 +112,10 @@ impl TimegrapherApp {
         self.stands.finding = Some(rx);
     }
 
-    /// Take in a look that has finished; keep drawing while one runs. The
-    /// first time, list which kept stands are connected: that opens no
-    /// port.
-    pub(super) fn poll_stands(&mut self, ctx: &egui::Context) {
+    /// List which kept stands are connected, once: that opens no port.
+    /// At launch too, so the card and the Stand pane know a connected
+    /// stand without Settings opened first (Walter 254 on #3290).
+    pub(super) fn list_stands(&mut self) {
         if self.stands.connected.is_none() {
             let kept: Vec<StandId> = (self.stations.iter())
                 .filter_map(|s| s.stand.clone())
@@ -125,6 +125,13 @@ impl TimegrapherApp {
                 false => (self.stands.lister)(&kept),
             });
         }
+    }
+
+    /// Take in a look that has finished; keep drawing while one runs. The
+    /// first time, list which kept stands are connected
+    /// ([`Self::list_stands`]).
+    pub(super) fn poll_stands(&mut self, ctx: &egui::Context) {
+        self.list_stands();
         if let Some(rx) = &self.stands.finding {
             match rx.try_recv() {
                 Ok(found) => self.stands_found(found),

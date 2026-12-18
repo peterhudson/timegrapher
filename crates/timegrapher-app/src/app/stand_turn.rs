@@ -215,13 +215,23 @@ fn run(
 /// whichever card, test, plan or reserve opened it, and kept by the app
 /// for each stand after its thread ends (Vernon 360 on #3290): a turn
 /// asked and not yet ended; and whether it is not known to be where it
-/// was last asked, since a turn failed, was stopped part way, or a pick
-/// found it unplugged or not set up. A turn that arrives, or Set Up
-/// finished, makes it known again.
-#[derive(Debug, Default)]
+/// was last asked: from launch (nothing in the app knows where a stand
+/// is until it turns, Vernon 360 on #3290), or since a turn failed, was
+/// stopped part way, or a pick found it unplugged or not set up. A turn
+/// that arrives, or Set Up finished, makes it known.
+#[derive(Debug)]
 pub(crate) struct Motion {
     pub(crate) moving: AtomicBool,
     pub(crate) lost: AtomicBool,
+}
+
+impl Default for Motion {
+    fn default() -> Motion {
+        Motion {
+            moving: AtomicBool::new(false),
+            lost: AtomicBool::new(true),
+        }
+    }
 }
 
 impl Motion {

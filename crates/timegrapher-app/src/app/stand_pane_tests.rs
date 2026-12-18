@@ -131,6 +131,8 @@ fn only_a_set_up_stand_holds_the_watch() {
     app.station_mut().stand = Some(sim_stand(1));
     assert_eq!(app.position_sub_line(), None);
     app.station_mut().stand = Some(sim_stand(2));
+    // Known once turned there this run (Vernon 360).
+    app.stand_motion(&sim_stand(2)).set_lost(false);
     assert_eq!(
         app.position_sub_line().as_deref(),
         Some(super::position_card::HELD_LINE)
@@ -161,4 +163,36 @@ fn an_unplugged_stand_says_not_connected() {
         app.set_up_refused(app.bench.station).as_deref(),
         Some("Pick a stand that is connected")
     );
+}
+
+/// At launch, with Settings never opened, a connected stand that was set
+/// up is listed on the window's first frame, so Set Up… isn't refused as
+/// not connected (Walter 254); nothing has turned it yet this run, so
+/// where it is isn't known and nothing is drawn (Vernon 360 on #3290).
+#[test]
+fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(2));
+    app.stands.lister = |ids| {
+        (ids.iter())
+            .map(|id| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand B".into(),
+                detail: String::new(),
+                set_up: true,
+            })
+            .collect()
+    };
+    assert!(app.stands.connected.is_none());
+    let _ = ctx.run(crate::app::tests::screen(), |ctx| app.panels(ctx));
+    assert!(app.found_stand(&sim_stand(2)).is_some());
+    assert_eq!(
+        app.stand_doing(),
+        Some(super::position_card::StandDoing::NotKnown)
+    );
+    assert_eq!(app.set_up_refused(app.bench.station), None);
+    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
+    assert!(texts.iter().any(|t| t == NOT_KNOWN), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
 }

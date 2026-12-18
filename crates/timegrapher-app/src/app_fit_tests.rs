@@ -325,10 +325,10 @@ fn each_position_names_tile_names_crown_up_in_its_naming() {
                 assert!(whole(&g) && g.rows.len() == 1, "{text} cut at {w}");
             }
         }
-        // Each tile's picker names crown up in its naming (#3286).
+        // Each tile's picker names crown up in its naming (#3286); its
+        // arrow is painted, not text (Walter 254, Vernon 360 on #3290).
         for n in position::Names::ALL {
-            let picker = format!("{} ▾", Position::CrownUp.name_in(n));
-            galley_of(&out, &picker);
+            galley_of(&out, Position::CrownUp.name_in(n));
         }
     }
 }
