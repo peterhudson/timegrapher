@@ -261,6 +261,161 @@ fn the_pencil_selects_the_name_to_type_over() {
     assert_eq!(app.stations[0].name, "Bench");
 }
 
+/// A name typed over Station 1's that another station is shown by, or
+/// that makes its stand read "This station's stand", goes back as it was
+/// once the edit ends; a free one is kept (#3269).
+#[test]
+fn a_name_not_free_goes_back_when_its_edit_ends() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    let size = (2560.0, 1440.0);
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    let typed = |app: &mut TimegrapherApp, words: &str| {
+        let out = settled(app, &ctx, size.0, size.1);
+        let name = placed(&out, &app.station_title(0))[0];
+        let pencil = egui::pos2(name.right() + 6.0 + 7.0, name.center().y);
+        click(app, &ctx, pencil, size);
+        for e in [
+            vec![egui::Event::Text(words.into())],
+            vec![enter.clone()],
+            vec![],
+        ] {
+            let _ = ctx.run(sized(size.0, size.1, e), |ctx| app.settings_window(ctx));
+        }
+        app.stations[0].name.clone()
+    };
+    assert_eq!(typed(&mut app, "Station 2"), "Station 1");
+    assert_eq!(typed(&mut app, "This station"), "Station 1");
+    assert_eq!(typed(&mut app, "Bench"), "Bench");
+    // An edit left by another tab, then Settings closed, ends too (Hugh
+    // 202): "Station 2" typed over Bench, no Enter.
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Bench")[0];
+    click(
+        &mut app,
+        &ctx,
+        egui::pos2(name.right() + 13.0, name.center().y),
+        size,
+    );
+    let _ = ctx.run(
+        sized(size.0, size.1, vec![egui::Event::Text("Station 2".into())]),
+        |ctx| app.settings_window(ctx),
+    );
+    let general = placed(&settled(&mut app, &ctx, size.0, size.1), "General")[0];
+    click(&mut app, &ctx, general.center(), size);
+    assert_eq!(app.settings_tab, Some(Tab::General));
+    settled(&mut app, &ctx, size.0, size.1);
+    app.settings_tab = None;
+    settled(&mut app, &ctx, size.0, size.1);
+    assert_eq!(
+        [app.station_title(0), app.station_title(1)],
+        ["Bench", "Station 2"]
+    );
+    // A save mid-edit, at quit or autosave, keeps the name the edit began
+    // with, and leaves the edit alone (Vernon 366).
+    app.settings_tab = Some(Tab::Stations);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Bench")[0];
+    click(
+        &mut app,
+        &ctx,
+        egui::pos2(name.right() + 13.0, name.center().y),
+        size,
+    );
+    let _ = ctx.run(
+        sized(size.0, size.1, vec![egui::Event::Text("Station 2".into())]),
+        |ctx| app.settings_window(ctx),
+    );
+    let names: Vec<String> = (app.stations_kept().into_iter()).map(|s| s.name).collect();
+    assert_eq!(names, ["Bench", "Station 2"]);
+    assert_eq!(app.stations[0].name, "Station 2");
+}
+
+/// Typing a name one key a frame, through a title another station has,
+/// keeps the whole name once it is free (Vernon 366).
+#[test]
+fn a_name_typed_through_a_taken_one_is_kept_whole() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Station 1")[0];
+    click(
+        &mut app,
+        &ctx,
+        egui::pos2(name.right() + 13.0, name.center().y),
+        size,
+    );
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    for e in [
+        vec![egui::Event::Text("Station 2".into())],
+        vec![egui::Event::Text("0".into())],
+        vec![enter],
+        vec![],
+    ] {
+        let _ = ctx.run(sized(size.0, size.1, e), |ctx| app.settings_window(ctx));
+    }
+    assert_eq!(app.stations[0].name, "Station 20");
+}
+
+/// A click from one name straight into another's field ends the first
+/// edit: Station 1 goes back, and Station 3's edit is the one kept
+/// (Vernon 366).
+#[test]
+fn a_click_from_one_name_into_another_ends_the_first_edit() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    app.add_station();
+    let size = (2560.0, 1440.0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Station 1")[0];
+    let third = placed(&out, "Station 3")[0];
+    click(
+        &mut app,
+        &ctx,
+        egui::pos2(name.right() + 13.0, name.center().y),
+        size,
+    );
+    let _ = ctx.run(
+        sized(size.0, size.1, vec![egui::Event::Text("Station 2".into())]),
+        |ctx| app.settings_window(ctx),
+    );
+    click(&mut app, &ctx, third.center(), size);
+    assert_eq!(app.stations[0].name, "Station 1");
+    assert_eq!(app.name_edit.as_ref().map(|e| e.0), Some(2));
+}
+
+/// Removing a station leaves no station left empty shown by another's
+/// name: Station 3, left empty, stays "Station 3" (#3269).
+#[test]
+fn a_station_left_empty_keeps_its_number_when_one_before_it_goes() {
+    let mut app = three();
+    app.add_station();
+    app.add_station();
+    app.stations[0].name = "Station 2".into();
+    app.stations[1].name = "Bench".into();
+    // Spaces only: shown by its number too.
+    app.stations[2].name = "  ".into();
+    app.remove_station(1);
+    assert_eq!(app.station_title(0), "Station 2");
+    assert_eq!(app.station_title(1), "Station 3");
+}
+
 /// Opening Stations selects the card of the station whose tab is on
 /// show; a click on another card selects that one; leaving lets the
 /// selection go (#3258).

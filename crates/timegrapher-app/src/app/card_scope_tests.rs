@@ -467,3 +467,35 @@ fn find_listening_lets_every_card_go() {
     shown(&mut app, &ctx, 2);
     assert!(app.scope_listening(0) && app.scope_listening(1));
 }
+
+/// A card listening for Settings on its own times no clock: Station 1's
+/// bench, on show, times a's clock; Station 2's card, on b, still says
+/// none is kept, and never names a (#3276).
+#[test]
+fn a_card_listening_on_its_own_shows_no_other_benchs_clock_timing() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    let base = std::env::temp_dir().join(format!("otg-card-scope-clock-{}", std::process::id()));
+    app.reset_session(48_000, "test".into());
+    app.bench.session.listen();
+    let (capture, _tx) = quiet_input(&base);
+    app.bench.recording.capture = Some(capture);
+    app.bench.recording.clock_track = Some(ClockTrack {
+        device: "coreaudio:a".into(),
+        id: Some("coreaudio:a".into()),
+        shown: "coreaudio:a".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: None,
+    });
+    let text = painted_text(&shown(&mut app, &ctx, 3));
+    assert!(app.scope_listening(1), "{text}");
+    assert_eq!(text.matches("Timing \"coreaudio:a\"").count(), 1, "{text}");
+    assert!(!text.contains("Timing \"coreaudio:b\""), "{text}");
+    assert_eq!(
+        text.matches(super::station_card::NO_CLOCK).count(),
+        1,
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
