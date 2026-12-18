@@ -26,7 +26,7 @@ pub(super) const HINT: &str = "The servo stand of the station on show, drawn as 
      it is: check it against the real stand";
 
 /// The pane's help.
-pub(super) const HELP: &[&str] = &[
+pub(crate) const HELP: &[&str] = &[
     "The servo stand of the station on show, drawn as the app believes it is, so you can \
      check it against the real one at a glance.",
     "## What It Shows",

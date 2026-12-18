@@ -216,8 +216,8 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      1:30 Up (1H30), 4:30 Up, 7:30 Up and 10:30 Up, for a stand that stops every 45°."
             .into(),
         "## Controls".into(),
-        "- While you listen, the picker under the name sets it: pick from its menu to set it \
-     at once, or step with ‹ and ›."
+        "- While you listen, the picker under the name sets it, and a servo stand turns the \
+     watch there: pick from its menu to set it at once, or step with ‹ and ›."
             .into(),
         "- Cmd + arrows on a Mac, Ctrl + arrows elsewhere, step the same way, on the Bench and \
      not while typing: → and ↓ forward, ← and ↑ back, Dial Up, Dial Down, then round the \
@@ -225,7 +225,7 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             .into(),
         format!(
             "- A step is set {} after the last one (the picker flashes from {}), or at once \
-     with Enter. Esc puts it back. With a servo stand, the stand turns the watch there.",
+     with Enter; Esc puts it back.",
             duration_text(position_cursor::SET_S),
             duration_text(position_cursor::FLASH_S)
         ),
@@ -1166,6 +1166,7 @@ mod tests {
             ("LIBRARY_HELP", own(crate::settings_window::LIBRARY_HELP)),
             ("MANAGE_HELP", own(crate::calibre_ui::MANAGE_HELP)),
             ("watches::HELP", own(crate::watches::HELP)),
+            ("stand_pane::HELP", own(crate::app::stand_pane::HELP)),
         ]
     }
 

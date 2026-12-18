@@ -111,7 +111,7 @@ mod settings_previews;
 mod stand_drawing;
 mod stand_find;
 mod stand_pairing;
-mod stand_pane;
+pub(crate) mod stand_pane;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
