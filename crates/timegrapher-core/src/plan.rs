@@ -24,6 +24,7 @@
 //! wind, since a run is one wind (#3272, Norm 246, Hugh 199). They are
 //! different quantities (Norm 175 on #3062, Q5).
 
+pub mod run_down;
 pub mod store;
 pub mod takes;
 pub mod until;
