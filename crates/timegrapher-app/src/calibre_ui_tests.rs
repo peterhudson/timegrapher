@@ -1059,9 +1059,9 @@ fn a_custom_calibres_name_is_kept_on_enter_not_on_each_key() {
 }
 
 /// A name the list already has goes back to the calibre's own on Enter,
-/// saying why under the box; Escape puts back what was typed (#2481).
+/// saying why under the box (#2481).
 #[test]
-fn a_taken_name_or_escape_leaves_the_custom_name_as_it_was() {
+fn a_taken_name_leaves_the_custom_name_as_it_was() {
     let mut c = Calibres::in_memory();
     let name = c.new_custom("");
     let t = Typing::new();
@@ -1072,18 +1072,6 @@ fn a_taken_name_or_escape_leaves_the_custom_name_as_it_was() {
     let said = t.ctx.data(|d| d.get_temp::<String>(taken));
     assert_eq!(said.as_deref(), Some("Omega 8500"));
     assert!(taken_words("Omega 8500").contains("in the list already"));
-    t.type_into(&mut c, &name, "custom name", "Bench 9");
-    t.frame(
-        &mut c,
-        &name,
-        Typing::key(egui::Key::Escape, egui::Modifiers::NONE),
-    );
-    assert_eq!(c.user.custom[0].name, name);
-    t.frame(&mut c, &name, vec![]);
-    assert!(
-        t.ctx.data(|d| d.get_temp::<String>(taken)).is_none(),
-        "typing again, then Escape, takes back the note"
-    );
     // A name kept clears the note.
     t.type_into(&mut c, &name, "custom name", "Bench 9");
     assert!(t.enter(&mut c, &name).renamed.is_some());
@@ -1143,10 +1131,10 @@ fn typing_for_one_custom_calibre_never_renames_another() {
     assert!(note(&b).is_none());
 }
 
-/// The note on a name refused goes when the Name box is typed in again,
-/// and on its own when Escape is pressed (Trevor 82 on #2482).
+/// The note on a name refused goes when the Name box is typed in again
+/// (Trevor 82 on #2482).
 #[test]
-fn the_refused_name_note_goes_on_retyping_or_on_escape_alone() {
+fn the_refused_name_note_goes_on_retyping() {
     let mut c = Calibres::in_memory();
     let name = c.new_custom("");
     let t = Typing::new();
@@ -1161,19 +1149,6 @@ fn the_refused_name_note_goes_on_retyping_or_on_escape_alone() {
     refuse(&mut c);
     t.type_into(&mut c, &name, "custom name", "B");
     assert!(!noted(&t), "typing again takes the note back");
-    t.frame(
-        &mut c,
-        &name,
-        Typing::key(egui::Key::Escape, egui::Modifiers::NONE),
-    );
-    refuse(&mut c);
-    t.frame(
-        &mut c,
-        &name,
-        Typing::key(egui::Key::Escape, egui::Modifiers::NONE),
-    );
-    t.frame(&mut c, &name, vec![]);
-    assert!(!noted(&t), "Escape alone takes the note back");
 }
 
 /// The texts Manage Calibres draws with `name` selected, at 1440 wide.
@@ -1384,28 +1359,11 @@ fn an_emptied_beat_rate_or_lift_box_clears_it_as_0_does() {
     }
 }
 
-/// Escape in a custom calibre's Beat Rate box puts the rate back, and in
-/// a wheel's count box (the blank box the period box shares) puts its
-/// value back, where it cleared or kept what was typed; Return still
-/// keeps it (#2518).
+/// Return in a wheel's count box (the blank box the period box shares)
+/// keeps what was typed, or clears it when emptied (#2518). (Esc is the
+/// E-STOP alone, #3285: it never reaches a box.)
 #[test]
-fn escape_in_a_number_box_puts_back_what_it_had() {
-    for typed in ["0", "21600"] {
-        let mut c = Calibres::in_memory();
-        let name = c.new_custom("Bench 28");
-        let t = Typing::new();
-        t.type_into(&mut c, &name, "custom bph", "28800");
-        t.enter(&mut c, &name);
-        assert_eq!(c.user.custom[0].bph, Some(28800));
-        t.type_into(&mut c, &name, "custom bph", typed);
-        t.frame(
-            &mut c,
-            &name,
-            Typing::key(egui::Key::Escape, egui::Modifiers::NONE),
-        );
-        assert_eq!(c.user.custom[0].bph, Some(28800), "{typed:?}");
-        assert_eq!(kept_balance(&c), [0.25], "{typed:?}");
-    }
+fn return_in_a_blank_box_keeps_what_was_typed() {
     // The blank boxes: a wheel's teeth and period.
     let ctx = egui::Context::default();
     let id = std::cell::Cell::new(None);
@@ -1431,8 +1389,6 @@ fn escape_in_a_number_box_puts_back_what_it_had() {
         out
     };
     for (typed, ended, out) in [
-        ("", egui::Key::Escape, None),
-        ("75", egui::Key::Escape, None),
         ("75", egui::Key::Enter, Some(Some(75))),
         ("", egui::Key::Enter, Some(None)),
     ] {

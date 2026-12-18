@@ -151,7 +151,11 @@ impl TimegrapherApp {
         let here = self.shown_position();
         let mut rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
         let settle = settle_hint(self.bench.session.settle_len());
-        let codes = position_codes(here, self.position_names);
+        // Held by the E-STOP, its line in place of the codes (#3285).
+        let codes = match self.held_here() {
+            true => e_stop::HELD_LINE.to_string(),
+            false => position_codes(here, self.position_names),
+        };
         let ten = self.card_ten();
         // The six buttons' tracks, wrapped to more rows where their codes
         // need it (Hugh 197 on #3254); the card's rows above them shift up.
@@ -493,6 +497,9 @@ impl TimegrapherApp {
         // The six or ten in one pop-up; their keys still pick them. Where
         // the position can't be set (a take on show, a test running),
         // no pop-up: the code beside the picture says it all.
+        if self.held_here() {
+            return self.held_button(ui, rows.controls);
+        }
         if !editable {
             return;
         }
@@ -553,6 +560,15 @@ impl TimegrapherApp {
         sets: &[(&[egui::Rect], &[Position])],
         settle: &str,
     ) -> Option<Position> {
+        // Held by the E-STOP: one red button across them opens All Clear
+        // (#3285).
+        if self.held_here() {
+            let all = (sets.iter())
+                .flat_map(|&(tracks, _)| tracks.iter())
+                .fold(egui::Rect::NOTHING, |a, &t| a.union(t));
+            self.held_button(ui, all);
+            return None;
+        }
         let buttons = sets
             .iter()
             .flat_map(|&(tracks, ps)| position_button_rects(tracks, ps));
@@ -1831,7 +1847,8 @@ impl TimegrapherApp {
             // In the position the card shows: set it there first.
             self.reveal_pane(Pane::Complication);
         } else if kind == NewTake::TestPlan {
-            // A plan set up anew: the run shown before is let go.
+            // A plan set up anew: the run shown before is let go. Its
+            // steps' timings were put back as each ended or it stopped.
             self.bench.test.plan_run = None;
             self.reveal_pane(Pane::TestPlan);
         } else {

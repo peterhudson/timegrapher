@@ -927,6 +927,11 @@ impl Test {
         self.paused = Some(now);
     }
 
+    /// Whether settling and measuring are paused, until Resume.
+    pub fn is_paused(&self) -> bool {
+        self.paused.is_some()
+    }
+
     /// Settle and measure this position again, from `now`.
     pub fn resume(&mut self, now: f64) {
         if let Some(p) = self.paused.take() {

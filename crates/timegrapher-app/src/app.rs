@@ -61,6 +61,7 @@ use new_take::{NewTake, NEW_TAKES};
 mod dialogs;
 mod distributions;
 mod dock;
+mod e_stop;
 mod guided_test;
 mod input_meter;
 mod keeping;
@@ -88,8 +89,9 @@ mod pane_room;
 mod pane_view;
 mod paper_strip;
 mod picks;
+mod plan_cards;
+mod plan_reads;
 mod plan_run;
-mod plan_sheet;
 mod poise_pane;
 pub(crate) mod position;
 mod positions_test;
@@ -728,7 +730,7 @@ const EXPORT_HINT: &str = "Save this pane as a picture: a PNG of it as it is on 
      of its controls.";
 const BRUSH_HINT: &str = "Mark a stretch of the strip as one position, on a take live or \
      opened: pick the position, then drag along the strip. Drag a change of position along \
-     the track to move it. Esc stops painting.";
+     the track to move it.";
 const SAVE_MARKS_HINT: &str = "Save the masked stretches and the positions to the recording's \
      session file, so they come back when it is opened again; nothing else in the file \
      changes. A recording with no session file gets one, which makes its folder a take: \
@@ -1618,6 +1620,10 @@ pub struct TimegrapherApp {
     /// The stands found for Settings › Stations, and the look or wiggle
     /// running (#3030).
     stands: stand_row::Stands,
+    /// The E-STOP holding stands until All Clear (#3285).
+    e_stop: Option<e_stop::EStop>,
+    /// Esc pressed this frame, caught before egui read the input.
+    esc_pressed: bool,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
     /// My List: the Positions Test's own stops, and its sheet (#3062).
@@ -1698,7 +1704,8 @@ impl TimegrapherApp {
         app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
-        app.plans = test_plan_pane::Plans::at(timegrapher_core::plan::store::path());
+        app.plans =
+            test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
         app.stop_cut_short_plans();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
@@ -1726,12 +1733,12 @@ impl TimegrapherApp {
             view: self.first_panes(),
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
-            positions_settle_s: self.bench.session.settle_len(),
+            positions_settle_s: self.plan_timings().0,
             ten_positions: self.bench.test.ten_positions,
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             positions_list: self.bench.test.positions_list,
             my_list: self.my_list.kept(),
-            positions_measure_s: self.bench.test.guided_measure_s,
+            positions_measure_s: self.plan_timings().1,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
             recent_calibres: self.cal.recent.clone(),
@@ -1847,7 +1854,7 @@ impl TimegrapherApp {
 
     /// The Positions Test's settle and measure times, each kept in its
     /// range.
-    fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
+    pub(crate) fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
         self.bench.session.set_settle_s(
             settle_s.clamp(*guided::SETTLE_RANGE.start(), *guided::SETTLE_RANGE.end()),
         );
@@ -1878,6 +1885,8 @@ impl TimegrapherApp {
             position_names: Default::default(),
             stations: vec![Station::default()],
             stands: Default::default(),
+            e_stop: None,
+            esc_pressed: false,
             plans: Default::default(),
             my_list: Default::default(),
             setup_sheet: false,
@@ -2987,14 +2996,6 @@ impl TimegrapherApp {
         egui::TopBottomPanel::bottom("status")
             .frame(bar.inner_margin(egui::Margin::symmetric(14, 5)))
             .show(ctx, |ui| self.status_bar(ui));
-        // Esc puts the tool in hand down: the Position Brush or Mask.
-        if (self.bench.take.brush.is_some() || self.bench.take.masking)
-            && !egui::Popup::is_any_open(ctx)
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.bench.take.brush = None;
-            self.bench.take.masking = false;
-        }
         // The menus' shortcuts, Cmd+1 and Cmd+2 before the bare digits
         // are read.
         for c in menus::MenuCommand::WITH_KEYS {
@@ -3079,8 +3080,15 @@ impl TimegrapherApp {
 }
 
 impl eframe::App for TimegrapherApp {
+    /// Esc is caught here, before egui or any widget reads the input: it
+    /// is the E-STOP and nothing else (#3285).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.catch_esc(raw_input);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::frame_built();
+        self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
         if std::mem::take(&mut self.bench.recording.listen_pending) && !self.running() {
             self.quick_listen(false);
@@ -3132,8 +3140,9 @@ impl eframe::App for TimegrapherApp {
         self.test_keep_dialog(ctx);
         self.stop_test_dialog(ctx);
         self.stand_confirm_dialog(ctx);
+        self.all_clear_dialog(ctx);
         self.stop_plan_dialog(ctx);
-        self.plan_sheet_dialog(ctx);
+        self.delete_plan_dialog(ctx);
         self.choose_positions_dialog(ctx);
         self.my_list_dialog(ctx);
         self.open_ask_dialog(ctx);

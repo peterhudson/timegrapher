@@ -59,7 +59,7 @@ rate.
 
 | Mark | Part | What it does |
 | --- | --- | --- |
-| 1 | **Search every calibre** | Matches a calibre's name, another name for it, or its maker. ⊗ or Esc clears it. |
+| 1 | **Search every calibre** | Matches a calibre's name, another name for it, or its maker. ⊗ or Backspace clears it. |
 | 2 | The matches | ↑ and ↓ move through them; Enter picks the highlighted one. |
 | 3 | **Manage Calibres…** | Opens Settings at Calibres, to add your own or change the Short List. See chapter 24. |
 

@@ -72,9 +72,29 @@ pub(super) struct Running {
     stop_why: Option<String>,
     /// That reason once the stop is noted, for the pane to keep showing.
     stopped_why: Option<String>,
+    /// The app's own Settle and Each Position while a step runs with the
+    /// step's ([`Step::timings`]): put back when it ends, and what the
+    /// settings keep meanwhile (#3272).
+    app_timings: Option<(f64, f64)>,
+    /// The visits the run's rules read, from the steps ended
+    /// ([`plan::next`]'s `reads`, #3272).
+    pub(super) reads: Vec<plan::until::Read>,
+    /// The Cycle under way's: its step, how many spans they were read
+    /// from, and the reads, made again only when a span is added.
+    pub(super) live_reads: Option<(super::plan_reads::LiveKey, Vec<plan::until::Read>)>,
+    /// Continue pressed on the Cycle step until Continue under way.
+    continued: Option<usize>,
 }
 
 impl Running {
+    /// The stand a Hold a Position holds open, turning the watch there.
+    pub(super) fn stand_mut(&mut self) -> Option<&mut stand_turn::TestStand> {
+        match self.doing.as_mut()? {
+            Doing::Hold { stand, .. } => stand.as_mut(),
+            _ => None,
+        }
+    }
+
     /// Whether the plan runs at `now`: a step under way or still to
     /// come, Stop Plan not pressed.
     pub(super) fn runs_at(&self, now: f64) -> bool {
@@ -151,6 +171,15 @@ impl TimegrapherApp {
         if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
             return Some(plan::words::needs_full_wind_hover(i));
         }
+        // A fall with no full-wind visit before it, as its card says
+        // (Hugh 199 on #3272).
+        if let Some(p) = self.plan_picked() {
+            let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
+            let lacking = (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list));
+            if let Some(pos) = lacking {
+                return Some(plan::words::needs_reference(pos, self.position_names));
+            }
+        }
         // A Cycle through My List with no named position to turn to
         // (Hugh 167 on #3114).
         let cycles_list = |p: &plan::Plan| {
@@ -184,6 +213,7 @@ impl TimegrapherApp {
 
     /// [`Self::start_plan`] at `now`, Unix seconds.
     pub(super) fn start_plan_at(&mut self, now: f64) {
+        self.plans_follow_timings();
         if self.ready_test() != Some(NewTake::TestPlan) || self.start_plan_why_not().is_some() {
             return;
         }
@@ -217,6 +247,10 @@ impl TimegrapherApp {
             stopping: None,
             stop_why: None,
             stopped_why: None,
+            app_timings: None,
+            reads: Vec::new(),
+            live_reads: None,
+            continued: None,
             stop_ask: false,
         });
         self.plan_tick_at(now);
@@ -311,7 +345,7 @@ impl TimegrapherApp {
         if let Some(d) = &r.doing {
             return Some(d.step());
         }
-        plan::next(&r.run, plan_clock(), &[]).step()
+        plan::next(&r.run, plan_clock(), &r.reads).step()
     }
 
     /// Follow the plan running on this bench, each frame, shown or not.
@@ -346,7 +380,7 @@ impl TimegrapherApp {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
             Some(Doing::Hold { i, stand, ending }) => self.follow_plan_hold(i, stand, ending, now),
             Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
-            None => match plan::next(&r.run, now, &[]) {
+            None => match plan::next(&r.run, now, &r.reads) {
                 Next::Start(i) => self.begin_plan_step(i, now),
                 Next::Skip { step, mean_deg } => self.skip_plan_step(step, mean_deg, now),
                 _ => {}
@@ -389,8 +423,10 @@ impl TimegrapherApp {
     /// the watch to the first position stops the plan saying why, as for
     /// any step; failing part way, the run goes on where it stopped.
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
-        let met = (self.bench.test.plan_run.as_ref())
-            .is_some_and(|r| plan::next(&r.run, now, &[]) == Next::End(i));
+        let reads = self.plan_reads(now);
+        let met = (self.bench.test.plan_run.as_ref()).is_some_and(|r| {
+            plan::next(&r.run, now, &reads) == Next::End(i) || r.continued == Some(i)
+        });
         if met && self.reserve_running() {
             self.stop_listening();
         }
@@ -571,13 +607,36 @@ impl TimegrapherApp {
         self.reserve_cycle_positions(positions)
     }
 
-    /// The app's Settle and Each Position now: what a step added to a
-    /// plan copies (#3272).
+    /// The app's Settle and Each Position: what a step added to a plan
+    /// copies, and the settings keep; the app's own while a step runs
+    /// with its own (#3272).
     pub(super) fn plan_timings(&self) -> (f64, f64) {
-        (
-            self.bench.session.settle_len(),
-            self.bench.test.guided_measure_s,
-        )
+        (self.bench.test.plan_run.as_ref())
+            .and_then(|r| r.app_timings)
+            .unwrap_or((
+                self.bench.session.settle_len(),
+                self.bench.test.guided_measure_s,
+            ))
+    }
+
+    /// Step `step` about to run: the bench reads its Settle and Each
+    /// Position, the app's kept to put back. A plan never reads the
+    /// app's while it runs (Hugh 199's spec).
+    fn step_timings_on(&mut self, step: &Step) {
+        let app = self.plan_timings();
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.app_timings = Some(app);
+        }
+        let (settle_s, each_s) = step.timings();
+        self.set_positions_times(settle_s, each_s);
+    }
+
+    /// The step over: the app's own Settle and Each Position back.
+    pub(super) fn step_timings_off(&mut self) {
+        let app = (self.bench.test.plan_run.as_mut()).and_then(|r| r.app_timings.take());
+        if let Some((settle_s, each_s)) = app {
+            self.set_positions_times(settle_s, each_s);
+        }
     }
 
     /// Step `i`, a Dynamic Poise due with the verticals at `mean_deg`,
@@ -603,6 +662,7 @@ impl TimegrapherApp {
     /// its stand turning the watch through its positions.
     fn run_plan_step(&mut self, i: usize, step: Step, now: f64) {
         let held = step.holds();
+        self.step_timings_on(&step);
         match step {
             Step::PositionsTest { wind, .. } => {
                 let half = match wind {
@@ -628,7 +688,8 @@ impl TimegrapherApp {
                     return self.stop_plan_at(now);
                 };
                 self.card_turn_stops();
-                let mut s = stand_turn::TestStand::open(id, self.position_names);
+                let mut s =
+                    self.held_if_stopped(stand_turn::TestStand::open(id, self.position_names));
                 s.turn(p.core().into());
                 self.plan_doing(Doing::Hold {
                     i,
@@ -649,10 +710,7 @@ impl TimegrapherApp {
     /// The stand turning the watch to this bench's plan's Hold a
     /// Position, if one is.
     pub(super) fn plan_test_stand(&mut self) -> Option<&mut stand_turn::TestStand> {
-        match self.bench.test.plan_run.as_mut()?.doing.as_mut()? {
-            Doing::Hold { stand, .. } => stand.as_mut(),
-            _ => None,
-        }
+        self.bench.test.plan_run.as_mut()?.stand_mut()
     }
 
     fn plan_doing(&mut self, d: Doing) {
@@ -710,7 +768,9 @@ impl TimegrapherApp {
     /// [`Self::end_plan_step`], ended because the watch stopped where
     /// `last_beat` (unix seconds) gives its last beat.
     fn end_plan_step_as(&mut self, i: usize, now: f64, last_beat: Option<f64>) {
+        self.keep_step_reads(i, now);
         let take = self.plan_take_name();
+        self.step_timings_off();
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
@@ -781,6 +841,10 @@ impl TimegrapherApp {
             return;
         };
         let Some(now) = r.stopping.take() else {
+            return;
+        };
+        self.step_timings_off();
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
         let at = utc_of(now);
@@ -890,11 +954,43 @@ impl TimegrapherApp {
         }
     }
 
-    /// The status bar's words while a plan runs: core's, naming the step.
+    /// The status bar's words while a plan runs: core's, naming the step,
+    /// then what it waits for.
     pub(super) fn plan_status(&self) -> Option<String> {
         let i = self.plan_step()?;
         let r = self.bench.test.plan_run.as_ref()?;
-        Some(plan::words::status_bar(&r.run, &r.watch, i))
+        let status = plan::words::status_bar(&r.run, &r.watch, i);
+        Some(match self.plan_waits() {
+            Some((waits, _)) => format!("{status} · {waits}"),
+            None => status,
+        })
+    }
+
+    /// What the Cycle step under way waits for, in core's words ("Step 2
+    /// waits: the verticals average 196°, Poise starts at 190°"), and
+    /// whether it waits for Continue.
+    pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())?;
+        let live = r.live_reads.as_ref().map(|(_, v)| v.as_slice());
+        let reads: Vec<_> = r.reads.iter().chain(live.unwrap_or(&[])).copied().collect();
+        let names = self.position_names;
+        let words = plan::words::waiting(&r.run, i, &reads, plan_clock(), names)?;
+        let waits = r.run.plan.steps[i].until() == Some(plan::Until::Continue);
+        Some((words, waits && r.continued != Some(i)))
+    }
+
+    /// Continue: the Cycle step until Continue under way ends, and the
+    /// plan goes on.
+    pub(super) fn plan_continue(&mut self) {
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none());
+        let waits = i.and_then(|i| r.run.plan.steps[i].until()) == Some(plan::Until::Continue);
+        if waits {
+            r.continued = i;
+        }
     }
 
     /// Step `i`'s length where the app knows it before it ends: a guided

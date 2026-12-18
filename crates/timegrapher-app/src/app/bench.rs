@@ -258,8 +258,9 @@ impl TimegrapherApp {
     /// Measure, Ten Positions and Average Over set now. Returns where it
     /// sits.
     fn push_bench(&mut self, mut b: Bench) -> usize {
-        b.session.set_settle_s(self.bench.session.settle_len());
-        b.test.guided_measure_s = self.bench.test.guided_measure_s;
+        let (settle_s, each_s) = self.plan_timings();
+        b.session.set_settle_s(settle_s);
+        b.test.guided_measure_s = each_s;
         b.test.ten_positions = self.bench.test.ten_positions;
         b.test.reserve_positions = self.bench.test.reserve_positions.clone();
         let average_s = self.bench.take.average_s;

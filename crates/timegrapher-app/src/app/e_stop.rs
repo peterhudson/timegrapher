@@ -1,0 +1,667 @@
+//! The E-STOP and All Clear (#3285, Hugh 200's spec, issuecomment-7824886198).
+//!
+//! **The stop.** Esc, from anywhere in the app, is caught once a frame
+//! before egui or any widget reads the input ([`catch_esc`], from
+//! `raw_input_hook`), so no dialog, menu or field ever gets it. It stops
+//! every servo stand on every station at once: a move under way stops
+//! where the stand is, its torque off, as core's stop leaves it (Hugh 200,
+//! issuecomment-7824951005), and no move starts on a held stand until All
+//! Clear. Each held stand's servos are read back; one that can't be read
+//! is "Not known", and can't be resumed before Set Up. Esc with no stand
+//! paired anywhere does nothing, and Esc never resumes anything.
+//!
+//! **While held.** Every take keeps recording. Nothing heard from the
+//! stop until All Clear counts for any position: the stretch is masked
+//! in the take, as a card turn is (#3265). A Positions Test or Dynamic
+//! Poise measuring on a held stand pauses. The status bar shows a red
+//! chip, and the station's Current Position card says so, each opening
+//! the All Clear sheet.
+//!
+//! **All Clear.** One row per held station, ticked unless its stand
+//! isn't known. Resume finishes each ticked stand's interrupted turn
+//! (asking first whether it matches its drawing, where core lost track
+//! of it), and its test settles and measures that position again.
+//! Unticked stands stay held. Giving a test or a plan step its measuring
+//! time back is the next step of #3285; this one starts the position's
+//! settle and measure again.
+
+use super::stand_turn::{HeldAt, TestStand};
+use super::*;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use timegrapher_core::plan;
+use timegrapher_core::stand::pairing::StandId;
+
+/// The held station's Current Position card, under its name, and the
+/// Stand pane's state line.
+pub(crate) const HELD_LINE: &str = "Held by E-STOP";
+/// The held station's Current Position card, in place of its buttons.
+pub(crate) const HELD_BUTTON: &str = "Held · All Clear…";
+/// The sheet's title.
+pub(crate) const TITLE: &str = "All Clear";
+/// The sheet's foot line.
+pub(crate) const FOOT: &str =
+    "Each stand finishes or repeats its turn, settles, then its test goes on.";
+/// A row whose station has nothing running.
+pub(crate) const FREE: &str = "Free listen: nothing to resume";
+/// Where a stand is when it couldn't be read back.
+pub(crate) const NOT_KNOWN: &str = "Not known";
+/// The sheet's buttons.
+pub(crate) const KEEP_ALL: &str = "Keep All Held";
+/// Set Up, on a row whose stand isn't known.
+pub(crate) const SET_UP: &str = "Set Up…";
+
+/// The status bar's chip: "E-STOP: 2 stands held · All Clear…".
+pub(crate) fn chip(n: usize) -> String {
+    let stands = if n == 1 { "stand" } else { "stands" };
+    format!("E-STOP: {n} {stands} held · All Clear…")
+}
+
+/// The sheet's line under its title, the stop at `at`, local time.
+pub(crate) fn stopped_line(at: &str) -> String {
+    format!(
+        "Stopped at {at} by Esc. Each stand stopped where it was and won't move until it's \
+         resumed. Untick any stand to keep it held."
+    )
+}
+
+/// The default button: "Resume 2 Stands".
+pub(crate) fn resume_button(n: usize) -> String {
+    let stands = if n == 1 { "Stand" } else { "Stands" };
+    format!("Resume {n} {stands}")
+}
+
+/// A row's red line when its stand isn't known: its fault, in core's
+/// words.
+pub(crate) fn unknown_line(why: &str) -> String {
+    format!("The stand couldn't be read back ({why}). Set Up first")
+}
+
+/// Where a stand stopped part way: "Between 6 Down and 9 Down".
+pub(crate) fn between(from: &str, to: &str) -> String {
+    format!("Between {from} and {to}")
+}
+
+/// Whether the raw input holds Esc pressed, and take every Esc out of it
+/// first (#3285): egui, its dialogs, menus, fields and drags never see
+/// it, so the E-STOP is its only job.
+pub(crate) fn catch_esc(raw: &mut egui::RawInput) -> bool {
+    let mut pressed = false;
+    raw.events.retain(|e| match e {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            pressed: p,
+            ..
+        } => {
+            pressed |= *p;
+            false
+        }
+        _ => true,
+    });
+    pressed
+}
+
+/// An E-STOP holding stands, until each is given the All Clear.
+pub(crate) struct EStop {
+    /// When it stopped, local time ("14:32").
+    pub(super) at: String,
+    /// One row per held station, in station order.
+    pub(super) rows: Vec<Row>,
+    /// The All Clear sheet is open.
+    pub(super) open: bool,
+    /// Set Up was open last frame: as it closes, each stand not known is
+    /// read back again (Walter 253 on #3289).
+    set_up_open: bool,
+}
+
+/// A held station on the All Clear sheet.
+pub(crate) struct Row {
+    pub(super) station: usize,
+    /// Ticked to resume.
+    pub(super) tick: bool,
+    /// Its stand read back where it stopped, when nothing of a test's
+    /// held it open: under way, or done (`Err` with why it couldn't be).
+    read: Option<Read>,
+}
+
+/// A stand's read-back when no test had it open.
+enum Read {
+    Reading(Receiver<Result<(), String>>),
+    Done(Result<(), String>),
+}
+
+/// What a row says, worked out from what the station's bench does.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowWords {
+    pub(crate) name: String,
+    /// Where the stand is.
+    pub(crate) at: String,
+    /// What resumes, or the red line when the stand isn't known.
+    pub(crate) resumes: String,
+    /// False when the stand isn't known: it can't be ticked.
+    pub(crate) known: bool,
+}
+
+/// Read stand `id`'s servos back where it is, on a thread of its own: it
+/// moves nothing. In a test on this thread, the test's stand.
+fn read_back(
+    id: StandId,
+    names: timegrapher_core::position_names::PositionNames,
+) -> Receiver<Result<(), String>> {
+    let (tx, rx) = mpsc::channel();
+    #[cfg(test)]
+    if let Some(open) = super::stand_turn::tests::OPENER.with(|o| o.borrow().clone()) {
+        let _ = tx.send(open().and_then(|mut s| s.pose().map(|_| ())));
+        return rx;
+    }
+    let _ = std::thread::Builder::new()
+        .name("stand read back".into())
+        .spawn(move || {
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let read = timegrapher_core::stand::turn::Turner::open(&id, stop, names)
+                .and_then(|mut t| t.pose().map(|_| ()));
+            let _ = tx.send(read);
+        });
+    rx
+}
+
+/// Now, local time, as the sheet says when it stopped.
+fn local_now() -> String {
+    chrono::Local::now().format("%H:%M").to_string()
+}
+
+/// egui's memory key for a press on the card's Held button this frame.
+fn open_id() -> egui::Id {
+    egui::Id::new("all clear open")
+}
+
+impl TimegrapherApp {
+    /// Take Esc out of `raw` before egui reads it, noting it pressed.
+    pub(super) fn catch_esc(&mut self, raw: &mut egui::RawInput) {
+        self.esc_pressed |= catch_esc(raw);
+    }
+
+    /// At the frame's start: the E-STOP, when Esc was pressed, and each
+    /// held bench's span kept open.
+    pub(super) fn e_stop_if_pressed(&mut self) {
+        if std::mem::take(&mut self.esc_pressed) {
+            self.e_stop();
+        }
+        if self.e_stop.is_some() {
+            for b in 0..self.bench_count() {
+                self.with_bench(b, |a| a.held_span());
+            }
+        }
+    }
+
+    /// While this bench's station is held and listening, the held span is
+    /// open, from the press or from when listening began, and the
+    /// watch's settling goes on through it: nothing heard counts until
+    /// All Clear (Norm 247 on #3289).
+    fn held_span(&mut self) {
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        let Some(now) = now.filter(|_| self.held_here() && self.running()) else {
+            return;
+        };
+        if self.bench.test.e_stop_from.is_none() {
+            self.bench.test.e_stop_from = Some(now);
+            if self.settles_now() {
+                self.bench.session.start_settle(now);
+            }
+        }
+        self.held_settling(Some(now));
+    }
+
+    /// Listening stops while held: the held span closes at the take's
+    /// end, masked, so the take is saved without it; listening again
+    /// opens a new one (Norm 247 on #3289).
+    pub(super) fn close_held_span(&mut self) {
+        let from = self.bench.test.e_stop_from.take();
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        self.mask_turn(from, now);
+    }
+
+    /// Esc pressed (#3285): every servo stand on every station stops where
+    /// it is and is held until All Clear. With no stand paired anywhere,
+    /// nothing happens.
+    pub(super) fn e_stop(&mut self) {
+        let paired: Vec<usize> = (0..self.stations.len())
+            .filter(|&i| self.stations[i].stand.is_some())
+            .collect();
+        // Set Up's jog or Try It move stops too.
+        if let Some(s) = self.stands.setup.as_mut() {
+            s.let_go();
+        }
+        if paired.is_empty() {
+            return;
+        }
+        applog::info("E-STOP: every stand stopped and held");
+        for b in 0..self.bench_count() {
+            self.with_bench(b, |a| a.hold_bench());
+        }
+        let names = self.position_names;
+        let e = self.e_stop.get_or_insert_with(|| EStop {
+            at: local_now(),
+            rows: Vec::new(),
+            open: false,
+            set_up_open: false,
+        });
+        for i in paired {
+            if e.rows.iter().any(|r| r.station == i) {
+                continue;
+            }
+            e.rows.push(Row {
+                station: i,
+                tick: true,
+                read: None,
+            });
+        }
+        e.rows.sort_by_key(|r| r.station);
+        // A stand no test holds open is read back on its own.
+        let open: Vec<usize> = (0..self.bench_count())
+            .filter_map(|b| {
+                self.with_bench(b, |a| (a.held_stand_open()).then_some(a.bench.station))
+            })
+            .flatten()
+            .collect();
+        let stations: Vec<(usize, StandId)> = (self.e_stop.iter())
+            .flat_map(|e| &e.rows)
+            .filter(|r| r.read.is_none() && !open.contains(&r.station))
+            .filter_map(|r| Some((r.station, self.stations[r.station].stand.clone()?)))
+            .collect();
+        for (i, id) in stations {
+            let rx = read_back(id, names);
+            if let Some(r) = self.e_stop_row_mut(i) {
+                r.read = Some(Read::Reading(rx));
+            }
+        }
+    }
+
+    fn e_stop_row_mut(&mut self, station: usize) -> Option<&mut Row> {
+        (self.e_stop.as_mut()?.rows.iter_mut()).find(|r| r.station == station)
+    }
+
+    /// Whether the E-STOP holds station `i`'s stand.
+    pub(super) fn e_stop_holds(&self, i: usize) -> bool {
+        (self.e_stop.iter()).any(|e| e.rows.iter().any(|r| r.station == i))
+    }
+
+    /// Whether the E-STOP holds this bench's station's stand.
+    pub(super) fn held_here(&self) -> bool {
+        !self.bench.take_only && self.e_stop_holds(self.bench.station)
+    }
+
+    /// Every stand this bench's tests, run, plan or card hold open.
+    fn bench_stands(&mut self) -> Vec<&mut TestStand> {
+        let test = &mut self.bench.test;
+        let mut v: Vec<&mut TestStand> = Vec::new();
+        v.extend(test.stand.as_mut());
+        v.extend(test.card_turn.as_mut().map(|t| t.stand_mut()));
+        v.extend((test.reserve_stand.as_mut()).and_then(|r| r.stand_mut()));
+        v.extend(test.plan_run.as_mut().and_then(|r| r.stand_mut()));
+        v
+    }
+
+    /// Whether a stand of this bench's is open, the E-STOP's read-back
+    /// coming from its thread.
+    fn held_stand_open(&mut self) -> bool {
+        !self.bench_stands().is_empty()
+    }
+
+    /// A stand just opened for this bench: held at once while the E-STOP
+    /// holds its station, so it turns nothing before All Clear.
+    pub(super) fn held_if_stopped(&self, mut s: TestStand) -> TestStand {
+        if self.held_here() {
+            s.hold();
+        }
+        s
+    }
+
+    /// The E-STOP on this bench: each stand it holds open stops and is
+    /// held; a test measuring pauses. The held span opens the same frame
+    /// ([`Self::held_span`]).
+    fn hold_bench(&mut self) {
+        if self.bench.take_only || self.stations[self.bench.station].stand.is_none() {
+            return;
+        }
+        for s in self.bench_stands() {
+            s.hold();
+        }
+        // The card's turn no longer goes on: the status bar says so
+        // (Walter 253 on #3289).
+        if self.bench.test.card_turn.is_some() {
+            self.info_msg(HELD_LINE.into());
+        }
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        let Some(t) = self.bench.test.guided.as_mut() else {
+            return;
+        };
+        if t.stand_moving || t.is_paused() || t.readings.is_some() {
+            return;
+        }
+        if let Some(now) = now {
+            t.pause(now);
+            self.bench.test.e_stop_paused = true;
+        }
+    }
+
+    /// All Clear on this bench: its stands go on, a test it paused
+    /// settles and measures that position again, and the held stretch is
+    /// masked. A turn still to finish settles the watch at its arrival;
+    /// otherwise it settles from now, with a break (Norm 247 on #3289).
+    fn clear_bench(&mut self) {
+        let turning = self.bench_held_at().is_some_and(|h| h.to.is_some());
+        for s in self.bench_stands() {
+            s.release();
+        }
+        // The card's turn goes on, and the status bar says so again.
+        let going = (self.bench.test.card_turn.as_ref()).and_then(|t| t.going_to());
+        let held = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
+        if let (Some(p), true) = (going, held) {
+            self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
+        }
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        let from = self.bench.test.e_stop_from.take();
+        self.mask_turn(from, now);
+        if let (Some(from), Some(now)) = (from, now) {
+            if !turning && self.settles_now() {
+                self.bench.session.settle_after_turn(from, now);
+                self.bench.take.rev.breaks += 1;
+            }
+        }
+        if std::mem::take(&mut self.bench.test.e_stop_paused) {
+            if let (Some(t), Some(now)) = (self.bench.test.guided.as_mut(), now) {
+                t.resume(now);
+            }
+        }
+    }
+
+    /// The stretch the strip hatches as held now: from the E-STOP to
+    /// what is heard, while this bench's station is held.
+    pub(super) fn e_stop_masked(&self) -> Option<(f64, f64)> {
+        let from = self.bench.test.e_stop_from?;
+        let now = self.bench.recording.live.as_ref()?.duration_s();
+        (now > from).then_some((from, now))
+    }
+
+    /// Take in the read-backs that have come.
+    fn e_stop_follow(&mut self) {
+        let names = self.position_names;
+        let set_up = self.stands.setup.is_some();
+        let stands: Vec<Option<StandId>> =
+            (self.stations.iter()).map(|s| s.stand.clone()).collect();
+        let Some(e) = self.e_stop.as_mut() else {
+            return;
+        };
+        let closed = std::mem::replace(&mut e.set_up_open, set_up) && !set_up;
+        for r in &mut e.rows {
+            // Set Up closed: a stand not known is read back again
+            // (Walter 253 on #3289).
+            let unknown = matches!(r.read, Some(Read::Done(Err(_))));
+            if closed && unknown {
+                if let Some(Some(id)) = stands.get(r.station) {
+                    r.read = Some(Read::Reading(read_back(id.clone(), names)));
+                    r.tick = true;
+                }
+            }
+            if let Some(Read::Reading(rx)) = &r.read {
+                match rx.try_recv() {
+                    Ok(done) => r.read = Some(Read::Done(done)),
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => {
+                        r.read = Some(Read::Done(Err("it stopped answering".into())))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where the held stand of this bench's station is, read back by the
+    /// thread of a stand it holds open: the first that has answered.
+    fn bench_held_at(&mut self) -> Option<HeldAt> {
+        self.bench_stands()
+            .into_iter()
+            .find_map(|s| s.held_at.as_deref().cloned())
+    }
+
+    /// What resumes on this bench at All Clear.
+    fn resumes_words(&self, to: Option<&str>) -> String {
+        let names = self.position_names;
+        let finishes = |name: &str| match to {
+            Some(to) => format!("{name}: finishes the turn to {to}, then settles"),
+            None => format!(
+                "{name}: settles at {} and measures it again",
+                self.shown_position().name_in(names)
+            ),
+        };
+        if let Some(r) = self.bench.test.plan_run.as_ref() {
+            if let Some(i) = self.plan_step() {
+                let steps = &r.run.plan.steps;
+                let short = steps.get(i).map_or("", plan::words::step_name);
+                return format!(
+                    "{}, step {} of {}: {short}",
+                    plan::words::TEST_PLAN,
+                    i + 1,
+                    steps.len()
+                );
+            }
+        }
+        if let Some(t) = self
+            .bench
+            .test
+            .guided
+            .as_ref()
+            .filter(|_| self.guided_running())
+        {
+            return finishes(t.kind.name());
+        }
+        if self.reserve_running() {
+            return finishes("Power Reserve Test");
+        }
+        match to {
+            Some(to) => format!("Current Position: finishes the turn to {to}"),
+            None => FREE.to_string(),
+        }
+    }
+
+    /// Row `row`'s words, from what station's bench does and where its
+    /// stand was read back.
+    fn row_words(&mut self, row: usize) -> Option<RowWords> {
+        let names = self.position_names;
+        let e = self.e_stop.as_ref()?;
+        let r = e.rows.get(row)?;
+        let station = r.station;
+        let read = match &r.read {
+            Some(Read::Done(d)) => Some(d.clone()),
+            _ => None,
+        };
+        let name = self.station_title(station);
+        let bench = (0..self.bench_count())
+            .find(|&b| self.with_bench(b, |a| a.bench.listens_for(station)) == Some(true));
+        let words = |a: &mut Self| {
+            let held = a.bench_held_at();
+            // A card's turn opens its stand afresh, the card already at
+            // the turn's end: it began where the card's turn last was.
+            let was =
+                (a.bench.test.card_turn.as_ref()).map_or_else(|| a.shown_position(), |t| t.at());
+            let here = was.name_in(names).to_string();
+            let read = held.as_ref().map(|h| h.read.clone()).or(read.clone());
+            let to = held
+                .as_ref()
+                .and_then(|h| h.to.as_ref())
+                .map(|s| s.words_in(names));
+            let from = (held.as_ref().and_then(|h| h.from.as_ref())).map(|s| s.words_in(names));
+            let at = match (&read, &to) {
+                (Some(Err(_)), _) => NOT_KNOWN.to_string(),
+                (_, Some(to)) => between(from.as_deref().unwrap_or(&here), to),
+                (_, None) => from.unwrap_or(here),
+            };
+            let resumes = match &read {
+                Some(Err(why)) => unknown_line(why),
+                _ => a.resumes_words(to.as_deref()),
+            };
+            let known = !matches!(read, Some(Err(_)));
+            (at, resumes, known)
+        };
+        let (at, resumes, known) = match bench {
+            Some(b) => self.with_bench(b, words)?,
+            None => match read {
+                Some(Err(why)) => (NOT_KNOWN.to_string(), unknown_line(&why), false),
+                _ => (String::new(), FREE.to_string(), true),
+            },
+        };
+        Some(RowWords {
+            name,
+            at,
+            resumes,
+            known,
+        })
+    }
+
+    /// All Clear pressed: each ticked station's stand resumes; unticked
+    /// ones stay held, and so does the chip while any is.
+    pub(super) fn all_clear(&mut self) {
+        let Some(e) = self.e_stop.as_mut() else {
+            return;
+        };
+        let go: Vec<usize> = (e.rows.iter())
+            .filter(|r| r.tick)
+            .map(|r| r.station)
+            .collect();
+        e.rows.retain(|r| !r.tick);
+        if e.rows.is_empty() {
+            self.e_stop = None;
+        } else if let Some(e) = self.e_stop.as_mut() {
+            e.open = false;
+        }
+        applog::info(&format!("All Clear: {} stands resume", go.len()));
+        for b in 0..self.bench_count() {
+            self.with_bench(b, |a| {
+                if !a.bench.take_only && go.contains(&a.bench.station) {
+                    a.clear_bench();
+                }
+            });
+        }
+    }
+
+    /// The card's Held button, pressed: the All Clear sheet opens.
+    pub(super) fn held_button(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let pal = theme::pal(ui);
+        let button = egui::Button::new(RichText::new(HELD_BUTTON).color(Color32::WHITE))
+            .fill(pal.bad)
+            .corner_radius(theme::CONTROL_RADIUS);
+        if ui.put(rect, button).on_hover_text(HELD_LINE).clicked() {
+            ui.data_mut(|d| d.insert_temp(open_id(), true));
+        }
+    }
+
+    /// The status bar's red chip while any stand is held; clicked, the
+    /// All Clear sheet opens.
+    pub(super) fn e_stop_chip(&mut self, ui: &mut egui::Ui) {
+        let Some(e) = self.e_stop.as_mut() else {
+            return;
+        };
+        let pal = theme::pal(ui);
+        let text = RichText::new(chip(e.rows.len())).color(Color32::WHITE);
+        let chip = egui::Button::new(text)
+            .fill(pal.bad)
+            .corner_radius(theme::CONTROL_RADIUS);
+        if ui.add(chip).clicked() {
+            e.open = true;
+        }
+    }
+
+    /// The All Clear sheet, while open; and each frame, the read-backs
+    /// taken in.
+    pub(super) fn all_clear_dialog(&mut self, ctx: &egui::Context) {
+        self.e_stop_follow();
+        let pressed = ctx.data_mut(|d| d.remove_temp::<bool>(open_id()));
+        let Some(e) = self.e_stop.as_mut() else {
+            return;
+        };
+        e.open |= pressed == Some(true);
+        if !e.open {
+            return;
+        }
+        let at = e.at.clone();
+        let n = e.rows.len();
+        let words: Vec<RowWords> = (0..n).filter_map(|r| self.row_words(r)).collect();
+        let Some(e) = self.e_stop.as_mut() else {
+            return;
+        };
+        // A stand not known can't be ticked.
+        for (r, w) in e.rows.iter_mut().zip(&words) {
+            r.tick &= w.known;
+        }
+        let mut choice = None;
+        let mut set_up = None;
+        let modal = theme::sheet(egui::Id::new("all clear")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new(TITLE).font(theme::semibold(15.0)));
+            ui.add(egui::Label::new(stopped_line(&at)).wrap());
+            ui.add_space(6.0);
+            for (r, w) in e.rows.iter_mut().zip(&words) {
+                ui.horizontal(|ui| {
+                    ui.add_enabled(w.known, egui::Checkbox::without_text(&mut r.tick));
+                    ui.label(RichText::new(&w.name).strong());
+                    ui.label(&w.at);
+                });
+                ui.indent(("all clear row", r.station), |ui| {
+                    let pal = theme::pal(ui);
+                    let line = RichText::new(&w.resumes).size(12.0);
+                    match w.known {
+                        true => ui.label(line.color(pal.text_secondary)),
+                        false => ui.label(line.color(pal.bad)),
+                    };
+                    if !w.known && ui.button(SET_UP).clicked() {
+                        set_up = Some(r.station);
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(FOOT).wrap());
+            ui.add_space(8.0);
+            let ticked = e.rows.iter().filter(|r| r.tick).count();
+            let resume = resume_button(ticked);
+            choice = theme::dialog_buttons(
+                ui,
+                &[
+                    DialogButton::new(theme::Role::Cancel, KEEP_ALL, ""),
+                    DialogButton::new(theme::Role::Default, &resume, "")
+                        .enabled_unless(ticked > 0, "Tick a stand to resume"),
+                ],
+            );
+        });
+        // A click outside keeps them all held, as Keep All Held.
+        if choice == Some(0) || (choice.is_none() && modal.should_close()) {
+            e.open = false;
+        }
+        if choice == Some(1) {
+            self.all_clear();
+        }
+        if let Some(i) = set_up {
+            if let Some(e) = self.e_stop.as_mut() {
+                e.open = false;
+            }
+            self.open_settings(Tab::Stations);
+            self.set_up_stand(ctx, i);
+        }
+    }
+}
+
+/// A frame of `draw` with `raw`, its Esc caught first and the E-STOP
+/// run, as `raw_input_hook` and `update` do in the app.
+#[cfg(test)]
+pub(crate) fn esc_frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    mut raw: egui::RawInput,
+    mut draw: impl FnMut(&mut TimegrapherApp, &egui::Context),
+) -> egui::FullOutput {
+    app.catch_esc(&mut raw);
+    app.e_stop_if_pressed();
+    ctx.run(raw, |ctx| draw(app, ctx))
+}
+
+#[cfg(test)]
+#[path = "e_stop_tests.rs"]
+pub(crate) mod tests;

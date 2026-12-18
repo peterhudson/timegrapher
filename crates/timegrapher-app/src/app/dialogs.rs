@@ -418,8 +418,7 @@ impl TimegrapherApp {
             ui.add_space(8.0);
             (done, later) = setup_sheet_buttons(ui);
         });
-        // Esc presses Not Now; Modal::should_close leaves it to an open
-        // drop-down first.
+        // A click outside presses Not Now.
         if modal.should_close() {
             later = true;
         }
@@ -1147,7 +1146,7 @@ impl TimegrapherApp {
 }
 
 /// A yes/no sheet's answer: the button picked, or No once the sheet is
-/// closed any other way (Escape or a click outside it).
+/// closed any other way (a click outside it).
 pub(super) fn yes_no<R>(choice: Option<bool>, modal: &egui::ModalResponse<R>) -> Option<bool> {
     choice.or_else(|| modal.should_close().then_some(false))
 }
