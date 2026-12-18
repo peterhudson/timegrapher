@@ -118,6 +118,9 @@ pub(super) struct GuidedTest {
     /// The test plan started on this bench, from Start Plan until another
     /// is set up (#3062, A4).
     pub(super) plan_run: Option<plan_run::Running>,
+    /// The run's takes read as one run-down, from Open Run-Down until
+    /// another take or plan is set up (#3272).
+    pub(super) run_down: Option<super::run_down_view::RunDownView>,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -170,6 +173,7 @@ impl Default for GuidedTest {
             card_turn: None,
             e_stop_from: None,
             plan_run: None,
+            run_down: None,
         }
     }
 }

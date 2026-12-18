@@ -712,6 +712,19 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
     }
 }
 
+/// The Power Reserve results kept in the take folder `dir`: none where
+/// it holds no [`FILE`]; a file there that can't be read or parsed is an
+/// error in words, as opening the take says it (Felix 66 on #3295).
+pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
+    let why =
+        |e: &dyn std::fmt::Display| format!("This take's Power Reserve results can't be read: {e}");
+    match std::fs::read_to_string(dir.join(FILE)) {
+        Ok(text) => Results::from_json(&text).map(Some).map_err(|e| why(&e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(why(&e)),
+    }
+}
+
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
 fn is_zero(v: &f64) -> bool {
     *v == 0.0

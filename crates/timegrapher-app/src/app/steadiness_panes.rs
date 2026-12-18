@@ -175,6 +175,10 @@ impl TimegrapherApp {
     /// [`Self::isochronism_shown`]: only for a run-down turned through
     /// positions on a stand (#3062), while it is on the bench.
     pub(super) fn iso_positions_shown(&self) -> Option<&[PositionIsochronism]> {
+        // A plan run's run-down open: its takes' own, joined (#3272).
+        if let Some(s) = self.run_down_read() {
+            return Some(&s.read.by_position);
+        }
         // Only while the bench has such a run: an answer read for one
         // that is gone is not shown.
         self.reserve_visits()?;
@@ -541,6 +545,12 @@ impl TimegrapherApp {
     pub(super) fn isochronism_pane(&mut self, ui: &mut egui::Ui) {
         self.update_steady(ui.ctx());
         let pal = theme::pal(ui);
+        // A plan run's run-down says it is the joined run, and which takes
+        // it leaves out (Hugh 199 on #3295).
+        for (i, l) in self.run_down_iso_lines().into_iter().flatten().enumerate() {
+            let color = if i == 0 { pal.text } else { pal.text_secondary };
+            ui.add(egui::Label::new(theme::caption(&l).color(color)).wrap());
+        }
         if let Some(read) = self.iso_positions_shown() {
             let rows: Vec<_> = read
                 .iter()

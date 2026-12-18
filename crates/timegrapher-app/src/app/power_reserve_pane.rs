@@ -87,14 +87,23 @@ impl TimegrapherApp {
     pub(super) fn reserve_settings(&mut self, ui: &mut egui::Ui) {
         let running = self.reserve_running();
         // With a stand, a Positions menu (#3062, pick 2A); without one,
-        // the run's one position, as before.
-        if self.station().stand.is_some() {
-            self.reserve_positions_menu(ui, running);
-        } else {
-            self.reserve_position_line(ui, running);
+        // the run's one position, as before. Not over a run-down, whose
+        // takes ran where the plan turned them (Hugh 199 on #3295).
+        if self.reserve_positions_shown() {
+            if self.station().stand.is_some() {
+                self.reserve_positions_menu(ui, running);
+            } else {
+                self.reserve_position_line(ui, running);
+            }
+            theme::bar_gap(ui);
         }
-        theme::bar_gap(ui);
         self.reserve_keep_and_start(ui, running);
+    }
+
+    /// Whether the toolbar names the positions a test would run in: not
+    /// while a run-down is open, reading or read.
+    pub(super) fn reserve_positions_shown(&self) -> bool {
+        self.bench.test.run_down.is_none()
     }
 
     /// Without a stand, the toolbar's line naming the one position the
@@ -868,6 +877,9 @@ impl TimegrapherApp {
 
     /// The Power Reserve pane: the run so far, or its result.
     pub(super) fn reserve_pane(&mut self, ui: &mut egui::Ui) {
+        if self.run_down_pane(ui) {
+            return;
+        }
         let free = if self.bench.test.reserve.is_none() {
             self.reserve_takes_dir().ok().and_then(|d| {
                 let have = reserve::free_bytes(&d)?;
