@@ -803,9 +803,9 @@ fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
 
 /// The stand's state for the card's line and the Stand pane, one rule
 /// (Vernon 360 on #3290): a set-up stand nothing has turned yet this run
-/// isn't known; once a turn arrives it holds the watch; but once a pick
-/// finds it unplugged it never moved there, so where it is isn't known:
-/// the card shows no line and the pane says so, drawing nothing.
+/// isn't known; once a turn arrives it holds the watch; once a pick finds
+/// it unplugged, it is not connected: the card shows no line and the
+/// pane says so, drawing nothing.
 #[test]
 fn an_unplugged_stand_is_not_known_to_hold_the_watch() {
     let log = Log::default();
@@ -825,22 +825,27 @@ fn an_unplugged_stand_is_not_known_to_hold_the_watch() {
     );
     app.stands.lister = |_| Vec::new();
     app.pick_position(Position::CrownDown);
-    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
+    assert_eq!(
+        app.stand_doing(),
+        Some(position_card::StandDoing::NotConnected)
+    );
     assert_eq!(app.position_sub_line(), None);
+    let texts = pane_texts(&mut app, &ctx);
+    assert!(texts.iter().any(|t| t == "Not connected"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
+}
+
+/// The texts one frame of the Stand pane draws.
+fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context) -> Vec<String> {
     let out = ctx.run(Default::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| app.stand_pane(ui));
     });
-    let texts: Vec<String> = (out.shapes.iter())
+    (out.shapes.iter())
         .filter_map(|c| match &c.shape {
             egui::Shape::Text(t) => Some(t.galley.text().to_string()),
             _ => None,
         })
-        .collect();
-    assert!(
-        texts.iter().any(|t| t == "Not known until Set Up"),
-        "{texts:?}"
-    );
-    assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
+        .collect()
 }
 
 /// A card turn that fails leaves the stand where nobody knows; the next
@@ -859,4 +864,29 @@ fn a_failed_turn_leaves_the_stand_not_known() {
     follow_until_let_go(&mut app, Some(now));
     assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
     assert_eq!(app.position_sub_line(), None);
+    // Set up, its turn failed (Hugh 200 on #3290).
+    let texts = pane_texts(&mut app, &crate::app::tests::themed());
+    assert!(
+        texts.iter().any(|t| t == "Not known until it turns"),
+        "{texts:?}"
+    );
+}
+
+/// Out at launch, plugged in since: the card's pick lists it afresh, so
+/// once it turns and arrives it holds the watch, not "Not connected"
+/// (Vernon 360 on #3290).
+#[test]
+fn a_stand_plugged_in_after_launch_holds_the_watch_once_turned() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut app = idle();
+    app.stands.connected = Some(Vec::new());
+    assert_eq!(
+        app.stand_doing(),
+        Some(position_card::StandDoing::NotConnected)
+    );
+    app.pick_position(Position::CrownUp);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Held));
+    assert_eq!(app.set_up_refused(app.bench.station), None);
 }

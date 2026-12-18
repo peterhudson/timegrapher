@@ -49,6 +49,7 @@ impl TimegrapherApp {
         };
         // Listed afresh (it opens no port): plugged in or out since.
         let listed = (self.stands.lister)(std::slice::from_ref(&id));
+        self.stand_listed(&id, &listed);
         if !listed.iter().any(|s| s.id == id) {
             self.stand_motion(&id).set_lost(true);
             return self.info_msg(words::CARD_NOT_CONNECTED.into());

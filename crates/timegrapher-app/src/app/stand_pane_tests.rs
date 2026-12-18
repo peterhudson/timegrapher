@@ -60,7 +60,7 @@ fn the_stand_pane_names_its_stand_and_position() {
     for want in [
         format!("{station}'s stand"),
         "Crown Up".to_string(),
-        NOT_KNOWN.to_string(),
+        "Not known until Set Up".to_string(),
         "Set Up…".to_string(),
         LOOKS_DIFFERENT.to_string(),
     ] {
@@ -193,6 +193,10 @@ fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
     );
     assert_eq!(app.set_up_refused(app.bench.station), None);
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    assert!(texts.iter().any(|t| t == NOT_KNOWN), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "Not known until it turns"),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t == NOT_KNOWN), "{texts:?}");
     assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
 }

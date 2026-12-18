@@ -127,6 +127,19 @@ impl TimegrapherApp {
         }
     }
 
+    /// Stand `id` listed afresh as `listed` (none if unplugged): the list
+    /// the card and the Stand pane read follows it, plugged in or out
+    /// since launch (Vernon 360 on #3290).
+    pub(super) fn stand_listed(&mut self, id: &StandId, listed: &[FoundStand]) {
+        let stands = match (&mut self.stands.found, &mut self.stands.connected) {
+            (Some(f), _) => &mut f.stands,
+            (None, Some(c)) => c,
+            (None, None) => return,
+        };
+        stands.retain(|s| s.id != *id);
+        stands.extend(listed.iter().filter(|s| s.id == *id).cloned());
+    }
+
     /// Take in a look that has finished; keep drawing while one runs. The
     /// first time, list which kept stands are connected
     /// ([`Self::list_stands`]).

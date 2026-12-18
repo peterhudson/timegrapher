@@ -19,6 +19,9 @@ const STILL: &str = "Still";
 /// Where Set Up hasn't matched the stand yet, or it can't reach the
 /// position shown.
 const NOT_KNOWN: &str = "Not known until Set Up";
+/// Set up, but not turned anywhere this run, or its last turn didn't get
+/// there (Hugh 200 on #3290).
+const NOT_TURNED: &str = "Not known until it turns";
 /// Its controller isn't plugged in: before Set Up (greyed), plug it in
 /// (Hugh 200 on #3290).
 const NOT_CONNECTED: &str = "Not connected";
@@ -93,7 +96,16 @@ impl TimegrapherApp {
                 angle_words(p.rotation_deg),
                 angle_words(p.tilt_deg)
             ),
-            _ => NOT_KNOWN.to_string(),
+            _ => {
+                let id = self.station().stand.as_ref();
+                match id
+                    .and_then(|id| self.found_stand(id))
+                    .is_some_and(|s| s.set_up)
+                {
+                    true => NOT_TURNED.to_string(),
+                    false => NOT_KNOWN.to_string(),
+                }
+            }
         };
         let side = (ui.available_height().min(ui.available_width() / 2.0)).clamp(1.0, DRAWING_MAX);
         let title = format!("{}'s stand", self.station_title(i));
