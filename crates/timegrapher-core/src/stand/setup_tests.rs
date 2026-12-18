@@ -751,6 +751,14 @@ fn a_taps_carry_stays_with_its_servo_where_it_left_it() {
         vec![one],
         "after the swap"
     );
+    // Which Motor answered again the same way: the servo hasn't moved.
+    let (bus, mut s) = short_taps();
+    s.keep_roles(PROTOTYPE).unwrap();
+    assert_eq!(
+        asked(&bus, HIGH, || tap(&mut s, 0.1)),
+        vec![one],
+        "after the same roles"
+    );
     // It Looks Like This.
     let (bus, mut s) = short_taps();
     s.matched().unwrap();
@@ -781,6 +789,35 @@ fn a_taps_carry_stays_with_its_servo_where_it_left_it() {
         vec![one],
         "after a hold"
     );
+}
+
+/// Norm 253 on #3319: a tap's carry survives a servo settling a count
+/// after its torque goes off, as the controller's own untouched rule takes
+/// it, and is dropped by a hand turn past that.
+#[test]
+fn a_taps_carry_survives_a_settle_but_not_a_hand_turn() {
+    let p = scratch("carry-settle");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    bus.bus().set_short(HIGH, 2);
+    let start = position(&bus, HIGH);
+    let mut settled: i32 = 0;
+    for k in 0..10 {
+        tap(&mut s, 0.1);
+        // Settle a count against the taps' way, then with it, in turn.
+        let by: i32 = if k % 2 == 0 { -1 } else { 1 };
+        let at = i32::from(position(&bus, HIGH)) + by;
+        assert!(bus.bus().turn_by_hand(HIGH, at as u16));
+        settled += by;
+    }
+    let turned = i32::from(position(&bus, HIGH)) - i32::from(start) - settled;
+    assert!(turned >= 7, "the taps turned {turned} counts");
+    // A hand turn past LEFT_COUNTS between two taps drops the carry.
+    let one = crate::stand::geometry::counts_of(0.1).round() as u16;
+    tap(&mut s, 0.1);
+    let past = position(&bus, HIGH) + crate::stand::controller::LEFT_COUNTS + 1;
+    assert!(bus.bus().turn_by_hand(HIGH, past));
+    assert_eq!(asked(&bus, HIGH, || tap(&mut s, 0.1)), vec![one]);
 }
 
 /// Norm 222 on #3221: a held jog's ticks carry what the servo didn't

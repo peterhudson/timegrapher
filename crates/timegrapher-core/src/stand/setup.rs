@@ -251,8 +251,9 @@ pub struct SetUp {
     shown_home: Option<(u8, u16)>,
     /// What the last tap asked for and the servo hasn't turned yet: the
     /// next tap carries it only the same way and size, on the same servo,
-    /// still where that tap left it (Norm 253 on #3308, Vernon 373 on
-    /// #3319).
+    /// still where that tap left it as the controller takes it
+    /// ([`super::controller::untouched`]); Which Motor's and Match's keeps
+    /// clear it (Norm 253 on #3308 and #3319, Vernon 373 on #3319).
     tap_owed: Option<TapOwed>,
 }
 
@@ -345,6 +346,7 @@ impl SetUp {
     /// Keep Which Motor's two answers: each servo's role and direction.
     /// Refused when both answers name the same role.
     pub fn keep_motors(&mut self, answers: [Answer; 2]) -> Result<(), String> {
+        self.tap_owed = None;
         let [a, b] = answers;
         let (r, t) = match (a.saw.role(), b.saw.role()) {
             (Role::Rotation, Role::Tilt) => (a, b),
@@ -365,6 +367,8 @@ impl SetUp {
     /// under its bus ID; positions taught by hand swap their counts with
     /// the roles, so each stays with its servo.
     pub fn keep_roles(&mut self, roles: Roles) -> Result<(), String> {
+        // The roles are given again: no tap's carry goes on (Norm 253).
+        self.tap_owed = None;
         let id = self.id.clone();
         let mut ids = [roles.rotation, roles.tilt];
         ids.sort_unstable();
@@ -492,13 +496,20 @@ impl SetUp {
         // A tap carries what the last tap the same way and size didn't
         // turn, at most HOLD_OWED_DEG, as a held tick does (Norm 253 on
         // #3319).
-        // Only on the same servo, still where that tap left it: Which
-        // Motor, Match and every other move start the carry again.
+        // Only on the same servo, still where that tap left it give or
+        // take a settle: any other move starts the carry again.
         let last = self.tap_owed.take();
         let id = self.bus_id(role)?;
         let here = (id, self.bench.raw(id)?);
         let owed = match last {
-            Some(t) if t.role == role && t.step_deg == step_deg && t.at == here => t.deg,
+            Some(t)
+                if t.role == role
+                    && t.step_deg == step_deg
+                    && t.at.0 == here.0
+                    && super::controller::untouched(here.1, t.at.1) =>
+            {
+                t.deg
+            }
             _ => 0.0,
         };
         let (moved, deg) = self.jog_owed(role, step_deg, owed, HOLD_OWED_DEG)?;
@@ -569,6 +580,9 @@ impl SetUp {
     /// [`Direction::Forward`], the way its jogs were labelled. From here
     /// jogs are free inside the seam (see the module's header).
     pub fn matched(&mut self) -> Result<(), String> {
+        // Match moves both servos to new zeros: no tap's carry goes on
+        // (Norm 253 on #3319).
+        self.tap_owed = None;
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
