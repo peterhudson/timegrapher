@@ -7,7 +7,7 @@
 //! each way; the person taps the one that moved like the real stand,
 //! which gives that servo's role and direction. A stand on the same bus
 //! IDs as one set up already copies its motors and starts at Match.
-//! **Match** fills the window with the drawing at 6D, with hold-to-move
+//! **Match** fills the window with the drawing at 6 Down, with hold-to-move
 //! handles on it; It Looks Like This keeps both zeros. **Try It** turns
 //! the stand to 4:30 down, tilts it and brings it back, the drawing
 //! following the stand; Yes keeps the reference limits (Finish), No goes
@@ -21,7 +21,7 @@
 //! the stand is. Every move, angle and word of fact is core's
 //! ([`timegrapher_core::stand::setup`]); this only asks for them and shows
 //! what is running. A handle or arrow key held keeps the stand moving
-//! until it is let go; Space or Escape stops it.
+//! until it is let go; Space stops it, and so does the E-STOP (Esc, #3285).
 
 use super::stand_drawing::{Pose, StandDrawing, Swing};
 use super::*;
@@ -461,7 +461,7 @@ impl StandSetup {
             Some(Busy::Keeping) => self.step = Step::Match,
             Some(Busy::Starting) => self.step = Step::Teach,
             Some(Busy::Matching) => self.try_it(0),
-            // Stopped (Escape), it asks at once.
+            // Stopped (Space or the E-STOP), it asks at once.
             Some(Busy::Trying(n))
                 if n + 1 < setup::TRY_MOVES && !self.stop.load(Ordering::Relaxed) =>
             {
@@ -546,13 +546,13 @@ impl StandSetup {
         self.held = Some(Held { role, sign, by });
     }
 
-    /// Let go of a held jog, or stop one (Space, Escape).
-    fn let_go(&mut self) {
+    /// Let go of a held jog, or stop one (Space, the E-STOP).
+    pub(super) fn let_go(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         self.held = None;
     }
 
-    /// A held jog or a Try It move is running: Escape stops it first.
+    /// A held jog or a Try It move is running: a click outside stops it first.
     fn moving(&self) -> bool {
         matches!(self.busy, Some(Busy::Jogging) | Some(Busy::Trying(_)))
     }
@@ -596,7 +596,7 @@ type Jogs = [JogRow; 2];
 /// The jog buttons: each role's two ways, in the words of
 /// docs/reference/stand-vocabulary.md (section 3): the rotation clockwise
 /// or anticlockwise as seen from the front, the tilt's + way the clamp
-/// toward you, which at 6D turns the dial to face your left and at 3D to
+/// toward you, which at 6 Down turns the dial to face your left and at 3 Down to
 /// face up (Norm 166). Positions are named in `names`; each hint gives the
 /// arrow key that jogs that way.
 fn jogs(names: PositionNames) -> Jogs {
@@ -752,7 +752,7 @@ impl TimegrapherApp {
         if !egui::Popup::is_any_open(ctx) {
             ctx.move_to_top(modal.response.layer_id);
         }
-        // Escape (or a click outside) stops a moving stand first.
+        // A click outside stops a moving stand first.
         let s = self.stands.setup.as_mut().expect("shown above");
         if modal.should_close() {
             match s.moving() {

@@ -23,9 +23,117 @@ fn the_names_chosen_are_kept_and_the_crown_is_the_default() {
     assert_eq!(again.position_names, Names::HourDown);
 }
 
+/// In Hour Down the card's ten buttons read 9 Down … 4:30 Down, its name
+/// "Dial Up" with "DU" and no crown code. The buttons keep their normal
+/// size and wrap to more rows instead (Hugh 197 on #3254): DU, DD, 9 Down
+/// over 3 Down, 12 Down, 6 Down, and the 45° stops two to a row; every
+/// code is at the buttons' size, whole, clear of the next on its row, and
+/// no row is wider than the card, at 2560 and at the narrowest window
+/// that has buttons.
+#[test]
+fn the_card_names_positions_as_chosen_and_each_code_fits() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.position_names = Names::HourDown;
+    app.bench.test.ten_positions = true;
+    let rows: [&[&str]; 4] = [
+        &["DU", "DD", "9 Down"],
+        &["3 Down", "12 Down", "6 Down"],
+        &["7:30 Down", "10:30 Down"],
+        &["1:30 Down", "4:30 Down"],
+    ];
+    // The narrowest of the_position_buttons_keep_their_size's widths with
+    // buttons, and the design width.
+    for w in [1610.0, 2560.0] {
+        let found = sized(&mut app, &ctx, w);
+        let title = found
+            .iter()
+            .find(|(t, _, _)| t == "Current Position")
+            .map(|(_, r, _)| *r)
+            .unwrap_or_else(|| panic!("the card's title: {found:?}"));
+        let card_left = title.left() - f32::from(theme::CARD_PADDING);
+        let card_right = card_left + super::POSITION_W;
+        // A code shows on its button, the lowest of its kind in the card's
+        // column: a name above can read the same, and the chart beside the
+        // card has its own lanes.
+        let button = |code: &str| {
+            found
+                .iter()
+                .filter(|(t, r, _)| {
+                    t == code && r.center().x < card_right + super::POSITION_W / 2.0
+                })
+                .max_by(|a, b| a.1.center().y.total_cmp(&b.1.center().y))
+                .map(|(_, r, pt)| (*r, *pt))
+                .unwrap_or_else(|| panic!("{code} at {w}: {found:?}"))
+        };
+        let mut row_y = Vec::new();
+        for row in rows {
+            let y = button(row[0]).0.center().y;
+            for code in row {
+                let (r, pt) = button(code);
+                assert_eq!(pt, super::listen_card::POSITION_CODE_PT, "{code} at {w}");
+                assert!((r.center().y - y).abs() < 1.0, "{row:?} on one row at {w}");
+                assert!(
+                    r.left() >= card_left && r.right() <= card_right,
+                    "{code} inside the card at {w}: {r:?}, {card_left}..{card_right}"
+                );
+            }
+            for pair in row.windows(2) {
+                let (a, b) = (button(pair[0]).0, button(pair[1]).0);
+                assert!(b.left() - a.right() >= 8.0, "{pair:?} clear: {a:?} {b:?}");
+            }
+            row_y.push(y);
+        }
+        assert!(row_y.windows(2).all(|p| p[1] > p[0] + 10.0), "{row_y:?}");
+        assert!(found.iter().any(|(t, _, _)| t == "Dial Up"), "{found:?}");
+        for crown in ["CU", "CD", "CL", "CR", "DU · CH", "1H30"] {
+            assert!(
+                !found.iter().any(|(t, _, _)| t == crown),
+                "{crown} in Hour Down: {found:?}"
+            );
+        }
+    }
+}
+
+/// In Hour Down at 2560 the six-button card is taller than a readings
+/// card by its wrapped row, so the rows don't run up into the name above
+/// them (Vernon 346 on #3254).
+#[test]
+fn the_card_grows_by_its_wrapped_row() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.position_names = Names::HourDown;
+    let found = sized(&mut app, &ctx, 2560.0);
+    assert_eq!(
+        app.readings_card_h(&ctx),
+        theme::READINGS_CARD_H + theme::CONTROL_H + super::listen_card::POSITION_TEN_GAP
+    );
+    let at = |t: &str| {
+        found
+            .iter()
+            .filter(|(x, _, _)| x == t)
+            .map(|(_, r, _)| *r)
+            .max_by(|a, b| a.center().y.total_cmp(&b.center().y))
+            .unwrap_or_else(|| panic!("{t}: {found:?}"))
+    };
+    let (name, top_row) = (at("Dial Up"), at("9 Down"));
+    assert!(name.bottom() < top_row.top(), "{name:?} over {top_row:?}");
+}
+
+/// The strip's track as the app builds it names a stretch by its label and
+/// tags it by core's tag: "9" for 9 Down (Vernon 346 on #3254).
+#[test]
+fn the_strip_track_is_tagged_by_the_hour_alone() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.position_names = Names::HourDown;
+    app.bench.take.position = Position::CrownUp;
+    let (track, _) = app.strip_tracks();
+    assert_eq!((track[0].2, track[0].3), ("9 Down", "9"));
+}
+
 /// The texts one frame of the whole window draws at `w` × 800, each with
-/// where it is drawn.
-fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, egui::Rect)> {
+/// where it is drawn and the size it is set at, points.
+fn sized(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, egui::Rect, f32)> {
     let mut found = Vec::new();
     for _ in 0..3 {
         let input = egui::RawInput {
@@ -39,64 +147,17 @@ fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, 
         found.clear();
         for c in &out.shapes {
             if let egui::Shape::Text(t) = &c.shape {
-                found.push((t.galley.text().to_string(), t.visual_bounding_rect()));
+                let pt = t
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map_or(0.0, |s| s.format.font_id.size);
+                found.push((t.galley.text().to_string(), t.visual_bounding_rect(), pt));
             }
         }
     }
     found
-}
-
-/// In Hour Down the card's ten buttons read 9D … 4:30D, its name "Dial
-/// Up" with "DU" and no crown code; every code is whole and clear of
-/// the next on its row, the longest, 10:30D, included (#1994's width
-/// check), at the narrowest window that has buttons.
-#[test]
-fn the_card_names_positions_as_chosen_and_each_code_fits() {
-    let ctx = themed();
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.position_names = Names::HourDown;
-    app.bench.test.ten_positions = true;
-    // The narrowest of the_position_buttons_keep_their_size's widths with
-    // buttons.
-    let found = drawn(&mut app, &ctx, 1610.0);
-    // A code can show twice, beside the name and on its button: the one
-    // on the buttons' row of `row_of`.
-    let at_row = |code: &str, row_of: &str| {
-        let y = found
-            .iter()
-            .find(|(t, _)| t == row_of)
-            .map(|(_, r)| r.center().y);
-        let y = y.unwrap_or_else(|| panic!("{row_of}: {found:?}"));
-        found
-            .iter()
-            .filter(|(t, _)| t == code)
-            .map(|(_, r)| *r)
-            .min_by(|a, b| {
-                (a.center().y - y)
-                    .abs()
-                    .total_cmp(&(b.center().y - y).abs())
-            })
-            .unwrap_or_else(|| panic!("{code}: {found:?}"))
-    };
-    let six = ["DU", "DD", "9D", "3D", "12D", "6D"];
-    let four = ["7:30D", "10:30D", "1:30D", "4:30D"];
-    for (row, of) in [(&six[..], "9D"), (&four[..], "10:30D")] {
-        for pair in row.windows(2) {
-            let (a, b) = (at_row(pair[0], of), at_row(pair[1], of));
-            assert!(
-                (a.center().y - b.center().y).abs() < 1.0,
-                "{pair:?} on one row"
-            );
-            assert!(b.left() - a.right() >= 8.0, "{pair:?} clear: {a:?} {b:?}");
-        }
-    }
-    assert!(found.iter().any(|(t, _)| t == "Dial Up"), "{found:?}");
-    for crown in ["CU", "CD", "CL", "CR", "DU · CH", "1H30"] {
-        assert!(
-            !found.iter().any(|(t, _)| t == crown),
-            "{crown} in Hour Down: {found:?}"
-        );
-    }
 }
 
 /// A table row shows its label in the names chosen; the label it is
@@ -109,7 +170,7 @@ fn a_tables_rows_show_the_names_chosen() {
     assert_eq!(positions, "Crown Up (CU, 3H)");
     assert_eq!(
         Kind::Positions.shown_row(&positions, Names::HourDown),
-        "9 Down (9D)"
+        "9 Down"
     );
     assert_eq!(
         Kind::Positions.shown_row(&positions, Names::Crown),
@@ -117,10 +178,7 @@ fn a_tables_rows_show_the_names_chosen() {
     );
     let poise = Kind::Poise.row_label(P::H9);
     assert_eq!(poise, "Crown Down (9H)");
-    assert_eq!(
-        Kind::Poise.shown_row(&poise, Names::HourDown),
-        "3 Down (3D)"
-    );
+    assert_eq!(Kind::Poise.shown_row(&poise, Names::HourDown), "3 Down");
     assert_eq!(Kind::Poise.shown_row(&poise, Names::Crown), poise);
     assert_eq!(
         Kind::Positions.shown_row("Average", Names::Pendant),
@@ -153,7 +211,7 @@ fn the_strip_and_a_tests_words_follow_the_choice() {
 
 /// The lines under a table, written by core in Crown's labels, are drawn
 /// in the names chosen: in Hour Down the largest beat error and a drop
-/// note name "3 Down (3D)", and no "Crown" shows (Vernon on #1994).
+/// note name "3 Down", and no "Crown" shows (Vernon on #1994).
 #[test]
 fn the_lines_under_a_table_follow_the_choice() {
     let ctx = themed();
@@ -180,23 +238,23 @@ fn the_lines_under_a_table_follow_the_choice() {
         })
         .collect();
     assert!(
-        texts.contains(&"Largest beat error: 0.70 ms in 3 Down (3D).".to_string()),
+        texts.contains(&"Largest beat error: 0.70 ms in 3 Down.".to_string()),
         "{texts:?}"
     );
     assert!(
-        texts.contains(&"3 Down (3D), read from the drop, is left out.".to_string()),
+        texts.contains(&"3 Down, read from the drop, is left out.".to_string()),
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t.contains("Crown")), "{texts:?}");
 }
 
 /// The Compact Readings, the brush chip and a step's picture take their
-/// code from the choice: in Hour Down 1H30 is "7:30D" everywhere.
+/// code from the choice: in Hour Down 1H30 is "7:30 Down" everywhere.
 #[test]
 fn a_positions_code_in_hour_down_has_no_h() {
     for p in Position::TEN {
         let code = p.code_in(Names::HourDown);
         assert!(!code.contains('H'), "{p:?} {code}");
     }
-    assert_eq!(Position::Up1h30.code_in(Names::HourDown), "7:30D");
+    assert_eq!(Position::Up1h30.code_in(Names::HourDown), "7:30 Down");
 }

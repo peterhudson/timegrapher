@@ -1206,7 +1206,7 @@ fn a_poise_test_names_its_stops_as_chosen() {
     let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
     assert_eq!(
         detail,
-        "Turn the watch 45°, to 1:30 Down (1:30D), then press Start 1:30D Measurement. \
+        "Turn the watch 45°, to 1:30 Down, then press Start 1:30 Down Measurement. \
          Until then the strip marks it Not Used."
     );
     t.names = Names::HourUp;
@@ -2777,7 +2777,7 @@ fn the_positions_menu_offers_six_and_ten() {
     );
     assert_eq!(
         List::Six.hint(Names::HourDown),
-        "The six positions, in this order: DU, DD, 3D, 12D, 9D, 6D"
+        "The six positions, in this order: DU, DD, 3 Down, 12 Down, 9 Down, 6 Down"
     );
     assert_eq!(
         List::Ten.hint(Names::Crown),
@@ -2787,7 +2787,7 @@ fn the_positions_menu_offers_six_and_ten() {
     assert_eq!(
         List::Ten.hint(Names::HourDown),
         "The six positions and the four 45° stops between them, in this order: \
-         DU, DD, 3D, 1:30D, 12D, 10:30D, 9D, 7:30D, 6D, 4:30D"
+         DU, DD, 3 Down, 1:30 Down, 12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down, 4:30 Down"
     );
 }
 
@@ -2997,7 +2997,7 @@ fn the_last_step_names_the_tests_list() {
 }
 
 /// A My List test's charts draw its table's Average (Norm 203 on #3150):
-/// a list of DU, 3D and 1:30D (Hour Down; a 45° stop). The
+/// a list of DU, 3 Down and 1:30 Down (Hour Down; a 45° stop). The
 /// Rate chart's Average line is the table's Average, and no Vertical or
 /// Horizontal line is drawn, the list holding neither group whole.
 #[test]
@@ -3055,7 +3055,7 @@ fn a_my_list_tests_charts_draw_its_tables_average() {
 
 /// An opened 24 hour half of a My List test draws its saved table's
 /// Average (Norm 203 on #3150), through the pane's saved arm (Vernon
-/// 292's mutant M10 on #3151): DU, 3D and 1:30D, no group whole, so the
+/// 292's mutant M10 on #3151): DU, 3 Down and 1:30 Down, no group whole, so the
 /// Average alone, over all three.
 #[test]
 fn an_opened_my_list_halfs_charts_draw_its_tables_average() {

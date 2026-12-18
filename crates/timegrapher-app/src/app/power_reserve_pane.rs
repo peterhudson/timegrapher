@@ -102,13 +102,12 @@ impl TimegrapherApp {
     fn reserve_position_line(&mut self, ui: &mut egui::Ui, running: bool) {
         let pal = theme::pal(ui);
         let (p, n) = (self.bench.take.position, self.position_names);
+        let named = p.named(n);
         let words = if running {
-            format!("Runs in {} ({})", p.name_in(n), p.code_in(n))
+            format!("Runs in {named}")
         } else {
             format!(
-                "Runs in {} ({}), set on the {} card",
-                p.name_in(n),
-                p.code_in(n),
+                "Runs in {named}, set on the {} card",
                 self.bench.test.position_card_title
             )
         };

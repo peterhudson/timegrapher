@@ -19,7 +19,7 @@
 //! **Pose.** The angles come from core (`stand::setup::rest_pose`), never
 //! a table here: rotation r is a right-hand turn of r about +Y through
 //! the rotation axis; tilt t a right-hand turn of −t about the tilt axis
-//! (+X at 3D). Level 1 parts turn with the rotation, level 2 with both.
+//! (+X at 3 Down). Level 1 parts turn with the rotation, level 2 with both.
 
 use eframe::egui::{self, Color32, Vec2};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -500,7 +500,7 @@ fn cradle(m: &mut Mesh, axis: f64) {
 pub(crate) const CROWN_OUT: f64 = 4.2;
 
 /// The illustrative watch on the cradle's flat, crown down into the clamp
-/// at 3D, 12 toward +X (so 12 is up at 6D). The dial shows 12, 3, 6 and 9
+/// at 3 Down, 12 toward +X (so 12 is up at 6 Down). The dial shows 12, 3, 6 and 9
 /// and the crown stands out, so the way the watch faces reads at a glance
 /// (the owner, 11 Dec). No brand.
 fn watch(m: &mut Mesh, cx: f64, fy: f64, wz: f64) {
@@ -847,7 +847,7 @@ pub(crate) fn lead(pose: Pose) -> Vec<Tri> {
 }
 
 /// The stand's two angles, degrees, as core gives them: rotation
-/// clockwise from 6D as you look at the dial, tilt + toward dial up at 3D.
+/// clockwise from 6 Down as you look at the dial, tilt + toward dial up at 3 Down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pose {
     pub rotation_deg: f64,
@@ -855,7 +855,7 @@ pub(crate) struct Pose {
 }
 
 impl Pose {
-    /// Where the level-`lv` point `p` (built at 3D) lies at this pose.
+    /// Where the level-`lv` point `p` (built at 3 Down) lies at this pose.
     pub(crate) fn place(self, p: V3, lv: usize) -> V3 {
         let h = dims::h();
         let mut p = p;
@@ -868,7 +868,7 @@ impl Pose {
         }
         if lv >= 1 {
             // A right-hand turn about +Y through (0, 0, h); the parts are
-            // built at 3D, a quarter turn on from 6D.
+            // built at 3 Down, a quarter turn on from 6 Down.
             let a = (self.rotation_deg - 90.0).to_radians();
             let (s, c) = a.sin_cos();
             let (x, z) = (p[0], p[2] - h);

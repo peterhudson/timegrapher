@@ -237,8 +237,13 @@ impl TimegrapherApp {
                     ..egui::TextFormat::simple(font.clone(), theme::ON_TEAL)
                 },
             );
+            // No name after a code that is the name (Hour Down, #3137).
+            let name = match p.code_beside(self.position_names) {
+                Some(_) => p.name_in(self.position_names),
+                None => "",
+            };
             job.append(
-                p.name_in(self.position_names),
+                name,
                 8.0 + column - w,
                 egui::TextFormat::simple(font.clone(), pal.text),
             );
@@ -261,11 +266,7 @@ impl TimegrapherApp {
         if self.bench.take.brush.is_some() {
             ui.separator();
             if ui
-                .add(
-                    egui::Button::new("Stop Painting")
-                        .shortcut_text("Esc")
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                )
+                .add(egui::Button::new("Stop Painting").wrap_mode(egui::TextWrapMode::Extend))
                 .clicked()
             {
                 self.bench.take.brush = None;

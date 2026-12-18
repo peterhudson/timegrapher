@@ -562,12 +562,15 @@ fn plot_circles(shapes: &[egui::epaint::ClippedShape]) -> (Vec<f32>, Vec<f32>, (
     };
     let twelve = text_at("12H");
     let axis_y = twelve.iter().map(|r| r.top()).fold(f32::MIN, f32::max);
-    let ends: Vec<f32> = twelve
+    // The end labels hang inside the plot from its edges (Hugh 197 on
+    // #3254): the plot runs from the left one's left to the right one's
+    // right.
+    let ends: Vec<&egui::Rect> = twelve
         .iter()
         .filter(|r| (r.top() - axis_y).abs() < 1.0)
-        .map(|r| r.center().x)
         .collect();
-    let (left, right) = (ends[0].min(ends[1]) - 1.0, ends[0].max(ends[1]) + 1.0);
+    let left = ends.iter().map(|r| r.left()).fold(f32::MAX, f32::min) - 1.0;
+    let right = ends.iter().map(|r| r.right()).fold(f32::MIN, f32::max) + 1.0;
     let top = text_at("s/d")
         .iter()
         .map(|r| r.top())

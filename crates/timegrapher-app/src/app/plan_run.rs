@@ -87,6 +87,14 @@ pub(super) struct Running {
 }
 
 impl Running {
+    /// The stand a Hold a Position holds open, turning the watch there.
+    pub(super) fn stand_mut(&mut self) -> Option<&mut stand_turn::TestStand> {
+        match self.doing.as_mut()? {
+            Doing::Hold { stand, .. } => stand.as_mut(),
+            _ => None,
+        }
+    }
+
     /// Whether the plan runs at `now`: a step under way or still to
     /// come, Stop Plan not pressed.
     pub(super) fn runs_at(&self, now: f64) -> bool {
@@ -707,7 +715,8 @@ impl TimegrapherApp {
                     return self.stop_plan_at(now);
                 };
                 self.card_turn_stops();
-                let mut s = stand_turn::TestStand::open(id, self.position_names);
+                let mut s =
+                    self.held_if_stopped(stand_turn::TestStand::open(id, self.position_names));
                 s.turn(p.core().into());
                 self.plan_doing(Doing::Hold {
                     i,
@@ -728,10 +737,7 @@ impl TimegrapherApp {
     /// The stand turning the watch to this bench's plan's Hold a
     /// Position, if one is.
     pub(super) fn plan_test_stand(&mut self) -> Option<&mut stand_turn::TestStand> {
-        match self.bench.test.plan_run.as_mut()?.doing.as_mut()? {
-            Doing::Hold { stand, .. } => stand.as_mut(),
-            _ => None,
-        }
+        self.bench.test.plan_run.as_mut()?.stand_mut()
     }
 
     fn plan_doing(&mut self, d: Doing) {

@@ -2944,9 +2944,9 @@ fn name_and_maker_rows(ui: &mut egui::Ui, c: &mut CustomCalibre, place: &str) ->
         |ui| kept_text(ui, custom_field_id("custom name", place, &c.name), &c.name),
     );
     let taken_id = custom_field_id("custom name taken", place, &c.name);
-    // Typing again, or Escape, takes back the note on a name refused.
+    // Typing again takes back the note on a name refused.
     let name_id = custom_field_id("custom name", place, &c.name);
-    if ui.memory(|m| m.has_focus(name_id)) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if ui.memory(|m| m.has_focus(name_id)) {
         ui.data_mut(|d| d.remove::<String>(taken_id));
     }
     if let Some(t) = ui.data(|d| d.get_temp::<String>(taken_id)) {
@@ -2988,8 +2988,8 @@ fn custom_field_id(what: &str, place: &str, calibre: &str) -> egui::Id {
 }
 
 /// A text box showing `shown`, typed into a copy of its own: Enter or
-/// clicking away gives what was typed when it differs, Escape puts it
-/// back, and nothing is given while typing.
+/// clicking away gives what was typed when it differs, and nothing is
+/// given while typing.
 fn kept_text(ui: &mut egui::Ui, id: egui::Id, shown: &str) -> Option<String> {
     let buf = id.with("text");
     let mut text = ui
@@ -3005,14 +3005,12 @@ fn kept_text(ui: &mut egui::Ui, id: egui::Id, shown: &str) -> Option<String> {
         return None;
     }
     ui.data_mut(|d| d.remove::<String>(buf));
-    let undone = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    (resp.lost_focus() && !undone && text != shown).then_some(text)
+    (resp.lost_focus() && text != shown).then_some(text)
 }
 
 /// A box that may be blank, showing `shown`. Enter or clicking away reads
 /// it with `parse`: `Some(Some(v))` for a new value, `Some(None)` when
-/// emptied, `None` when nothing changed, it doesn't read, or Escape put
-/// it back (#2518).
+/// emptied, `None` when nothing changed or it doesn't read (#2518).
 #[allow(clippy::too_many_arguments)]
 fn blank_field<T>(
     ui: &mut egui::Ui,
@@ -3038,8 +3036,7 @@ fn blank_field<T>(
         .on_hover_text(tip);
     let mut out = None;
     if resp.lost_focus() {
-        let undone = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if !undone && text.trim() != shown {
+        if text.trim() != shown {
             out = if text.trim().is_empty() {
                 Some(None)
             } else {

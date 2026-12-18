@@ -2924,7 +2924,7 @@ mod tests {
         t.first_turn = Some(Position::CrownLeft);
         assert_eq!(
             info_lines_in(&t, "", &[], PositionNames::HourDown)[0],
-            "Waiting for the stand to turn the watch to 12 Down (12D): the run begins there."
+            "Waiting for the stand to turn the watch to 12 Down: the run begins there."
         );
         t.first_turn = None;
         t.cycle = Cycle::start(&Core::ALL, 20.0, 60.0, 0.0);
@@ -2936,7 +2936,7 @@ mod tests {
         );
         assert_eq!(
             lines[1],
-            "The stand turns the watch through DU DD 3D 12D 9D 6D, 1 min in each after a 20 s \
+            "The stand turns the watch through DU DD 3 Down 12 Down 9 Down 6 Down, 1 min in each after a 20 s \
              settle."
         );
         t.cycle.as_mut().unwrap().lost(30.0);
@@ -2955,13 +2955,13 @@ mod tests {
         let lines = info_lines_in(&ended, "", &[], PositionNames::HourDown);
         assert_eq!(
             lines[0],
-            "Power reserve 31 s in DU 3D. No beat heard for 10 min. The run is from the first \
+            "Power reserve 31 s in DU 3 Down. No beat heard for 10 min. The run is from the first \
              beat heard to the last, in true time."
         );
         assert_eq!(
             lines[1],
             "The stand turned the watch, 1 min in each position after a 20 s settle. The watch \
-             stopped in 3 Down (3D)."
+             stopped in 3 Down."
         );
     }
 }

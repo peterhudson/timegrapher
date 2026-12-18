@@ -273,6 +273,7 @@ impl TimegrapherApp {
             return self.recording_failed(e);
         }
         self.release_capture();
+        self.close_held_span();
         self.bench
             .recording
             .live

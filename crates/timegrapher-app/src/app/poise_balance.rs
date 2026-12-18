@@ -1180,7 +1180,7 @@ fn trial_place(d: &TrialDialog) -> String {
 }
 
 /// [`trial_place`] with the place's hour as `names` names it: "4H30 at
-/// the top", or "10:30 Down (10:30D)" in Hour Down (#2940).
+/// the top", or "10:30 Down" in Hour Down (#2940).
 fn trial_place_in(
     d: &TrialDialog,
     names: timegrapher_core::position_names::PositionNames,

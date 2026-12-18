@@ -238,14 +238,15 @@ A station is told apart by its **mark**: a kind icon drawn in the station's colo
   - **Destructive** (deletes or discards): a word button that says what is lost ("Delete Take…"), never the default, and set apart at the far left of a dialog. It always asks to confirm. It is not red: red is kept for failures (section 7).
   - **Icon action** (momentary, in a toolbar: Centre, Export): flat; it never stays lit.
   - **Toggle** (on or off: Rate Line, Auto-Centre, Fit): **one** icon, lit in its colour while on. Never two icons for one state.
-  - **Tool** (changes what dragging does: Mask): looks pressed while held, the pointer changes, and Esc puts it down.
+  - **Tool** (changes what dragging does: Mask): looks pressed while held, the pointer changes, and its button again puts it down.
   - **Clear** (removes all of something: Edit > Remove All Masks): a menu item named for what it clears, which asks to confirm. A rare clear-all doesn't get a toolbar button.
   - **Choice** (two to five fixed options, such as Direction: Down or Across): a segmented control. More than five: a pop-up.
     - The selected part is a lighter, raised grey with white text, as in the tab row's tab on show. The others are flat, with grey text. A choice never uses the default blue. The one exception is the map picker, whose parts are quantities: its selected icon is also lit in that quantity's colour.
   - **Picture choice** (a choice whose options are easier seen than read: Appearance, Position Names, Set Up's Which Motor): a row of tiles, each a picture of that option's result with its name and one caption line under it. See "Picture tiles" in section 10.
-  - **Hold to move** (jogs a motor: Set Up's turn and tilt handles, the arrow keys): a tap nudges one step, a hold keeps moving until let go, and Space or Escape stops it. The handles sit on the drawing of the thing they move, not in a row of buttons.
+  - **Hold to move** (jogs a motor: Set Up's turn and tilt handles, the arrow keys): a tap nudges one step, a hold keeps moving until let go, and Space stops it. The handles sit on the drawing of the thing they move, not in a row of buttons.
   - **Value with presets** (Width, Length, Lift): one field with its ▾ inside, so you can type or pick.
-  - **Typed field** (a number or a name): Return, Tab or clicking away keeps what was typed; Escape puts back what it had and keeps nothing.
+  - **Typed field** (a number or a name): Return, Tab or clicking away keeps what was typed; to change it back, type it again.
+- **Esc is the E-STOP, and nothing else** (#3285): from anywhere in the app it stops every servo stand on every station, each held where it stopped until All Clear. No dialog, menu, field or tool uses Esc: they close or cancel by their own buttons or a click outside.
   - **Setting** (stays on or off, in Settings and sheets): a switch on the same row as its label, with the switch at the right.
   - **Inline action** (adds a row to a list or group): accent words with no frame, as the group's last row: "Add a Wheel…", "Add Field ▾". In a grid of cards it is an **Add tile** in the next free cell: a dashed outline, a +, the name ("Add Station"), one caption line and the tile's one button.
 - **Icons:**
@@ -261,12 +262,12 @@ A menu with a search field at its top over the list it filters, such as the Cali
 
 1. Opening it puts the caret in its search field, ready to type, and each open starts with an empty search.
 2. A click in the field places the caret or selects text, and never closes the menu. Search menus close on a click *outside* them; plain menus with no field close on any click.
-3. It closes on a pick, on Esc in an empty field, on a click outside it, or on a click on its button again.
+3. It closes on a pick, on a click outside it, or on a click on its button again.
 4. Typing filters the list live. The first match is highlighted, ↑/↓ move the highlight, and Enter picks it. With the search empty, the highlight starts on the current choice, or on nothing if it isn't listed, so Enter straight after opening changes nothing. Tab into the list moves the highlight with the focus.
 5. Once the field has text, a ⊗ at its right clears it. Cmd/Ctrl+A selects all of it, and Delete clears it.
-6. Esc clears the text first. Esc on an empty field closes the menu with no change, and never the dialog behind it.
+6. Backspace or the ⊗ clears the text. (Esc is the E-STOP alone.)
 7. Tab and Shift+Tab move within the menu (field, list, buttons) and never reach the window behind it.
-8. A funnel's ticks apply only on OK, or Enter. With a search typed, OK keeps only the ticked values the search lists. Cancel, or Esc on an empty field, closes it with no change.
+8. A funnel's ticks apply only on OK, or Enter. With a search typed, OK keeps only the ticked values the search lists. Cancel, or a click outside, closes it with no change.
 9. Where the search shares a menu with other choices, the search comes first, and a long run of other choices folds into a submenu.
 
 ---
@@ -370,7 +371,7 @@ Each station is a card, and every setting of that station is on it, so it can be
 - **Buttons at the bottom right:**
   - The default (blue) is rightmost, with Cancel or Not Now to its left.
   - A destructive choice sits apart at the far left (section 8).
-  - Return presses the default, and Escape presses Cancel. While a menu or drop-down in the dialog is open, the keys are its: Escape closes only the menu, Return never reaches the dialog.
+  - Return presses the default. While a menu or drop-down in the dialog is open, Return is its, and never reaches the dialog. Esc is the E-STOP alone, never Cancel.
 - Notes about what happens afterwards are short bullets to the left of the buttons.
 
 ![Don't: today's microphone sheet](dont-sheet.png)
@@ -584,7 +585,7 @@ Added fields (Customer, Serial, Purchased and so on) only get used if they pay b
 
 ![Edit Watch, marks 42 to 44](watches/mock-edit.png)
 
-- **(42)** Buttons at the bottom right: Cancel, then Save as the default. Return saves and Esc cancels.
+- **(42)** Buttons at the bottom right: Cancel, then Save as the default. Return saves.
 - **(43)** **Calibre or figures, never both.** With a calibre picked, Lift Angle and Beat Rate show the calibre's figures, read-only, with the caption "Set by the calibre". With No Calibre, both are fields the user types. This is the same rule as the Calibre card ([App Structure](app-structure.md), section 5). One gap remains: when the calibre table lacks a figure (many rows say "Not Given" for beat rate), that one figure stays a field, and Beat Rate offers Auto. "Clear" goes.
 - **(44)** Fields a user adds sit in their own group, **More Fields**, each with a remove button, and Add Field ▾ is the group's last row, an inline action (section 8). Name, Calibre, Lift Angle, Beat Rate and Notes are always there and can't be removed, so the long rule shrinks to "Only the name is needed."
 

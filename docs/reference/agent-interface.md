@@ -765,7 +765,7 @@ given).
 ## `stand`
 
 Angles, signs and pose names follow [stand-vocabulary.md](stand-vocabulary.md);
-an agent reports a servo's place to a person as an angle from 6D with its
+an agent reports a servo's place to a person as an angle from 6 Down with its
 full turns, never as a count.
 
 ```sh
@@ -833,11 +833,11 @@ is counted or kept.
   clamp toward you (tilt), and a jog stops at a limit; from the gap it
   stops at the first limit it reaches. Not set up: positive is rising
   counts.
-- `move`: a stand set up, to a position (`DU`, `DD`, `12D`, `3D`, `6D`,
-  `9D`, a poise stop such as `1H30`, or Witschi's names) or to `--tilt`
-  and `--rotation` angles in degrees (0 at 6D: dial toward you, 12 at the
-  top). The text names the position as it was typed (`move 6D` says "To 6
-  Down (6D)"); JSON's `position` stays its code. An angle left out stays
+- `move`: a stand set up, to a position (`DU`, `DD`, `"12 down"`,
+  `"3 down"`, `"6 down"`, `"9 down"`, a poise stop such as `1H30`, or
+  Witschi's names) or to `--tilt` and `--rotation` angles in degrees (0 at
+  6 Down: dial toward you, 12 at the top). The text names the position in
+  words (`move "6 down"` says "To 6 Down"); JSON's `position` stays its code. An angle left out stays
   where that servo reads. Both servos are read and every move planned
   before any is made. The rotation turns only with the tilt at 0, as in a
   test's turns: when it must turn, the tilt goes to 0, then the rotation,

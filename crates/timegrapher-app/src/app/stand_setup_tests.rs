@@ -3,8 +3,8 @@
 //! turn, again every few seconds; each picture tapped gives its servo's
 //! role and direction, the second servo offered only the role left; a
 //! stand on a set-up stand's bus IDs copies its motors; Match's handles
-//! and arrow keys jog, held until let go, and Space or Escape stops a
-//! moving stand before Escape closes Set Up; It Looks Like This runs Try
+//! and arrow keys jog, held until let go, and Space or the E-STOP (Esc)
+//! stops a moving stand, Set Up staying open; It Looks Like This runs Try
 //! It's three moves, then Yes finishes and No goes back to Which Motor;
 //! and Set Up is one stand at a time, fills the window at every width,
 //! and lets its stand go when Settings closes.
@@ -279,7 +279,7 @@ fn key(key: egui::Key, pressed: bool) -> egui::Event {
 }
 
 #[test]
-fn arrow_keys_jog_while_held_and_escape_stops_before_it_closes() {
+fn arrow_keys_jog_while_held_and_the_e_stop_stops_it() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let (s, asked, answer) = at_match();
@@ -299,23 +299,44 @@ fn arrow_keys_jog_while_held_and_escape_stops_before_it_closes() {
     frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, false)]);
     let s = app.stands.setup.as_ref().unwrap();
     assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none(), "let go");
-    // Escape while it still moves stops it and keeps Set Up.
+    // The E-STOP (Esc) while it still moves stops it and keeps Set Up
+    // (#3285); Esc with nothing moving doesn't close it either.
     app.stands
         .setup
         .as_mut()
         .unwrap()
         .press(Role::Tilt, 1.0, By::Key(egui::Key::ArrowUp));
     let _ = asks(&asked);
-    frame(&mut app, &ctx, vec![key(egui::Key::Escape, true)]);
+    esc_frame(&mut app, &ctx, vec![key(egui::Key::Escape, true)]);
     let s = app.stands.setup.as_ref().expect("still open");
     assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none());
     answer.send(Answer::Done(Ok(()))).unwrap();
     frame(&mut app, &ctx, vec![]);
-    frame(&mut app, &ctx, vec![key(egui::Key::Escape, true)]);
-    assert!(
-        app.stands.setup.is_none(),
-        "Escape with nothing moving closes it"
-    );
+    esc_frame(&mut app, &ctx, vec![key(egui::Key::Escape, true)]);
+    assert!(app.stands.setup.is_some(), "Esc never closes it");
+}
+
+/// A frame of Set Up with `events`, its Esc caught first as the app does.
+fn esc_frame(app: &mut TimegrapherApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+    let input = egui::RawInput { events, ..screen() };
+    let _ = crate::app::e_stop::esc_frame(app, ctx, input, |a, ctx| a.stand_setup_dialog(ctx));
+}
+
+/// The E-STOP lets Set Up's jog go, with no stand paired anywhere and
+/// no frame between (Vernon 359 on #3289).
+#[test]
+fn the_e_stop_lets_a_held_jog_go() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, _answer) = at_match();
+    s.press(Role::Rotation, -1.0, By::Key(egui::Key::ArrowLeft));
+    app.stands.setup = Some(s);
+    frame(&mut app, &ctx, vec![]);
+    let s = app.stands.setup.as_ref().unwrap();
+    assert!(s.held.is_some() && !s.stop.load(Ordering::Relaxed));
+    app.e_stop();
+    let s = app.stands.setup.as_ref().unwrap();
+    assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none(), "let go");
 }
 
 #[test]
@@ -520,8 +541,8 @@ fn jog_hints_say_as_seen_from_the_front_and_name_positions_as_the_user_does() {
     );
     assert_eq!(
         tilt[1].1,
-        "Tilt the watch so the clamp comes toward you (↑ key). At 6D the dial turns to face \
-         your left; at 3D, to face up."
+        "Tilt the watch so the clamp comes toward you (↑ key). At 6 Down the dial turns to face \
+         your left; at 3 Down, to face up."
     );
     let crown = jogs(PositionNames::Crown);
     assert!(
@@ -780,11 +801,11 @@ fn the_pictures_swing_their_whole_way_after_a_quick_move() {
     assert_eq!(pictures::swing(&s), 0.0);
 }
 
-/// Vernon 329 on #3234: Escape during Try It stops the move and asks at
-/// once, and a held jog let go before It Looks Like This doesn't leave
-/// the stop set for Try It.
+/// Vernon 329 on #3234: a stop during Try It (the E-STOP's, #3285) stops
+/// the move and asks at once, and a held jog let go before It Looks Like
+/// This doesn't leave the stop set for Try It.
 #[test]
-fn escape_during_try_it_stops_and_asks_and_a_jog_before_it_leaves_no_stop() {
+fn a_stop_during_try_it_stops_and_asks_and_a_jog_before_it_leaves_no_stop() {
     let (mut s, asked, answer) = at_match();
     s.press(Role::Rotation, 1.0, By::Button);
     s.let_go();
@@ -793,12 +814,12 @@ fn escape_during_try_it_stops_and_asks_and_a_jog_before_it_leaves_no_stop() {
     done(&mut s, &answer);
     assert_eq!(asks(&asked).last(), Some(&Ask::Try(0)));
     assert!(!s.stop.load(Ordering::Relaxed), "Try It starts unstopped");
-    assert!(s.moving(), "Escape stops a Try It move first");
+    assert!(s.moving(), "a Try It move under way");
     s.let_go();
     assert!(s.stop.load(Ordering::Relaxed));
     done(&mut s, &answer);
     assert_eq!((s.step, s.busy), (Step::TryIt(setup::TRY_MOVES), None));
-    assert!(asks(&asked).is_empty(), "no next move after Escape");
+    assert!(asks(&asked).is_empty(), "no next move after the stop");
 }
 
 /// Vernon 329 on #3234: ↑ tilts the clamp toward you and ↓ away, as the

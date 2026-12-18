@@ -39,7 +39,7 @@ The words this guide uses, each with where to read more.
 | **Jitter** | How far single beats land from the steady line the rate gives. | Chapter 5 |
 | **JSON** (JavaScript Object Notation) | A text format programs read; the command line prints it with `--json`. | Chapter 25 |
 | **Lift angle** | The small arc the balance passes through from unlock to drop, set by the movement's design. Every amplitude is in proportion to it. | Chapter 1, M4 |
-| **Limits** | The farthest each servo of a motorised stand may turn each way from 6D, kept by Set Up. Inside the stand's reach. | Chapter 3c |
+| **Limits** | The farthest each servo of a motorised stand may turn each way from 6 Down, kept by Set Up. Inside the stand's reach. | Chapter 3c |
 | **Ljung–Box** | A test of whether a series of readings follows itself more than chance would. | Chapter 13, M9 |
 | **Mask** | A stretch you mark to leave out. Masked time is cut, never filled in. | Chapter 6 |
 | **MCP** | The Model Context Protocol, how a chat app such as Claude Desktop uses the timegrapher. | Chapter 26 |
@@ -55,7 +55,7 @@ The words this guide uses, each with where to read more.
 | **Quick Listen** | Listening with no watch picked. A take kept goes to Unsorted. | Chapter 2 |
 | **Rate (s/d)** | How many seconds a day the watch would gain (+) or lose (−) running as it is now. | Chapter 1, M2 |
 | **Session** | What is on the Bench, from one **New Session** to the next. A take's `session.toml` lists its stretches for the command line's `session`. | Chapters 23, 25 |
-| **Set Up (stand)** | The sheet that tells the app which servo does what, where 6D is, which way each turns and its limits. | Chapter 3c |
+| **Set Up (stand)** | The sheet that tells the app which servo does what, where 6 Down is, which way each turns and its limits. | Chapter 3c |
 | **Settle** | The seconds after each change of position left out while the balance steadies. | Chapter 20, M6 |
 | **Station** | One microphone and the watch on it, with a bench of its own. Set up in Settings > Stations. | Chapters 3, 4, 22 |
 | **Steadiness** | The panes that ask how the readings move over a take, and how sure each answer is. | Chapter 9 |
