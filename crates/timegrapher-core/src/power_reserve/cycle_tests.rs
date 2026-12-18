@@ -355,3 +355,14 @@ fn a_visit_held_by_the_e_stop_gets_its_time_back() {
     assert_eq!(c.position_at(65.0), Some(du.common()));
     assert!(left_out(c.visits(), 100.0).contains(&(30.0, 60.0)));
 }
+
+/// Vernon 362 on #3292: an E-STOP during a turn lands on the visit left,
+/// which ends at the turn's start: the turn isn't measured.
+#[test]
+fn an_e_stop_during_a_turn_measures_nothing_of_the_turn() {
+    let mut c = Cycle::start(&[Position::CH, Position::CB], 10.0, 60.0, 0.0).unwrap();
+    c.hold(72.0);
+    c.unhold(90.0);
+    c.turned(70.0, 95.0);
+    assert_eq!(measured(c.visits(), 200.0), [(10.0, 70.0), (105.0, 200.0)]);
+}

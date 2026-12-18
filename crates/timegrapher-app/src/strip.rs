@@ -2757,17 +2757,25 @@ mod tests {
         use crate::guided::NOT_USED as NU;
         type Case = (
             &'static str,
+            f64,
             Vec<(f64, f64, &'static str)>,
             Vec<(f64, f64)>,
             f64,
         );
-        let cases: [Case; 8] = [
-            ("a plain move", vec![(0.0, 20.0, SETTLING)], vec![], 20.0),
-            ("no move", vec![(50.0, 70.0, SETTLING)], vec![], 0.0),
+        let cases: [Case; 9] = [
+            (
+                "a plain move",
+                200.0,
+                vec![(0.0, 20.0, SETTLING)],
+                vec![],
+                20.0,
+            ),
+            ("no move", 200.0, vec![(50.0, 70.0, SETTLING)], vec![], 0.0),
             // Measured 20 to 43 s, Esc at 43, All Clear at 60: the held
             // stretch masked to All Clear's settle's end.
             (
                 "E-STOP while measuring",
+                200.0,
                 vec![(0.0, 20.0, SETTLING), (60.0, 80.0, SETTLING)],
                 vec![(43.0, 80.0)],
                 20.0,
@@ -2775,12 +2783,14 @@ mod tests {
             // Esc 5 s in, All Clear at 30: the test settles to 50.
             (
                 "E-STOP while settling",
+                200.0,
                 vec![(0.0, 50.0, SETTLING)],
                 vec![(5.0, 50.0)],
                 50.0,
             ),
             (
                 "Pause and Resume",
+                200.0,
                 vec![
                     (0.0, 20.0, SETTLING),
                     (20.0, 60.0, NU),
@@ -2791,6 +2801,7 @@ mod tests {
             ),
             (
                 "Restart",
+                200.0,
                 vec![
                     (0.0, 20.0, SETTLING),
                     (20.0, 45.0, NU),
@@ -2803,6 +2814,7 @@ mod tests {
             // masked to its arrival at 24 s, settling from there.
             (
                 "card turn held, then cleared",
+                200.0,
                 vec![(24.0, 44.0, SETTLING)],
                 vec![(0.0, 24.0)],
                 44.0,
@@ -2810,13 +2822,23 @@ mod tests {
             // Free listening, Esc while listening at 43 s, All Clear at 60.
             (
                 "E-STOP while listening",
+                200.0,
                 vec![(0.0, 20.0, SETTLING), (60.0, 80.0, SETTLING)],
                 vec![(43.0, 60.0)],
                 20.0,
             ),
+            // Masked up to the next stretch, whose own settle isn't this
+            // stretch's band (the stretch here ends at 50 s).
+            (
+                "masked to the next stretch",
+                50.0,
+                vec![(0.0, 20.0, SETTLING), (50.0, 70.0, SETTLING)],
+                vec![(20.0, 50.0)],
+                20.0,
+            ),
         ];
-        for (name, settles, masked, settled) in cases {
-            let band = settle_band(0.0, 200.0, &settles, &masked);
+        for (name, end, settles, masked, settled) in cases {
+            let band = settle_band(0.0, end, &settles, &masked);
             assert_eq!(band, (settled > 0.0).then_some((0.0, settled)), "{name}");
         }
     }

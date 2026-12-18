@@ -3211,3 +3211,19 @@ fn a_test_held_while_settling_measures_from_all_clears_settle() {
     assert_eq!(t.tick(70.0), Phase::Measuring(20.0));
     assert_eq!(t.tick(110.1), Phase::Turn);
 }
+
+/// Vernon 362 on #3292: held, no settle counts down, and a stop lets the
+/// hold go.
+#[test]
+fn a_held_test_counts_no_settle_and_a_stop_lets_it_go() {
+    let mut t = Test::new().timed(20.0, 60.0);
+    t.tick(0.0);
+    t.hold(5.0);
+    assert_eq!(t.settling_left(15.0), None);
+    let mut t = Test::new().timed(20.0, 60.0);
+    t.tick(0.0);
+    t.tick(30.0);
+    t.hold(35.0);
+    t.stop(50.0);
+    assert!(!t.is_held());
+}
