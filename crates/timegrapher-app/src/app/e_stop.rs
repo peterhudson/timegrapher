@@ -667,7 +667,7 @@ impl TimegrapherApp {
                 e.open = false;
             }
             self.open_settings(Tab::Stations);
-            self.set_up_stand(ctx, i);
+            self.set_up_held_stand(ctx, i);
         }
     }
 }

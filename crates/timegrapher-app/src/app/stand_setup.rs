@@ -655,6 +655,20 @@ impl TimegrapherApp {
         if self.set_up_refused(i).is_some() {
             return;
         }
+        self.open_set_up(ctx, i);
+    }
+
+    /// All Clear's Set Up… on a row whose stand isn't known: the one way
+    /// to set up a stand the E-STOP holds, so it can be resumed. It stays
+    /// held; the sheet reads it back as Set Up closes (Hugh 200 on #3290).
+    pub(super) fn set_up_held_stand(&mut self, ctx: &egui::Context, i: usize) {
+        let refused = self.set_up_refused(i);
+        if refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
+            self.open_set_up(ctx, i);
+        }
+    }
+
+    fn open_set_up(&mut self, ctx: &egui::Context, i: usize) {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
