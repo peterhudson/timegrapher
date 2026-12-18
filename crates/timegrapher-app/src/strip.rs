@@ -450,15 +450,17 @@ fn along_rect(
 }
 
 /// When the settling that began the stretch from `a` to `b` ends: the
-/// latest end of those in `settles` reaching into it, else its start. A
-/// settling that began before it counts: a move made while the last one
+/// end of those in `settles` running on from its start, else its start.
+/// A settling that began before it counts: a move made while the last one
 /// still settled starts its own, which the settlings merge into one with
-/// the last's (#1942), and the beats it holds back are this stretch's.
+/// the last's (#1942), and the beats it holds back are this stretch's. One
+/// begun later in it, as an E-STOP's, doesn't: the time before it is the
+/// position's (Walter 255 on #3292).
 fn settled_from(a: f64, b: f64, settles: &[(f64, f64, &str)]) -> f64 {
     settles
         .iter()
-        .filter(|s| s.0 < b && s.1 > a && s.2 == SETTLING)
-        .fold(a, |to, s| to.max(s.1.min(b)))
+        .filter(|s| s.0 < b && s.2 == SETTLING)
+        .fold(a, |to, s| if s.0 <= to { to.max(s.1.min(b)) } else { to })
 }
 
 /// The track's strength at `t` in a stretch settled from `settled`: solid
@@ -2707,6 +2709,10 @@ mod tests {
         assert_eq!(crate::theme::LIGHT.track, [0.80, 0.62, 0.36]);
         assert_eq!(settled_from(50.0, 100.0, &[(50.0, 70.0, SETTLING)]), 70.0);
         assert_eq!(settled_from(0.0, 50.0, &[(50.0, 70.0, SETTLING)]), 0.0);
+        // An E-STOP's settle in the middle leaves the time before it the
+        // position's (Walter 255 on #3292).
+        let held = [(0.0, 20.0, SETTLING), (43.0, 80.0, SETTLING)];
+        assert_eq!(settled_from(0.0, 100.0, &held), 20.0);
     }
 
     /// The strip's input after a wheel turn with `modifiers` over it.

@@ -967,8 +967,14 @@ impl Test {
     /// after it, and is owed back: the position held part way settles
     /// and measures the time it had left from there.
     pub fn unhold(&mut self, to: f64) {
-        if let Some(from) = self.holding.take() {
-            self.held.push((from, to.max(from)));
+        let Some(from) = self.holding.take() else {
+            return;
+        };
+        // A second E-STOP inside All Clear's settle: one held stretch,
+        // owed once (Norm 249 on #3292).
+        match self.held.last_mut() {
+            Some(last) if from <= last.1 => last.1 = last.1.max(to),
+            _ => self.held.push((from, to.max(from))),
         }
     }
 
@@ -1192,9 +1198,14 @@ impl Test {
     fn window(&self, start: f64) -> (f64, f64) {
         let (settle, measure) = (Some(self.settle_s), Some(self.measure_s));
         let (from, to) = timegrapher_core::take::measured(start, f64::INFINITY, settle, measure);
-        // The held stretches owed back (Norm 245 on #3285).
-        let owed = self.past_held(start, from - start);
-        (owed, self.past_held(owed, to - from))
+        // A held stretch begun before measuring ends with All Clear's
+        // settle: measuring starts at its end, the settle cut short not
+        // owed again, as a cycled visit's (Norm 249 on #3292). One begun
+        // while measuring is owed back (Norm 245 on #3285).
+        let measuring = (self.held.iter())
+            .filter(|&&(a, b)| a < from && b > start)
+            .fold(from, |f, &(_, b)| f.max(b));
+        (measuring, self.past_held(measuring, to - from))
     }
 
     #[cfg(test)]

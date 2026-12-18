@@ -900,3 +900,28 @@ fn a_cycled_visit_held_mid_visit_is_owed_its_time() {
     assert!(app.bench.take.masked.contains(&(pressed, settled)));
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// Walter 255 and Norm 249 on #3292: a test held while settling settles
+/// its own Settle after All Clear, counting down once, then measures.
+#[test]
+fn a_test_held_while_settling_settles_once_after_all_clear() {
+    open_reads(None);
+    let (mut app, _gone) = listening("settling");
+    let mut t = guided::Test::new().timed(20.0, 60.0);
+    let began = heard(&app);
+    assert_eq!(t.tick(began), guided::Phase::Settling(20.0));
+    app.bench.test.guided = Some(t);
+    hear(&mut app, 5);
+    press_esc(&mut app);
+    hear(&mut app, 10);
+    let cleared = heard(&app);
+    app.all_clear();
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.settling_left(cleared), Some(20.0));
+    let left: Vec<f64> = (0..20)
+        .map(|s| t.settling_left(cleared + s as f64).unwrap())
+        .collect();
+    assert!(left.windows(2).all(|w| w[1] < w[0]), "{left:?}");
+    assert_eq!(t.tick(cleared + 20.0), guided::Phase::Measuring(0.0));
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
