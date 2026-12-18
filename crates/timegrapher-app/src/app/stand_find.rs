@@ -89,7 +89,8 @@ pub(super) enum Mic {
 pub(super) type LeftOut = Vec<(String, String)>;
 
 /// The line a tile shows for the microphones Find left out, and its hover
-/// (each with why); none when Find left none out (#3307, Hugh 205).
+/// (each with why, in watchmaker words: [`capture::explain_error`]);
+/// none when Find left none out (#3307, Hugh 205).
 pub(super) fn left_out_line(left_out: &[(String, String)]) -> Option<(String, String)> {
     let names: Vec<&str> = left_out.iter().map(|(n, _)| n.as_str()).collect();
     let line = match names.as_slice() {
@@ -98,7 +99,7 @@ pub(super) fn left_out_line(left_out: &[(String, String)]) -> Option<(String, St
         many => format!("Left out {}: they sent no sound.", many.join(", ")),
     };
     let why = (left_out.iter())
-        .map(|(n, w)| format!("{n}: {w}"))
+        .map(|(n, w)| format!("{n}: {}", capture::explain_error(w)))
         .collect::<Vec<_>>()
         .join("\n");
     Some((line, why))

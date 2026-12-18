@@ -395,7 +395,10 @@ fn a_tile_says_which_microphone_find_left_out() {
         crate::app::stand_find::left_out_line(&app.stands.pairing.tiles[0].left_out),
         Some((
             line.into(),
-            "Station 1's microphone: the device is busy".into()
+            "Station 1's microphone: This input is busy or missing. If the desktop sound server is running it is probably \
+             holding it: choose the system default instead, or close what is using it. \
+             Otherwise check the microphone is plugged in. (the device is busy)"
+                .into()
         ))
     );
     // Wiggle Again clears it until Find answers again.
@@ -423,7 +426,9 @@ fn a_tile_names_every_microphone_find_left_out() {
         Some((
             "Left out Station 1's microphone, Station 3's microphone: they sent no sound.".into(),
             "Station 1's microphone: it sent no sound in 5 s\n\
-             Station 3's microphone: the device is busy"
+             Station 3's microphone: This input is busy or missing. If the desktop sound server is running it is probably \
+             holding it: choose the system default instead, or close what is using it. \
+             Otherwise check the microphone is plugged in. (the device is busy)"
                 .into()
         ))
     );
