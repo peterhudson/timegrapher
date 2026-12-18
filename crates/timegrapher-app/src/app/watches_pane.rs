@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Why a take can't be moved now while the Watches list reads it: its
+/// sound is open (Windows refuses to move it). A move asked for meanwhile
+/// waits for the read ([`TimegrapherApp::move_when_read`]).
+pub(super) const READ_FOR_LIST: &str =
+    "This take is being read for the Watches list. Wait for its figures, then try again.";
+
 /// What Keep Analysis Only reads a take from: its sound files, their
 /// length in seconds, the companion files, the settings and the shape
 /// stretches.
@@ -545,9 +551,23 @@ impl TimegrapherApp {
     }
 
     /// Move a take into another watch (by its id): one in Unsorted is
-    /// filed under it.
+    /// filed under it. One being read for the Watches list moves once
+    /// that read ends ([`Self::move_when_read`], #3311).
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
         if let Some(why) = self.take_busy(take, false) {
+            if why == READ_FOR_LIST {
+                let name = match &self.library {
+                    Ok(Some(l)) => l.watches.iter().find(|w| w.watch.id == id),
+                    _ => None,
+                }
+                .map(|w| w.watch.name.clone())
+                .unwrap_or_default();
+                self.watches_view.move_waiting = Some((take.to_path_buf(), id.to_string()));
+                return self.info_msg(format!(
+                    "\"{}\" moves to {name} once its figures are read.",
+                    file_name(take)
+                ));
+            }
             return self.info_msg(why);
         }
         let mut filed = false;
@@ -696,6 +716,20 @@ impl TimegrapherApp {
         self.running() && Path::new(&self.bench.keeping.opened_path).starts_with(dir)
     }
 
+    /// The take asked to move while it was read for the Watches list
+    /// ([`Self::move_take`]), moved once that read ends (#3311).
+    pub(super) fn move_when_read(&mut self) {
+        let Some((take, _)) = &self.watches_view.move_waiting else {
+            return;
+        };
+        if self.watches_view.take_readings.being_read(take) {
+            return;
+        }
+        if let Some((take, id)) = self.watches_view.move_waiting.take() {
+            self.move_take(&take, &id);
+        }
+    }
+
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
     /// as its analysis), if it can't, for any bench
     /// ([`Self::bench_take_busy`]): a take recorded on a bench not on
@@ -739,11 +773,7 @@ impl TimegrapherApp {
             );
         }
         if self.watches_view.take_readings.being_read(take) {
-            return Some(
-                "This take is being read for the Watches list. Wait for its figures, then try \
-                 again."
-                    .into(),
-            );
+            return Some(READ_FOR_LIST.into());
         }
         if self.poise_reading_under(take) {
             return Some(

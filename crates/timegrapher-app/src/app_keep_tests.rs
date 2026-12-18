@@ -166,6 +166,45 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
     assert_eq!(app.take_busy(&take, false), None);
 }
 
+/// A take moved to another watch while it is read for the Watches list
+/// isn't refused for good: the app says it moves once its figures are
+/// read, and moves it when that read ends (#3311).
+#[test]
+fn a_take_moved_while_read_for_the_list_moves_once_read() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-read-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let daytona = lib.add(&library::Watch::new("Daytona")).unwrap();
+    lib.add(&library::Watch::new("Reverso")).unwrap();
+    let reverso = lib.find("Reverso").unwrap().watch.id.clone();
+    drop(lib);
+    let take = daytona.join(library::TAKES).join("2026-12-17 09.50");
+    std::fs::create_dir_all(&take).unwrap();
+    std::fs::write(take.join(MANIFEST), "watch = \"Daytona\"\nbph = 28800\n").unwrap();
+    let at = root
+        .join("Reverso")
+        .join(library::TAKES)
+        .join("2026-12-17 09.50");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    app.watches_view.take_readings.set_now(Some(take.clone()));
+    app.move_take(&take, &reverso);
+    assert!(take.exists() && !at.exists(), "not moved while it is read");
+    let said = app.message.as_ref().map(|(m, _)| m.clone()).unwrap();
+    assert!(said.contains("moves to Reverso once"), "{said}");
+    // Still read: it waits, without saying so again every frame.
+    app.message = None;
+    app.move_when_read();
+    assert!(take.exists() && app.message.is_none());
+    app.watches_view.take_readings.set_now(None);
+    app.move_when_read();
+    assert!(!take.exists() && at.exists(), "moved once read");
+    assert_eq!(app.watches_view.move_waiting, None);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The Watches folder doesn't move while a take in it is being read for
 /// the list: on Windows a folder with its sound open can't be renamed,
 /// so the move would turn into a full copy. It is refused where it is
