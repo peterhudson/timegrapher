@@ -942,3 +942,48 @@ fn a_test_held_while_settling_settles_once_after_all_clear() {
     assert_eq!(t.tick(cleared + 20.0), guided::Phase::Measuring(0.0));
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// #3298 (Walter 257): nothing is read in the hold while held, as after
+/// All Clear, when it is masked.
+#[test]
+fn nothing_is_read_in_the_hold_while_held() {
+    open_reads(None);
+    let (mut app, _gone) = listening("unread");
+    hear(&mut app, 10);
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    hear(&mut app, 30);
+    let read_in = |app: &TimegrapherApp, a: f64, b: f64| {
+        let live = app.bench.recording.live.as_ref().unwrap();
+        (live.trend(app.bench.take.average_s).into_iter())
+            .filter(|p| p.t > a && p.t <= b)
+            .filter(|p| p.amplitude_deg.is_some() || p.rate_s_per_day.is_some())
+            .count()
+    };
+    let now = heard(&app);
+    assert_eq!(read_in(&app, pressed + 1.0, now), 0, "read while held");
+    app.all_clear();
+    assert_eq!(read_in(&app, pressed + 1.0, now), 0, "read after All Clear");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 365 on #3299: after All Clear the engine reads again, the
+/// hold's open mask gone, even with no sound heard since the press.
+#[test]
+fn the_engine_reads_again_after_all_clear() {
+    open_reads(None);
+    let (mut app, _gone) = listening("again");
+    hear(&mut app, 10);
+    press_esc(&mut app);
+    hear(&mut app, 0);
+    let cleared = heard(&app);
+    app.all_clear();
+    hear(&mut app, 60);
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let read = (live.trend(app.bench.take.average_s).into_iter())
+        .filter(|p| p.t > cleared + 30.0)
+        .filter(|p| p.amplitude_deg.is_some())
+        .count();
+    assert!(read > 0, "nothing read after All Clear");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
