@@ -389,11 +389,14 @@ fn a_tile_says_which_microphone_find_left_out() {
     app.find_pairs(&[0, 1]);
     finish(&mut app);
     let text = painted(&mut app);
-    let line = "Left out Station 1: it sent no sound.";
+    let line = "Left out Station 1's microphone: it sent no sound.";
     assert_eq!(text.matches(line).count(), 2, "{text}");
     assert_eq!(
         crate::app::stand_find::left_out_line(&app.stands.pairing.tiles[0].left_out),
-        Some((line.into(), "Station 1: the device is busy".into()))
+        Some((
+            line.into(),
+            "Station 1's microphone: the device is busy".into()
+        ))
     );
     // Wiggle Again clears it until Find answers again.
     app.stands.find = Finds::held();
@@ -415,9 +418,20 @@ fn a_tile_names_every_microphone_find_left_out() {
     let mut app = three(["mic-a", &on(1), "mic-c"], finder);
     app.find_pairs(&[0]);
     finish(&mut app);
+    assert_eq!(
+        crate::app::stand_find::left_out_line(&app.stands.pairing.tiles[0].left_out),
+        Some((
+            "Left out Station 1's microphone, Station 3's microphone: they sent no sound.".into(),
+            "Station 1's microphone: it sent no sound in 5 s\n\
+             Station 3's microphone: the device is busy"
+                .into()
+        ))
+    );
     let text = painted(&mut app);
     assert!(
-        text.contains("Left out Station 1, Station 3: they sent no sound."),
+        text.contains(
+            "Left out Station 1's microphone, Station 3's microphone: they sent no sound."
+        ),
         "{text}"
     );
 }

@@ -347,7 +347,13 @@ impl TimegrapherApp {
             (found.dropped.iter())
                 .map(|(k, why)| {
                     let mic = names.get(*k).map_or("a microphone", String::as_str);
-                    (mic.to_string(), why.clone())
+                    // A station's is its microphone, as the fault line
+                    // names it, never the station (Hugh 205).
+                    let mic = match run.mics.get(*k) {
+                        Some(Mic::Station(_)) => format!("{mic}'s microphone"),
+                        _ => mic.to_string(),
+                    };
+                    (mic, why.clone())
                 })
                 .collect()
         };
