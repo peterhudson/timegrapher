@@ -918,7 +918,9 @@ fn tap_id() -> egui::Id {
 /// From this width up a jog pad row's name sits beside its buttons, in
 /// this much room, points.
 const PAD_BESIDE: f32 = 440.0;
-const PAD_NAME_W: f32 = 110.0;
+const PAD_NAME_W: f32 = 120.0;
+/// A jog pad button's height, points: big enough to hold down.
+const PAD_BUTTON_H: f32 = 32.0;
 
 /// The words under the jog pad.
 const PAD_KEYS_WORDS: &str =
@@ -934,10 +936,18 @@ fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
     // narrow column.
     let beside = ui.available_width() >= PAD_BESIDE;
     let name = |ui: &mut egui::Ui, words: &str| {
-        let words = RichText::new(words).size(13.0).color(pal.text_secondary);
+        let words = RichText::new(words).size(14.0).color(pal.text_secondary);
         match beside {
-            true => ui.add_sized([PAD_NAME_W, 24.0], egui::Label::new(words)),
-            false => ui.label(words),
+            true => {
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(Vec2::new(PAD_NAME_W, PAD_BUTTON_H), left, |ui| {
+                    ui.set_min_width(PAD_NAME_W);
+                    ui.label(words)
+                });
+            }
+            false => {
+                ui.label(words);
+            }
         };
     };
     for (role, row, ways) in jogs {
@@ -945,7 +955,8 @@ fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
         let buttons = |ui: &mut egui::Ui, s: &mut StandSetup| {
             for (k, (words, hint)) in ways.iter().enumerate() {
                 let sign = if k == 0 { -1.0 } else { 1.0 };
-                let button = egui::Button::new(*words).min_size(Vec2::new(32.0, 24.0));
+                let words = RichText::new(*words).size(15.0);
+                let button = egui::Button::new(words).min_size(Vec2::new(44.0, PAD_BUTTON_H));
                 jog_held(ui, s, role, sign, button, hint);
             }
         };
