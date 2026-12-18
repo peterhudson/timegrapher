@@ -55,7 +55,7 @@ pub struct TestMarks {
     /// What it measured, oldest first: as the session file's entries list.
     pub measured: Vec<(f64, f64)>,
     /// The stop each of `measured` was, in its order (#3062), where the
-    /// test measured a dial stop or typed angles. Left out, as every take
+    /// test measured typed angles. Left out, as every take
     /// before kept it and as a take of named positions still does: then
     /// the session file's positions are the stops, so older releases
     /// still open it.

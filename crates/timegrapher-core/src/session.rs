@@ -50,31 +50,12 @@ pub enum Position {
     H7h30,
     /// Half past ten up (10H30), between 9H and 12H.
     H10h30,
-    /// Upright with the hour at the top between the 45° stops: a stop of
-    /// a 12 or 16 stop Dynamic Poise test (#3062, Hugh 151), "1H",
-    /// "12H45", named by the clock time at the top to the quarter hour.
-    /// Built only by [`Position::at_quarters`], so a stop on a 45°
-    /// multiple is always that named position.
-    Dial(Quarters),
     /// Angles typed for a stand, by the name the user gave them (#3062,
     /// step A1d2): a row of its own, never one of the named positions
     /// whatever its angles (no snapping), in no horizontal or vertical
     /// figure and no Dynamic Poise fit. Written "Wrist Out (tilt 30°,
     /// rotation 90°)" ([`crate::stop::typed`]).
     Typed(crate::stop::typed::Typed),
-}
-
-/// The hour at the top of a [`Position::Dial`] stop, in quarter hours
-/// from 12H (7.5° each), never on a 45° stop: only
-/// [`Position::at_quarters`] makes one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Quarters(u8);
-
-impl Quarters {
-    /// Quarter hours from 12H, 1 to 47.
-    pub fn get(self) -> usize {
-        usize::from(self.0)
-    }
 }
 
 /// The hour at the top on each half hour, from 12H at 0° clockwise in
@@ -169,35 +150,8 @@ impl Position {
             Position::H7h30 => 15,
             Position::H9 => 18,
             Position::H10h30 => 21,
-            Position::Dial(q) => {
-                return Some(q.get() as f64 * 360.0 / crate::position_names::QUARTERS as f64)
-            }
         };
         Some(15.0 * f64::from(half_hours))
-    }
-
-    /// Every upright position on the quarter-hour grid, in the order the
-    /// stand turns a Dynamic Poise test, 9H first (#3062): the rows a
-    /// poise table or report draws from, those read kept, so a 12 or 16
-    /// stop test's dial stops take their places among the named ones,
-    /// which keep [`Position::UPRIGHT`]'s order.
-    pub fn upright_round() -> Vec<Position> {
-        let quarters = crate::position_names::QUARTERS;
-        let first = crate::position_names::top_quarters(Position::UPRIGHT[0]).unwrap_or(0);
-        (0..quarters)
-            .map(|i| Position::at_quarters(first + quarters - i))
-            .collect()
-    }
-
-    /// The upright position with the hour `quarters` quarter hours from
-    /// 12H at the top: the named one on a 45° multiple, else a
-    /// [`Position::Dial`] stop (#3062). The one way a dial stop is made.
-    pub fn at_quarters(quarters: usize) -> Position {
-        let q = quarters % crate::position_names::QUARTERS;
-        Position::UPRIGHT
-            .into_iter()
-            .find(|p| crate::position_names::top_quarters(*p) == Some(q))
-            .unwrap_or(Position::Dial(Quarters(q as u8)))
     }
 
     /// Whether this is one of the four 45° stops.
@@ -206,10 +160,10 @@ impl Position {
     }
 
     /// Whether only a Dynamic Poise test reads this stop: an upright stop
-    /// outside the six of the Positions Test, a 45° stop or a dial stop. A
-    /// take holding one is reported as a poise test.
+    /// outside the six of the Positions Test, a 45° stop. A take holding
+    /// one is reported as a poise test.
     pub fn is_poise_only(self) -> bool {
-        self.is_half_hour() || matches!(self, Position::Dial(_))
+        self.is_half_hour()
     }
 
     /// Witschi's code: CH and CB lying, and the hour at the top standing,
@@ -218,7 +172,6 @@ impl Position {
         match self {
             Position::CH => "CH",
             Position::CB => "CB",
-            Position::Dial(q) => crate::position_names::dial_texts(q).code,
             Position::Typed(t) => t.code(),
             p => p
                 .top_deg()
@@ -238,7 +191,6 @@ impl Position {
             Position::H4h30 => "4:30 up",
             Position::H7h30 => "7:30 up",
             Position::H10h30 => "10:30 up",
-            Position::Dial(q) => crate::position_names::dial_texts(q).description,
             Position::Typed(t) => t.name(),
         }
     }
@@ -256,7 +208,6 @@ impl Position {
             Position::H4h30 => "4:30 Up",
             Position::H7h30 => "7:30 Up",
             Position::H10h30 => "10:30 Up",
-            Position::Dial(q) => crate::position_names::dial_texts(q).name,
             Position::Typed(t) => t.name(),
         }
     }
@@ -377,10 +328,8 @@ impl Position {
     /// the common ones first, then Witschi's where they differ, each with
     /// the common one it means, so CH is not read as "crown high" (#2096):
     /// "DU, DD, CD, CL, CU, CR, 1H30, 4H30, 7H30 or 10H30 (or Witschi's
-    /// CH = DU, CB = DD, 9H = CD, 6H = CL, 3H = CU, 12H = CR), or a dial
-    /// stop by the hour at its top, such as 12H45": the last since
-    /// [`Position::parse`] takes a 12 or 16 stop test's dial stops (Max
-    /// 143 on #3128). It takes these and more (#1492).
+    /// CH = DU, CB = DD, 9H = CD, 6H = CL, 3H = CU, 12H = CR)".
+    /// [`Position::parse`] takes these and more (#1492).
     pub fn accepted_names() -> String {
         let (common, _) = Position::name_groups();
         let common = match common.split_last() {
@@ -391,11 +340,7 @@ impl Position {
         let witschi: Vec<String> = Position::witschi_only()
             .map(|p| format!("{} = {}", p.code(), p.common()))
             .collect();
-        let dial = Position::at_quarters(3).code();
-        format!(
-            "{common} (or Witschi's {}), or a dial stop by the hour at its top, such as {dial}",
-            witschi.join(", ")
-        )
+        format!("{common} (or Witschi's {})", witschi.join(", "))
     }
 
     /// The position named in a file name such as `ym42_DU_48000-01.flac`.

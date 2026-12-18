@@ -879,8 +879,8 @@ fn roles_swapped_after_match_go_back_to_matching_jogs() {
 }
 
 /// Plan #3198, step 1: Finish with the reference limits leaves the
-/// rotation's seam at +191.25°, between the 16-stop poise stops at +180°
-/// and +202.5°, and the tilt's at 180°, wherever the encoders started.
+/// rotation's seam at +191.25°, 11.25° past the poise stop at +180°, and
+/// the tilt's at 180°, wherever the encoders started.
 #[test]
 fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
     for start in [[2048, 2048], [300, 3900], [4000, 100]] {

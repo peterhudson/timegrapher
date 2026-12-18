@@ -38,7 +38,7 @@ impl Kind {
     /// The row labelled `label` ([`Kind::row_label`], which matches rows)
     /// as shown in `names`; a label of no position as it is.
     pub fn shown_row(self, label: &str, names: Names) -> String {
-        crate::app::Position::every()
+        crate::app::Position::TEN
             .iter()
             .find(|p| self.row_label(p.core()) == label)
             .map_or_else(|| label.to_string(), |p| self.shown_label(p.core(), names))
@@ -47,7 +47,7 @@ impl Kind {
     /// The other names of the row labelled `label`, "Also: …", for its
     /// hover; empty for a label of no position or one with none.
     pub fn shown_also(self, label: &str, names: Names) -> &'static str {
-        crate::app::Position::every()
+        crate::app::Position::TEN
             .iter()
             .find(|p| self.row_label(p.core()) == label)
             .map_or("", |p| p.also_in(names))

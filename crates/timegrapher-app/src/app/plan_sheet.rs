@@ -46,11 +46,7 @@ pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
             settle_s,
             each_s,
         },
-        Step::DynamicPoise {
-            stops: plan::POISE_STOPS[0],
-            settle_s,
-            each_s,
-        },
+        Step::DynamicPoise { settle_s, each_s },
         Step::Cycle {
             positions: RunDownPositions::Current,
             until: Until::Stops,
@@ -63,7 +59,7 @@ pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
 
 /// The settings a test step of `step`'s kind may take, as its setting
 /// menu offers them, keeping its timings; a Cycle has two menus of its
-/// own.
+/// own, and a Dynamic Poise none.
 fn settings_of(step: &Step) -> Vec<Step> {
     let (settle_s, each_s) = step.timings();
     match step {
@@ -74,14 +70,7 @@ fn settings_of(step: &Step) -> Vec<Step> {
                 each_s,
             })
             .to_vec(),
-        Step::DynamicPoise { .. } => plan::POISE_STOPS
-            .map(|stops| Step::DynamicPoise {
-                stops,
-                settle_s,
-                each_s,
-            })
-            .to_vec(),
-        Step::Cycle { .. } => Vec::new(),
+        Step::DynamicPoise { .. } | Step::Cycle { .. } => Vec::new(),
     }
 }
 
@@ -320,8 +309,12 @@ fn step_kind_menu(ui: &mut egui::Ui, i: usize, step: &mut Step, timings: (f64, f
 }
 
 /// Row `i`'s setting: one menu, or for a Cycle its positions and its
-/// Until.
+/// Until. A Dynamic Poise has no choice: its eight stops, as words.
 fn step_setting_menus(ui: &mut egui::Ui, i: usize, step: &mut Step, names: position::Names) {
+    if let Step::DynamicPoise { .. } = step {
+        ui.label(words::settings_line(step, names));
+        return;
+    }
     if let Step::Cycle {
         positions, until, ..
     } = step
