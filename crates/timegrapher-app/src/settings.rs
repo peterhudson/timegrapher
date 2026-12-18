@@ -10,7 +10,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
-use timegrapher_core::plan::{RunDownPositions, POISE_STOPS};
+use timegrapher_core::plan::RunDownPositions;
 use timegrapher_core::stand::pairing::StandId;
 
 /// Where the settings sit in eframe's storage.
@@ -86,11 +86,6 @@ pub struct Settings {
     /// later one kept a list this build can't read.
     #[serde(deserialize_with = "kept_list")]
     pub positions_list: crate::guided::List,
-    /// The Dynamic Poise toolbar's Stops: how many stops the next test
-    /// measures, 8, 12 or 16 (#3062, step A2). 8 where an older app kept
-    /// none, or another count was kept.
-    #[serde(deserialize_with = "kept_poise_stops")]
-    pub poise_stops: u8,
     /// My List's stops, in order (#3062, step A1c): named positions and
     /// typed angles, as core stores a `Stop`. Kept as written: a list
     /// this build can't read (a later build's stop) is written back as it
@@ -290,14 +285,13 @@ pub struct Station {
         deserialize_with = "kept"
     )]
     pub colour: Option<Tape>,
-    /// Its microphone is a cradle, not on a stand (#3225): only its icon.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub cradle: bool,
 }
 
 /// A station's colour (#3225), named for common electrical tape so a
 /// stand can wear its tab's. In the order a new station takes them: red
-/// late, since it reads as an error.
+/// late, since it reads as an error. Green is no station's (#3273): a
+/// green dot on a tab means it is listening. It is kept only so settings
+/// that hold it still read; such a station takes a colour afresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tape {
@@ -312,10 +306,10 @@ pub enum Tape {
 }
 
 impl Tape {
-    pub const ALL: [Tape; 8] = [
+    /// The colours a station may have: every one but Green (#3273).
+    pub const ALL: [Tape; 7] = [
         Tape::Blue,
         Tape::Orange,
-        Tape::Green,
         Tape::Violet,
         Tape::Yellow,
         Tape::Red,
@@ -362,14 +356,6 @@ fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::Li
     Ok(kept(d)?.unwrap_or_default())
 }
 
-/// The kept Stops of Dynamic Poise: one of core's counts, else 8.
-fn kept_poise_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-    let stops: Option<u8> = kept(d)?;
-    Ok(stops
-        .filter(|n| POISE_STOPS.contains(n))
-        .unwrap_or(POISE_STOPS[0]))
-}
-
 /// A station's kept stand, `None` where this build can't read it.
 fn kept_stand<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StandId>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -397,7 +383,6 @@ impl Station {
             stand: None,
             panes: None,
             colour: None,
-            cradle: false,
         }
     }
 }
@@ -452,7 +437,6 @@ impl Default for Settings {
             ten_positions: false,
             reserve_positions: None,
             positions_list: crate::guided::List::Six,
-            poise_stops: POISE_STOPS[0],
             my_list: serde_json::Value::Array(Vec::new()),
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
@@ -635,5 +619,20 @@ mod tests {
         }
         let older: Older = serde_json::from_value(kept).unwrap();
         assert_eq!((older.poise_views, older.poise_info), ([true, false], true));
+    }
+
+    /// Settings kept while a station had a Kind still read whole: the
+    /// `cradle` key is passed over, the station's other choices kept
+    /// (#3258).
+    #[test]
+    fn a_station_kept_as_a_cradle_still_reads() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        let mut named = serde_json::to_value(Station::named(2)).unwrap();
+        named["name"] = "Bench Left".into();
+        named["cradle"] = true.into();
+        v["stations"] = serde_json::json!([Station::named(1), named]);
+        let s: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(s.stations.len(), 2);
+        assert_eq!(s.stations[1].name, "Bench Left");
     }
 }

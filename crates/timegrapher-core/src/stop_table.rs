@@ -4,8 +4,8 @@
 //! difference over the stops measured,
 //! labelled with their count, since a largest difference grows with the
 //! count; the horizontal and vertical figures only when every position
-//! they are of is in the list. Typed angles and dial stops are never
-//! taken for a named position.
+//! they are of is in the list. Typed angles are never taken for a named
+//! position.
 
 use super::Stop;
 use crate::session::{
@@ -132,8 +132,8 @@ pub fn is_the_six(list: &[Stop]) -> bool {
     list.len() == Position::ALL.len() && Position::ALL.iter().all(|p| list.iter().any(|s| s == p))
 }
 
-/// One read stop's figures: the named position the stop is (none for a
-/// dial stop or typed angles), its rate, amplitude, beat error and that
+/// One read stop's figures: the named position the stop is (none for
+/// typed angles), its rate, amplitude, beat error and that
 /// beat error's source, and their ±s, as core `session::sourced` gives
 /// a reading's.
 pub type StopFigures = (

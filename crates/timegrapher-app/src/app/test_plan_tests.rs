@@ -22,20 +22,11 @@ fn morning() -> Plan {
     Plan {
         name: "Morning Check".into(),
         steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
-            Step::DynamicPoise { stops: 12 },
-            Step::HoldAPosition {
-                position: "CH".into(),
-                for_s: None,
-            },
-            Step::PositionsTest {
-                wind: Wind::DayAfter,
-            },
-            Step::RunDown {
-                positions: RunDownPositions::CycleSix,
-            },
+            Step::positions_test(Wind::FullWind),
+            Step::dynamic_poise(),
+            Step::hold("CH", None),
+            Step::positions_test(Wind::DayAfter),
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::Stops),
         ],
     }
 }
@@ -46,7 +37,7 @@ fn app_with(name: &str, plans: &[Plan]) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.plans = test_plan_pane::Plans::at(Some(scratch(name).join("plans.json")));
     for p in plans {
-        app.plans.sheet = Some(plan_sheet::Sheet::new_plan());
+        app.plans.sheet = Some(plan_sheet::Sheet::new_plan(app.plan_timings()));
         let sheet = app.plans.sheet.as_mut().unwrap();
         sheet.name = p.name.clone();
         sheet.steps = p.steps.clone();
@@ -140,7 +131,7 @@ fn a_plan_saved_from_the_sheet_is_kept_and_picked_and_another_of_its_name_is_ref
     assert_eq!(again.list(), [morning()]);
     // A new plan of the same name, case aside, is refused with core's
     // words, and the sheet stays open saying so.
-    app.plans.sheet = Some(plan_sheet::Sheet::new_plan());
+    app.plans.sheet = Some(plan_sheet::Sheet::new_plan(app.plan_timings()));
     app.plans.sheet.as_mut().unwrap().name = " morning check ".into();
     app.save_plan_pressed();
     let sheet = app.plans.sheet.as_ref().expect("still open");
@@ -164,7 +155,7 @@ fn a_plan_saved_from_the_sheet_is_kept_and_picked_and_another_of_its_name_is_ref
 
 #[test]
 fn save_plan_is_greyed_without_a_name_or_a_step() {
-    let mut s = plan_sheet::Sheet::new_plan();
+    let mut s = plan_sheet::Sheet::new_plan((20.0, 60.0));
     assert_eq!(
         s.save_why_not(),
         Some("Give the plan a name"),
@@ -194,41 +185,37 @@ fn the_sheet_moves_takes_out_and_adds_steps() {
         [
             "Dynamic Poise",
             "Positions Test",
-            "Hold a Position",
+            "Cycle",
             "Positions Test",
-            "Run Down"
+            "Cycle"
         ]
     );
     // The first can't go up, nor the last down.
     s.ask_row(0, plan_sheet::RowAsk::Up);
     s.ask_row(4, plan_sheet::RowAsk::Down);
     assert_eq!(kinds(&s)[0], "Dynamic Poise");
-    assert_eq!(kinds(&s)[4], "Run Down");
+    assert_eq!(kinds(&s)[4], "Cycle");
     s.ask_row(3, plan_sheet::RowAsk::Down);
-    assert_eq!(kinds(&s)[3..], ["Run Down", "Positions Test"]);
+    assert_eq!(kinds(&s)[3..], ["Cycle", "Positions Test"]);
     s.ask_row(2, plan_sheet::RowAsk::Remove);
     assert_eq!(
         kinds(&s),
-        [
-            "Dynamic Poise",
-            "Positions Test",
-            "Run Down",
-            "Positions Test"
-        ]
+        ["Dynamic Poise", "Positions Test", "Cycle", "Positions Test"]
     );
-    // Add Step offers the four kinds, each as it starts.
-    let offered: Vec<&str> = plan_sheet::kinds().iter().map(words::step_name).collect();
-    assert_eq!(
-        offered,
-        [
-            "Positions Test",
-            "Dynamic Poise",
-            "Hold a Position",
-            "Run Down"
-        ]
-    );
+    // Add Step offers the three kinds, each as it starts (#3272: a Cycle
+    // takes the place of Hold a Position and Run Down).
+    let offered: Vec<&str> = plan_sheet::kinds((20.0, 60.0))
+        .iter()
+        .map(words::step_name)
+        .collect();
+    assert_eq!(offered, ["Positions Test", "Dynamic Poise", "Cycle"]);
+    // Each keeps the Settle and Each Position the app has when it is
+    // added.
+    for k in plan_sheet::kinds((35.0, 120.0)) {
+        assert_eq!(k.timings(), (35.0, 120.0), "{k:?}");
+    }
     let names = position::Names::default();
-    let lines: Vec<String> = plan_sheet::kinds()
+    let lines: Vec<String> = plan_sheet::kinds((20.0, 60.0))
         .iter()
         .map(|k| words::settings_line(k, names))
         .collect();
@@ -237,8 +224,7 @@ fn the_sheet_moves_takes_out_and_adds_steps() {
         [
             "Full Wind",
             "8 Stops",
-            "DU until 24 h after winding",
-            "Current Position Only"
+            "Current Position Only until it stops"
         ]
     );
 }
@@ -253,12 +239,12 @@ fn before_the_start_the_pane_lists_the_steps_with_the_specs_words() {
         "Positions Test",
         "Full Wind",
         "Dynamic Poise",
-        "12 Stops",
-        "Hold a Position",
+        "8 Stops",
+        "Cycle",
         "DU until 24 h after winding",
         "24 Hours After",
-        "Run Down",
-        "Cycle DU DD CD CL CU CR",
+        "Cycle",
+        "Cycle DU DD CD CL CU CR until it stops",
         "After step 1",
         "After step 2",
         "Due 24 h after winding",
@@ -273,7 +259,7 @@ fn each_state_sits_at_its_rows_right_when_wide_and_under_its_settings_when_narro
     let mut app = app_with("widths", &[morning()]);
     for w in [2560.0, 1000.0, 800.0] {
         let texts = drawn(&mut app, w);
-        let settings = *find(&texts, "12 Stops");
+        let settings = *find(&texts, "8 Stops");
         let state = *find(&texts, "After step 1");
         let due = *find(&texts, "Due 24 h after winding");
         if w >= test_plan_pane::STATE_BESIDE_MIN_W {
@@ -305,7 +291,7 @@ fn a_narrow_pane_in_a_wide_window_puts_the_state_under_its_settings() {
             app.plan_pane(ui);
         });
     });
-    let settings = *find(&texts, "12 Stops");
+    let settings = *find(&texts, "8 Stops");
     let state = *find(&texts, "After step 1");
     assert!(
         state.top() >= settings.bottom() - 0.5 && state.left() < settings.right(),
@@ -430,42 +416,27 @@ fn with_no_plan_picked_edit_steps_and_new_test_say_where_to_choose_one() {
 }
 
 #[test]
-fn a_hold_offers_whole_hours_then_until_24_h_after_winding() {
-    let names = position::Names::default();
-    let words: Vec<String> = plan_sheet::hold_choices("CL", None, names)
-        .into_iter()
-        .map(|(_, w)| w)
-        .collect();
-    assert_eq!(
-        words,
-        [
-            "for 1 h",
-            "for 2 h",
-            "for 4 h",
-            "for 8 h",
-            "for 12 h",
-            "until 24 h after winding"
-        ]
-    );
-    // A length kept from elsewhere is offered too, so it shows.
-    let kept: Vec<String> = plan_sheet::hold_choices("CL", Some(600.0), names)
-        .into_iter()
-        .map(|(_, w)| w)
-        .collect();
-    assert_eq!(
-        kept,
-        [
-            "for 1 h",
-            "for 2 h",
-            "for 4 h",
-            "for 8 h",
-            "for 12 h",
-            "until 24 h after winding",
-            "for 10:00"
-        ]
-    );
-    let last = plan_sheet::hold_choices("CL", Some(600.0), names).pop();
-    assert_eq!(last, Some((Some(600.0), "for 10:00".to_string())));
+fn a_cycle_offers_whole_hours_then_until_24_h_after_winding_then_until_it_stops() {
+    let words = |now: plan::Until| -> Vec<String> {
+        plan_sheet::until_choices(now)
+            .into_iter()
+            .map(|u| words::until_phrase(u, true))
+            .collect()
+    };
+    let offered = [
+        "for 1 h",
+        "for 2 h",
+        "for 4 h",
+        "for 8 h",
+        "for 12 h",
+        "until 24 h after winding",
+        "until it stops",
+    ];
+    assert_eq!(words(plan::Until::Stops), offered);
+    // An Until kept from elsewhere is offered too, so it shows.
+    let kept = words(plan::Until::ForH { h: 1.0 / 6.0 });
+    assert_eq!(kept[..7], offered);
+    assert_eq!(kept[7], "for 10:00");
 }
 
 #[test]

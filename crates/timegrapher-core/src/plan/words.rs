@@ -3,7 +3,8 @@
 
 use chrono::{Local, TimeZone};
 
-use super::{Plan, RowState, Run, RunDownPositions, Step, Wind};
+use super::until::{self, Fall, Judged, Steadiness, Until};
+use super::{Plan, Read, RowState, Run, RunDownPositions, Step, Wind};
 use crate::position_names::PositionNames;
 use crate::session::Position;
 use crate::stand::turn::Unready;
@@ -15,7 +16,7 @@ pub const BEFORE_START: &str =
 
 /// The Edit Plan sheet's foot line.
 pub const AFTER_RUN_DOWN: &str =
-    "Steps after a Run Down never start: it ends when the watch stops.";
+    "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";
 
 /// Edit Steps…'s hover while a plan runs.
 pub const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
@@ -116,34 +117,64 @@ pub fn step_name(step: &Step) -> &'static str {
     match step {
         Step::PositionsTest { .. } => "Positions Test",
         Step::DynamicPoise { .. } => "Dynamic Poise",
-        Step::HoldAPosition { .. } => "Hold a Position",
-        Step::RunDown { .. } => "Run Down",
+        Step::Cycle { .. } => "Cycle",
     }
 }
 
 /// A step's settings, on the small line under its name, positions in
-/// `names`: "Full Wind", "24 Hours After", "12 Stops", "CL for 2:00:00",
-/// "CL until 24 h after winding", "Cycle DU DD CD CL CU CR".
+/// `names`: "Full Wind", "24 Hours After", "8 Stops", "CL for 2 h",
+/// "CL until 24 h after winding", "Cycle DU DD CD CL CU CR until it
+/// stops", "Cycle DU DD CD CL CU CR until the verticals average 190°".
 pub fn settings_line(step: &Step, names: PositionNames) -> String {
-    let short =
-        |code: &str| Position::parse(code).map_or_else(|| code.to_string(), |p| p.short_in(names));
     match step {
         Step::PositionsTest {
             wind: Wind::FullWind,
+            ..
         } => "Full Wind".into(),
         Step::PositionsTest {
             wind: Wind::DayAfter,
+            ..
         } => "24 Hours After".into(),
-        Step::DynamicPoise { stops } => format!("{stops} Stops"),
-        Step::HoldAPosition {
-            position,
-            for_s: Some(s),
-        } => format!("{} for {}", short(position), hold_length(*s)),
-        Step::HoldAPosition {
-            position,
-            for_s: None,
-        } => format!("{} until 24 h after winding", short(position)),
-        Step::RunDown { positions } => run_down_line(positions, names),
+        Step::DynamicPoise { .. } => format!("{} Stops", Position::UPRIGHT.len()),
+        Step::Cycle {
+            positions, until, ..
+        } => {
+            let ps = positions.positions(Position::CH, &[]);
+            format!(
+                "{} {}",
+                positions_line(positions, names),
+                until_phrase(*until, until::reads_verticals(&ps) || ps.is_empty())
+            )
+        }
+    }
+}
+
+/// A Cycle's Until as its settings line ends: "for 2 h", "until 24 h
+/// after winding", "until the verticals average 190°" (with no vertical
+/// among its positions, `verticals` false: "until it is under 190°"),
+/// "until it has fallen 70°", "until Steady", "until it stops", "until
+/// Continue".
+pub fn until_phrase(until: Until, verticals: bool) -> String {
+    match until {
+        Until::ForH { h } => format!("for {}", hold_length(h * 3600.0)),
+        Until::HoursAfterWind { h } => format!("until {} h after winding", num(h)),
+        Until::VerticalsAtOrUnder { deg } if verticals => {
+            format!("until the verticals average {}°", num(deg))
+        }
+        Until::VerticalsAtOrUnder { deg } => format!("until it is under {}°", num(deg)),
+        Until::FallenBy { deg } => format!("until it has fallen {}°", num(deg)),
+        Until::Steady => "until Steady".into(),
+        Until::Stops => "until it stops".into(),
+        Until::Continue => "until Continue".into(),
+    }
+}
+
+/// A number as a field shows it: whole as "190", else to a tenth.
+fn num(x: f64) -> String {
+    if x.fract() == 0.0 {
+        format!("{x:.0}")
+    } else {
+        format!("{x:.1}")
     }
 }
 
@@ -159,12 +190,15 @@ fn hold_length(s: f64) -> String {
     }
 }
 
-/// A Run Down step's positions, as its settings line and the Power
-/// Reserve pane's Positions menu say them.
-fn run_down_line(positions: &RunDownPositions, names: PositionNames) -> String {
+/// A Cycle's positions, as its settings line and the Power Reserve
+/// pane's Positions menu say them: "CL", "Cycle DU DD CD CL CU CR".
+pub fn positions_line(positions: &RunDownPositions, names: PositionNames) -> String {
     let cycle = |codes: Vec<String>| format!("Cycle {}", codes.join(" "));
     match positions {
         RunDownPositions::Current => "Current Position Only".into(),
+        RunDownPositions::One(code) => {
+            Position::parse(code).map_or_else(|| code.clone(), |p| p.short_in(names))
+        }
         RunDownPositions::CycleSix => {
             cycle(Position::ALL.iter().map(|p| p.short_in(names)).collect())
         }
@@ -193,10 +227,10 @@ pub fn run_down_item(
     match positions {
         RunDownPositions::Current => format!(
             "{} ({})",
-            run_down_line(positions, names),
+            positions_line(positions, names),
             current.short_in(names)
         ),
-        _ => run_down_line(positions, names),
+        _ => positions_line(positions, names),
     }
 }
 
@@ -305,7 +339,14 @@ where
             format!("After step {step}, {hours} h or more after winding")
         }
         RowState::After(n) => format!("After step {n}"),
-        RowState::NeverStarts => "Never starts: after a Run Down".into(),
+        RowState::NeverStarts => "Never starts: the plan ends when the watch stops".into(),
+        RowState::Skipped { .. } => format!(
+            "Skipped: the verticals had fallen under {}°",
+            num(super::POISE_SKIP_UNDER_DEG)
+        ),
+        RowState::WatchStopped { wind_h, until } => {
+            format!("Stopped at {wind_h:.1} h, {}", before(until))
+        }
         RowState::NotRun => "Not run".into(),
     }
 }
@@ -333,7 +374,7 @@ pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
         format!("Running · {count}")
     } else if run.stopped.is_some() {
         format!("Stopped · {count}")
-    } else if super::next(run, now_unix) == super::Next::Done {
+    } else if super::next(run, now_unix, &[]) == super::Next::Done {
         String::new()
     } else {
         count
@@ -367,6 +408,140 @@ where
         ));
     }
     lines.join("\n")
+}
+
+/// Why a Cycle the watch stopped hadn't ended: "before the verticals
+/// averaged 190°" (Hugh 199 on #3272).
+fn before(until: Until) -> String {
+    match until {
+        Until::ForH { h } => format!("before its {} were up", hold_length(h * 3600.0)),
+        Until::HoursAfterWind { h } => format!("before {} h after winding", num(h)),
+        Until::VerticalsAtOrUnder { deg } => format!("before the verticals averaged {}°", num(deg)),
+        Until::FallenBy { deg } => format!("before it had fallen {}°", num(deg)),
+        Until::Steady => "before it was Steady".into(),
+        Until::Continue => "before Continue was pressed".into(),
+        Until::Stops => "when the watch stopped".into(),
+    }
+}
+
+/// A Cycle `i` of `plan` with no step sure to visit `p` within 2 h of the
+/// wind ([`super::needs_reference`]): its row's caption, and Start Plan's
+/// hover, the position in `names` (Hugh 199 on #3272).
+pub fn needs_reference(p: Position, names: PositionNames) -> String {
+    let p = p.short_in(names);
+    format!("Needs a visit in {p} within 2 h of the wind: add a step before it that visits {p}.")
+}
+
+/// The Continue line while step `i` (from 0) waits for Continue: its
+/// note, or, with none, what to do.
+pub fn continue_line(note: &str) -> String {
+    let n = note.trim();
+    if n.is_empty() {
+        "press Continue to go on".into()
+    } else {
+        n.to_string()
+    }
+}
+
+/// What step `i` (from 0) of `run`, running, waits for at `now_unix`,
+/// read from the watch's whole visits `reads` (oldest first), for the
+/// pane and the status bar (Hugh 199 on #3272): "Step 2 waits: amplitude
+/// 41° below full wind, ends at 70°", "Step 4 waits: not Steady yet, 12
+/// of 60 min", "Step 4 waits: the verticals average 196°, Poise starts at
+/// 190°", "Step 3 waits: Rewind it fully". None for a step whose Until
+/// is the clock's or the watch stopping, and for one not running.
+pub fn waiting(
+    run: &Run,
+    i: usize,
+    reads: &[Read],
+    now_unix: f64,
+    names: PositionNames,
+) -> Option<String> {
+    let step = run.plan.steps.get(i)?;
+    let rec = run.steps.get(i)?;
+    if rec.began.is_none() || rec.ended.is_some() {
+        return None;
+    }
+    let Step::Cycle { until: u, note, .. } = step else {
+        return None;
+    };
+    let ps = run.positions(i);
+    let what = match (
+        u,
+        until::judge(*u, &ps, i, reads, run.wound_unix(), now_unix),
+    ) {
+        (Until::Continue, _) => continue_line(note),
+        (Until::VerticalsAtOrUnder { deg }, Some(Judged::Mean(m))) => {
+            let who = if until::reads_verticals(&ps) {
+                "the verticals average"
+            } else {
+                "amplitude averages"
+            };
+            let poise = matches!(run.plan.steps.get(i + 1), Some(Step::DynamicPoise { .. }));
+            let ends = if poise { "Poise starts at" } else { "ends at" };
+            match m {
+                Some(m) => format!("{who} {m:.0}°, {ends} {}°", num(*deg)),
+                None => format!("no whole visit read yet, {ends} {}°", num(*deg)),
+            }
+        }
+        (Until::FallenBy { deg }, Some(Judged::Fallen(f))) => match f {
+            Fall::By(x) => format!(
+                "amplitude {:.0}° below full wind, ends at {}°",
+                x.max(0.0),
+                num(*deg)
+            ),
+            Fall::NotYet => format!(
+                "no whole visit read yet, ends at {}° below full wind",
+                num(*deg)
+            ),
+            Fall::NoReference(p) => format!(
+                "no full-wind reading in {}, so it runs until the watch stops",
+                p.short_in(names)
+            ),
+        },
+        (Until::Steady, Some(Judged::Steady(s))) => steady_words(s, run),
+        _ => return None,
+    };
+    Some(format!("Step {} waits: {what}", i + 1))
+}
+
+/// Where a Cycle stands against Steady, in words: "not Steady yet, 12 of
+/// 60 min", "not Steady yet: restarted after a pause at 31.4 h", "not
+/// steady yet, amplitude −14°/h, rate +0.6 s/d per hour".
+fn steady_words(s: Steadiness, run: &Run) -> String {
+    match s {
+        Steadiness::Short {
+            restarted_unix: Some(at),
+            ..
+        } => format!(
+            "not Steady yet: restarted after a pause at {:.1} h",
+            run.wind_h_at(at)
+        ),
+        Steadiness::Short { read_s, .. } => format!(
+            "not Steady yet, {:.0} of {:.0} min",
+            (read_s / 60.0).floor(),
+            2.0 * super::STEADY_HALF_S / 60.0
+        ),
+        Steadiness::Drift {
+            amplitude_per_h,
+            rate_per_h,
+        } => format!(
+            "not Steady yet, amplitude {}°/h, rate {} s/d per hour",
+            signed(amplitude_per_h, 0),
+            signed(rate_per_h, 1)
+        ),
+    }
+}
+
+/// `x` to `dp` decimals with its sign, a minus as "−".
+fn signed(x: f64, dp: usize) -> String {
+    let t = format!("{:.*}", dp, x.abs());
+    let zero = t.chars().all(|c| c == '0' || c == '.');
+    match (x < 0.0, zero) {
+        (_, true) => t,
+        (true, _) => format!("\u{2212}{t}"),
+        (false, _) => format!("+{t}"),
+    }
 }
 
 /// A plan's take's first tag in the Takes list: "Step 2".

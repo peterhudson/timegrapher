@@ -3,149 +3,23 @@ use super::table::{
     stop_table, StopFigures, StopTable,
 };
 use super::*;
-use crate::session::{positions_table, FigureSes, Measurement, HOUR_CODES, POSITION_MIN_S};
+use crate::session::{positions_table, FigureSes, Measurement, POSITION_MIN_S};
 use crate::stream::BeatLog;
 use crate::test_marks::{Test, TestMarks};
 use PositionNames::{Crown, HourDown, HourUp, Pendant};
 
-/// Hugh 151's new stops of 16 and of 12, then eight other quarter hours a
-/// dial angle can give, by quarter hours from 12 at the top: the label in
-/// Crown, Hour Up and Pendant, and the label in Hour Down.
-const NEW: [(usize, &str, &str); 24] = [
-    // 16 stops: 22.5° apart.
-    (3, "12:45 Up (12H45)", "6:45 Down"),
-    (9, "2:15 Up (2H15)", "8:15 Down"),
-    (15, "3:45 Up (3H45)", "9:45 Down"),
-    (21, "5:15 Up (5H15)", "11:15 Down"),
-    (27, "6:45 Up (6H45)", "12:45 Down"),
-    (33, "8:15 Up (8H15)", "2:15 Down"),
-    (39, "9:45 Up (9H45)", "3:45 Down"),
-    (45, "11:15 Up (11H15)", "5:15 Down"),
-    // 12 stops: 30° apart.
-    (4, "1 Up (1H)", "7 Down"),
-    (8, "2 Up (2H)", "8 Down"),
-    (16, "4 Up (4H)", "10 Down"),
-    (20, "5 Up (5H)", "11 Down"),
-    (28, "7 Up (7H)", "1 Down"),
-    (32, "8 Up (8H)", "2 Down"),
-    (40, "10 Up (10H)", "4 Down"),
-    (44, "11 Up (11H)", "5 Down"),
-    // Other quarter hours, on and off the half hours:
-    (1, "12:15 Up (12H15)", "6:15 Down"),
-    (2, "12:30 Up (12H30)", "6:30 Down"),
-    (5, "1:15 Up (1H15)", "7:15 Down"),
-    (7, "1:45 Up (1H45)", "7:45 Down"),
-    (10, "2:30 Up (2H30)", "8:30 Down"),
-    (11, "2:45 Up (2H45)", "8:45 Down"),
-    (13, "3:15 Up (3H15)", "9:15 Down"),
-    (14, "3:30 Up (3H30)", "9:30 Down"),
-];
-
-/// On the half hours the quarter-hour code is exactly Witschi's
-/// [`HOUR_CODES`], so the two can't drift (Hugh 151).
+/// A Dynamic Poise test's stops are the eight upright positions in the
+/// order the stand turns them, 9H first, each 45° on from the last
+/// (#3284, Norm 245 item 5).
 #[test]
-fn the_quarter_code_on_each_half_hour_is_the_hour_code() {
-    for (half, code) in HOUR_CODES.iter().enumerate() {
-        assert_eq!(position_names::quarter_code(half * 2), *code, "{half}");
+fn the_poise_stops_are_the_eight_from_9h() {
+    let stops = Stop::poise();
+    assert_eq!(stops, Position::UPRIGHT.map(Stop::Position).to_vec());
+    assert_eq!(stops[0], Stop::Position(Position::H9));
+    let tops: Vec<f64> = stops.iter().map(|s| s.top_deg().unwrap()).collect();
+    for (a, b) in tops.iter().zip(tops.iter().cycle().skip(1)) {
+        assert_eq!((a - b).rem_euclid(360.0), 45.0, "{a} to {b}");
     }
-}
-
-/// Each new stop is named as Hugh 151's table does, in all four choices,
-/// whole strings; Hour Down has no H.
-#[test]
-fn each_new_stop_is_named_in_all_four_choices() {
-    for (q, up, down) in NEW {
-        let s = Stop::Position(Position::at_quarters(q));
-        for n in [Crown, HourUp, Pendant] {
-            assert_eq!(s.label_in(n), up, "{q} {n:?}");
-            assert_eq!(s.poise_label_in(n), up, "{q} {n:?}");
-        }
-        assert_eq!(s.label_in(HourDown), down, "{q}");
-        assert!(!s.label_in(HourDown).contains('H'), "{q}");
-    }
-    let s = Stop::Position(Position::at_quarters(3));
-    assert_eq!(s.short_in(Crown), "12H45");
-    assert_eq!(s.short_in(HourDown), "6:45 Down");
-    assert_eq!(s.words_in(HourUp), "12:45 Up");
-    assert_eq!(s.code().as_deref(), Some("12H45"));
-}
-
-/// The hover gives the other choices' names once each, never one the
-/// label already holds.
-#[test]
-fn a_dial_stops_hover_names_the_other_choices_once() {
-    let s = Stop::Position(Position::at_quarters(3));
-    assert_eq!(s.also_in(Crown).as_deref(), Some("Also: 6:45 Down"));
-    assert_eq!(s.also_in(HourUp).as_deref(), Some("Also: 6:45 Down"));
-    assert_eq!(
-        s.also_in(HourDown).as_deref(),
-        Some("Also: 12:45 Up, 12H45")
-    );
-    // A named stop's hover is its position's.
-    assert_eq!(
-        Stop::Position(Position::H3).also_in(Crown),
-        Position::H3.also_in(Crown)
-    );
-}
-
-/// 8 stops are today's eight, in order; 12 and 16 go round the same way
-/// from 9H, a stop on a 45° multiple being its named position.
-#[test]
-fn the_poise_stops_go_round_from_9h() {
-    let eight = Stop::poise(8).unwrap();
-    assert_eq!(eight, Position::UPRIGHT.map(Stop::Position).to_vec());
-    let shorts = |n| -> Vec<String> {
-        Stop::poise(n)
-            .unwrap()
-            .iter()
-            .map(|s| s.short_in(HourUp))
-            .collect()
-    };
-    assert_eq!(
-        shorts(12),
-        ["9H", "8H", "7H", "6H", "5H", "4H", "3H", "2H", "1H", "12H", "11H", "10H"]
-    );
-    assert_eq!(
-        shorts(16),
-        [
-            "9H", "8H15", "7H30", "6H45", "6H", "5H15", "4H30", "3H45", "3H", "2H15", "1H30",
-            "12H45", "12H", "11H15", "10H30", "9H45"
-        ]
-    );
-    // Every 45° stop of 16 is the named position, as an 8-stop take's.
-    let sixteen = Stop::poise(16).unwrap();
-    for p in Position::UPRIGHT {
-        assert!(sixteen.contains(&Stop::Position(p)), "{p:?}");
-    }
-    assert_eq!(Stop::poise(10), None);
-    assert_eq!(POISE_STOPS[0], 8);
-}
-
-/// An angle on the quarter-hour grid is a stop; a multiple of 45° is the
-/// named position; off the grid, none.
-#[test]
-fn a_dial_angle_is_named_on_the_quarter_hours_only() {
-    assert_eq!(Stop::dial(90.0), Some(Stop::Position(Position::H3)));
-    assert_eq!(Stop::dial(-90.0), Some(Stop::Position(Position::H9)));
-    assert_eq!(
-        Stop::dial(22.5),
-        Some(Stop::Position(Position::at_quarters(3)))
-    );
-    assert_eq!(
-        Stop::dial(30.0),
-        Some(Stop::Position(Position::at_quarters(4)))
-    );
-    assert_eq!(
-        Stop::dial(382.5),
-        Some(Stop::Position(Position::at_quarters(3)))
-    );
-    assert_eq!(Stop::dial(10.0), None);
-    assert_eq!(Stop::dial(22.6), None);
-    assert_eq!(
-        Stop::Position(Position::at_quarters(3)).top_deg(),
-        Some(22.5)
-    );
-    assert_eq!(Stop::Position(Position::CH).top_deg(), None);
 }
 
 /// Typed angles are never a named position, even on one's angles (no
@@ -169,10 +43,6 @@ fn typed_angles_are_never_a_named_position() {
     );
     assert_eq!(Stop::Position(Position::CH).kind_line(), "Position");
     assert_eq!(
-        Stop::Position(Position::at_quarters(3)).kind_line(),
-        "Position"
-    );
-    assert_eq!(
         Stop::typed("  ", 0.0, 0.0),
         Err("A typed stop needs a name".into())
     );
@@ -187,61 +57,45 @@ fn typed_angles_are_never_a_named_position() {
             Err("Wrist Out: tilt and rotation must be numbers".into())
         );
     }
-    // A position's or a dial stop's name is refused: it would sit beside
-    // that position's row under the same name.
+    // A position's name is refused: it would sit beside that position's
+    // row under the same name.
     assert_eq!(
         Stop::typed("Crown Up", 0.0, 0.0),
         Err("\u{201c}Crown Up\u{201d} names a position: give the typed angles another name".into())
     );
-    assert_eq!(
-        Stop::typed("12h45", 22.5, 0.0),
-        Err("\u{201c}12h45\u{201d} names a position: give the typed angles another name".into())
-    );
     assert!(Stop::typed("CU", 0.0, 0.0).is_err());
 }
 
-/// The new names are taken as `parse_hour` takes "7:30D"; the old ones
-/// are still the positions.
+/// A position's names are parsed; an hour no position has at the top,
+/// such as a dial stop's of the 12 and 16 stop tests that went in #3284,
+/// is none.
 #[test]
-fn the_new_names_are_parsed() {
-    let q3 = Some(Stop::Position(Position::at_quarters(3)));
-    for s in [
-        "12h45",
-        "12H45",
-        "12:45up",
-        "12:45 Up",
-        "6:45d",
-        "6:45 down",
-    ] {
-        assert_eq!(Stop::parse(s), q3, "{s}");
-    }
-    for s in ["1H", "1 up", "7D", "7 down"] {
-        assert_eq!(
-            Stop::parse(s),
-            Some(Stop::Position(Position::at_quarters(4))),
-            "{s}"
-        );
-    }
+fn only_the_positions_names_are_parsed() {
     assert_eq!(Stop::parse("CU"), Some(Stop::Position(Position::H3)));
     assert_eq!(Stop::parse("7:30D"), Some(Stop::Position(Position::H1h30)));
     assert_eq!(Stop::parse("1H30"), Some(Stop::Position(Position::H1h30)));
-    for s in ["13h", "12h50", "wrist out", ""] {
+    for s in [
+        "13h",
+        "12h50",
+        "wrist out",
+        "",
+        "12h45",
+        "6:45d",
+        "1H",
+        "1 up",
+        "7D",
+    ] {
         assert_eq!(Stop::parse(s), None, "{s}");
     }
 }
 
-/// A position is stored as today; a dial stop as its angle with its
-/// code; typed angles with their name. Each reads back the same; a bad
+/// A position is stored as today; typed angles with their name. Each reads back the same; a bad
 /// one is refused, saying why.
 #[test]
 fn stops_are_stored_and_read_back() {
     let cases = [
         (Stop::Position(Position::H3), r#""3H""#),
         (Stop::Position(Position::CH), r#""CH""#),
-        (
-            Stop::Position(Position::at_quarters(3)),
-            r#"{"dial_deg":22.5,"code":"12H45"}"#,
-        ),
         (
             Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
             r#"{"name":"Wrist Out","tilt_deg":30.0,"rotation_deg":90.0}"#,
@@ -251,15 +105,8 @@ fn stops_are_stored_and_read_back() {
         assert_eq!(serde_json::to_string(&stop).unwrap(), json);
         assert_eq!(serde_json::from_str::<Stop>(json).unwrap(), stop, "{json}");
     }
-    // The angle is the identity: one on a named position reads as it.
-    assert_eq!(
-        serde_json::from_str::<Stop>(r#"{"dial_deg":90.0}"#).unwrap(),
-        Stop::Position(Position::H3)
-    );
     let refused = |json: &str| serde_json::from_str::<Stop>(json).unwrap_err().to_string();
     assert!(refused(r#""12H40""#).contains("names no position"));
-    assert!(refused(r#"{"dial_deg":10.0}"#).contains("not on a quarter hour"));
-    assert!(refused(r#"{"dial_deg":22.5,"code":"12H30"}"#).contains("is not 22.5°'s 12H45"));
     assert!(refused(r#"{"name":"","tilt_deg":1.0,"rotation_deg":2.0}"#).contains("needs a name"));
     // A name entry now refuses still reads back from a file, so a take
     // kept under it keeps every mark (Felix 40 on #3067).

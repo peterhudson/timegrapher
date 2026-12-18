@@ -214,8 +214,8 @@ Masks are hatched (section 11), so a masked stretch can't be taken for a faint o
 
 A station is told apart by its **mark**: a kind icon drawn in the station's colour, then its name in the text colour (#3225). The mark says which physical stand or microphone the app means.
 
-- **Icons:** three line icons, picked by the app: **Mic stand with servos** when a servo stand is paired, otherwise the station's Kind, **Mic Stand** or **Cradle Mic**. USB or line-in is not part of the icon; the microphone's name says it.
-- **Colours:** eight, named for electrical tape so a stand can wear its tab's colour: Blue, Orange, Green, Violet, Yellow, Red, Grey, Black (`stations.rs` `tape`). A new station gets the first one no station has, in that order. Red comes late because it reads as an error. Black is drawn in the text colour in dark mode.
+- **Icons:** two line icons, picked by the app: **Mic stand with servos** when a servo stand is paired, otherwise **Mic Stand** (#3258). The icon is not a button. USB or line-in is not part of the icon; the microphone's name says it.
+- **Colours:** seven, named for electrical tape so a stand can wear its tab's colour: Blue, Orange, Violet, Yellow, Red, Grey, Black (`stations.rs` `tape`). No green: a green dot on a tab means it is listening (the live colour), so no station may be green. A new station gets the first one no station has, in that order. Red comes late because it reads as an error. Black is drawn in the text colour in dark mode.
 - **Where it shows:** the station tabs, Set Up's title, pairing tiles, any question about one stand, test plan rows, a saved take's station line, and each station's card in Settings.
 - **Tint, never a band.** The tab on show and a station card's header are tinted with the colour (16% over white, 22% over the card in dark mode). There is no band across the window or a sheet: a red band reads as an error.
 - **Never on a button or as text colour.** The accent stays the one colour for what can be pressed.
@@ -348,8 +348,8 @@ The picture is the built app at 2560 (#3248), with each microphone playing a rec
 
 Each station is a card, and every setting of that station is on it, so it can be changed without leaving Settings or changing tab (#3240). The cards sit in a grid: as many 440 pt columns as fit, at most three.
 
-- **(56) The header** is tinted in the station's colour and carries its mark (section 7): the kind icon at 32 pt, the name as a field, and the station's state under it. A click on the icon switches Mic Stand and Cradle Mic, except when a servo stand is paired.
-- **(57) The eight colour dots** sit at the right of the header, the station's own ringed. They wrap under the name when the card is narrow.
+- **(56) The header** is tinted in the station's colour and carries its mark (section 7): the station's icon at 32 pt (not a button), the name as a field with a pencil after it, and the station's state under it.
+- **(57) The seven colour dots** sit at the right of the header, the station's own ringed. They wrap under the name when the card is narrow.
 - **(58) Each station's own level meter** and Input Level. While Stations is open, every station listens on its own chosen microphone ("● Listening for Settings"), never on an input no station has chosen, and saves nothing (#3247). The meter follows the Sheets rule below: a neutral grey fill and a grey target band, holding its peak for 0.5 s like every level meter.
 - **(59) A live picture, not an example.** Under Reduce USB Whine is the station's own Tick profile in dB, live, with its Unlock marked. It is the card's width, a quarter of it tall. The line under it says what the reading knows: what to look for while the switch is off, "Finding the whine · 4 s" with a filling ring for its first 10 s, then "✓ Whine reduced" or "No whine found on this input." Nothing is drawn over the trace. A fixed example picture on every card was tried and dropped: it looked like a live view, and repeated on every card it was noise.
 - **(60) Heard.** Tapping a microphone rings its card in the station's colour and shows a "Heard" tag for 1.5 s, so you can tell which microphone is which station. The rule is core's.

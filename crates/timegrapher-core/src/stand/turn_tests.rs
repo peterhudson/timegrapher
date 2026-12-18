@@ -624,14 +624,6 @@ fn a_stand_says_why_it_cant_turn_the_watch() {
     assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
 }
 
-/// The watch as the stand holds it at `a` is upright with the dial angle
-/// `top` (degrees clockwise from 12) at the top.
-fn upright_at(a: Angles, top: f64) -> bool {
-    const DIAL: [f64; 3] = [0.0, -1.0, 0.0];
-    let hour = [top.to_radians().sin(), 0.0, top.to_radians().cos()];
-    near(posed(a, DIAL), DIAL) && near(posed(a, hour), [0.0, 0.0, 1.0])
-}
-
 /// Every move since last asked turned the rotation only with the tilt
 /// level.
 fn rotated_level(w: &Watched, stand: &Stand) -> bool {
@@ -640,32 +632,6 @@ fn rotated_level(w: &Watched, stand: &Stand) -> bool {
             || matches!(stand.axis(Role::Tilt).reading(other),
                 Reading::Inside { deg } if deg.abs() < COUNT_DEG)
     })
-}
-
-/// A 12 and a 16 stop Dynamic Poise (#3062): each dial stop, named or
-/// between the named ones, holds the watch upright with its angle at the
-/// top, torque off, read back unflagged, the reading kept as that stop.
-#[test]
-fn the_stand_turns_a_twelve_and_a_sixteen_stop_dynamic_poise() {
-    for make in [wide, one_sided] {
-        let (mut t, w, stand) = make();
-        for count in [12, 16] {
-            for stop in Stop::poise(count).unwrap() {
-                let arrived = t.turn_to_stop(&stop).unwrap();
-                assert_eq!(arrived.position, stop);
-                let top = stop.top_deg().unwrap();
-                assert!(upright_at(arrived.angles, top), "{stop:?} at {arrived:?}");
-                assert!(rotated_level(&w, &stand), "{stop:?}");
-                for id in [TILT, ROTATION] {
-                    assert_eq!(w.bus.bus().torque_on(id), Some(false));
-                }
-                t.begin_reading().unwrap();
-                let back = t.end_reading().unwrap();
-                assert_eq!(back.position, stop);
-                assert!(!back.flagged(), "{back:?}");
-            }
-        }
-    }
 }
 
 /// Typed angles turn the stand to them as typed (give or take whole
@@ -739,44 +705,6 @@ fn typed_angles_the_limits_miss_move_nothing_and_name_the_limit() {
         // The stand is at no stop now: no reading starts.
         assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
     }
-}
-
-/// A dial stop the limits miss is refused under its code, nothing moved.
-#[test]
-fn a_dial_stop_out_of_reach_moves_nothing() {
-    let (mut t, w, _) = station(
-        axis(Role::Rotation, Direction::Forward, -10.0, 170.0),
-        axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
-    );
-    let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
-    let before = at();
-    let stops = Stop::poise(16).unwrap();
-    let missed = stops
-        .iter()
-        .find(|s| {
-            let rotation = upright(s.top_deg().unwrap()).rotation_deg;
-            let limits = Limits::new(-10.0, 170.0).unwrap();
-            matches!(s, Stop::Position(Position::Dial(_))) && limits.place(rotation).is_none()
-        })
-        .unwrap();
-    match t.turn_to_stop(missed) {
-        Err(TurnError::Beyond { stop, role, .. }) => {
-            assert_eq!(&stop, missed);
-            assert_eq!(role, Role::Rotation);
-        }
-        r => panic!("{r:?}"),
-    }
-    assert_eq!(at(), before);
-    // Its refusal names the stop in the user's names (Vernon 271 on
-    // #3110): Hour Down's, never Witschi's.
-    t.names = PositionNames::HourDown;
-    let e = t.turn(missed.clone()).unwrap_err();
-    let down = missed.short_in(PositionNames::HourDown);
-    let up = missed.short_in(PositionNames::HourUp);
-    assert_ne!(down, up);
-    assert!(e.contains(&format!("can't reach {down}:")), "{e}");
-    assert!(!e.contains(&up), "{e}");
-    assert_eq!(at(), before);
 }
 
 /// From the gap, typed angles move nothing either: the stand says which
@@ -887,7 +815,7 @@ fn typed_angles_are_refused_as_entered_as_a_turn_refuses_them() {
         "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits stop \
          at +300°"
     );
-    // A named position or a dial stop is the turn's to check.
+    // A named position is the turn's to check.
     assert!(reach(&stand, &Position::CB.into()).is_ok());
 }
 

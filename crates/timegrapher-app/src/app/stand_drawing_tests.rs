@@ -115,9 +115,9 @@ fn the_lowest_moving_part_at_rest_is_the_cradle_67_mm_up() {
     assert!((low - 67.0).abs() < 1.0, "{low}");
 }
 
-/// Every 16-stop poise stop (22.5° apart from rest, inside the reference
-/// stand's rotation limits) and both limits, at tilt 0 and at dial up and
-/// down.
+/// A rotation every 22.5° from rest, twice as fine as the poise stops
+/// (inside the reference stand's rotation limits), and both limits, at
+/// tilt 0 and at dial up and down.
 fn stop_poses() -> Vec<Pose> {
     let [lo, hi] = StandLimits::REFERENCE.rotation;
     let mut rotations: Vec<f64> = (0..16)
@@ -183,7 +183,7 @@ fn crosses(a: V3, b: V3, t: [V3; 3]) -> bool {
 
 /// The lead's centre line, past the piece that leaves each port (its
 /// ends lie on the parts' faces), crosses no face of any part: at 6 down,
-/// the pose the person checks, at every 16-stop pose and at both limits,
+/// the pose the person checks, at every 22.5° pose and at both limits,
 /// dial up and down included (Hugh 188).
 #[test]
 fn the_lead_keeps_out_of_every_part_at_6_down_and_every_stop() {
@@ -243,7 +243,10 @@ fn the_same_pose_draws_the_same_image_whatever_came_before() {
         bg: Color32::from_rgb(1, 2, 3),
         desk: Color32::from_rgb(4, 5, 6),
     };
-    let image = |p: Pose| draw(&scene(&m, p), FRONT_RIGHT, [96, 72], ground);
+    let image = |p: Pose| {
+        let tris = scene(&m, p);
+        draw(&tris, &tris, FRONT_RIGHT, [96, 72], ground)
+    };
     let target = Pose {
         rotation_deg: 112.5,
         tilt_deg: 0.0,
@@ -268,7 +271,8 @@ fn a_drawing_is_the_size_asked_with_the_stand_in_it() {
         bg: Color32::from_rgb(1, 2, 3),
         desk: Color32::from_rgb(4, 5, 6),
     };
-    let image = draw(&m.posed(rest()), FRONT_RIGHT, [160, 120], ground);
+    let tris = m.posed(rest());
+    let image = draw(&tris, &tris, FRONT_RIGHT, [160, 120], ground);
     assert_eq!(image.size, [160, 120]);
     let stand = (image.pixels.iter())
         .filter(|p| **p != ground.bg && **p != ground.desk)
@@ -498,7 +502,8 @@ fn the_stand_fills_the_drawing_at_any_size() {
     let ground = Ground { bg: desk, desk };
     let shadow = scale(desk, 0.55);
     for size in [[1530, 1080], [460, 160]] {
-        let image = draw(&scene(&m, rest()), FRONT_RIGHT, size, ground);
+        let tris = scene(&m, rest());
+        let image = draw(&tris, &tris, FRONT_RIGHT, size, ground);
         let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
         for (k, p) in image.pixels.iter().enumerate() {
             if *p != desk && *p != shadow {
@@ -597,5 +602,105 @@ fn the_lead_never_folds_back() {
                 }
             }
         }
+    }
+}
+
+/// Each Which Motor picture is framed once for its whole move (Hugh 198's
+/// spec on #3261): the base, at the bottom of the picture, stays still
+/// pixel for pixel at rest, halfway and swung right out. Only the moving
+/// parts' shadow on the desk may change there (the shadow stays, owner
+/// 17 Dec).
+#[test]
+fn a_which_motor_picture_keeps_its_base_still_as_it_swings() {
+    use timegrapher_core::stand::setup::Saw;
+    let m = Model::reference();
+    let desk = Color32::from_rgb(200, 201, 202);
+    let ground = Ground { bg: desk, desk };
+    let shadow = scale(desk, 0.55);
+    let size = [480, 360];
+    // The parts drawn in the bottom 60 rows, the desk and shadow left out.
+    let base = |image: &egui::ColorImage| -> Vec<Option<Color32>> {
+        (image.pixels[size[0] * (size[1] - 60)..].iter())
+            .map(|p| (*p != desk && *p != shadow).then_some(*p))
+            .collect()
+    };
+    for saw in Saw::ALL {
+        let p = saw.pose();
+        let swing = Swing {
+            from: rest(),
+            to: Pose {
+                rotation_deg: p.rotation_deg,
+                tilt_deg: p.tilt_deg,
+            },
+        };
+        let at = |k: f64| {
+            let ask = Ask {
+                pose: swing.at(k),
+                swing: Some(swing),
+                view: FRONT_RIGHT,
+                size,
+                ground,
+            };
+            base(&image(&m, ask))
+        };
+        let still = at(0.0);
+        let parts = still.iter().flatten().count();
+        assert!(parts > 400, "{saw:?}: only {parts} pixels of base");
+        for k in [0.5, 1.0] {
+            assert!(at(k) == still, "{saw:?}: the base moved at {k}");
+        }
+    }
+}
+
+/// A Which Motor picture stays centred over its whole swing (Vernon 353
+/// on #3274): framed on both ends, not on rest alone, the stand's parts
+/// at rest, halfway and swung right out together leave the same margin
+/// left and right, and above and below.
+#[test]
+fn a_which_motor_picture_stays_centred_over_its_swing() {
+    use timegrapher_core::stand::setup::Saw;
+    let m = Model::reference();
+    let desk = Color32::from_rgb(200, 201, 202);
+    let ground = Ground { bg: desk, desk };
+    let shadow = scale(desk, 0.55);
+    let size = [480, 360];
+    for saw in Saw::ALL {
+        let p = saw.pose();
+        let swing = Swing {
+            from: rest(),
+            to: Pose {
+                rotation_deg: p.rotation_deg,
+                tilt_deg: p.tilt_deg,
+            },
+        };
+        let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
+        for k in [0.0, 0.5, 1.0] {
+            let ask = Ask {
+                pose: swing.at(k),
+                swing: Some(swing),
+                view: FRONT_RIGHT,
+                size,
+                ground,
+            };
+            for (i, px) in image(&m, ask).pixels.iter().enumerate() {
+                if *px != desk && *px != shadow {
+                    let xy = [i % size[0], i / size[0]];
+                    for j in 0..2 {
+                        lo[j] = lo[j].min(xy[j]);
+                        hi[j] = hi[j].max(xy[j]);
+                    }
+                }
+            }
+        }
+        let (left, right) = (lo[0] as f64, (size[0] - 1 - hi[0]) as f64);
+        let (top, bottom) = (lo[1] as f64, (size[1] - 1 - hi[1]) as f64);
+        assert!(
+            (left - right).abs() <= 2.0,
+            "{saw:?}: {left} left, {right} right"
+        );
+        assert!(
+            (top - bottom).abs() <= 2.0,
+            "{saw:?}: {top} above, {bottom} below"
+        );
     }
 }

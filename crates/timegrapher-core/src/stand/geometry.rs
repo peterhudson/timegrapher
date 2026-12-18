@@ -55,16 +55,13 @@ pub(crate) const EDGE_SLACK_DEG: f64 = 1.0;
 // Past both limits by the slack, a reading still leaves a gap.
 const _: () = assert!(MIN_GAP_DEG > 2.0 * EDGE_SLACK_DEG);
 
-/// Degrees between neighbouring stops of the finest Dynamic Poise test,
-/// the last of [`crate::plan::POISE_STOPS`] (16 stops, 22.5°).
-pub(crate) const FINEST_STOP_DEG: f64 =
-    360.0 / crate::plan::POISE_STOPS[crate::plan::POISE_STOPS.len() - 1] as f64;
-
-/// Where the rotation's seam lies, degrees from 6 Down: halfway between the
-/// 16-stop poise stops at +180° and +202.5°, so every 4, 8, 12 and 16
-/// stop and every named position is at least half a stop from it (Peter,
-/// 15 Dec 2026, plan #3198). The same point as −168.75°.
-pub(crate) const ROTATION_SEAM_DEG: f64 = 180.0 + FINEST_STOP_DEG / 2.0;
+/// Where the rotation's seam lies, degrees from 6 down: +191.25°, the
+/// same point as −168.75° (Peter, 15 Dec 2026, plan #3198; bench #3199).
+/// It was set halfway between the 16-stop poise stops, which went in
+/// #3284. It stays where it was so the reference limits and the bench
+/// results still hold. The nearest stops are 12 down (+180°), 11.25° away,
+/// and 10:30 down (−135°), 33.75° away.
+pub(crate) const ROTATION_SEAM_DEG: f64 = 191.25;
 
 /// The rotation's limits on the reference stand, degrees from 6 Down: the
 /// turn but the [`MIN_GAP_DEG`] gap centred on [`ROTATION_SEAM_DEG`],
@@ -489,7 +486,7 @@ pub(crate) fn ways(p: Position) -> Vec<Angles> {
 /// The angles that hold the watch upright with the dial angle `top_deg`
 /// (degrees clockwise from 12) at the top: tilt 0, and the rotation that
 /// brings that angle to the top from the rest pose. One rule for the
-/// named upright positions and the stops between them (#3062).
+/// named upright positions.
 pub(crate) fn upright(top_deg: f64) -> Angles {
     let rest_top = REST.top_deg().unwrap_or(0.0);
     Angles {

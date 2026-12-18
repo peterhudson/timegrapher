@@ -16,7 +16,7 @@
 //! or long (Peter, 11 Dec 2026, #3137). "3D" is still taken as typed
 //! input (`stand move 3D`), never shown.
 
-use crate::session::Position;
+use crate::session::{Position, HOUR_CODES};
 use serde::{Deserialize, Serialize};
 
 /// The naming convention chosen for positions.
@@ -112,109 +112,66 @@ impl PositionNames {
     }
 }
 
-/// The hour at the top of an upright position, in quarter hours from 12
-/// (0 to 47); none lying flat.
-pub(crate) fn top_quarters(p: Position) -> Option<usize> {
-    p.top_deg().map(quarters_of)
+/// The hour at the top of an upright position, in half hours from 12
+/// (0 to 23); none lying flat.
+pub(crate) fn top_half_hours_of(p: Position) -> Option<usize> {
+    p.top_deg().map(top_half_hours)
 }
 
-/// The quarter hour nearest `deg`, degrees clockwise from 12H, counted
-/// from 12 (0 to 47).
-pub(crate) fn quarters_of(deg: f64) -> usize {
-    (deg.rem_euclid(360.0) / (360.0 / QUARTERS as f64)).round() as usize % QUARTERS
+/// The half hour at the bottom when `half` is at the top.
+fn bottom_half_hours(half: usize) -> usize {
+    (half + HALF_HOURS / 2) % HALF_HOURS
 }
 
-/// The quarter hour at the bottom when `quarters` is at the top.
-pub(crate) fn bottom_quarters(quarters: usize) -> usize {
-    (quarters + QUARTERS / 2) % QUARTERS
-}
-
-/// The short name of the hour at the top, `quarters` from 12, in
-/// `names`: Witschi's "1H30", "12H45"; in Hour Down its words, the hour
-/// at the bottom, "7:30 Down", as Hour Down has no short code (#3137).
-/// The one rule for an upright position's and a dial stop's hour name
-/// (Vernon 248 on #3067).
-pub(crate) fn hour_short(quarters: usize, names: PositionNames) -> String {
+/// The short name of the hour at the top, `half` half hours from 12, in
+/// `names`: Witschi's "1H30"; in Hour Down its words, the hour at the
+/// bottom, "7:30 Down", as Hour Down has no short code (#3137). The one
+/// rule for an upright position's hour name (Vernon 248 on #3067).
+pub(crate) fn hour_short(half: usize, names: PositionNames) -> String {
     match names {
-        PositionNames::HourDown => hour_words(quarters, names),
-        _ => quarter_code(quarters),
+        PositionNames::HourDown => hour_words(half, names),
+        _ => HOUR_CODES[half % HALF_HOURS].to_string(),
     }
 }
 
-/// Hour Down's typed code of the hour at the top, `quarters` from 12:
-/// "6D", "7:30D". Taken as input (`stand move 6D`), never shown: "3D"
+/// Hour Down's typed code of the hour at the top, `half` half hours from
+/// 12: "6D", "7:30D". Taken as input (`stand move 6D`), never shown: "3D"
 /// reads as the 3D model (#3137).
-fn hour_down_code(quarters: usize) -> String {
-    format!("{}D", clock_quarter(bottom_quarters(quarters)))
+fn hour_down_code(half: usize) -> String {
+    format!("{}D", hour_alone(half))
 }
 
-/// The hour at the top, `quarters` from 12, in words in `names`: "1:30
-/// Up", "12:45 Up"; in Hour Down the hour at the bottom, "7:30 Down".
-pub(crate) fn hour_words(quarters: usize, names: PositionNames) -> String {
+/// Hour Down's hour alone at the bottom when `half` is at the top: "9",
+/// "7:30". The one rule for a tag (Hugh 197 on #3254).
+fn hour_alone(half: usize) -> String {
+    clock_half(bottom_half_hours(half))
+}
+
+/// The hour at the top, `half` half hours from 12, in words in `names`:
+/// "1:30 Up"; in Hour Down the hour at the bottom, "7:30 Down".
+pub(crate) fn hour_words(half: usize, names: PositionNames) -> String {
     match names {
-        PositionNames::HourDown => format!("{} Down", clock_quarter(bottom_quarters(quarters))),
-        _ => format!("{} Up", clock_quarter(quarters)),
+        PositionNames::HourDown => format!("{} Down", hour_alone(half)),
+        _ => format!("{} Up", clock_half(half)),
     }
 }
 
-/// Quarter hours on the dial (0 to 47, from 12): the one grid every stop
-/// at the top is named on (Hugh 151 on #3062), 7.5° apart.
-pub(crate) const QUARTERS: usize = 48;
+/// Half hours on the dial (0 to 23, from 12), 15° apart: the grid every
+/// hour at the top is named on ([`HOUR_CODES`]).
+const HALF_HOURS: usize = HOUR_CODES.len();
 
-/// An hour in quarter hours from 12 as the clock face reads it: "9",
-/// "7:30", "12:45", "12".
-pub(crate) fn clock_quarter(quarters: usize) -> String {
-    let q = quarters % QUARTERS;
-    let h = match q / 4 {
+/// An hour in half hours from 12 as the clock face reads it: "9",
+/// "7:30", "12".
+fn clock_half(half: usize) -> String {
+    let h = match (half % HALF_HOURS) / 2 {
         0 => 12,
         h => h,
     };
-    match q % 4 {
-        0 => h.to_string(),
-        m => format!("{h}:{:02}", m * 15),
+    if half.is_multiple_of(2) {
+        h.to_string()
+    } else {
+        format!("{h}:30")
     }
-}
-
-/// The hour at the top in quarter hours from 12 as Witschi's codes write
-/// it: "12H", "1H30", "12H45". On the half hours, exactly
-/// [`crate::session::HOUR_CODES`].
-pub(crate) fn quarter_code(quarters: usize) -> String {
-    let q = quarters % QUARTERS;
-    let h = match q / 4 {
-        0 => 12,
-        h => h,
-    };
-    match q % 4 {
-        0 => format!("{h}H"),
-        m => format!("{h}H{:02}", m * 15),
-    }
-}
-
-/// A [`Position::Dial`] stop's fixed texts, as a position's are fixed:
-/// its code ([`quarter_code`], "12H45"), its name ("12:45 Up") and its
-/// description ("12:45 up"). Made once, from the one naming rule.
-pub(crate) struct DialTexts {
-    pub(crate) code: &'static str,
-    pub(crate) name: &'static str,
-    pub(crate) description: &'static str,
-}
-
-/// [`DialTexts`] of the dial stop `q`.
-pub(crate) fn dial_texts(q: crate::session::Quarters) -> &'static DialTexts {
-    static TEXTS: std::sync::OnceLock<Vec<DialTexts>> = std::sync::OnceLock::new();
-    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    &TEXTS.get_or_init(|| {
-        (0..QUARTERS)
-            .map(|q| {
-                let name = format!("{} Up", clock_quarter(q));
-                DialTexts {
-                    code: leak(quarter_code(q)),
-                    description: leak(name.to_lowercase()),
-                    name: leak(name),
-                }
-            })
-            .collect()
-    })[q.get()]
 }
 
 /// The pendant names of the four crown positions: the pendant is where
@@ -231,11 +188,10 @@ fn pendant(p: Position) -> Option<(&'static str, &'static str)> {
 
 impl Position {
     /// The label in the names `typed` is written in, for a line that
-    /// answers a position the user typed (`stand move 6D`): "6 Down" for
-    /// 6 Down, "12 Up (12H)" for 12H, "Crown Right (CR, 12H)" for CR.
+    /// answers a position the user typed (`stand move 6D`): "6 Down"
+    /// for 6D, "12 Up (12H)" for 12H, "Crown Right (CR, 12H)" for CR.
     /// A name no convention's short name or words match, ignoring case,
-    /// spaces and punctuation, nor Hour Down's typed code, gives
-    /// [`Position::display_label`].
+    /// spaces and punctuation, gives [`Position::display_label`].
     pub fn label_as_typed(self, typed: &str) -> String {
         let key = |t: &str| -> String {
             t.chars()
@@ -250,8 +206,7 @@ impl Position {
                 key(&self.short_in(*n)) == k
                     || key(&self.words_in(*n)) == k
                     || (*n == PositionNames::HourDown
-                        && !self.is_typed()
-                        && top_quarters(self).is_some_and(|q| key(&hour_down_code(q)) == k))
+                        && top_half_hours_of(self).is_some_and(|h| key(&hour_down_code(h)) == k))
             })
             .map_or_else(|| self.display_label(), |n| self.label_in(n))
     }
@@ -266,7 +221,7 @@ impl Position {
         match names {
             PositionNames::Crown => self.common().to_string(),
             PositionNames::HourUp => self.code().to_string(),
-            PositionNames::HourDown => top_quarters(self).map_or_else(
+            PositionNames::HourDown => top_half_hours_of(self).map_or_else(
                 || self.common().to_string(),
                 |q| hour_short(q, PositionNames::HourDown),
             ),
@@ -281,9 +236,8 @@ impl Position {
     pub fn words_in(self, names: PositionNames) -> String {
         match names {
             PositionNames::Crown => self.name().to_string(),
-            n @ (PositionNames::HourUp | PositionNames::HourDown) => {
-                top_quarters(self).map_or_else(|| self.name().to_string(), |q| hour_words(q, n))
-            }
+            n @ (PositionNames::HourUp | PositionNames::HourDown) => top_half_hours_of(self)
+                .map_or_else(|| self.name().to_string(), |h| hour_words(h, n)),
             PositionNames::Pendant => {
                 pendant(self).map_or_else(|| self.name().to_string(), |(_, w)| w.to_string())
             }
@@ -320,8 +274,8 @@ impl Position {
     /// read as the 3D model and every Hour Down hour is "Down" (Hugh 197
     /// on #3254); the short name elsewhere, "CU", "3H", "DU".
     pub fn tag_in(self, names: PositionNames) -> String {
-        match top_quarters(self) {
-            Some(q) if names == PositionNames::HourDown => hour_alone(q),
+        match top_half_hours_of(self) {
+            Some(h) if names == PositionNames::HourDown => hour_alone(h),
             _ => self.short_in(names),
         }
     }
@@ -362,7 +316,7 @@ impl Position {
 
 /// The hover's "Also: …": each of `words` then `shorts` (one per choice)
 /// once, never one a label in `shown` already holds; none where nothing
-/// is left. The one rule for a position's and a dial stop's hover.
+/// is left.
 pub(crate) fn also(shown: &[String], words: [String; 4], shorts: [String; 4]) -> Option<String> {
     let mut others: Vec<String> = Vec::new();
     for n in words.into_iter().chain(shorts) {
@@ -399,30 +353,24 @@ impl crate::session::Finding {
 /// in half hours from 12 (0 to 23): the one rounding
 /// [`crate::poise::hour_code`] reads too.
 pub(crate) fn top_half_hours(deg: f64) -> usize {
-    ((deg.rem_euclid(360.0) / 15.0).round() as usize) % 24
+    ((deg.rem_euclid(360.0) / 15.0).round() as usize) % HALF_HOURS
 }
 
 /// The hour at the top `deg` names, short, as the Dynamic Poise picture
 /// marks it in `names` (#2940): Witschi's "3H", or in Hour Down the hour
 /// at the bottom in words, "9 Down", which has no H (#3137).
 pub fn hour_short_in(deg: f64, names: PositionNames) -> String {
-    hour_short(top_half_hours(deg) * 2, names)
+    hour_short(top_half_hours(deg), names)
 }
 
-/// The tag of the hour at the top `deg` where its short name won't fit:
-/// in Hour Down the hour at the bottom alone, "9", "7:30" (Hugh 197 on
-/// #3254); else the short name, which already fits, "3H".
+/// The hour at the top `deg` as a tag, where the axis names hours
+/// alone: in Hour Down the hour at the bottom alone, "9", "7:30" (Hugh
+/// 197 on #3254); else the short name, "3H".
 pub fn hour_tag_in(deg: f64, names: PositionNames) -> String {
     match names {
-        PositionNames::HourDown => hour_alone(top_half_hours(deg) * 2),
+        PositionNames::HourDown => hour_alone(top_half_hours(deg)),
         _ => hour_short_in(deg, names),
     }
-}
-
-/// Hour Down's hour alone at the bottom when `quarters` is at the top:
-/// "9", "7:30". The one rule for a tag (#3254).
-fn hour_alone(quarters: usize) -> String {
-    clock_quarter(bottom_quarters(quarters))
 }
 
 /// The hour at the top `deg` names, as the Dynamic Poise words say it in
@@ -518,27 +466,28 @@ fn holds(label: &str, name: &str) -> bool {
     })
 }
 
-/// The hour at the top an hour name gives, in quarter hours from 12, as
+/// The hour at the top an hour name gives, in half hours from 12, as
 /// [`Position::parse`] has reduced it (letters and digits, lower case):
-/// "9d", "730down", "3up", "645d", "1245up", or Witschi's code "12h45".
-/// The one grammar for an hour name, the positions' and the dial stops'
-/// (Vernon 248 on #3067).
-pub(crate) fn parse_quarters(k: &str) -> Option<usize> {
-    let bare = |q: usize| clock_quarter(q).replace(':', "");
+/// "9d", "730down", "3up", or Witschi's code "1h30". The one grammar for
+/// an hour name (Vernon 248 on #3067).
+fn parse_half_hours(k: &str) -> Option<usize> {
+    let bare = |h: usize| clock_half(h).replace(':', "");
     if let Some(h) = k.strip_suffix("down").or_else(|| k.strip_suffix('d')) {
-        return (0..QUARTERS).find(|&q| bare(bottom_quarters(q)) == h);
+        return (0..HALF_HOURS).find(|&q| bare(bottom_half_hours(q)) == h);
     }
     if let Some(h) = k.strip_suffix("up") {
-        return (0..QUARTERS).find(|&q| bare(q) == h);
+        return (0..HALF_HOURS).find(|&q| bare(q) == h);
     }
-    (0..QUARTERS).find(|&q| quarter_code(q).to_ascii_lowercase() == k)
+    (0..HALF_HOURS).find(|&q| HOUR_CODES[q].to_ascii_lowercase() == k)
 }
 
-/// The position an hour name gives ([`parse_quarters`]), "9D", "7:30
-/// down", "3 up", or a dial stop's (#3062, Hugh 151), "12H45", "1 up",
-/// "6:45d" ([`Position::at_quarters`]).
+/// The position an hour name gives ([`parse_half_hours`]), "9D", "7:30
+/// down" or "3 up": none for an hour no position has at its top.
 pub(crate) fn parse_hour(k: &str) -> Option<Position> {
-    parse_quarters(k).map(Position::at_quarters)
+    let h = parse_half_hours(k)?;
+    Position::TEN
+        .into_iter()
+        .find(|p| top_half_hours_of(*p) == Some(h))
 }
 
 #[cfg(test)]

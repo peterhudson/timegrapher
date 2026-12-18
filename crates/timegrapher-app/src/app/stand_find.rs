@@ -8,8 +8,8 @@
 //!
 //! A free microphone is a station's that isn't listening and has no
 //! stand (or has the stand being checked), or one offered that no station
-//! has. A cradle's isn't: nothing sits it on a stand. One stand moves at a
-//! time. Two stands heard loudest on one microphone pair with neither.
+//! has. One stand moves at a time. Two stands heard loudest on one
+//! microphone pair with neither.
 //!
 //! While it listens, each microphone's level is kept on a meter of its
 //! own, as the station cards keep theirs, for the screen's Listening
@@ -202,7 +202,7 @@ impl TimegrapherApp {
             let s = &self.stations[i];
             let free = s.stand.as_ref().is_none_or(|id| checking.contains(id));
             let mic = self.station_mic(i)?;
-            (free && !s.cradle && (listening || !self.station_taking(i)))
+            (free && (listening || !self.station_taking(i)))
                 .then(|| (Mic::Station(i), mic.to_string()))
         });
         let offered = (capture::choices(&self.bench.recording.devices).into_iter())

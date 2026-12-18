@@ -847,6 +847,25 @@ fn motors_copied_from_names_the_station() {
     assert_ne!(app.copied_name(&twin), "Bench 2");
 }
 
+/// #3260 (Vernon 351's m6): Set Up opened from a station names its stand
+/// by the station, in the name it hands the thread for its messages
+/// ("Bench Left's stand is outside its limits."), not the station's bare
+/// title.
+#[test]
+fn set_up_names_the_stand_by_its_station() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.devices_listed = true;
+    app.add_station();
+    app.stands_found(crate::app::stand_row::tests::two_found());
+    app.stations[1].name = "Bench Left".into();
+    app.stations[1].stand = Some(sim_stand(1));
+    app.set_up_stand(&ctx, 1);
+    let s = app.stands.setup.as_ref().expect("Set Up opened");
+    assert_eq!(s.named, "Bench Left's stand");
+    assert_eq!(s.title, "Bench Left");
+}
+
 /// #3225 (Hugh 189's spec): Set Up's header shows the station's icon in
 /// its colour, then its name in the text colour, opened from the station.
 #[test]
@@ -857,7 +876,7 @@ fn the_header_marks_the_station_in_its_colour() {
     app.add_station();
     app.stands_found(crate::app::stand_row::tests::two_found());
     app.stations[1].name = "Bench Left".into();
-    app.stations[1].colour = Some(crate::settings::Tape::Green);
+    app.stations[1].colour = Some(crate::settings::Tape::Violet);
     app.stations[1].stand = Some(sim_stand(1));
     app.set_up_stand(&ctx, 1);
     // A paired servo stand's station: the servo stand icon.
@@ -880,7 +899,7 @@ fn the_header_marks_the_station_in_its_colour() {
             });
         }));
     }
-    let (out, (green, text)) = (out.unwrap(), want.unwrap());
+    let (out, (violet, text)) = (out.unwrap(), want.unwrap());
     let colour = |s: &egui::Shape| match s {
         egui::Shape::Path(p) => match p.stroke.color {
             egui::epaint::ColorMode::Solid(c) if p.stroke.width > 0.0 => Some(c),
@@ -902,9 +921,9 @@ fn the_header_marks_the_station_in_its_colour() {
         })
         .expect("the station's name is in the header");
     let icon: Vec<egui::Rect> = (out.shapes.iter())
-        .filter(|c| colour(&c.shape) == Some(green))
+        .filter(|c| colour(&c.shape) == Some(violet))
         .map(|c| c.shape.visual_bounding_rect())
-        // The header's row: the pictures below may draw in green too.
+        // The header's row: the pictures below may draw in violet too.
         .filter(|r| (r.center().y - at.center().y).abs() < 14.0)
         .collect();
     assert!(!icon.is_empty(), "no icon in the station's colour");
@@ -915,4 +934,44 @@ fn the_header_marks_the_station_in_its_colour() {
         );
     }
     assert_eq!(name, text, "the name is in the text colour");
+}
+
+/// Which Motor asks each picture for its own move, framed once over it
+/// (Vernon 353 on #3274): swung right out, each tile shows its picture's
+/// pose, on the swing from 6 down to that pose.
+#[test]
+fn each_which_motor_picture_asks_for_its_own_swing_framed_once() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, _answer) = opened();
+    s.step = Step::WhichMotor(0);
+    s.busy = None;
+    s.ways = [Some(1), None];
+    let half = std::time::Duration::from_secs_f32(pictures::SWING_S / 2.0);
+    s.showing_since = Some(std::time::Instant::now() - half);
+    assert_eq!(pictures::swing(&s), 1.0);
+    app.stands.setup = Some(s);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let input = egui::RawInput {
+        screen_rect: Some(window),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+    let s = app.stands.setup.as_ref().expect("Set Up is open");
+    assert_eq!(s.tiles.len(), Saw::ALL.len());
+    let pose = |p: setup::Pose| Pose {
+        rotation_deg: p.rotation_deg,
+        tilt_deg: p.tilt_deg,
+    };
+    for (saw, tile) in Saw::ALL.into_iter().zip(&s.tiles) {
+        let swing = Swing {
+            from: pose(setup::rest_pose()),
+            to: pose(saw.pose()),
+        };
+        assert_eq!(
+            tile.asked(),
+            Some((pose(saw.pose()), Some(swing))),
+            "{saw:?}"
+        );
+    }
 }

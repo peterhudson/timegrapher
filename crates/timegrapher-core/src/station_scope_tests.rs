@@ -190,6 +190,30 @@ fn the_whine_counts_down_from_ten_seconds_then_is_reduced() {
     assert_eq!(*seen.last().unwrap(), Whine::Reduced);
 }
 
+/// The r the filter found is given for the headphones once it is
+/// Reduced, and none while it is off or before (#3271).
+#[test]
+fn the_whine_ratio_is_given_once_the_whine_is_reduced() {
+    let x = whined(watch(30.0), 0.003);
+    let mut s = Scope::new(FS, false);
+    let mut before = Vec::new();
+    for (k, b) in x.chunks(BLOCK).enumerate() {
+        if k == block_at(4.0) {
+            s.set_whine(true);
+        }
+        s.push(b);
+        if k < block_at(5.0) {
+            before.push(s.whine_ratio());
+        }
+    }
+    assert!(before.iter().all(Option::is_none), "{before:?}");
+    assert_eq!(s.whine().0, Whine::Reduced);
+    let r = s.whine_ratio().expect("a ratio");
+    assert!(r > 0.0);
+    s.set_whine(false);
+    assert_eq!(s.whine_ratio(), None);
+}
+
 #[test]
 fn no_whine_is_found_on_a_watch_alone() {
     let s = fed(&watch(16.0), Some(2.0));

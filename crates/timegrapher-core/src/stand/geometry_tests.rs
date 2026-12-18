@@ -1,5 +1,6 @@
 use super::*;
 use crate::pose::{turn, Turn};
+use crate::stop::Stop;
 
 fn limits(low: f64, high: f64) -> Limits {
     Limits::new(low, high).unwrap()
@@ -669,11 +670,13 @@ fn from_seam(deg: f64) -> f64 {
     d.min(360.0 - d)
 }
 
-/// Every stop of a 4, 8, 12 and 16 stop Dynamic Poise test, as angles.
-fn poise_stops() -> Vec<(u8, Angles)> {
-    [4u8, 8, 12, 16]
-        .into_iter()
-        .flat_map(|n| (0..n).map(move |k| (n, upright(f64::from(k) * 360.0 / f64::from(n)))))
+/// Every stop of a Dynamic Poise test ([`Stop::poise`]), as the angles
+/// the stand holds it at.
+fn poise_stops() -> Vec<(Position, Angles)> {
+    Stop::poise()
+        .iter()
+        .map(|s| s.position().expect("a named stop"))
+        .flat_map(|p| ways(p).into_iter().map(move |a| (p, a)))
         .collect()
 }
 
@@ -686,11 +689,10 @@ fn named() -> Vec<(Position, Angles)> {
         .collect()
 }
 
-/// Plan #3198, step 1: the reference limits, named once from the
-/// 16-stop spacing.
+/// Plan #3198, step 1: the reference limits, from the seam kept where
+/// it was set (Norm 245 on #3284).
 #[test]
 fn the_reference_limits_put_the_seam_between_two_stops() {
-    assert_eq!(FINEST_STOP_DEG, 22.5);
     assert_eq!(ROTATION_SEAM_DEG, 191.25);
     assert_eq!(ROTATION_LIMITS_DEG, [-163.75, 186.25]);
     assert_eq!(TILT_LIMITS_DEG, [-95.0, 95.0]);
@@ -701,17 +703,20 @@ fn the_reference_limits_put_the_seam_between_two_stops() {
     assert!(high <= 200.0 && low >= -200.0, "inside ±200° (14 Dec)");
 }
 
-/// Every 4, 8, 12 and 16 stop and every named position lies inside the
-/// reference limits and at least half a stop, 11.25°, from the seam.
+/// Every Dynamic Poise stop and every named position, each way it is
+/// reached, lies inside the reference limits and further from the seam
+/// than half the gap and the slack past a limit, 6° (Norm 245 on #3284);
+/// the nearest, 12 down, is 11.25° from it.
 #[test]
 fn every_stop_lies_inside_the_limits_away_from_the_seam() {
     let rotation = Limits::new(ROTATION_LIMITS_DEG[0], ROTATION_LIMITS_DEG[1]).unwrap();
     let tilt = Limits::new(TILT_LIMITS_DEG[0], TILT_LIMITS_DEG[1]).unwrap();
-    let half = FINEST_STOP_DEG / 2.0;
+    let least = MIN_GAP_DEG / 2.0 + EDGE_SLACK_DEG;
     let mut checked = 0;
+    let mut nearest = f64::INFINITY;
     let stops = poise_stops()
         .into_iter()
-        .map(|(n, a)| (format!("{n} stops"), a));
+        .map(|(p, a)| (format!("poise {p:?}"), a));
     let positions = named().into_iter().map(|(p, a)| (format!("{p:?}"), a));
     for (what, a) in stops.chain(positions) {
         let r = rotation.place(a.rotation_deg);
@@ -722,10 +727,12 @@ fn every_stop_lies_inside_the_limits_away_from_the_seam() {
             a.tilt_deg
         );
         let away = from_seam(a.rotation_deg);
-        assert!(away >= half - 1e-9, "{what}: {away}° from the seam");
+        assert!(away > least, "{what}: {away}° from the seam");
+        nearest = nearest.min(away);
         checked += 1;
     }
-    assert_eq!(checked, 4 + 8 + 12 + 16 + 8 + 4);
+    assert_eq!(checked, 8 + 8 + 4);
+    assert!((nearest - 11.25).abs() < 1e-9, "{nearest}");
 }
 
 /// With the seam at +191.25°, either way the servo turns, a move from any

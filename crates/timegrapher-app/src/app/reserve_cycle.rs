@@ -106,7 +106,7 @@ impl TimegrapherApp {
         // are left out.
         let list: Vec<CorePosition> = match self.bench.test.positions_list {
             guided::List::Mine => (self.my_list.stops.iter())
-                .filter_map(timegrapher_core::stop::Stop::named)
+                .filter_map(timegrapher_core::stop::Stop::position)
                 .collect(),
             l => l.order().iter().map(|q| q.core()).collect(),
         };
@@ -164,10 +164,10 @@ impl TimegrapherApp {
             return None;
         }
         let stops = &self.my_list.stops;
-        let named = stops.iter().any(|s| s.named().is_some());
+        let named = stops.iter().any(|s| s.position().is_some());
         let left = stops
             .iter()
-            .filter(|s| s.named().is_none())
+            .filter(|s| s.position().is_none())
             .map(|s| s.short_in(self.position_names))
             .collect();
         Some((left, named))

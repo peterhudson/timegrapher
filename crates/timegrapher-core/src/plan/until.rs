@@ -1,0 +1,499 @@
+//! When a plan's Cycle step ends (#3272): its [`Until`], and the rules
+//! that read the watch's whole visits to decide it (Norm 242 on #3272,
+//! issuecomment-7816763401).
+//!
+//! **One reading rule.** The verticals rule, the fall from full wind,
+//! Steady and the Dynamic Poise skip all read whole visits ([`Read`]),
+//! and read them the same way: a mean is taken per position first, each
+//! position giving its latest `m = ⌈3/k⌉` whole visits when `k` positions
+//! are read ([`MIN_VISITS_READ`]), then across positions, so a position
+//! offset is never read as a change. A one-position Cycle never turns:
+//! its visits are the `each_s` stretches of its one long visit
+//! ([`spans`]). A rule is decided only when a visit closes, in
+//! [`super::next`]; no surface compares a reading with a number.
+
+use serde::{Deserialize, Serialize};
+
+use crate::power_reserve::{Pause, Visit};
+use crate::session::Position;
+
+/// The verticals' mean amplitude at or under which a Dynamic Poise may
+/// start, degrees: the default of [`Until::VerticalsAtOrUnder`] (Norm 242
+/// on #3272, ruling 1). The poise factor 2·J1(θ)/θ is 0.129 here, about
+/// the size it has at 300° with the sign flipped, and a mean of 190°
+/// leaves 12° to 13° below the band round 219.5° in which the heavy spot
+/// is withheld.
+pub const POISE_START_DEG: f64 = 190.0;
+
+/// The verticals' mean amplitude under which a Dynamic Poise step that
+/// falls due is skipped, degrees (Norm 242 on #3272, ruling 1): below it
+/// the reserve left is short and falling fast, and 8 stops take about
+/// 11 min at the default 20 s settle and 60 s each, plus the turns. At
+/// 150° exactly it runs.
+pub const POISE_SKIP_UNDER_DEG: f64 = 150.0;
+
+/// How many whole visits a mean reads at least: with `k` positions each
+/// gives its latest ⌈3/k⌉ (Norm 242 on #3272, rule 0).
+pub const MIN_VISITS_READ: usize = 3;
+
+/// Hours after the wind within which a position's first visits must
+/// begin to be its full-wind reference for [`Until::FallenBy`] (Norm 242
+/// on #3272, ruling 2): later, it is no longer a full-wind figure.
+pub const FULL_WIND_REF_H: f64 = 2.0;
+
+/// The shortest half of [`Until::Steady`]'s two windows, seconds: whole
+/// cycles spanning at least this, compared with as many cycles just
+/// before them (Norm 242 on #3272, ruling 3).
+pub const STEADY_HALF_S: f64 = 1800.0;
+
+/// The amplitude drift, degrees per hour, at or under which the watch is
+/// Steady (Norm 242 on #3272, ruling 3): the horology note's "under 5°
+/// over 30 min".
+pub const STEADY_AMPLITUDE_DEG_PER_H: f64 = 10.0;
+
+/// The rate drift, s/d per hour, at or under which the watch is Steady
+/// (Norm 242 on #3272, ruling 3): what 10°/h gives through a typical
+/// isochronism of 0.05 to 0.2 s/d per degree.
+pub const STEADY_RATE_PER_H: f64 = 2.0;
+
+/// The fall from full wind a new [`Until::FallenBy`] is set to, degrees
+/// (Hugh 199 on #3272, issuecomment-7816769788). Not a math constant: a
+/// watch that starts near 260° reaches about 190° at this drop, the zone
+/// the verticals rule aims for. The user changes it.
+pub const FALLEN_BY_DEFAULT_DEG: f64 = 70.0;
+
+/// When a Cycle step ends.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Until {
+    /// After `h` hours.
+    ForH { h: f64 },
+    /// `h` hours after the run's wind (at once, if that has passed).
+    HoursAfterWind { h: f64 },
+    /// When the mean amplitude of the Cycle's verticals (of all its
+    /// positions, where it has no vertical) is at or under `deg`.
+    VerticalsAtOrUnder { deg: f64 },
+    /// When amplitude has fallen `deg` below its full-wind figure.
+    FallenBy { deg: f64 },
+    /// When amplitude and rate have stopped drifting.
+    Steady,
+    /// When Continue is pressed: the plan waits here, showing the
+    /// step's note, while the Cycle keeps cycling.
+    Continue,
+    /// When the watch stops, by the Power Reserve Test's own rule
+    /// ([`crate::power_reserve::STOP_AFTER_S`]).
+    Stops,
+}
+
+impl Until {
+    /// The number the Until takes, hours or degrees; none for those that
+    /// take none.
+    pub fn value(self) -> Option<f64> {
+        match self {
+            Until::ForH { h } | Until::HoursAfterWind { h } => Some(h),
+            Until::VerticalsAtOrUnder { deg } | Until::FallenBy { deg } => Some(deg),
+            Until::Steady | Until::Continue | Until::Stops => None,
+        }
+    }
+
+    pub(super) fn check(self) -> Result<(), String> {
+        match self.value() {
+            Some(v) if !(v.is_finite() && v > 0.0) => {
+                Err(format!("until {v}: a number over 0 is needed"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// One visit's figures, as a rule reads them: step `step`'s visit (or,
+/// in a one-position Cycle, `each_s` stretch) in `position`, measured
+/// from `from_unix` to `to_unix` (after its Settle), its amplitude and
+/// its rate at the run's test rate. `whole` when its Each Position ran to
+/// the end with the watch heard throughout ([`spans`]); a visit cut by a
+/// pause, a lost turn or Stop Plan isn't, and restarts Steady.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Read {
+    pub step: usize,
+    pub position: Position,
+    /// When the visit began, before its Settle: the instant a full-wind
+    /// reference is timed by, as the editor's [`super::needs_reference`]
+    /// times it (Norm 244 on #3281).
+    pub visit_unix: f64,
+    pub from_unix: f64,
+    pub to_unix: f64,
+    pub amplitude_deg: Option<f64>,
+    pub rate_s_per_day: Option<f64>,
+    pub whole: bool,
+}
+
+/// One stretch of a cycled take a [`Read`] is made of: the visit's
+/// position, its measured span in audio seconds, and whether it is whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub position: String,
+    /// When its visit began, before the Settle ([`Read::visit_unix`]); a
+    /// one-position stretch after the first begins where it is read.
+    pub visit_s: f64,
+    pub from_s: f64,
+    pub to_s: f64,
+    pub whole: bool,
+}
+
+/// The stretches a cycle through `positions` positions reads, from its
+/// `visits` heard to audio second `end_s` with the run's `pauses`: each
+/// closed visit's measured span ([`crate::power_reserve::cycle::measured`]),
+/// whole when it ran its `each_s` and no pause fell in it; with one
+/// position, its one visit's whole `each_s` stretches after its Settle,
+/// each whole when no pause fell in it. A visit still open isn't read.
+pub fn spans(
+    visits: &[Visit],
+    positions: usize,
+    each_s: f64,
+    pauses: &[Pause],
+    end_s: f64,
+) -> Vec<Span> {
+    let paused = |a: f64, b: f64| pauses.iter().any(|p| p.from_s < b && p.to_s > a);
+    let span = |v: &Visit, at: f64, a: f64, b: f64, whole: bool| Span {
+        position: v.position.clone(),
+        visit_s: at,
+        from_s: a,
+        to_s: b,
+        whole: whole && !paused(a, b),
+    };
+    let mut out = Vec::new();
+    for v in visits {
+        let a = v.measure_from_s;
+        match v.to_s {
+            Some(b) if b > a => out.push(span(v, v.from_s, a, b, b - a >= each_s)),
+            Some(_) => {}
+            None if positions == 1 && each_s > 0.0 => {
+                let n = ((end_s - a) / each_s).floor().max(0.0) as usize;
+                out.extend((0..n).map(|j| {
+                    let from = a + j as f64 * each_s;
+                    let at = if j == 0 { v.from_s } else { from };
+                    span(v, at, from, from + each_s, true)
+                }));
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// A span's amplitude and rate, from the take's beats read at the run's
+/// test rate (`log`), as `timegrapher session` measures a stretch
+/// ([`crate::session::measure_masked`]): the one figure of a visit that
+/// every rule reads.
+pub fn figures(
+    log: &crate::stream::BeatLog,
+    clock: Option<&crate::clock::ClockFit>,
+    breaks: &[crate::breaks::Break],
+    masked: &[(f64, f64)],
+    span: &Span,
+) -> (Option<f64>, Option<f64>) {
+    let m = crate::session::measure_masked(log, clock, breaks, masked, span.from_s, span.to_s);
+    (m.amplitude_deg, m.rate_s_per_day)
+}
+
+/// How many of each position's latest whole visits a mean over `k`
+/// positions reads: ⌈[`MIN_VISITS_READ`] / k⌉.
+pub fn visits_each(k: usize) -> usize {
+    MIN_VISITS_READ.div_ceil(k.max(1))
+}
+
+fn mean(v: &[f64]) -> Option<f64> {
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+
+/// `positions` once each, in their order.
+pub(super) fn distinct(positions: &[Position]) -> Vec<Position> {
+    let mut out: Vec<Position> = Vec::new();
+    for p in positions {
+        if !out.contains(p) {
+            out.push(*p);
+        }
+    }
+    out
+}
+
+/// The positions the verticals rule reads: a Cycle's verticals, or all
+/// its positions where it has none.
+pub fn verticals_of(positions: &[Position]) -> Vec<Position> {
+    let all = distinct(positions);
+    let v: Vec<Position> = all.iter().copied().filter(|p| p.is_vertical()).collect();
+    if v.is_empty() {
+        all
+    } else {
+        v
+    }
+}
+
+/// Whether the verticals rule reads a Cycle's verticals: false for one
+/// position, or none vertical, whose rule reads "until it is under…"
+/// (Hugh 199 on #3272).
+pub fn reads_verticals(positions: &[Position]) -> bool {
+    distinct(positions).len() > 1 && positions.iter().any(|p| p.is_vertical())
+}
+
+/// Position `p`'s latest `m` whole visits in `reads` (oldest first)
+/// whose `fig` is known, newest first.
+fn latest(reads: &[Read], p: Position, m: usize, fig: fn(&Read) -> Option<f64>) -> Vec<f64> {
+    reads
+        .iter()
+        .rev()
+        .filter(|r| r.whole && r.position == p)
+        .filter_map(fig)
+        .take(m)
+        .collect()
+}
+
+fn amplitude(r: &Read) -> Option<f64> {
+    r.amplitude_deg
+}
+
+fn rate(r: &Read) -> Option<f64> {
+    r.rate_s_per_day
+}
+
+/// The mean amplitude of `positions` over `reads`, by rule 0: each
+/// position's latest ⌈3/k⌉ whole visits, then across positions. None
+/// until every position has them.
+pub fn mean_amplitude(positions: &[Position], reads: &[Read]) -> Option<f64> {
+    let ps = distinct(positions);
+    let m = visits_each(ps.len());
+    let means: Option<Vec<f64>> = ps
+        .iter()
+        .map(|&p| {
+            let v = latest(reads, p, m, amplitude);
+            (v.len() == m).then(|| mean(&v)).flatten()
+        })
+        .collect();
+    mean(&means?)
+}
+
+/// The verticals' mean amplitude when a Dynamic Poise step falls due,
+/// from the whole vertical visits of the latest step that read any (an
+/// earlier step's, read hours before, never stands in), by rule 0 over
+/// that step's verticals with as many as each has, up to ⌈3/k⌉; none
+/// before any vertical was read. The step is skipped when this is under
+/// [`POISE_SKIP_UNDER_DEG`] (Norm 242 on #3272, ruling 1; Norm 244 on
+/// #3281).
+pub fn poise_mean(reads: &[Read]) -> Option<f64> {
+    let vertical = |r: &&Read| r.whole && r.amplitude_deg.is_some() && r.position.is_vertical();
+    let step = reads.iter().rev().find(vertical)?.step;
+    let own: Vec<Read> = reads.iter().copied().filter(|r| r.step == step).collect();
+    let seen: Vec<Position> = own.iter().filter(vertical).map(|r| r.position).collect();
+    let ps = distinct(&seen);
+    let m = visits_each(ps.len());
+    let means: Vec<f64> = ps
+        .iter()
+        .filter_map(|&p| mean(&latest(&own, p, m, amplitude)))
+        .collect();
+    mean(&means)
+}
+
+/// Whether a Dynamic Poise step falling due with these `reads` is
+/// skipped: the verticals' mean ([`poise_mean`]) when it is under
+/// [`POISE_SKIP_UNDER_DEG`].
+pub fn poise_skip(reads: &[Read]) -> Option<f64> {
+    poise_mean(reads).filter(|&m| m < POISE_SKIP_UNDER_DEG)
+}
+
+/// How far a Cycle's positions have fallen from full wind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fall {
+    /// Fallen this far, degrees: the mean over positions of each one's
+    /// full-wind reference less its latest visits.
+    By(f64),
+    /// Not yet read: a reference or the latest visits still to come.
+    NotYet,
+    /// This position has no full-wind reference: it wasn't read within
+    /// [`FULL_WIND_REF_H`] of the wind.
+    NoReference(Position),
+}
+
+/// How far `positions` have fallen from full wind, for a run wound at
+/// `wound_unix`, at `now_unix` (Norm 242 on #3272, ruling 2). A
+/// position's reference is the mean of its first ⌈3/k⌉ whole visits
+/// after the wind, from any step, counting only those whose visit
+/// ([`Read::visit_unix`]) began within
+/// [`FULL_WIND_REF_H`] of it (Norm 244 on #3281): fewer while that time
+/// lasts is not yet read; after it, the visits there are, at least one.
+/// Now is its latest ⌈3/k⌉. Never a reference made from a later visit.
+pub fn fall(positions: &[Position], reads: &[Read], wound_unix: f64, now_unix: f64) -> Fall {
+    let ps = distinct(positions);
+    let m = visits_each(ps.len());
+    let limit = wound_unix + FULL_WIND_REF_H * 3600.0;
+    let mut sum = 0.0;
+    let mut not_yet = false;
+    for &p in &ps {
+        let reference: Vec<f64> = reads
+            .iter()
+            .filter(|r| r.whole && r.position == p)
+            .filter(|r| r.visit_unix >= wound_unix && r.visit_unix <= limit)
+            .filter_map(amplitude)
+            .take(m)
+            .collect();
+        let open = now_unix <= limit;
+        if reference.is_empty() && !open {
+            return Fall::NoReference(p);
+        }
+        let now = latest(reads, p, m, amplitude);
+        let settled = reference.len() == m || (!reference.is_empty() && !open);
+        match (settled, now.len() == m) {
+            (true, true) => sum += mean(&reference).unwrap_or(0.0) - mean(&now).unwrap_or(0.0),
+            _ => not_yet = true,
+        }
+    }
+    if not_yet || ps.is_empty() {
+        Fall::NotYet
+    } else {
+        Fall::By(sum / ps.len() as f64)
+    }
+}
+
+/// Where a Cycle stands against [`Until::Steady`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Steadiness {
+    /// Not enough whole cycles yet for two windows: `read_s` seconds of
+    /// whole visits since the start, or since the visit that wasn't whole
+    /// at `restarted_unix`.
+    Short {
+        read_s: f64,
+        restarted_unix: Option<f64>,
+    },
+    /// The drift between the two windows, degrees and s/d per hour.
+    Drift {
+        amplitude_per_h: f64,
+        rate_per_h: f64,
+    },
+}
+
+impl Steadiness {
+    /// Whether the watch is Steady: both drifts within their limits.
+    pub fn steady(self) -> bool {
+        match self {
+            Steadiness::Short { .. } => false,
+            Steadiness::Drift {
+                amplitude_per_h,
+                rate_per_h,
+            } => {
+                amplitude_per_h.abs() <= STEADY_AMPLITUDE_DEG_PER_H
+                    && rate_per_h.abs() <= STEADY_RATE_PER_H
+            }
+        }
+    }
+}
+
+/// A window's per-position mean of `fig` over every whole visit in it,
+/// then across positions; none if a position has none.
+fn window_mean(w: &[Read], fig: fn(&Read) -> Option<f64>) -> Option<f64> {
+    let ps = distinct(&w.iter().map(|r| r.position).collect::<Vec<_>>());
+    let means: Option<Vec<f64>> = ps
+        .iter()
+        .map(|&p| {
+            mean(
+                &w.iter()
+                    .filter(|r| r.position == p)
+                    .filter_map(fig)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    mean(&means?)
+}
+
+fn centre(w: &[Read]) -> f64 {
+    (w[0].from_unix + w[w.len() - 1].to_unix) / 2.0
+}
+
+/// Where a Cycle of `k` visits a round stands against Steady, from its
+/// own visits `reads` (oldest first; Norm 242 on #3272, ruling 3). The
+/// latest whole cycles that span at least [`STEADY_HALF_S`] are compared
+/// with as many whole cycles just before them; a visit that isn't whole
+/// starts the windows over from the next.
+pub fn steadiness(k: usize, reads: &[Read]) -> Steadiness {
+    let k = k.max(1);
+    let start = reads.iter().rposition(|r| !r.whole).map_or(0, |i| i + 1);
+    let restarted_unix = start.checked_sub(1).map(|i| reads[i].from_unix);
+    let seq = &reads[start..];
+    let short = Steadiness::Short {
+        read_s: seq
+            .first()
+            .map_or(0.0, |f| seq[seq.len() - 1].to_unix - f.from_unix),
+        restarted_unix,
+    };
+    let cycles = seq.len() / k;
+    let tail = |n: usize| &seq[seq.len() - n * k..];
+    let Some(n) = (1..=cycles).find(|&n| {
+        let w = tail(n);
+        w[w.len() - 1].to_unix - w[0].from_unix >= STEADY_HALF_S
+    }) else {
+        return short;
+    };
+    if 2 * n > cycles {
+        return short;
+    }
+    let both = tail(2 * n);
+    let (a, b) = both.split_at(n * k);
+    let dt_h = (centre(b) - centre(a)) / 3600.0;
+    let drift =
+        |fig: fn(&Read) -> Option<f64>| Some((window_mean(b, fig)? - window_mean(a, fig)?) / dt_h);
+    match (drift(amplitude), drift(rate)) {
+        (Some(amplitude_per_h), Some(rate_per_h)) if dt_h > 0.0 => Steadiness::Drift {
+            amplitude_per_h,
+            rate_per_h,
+        },
+        _ => short,
+    }
+}
+
+/// Where a Cycle stands against an Until its visits decide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Judged {
+    /// The Until is met: the step ends.
+    Met,
+    /// The verticals' (or the positions') mean amplitude now; none
+    /// before every position has its visits.
+    Mean(Option<f64>),
+    /// How far it has fallen from full wind.
+    Fallen(Fall),
+    /// Where it stands against Steady.
+    Steady(Steadiness),
+}
+
+/// Step `step`, a Cycle through `positions` ending `until`, judged from
+/// the run's `reads` (oldest first) for a run wound at `wound_unix`, at
+/// `now_unix`; none for an Until its visits don't decide.
+pub fn judge(
+    until: Until,
+    positions: &[Position],
+    step: usize,
+    reads: &[Read],
+    wound_unix: f64,
+    now_unix: f64,
+) -> Option<Judged> {
+    let own: Vec<Read> = reads.iter().copied().filter(|r| r.step == step).collect();
+    let met = |yes: bool, j: Judged| if yes { Judged::Met } else { j };
+    match until {
+        Until::VerticalsAtOrUnder { deg } => {
+            let m = mean_amplitude(&verticals_of(positions), &own);
+            Some(met(m.is_some_and(|m| m <= deg), Judged::Mean(m)))
+        }
+        Until::FallenBy { deg } => {
+            let f = fall(positions, reads, wound_unix, now_unix);
+            Some(met(matches!(f, Fall::By(x) if x >= deg), Judged::Fallen(f)))
+        }
+        Until::Steady => {
+            // One round's visits: a position listed twice counts twice.
+            let s = steadiness(positions.len(), &own);
+            Some(met(s.steady(), Judged::Steady(s)))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "until_tests.rs"]
+mod tests;

@@ -24,10 +24,11 @@ station's bench (every station always has its tab, from the start and
 as soon as a station is added), named for its station (Station 1, or the name given in
 Settings › Stations), then **+**. A station's tab shows its icon in its
 colour before its name, and the tab on show is tinted that colour. Each
-station's colour is picked in Settings › Stations (eight, named for
-electrical tape, so a stand can wear its tab's); a new station takes the
-first no station has. Its icon is a mic stand with servos once a servo
-stand is paired, else its Kind there: Mic Stand or Cradle Mic. A bench
+station's colour is picked in Settings › Stations (seven, named for
+electrical tape (no green, the listening dot's colour), so a stand can
+wear its tab's); a new station takes the first no station has, and a
+station kept as green by an earlier build takes it at launch. Its icon is a mic stand with servos once a servo
+stand is paired, else a mic stand. A bench
 listening or playing a recording has a dot before its icon; its hover
 says what it listens to. A bench is
 the take on its microphone or opened: the readings cards and the panes.
@@ -158,24 +159,29 @@ heard in that position, in Quick Listen as in a test or a take on show:
 settled and not masked, each position's own time only. It is full at the
 Positions Test pane's Each Position (60 s unless set otherwise; at 120 s, 60 s
 heard fills half), so a free-form test shows which positions still need
-time; the hover gives the seconds. While you listen, or before anything
-is on show, a button sets the position; its key does the same (U and D lying,
+time; the hover gives the seconds. While you listen, after Stop, or before
+anything is on show, a button sets the position; its key does the same (U and D lying,
 and standing the last digit of the hour at the top: 3, 6, 9 and 2, and 1, 4, 7
 and 0 for the 45° stops), on the Bench,
 alone (never with Ctrl, Cmd, Alt or Shift held) and not while typing in
-a field or while a dialog is open. With a servo stand set up on the
+a field or while a dialog is open. After Stop, a pick is the next take's:
+the next Listen starts a new take in that position, and the stopped take
+can't carry on.
+With a servo stand set up on the
 bench's station, a button, the card's menu or a key also turns the stand
 to that position, the status bar saying so until it is there. The card
-takes the position at the pick, and the watch settles again from the
+takes the position at the pick; while listening, the turn is masked
+(hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position. A turn the stand can't make says why on the status bar and
+position (#3265). A turn the stand can't make says why on the status bar and
 stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
-connected, the status bar says why it didn't turn (#3236). With a take on show, and during a Positions Test
-or a Power Reserve Test, the buttons only show the position, the take's
-latest or the one the test set: a take's positions can't be changed
-afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
+connected, the status bar says why it didn't turn (#3236). With a take
+opened from Watches or a folder, and during a test not yet ended (stopped
+too) or a Power Reserve Test, the buttons only show the position, the
+take's latest or the one the test set: an opened take's positions can't
+be changed afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
 (below), or with a watch picked that watch's Listen take, and becomes a
 **Stop** icon while the microphone opens and while listening (Stop while
 it opens lets the opening go, however long the sound system takes);
@@ -878,7 +884,7 @@ starts nothing (**Cancel Test** in its place until it starts), then its
 row per step, its kind and setting, its state at the right at 2560 and
 1000 points wide and under the settings line below 1000: "Done 10:41 ·
 1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h after winding",
-"Never starts: after a Run Down", "Not run", with ✓ for a step done and
+"Never starts: the plan ends when the watch stops", "Not run", with ✓ for a step done and
 ▶ for the one under way; before the start it says "Wind the watch fully,
 put it in the clamp, then Start Plan on the Listen card.". The **Edit
 Plan** sheet (titled New Plan for a new one) has **Name**, a
@@ -886,15 +892,21 @@ row per step (its kind, its setting, ↑, ↓ and **Remove**), **Add Step**,
 **Save Plan** (refused without a name or a step, or with another plan's
 name) and **Cancel**. Steps: **Positions Test** at **Full Wind** or **24
 Hours After** (due 24 h after Start Plan; a plan with one and no Full
-Wind Positions Test before it is kept but can't start), with the
-Positions Test's own Settle and Each Position; **Dynamic Poise** of 8,
-12 or 16 stops; **Hold a Position**, a position for 1, 2, 4, 8 or 12 h
-or until 24 h after winding; **Run Down**, in the current position only
-or cycling through positions, after which no step starts. **Start Plan**
+Wind Positions Test before it is kept but can't start); **Dynamic
+Poise** (its eight stops); **Cycle** (#3272), its positions (the
+current one, one of the six, the six in turn, or the Positions Test's
+list) and its Until (for 1, 2, 4, 8 or 12 h, until 24 h after winding,
+or until it stops, after which no step starts). A Cycle of one named
+position until a time is held, torque off, as a Hold a Position was;
+any other runs as the Power Reserve Test does. Each step keeps the
+Settle and Each Position the app had when it was added (core's
+`plan::Step`); for now the runner still reads the app's own. A plan
+kept before #3272 loads its Hold a Position steps as a Cycle of that
+position and its Run Down steps as a Cycle until it stops. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
-the station, a 24 Hours After step with nothing to pair with, a Run Down
-cycling My List with no named position, a
+the station, a 24 Hours After step with nothing to pair with, a Cycle
+through My List with no named position, a
 stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
 `plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
@@ -2531,12 +2543,28 @@ station is one microphone and the watch on it. A card for each station
 (#3240), in a grid of as many columns as fit 440 points each, at most
 three (three at 2560 wide, two at 1000, one at 800), then the **Add
 Station** tile in the next free cell. A card's header is tinted in the
-station's colour: its icon (a click switches **Mic Stand** and **Cradle
-Mic** while no servo stand is paired), its name to edit ("Station 1"
-until changed; empty, the station is called by its number), "Listening"
+station's colour: its icon (a mic stand with servos once a servo stand
+is paired, else a mic stand; not a button, its hover says which), its
+name to edit ("Station 1" until changed; empty, the station is called by
+its number) with a pencil 6 points after its text, which selects the
+whole name to type over and hides while the name is edited, "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
-(the reason its microphone didn't open in the hover), and its eight colour dots (under the name on a card
-below 560 points wide). Then its parts, apart by hairlines:
+(the reason its microphone didn't open in the hover), and its seven colour dots (under the name on a card
+below 540 points wide). One card is **selected** (#3258): opening
+Stations selects the card of the station whose tab is on show (on a
+take's own tab, the first station's), and a click anywhere on a card,
+its controls too, selects it. The selected card has a 2-point outline in
+the accent colour 3 points outside it (the Heard ring, when it shows,
+goes outside that), and a headphones mark after its state words: accent
+while the headphones are on, grey while off, a click switching them as
+the Listen card's headphones button does ("You hear this station's
+microphone. Click to stop." / "Click to hear this station's microphone
+in the headphones."; greyed, "Choose this station's microphone first",
+on a station with none). While Stations is open the headphones play the
+selected card's microphone: its bench's sound while its station listens,
+else its card's own listen. Nothing is recorded or kept. Done, or
+another page, gives them back to the tab on show's microphone. Then its
+parts, apart by hairlines:
 **Microphone** (the menu across the card for every device, **Show Every
 Input** and **Rescan** its last items, a name too long for it cut in the middle with "…" so its
 end shows, whole in its hover and in the menu; a microphone another
@@ -2549,15 +2577,19 @@ core words it (`capture::error_cause`: "This input is busy or
 missing.", "The computer fell behind reading this input.", "The sound
 card refused this input.", …; else "Can't open the input." or "Input
 stopped."), the whole message in its hover),
-**Level** (below), **Stand** (not on a cradle's card; a paired stand is
+**Level** (below), **Stand** (a paired stand is
 drawn at rest at the left of its row, 92 points, 150 in a card 700 wide or more) (#3030; directions, poses and angles in the words of
 [stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**
-first, each named "Stand A", "Stand B" in the order of their
-controllers and servos, its hover saying which controller and bus IDs;
-a stand another station has is greyed, so one stand serves one
-station; a stand a station keeps is "Kept Stand" until a look names
-it, and "Kept Stand (not connected)" when its controller isn't plugged
-in; then **Wiggle**, which turns the station's stand a few degrees and
+first, its hover saying which controller and bus IDs; a stand serves
+one station, so a paired stand goes by its station (#3260, core
+`stand::pairing::called`): the station's own is "This station's stand"
+("This station's stand (not connected)" when its controller isn't
+plugged in), one another station has is greyed and named by that
+station ("Station 1's stand"), and only a stand no station has is
+named "Stand A", "Stand B" in the order of their controllers and
+servos; Set Up and its messages name the stand by its station too
+("Station 1's stand is outside its limits."), and nothing renames a
+stand; then **Wiggle**, which turns the station's stand a few degrees and
 back so you see which it is, only for a stand connected, one stand at
 a time, never while that station listens or a look runs; and **Set
 Up…**, which opens the Set Up sheet for the station's stand (Set Up a
@@ -2715,7 +2747,7 @@ the rotation, ↑ and ↓ the tilt; Space stops). Under the drawing: "For a
 perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam
 lies where the reference limits want it (the rotation's at +191.25°,
-between two of the 16 poise stops; the tilt's at 180°), and moves back
+11.25° past 12 down, the nearest poise stop; the tilt's at 180°), and moves back
 to 0°; jogs never
 cross a seam (one that would is refused and moves nothing, plan #3198),
 so one reading of each servo gives its angle and no turn is counted.

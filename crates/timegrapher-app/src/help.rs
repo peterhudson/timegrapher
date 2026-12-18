@@ -64,8 +64,7 @@ pub const STATIONS: &[&str] = &[
      serves one station: another station's is greyed out in the menu.",
     "- A station's name is yours to change. Empty, it is called by its number.",
     "- Its colour is yours to pick, beside its name: put tape of that colour on its stand. \
-     Its icon is a stand with servos once one is paired; else click it to switch Mic Stand \
-     and Cradle Mic.",
+     Its icon is a mic stand with servos once a servo stand is paired, else a mic stand.",
     "- Remove Station forgets its name and microphone choice. Nothing recorded is touched.",
     "- Each station listens in its own tab. + in the row of tabs opens a station's tab.",
     "## Finding Microphones",
@@ -724,15 +723,15 @@ pub fn poise_first_stop(names: Names) -> String {
 fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
     use timegrapher_core::poise;
     worded(vec![
-        "Leads the watch through 8, 12 or 16 upright positions, evenly round the dial as Stops \
-     sets, and measures each in turn."
+        "Leads the watch through the eight upright positions, 45° apart, and measures each in \
+     turn."
             .into(),
         "## Steps".into(),
         "1. New Test sets the test up on a clear Bench. Start Test on the Listen card starts \
      it."
         .into(),
         format!(
-            "2. With 8 Stops, turn the watch the same way round each time, {}.",
+            "2. Turn the watch the same way round each time, {}.",
             poise_stops(names)
         ),
         "3. Each settles and is measured for the times under Settle and Each Position, which \
@@ -742,9 +741,6 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
             "- The banner says {}, and before the first is in it gives the amplitude so far.",
             poise_turn(names)
         ),
-        "- With 12 or 16 Stops, the stops are 30° or 22.5° apart, from the same first stop, \
-     and the banner names each."
-            .into(),
         "- The Current Position card turns to 10 for the test.".into(),
         "## What It Shows".into(),
         "- The table gives each position's rate, its difference from the average, amplitude \
@@ -1184,7 +1180,7 @@ mod tests {
         for names in [Names::Crown, Names::HourUp, Names::Pendant] {
             let t = dynamic_poise(names);
             for line in [
-                "2. With 8 Stops, turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
+                "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
                  6H, 4H30, 3H, 1H30, 12H and 10H30.",
                 "- The banner says which hour to turn to the top, and before the first is in \
                  it gives the amplitude so far.",
@@ -1201,7 +1197,7 @@ mod tests {
     fn the_dynamic_poise_help_names_hour_down_stops_as_the_pane_does() {
         let down = dynamic_poise(Names::HourDown);
         for line in [
-            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
+            "2. Turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
              12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down and 4:30 Down.",
             "- The banner says which position to turn the watch to, and before the first is \
              in it gives the amplitude so far.",

@@ -1169,40 +1169,12 @@ fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
     assert_eq!(Kind::Positions.code(Position::CrownLeft), "CL");
 }
 
-/// A test of 12 or 16 stops says to turn the watch its own step, 30° or
-/// 22.5°, to its next stop by its names; all its stops measured, it
-/// counts them (Hugh 171 on #3148).
+/// All its stops measured, a Dynamic Poise test counts them (Hugh 171
+/// on #3148).
 #[test]
-fn a_poise_test_of_12_or_16_turns_by_its_own_step() {
-    use crate::app::position::Names;
-    let words = |n: usize, names: Names| {
-        let mut t = Test::poise_of(n).timed(1.0, 2.0);
-        t.names = names;
-        phase_words_at(&t, 0, Phase::Turn).1
-    };
-    assert_eq!(
-        words(12, Names::Crown),
-        "Turn the watch 30°, to 8 Up (8H) at the top, then press Start 8H Measurement. \
-         Until then the strip marks it Not Used."
-    );
-    assert_eq!(
-        words(12, Names::HourDown),
-        "Turn the watch 30°, to 2 Down, then press Start 2 Down Measurement. \
-         Until then the strip marks it Not Used."
-    );
-    assert_eq!(
-        words(16, Names::Crown),
-        "Turn the watch 22.5°, to 8:15 Up (8H15) at the top, then press Start 8H15 \
-         Measurement. Until then the strip marks it Not Used."
-    );
-    for (n, all) in [
-        (8, "All 8 positions measured"),
-        (12, "All 12 positions measured"),
-        (16, "All 16 positions measured"),
-    ] {
-        let t = Test::poise_of(n);
-        assert_eq!(turn_title(&t, n - 1), all);
-    }
+fn a_poise_test_counts_its_stops_when_all_are_measured() {
+    let t = Test::poise();
+    assert_eq!(turn_title(&t, 7), "All 8 positions measured");
 }
 
 /// Whether `s` holds an hour code's H: a digit beside an H, "1H30", "9H".
@@ -3025,17 +2997,13 @@ fn the_last_step_names_the_tests_list() {
 }
 
 /// A My List test's charts draw its table's Average (Norm 203 on #3150):
-/// the issue's list of DU, 3 Down, 6:45 Down and 12:45 Down (Hour Down; crown down
-/// and two dial stops), and one of DU, 3 Down and 1:30 Down (a 45° stop). The
+/// a list of DU, 3 Down and 1:30 Down (Hour Down; a 45° stop). The
 /// Rate chart's Average line is the table's Average, and no Vertical or
 /// Horizontal line is drawn, the list holding neither group whole.
 #[test]
 fn a_my_list_tests_charts_draw_its_tables_average() {
     use session::Position as P;
-    let lists = [
-        vec![P::CH, P::H9, P::at_quarters(3), P::at_quarters(27)],
-        vec![P::CH, P::H9, P::H7h30],
-    ];
+    let lists = [vec![P::CH, P::H9, P::H7h30]];
     for list in lists {
         let stops: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
         let mut test = Test::of_stops(&stops).expect("a list of positions runs");

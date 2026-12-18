@@ -195,6 +195,14 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
     app.stands_found(found(1));
     let tile = &app.stands.pairing.tiles[0];
     assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
+    // Its station's stand, named by that station, not by its letter
+    // (#3260).
+    assert_eq!(tile.name, "Station 1's stand");
+    let text = painted(&mut app);
+    assert!(
+        text.contains("Find which microphone hears Station 1's stand?"),
+        "{text}"
+    );
     app.find_pairs(&[0]);
     finish(&mut app);
     assert_eq!(
@@ -625,21 +633,28 @@ fn a_check_tile_is_never_paired_at_once() {
     app.stands_found(found(1));
     let tile = &app.stands.pairing.tiles[0];
     assert_eq!((tile.check, &tile.state), (Some(0), &State::Ready));
+    // Its station's stand, named by that station, not by its letter
+    // (#3260).
+    assert_eq!(tile.name, "Station 1's stand");
+    let text = painted(&mut app);
+    assert!(
+        text.contains("Find which microphone hears Station 1's stand?"),
+        "{text}"
+    );
 }
 
-/// A cradle's microphone is never offered to Find: nothing sits it on a
-/// stand.
+/// Every station's microphone is offered to Find: no station is
+/// skipped for its kind, as none has one (#3258).
 #[test]
-fn a_cradles_microphone_is_not_offered() {
+fn every_stations_microphone_is_offered() {
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
     let c = app.add_station_on(Some("mic-c".into()));
-    app.stations[c].cradle = true;
     let mics: Vec<Mic> = app
         .find_mics(&[], false)
         .into_iter()
         .map(|(m, _)| m)
         .collect();
-    assert_eq!(mics, [Mic::Station(0)]);
+    assert_eq!(mics, [Mic::Station(0), Mic::Station(c)]);
 }
 
 /// Pair and Set Up sets up the first tile's stand first, then the next.

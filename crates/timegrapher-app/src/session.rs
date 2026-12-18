@@ -439,6 +439,19 @@ impl Session {
         drawn
     }
 
+    /// A stand that began turning the watch at `from` got there at `at`:
+    /// the settling marked since `from` goes, the turn being masked
+    /// instead, and the watch settles from `at` (#3265).
+    pub fn settle_after_turn(&mut self, from: f64, at: f64) {
+        let turn =
+            |e: &Event| matches!(e, Event::Settle { from_s, .. } if (from..at).contains(from_s));
+        self.events.retain(|e| !turn(e));
+        if let Some(r) = self.recorded.as_mut() {
+            r.retain(|e| !turn(e));
+        }
+        self.start_settle(at);
+    }
+
     /// Start the settling at `t`.
     pub fn start_settle(&mut self, t: f64) {
         self.settle_pending = false;
@@ -1393,8 +1406,9 @@ fn record_settle(events: &mut Vec<Event>, t: f64, len: f64) {
 
 /// Every settling in `events` redrawn `s` long, each still ending by the
 /// next change of position. One running right up to the next settling
-/// (a stand's turn, settled again from its arrival, #3237) keeps its end:
-/// redrawn shorter, it would leave the turn read.
+/// (a stand's turn in a take kept before #3265, settled again from its
+/// arrival, #3237) keeps its end: redrawn shorter, it would leave the
+/// turn read.
 fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)]) {
     let changes: Vec<f64> = changes_in(events).iter().map(|c| c.0).collect();
     let starts: Vec<f64> = settles_in(events).iter().map(|x| x.0).collect();
