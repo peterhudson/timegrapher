@@ -821,6 +821,23 @@ fn the_strip_hatches_the_held_stretch_while_held() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
+/// #3296 (Walter 254): a turn masked up to the E-STOP and the hold that
+/// follows are one hatched stretch, with one "Masked" (Hugh 200: no
+/// label of the hold's own).
+#[test]
+fn a_turn_masked_into_the_hold_is_one_hatched_stretch() {
+    open_reads(None);
+    let (mut app, _gone) = listening("joined");
+    hear(&mut app, 3);
+    let pressed = heard(&app);
+    app.bench.take.masked = vec![(pressed - 2.0, pressed + 1.0)];
+    press_esc(&mut app);
+    hear(&mut app, 5);
+    let now = heard(&app);
+    assert_eq!(app.masked_drawn(), [(pressed - 2.0, now)]);
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// Two held stations: the first couldn't be read back, the second was,
 /// and is unticked to stay held.
 fn one_known_one_not() -> TimegrapherApp {
