@@ -706,13 +706,7 @@ impl TimegrapherApp {
         // 248 on #3290).
         self.stands.pane_pose = None;
         if set_up {
-            let stations = &self.stations;
-            let held =
-                |b: &&mut super::bench::Bench| stations[b.station].stand.as_ref() == Some(id);
-            let benches = std::iter::once(&mut self.bench).chain(&mut self.hidden);
-            for b in benches.filter(held) {
-                b.test.stand_lost = false;
-            }
+            self.stand_motion(id).set_lost(false);
         }
     }
 

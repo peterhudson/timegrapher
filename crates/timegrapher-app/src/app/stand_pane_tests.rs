@@ -136,3 +136,29 @@ fn only_a_set_up_stand_holds_the_watch() {
         Some(super::position_card::HELD_LINE)
     );
 }
+
+/// A stand the ports don't list, set up or not: the pane says "Not
+/// connected" and draws nothing, Set Up… greyed with its hover, and the
+/// card has no line (Hugh 200, Walter 254 on #3290).
+#[test]
+fn an_unplugged_stand_says_not_connected() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stands.connected = Some(Vec::new());
+    app.station_mut().stand = Some(sim_stand(2));
+    assert_eq!(
+        app.stand_doing(),
+        Some(super::position_card::StandDoing::NotConnected)
+    );
+    assert_eq!(app.position_sub_line(), None);
+    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
+    assert!(texts.iter().any(|t| t == "Not connected"), "{texts:?}");
+    for gone in [NOT_KNOWN, "Turning"] {
+        assert!(!texts.iter().any(|t| t == gone), "{gone}: {texts:?}");
+    }
+    assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
+    assert_eq!(
+        app.set_up_refused(app.bench.station).as_deref(),
+        Some("Pick a stand that is connected")
+    );
+}

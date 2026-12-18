@@ -182,7 +182,9 @@ fn bench_with(test: guided::Test, stand: Fake, base: &str) -> (TimegrapherApp, i
     let tx = queued_capture(&mut app, &dir);
     app.bench.test.guided = Some(test);
     let stop = Arc::new(AtomicBool::new(false));
-    app.test_stand_turns(TestStand::with(stop, move || Ok(Box::new(stand))));
+    app.test_stand_turns(TestStand::with(stop, Default::default(), move || {
+        Ok(Box::new(stand))
+    }));
     (app, Gone { _input: tx, dir })
 }
 
@@ -435,7 +437,7 @@ fn a_stand_that_cant_open_stops_the_test_before_it_begins() {
     let _tx = queued_capture(&mut app, &dir);
     app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
     let stop = Arc::new(AtomicBool::new(false));
-    app.test_stand_turns(TestStand::with(stop, || {
+    app.test_stand_turns(TestStand::with(stop, Default::default(), || {
         Err(
             "its controller isn't connected (simulated controller 1, servos on bus IDs 1 and 2)."
                 .into(),
@@ -467,7 +469,9 @@ fn stop_test_stops_a_move_part_way() {
     app.bench.session.listen();
     let _tx = queued_capture(&mut app, &dir);
     app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
-    app.test_stand_turns(TestStand::with(stop, move || Ok(Box::new(stand))));
+    app.test_stand_turns(TestStand::with(stop, Default::default(), move || {
+        Ok(Box::new(stand))
+    }));
     let began = Instant::now();
     while log.lock().unwrap().is_empty() {
         assert!(began.elapsed() < Duration::from_secs(5));
@@ -639,7 +643,12 @@ fn the_stands_thread_turns_to_any_stop() {
         ask.send(a).unwrap();
     }
     drop(ask);
-    run(move || Ok(Box::new(stand)), asks, answer);
+    run(
+        move || Ok(Box::new(stand)),
+        asks,
+        answer,
+        &Motion::default(),
+    );
     assert_eq!(
         *log.lock().unwrap(),
         ["turn Wrist Out", "turn 3H", "turn CH"]
@@ -815,7 +824,12 @@ fn a_confirmed_stand_asks_nothing() {
     ask.send(Ask::Turn(StandPosition::H3.into())).unwrap();
     drop(ask);
     let stand = fake(&log);
-    run(move || Ok(Box::new(stand)), asks, answer);
+    run(
+        move || Ok(Box::new(stand)),
+        asks,
+        answer,
+        &Motion::default(),
+    );
     assert_eq!(*log.lock().unwrap(), ["turn 3H"]);
     assert_eq!(answers.iter().collect::<Vec<_>>(), [Answer::Arrived]);
 }
@@ -983,4 +997,47 @@ fn an_opened_take_brings_its_stand_note_back() {
     let plain = opened_recording(&base.join("plain"), "take.wav", 20.0);
     assert!(plain.bench.take.stand_notes.is_empty());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Stop Test while a set-up stand turns: the move stops part way, so the
+/// card and the Stand pane no longer say where it is; while it turned,
+/// they said so (Vernon 360 on #3290).
+#[test]
+fn a_move_stopped_part_way_leaves_the_stand_not_known() {
+    use crate::app::position_card::StandDoing;
+    use crate::app::stand_row::tests::{sim_stand, two_found};
+    let log = Log::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut stand = fake(&log);
+    stand.slow = Some(Arc::clone(&stop));
+    let dir = std::env::temp_dir().join(format!("otg-stand-turn-lost-{}", std::process::id()));
+    let mut app = synthetic(20.0, 0.0);
+    app.stands_found(two_found());
+    let id = sim_stand(2);
+    app.station_mut().stand = Some(id.clone());
+    assert_eq!(app.stand_doing(), Some(StandDoing::Held));
+    app.bench.session.listen();
+    let _tx = queued_capture(&mut app, &dir);
+    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
+    let motion = app.stand_motion(&id);
+    app.test_stand_turns(TestStand::with(stop, motion, move || Ok(Box::new(stand))));
+    assert_eq!(app.stand_doing(), Some(StandDoing::Turning));
+    let began = Instant::now();
+    while log.lock().unwrap().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.stop_test();
+    let began = Instant::now();
+    while app.bench.test.stand.is_some() {
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "the thread went on"
+        );
+        app.follow_stand_at(None);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.stand_doing(), Some(StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+    let _ = std::fs::remove_dir_all(&dir);
 }

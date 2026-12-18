@@ -19,6 +19,9 @@ const STILL: &str = "Still";
 /// Where Set Up hasn't matched the stand yet, or it can't reach the
 /// position shown.
 const NOT_KNOWN: &str = "Not known until Set Up";
+/// Its controller isn't plugged in: before Set Up (greyed), plug it in
+/// (Hugh 200 on #3290).
+const NOT_CONNECTED: &str = "Not connected";
 /// The pane's name in its toolbar.
 pub(super) const TITLE: &str = "Stand";
 /// What the pane shows, for its icon and the View menu.
@@ -75,21 +78,22 @@ impl TimegrapherApp {
             return;
         }
         let i = self.bench.station;
+        use position_card::StandDoing;
         let doing = self.stand_doing();
+        // Drawn only where the app holds where it is, or where it turns to.
         let pose = self
             .stand_pane_pose()
-            .filter(|_| doing != Some(position_card::StandDoing::NotKnown));
+            .filter(|_| matches!(doing, Some(StandDoing::Turning | StandDoing::Held)));
         let here = self.shown_position();
-        let status = if doing == Some(position_card::StandDoing::Turning) {
-            position_card::TURNING_LINE.to_string()
-        } else if let Some(p) = pose {
-            format!(
+        let status = match (doing, pose) {
+            (Some(StandDoing::NotConnected), _) => NOT_CONNECTED.to_string(),
+            (Some(StandDoing::Turning), _) => position_card::TURNING_LINE.to_string(),
+            (_, Some(p)) => format!(
                 "{STILL} · rotation {}, tilt {}",
                 angle_words(p.rotation_deg),
                 angle_words(p.tilt_deg)
-            )
-        } else {
-            NOT_KNOWN.to_string()
+            ),
+            _ => NOT_KNOWN.to_string(),
         };
         let side = (ui.available_height().min(ui.available_width() / 2.0)).clamp(1.0, DRAWING_MAX);
         let title = format!("{}'s stand", self.station_title(i));

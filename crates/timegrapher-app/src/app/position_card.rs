@@ -24,6 +24,9 @@ pub(super) enum StandDoing {
     Turning,
     Held,
     NotKnown,
+    /// The ports are listed, or a look ran, and its stand isn't among
+    /// them (Walter 254, Hugh 200 on #3290).
+    NotConnected,
 }
 
 /// The cursor over the positions: where it is, and when (the input's
@@ -161,7 +164,7 @@ impl TimegrapherApp {
             match doing {
                 StandDoing::Turning => Some(TURNING_LINE.into()),
                 StandDoing::Held => Some(HELD_LINE.into()),
-                StandDoing::NotKnown => None,
+                StandDoing::NotKnown | StandDoing::NotConnected => None,
             }
         } else if let Position::Typed(t) = self.shown_position() {
             Some(t.angle_words())
@@ -170,20 +173,30 @@ impl TimegrapherApp {
         }
     }
 
+    /// Stand `id`'s [`stand_turn::Motion`], kept for it by the app.
+    pub(super) fn stand_motion(
+        &mut self,
+        id: &timegrapher_core::stand::pairing::StandId,
+    ) -> std::sync::Arc<stand_turn::Motion> {
+        std::sync::Arc::clone(self.stands.motions.entry(id.clone()).or_default())
+    }
+
     /// What the station on show's stand is doing, for the card's line and
-    /// the Stand pane alike (Vernon 360 on #3290): turning the watch for
-    /// the card or a test; holding it where the card says, once Set Up
-    /// has matched it and no turn since has failed or found it unplugged;
-    /// else not known. None with no stand.
+    /// the Stand pane alike, from its [`stand_turn::Motion`] (Vernon 360
+    /// on #3290): turning the watch, for whatever asked; holding it where
+    /// the card says, once Set Up has matched it and no turn since has
+    /// failed, stopped part way or found it unplugged; else not known.
+    /// None with no stand.
     pub(super) fn stand_doing(&self) -> Option<StandDoing> {
         let id = self.station().stand.as_ref()?;
-        let test = &self.bench.test;
-        let turning =
-            test.card_turn.is_some() || (test.guided.as_ref()).is_some_and(|t| t.stand_moving);
-        let set_up = self.found_stand(id).is_some_and(|s| s.set_up);
-        Some(if turning {
+        let motion = self.stands.motions.get(id);
+        let found = self.found_stand(id);
+        let set_up = found.is_some_and(|s| s.set_up);
+        Some(if motion.is_some_and(|m| m.moving()) {
             StandDoing::Turning
-        } else if set_up && !test.stand_lost {
+        } else if found.is_none() && self.stands_known() {
+            StandDoing::NotConnected
+        } else if set_up && !motion.is_some_and(|m| m.lost()) {
             StandDoing::Held
         } else {
             StandDoing::NotKnown

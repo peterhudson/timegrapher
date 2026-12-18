@@ -127,7 +127,19 @@ fn run(
     open: impl FnOnce() -> Result<Box<dyn Drive>, String>,
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
+    motion: &Motion,
 ) {
+    // However the thread ends, nothing it was asked still turns; a turn
+    // it never ended leaves the stand not known (Vernon 360 on #3290).
+    struct Ends<'a>(&'a Motion);
+    impl Drop for Ends<'_> {
+        fn drop(&mut self) {
+            if self.0.moving() {
+                self.0.ended(false);
+            }
+        }
+    }
+    let _ends = Ends(motion);
     let mut stand = match open() {
         Ok(s) => s,
         Err(e) => {
@@ -161,16 +173,24 @@ fn run(
     }
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let answer = match ask {
-            Ask::Turn(stop) => match stand.turn(stop) {
-                Ok(()) => Answer::Arrived,
-                Err(e) => Answer::Failed(e),
-            },
+            Ask::Turn(stop) => {
+                motion.moving.store(true, Ordering::Relaxed);
+                let turned = stand.turn(stop);
+                motion.ended(turned.is_ok());
+                match turned {
+                    Ok(()) => Answer::Arrived,
+                    Err(e) => Answer::Failed(e),
+                }
+            }
             // One that fails to start ends the stand's part in the test:
             // no reading is kept against a position not reached (Norm 200
             // on #3182, Norm 212 on #3185).
             Ask::Start => match stand.reading_starts() {
                 Ok(()) => continue,
-                Err(e) => Answer::NotStarted(e),
+                Err(e) => {
+                    motion.set_lost(true);
+                    Answer::NotStarted(e)
+                }
             },
             Ask::End(of) => {
                 let label = of.as_ref().map_or("", |(_, l)| l.as_str());
@@ -191,6 +211,39 @@ fn run(
 
 /// A station's stand while its bench's guided test runs: its thread, and
 /// the step whose reading is open on it.
+/// What a stand is doing, written by the one thread that turns it, for
+/// whichever card, test, plan or reserve opened it, and kept by the app
+/// for each stand after its thread ends (Vernon 360 on #3290): a turn
+/// asked and not yet ended; and whether it is not known to be where it
+/// was last asked, since a turn failed, was stopped part way, or a pick
+/// found it unplugged or not set up. A turn that arrives, or Set Up
+/// finished, makes it known again.
+#[derive(Debug, Default)]
+pub(crate) struct Motion {
+    pub(crate) moving: AtomicBool,
+    pub(crate) lost: AtomicBool,
+}
+
+impl Motion {
+    pub(crate) fn moving(&self) -> bool {
+        self.moving.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_lost(&self, lost: bool) {
+        self.lost.store(lost, Ordering::Relaxed);
+    }
+
+    /// A turn ended: there (`arrived`), or not known where.
+    fn ended(&self, arrived: bool) {
+        self.set_lost(!arrived);
+        self.moving.store(false, Ordering::Relaxed);
+    }
+}
+
 pub(crate) struct TestStand {
     /// Gone once the test lets the stand go: the thread then ends.
     asks: Option<Sender<Ask>>,
@@ -203,6 +256,8 @@ pub(crate) struct TestStand {
     /// The pose the stand waits at for the person to say it matches its
     /// drawing, and the drawing ([`TimegrapherApp::stand_confirm_dialog`]).
     asking: Option<Box<(setup::Pose, Option<StandDrawing>)>>,
+    /// What the stand is doing, shared with its thread and the app.
+    motion: Arc<Motion>,
 }
 
 /// Why stand `id` can't turn the watch in a test, from the stands'
@@ -220,14 +275,15 @@ pub(super) fn unready(id: &StandId) -> Option<Unready> {
 impl TestStand {
     /// Open stand `id` for a test: its thread opens the controller now.
     /// A refusal names positions in `names`, the user's Position Names.
-    pub(super) fn open(id: StandId, names: PositionNames) -> TestStand {
+    /// `motion` is the app's for the stand ([`TimegrapherApp::stand_motion`]).
+    pub(super) fn open(id: StandId, names: PositionNames, motion: Arc<Motion>) -> TestStand {
         let stop = Arc::new(AtomicBool::new(false));
         #[cfg(test)]
         if let Some(open) = tests::OPENER.with(|o| o.borrow().clone()) {
-            return TestStand::with(stop, move || open());
+            return TestStand::with(stop, motion, move || open());
         }
         let flag = Arc::clone(&stop);
-        TestStand::with(stop, move || {
+        TestStand::with(stop, motion, move || {
             Turner::open(&id, flag, names).map(|t| Box::new(t) as Box<dyn Drive>)
         })
     }
@@ -235,13 +291,15 @@ impl TestStand {
     /// A stand opened by `open` on a thread of its own, stopped by `stop`.
     pub(crate) fn with(
         stop: Arc<AtomicBool>,
+        motion: Arc<Motion>,
         open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static,
     ) -> TestStand {
         let (asks, asked) = mpsc::channel();
         let (answered, answers) = mpsc::channel();
+        let told = Arc::clone(&motion);
         let thread = std::thread::Builder::new()
             .name("stand test".into())
-            .spawn(move || run(open, asked, answered))
+            .spawn(move || run(open, asked, answered, &told))
             .ok();
         TestStand {
             asks: Some(asks),
@@ -250,11 +308,16 @@ impl TestStand {
             thread,
             reading: None,
             asking: None,
+            motion,
         }
     }
 
     fn ask(&self, ask: Ask) {
         if let Some(a) = &self.asks {
+            // Turning from the ask, before its thread takes it up.
+            if matches!(ask, Ask::Turn(_)) {
+                self.motion.moving.store(true, Ordering::Relaxed);
+            }
             let _ = a.send(ask);
         }
     }
@@ -333,7 +396,8 @@ impl TimegrapherApp {
         }
         applog::info(&format!("stand turns the test's watch: {}", id.detail()));
         self.card_turn_stops();
-        self.test_stand_turns(TestStand::open(id, self.position_names));
+        let motion = self.stand_motion(&id);
+        self.test_stand_turns(TestStand::open(id, self.position_names, motion));
     }
 
     /// `stand` turns the watch to the first stop of the test just begun,
@@ -464,10 +528,6 @@ impl TimegrapherApp {
         if !std::mem::take(&mut test.stand_moving) {
             return;
         }
-        self.bench.test.stand_lost = false;
-        let Some(test) = self.bench.test.guided.as_mut() else {
-            return;
-        };
         let measured = test.stretches().len() > test.step;
         if let (true, Some(now)) = (measured, now) {
             self.apply_guided_action(guided::Action::Next, now);
@@ -482,7 +542,6 @@ impl TimegrapherApp {
     /// measured. Under a plan, the plan stops it, saying why.
     fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
-        self.bench.test.stand_lost = true;
         if let Some(s) = self.bench.test.stand.as_mut() {
             s.let_go();
         }

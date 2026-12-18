@@ -48,6 +48,11 @@ pub(crate) struct Stands {
         super::position::Position,
         Option<timegrapher_core::stand::setup::Pose>,
     )>,
+    /// What each stand is doing, by its id ([`super::stand_turn::Motion`]).
+    pub(super) motions: std::collections::HashMap<
+        timegrapher_core::stand::pairing::StandId,
+        std::sync::Arc<super::stand_turn::Motion>,
+    >,
 }
 
 impl Default for Stands {
@@ -64,6 +69,7 @@ impl Default for Stands {
             card_drawings: Vec::new(),
             pane_drawing: None,
             pane_pose: None,
+            motions: Default::default(),
         }
     }
 }
@@ -151,7 +157,7 @@ impl TimegrapherApp {
 
     /// Whether the page knows which stands are connected: after a look,
     /// or once the ports are listed.
-    fn stands_known(&self) -> bool {
+    pub(super) fn stands_known(&self) -> bool {
         self.stands.found.is_some() || self.stands.connected.is_some()
     }
 

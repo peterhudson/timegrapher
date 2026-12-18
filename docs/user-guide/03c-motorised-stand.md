@@ -205,7 +205,9 @@ the app believes it is: at the position on the Current Position card,
 by its Set Up. Check it against the real stand at a glance. Beside the
 drawing are the station's stand, where it is in words, and its two
 angles while it is still ("Still · rotation +90°, tilt 0°"),
-or **Turning** while it moves, with **Set Up…** and the line "Real stand
+or **Turning** while it moves; **Not known until Set Up** where the app
+doesn't hold where it is (before Set Up, or after a turn that didn't get
+there), or **Not connected** when its controller isn't plugged in; with **Set Up…** and the line "Real stand
 looks different? Stop, then Set Up again." Drag the drawing to turn the
 view; double-click for the front.
 
