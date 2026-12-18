@@ -851,6 +851,25 @@ fn motors_copied_from_names_the_station() {
     assert_ne!(app.copied_name(&twin), "Bench 2");
 }
 
+/// #3260 (Vernon 351's m6): Set Up opened from a station names its stand
+/// by the station, in the name it hands the thread for its messages
+/// ("Bench Left's stand is outside its limits."), not the station's bare
+/// title.
+#[test]
+fn set_up_names_the_stand_by_its_station() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.devices_listed = true;
+    app.add_station();
+    app.stands_found(crate::app::stand_row::tests::two_found());
+    app.stations[1].name = "Bench Left".into();
+    app.stations[1].stand = Some(sim_stand(1));
+    app.set_up_stand(&ctx, 1);
+    let s = app.stands.setup.as_ref().expect("Set Up opened");
+    assert_eq!(s.named, "Bench Left's stand");
+    assert_eq!(s.title, "Bench Left");
+}
+
 /// #3225 (Hugh 189's spec): Set Up's header shows the station's icon in
 /// its colour, then its name in the text colour, opened from the station.
 #[test]
