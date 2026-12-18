@@ -49,6 +49,13 @@ impl TimegrapherApp {
             }
         }
         kept[0].panes = None;
+        // A name mid-edit is kept only once free (#3269): a save while
+        // typing, or at quit, keeps the name the edit began with.
+        if let Some((i, _, old)) = &self.name_edit {
+            if *i < kept.len() && !self.title_free(*i, &self.station_title(*i)) {
+                kept[*i].name = old.clone();
+            }
+        }
         kept
     }
 

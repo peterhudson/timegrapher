@@ -318,6 +318,24 @@ fn a_name_not_free_goes_back_when_its_edit_ends() {
         [app.station_title(0), app.station_title(1)],
         ["Bench", "Station 2"]
     );
+    // A save mid-edit, at quit or autosave, keeps the name the edit began
+    // with, and leaves the edit alone (Vernon 366).
+    app.settings_tab = Some(Tab::Stations);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Bench")[0];
+    click(
+        &mut app,
+        &ctx,
+        egui::pos2(name.right() + 13.0, name.center().y),
+        size,
+    );
+    let _ = ctx.run(
+        sized(size.0, size.1, vec![egui::Event::Text("Station 2".into())]),
+        |ctx| app.settings_window(ctx),
+    );
+    let names: Vec<String> = (app.stations_kept().into_iter()).map(|s| s.name).collect();
+    assert_eq!(names, ["Bench", "Station 2"]);
+    assert_eq!(app.stations[0].name, "Station 2");
 }
 
 /// Removing a station leaves no station left empty shown by another's
