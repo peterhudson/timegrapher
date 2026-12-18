@@ -694,6 +694,18 @@ pub fn chart_axis(hours: &[Hour], kind: SeriesKind) -> Option<[f64; 3]> {
 /// What a test's run is measured from, as the pane says it under the run.
 pub const RUN_MEASURED: &str = "The run is from the first beat heard to the last, in true time.";
 
+/// What a running test's run so far is measured from, as the pane says
+/// it under the run: the first beat heard, or for a plan Cycle
+/// (`wind_s` above 0), the plan's full wind, as its title counts it
+/// ([`reserve_s`], #3272).
+pub fn measured_so_far(wind_s: f64) -> &'static str {
+    if wind_s > 0.0 {
+        "The power reserve so far, from the plan's full wind to now."
+    } else {
+        "The run so far, from the first beat heard to now."
+    }
+}
+
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
 fn is_zero(v: &f64) -> bool {
     *v == 0.0

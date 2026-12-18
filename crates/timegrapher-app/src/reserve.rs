@@ -345,7 +345,7 @@ pub(crate) fn info_lines_in(
             first.label_in(names)
         ));
     } else if t.running() {
-        let mut run = "The run so far, from the first beat heard to now.".to_string();
+        let mut run = power_reserve::measured_so_far(t.wind_s).to_string();
         if t.heard
             .silent_s(t.now_s)
             .is_some_and(|s| s >= power_reserve::PAUSE_S)
@@ -1914,11 +1914,22 @@ mod tests {
         t.update(&beats, 0.2, 32.0);
         let own = run_title(&t);
         assert!(own.starts_with("32 s \u{b7} Running"), "{own}");
+        // The Info line under it says what the title counts (Vernon 361).
+        let info = info_lines(&t, "", &[]);
+        assert_eq!(
+            info[0],
+            "Running in Dial Up (DU). The run so far, from the first beat heard to now."
+        );
         t.wind_s = 24.0 * 3600.0;
         let from_wind = run_title(&t);
         assert!(
             from_wind.starts_with("24 h 00 min \u{b7} Running"),
             "{from_wind}"
+        );
+        let info = info_lines(&t, "", &[]);
+        assert_eq!(
+            info[0],
+            "Running in Dial Up (DU). The power reserve so far, from the plan's full wind to now."
         );
     }
 
