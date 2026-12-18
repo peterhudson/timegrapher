@@ -171,7 +171,7 @@ impl TimegrapherApp {
             });
         });
         if stop {
-            self.e_stop();
+            self.stop_pressed();
         }
         if set_up {
             // Set Up shows over Settings (Walter 254 on #3290).

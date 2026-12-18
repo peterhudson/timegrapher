@@ -364,7 +364,7 @@ impl TimegrapherApp {
             .fill(pal.bad)
             .corner_radius(theme::CONTROL_RADIUS);
         if ui.put(rect, button).on_hover_text(STOP_HINT).clicked() {
-            self.e_stop();
+            self.stop_pressed();
         }
     }
 

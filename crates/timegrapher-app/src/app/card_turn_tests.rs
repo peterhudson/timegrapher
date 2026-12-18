@@ -916,3 +916,58 @@ fn the_picker_is_stop_esc_while_the_stand_turns() {
     let there = frame(&mut app);
     assert!(!there.contains("Stop  Esc"), "{there}");
 }
+
+/// The red Stop  Esc clicked is the E-STOP, and All Clear says the Stop
+/// button stopped it, not Esc (Hugh 200 on #3290).
+#[test]
+fn all_clear_says_the_stop_button_stopped_it() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let ctx = crate::app::tests::themed();
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.pick_position(Position::CrownDown);
+    let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..crate::app::tests::screen()
+        };
+        ctx.run(input, |ctx| app.panels(ctx))
+    };
+    frame(&mut app, Vec::new());
+    let out = frame(&mut app, Vec::new());
+    let at = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Stop  Esc" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .expect("Stop  Esc drawn");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(
+        &mut app,
+        vec![egui::Event::PointerMoved(at), button(true), button(false)],
+    );
+    release.store(true, Ordering::Relaxed);
+    let e = app.e_stop.as_mut().expect("the E-STOP");
+    e.open = true;
+    let when = e.at.clone();
+    let sheet = |app: &mut TimegrapherApp| {
+        ctx.run(crate::app::tests::screen(), |ctx| app.all_clear_dialog(ctx))
+    };
+    sheet(&mut app);
+    let shown = crate::app::tests::painted_text(&sheet(&mut app));
+    let want = format!(
+        "Stopped at {when} by the Stop button. Each stand stopped where it was and won't move \
+         until it's resumed. Untick any stand to keep it held."
+    );
+    assert!(shown.contains(&want), "{shown}");
+}
