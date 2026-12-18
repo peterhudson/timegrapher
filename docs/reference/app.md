@@ -99,8 +99,7 @@ on an icon names its pane), and a gear at the end that opens Settings.
 In Watches the pane icons hide and leave their room, so the gear stays
 exactly where it is on the Bench.
 The icons come in groups: the core panes first (the Paper
-Strip, the Tick Tock Profile, the Scope and the Stand, greyed for a
-station with no servo stand, #3286), then **Analysis** (Charts,
+Strip, the Tick Tock Profile and the Scope), then **Analysis** (Charts,
 Distributions, the Steadiness views and Isochronism) and **Tests** (the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test), each
 under its name. The window is never smaller than 800 by 600 points, so
 the panes' toolbars and Settings always have room. Where the window is too narrow for every icon, the

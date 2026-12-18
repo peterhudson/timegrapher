@@ -266,3 +266,28 @@ fn the_panes_pose_follows_the_stand_on_show() {
     // Stand B has no Set Up kept here, so no pose of its own.
     assert_eq!(app.stand_pane_pose(), None);
 }
+
+/// The Stand pane has no icon, on the bar or in its folded menus, ever:
+/// View > Stand opens it, greyed with no servo stand, and once open it
+/// keeps its tab (Hugh 200 on #3290, so three stations' names still fit
+/// the tab row at 1000).
+#[test]
+fn the_stand_pane_has_no_icon_and_opens_from_the_view_menu() {
+    for (name, _, panes) in crate::app::pane_groups() {
+        assert!(!panes.contains(&Pane::Stand), "in {name:?}");
+    }
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let stand = MenuCommand::Pane(Pane::Stand);
+    assert!(!app.menu_enabled(stand), "greyed with no stand");
+    app.run_menu_command(&ctx, stand);
+    assert!(!pane_visible(
+        &app.bench.panes_view.panes.tiles,
+        Pane::Stand
+    ));
+    app.station_mut().stand = Some(sim_stand(1));
+    assert!(app.menu_enabled(stand));
+    app.run_menu_command(&ctx, stand);
+    assert!(pane_visible(&app.bench.panes_view.panes.tiles, Pane::Stand));
+    assert!(app.menu_checked(stand));
+}

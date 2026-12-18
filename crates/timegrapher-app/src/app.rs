@@ -526,8 +526,9 @@ impl Pane {
         Pane::SteadyStft,
         Pane::SteadyWavelet,
     ];
-    /// The core panes, first in the icon bar.
-    const CORE: [Pane; 4] = [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand];
+    /// The core panes, first in the icon bar. The Stand pane has no icon:
+    /// the View menu opens it (Hugh 200 on #3290).
+    const CORE: [Pane; 3] = [Pane::Strip, Pane::Sound, Pane::Scope];
     /// The analysis views: the charts, the distributions, the Steadiness
     /// views and Isochronism.
     const ANALYSIS: [Pane; 12] = [
@@ -2274,11 +2275,9 @@ impl TimegrapherApp {
         egui::Popup::menu(&button).show(|ui| {
             for &pane in panes {
                 let mut shown = pane_visible(&self.bench.panes_view.panes.tiles, pane);
-                let off = pane == Pane::Stand && self.stand_pane_off();
                 if ui
-                    .add_enabled(!off, egui::Checkbox::new(&mut shown, pane.title()))
+                    .checkbox(&mut shown, pane.title())
                     .on_hover_text(pane.hint())
-                    .on_disabled_hover_text(stand_pane::PANE_OFF)
                     .changed()
                 {
                     self.show_pane(pane, shown);
@@ -2298,13 +2297,8 @@ impl TimegrapherApp {
         for &pane in panes {
             let on = pane_visible(&self.bench.panes_view.panes.tiles, pane);
             let icon = pane_icon(pane);
-            let off = pane == Pane::Stand && self.stand_pane_off();
-            let r = ui.add_enabled_ui(!off, |ui| {
-                theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
-            });
-            if r.inner
+            if theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
                 .on_hover_text(format!("{}: {}", pane.title(), pane.hint()))
-                .on_disabled_hover_text(format!("{}: {}", pane.title(), stand_pane::PANE_OFF))
                 .clicked()
             {
                 self.show_pane(pane, !on);

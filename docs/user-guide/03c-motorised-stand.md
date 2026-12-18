@@ -215,8 +215,9 @@ looks different? Stop, then Set Up again." Drag the drawing to turn the
 view; double-click for the front.
 
 The pane only shows the stand: the Current Position card moves it. For a
-station with no servo stand the pane is greyed in the View menu and the
-icon bar ("Only for a station with a servo stand").
+station with no servo stand it is greyed in the View menu ("Only for a
+station with a servo stand"). It has no icon in the icon bar: once
+open, it keeps its tab like any other pane.
 
 ## E-STOP and All Clear
 
