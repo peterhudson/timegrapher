@@ -322,6 +322,23 @@ fn esc_frame(app: &mut TimegrapherApp, ctx: &egui::Context, events: Vec<egui::Ev
     let _ = crate::app::e_stop::esc_frame(app, ctx, input, |a, ctx| a.stand_setup_dialog(ctx));
 }
 
+/// The E-STOP lets Set Up's jog go, with no stand paired anywhere and
+/// no frame between (Vernon 359 on #3289).
+#[test]
+fn the_e_stop_lets_a_held_jog_go() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, _answer) = at_match();
+    s.press(Role::Rotation, -1.0, By::Key(egui::Key::ArrowLeft));
+    app.stands.setup = Some(s);
+    frame(&mut app, &ctx, vec![]);
+    let s = app.stands.setup.as_ref().unwrap();
+    assert!(s.held.is_some() && !s.stop.load(Ordering::Relaxed));
+    app.e_stop();
+    let s = app.stands.setup.as_ref().unwrap();
+    assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none(), "let go");
+}
+
 #[test]
 fn space_stops_a_held_jog() {
     let ctx = themed();

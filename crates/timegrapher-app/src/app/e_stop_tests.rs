@@ -732,3 +732,78 @@ fn a_stand_let_go_while_held_never_turns() {
     assert!(log.lock().unwrap().is_empty(), "turned after Stop Test");
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// Vernon 359 ask 9: while held, the card's strip hatches the held
+/// stretch as it grows, before All Clear.
+#[test]
+fn the_strip_hatches_the_held_stretch_while_held() {
+    open_reads(None);
+    let (mut app, _gone) = listening("hatch");
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    hear(&mut app, 5);
+    let now = heard(&app);
+    assert!(
+        app.bench.take.masked.is_empty(),
+        "not masked until All Clear"
+    );
+    assert!(
+        app.masked_drawn().contains(&(pressed, now)),
+        "{:?}",
+        app.masked_drawn()
+    );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Two held stations: the first couldn't be read back, the second was,
+/// and is unticked to stay held.
+fn one_known_one_not() -> TimegrapherApp {
+    open_reads(Some("the stand isn't set up yet"));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.e_stop();
+    app.e_stop_follow();
+    app.stations.push(Station {
+        stand: Some(sim_stand(2)),
+        ..Default::default()
+    });
+    app.e_stop.as_mut().unwrap().rows.push(Row {
+        station: 1,
+        tick: false,
+        read: Some(Read::Done(Ok(()))),
+    });
+    open_reads(None);
+    app
+}
+
+fn reading(app: &TimegrapherApp, row: usize) -> bool {
+    let r = &app.e_stop.as_ref().unwrap().rows[row];
+    matches!(r.read, Some(Read::Reading(_)))
+}
+
+/// Vernon 359 asks 10 and 11: while Set Up is open nothing is read back;
+/// as it closes, only the stand not known is, the known one keeping its
+/// read and tick.
+#[test]
+fn only_a_stand_not_known_is_read_back_and_only_as_set_up_closes() {
+    let mut app = one_known_one_not();
+    app.stands.setup = Some(crate::app::stand_setup::StandSetup::opening("Set Up"));
+    for _ in 0..3 {
+        app.e_stop_follow();
+        assert!(!reading(&app, 0) && !reading(&app, 1), "read while open");
+        let r = &app.e_stop.as_ref().unwrap().rows[0];
+        assert!(matches!(r.read, Some(Read::Done(Err(_)))));
+    }
+    app.stands.setup = None;
+    app.e_stop.as_mut().unwrap().set_up_open = true;
+    app.e_stop_follow();
+    let e = app.e_stop.as_ref().unwrap();
+    assert!(
+        matches!(e.rows[0].read, Some(Read::Done(Ok(())))),
+        "the unknown one read back"
+    );
+    assert!(e.rows[0].tick);
+    assert!(matches!(e.rows[1].read, Some(Read::Done(Ok(())))));
+    assert!(!e.rows[1].tick, "the known one keeps its untick");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
