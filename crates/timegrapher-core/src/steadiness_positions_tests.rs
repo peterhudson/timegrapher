@@ -168,6 +168,7 @@ fn letting_down_visits(log: &BeatLog) -> Vec<Visit> {
                 from_s,
                 measure_from_s: from_s + SETTLE_S,
                 to_s: Some(from_s + VISIT_S - 5.0),
+                held: Vec::new(),
             }
         })
         .collect();

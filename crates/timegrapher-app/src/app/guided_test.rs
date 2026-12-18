@@ -113,8 +113,6 @@ pub(super) struct GuidedTest {
     /// Where in the take's sound the E-STOP held this bench's stand,
     /// until All Clear masks the stretch (#3285).
     pub(super) e_stop_from: Option<f64>,
-    /// The E-STOP paused the test measuring: All Clear resumes it.
-    pub(super) e_stop_paused: bool,
     /// The test plan started on this bench, from Start Plan until another
     /// is set up (#3062, A4).
     pub(super) plan_run: Option<plan_run::Running>,
@@ -171,7 +169,6 @@ impl Default for GuidedTest {
             stand: None,
             card_turn: None,
             e_stop_from: None,
-            e_stop_paused: false,
             plan_run: None,
             run_down: None,
         }

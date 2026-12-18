@@ -170,6 +170,18 @@ impl Flags {
         answers: &Sender<Answer>,
         waiting: &mut VecDeque<Ask>,
     ) -> bool {
+        // An E-STOP while the person was asked whether the stand matches
+        // its drawing: answered now, with where the turn was going (Walter
+        // 254, #3294).
+        for ask in std::mem::take(waiting) {
+            match ask {
+                Ask::Held => {
+                    let _ = answers.send(Answer::Held(held_at(stand, course)));
+                }
+                Ask::Release => {}
+                ask => waiting.push_back(ask),
+            }
+        }
         loop {
             while self.held.load(Ordering::SeqCst) {
                 match asks.recv() {

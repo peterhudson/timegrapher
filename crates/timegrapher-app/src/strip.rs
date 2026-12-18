@@ -453,15 +453,32 @@ fn along_rect(
 }
 
 /// When the settling that began the stretch from `a` to `b` ends: the
-/// latest end of those in `settles` reaching into it, else its start. A
-/// settling that began before it counts: a move made while the last one
-/// still settled starts its own, which the settlings merge into one with
-/// the last's (#1942), and the beats it holds back are this stretch's.
-fn settled_from(a: f64, b: f64, settles: &[(f64, f64, &str)]) -> f64 {
-    settles
-        .iter()
-        .filter(|s| s.0 < b && s.1 > a && s.2 == SETTLING)
-        .fold(a, |to, s| to.max(s.1.min(b)))
+/// end of the last of those in `settles` running on from its start, else
+/// its start. A settling that began before it counts: a move made while
+/// the last one still settled starts its own, which the settlings merge
+/// into one with the last's (#1942), and the beats it holds back are this
+/// stretch's. The band runs on through time not read, `masked` (a turn)
+/// or a test's not used (to a Resume's or Restart's settle), but not
+/// across time read, as before an E-STOP's settle (Walter 255, Vernon 362
+/// on #3292).
+fn settled_from(a: f64, b: f64, settles: &[(f64, f64, &str)], masked: &[(f64, f64)]) -> f64 {
+    let mut parts: Vec<(f64, f64, bool)> = (settles.iter())
+        .map(|s| (s.0, s.1, s.2 == SETTLING))
+        .chain(masked.iter().map(|m| (m.0, m.1, false)))
+        .filter(|s| s.0 < b && s.1 > a)
+        .collect();
+    parts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let (mut reach, mut settled) = (a, a);
+    for (from, to, settling) in parts {
+        if from > reach {
+            break;
+        }
+        reach = reach.max(to);
+        if settling {
+            settled = settled.max(to.min(b));
+        }
+    }
+    settled
 }
 
 /// The track's strength at `t` in a stretch settled from `settled`: solid
@@ -621,7 +638,7 @@ pub fn paint_track(
     painter.rect_filled(lane, 2.0, plain);
     let along = |p: Pos2| if horizontal { p.x } else { p.y };
     for &(a, b, _, _) in track {
-        let settled = settled_from(a, b, settles);
+        let settled = settled_from(a, b, settles, masked);
         paint_density(
             &painter,
             lane,
@@ -661,7 +678,7 @@ pub fn paint_track(
         // Named in each part of it left showing: not the time a test
         // didn't use, nor masked, nor being painted over.
         // The name starts after the settle band, which has its own word.
-        let band = settle_band(a, b, settles);
+        let band = settle_band(a, b, settles, masked);
         let hidden = plain_parts.iter().map(|p| (p.0, p.1));
         let hidden = hidden
             .chain(masked.iter().copied())
@@ -700,7 +717,7 @@ pub fn paint_track(
     }
     // Each settle band's word, in each part of it left showing.
     for &(a, b, _, _) in track {
-        let Some((s0, s1)) = settle_band(a, b, settles) else {
+        let Some((s0, s1)) = settle_band(a, b, settles, masked) else {
             continue;
         };
         let hidden = plain_parts.iter().map(|p| (p.0, p.1));
@@ -768,8 +785,13 @@ use crate::guided::SETTLING;
 
 /// The settle band that begins the stretch from `a` to `b`: from its start
 /// to where its settling ends. None when it began without one.
-pub fn settle_band(a: f64, b: f64, settles: &[(f64, f64, &str)]) -> Option<(f64, f64)> {
-    let settled = settled_from(a, b, settles);
+pub fn settle_band(
+    a: f64,
+    b: f64,
+    settles: &[(f64, f64, &str)],
+    masked: &[(f64, f64)],
+) -> Option<(f64, f64)> {
+    let settled = settled_from(a, b, settles, masked);
     (settled > a).then_some((a, settled))
 }
 
@@ -1246,7 +1268,7 @@ impl Frame<'_> {
         }
         let t = self.g.time_at(p);
         self.extras.track.iter().find_map(|&(a, b, name, _)| {
-            let (s0, s1) = settle_band(a, b, self.extras.settles)?;
+            let (s0, s1) = settle_band(a, b, self.extras.settles, self.extras.masked)?;
             (t >= s0 && t < s1).then(|| band_hover(a, b, (s0, s1), name, self.extras.ended))
         })
     }
@@ -1624,7 +1646,7 @@ impl Frame<'_> {
             // The track's teal washed faintly down the plot behind the beats.
             let plot = painter.with_clip_rect(r);
             for &(a, b, _, _) in extras.track {
-                let settled = settled_from(a, b, extras.settles);
+                let settled = settled_from(a, b, extras.settles, extras.masked);
                 paint_density(
                     &plot,
                     r,
@@ -2609,16 +2631,16 @@ mod tests {
         assert_eq!(settle_word_for(12.0), Some("S"));
         assert_eq!(settle_word_for(11.9), None);
         assert_eq!(
-            settle_band(50.0, 100.0, &[(50.0, 70.0, SETTLING)]),
+            settle_band(50.0, 100.0, &[(50.0, 70.0, SETTLING)], &[]),
             Some((50.0, 70.0))
         );
-        assert_eq!(settle_band(0.0, 50.0, &[(50.0, 70.0, SETTLING)]), None);
+        assert_eq!(settle_band(0.0, 50.0, &[(50.0, 70.0, SETTLING)], &[]), None);
         // A move at 60 s while the move at 40 s still settled: its own 30 s
         // settling, merged with the last's into one from 40 to 90 s, bands
         // both stretches, each its own part (#1942).
         let merged = [(40.0, 90.0, SETTLING)];
-        assert_eq!(settle_band(40.0, 60.0, &merged), Some((40.0, 60.0)));
-        assert_eq!(settle_band(60.0, 120.0, &merged), Some((60.0, 90.0)));
+        assert_eq!(settle_band(40.0, 60.0, &merged, &[]), Some((40.0, 60.0)));
+        assert_eq!(settle_band(60.0, 120.0, &merged, &[]), Some((60.0, 90.0)));
 
         // The words drawn on a track 100 s across about 410 pt, a change at
         // 50 s settling for `settle` seconds, with `masked` over it: each
@@ -2725,8 +2747,109 @@ mod tests {
         // Stronger in light mode, where teal on white is fainter.
         assert_eq!(crate::theme::DARK.track, [0.62, 0.48, 0.24]);
         assert_eq!(crate::theme::LIGHT.track, [0.80, 0.62, 0.36]);
-        assert_eq!(settled_from(50.0, 100.0, &[(50.0, 70.0, SETTLING)]), 70.0);
-        assert_eq!(settled_from(0.0, 50.0, &[(50.0, 70.0, SETTLING)]), 0.0);
+    }
+
+    /// Every case of a stretch's settle band, Settle 20 s, the stretch
+    /// from 0 s: what the strip writes "Settling" over (Walter 255, Vernon
+    /// 362 on #3292). Settles as the app gives them, start, end and kind.
+    #[test]
+    fn the_settle_band_in_every_case() {
+        use crate::guided::NOT_USED as NU;
+        type Case = (
+            &'static str,
+            f64,
+            Vec<(f64, f64, &'static str)>,
+            Vec<(f64, f64)>,
+            f64,
+        );
+        let cases: [Case; 10] = [
+            (
+                "a plain move",
+                200.0,
+                vec![(0.0, 20.0, SETTLING)],
+                vec![],
+                20.0,
+            ),
+            ("no move", 200.0, vec![(50.0, 70.0, SETTLING)], vec![], 0.0),
+            // Measured 20 to 43 s, Esc at 43, All Clear at 60: the held
+            // stretch masked to All Clear's settle's end.
+            (
+                "E-STOP while measuring",
+                200.0,
+                vec![(0.0, 20.0, SETTLING), (60.0, 80.0, SETTLING)],
+                vec![(43.0, 80.0)],
+                20.0,
+            ),
+            // Esc 5 s in, All Clear at 30: the test settles to 50.
+            (
+                "E-STOP while settling",
+                200.0,
+                vec![(0.0, 50.0, SETTLING)],
+                vec![(5.0, 50.0)],
+                50.0,
+            ),
+            (
+                "Pause and Resume",
+                200.0,
+                vec![
+                    (0.0, 20.0, SETTLING),
+                    (20.0, 60.0, NU),
+                    (60.0, 80.0, SETTLING),
+                ],
+                vec![],
+                80.0,
+            ),
+            (
+                "Restart",
+                200.0,
+                vec![
+                    (0.0, 20.0, SETTLING),
+                    (20.0, 45.0, NU),
+                    (45.0, 65.0, SETTLING),
+                ],
+                vec![],
+                65.0,
+            ),
+            // Free listening: picked at 0, Esc during the turn, the turn
+            // masked to its arrival at 24 s, settling from there.
+            (
+                "card turn held, then cleared",
+                200.0,
+                vec![(24.0, 44.0, SETTLING)],
+                vec![(0.0, 24.0)],
+                44.0,
+            ),
+            // Free listening, Esc while listening at 43 s, All Clear at 60.
+            (
+                "E-STOP while listening",
+                200.0,
+                vec![(0.0, 20.0, SETTLING), (60.0, 80.0, SETTLING)],
+                vec![(43.0, 60.0)],
+                20.0,
+            ),
+            // Masked up to the next stretch, whose own settle isn't this
+            // stretch's band (the stretch here ends at 50 s).
+            (
+                "masked to the next stretch",
+                50.0,
+                vec![(0.0, 20.0, SETTLING), (50.0, 70.0, SETTLING)],
+                vec![(20.0, 50.0)],
+                20.0,
+            ),
+            // Esc while settling, never cleared: the held stretch is
+            // masked, not Settling (Vernon 362).
+            (
+                "E-STOP while settling, held",
+                100.0,
+                vec![(0.0, 20.0, SETTLING)],
+                vec![(5.0, 100.0)],
+                20.0,
+            ),
+        ];
+        for (name, end, settles, masked, settled) in cases {
+            let band = settle_band(0.0, end, &settles, &masked);
+            assert_eq!(band, (settled > 0.0).then_some((0.0, settled)), "{name}");
+        }
     }
 
     /// The strip's input after a wheel turn with `modifiers` over it.

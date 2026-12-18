@@ -340,6 +340,7 @@ fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
         from_s: from,
         measure_from_s: from + 20.0,
         to_s: to,
+        held: Vec::new(),
     };
     // Three positions: closed visits read from the end of their Settle;
     // one cut short by a lost turn, one with a pause in it, isn't whole;
