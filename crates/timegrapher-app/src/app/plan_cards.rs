@@ -584,22 +584,22 @@ pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
     let (settle_s, each_s) = timings;
     [
         Step::positions_test(Wind::FullWind),
-        Step::dynamic_poise(plan::POISE_STOPS[0]),
+        Step::dynamic_poise(),
         Step::cycle(RunDownPositions::Current, Until::Stops),
     ]
     .map(|s| s.timed(settle_s, each_s))
 }
 
 /// The settings a test step of `step`'s kind may take, as its setting
-/// menu offers them, keeping its timings; a Cycle has menus of its own.
+/// menu offers them, keeping its timings; a Cycle has menus of its own,
+/// and a Dynamic Poise none (#3284).
 fn settings_of(step: &Step) -> Vec<Step> {
     let (settle_s, each_s) = step.timings();
     let steps: Vec<Step> = match step {
         Step::PositionsTest { .. } => [Wind::FullWind, Wind::DayAfter]
             .map(Step::positions_test)
             .to_vec(),
-        Step::DynamicPoise { .. } => plan::POISE_STOPS.map(Step::dynamic_poise).to_vec(),
-        Step::Cycle { .. } => Vec::new(),
+        Step::DynamicPoise { .. } | Step::Cycle { .. } => Vec::new(),
     };
     steps
         .into_iter()
@@ -607,8 +607,9 @@ fn settings_of(step: &Step) -> Vec<Step> {
         .collect()
 }
 
-/// Row `(c, i)`'s setting menu: a test's wind or stops, or a Cycle's
-/// positions.
+/// Row `(c, i)`'s setting menu: a Positions Test's wind, or a Cycle's
+/// positions. A Dynamic Poise has no choice: its eight stops, as words
+/// (#3284).
 fn step_setting_menu(
     ui: &mut egui::Ui,
     (c, i): (usize, usize),
@@ -617,6 +618,13 @@ fn step_setting_menu(
 ) {
     if let Step::Cycle { positions, .. } = step {
         return positions_menu(ui, (c, i), positions, names);
+    }
+    if let Step::DynamicPoise { .. } = step {
+        ui.add_sized(
+            [SETTING_W, ui.spacing().interact_size.y],
+            egui::Label::new(words::settings_line(step, names)),
+        );
+        return;
     }
     let mut picked = None;
     egui::ComboBox::from_id_salt(("plan step setting", c, i))

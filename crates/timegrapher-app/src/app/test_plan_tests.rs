@@ -24,7 +24,7 @@ fn morning() -> Plan {
         name: "Morning Check".into(),
         steps: vec![
             Step::positions_test(Wind::FullWind),
-            Step::dynamic_poise(12),
+            Step::dynamic_poise(),
             Step::hold("CH", None),
             Step::positions_test(Wind::DayAfter),
             Step::cycle(RunDownPositions::CycleSix, plan::Until::Stops),
@@ -277,7 +277,7 @@ fn before_the_start_the_pane_lists_the_steps_with_the_specs_words() {
         "Positions Test",
         "Full Wind",
         "Dynamic Poise",
-        "12 Stops",
+        "8 Stops",
         "Cycle",
         "DU until 24 h after winding",
         "24 Hours After",
@@ -297,7 +297,7 @@ fn each_state_sits_at_its_rows_right_when_wide_and_under_its_settings_when_narro
     let mut app = app_with("widths", &[morning()]);
     for w in [2560.0, 1000.0, 800.0] {
         let texts = drawn(&mut app, w);
-        let settings = *find(&texts, "12 Stops");
+        let settings = *find(&texts, "8 Stops");
         let state = *find(&texts, "After step 1");
         let due = *find(&texts, "Due 24 h after winding");
         if w >= test_plan_pane::STATE_BESIDE_MIN_W {
@@ -329,7 +329,7 @@ fn a_narrow_pane_in_a_wide_window_puts_the_state_under_its_settings() {
             app.plan_pane(ui);
         });
     });
-    let settings = *find(&texts, "12 Stops");
+    let settings = *find(&texts, "8 Stops");
     let state = *find(&texts, "After step 1");
     assert!(
         state.top() >= settings.bottom() - 0.5 && state.left() < settings.right(),
@@ -536,7 +536,7 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
         let caption = *find(&texts, "5 steps · ends when the watch stops");
         assert!(caption.top() >= name.bottom() - 1.0, "{w}: {texts:?}");
         find(&texts, "Full Wind");
-        find(&texts, "12 Stops");
+        find(&texts, "8 Stops");
         find(&texts, "Each Stop");
         find(&texts, "until it stops");
         let new_plan = *find(&texts, "New Plan");

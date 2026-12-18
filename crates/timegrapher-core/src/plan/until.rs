@@ -27,8 +27,9 @@ pub const POISE_START_DEG: f64 = 190.0;
 
 /// The verticals' mean amplitude under which a Dynamic Poise step that
 /// falls due is skipped, degrees (Norm 242 on #3272, ruling 1): below it
-/// the reserve left is short and falling fast, and 16 stops take about
-/// 40 min. At 150° exactly it runs.
+/// the reserve left is short and falling fast, and 8 stops take about
+/// 11 min at the default 20 s settle and 60 s each, plus the turns. At
+/// 150° exactly it runs.
 pub const POISE_SKIP_UNDER_DEG: f64 = 150.0;
 
 /// How many whole visits a mean reads at least: with `k` positions each

@@ -46,10 +46,6 @@ pub(crate) fn day_after_unix(wound_unix: f64) -> f64 {
     wound_unix + DUE_AFTER_WIND_H * 3600.0
 }
 
-/// The Dynamic Poise step's stop counts, the first the default: 8 stops
-/// 45° apart, 12 at 30°, 16 at 22.5° (#3062 spec, pick 3A).
-pub const POISE_STOPS: [u8; 3] = [8, 12, 16];
-
 /// The Positions Test step's two states of wind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -159,9 +155,9 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         each_s: Option<f64>,
     },
-    /// A Dynamic Poise test over `stops` upright stops ([`POISE_STOPS`]).
+    /// A Dynamic Poise test over its eight upright stops
+    /// ([`crate::stop::Stop::poise`]).
     DynamicPoise {
-        stops: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settle_s: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,7 +191,11 @@ enum StepFile {
         each_s: Option<f64>,
     },
     DynamicPoise {
-        stops: u8,
+        /// Kept by builds before #3284, which offered 12 and 16 stops: read
+        /// and let go, so a plans file they wrote still opens. A step is
+        /// always the eight stops now.
+        #[serde(default, rename = "stops")]
+        _stops: Option<u8>,
         #[serde(default)]
         settle_s: Option<f64>,
         #[serde(default)]
@@ -234,14 +234,8 @@ impl From<StepFile> for Step {
                 each_s,
             },
             StepFile::DynamicPoise {
-                stops,
-                settle_s,
-                each_s,
-            } => Step::DynamicPoise {
-                stops,
-                settle_s,
-                each_s,
-            },
+                settle_s, each_s, ..
+            } => Step::DynamicPoise { settle_s, each_s },
             StepFile::Cycle {
                 positions,
                 until,
@@ -275,10 +269,9 @@ impl Step {
         }
     }
 
-    /// A Dynamic Poise over `stops`, with the default timings.
-    pub fn dynamic_poise(stops: u8) -> Step {
+    /// A Dynamic Poise, with the default timings.
+    pub fn dynamic_poise() -> Step {
         Step::DynamicPoise {
-            stops,
             settle_s: Some(settle_default()),
             each_s: Some(each_default()),
         }
@@ -476,9 +469,7 @@ impl Step {
             ));
         }
         match self {
-            Step::PositionsTest { .. } => Ok(()),
-            Step::DynamicPoise { stops, .. } if POISE_STOPS.contains(stops) => Ok(()),
-            Step::DynamicPoise { stops, .. } => Err(format!("{stops} poise stops: 8, 12 or 16")),
+            Step::PositionsTest { .. } | Step::DynamicPoise { .. } => Ok(()),
             Step::Cycle {
                 positions, until, ..
             } => {
@@ -1144,7 +1135,9 @@ pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Posit
                 ..
             } => at + list.len() as f64 * (settle + each),
             Step::PositionsTest { .. } => f64::INFINITY,
-            Step::DynamicPoise { stops, .. } => at + f64::from(*stops) * (settle + each),
+            Step::DynamicPoise { .. } => {
+                at + crate::session::Position::UPRIGHT.len() as f64 * (settle + each)
+            }
             Step::Cycle { until, .. } => match until {
                 Until::ForH { h } => at + h * 3600.0,
                 Until::HoursAfterWind { h } => at.max(h * 3600.0),

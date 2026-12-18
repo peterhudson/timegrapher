@@ -59,7 +59,7 @@ one under another in a narrow one. Every change is kept at once.
 | Step | Its setting | What it does |
 | --- | --- | --- |
 | **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)). A 24 Hours After step waits until 24 hours after Start Plan, and needs a Full Wind step before it in the plan to compare with. |
-| **Dynamic Poise** | **8**, **12** or **16** stops | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). It is skipped, its row saying so, if the verticals already average under 150° when it falls due. |
+| **Dynamic Poise** | **8 Stops** | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). It is skipped, its row saying so, if the verticals already average under 150° when it falls due. |
 | **Cycle** | Its positions (**Current Position Only**, one of the six, the six in turn, or the Positions Test's list) and its **Until** | The stand turns the watch through the positions, one Settle and Each Position in each, round and round, until its Until is met. |
 
 A Cycle's **Until** is one of:

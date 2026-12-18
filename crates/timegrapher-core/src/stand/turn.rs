@@ -22,11 +22,10 @@
 //! by the flag it was opened with, its torque goes off where the stand is.
 //!
 //! **Any stop** (#3062, T7). A test's stop is a [`Stop`]: a named
-//! position, through the ways the reference design holds it; a dial stop
-//! of a 12 or 16 stop Dynamic Poise test, upright by the same rule as the
-//! named upright positions; or tilt and rotation angles typed for the
-//! stand, taken as given. A stop the limits miss moves nothing, and the
-//! refusal names the servo, the angle it needs and the limit nearer it.
+//! position, through the ways the reference design holds it, or tilt and
+//! rotation angles typed for the stand, taken as given. A stop the limits
+//! miss moves nothing, and the refusal names the servo, the angle it needs
+//! and the limit nearer it.
 //! Every stop moves in the order above, through [`ordered_move`].
 //!
 //! **Arrival** (Norm 200 on #3182). Stopped is not arrived: each leg's
@@ -56,7 +55,7 @@ use super::bench::{load_store, Bench};
 use super::controller::ARRIVE_DEG;
 use super::controller::{ControlError, Controller, Pace, REST_DEG};
 use super::geometry::{
-    upright, Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
+    Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
 };
 use super::port;
@@ -148,7 +147,7 @@ pub(crate) enum TurnError {
     /// A servo reads outside its limits, or the limits don't reach the
     /// position. Nothing moved.
     Stand(StandError),
-    /// The limits don't reach a dial stop or typed angles: the stop, the
+    /// The limits don't reach typed angles: the stop, the
     /// servo, the angle it needs and its limits. Nothing moved.
     Beyond {
         stop: Stop,
@@ -587,17 +586,15 @@ impl Turner {
     }
 
     /// The angles that hold the watch at `stop`: a named position's
-    /// through [`Stand::angles`] (the first way the limits reach); a dial
-    /// stop's upright by the named positions' rule; typed angles as
-    /// typed. [`ordered_move`] takes each into the limits, give or take
-    /// whole turns, or refuses.
+    /// through [`Stand::angles`] (the first way the limits reach); typed
+    /// angles as typed. [`ordered_move`] takes each into the limits, give
+    /// or take whole turns, or refuses.
     fn target(&self, stop: &Stop) -> Result<Angles, TurnError> {
-        if let Some(p) = stop.named() {
-            return (self.stand.angles(p)).map_err(|u| StandError::Unreached(u).into());
-        }
         match stop {
             Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
-            Stop::Position(_) => Ok(upright(stop.top_deg().unwrap_or(0.0))),
+            Stop::Position(p) => {
+                (self.stand.angles(*p)).map_err(|u| StandError::Unreached(u).into())
+            }
             Stop::Typed {
                 tilt_deg,
                 rotation_deg,
@@ -616,7 +613,7 @@ impl Turner {
         let rotation = self.bench.controller().read(self.rotation_id)?;
         // Both read inside, and the limits reach a named position, before
         // anything moves; [`ordered_move`] checks every stop the same way.
-        if let Some(p) = stop.named() {
+        if let Some(p) = stop.position() {
             self.stand.plan(tilt, rotation, p)?;
         }
         let to = self.target(stop)?;
@@ -625,7 +622,7 @@ impl Turner {
             rotation: self.rotation_id,
         };
         (self.bench.ordered_move(&self.stand, ids, to)).map_err(|e| match e {
-            Refused::Plan(role, e) => match (stop.named(), e) {
+            Refused::Plan(role, e) => match (stop.position(), e) {
                 (Some(p), e) => TurnError::Stand(stand_error(e, role, p, self.stand.axis(role))),
                 (_, PlanError::Unreachable { deg }) => {
                     beyond(stop, role, deg, self.stand.axis(role).limits())
@@ -834,7 +831,7 @@ fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
 /// Whether `stand`'s limits reach typed angles `stop`, give or take
 /// whole turns, as [`ordered_move`] plans them: the rotation first, then
 /// the tilt, the first a limit misses refused as a turn to it is
-/// ([`TurnError::Beyond`]). A named position or a dial stop is the
+/// ([`TurnError::Beyond`]). A named position is the
 /// turn's to check, against where the stand is then.
 fn reach(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
     let Stop::Typed {

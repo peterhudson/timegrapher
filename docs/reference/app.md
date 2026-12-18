@@ -896,12 +896,11 @@ A card has the plan's name (changed in place, refused if another plan has
 it), **Duplicate** and **Delete** (asking first), two lines per step
 (its number, kind and setting, with ↑, ↓ and × at the right, × greyed on
 a plan's only step; then, under the kind, a Cycle's Until and its number
-or note, Settle and Each Position, Settle and Each Position going under
-the Until together where the card is too narrow) and
+or note, then Settle and Each Position, on one line at every width) and
 **Add Step**; every change is kept at once. Steps: **Positions Test** at
 **Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
 one and no Full Wind Positions Test before it is kept but can't start);
-**Dynamic Poise** of 8, 12 or 16 stops; **Cycle** (#3272), its positions
+**Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
 (the current one, one of the six, the six in turn, or the Positions Test's
 list) and its Until, from core's `plan::until`: for a time, until hours
 after winding, until it is under an amplitude ("until the verticals
@@ -2761,7 +2760,7 @@ the rotation, ↑ and ↓ the tilt; Space stops). Under the drawing: "For a
 perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam
 lies where the reference limits want it (the rotation's at +191.25°,
-between two of the 16 poise stops; the tilt's at 180°), and moves back
+11.25° past 12 down, the nearest poise stop; the tilt's at 180°), and moves back
 to 0°; jogs never
 cross a seam (one that would is refused and moves nothing, plan #3198),
 so one reading of each servo gives its angle and no turn is counted.

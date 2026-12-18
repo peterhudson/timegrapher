@@ -522,8 +522,7 @@ pub(super) fn compared(
 pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
     let pal = theme::pal(ui);
     let tables = [low, high].map(|r| guided::table(r, guided::Kind::Poise));
-    // Both tests' stops, the 8, 12 or 16 that hold them (#3062, step A2).
-    let order = guided::poise_order(&[low, high].concat());
+    let order = guided::POISE_ORDER;
     let heads = [low, high].map(poise_picture::amplitude_heading);
     // Tight where the pane gives the table less than its widths, as the
     // one-test table goes.

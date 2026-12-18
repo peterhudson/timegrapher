@@ -139,7 +139,7 @@ fn n3_two_verticals_read_two_visits_each_never_three_mixed() {
 fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
     let steps = vec![
         cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 0, 1.0, &VERT);
     run.end(0, &utc(30.0), None).unwrap();
@@ -308,7 +308,7 @@ fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
     let steps = vec![
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
-        Step::dynamic_poise(8),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 0, 0.0, &["CL"]);
     // Any number of hours, past 24.
@@ -411,6 +411,25 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
     ]);
     assert_eq!(needs_reference(&unknown, 1, &list), Some(p("DU")));
+    // A Dynamic Poise step is timed as its eight stops: at 920 s each
+    // they end at 7,360 s, past the 2 h, so DU is not visited in time
+    // (timed as four, 3,680 s, it would be).
+    let poise_first = plan(vec![
+        Step::DynamicPoise {
+            settle_s: Some(20.0),
+            each_s: Some(900.0),
+        },
+        fallen.clone(),
+    ]);
+    assert_eq!(needs_reference(&poise_first, 1, &list), Some(p("DU")));
+    let short_poise = plan(vec![
+        Step::DynamicPoise {
+            settle_s: Some(20.0),
+            each_s: Some(860.0),
+        },
+        fallen.clone(),
+    ]);
+    assert_eq!(needs_reference(&short_poise, 1, &list), None);
     assert_eq!(
         words::needs_reference(p("DU"), PositionNames::Crown),
         "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU."
@@ -517,7 +536,7 @@ fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
     let now = T0 + 3.0 * H;
     let steps = vec![
         cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let run = run_at(steps, 0, 1.0, &VERT);
     assert_eq!(
@@ -627,7 +646,7 @@ fn norm_244_the_poise_skip_reads_only_the_latest_steps_verticals() {
     let steps = vec![
         Step::positions_test(Wind::FullWind),
         cycle(&["CL", "CR"], Until::HoursAfterWind { h: 20.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 1, 0.5, &["CL", "CR"]);
     run.end(1, &utc(20.0), None).unwrap();
@@ -698,7 +717,7 @@ fn a_visit_cut_short_never_counts_toward_the_verticals_mean() {
 fn a_visit_cut_short_never_counts_toward_the_poise_skip() {
     let steps = vec![
         cycle(&["CL", "CR"], Until::HoursAfterWind { h: 20.0 }),
-        Step::dynamic_poise(16),
+        Step::dynamic_poise(),
     ];
     let mut run = run_at(steps, 0, 0.5, &["CL", "CR"]);
     run.end(0, &utc(20.0), None).unwrap();
@@ -965,7 +984,7 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
         "2 steps · ends when the watch stops"
     );
     assert_eq!(
-        words::plan_caption(&plan(vec![Step::dynamic_poise(8)])),
+        words::plan_caption(&plan(vec![Step::dynamic_poise()])),
         "1 step · ends after step 1"
     );
 }

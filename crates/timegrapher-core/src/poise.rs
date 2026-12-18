@@ -114,12 +114,7 @@ fn distinct(gaps: &[f64]) -> usize {
 
 /// What a pane says until [`MIN_SHOWN`] positions are in.
 pub fn pending_text() -> String {
-    pending_text_of(MIN_SHOWN)
-}
-
-/// What a pane says until `n` positions are in.
-fn pending_text_of(n: usize) -> String {
-    format!("Fitted once {n} positions are measured")
+    format!("Fitted once {MIN_SHOWN} positions are measured")
 }
 
 /// The widest gap round the dial between neighbouring stops of `points`
@@ -134,20 +129,8 @@ pub fn widest_gap_deg(points: &[Point]) -> Option<f64> {
 /// never reads as the limit. "Needs no gap over 180° round the dial to
 /// fit; this take has a gap of 240°".
 fn gap_text(gap_deg: f64) -> String {
-    gap_text_of("this take has", gap_deg)
-}
-
-/// [`gap_text`] of a list of stops not yet measured, which never closes
-/// its gap (Hugh 171's nit on #3128, for #3062 step A1d2): "Needs no gap
-/// over 180° round the dial to fit; this list leaves a gap of 240°".
-fn list_gap_text(gap_deg: f64) -> String {
-    gap_text_of("this list leaves", gap_deg)
-}
-
-/// The gap line, of what `has` the gap.
-fn gap_text_of(has: &str, gap_deg: f64) -> String {
     format!(
-        "Needs no gap over {}° round the dial to fit; {has} a gap of {}°",
+        "Needs no gap over {}° round the dial to fit; this take has a gap of {}°",
         fixed_text(MAX_STOP_GAP_DEG, 0),
         fixed_text(gap_deg.ceil(), 0)
     )
@@ -170,47 +153,6 @@ pub fn unfitted_points_text(points: &[Point], done: bool) -> String {
 /// [`unfitted_points_text`] of `readings`' upright points.
 pub fn reading_unfitted_text(readings: &[crate::session::Reading], done: bool) -> String {
     unfitted_points_text(&reading_points(readings), done)
-}
-
-/// What a running test of the upright `stops`, in the order measured,
-/// says before it shows the wave (Hugh 171 on #3062): "Fitted once n
-/// positions are measured", n the distinct angles at which [`covers`]
-/// first holds as its stops are read in turn: 5 of 8 stops, 7 of 12, 9
-/// of 16. Adding a stop only narrows a gap or adds an angle, so that n
-/// holds from the first stop until the wave shows. Where the list can't
-/// close the gap, the gap it leaves ([`gap_text`]).
-pub fn pending_text_for(stops: &[crate::session::Position]) -> String {
-    match fitted_once(stops) {
-        Some(n) => pending_text_of(n),
-        None => widest_gap_deg(&stop_points(stops)).map_or_else(pending_text, list_gap_text),
-    }
-}
-
-/// How many positions a test of the upright `stops`, in the order
-/// measured, has in once its wave can be fitted (the n of
-/// [`pending_text_for`]): 5 of 8 stops, 7 of 12, 9 of 16. None where the
-/// list never closes its gap.
-pub fn fitted_once(stops: &[crate::session::Position]) -> Option<usize> {
-    let points = stop_points(stops);
-    (1..=points.len())
-        .find(|&i| covers(&points[..i]))
-        .map(|i| angles(&points[..i]))
-}
-
-/// A point at each upright stop of `stops`, for the coverage rule alone.
-fn stop_points(stops: &[crate::session::Position]) -> Vec<Point> {
-    stops
-        .iter()
-        .filter_map(|p| {
-            Some(Point {
-                angle_deg: p.top_deg()?,
-                rate_s_per_day: 0.0,
-                rate_se: None,
-                amplitude_deg: None,
-                amplitude_se: None,
-            })
-        })
-        .collect()
 }
 
 /// What a pane says with no fit: on a take that is done (`done`, opened

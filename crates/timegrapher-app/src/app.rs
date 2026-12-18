@@ -92,7 +92,6 @@ mod plan_cards;
 mod plan_reads;
 mod plan_run;
 mod poise_pane;
-mod poise_stops;
 pub(crate) mod position;
 mod positions_test;
 mod power_reserve_pane;
@@ -619,9 +618,9 @@ impl Pane {
                  against the one just after"
             }
             Pane::DynamicPoise => {
-                "8, 12 or 16 upright positions evenly round the dial, settled and measured in \
-                 turn: the once-round wave in the rate as the watch turns, and where the \
-                 balance's heavy spot is"
+                "The eight upright positions, 45° apart, settled and measured in turn: the \
+                 once-round wave in the rate as the watch turns, and where the balance's heavy \
+                 spot is"
             }
             Pane::Complication => {
                 "One position with a complication off, on, then off again, settled and \
@@ -1733,7 +1732,6 @@ impl TimegrapherApp {
             ten_positions: self.bench.test.ten_positions,
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             positions_list: self.bench.test.positions_list,
-            poise_stops: self.bench.test.poise_stops,
             my_list: self.my_list.kept(),
             positions_measure_s: self.plan_timings().1,
             // Drop legacy entries only after their user-catalogue save succeeds.
@@ -1776,7 +1774,6 @@ impl TimegrapherApp {
             ten_positions,
             reserve_positions,
             positions_list,
-            poise_stops,
             my_list,
             custom_calibres,
             recent_calibres,
@@ -1804,7 +1801,6 @@ impl TimegrapherApp {
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
-        self.bench.test.poise_stops = poise_stops;
         self.my_list = my_list::MyList::of_kept(my_list);
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
