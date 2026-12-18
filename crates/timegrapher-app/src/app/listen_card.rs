@@ -1779,8 +1779,8 @@ impl TimegrapherApp {
             // In the position the card shows: set it there first.
             self.reveal_pane(Pane::Complication);
         } else if kind == NewTake::TestPlan {
-            // A plan set up anew: the run shown before is let go.
-            self.step_timings_off();
+            // A plan set up anew: the run shown before is let go. Its
+            // steps' timings were put back as each ended or it stopped.
             self.bench.test.plan_run = None;
             self.reveal_pane(Pane::TestPlan);
         } else {

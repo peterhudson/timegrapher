@@ -1585,6 +1585,24 @@ fn a_step_runs_with_its_own_settle_and_each_position() {
     b.end_test(0, T0 + 600.0);
     assert_eq!(read(&b.app), (30.0, 90.0));
     assert_eq!(b.app.plan_timings(), (30.0, 90.0));
+    // Stop Plan mid-step puts the app's back too (Vernon 357).
+    let mut b = bench("own-times-stopped", &[b.run().plan.clone()]);
+    b.app.set_positions_times(30.0, 90.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    assert_eq!(read(&b.app), (5.0, 20.0));
+    b.app.stop_plan_at(T0 + 60.0);
+    b.until_within(T0 + 60.0, "the plan stopped", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert_eq!(read(&b.app), (30.0, 90.0));
 }
 
 /// A Cycle until it has fallen, with no visit to its position within 2 h
@@ -1621,13 +1639,24 @@ fn hear_until(
     now: f64,
     done: impl Fn(&TimegrapherApp) -> bool,
 ) -> bool {
+    hear_until_at(b, 280.0, secs, now, done)
+}
+
+/// [`hear_until`] with the watch at `deg` of amplitude.
+fn hear_until_at(
+    b: &mut Bench,
+    deg: f64,
+    secs: usize,
+    now: f64,
+    done: impl Fn(&TimegrapherApp) -> bool,
+) -> bool {
     let tx = b.input.clone().expect("the cycle's input");
     let cfg = SynthConfig {
         duration_s: secs as f64,
         bph: 21_600,
         ..Default::default()
     };
-    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let ticks = generate(&cfg, |_| deg, |_| 0.0).samples;
     for (k, chunk) in ticks.chunks(48_000).enumerate() {
         if done(&b.app) {
             return true;
@@ -1934,4 +1963,37 @@ fn a_mask_added_after_a_visit_is_read_has_it_read_again() {
         again.iter().all(|r| r.amplitude_deg.is_none()),
         "read again over the mask: {again:?}"
     );
+}
+
+/// A step after a Cycle is decided on the run's reads (Vernon 357, Norm
+/// 242): a Cycle until the verticals average 190°, heard at 140°, ends,
+/// and the Dynamic Poise after it is skipped where it was due, never run,
+/// since the verticals average under 150°.
+#[test]
+fn a_poise_after_a_cycle_under_150_is_skipped() {
+    let plan = Plan {
+        name: "Tired".into(),
+        steps: vec![
+            Step::cycle(
+                RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+                plan::Until::VerticalsAtOrUnder { deg: 190.0 },
+            )
+            .timed(5.0, 20.0),
+            Step::dynamic_poise(8),
+        ],
+    };
+    let mut b = bench("poise-skipped", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let ended = hear_until_at(&mut b, 140.0, 300, T0, |a| !a.reserve_running());
+    assert!(ended, "the cycle never ended at 140°");
+    b.until_within(T0 + 300.0, "the poise step decided", 120, |a| {
+        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+        r.steps[1].began.is_some()
+    });
+    let step = &b.run().steps[1];
+    assert!(step.skipped_deg.is_some(), "skipped: {step:?}");
+    assert!(step.skipped_deg.unwrap() < 150.0, "{step:?}");
+    assert_eq!(step.began, step.ended, "skipped where it was due");
+    assert!(!b.app.guided_running(), "the poise never ran");
 }
