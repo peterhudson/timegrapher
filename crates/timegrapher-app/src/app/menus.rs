@@ -144,6 +144,10 @@ impl TimegrapherApp {
             // afresh there.
             MenuCommand::NewSession => self.bench.recording.live.is_some() && !self.bench.take_only,
             MenuCommand::RemoveMasks => !self.bench.take.masked.is_empty(),
+            // Greyed for a station with no servo stand (#3286).
+            MenuCommand::Pane(Pane::Stand) => {
+                self.watches_view.view == View::Bench && !self.stand_pane_off()
+            }
             // The panes are the Bench's: dimmed in Watches.
             MenuCommand::Readings
             | MenuCommand::CompactReadings
@@ -412,8 +416,12 @@ impl TimegrapherApp {
         let off = "The panes are on the Bench: View > Bench first";
         let item = |app: &mut Self, ui: &mut egui::Ui, c: MenuCommand, name: &str, hint| {
             let mut on = app.menu_checked(c);
+            let off = match c {
+                MenuCommand::Pane(Pane::Stand) if app.stand_pane_off() => stand_pane::PANE_OFF,
+                _ => off,
+            };
             if ui
-                .checkbox(&mut on, name)
+                .add_enabled(app.menu_enabled(c), egui::Checkbox::new(&mut on, name))
                 .on_hover_text(hint)
                 .on_disabled_hover_text(off)
                 .changed()

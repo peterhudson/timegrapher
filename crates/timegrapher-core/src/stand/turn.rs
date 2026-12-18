@@ -848,7 +848,6 @@ fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {
     }
 }
 
-
 /// Whether `stand`'s limits reach typed angles `stop`, give or take
 /// whole turns, as [`ordered_move`] plans them: the rotation first, then
 /// the tilt, the first a limit misses refused as a turn to it is

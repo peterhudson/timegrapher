@@ -459,7 +459,10 @@ fn the_position_card_has_one_picker() {
             let name = at(&found, "Dial Up");
             let (back, on) = (at(&found, "‹"), at(&found, "›"));
             assert!((back.center().y - on.center().y).abs() < 1.0, "{w}");
-            assert!(back.center().y > name.center().y + 10.0, "{w}: under the name");
+            assert!(
+                back.center().y > name.center().y + 10.0,
+                "{w}: under the name"
+            );
             let picker: Vec<_> = found.iter().filter(|(t, _)| t == "Dial Up").collect();
             assert_eq!(picker.len(), 2, "{w}: the name and the picker's: {found:?}");
         } else {
@@ -1085,8 +1088,8 @@ fn the_readings_cards_carry_the_take_controls() {
             wants.extend([
                 "Current Position",
                 "Dial Up",
-                "CR",
-                "DU · CH",
+                "‹",
+                "›",
                 "0:00",
                 "Not Started",
                 // Listen widened for Wind's third form (Hugh on #1915).
@@ -1221,7 +1224,11 @@ fn cmd_arrows_step_the_cursor_in_order_and_enter_sets_it() {
     use Position::*;
     let six = [DialDown, CrownRight, CrownUp, CrownLeft, CrownDown, DialUp];
     for (n, want) in six.into_iter().enumerate() {
-        let key = if n % 2 == 0 { egui::Key::ArrowRight } else { egui::Key::ArrowDown };
+        let key = if n % 2 == 0 {
+            egui::Key::ArrowRight
+        } else {
+            egui::Key::ArrowDown
+        };
         assert_eq!(stepped(&mut app, key), want, "step {n}");
     }
     assert_eq!(stepped(&mut app, egui::Key::ArrowLeft), CrownDown, "back");
@@ -1234,7 +1241,9 @@ fn cmd_arrows_step_the_cursor_in_order_and_enter_sets_it() {
     assert_eq!(app.bench.test.cursor, None);
     app.bench.test.ten_positions = true;
     app.set_position(Position::DialDown);
-    let ten = [CrownRight, Up1h30, CrownUp, Up4h30, CrownLeft, Up7h30, CrownDown, Up10h30, DialUp];
+    let ten = [
+        CrownRight, Up1h30, CrownUp, Up4h30, CrownLeft, Up7h30, CrownDown, Up10h30, DialUp,
+    ];
     for want in ten {
         assert_eq!(stepped(&mut app, egui::Key::ArrowRight), want);
     }
@@ -1257,11 +1266,22 @@ fn the_cursors_pick_is_set_at_one_and_a_half_seconds() {
     let _ = ctx.run(at(10.0, Vec::new()), |ctx| app.panels(ctx));
     let _ = ctx.run(at(10.0, cmd_right.clone()), |ctx| app.panels(ctx));
     let _ = ctx.run(at(11.0, cmd_right), |ctx| app.panels(ctx));
-    assert_eq!(app.bench.test.cursor.map(|c| c.at), Some(Position::CrownRight));
+    assert_eq!(
+        app.bench.test.cursor.map(|c| c.at),
+        Some(Position::CrownRight)
+    );
     let _ = ctx.run(at(12.45, Vec::new()), |ctx| app.panels(ctx));
-    assert_eq!(app.bench.take.position, Position::DialUp, "1.45 s after the last step");
+    assert_eq!(
+        app.bench.take.position,
+        Position::DialUp,
+        "1.45 s after the last step"
+    );
     let _ = ctx.run(at(12.5, Vec::new()), |ctx| app.panels(ctx));
-    assert_eq!(app.bench.take.position, Position::CrownRight, "set at 1.5 s");
+    assert_eq!(
+        app.bench.take.position,
+        Position::CrownRight,
+        "set at 1.5 s"
+    );
     assert_eq!(app.bench.test.cursor, None);
 }
 
@@ -1274,8 +1294,16 @@ fn the_old_position_keys_do_nothing() {
     let start = app.bench.take.position;
     use egui::Key;
     for key in [
-        Key::U, Key::D, Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num6,
-        Key::Num7, Key::Num9,
+        Key::U,
+        Key::D,
+        Key::Num0,
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num6,
+        Key::Num7,
+        Key::Num9,
     ] {
         let _ = ctx.run(key_frame(key, egui::Modifiers::NONE), |ctx| app.panels(ctx));
         assert_eq!(app.bench.take.position, start, "{key:?}");
@@ -1303,7 +1331,10 @@ fn the_cursor_waits_behind_a_dialog() {
     };
     frame(&mut app, screen());
     frame(&mut app, screen());
-    frame(&mut app, key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND));
+    frame(
+        &mut app,
+        key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND),
+    );
     assert_eq!(app.bench.test.cursor, None, "no cursor behind the dialog");
     assert!(
         app.watches_view.watch_form.is_some(),
@@ -1317,7 +1348,10 @@ fn the_cursor_waits_behind_a_dialog() {
     app.watches_view.watch_form = None;
     frame(&mut app, screen());
     frame(&mut app, screen());
-    frame(&mut app, key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND));
+    frame(
+        &mut app,
+        key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND),
+    );
     frame(&mut app, key_frame(egui::Key::Enter, egui::Modifiers::NONE));
     assert_ne!(app.bench.take.position, start);
 }

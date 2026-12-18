@@ -286,10 +286,8 @@ fn listen_card_out(
     w: f32,
     compact: bool,
 ) -> (egui::FullOutput, egui::Rect) {
-    let card = egui::Rect::from_min_size(
-        egui::pos2(20.0, 20.0),
-        Vec2::new(w, theme::READINGS_CARD_H),
-    );
+    let card =
+        egui::Rect::from_min_size(egui::pos2(20.0, 20.0), Vec2::new(w, theme::READINGS_CARD_H));
     let rows = CardRows::of(card);
     let mut out = None;
     // Twice, as egui sizes a box from its last frame.
@@ -325,11 +323,7 @@ fn the_listen_card_shows_the_wind_beside_average_over() {
     theme::install(&ctx);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.pick_wind(WindPick::HoursAgo(24.2));
-    assert_eq!(
-        theme::READINGS_CARD_H,
-        theme::READINGS_CARD_H,
-        "no taller"
-    );
+    assert_eq!(theme::READINGS_CARD_H, theme::READINGS_CARD_H, "no taller");
     let live = || {
         timegrapher_core::live::LiveAnalyzer::new(
             48_000,
@@ -507,11 +501,7 @@ fn window_wind(app: &mut TimegrapherApp, w: f32, h: f32) -> (listen_card::FieldF
         out = Some(ctx.run(input, |ctx| app.panels(ctx)));
     }
     let out = out.unwrap();
-    assert_eq!(
-        theme::READINGS_CARD_H,
-        theme::READINGS_CARD_H,
-        "no taller"
-    );
+    assert_eq!(theme::READINGS_CARD_H, theme::READINGS_CARD_H, "no taller");
     let words = app.wind_field().words;
     let avg_now = fields::duration(app.bench.take.average_s);
     listen_card::FIELD_FORMS

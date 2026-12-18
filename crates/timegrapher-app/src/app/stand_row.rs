@@ -39,6 +39,15 @@ pub(crate) struct Stands {
     /// Each station's stand drawn at rest on its card in Settings
     /// (#3240), by the station's place; made when first drawn.
     pub(super) card_drawings: Vec<Option<super::stand_drawing::StandDrawing>>,
+    /// The Stand pane's drawing (#3286), made when first drawn.
+    pub(super) pane_drawing: Option<super::stand_drawing::StandDrawing>,
+    /// The Stand pane's stand, position and pose as last read from Set
+    /// Up's settings, so they are read once for each position.
+    pub(super) pane_pose: Option<(
+        timegrapher_core::stand::pairing::StandId,
+        super::position::Position,
+        Option<timegrapher_core::stand::setup::Pose>,
+    )>,
 }
 
 impl Default for Stands {
@@ -53,6 +62,8 @@ impl Default for Stands {
             pairing: Pairing::default(),
             set_up_again: None,
             card_drawings: Vec::new(),
+            pane_drawing: None,
+            pane_pose: None,
         }
     }
 }

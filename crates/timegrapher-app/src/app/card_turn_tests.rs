@@ -704,7 +704,10 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     let key = |app: &mut TimegrapherApp, p: Position| {
         app.bench.test.cursor = app
             .position_editable()
-            .then_some(super::position_card::Cursor { at: p, since_s: 0.0 });
+            .then_some(super::position_card::Cursor {
+                at: p,
+                since_s: 0.0,
+            });
         let enter = egui::RawInput {
             events: vec![egui::Event::Key {
                 key: egui::Key::Enter,

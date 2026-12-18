@@ -111,6 +111,7 @@ mod settings_previews;
 mod stand_drawing;
 mod stand_find;
 mod stand_pairing;
+mod stand_pane;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
@@ -482,11 +483,13 @@ pub enum Pane {
     PowerReserve,
     /// A test plan's steps (#3062).
     TestPlan,
+    /// The station's servo stand, as the app believes it is (#3286).
+    Stand,
 }
 
 impl Pane {
     /// Every pane, in the order the Panes list shows them.
-    const ALL: [Pane; 20] = [
+    const ALL: [Pane; 21] = [
         Pane::TestPlan,
         Pane::PositionsTest,
         Pane::DynamicPoise,
@@ -495,6 +498,7 @@ impl Pane {
         Pane::Strip,
         Pane::Sound,
         Pane::Scope,
+        Pane::Stand,
         Pane::Isochronism,
         Pane::Charts,
         Pane::Distributions,
@@ -521,7 +525,7 @@ impl Pane {
         Pane::SteadyWavelet,
     ];
     /// The core panes, first in the icon bar.
-    const CORE: [Pane; 3] = [Pane::Strip, Pane::Sound, Pane::Scope];
+    const CORE: [Pane; 4] = [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand];
     /// The analysis views: the charts, the distributions, the Steadiness
     /// views and Isochronism.
     const ANALYSIS: [Pane; 12] = [
@@ -569,6 +573,7 @@ impl Pane {
             Pane::Complication => "Complication",
             Pane::PowerReserve => "Power Reserve",
             Pane::TestPlan => timegrapher_core::plan::words::TEST_PLAN,
+            Pane::Stand => stand_pane::TITLE,
         }
     }
 
@@ -635,6 +640,7 @@ impl Pane {
                 "Several tests run in turn on a stand, unattended, after one full wind: each \
                  step keeps its own take"
             }
+            Pane::Stand => stand_pane::HINT,
         }
     }
 }
@@ -682,6 +688,7 @@ fn pane_icon(pane: Pane) -> theme::Icon {
         Pane::Complication => Icon::Complication,
         Pane::PowerReserve => Icon::Reserve,
         Pane::TestPlan => Icon::Plan,
+        Pane::Stand => Icon::ServoStand,
         Pane::Charts => Icon::Charts,
         Pane::Distributions => Icon::Distributions,
     }
@@ -820,6 +827,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
     let complication = tiles.insert_pane(Pane::Complication);
     let reserve = tiles.insert_pane(Pane::PowerReserve);
     let plan = tiles.insert_pane(Pane::TestPlan);
+    let stand = tiles.insert_pane(Pane::Stand);
     if let Some(egui_tiles::Tile::Container(c)) = tiles.get_mut(sound) {
         c.add_child(scope);
         c.add_child(charts);
@@ -833,6 +841,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
         c.add_child(complication);
         c.add_child(reserve);
         c.add_child(plan);
+        c.add_child(stand);
     }
     // The strip across the middle and the profile across the bottom, with
     // the panes hidden until wanted as tabs behind the profile.
@@ -1161,6 +1170,10 @@ fn upgraded_layout(mut p: Tree<Pane>) -> Tree<Pane> {
     if p.tiles.find_pane(&Pane::TestPlan).is_none() {
         add_missing(&mut p, Pane::TestPlan);
         set_pane_visible(&mut p.tiles, Pane::TestPlan, false);
+    }
+    if p.tiles.find_pane(&Pane::Stand).is_none() {
+        add_missing(&mut p, Pane::Stand);
+        set_pane_visible(&mut p.tiles, Pane::Stand, false);
     }
     p
 }
@@ -2151,6 +2164,7 @@ impl TimegrapherApp {
             Pane::Complication => self.complication_tools(ui, title),
             Pane::PowerReserve => self.reserve_toolbar(ui, title),
             Pane::TestPlan => self.plan_tools(ui, title),
+            Pane::Stand => theme::pane_toolbar(ui, title, stand_pane::HELP, |_| {}),
             Pane::Distributions => theme::pane_toolbar(ui, title, &help::HISTOGRAMS, |ui| {
                 steady::series_switches(ui, &mut self.bench.panes_view.dist_series);
                 theme::bar_gap(ui);
@@ -2251,9 +2265,11 @@ impl TimegrapherApp {
         egui::Popup::menu(&button).show(|ui| {
             for &pane in panes {
                 let mut shown = pane_visible(&self.bench.panes_view.panes.tiles, pane);
+                let off = pane == Pane::Stand && self.stand_pane_off();
                 if ui
-                    .checkbox(&mut shown, pane.title())
+                    .add_enabled(!off, egui::Checkbox::new(&mut shown, pane.title()))
                     .on_hover_text(pane.hint())
+                    .on_disabled_hover_text(stand_pane::PANE_OFF)
                     .changed()
                 {
                     self.show_pane(pane, shown);
@@ -2273,8 +2289,13 @@ impl TimegrapherApp {
         for &pane in panes {
             let on = pane_visible(&self.bench.panes_view.panes.tiles, pane);
             let icon = pane_icon(pane);
-            if theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
+            let off = pane == Pane::Stand && self.stand_pane_off();
+            let r = ui.add_enabled_ui(!off, |ui| {
+                theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
+            });
+            if r.inner
                 .on_hover_text(format!("{}: {}", pane.title(), pane.hint()))
+                .on_disabled_hover_text(format!("{}: {}", pane.title(), stand_pane::PANE_OFF))
                 .clicked()
             {
                 self.show_pane(pane, !on);
@@ -2288,6 +2309,9 @@ impl TimegrapherApp {
     /// Show a pane at the front of its tabs, or hide it: what its icon and
     /// its View menu item do.
     fn show_pane(&mut self, pane: Pane, on: bool) {
+        if on && pane == Pane::Stand && self.stand_pane_off() {
+            return;
+        }
         if on {
             self.reveal_pane(pane);
         } else {

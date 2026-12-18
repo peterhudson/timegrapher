@@ -116,7 +116,11 @@ impl TimegrapherApp {
     /// One step of the cursor, `forward` or back, from where it is or,
     /// with none, from the position shown; the wait starts again.
     fn cursor_step(&mut self, forward: bool, now_s: f64) {
-        let from = self.bench.test.cursor.map_or(self.shown_position(), |c| c.at);
+        let from = self
+            .bench
+            .test
+            .cursor
+            .map_or(self.shown_position(), |c| c.at);
         let to = cursor::step(self.card_ten(), from.core(), forward);
         if let Some(at) = Position::of_core(to) {
             self.bench.test.cursor = Some(Cursor { at, since_s: now_s });
@@ -250,7 +254,11 @@ impl TimegrapherApp {
             .layout_no_wrap(code.to_string(), theme::semibold(20.0), pal.text)
             .size()
             .x;
-        let size = if wide > room { 20.0 * room / wide } else { 20.0 };
+        let size = if wide > room {
+            20.0 * room / wide
+        } else {
+            20.0
+        };
         painter.with_clip_rect(rows.figure).text(
             egui::pos2(x, pic.center().y),
             egui::Align2::LEFT_CENTER,
@@ -330,7 +338,12 @@ impl TimegrapherApp {
         let mut picked = None;
         let mut stepped = None;
         child.add_enabled_ui(editable, |ui| {
-            if !compact && ui.add_sized(step, egui::Button::new("‹")).on_hover_text(&hint).clicked() {
+            if !compact
+                && ui
+                    .add_sized(step, egui::Button::new("‹"))
+                    .on_hover_text(&hint)
+                    .clicked()
+            {
                 stepped = Some(false);
             }
             let menu_w = if compact {
@@ -356,7 +369,12 @@ impl TimegrapherApp {
             if let Some(c) = cursor {
                 paint_cursor(ui.painter(), combo.rect, c, now, pal.accent);
             }
-            if !compact && ui.add_sized(step, egui::Button::new("›")).on_hover_text(&hint).clicked() {
+            if !compact
+                && ui
+                    .add_sized(step, egui::Button::new("›"))
+                    .on_hover_text(&hint)
+                    .clicked()
+            {
                 stepped = Some(true);
             }
         });
@@ -420,7 +438,12 @@ fn paint_cursor(painter: &egui::Painter, r: egui::Rect, c: Cursor, now_s: f64, a
         painter.rect_filled(r, radius, accent.gamma_multiply(0.15));
     }
     let width: f32 = if flash { 2.0 } else { 1.0 };
-    painter.rect_stroke(r, radius, egui::Stroke::new(width, accent), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        r,
+        radius,
+        egui::Stroke::new(width, accent),
+        egui::StrokeKind::Inside,
+    );
     let mut bar = egui::Rect::from_min_max(
         egui::pos2(r.left() + 4.0, r.bottom() - 4.0),
         egui::pos2(r.right() - 4.0, r.bottom() - 2.0),
