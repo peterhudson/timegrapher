@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 use timegrapher_core::distribution::{self, STRETCH_S};
-use timegrapher_core::figure_text::{duration_text, fixed_text};
+use timegrapher_core::figure_text::duration_text;
 use timegrapher_core::live::MIN_SNR;
 use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S, SHORT_SPAN_S};
 use timegrapher_core::position_cursor;
@@ -224,10 +224,10 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      dial from 6 Down."
             .into(),
         format!(
-            "- A step is set {} s after the last one (the picker flashes from {} s), or at \
-     once with Enter. Esc puts it back. With a servo stand, the stand turns the watch there.",
-            fixed_text(position_cursor::SET_S, 1),
-            fixed_text(position_cursor::FLASH_S, 0)
+            "- A step is set {} after the last one (the picker flashes from {}), or at once \
+     with Enter. Esc puts it back. With a servo stand, the stand turns the watch there.",
+            duration_text(position_cursor::SET_S),
+            duration_text(position_cursor::FLASH_S)
         ),
         "- Looking at a take, or during a Positions Test or a Power Reserve Test, the card \
      only shows the position: the one at the strip's latest beat on show, or the one the \

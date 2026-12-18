@@ -88,11 +88,7 @@ impl TimegrapherApp {
         } else {
             NOT_KNOWN.to_string()
         };
-        let side = ui
-            .available_height()
-            .min(ui.available_width() / 2.0)
-            .min(DRAWING_MAX)
-            .max(1.0);
+        let side = (ui.available_height().min(ui.available_width() / 2.0)).clamp(1.0, DRAWING_MAX);
         let title = format!("{}'s stand", self.station_title(i));
         let mut set_up = false;
         ui.horizontal_top(|ui| {

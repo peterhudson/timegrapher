@@ -21,7 +21,7 @@ covers timing several watches at once.
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
 | 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
-| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile and the Scope. | The panes you use on every take. |
+| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope and the Stand (greyed with no servo stand, chapter 3c). | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Test Plan, the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or a test plan, or read its results. |
 | 6 | Settings gear | Opens Settings. | For the appearance, the stations and their microphones, the Watches folder and the calibres. |
@@ -181,7 +181,7 @@ no Quit and Edit has only Remove All Masks….
 
 - **Bench** (Ctrl+1), back to the bench shown last, and **Watches** (Ctrl+2).
 - **Readings** and **Compact Readings**.
-- A tick for the Paper Strip, the Tick Tock Profile and the Scope.
+- A tick for the Paper Strip, the Tick Tock Profile, the Scope and the Stand.
 - An **Analysis** submenu, with a tick for each Analysis pane.
 - **Test Plan**, **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**.
 - **Reset Panes.**
@@ -208,10 +208,9 @@ In Watches, all but Bench and Watches are dimmed.
 
 | Key | Does |
 | --- | --- |
-| **U**, **D** | Sets the position lying flat: Dial Up (DU), Dial Down (DD). On the Bench, while listening or before anything is on show. Not while typing, behind a dialog, or while a guided test (Positions, Dynamic Poise or Complication) or a Power Reserve Test runs. |
-| **3**, **6**, **9**, **2** | Sets the position standing, by the last digit of the hour at the top: Crown Up (CU, 3H), Crown Left (CL, 6H), Crown Down (CD, 9H), Crown Right (CR, 12H). As U and D. |
-| **1**, **4**, **7**, **0** | Sets a 45° stop in the same way: 1:30 Up (1H30), 4:30 Up, 7:30 Up, 10:30 Up, and turns the Current Position card to **10**. As U and D. |
-| **Esc** | Puts down the Position Brush or the Mask tool. |
+| **Cmd + arrows** (Mac), **Ctrl + arrows** | Step the Current Position card's picker: → and ↓ forward, ← and ↑ back, Dial Up, Dial Down, then round the dial from 6 Down. The position stepped to is set 1.5 s after the last step. On the Bench, while listening or before anything is on show. Not while typing, behind a dialog, or while a guided test (Positions, Dynamic Poise or Complication) or a Power Reserve Test runs. |
+| **Enter** | Sets the position stepped to at once. |
+| **Esc** | Puts down the Position Brush or the Mask tool, and puts the picker's step back. |
 | **Ctrl+1**, **Ctrl+2** | Bench, Watches. |
 | **Ctrl+O** | Open Recording. |
 | **Ctrl+S**, **Ctrl+Shift+S** | Save, Save As. |

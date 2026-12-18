@@ -51,9 +51,9 @@ pub(super) fn cursor_keys(ctx: &egui::Context) -> &'static str {
 pub(super) fn picker_hint(keys: &str) -> String {
     format!(
         "Where the watch is. ‹ and › or {keys} step through the positions: the one \
-         stepped to is set {} s after the last step, or at once with Enter. Esc puts it \
+         stepped to is set {} after the last step, or at once with Enter. Esc puts it \
          back. Pick from the menu to set one at once.",
-        timegrapher_core::figure_text::fixed_text(cursor::SET_S, 1)
+        timegrapher_core::figure_text::duration_text(cursor::SET_S)
     )
 }
 

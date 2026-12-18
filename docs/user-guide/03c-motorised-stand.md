@@ -198,6 +198,21 @@ that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
 Which Motor** sets the stand up again from the start.
 
+## The Stand Pane
+
+**View > Stand** shows the servo stand of the station on show, drawn as
+the app believes it is: at the position on the Current Position card,
+by its Set Up. Check it against the real stand at a glance. Beside the
+drawing are the station's stand, where it is in words, and its two
+angles while it holds still ("Holding still · rotation +90°, tilt 0°"),
+or **Turning** while it moves, with **Set Up…** and the line "Real stand
+looks different? Stop, then Set Up again." Drag the drawing to turn the
+view; double-click for the front.
+
+The pane only shows the stand: the Current Position card moves it. For a
+station with no servo stand the pane is greyed in the View menu and the
+icon bar ("Only for a station with a servo stand").
+
 ## Why the Stand Never Turns a Full Turn
 
 Each servo reads its angle within one turn: past its seam, count 4095
