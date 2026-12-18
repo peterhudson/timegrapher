@@ -620,10 +620,14 @@ fn step_setting_menu(
         return positions_menu(ui, (c, i), positions, names);
     }
     if let Step::DynamicPoise { .. } = step {
-        ui.add_sized(
-            [SETTING_W, ui.spacing().interact_size.y],
-            egui::Label::new(words::settings_line(step, names)),
-        );
+        // At the menus' left, its words where a menu's would start
+        // (Hugh 199 and Walter on #3287).
+        let size = egui::vec2(SETTING_W, ui.spacing().interact_size.y);
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.add_space(ui.spacing().button_padding.x);
+            ui.label(words::settings_line(step, names));
+        });
         return;
     }
     let mut picked = None;
