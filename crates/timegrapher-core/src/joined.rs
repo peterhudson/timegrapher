@@ -135,107 +135,167 @@ pub fn join(
     breaks: &[Break],
     clock: Option<&ClockFit>,
 ) -> (BeatLog, Vec<Break>) {
-    let time = |t: f64| on_clock(clock, t);
-    // Where the clock log witnesses a pause the gap is its own: a listed
-    // pause it saw no gap at adds none (#646, as `clean::true_time`).
-    let pauses_back = |at: f64| clock.is_some_and(|c| c.witnesses(at));
-    let steps = clock.map_or(&[][..], |c| &c.breaks[..]);
-    let mut cuts = Vec::new();
-    let beat = 3600.0 / log.bph as f64;
-    let mut out = empty_like(log);
-    // Times in [a, b), on the clock and with this span's shift taken off.
-    let within = |at: &[f64], a: f64, b: f64, shift_t: f64| -> Vec<f64> {
-        at.iter()
-            .filter(|&&t| t >= a && t < b)
-            .map(|&t| time(t) - shift_t)
-            .collect()
+    let part = Part {
+        log,
+        spans,
+        breaks,
+        clock,
     };
+    let joined = join_parts(std::slice::from_ref(&part)).expect("one part");
+    (joined.log, joined.breaks)
+}
+
+/// One take's share of [`join_parts`]: its beats, the stretches of them
+/// kept (audio seconds of the take), the breaks it lists and its clock.
+pub struct Part<'a> {
+    pub log: &'a BeatLog,
+    pub spans: &'a [(f64, f64)],
+    pub breaks: &'a [Break],
+    pub clock: Option<&'a ClockFit>,
+}
+
+/// What [`join_parts`] gives: the joined log and its cuts, and where each
+/// part's each span landed on the joined times (start, end), `None` for
+/// a span with no beats, which is left out.
+pub struct Joined {
+    pub log: BeatLog,
+    pub breaks: Vec<Break>,
+    pub spans: Vec<Vec<Option<(f64, f64)>>>,
+}
+
+/// The cuts inside the span `a`..`b` of `part`, on the joined times
+/// (`shift_t` taken off): its listed breaks, each with no gap where its
+/// clock log witnesses the pause and so puts it back itself (#646, as
+/// `clean::true_time`), and each step of its clock log not already among
+/// them (they are, when they came from core's take reader,
+/// [`breaks::on_clock`]).
+fn span_cuts(part: &Part, (a, b): (f64, f64), shift_t: f64) -> Vec<Break> {
+    let clock = part.clock;
+    let at = |t: f64| on_clock(clock, t) - shift_t;
+    let inside = |c: &&Break| c.audio_s > a && c.audio_s < b;
+    let listed = part.breaks.iter().filter(inside).map(|c| Break {
+        audio_s: at(c.audio_s),
+        gap_s: if clock.is_some_and(|k| k.witnesses(c.audio_s)) {
+            0.0
+        } else {
+            c.gap_s
+        },
+    });
+    let steps = clock.map_or(&[][..], |c| &c.breaks[..]);
+    let unlisted = steps
+        .iter()
+        .filter(inside)
+        .filter(|c| {
+            !part
+                .breaks
+                .iter()
+                .any(|l| (l.audio_s - c.audio_s).abs() < 1e-9)
+        })
+        .map(|c| Break {
+            audio_s: at(c.audio_s),
+            gap_s: 0.0,
+        });
+    listed.chain(unlisted).collect()
+}
+
+/// [`join`] over several takes' `parts`, in their order: each on its own
+/// clock before the time between is taken out, and every seam, between
+/// spans or between takes, a cut no reading crosses (Norm 246 on #3272:
+/// one join, never a second copy). The parts share the first's beat rate
+/// and header; a caller leaves out a take at another rate. None for no
+/// parts.
+pub fn join_parts(parts: &[Part]) -> Option<Joined> {
+    let first = parts.first()?;
+    let mut out = empty_like(first.log);
+    let mut cuts = Vec::new();
+    let beat = 3600.0 / first.log.bph as f64;
     // The last kept span's end and last beat (time, number), joined.
     let mut prev: Option<(f64, f64, i64)> = None;
-    for &(a, b) in spans {
-        let b = b.min(log.duration_s);
-        let lo = log.beats.partition_point(|x| x.time < a);
-        let hi = log.beats.partition_point(|x| x.time < b);
-        let Some(first) = log.beats.get(lo).filter(|_| lo < hi) else {
-            continue;
+    let mut landed = Vec::with_capacity(parts.len());
+    for part in parts {
+        let (log, clock) = (part.log, part.clock);
+        let time = |t: f64| on_clock(clock, t);
+        // Times in [a, b), on the clock and with this span's shift taken
+        // off.
+        let within = |at: &[f64], a: f64, b: f64, shift_t: f64| -> Vec<f64> {
+            at.iter()
+                .filter(|&&t| t >= a && t < b)
+                .map(|&t| time(t) - shift_t)
+                .collect()
         };
-        // Taken off this span's times and beat numbers: it starts JOIN_S
-        // after the last one ended, its beats numbered on by the beats that
-        // would fit between. The shift is always even, so every beat keeps
-        // the side the engine named it (#1146): a Tick stays a Tick.
-        let (shift_t, shift_i) = match prev {
-            None => (time(a.max(0.0)), first.index - first.index.rem_euclid(2)),
-            Some((end, last_t, last_i)) => {
-                let shift_t = time(a) - (end + JOIN_S);
-                let between = (time(first.time) - shift_t - last_t) / beat;
-                (
-                    shift_t,
-                    first.index - (last_i + beats_between(between, first.index - last_i)),
-                )
-            }
-        };
-        if prev.is_some() {
-            out.jumps.push(time(a) - shift_t);
-            cuts.push(Break {
-                audio_s: time(a) - shift_t,
-                gap_s: 0.0,
-            });
-        }
-        cuts.extend(
-            breaks
-                .iter()
-                .filter(|c| c.audio_s > a && c.audio_s < b)
-                .map(|c| Break {
-                    audio_s: time(c.audio_s) - shift_t,
-                    gap_s: if pauses_back(c.audio_s) { 0.0 } else { c.gap_s },
-                }),
-        );
-        // Already among `breaks` when they came from core's take reader
-        // ([`breaks::on_clock`]).
-        cuts.extend(
-            steps
-                .iter()
-                .filter(|c| c.audio_s > a && c.audio_s < b)
-                .filter(|c| !breaks.iter().any(|l| (l.audio_s - c.audio_s).abs() < 1e-9))
-                .map(|c| Break {
-                    audio_s: time(c.audio_s) - shift_t,
+        let mut part_landed = Vec::with_capacity(part.spans.len());
+        for &(a, b) in part.spans {
+            let b = b.min(log.duration_s);
+            let lo = log.beats.partition_point(|x| x.time < a);
+            let hi = log.beats.partition_point(|x| x.time < b);
+            let Some(first) = log.beats.get(lo).filter(|_| lo < hi) else {
+                part_landed.push(None);
+                continue;
+            };
+            // Taken off this span's times and beat numbers: it starts JOIN_S
+            // after the last one ended, its beats numbered on by the beats that
+            // would fit between. The shift is always even, so every beat keeps
+            // the side the engine named it (#1146): a Tick stays a Tick.
+            let (shift_t, shift_i) = match prev {
+                None => (time(a.max(0.0)), first.index - first.index.rem_euclid(2)),
+                Some((end, last_t, last_i)) => {
+                    let shift_t = time(a) - (end + JOIN_S);
+                    let between = (time(first.time) - shift_t - last_t) / beat;
+                    (
+                        shift_t,
+                        first.index - (last_i + beats_between(between, first.index - last_i)),
+                    )
+                }
+            };
+            if prev.is_some() {
+                out.jumps.push(time(a) - shift_t);
+                cuts.push(Break {
+                    audio_s: time(a) - shift_t,
                     gap_s: 0.0,
-                }),
-        );
-        out.jumps.extend(within(&log.jumps, a, b, shift_t));
-        out.sided.extend(within(&log.sided, a, b, shift_t));
-        out.by_count.extend(within(&log.by_count, a, b, shift_t));
-        out.beats.extend(log.beats[lo..hi].iter().map(|x| Beat {
-            time: time(x.time) - shift_t,
-            index: x.index - shift_i,
-            ..*x
-        }));
-        // Wholly inside the part, not `session::window_in` (#636): each
-        // end of a part is a cut in the joined log, or one of its ends,
-        // and no window reaches across a cut.
-        out.amplitude_windows.extend(
-            log.amplitude_windows
-                .iter()
-                .filter(|w| w.start_s >= a && w.end_s <= b)
-                .map(|w| {
-                    let mut w = w.clone();
-                    w.start_s = time(w.start_s) - shift_t;
-                    w.end_s = time(w.end_s) - shift_t;
-                    w
-                }),
-        );
-        out.clipped_beats
-            .extend(within(&log.clipped_beats, a, b, shift_t));
-        let last = out.beats.last().unwrap();
-        out.duration_s = time(b) - shift_t;
-        prev = Some((out.duration_s, last.time, last.index));
+                });
+            }
+            cuts.extend(span_cuts(part, (a, b), shift_t));
+            out.jumps.extend(within(&log.jumps, a, b, shift_t));
+            out.sided.extend(within(&log.sided, a, b, shift_t));
+            out.by_count.extend(within(&log.by_count, a, b, shift_t));
+            out.beats.extend(log.beats[lo..hi].iter().map(|x| Beat {
+                time: time(x.time) - shift_t,
+                index: x.index - shift_i,
+                ..*x
+            }));
+            // Wholly inside the part, not `session::window_in` (#636): each
+            // end of a part is a cut in the joined log, or one of its ends,
+            // and no window reaches across a cut.
+            out.amplitude_windows.extend(
+                log.amplitude_windows
+                    .iter()
+                    .filter(|w| w.start_s >= a && w.end_s <= b)
+                    .map(|w| {
+                        let mut w = w.clone();
+                        w.start_s = time(w.start_s) - shift_t;
+                        w.end_s = time(w.end_s) - shift_t;
+                        w
+                    }),
+            );
+            out.clipped_beats
+                .extend(within(&log.clipped_beats, a, b, shift_t));
+            let last = out.beats.last().unwrap();
+            out.duration_s = time(b) - shift_t;
+            part_landed.push(Some((time(a) - shift_t, out.duration_s)));
+            prev = Some((out.duration_s, last.time, last.index));
+        }
+        landed.push(part_landed);
     }
     for at in [&mut out.jumps, &mut out.sided, &mut out.by_count] {
         at.sort_by(f64::total_cmp);
         at.dedup();
     }
-    let cuts = breaks::with_jumps(cuts, &out.jumps);
-    (out, cuts)
+    let breaks = breaks::with_jumps(cuts, &out.jumps);
+    Some(Joined {
+        log: out,
+        breaks,
+        spans: landed,
+    })
 }
 
 #[cfg(test)]

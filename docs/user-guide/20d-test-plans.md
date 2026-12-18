@@ -138,11 +138,32 @@ change them on its card.
   app, opened while the first has the Watches folder, leaves the plan
   alone.
 
+## Reading the Whole Run
+
+Once a plan has ended (the watch stopped, the plan finished, or Stop Plan
+was pressed) with two or more takes, **Open Run-Down** under its rows
+reads them as one run-down, from the wind to the stop:
+
+- The **Power Reserve** pane comes into view and says "Reading the
+  run-down of Morning Check…" until the takes are read, then "Run-down of
+  Morning Check: 6 takes, 41 h 12 min from the wind". Each Cycle's hours sit at their hours since the
+  wind, so the amplitude and rate from full wind to the stop are in one
+  chart and table. The time between takes (a Positions Test, a Dynamic
+  Poise, a turn) is left as a gap.
+- The **Isochronism** pane, under the same caption, reads the takes joined, each position on its
+  own, so a position's offset is never read as isochronism. A Dynamic
+  Poise's stops are left out. A take read at another beat rate is left
+  out, and the Isochronism pane says which. The Walk view is not shown
+  for the joined takes: the time between them is taken out.
+
+Opening another take, or setting up a new test or plan, puts the panes
+back on the take.
+
 ## What It Can't Tell You
 
 A plan only runs tests one after another. Each step's results are those
-of its own test, read in its own pane, and the plan adds no figure of its
-own.
+of its own test, read in its own pane; the run-down adds only the hours
+from the wind and the isochronism over the takes together.
 
 ---
 
