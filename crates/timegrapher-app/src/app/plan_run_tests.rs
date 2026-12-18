@@ -954,6 +954,18 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     // the stand held, each visit kept.
     let r = run_down_results(&b, 4);
     assert_eq!(r.ending, Ending::Stopped);
+    // Its power reserve counts from the wind Start Plan set, a day
+    // before the run-down began, not from its own first beat (#3272).
+    let began = b.run().began_unix(4).unwrap() - b.run().wound_unix();
+    assert!(began > 24.0 * H, "{began}");
+    let before_first = r.wind_s - began;
+    assert!(
+        (0.0..120.0).contains(&before_first),
+        "from the wind: {}",
+        r.wind_s
+    );
+    assert_eq!(r.reserve_s(), r.wind_s + r.run_s);
+    assert!(r.run_words().starts_with("24 h"), "{}", r.run_words());
     let cycle = r.cycle.expect("the cycle kept");
     let codes: Vec<&str> = CorePosition::ALL.iter().map(|p| p.common()).collect();
     assert_eq!(cycle.positions, codes);

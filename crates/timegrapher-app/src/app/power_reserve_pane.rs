@@ -63,7 +63,7 @@ impl TimegrapherApp {
 
     /// Audio seconds to true seconds for the session: the input's clock
     /// as measured while listening, else its stored correction.
-    fn to_true(&self) -> impl Fn(f64) -> f64 + use<> {
+    pub(super) fn to_true(&self) -> impl Fn(f64) -> f64 + use<> {
         let fit = self
             .bench
             .recording
@@ -602,6 +602,7 @@ impl TimegrapherApp {
     fn finish_reserve(&mut self) {
         self.reserve_stand_ends();
         let to_true = self.to_true();
+        let wind_s = self.plan_wind_s();
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
@@ -611,6 +612,7 @@ impl TimegrapherApp {
         let mut results = t.finish(to_true).cloned();
         if let Some(r) = results.as_mut() {
             r.hours = self.reserve_hours(r.first_beat_s, r.last_beat_s, 0);
+            r.wind_s = wind_s;
         }
         let h = results
             .as_ref()

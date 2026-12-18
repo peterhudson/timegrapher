@@ -289,7 +289,7 @@ fn run_title(t: &Test) -> String {
         return line;
     }
     match t.results.as_ref() {
-        Some(r) => power_reserve::title(r.run_s, r.ending, r.source, restarts),
+        Some(r) => power_reserve::title(r.reserve_s(), r.ending, r.source, restarts),
         None => {
             let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
             power_reserve::title(
@@ -367,9 +367,8 @@ pub(crate) fn info_lines_in(
             },
             |r| r.sentence(position),
         );
-        lines.push(format!(
-            "{sentence} The run is from the first beat heard to the last, in true time."
-        ));
+        let measured = (t.results.as_ref()).map_or(power_reserve::RUN_MEASURED, |r| r.measured());
+        lines.push(format!("{sentence} {measured}"));
         if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             lines.push(c.text(names));
         }

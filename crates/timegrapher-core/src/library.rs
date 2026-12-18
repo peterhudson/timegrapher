@@ -732,7 +732,7 @@ impl Take {
                 // A take's file holds a test's run: "at least" when its
                 // recording failed, as on every surface (#1380).
                 crate::power_reserve::run_words(
-                    r.run_s,
+                    r.wind_s + r.run_s,
                     r.ending,
                     crate::power_reserve::Source::Test
                 )

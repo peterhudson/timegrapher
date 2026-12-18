@@ -247,6 +247,7 @@ fn a_tests_facts_leave_out_its_last_window() {
     let r = Take {
         power_reserve: Some(crate::power_reserve::Summary {
             run_s: 5400.0,
+            wind_s: 0.0,
             ending: crate::power_reserve::Ending::Stopped,
             position: "DU".into(),
         }),
@@ -1507,6 +1508,7 @@ fn a_takes_facts_read_show_its_own_reading() {
     let run = Take {
         power_reserve: Some(crate::power_reserve::Summary {
             run_s: 5400.0,
+            wind_s: 0.0,
             ending: crate::power_reserve::Ending::ByHand,
             position: "DU".into(),
         }),

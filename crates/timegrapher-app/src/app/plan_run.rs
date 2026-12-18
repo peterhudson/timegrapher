@@ -447,6 +447,33 @@ impl TimegrapherApp {
         }
     }
 
+    /// A plan's Cycle counts its power reserve from the wind Start Plan
+    /// set (#3272): the true seconds from that wind to the test's first
+    /// beat, on the run's own times (its step's start, then the take's
+    /// clock to the beat). 0 outside a plan, where the test began at full
+    /// wind.
+    pub(super) fn plan_wind_s(&self) -> f64 {
+        let (Some(r), Some(t)) = (
+            self.bench.test.plan_run.as_ref(),
+            self.bench.test.reserve.as_ref(),
+        ) else {
+            return 0.0;
+        };
+        let (Some(began), Some(first)) = (
+            r.doing.as_ref().and_then(|d| r.run.began_unix(d.step())),
+            t.heard.first_s,
+        ) else {
+            return 0.0;
+        };
+        let to_true = self.to_true();
+        let wind_s = began - r.run.wound_unix() + to_true(first) - to_true(t.began_s);
+        if wind_s.is_finite() {
+            wind_s.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// A 24 Hours After step `i`'s test records its hours from the run's
     /// wind to when the step began, not from its pair's start (Norm 175
     /// Q5, Norm 190 on #3095): one rule, core's.

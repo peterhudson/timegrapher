@@ -105,6 +105,9 @@ change them on its card.
    In the Watches view, the run's takes sit under one row: when the
    plan started, how many steps are done and the plan's name. Click the
    row to show or hide them.
+   A Cycle's Power Reserve counts from the plan's wind, not from its own
+   first beat: a Cycle that began 24 h after Start Plan and stopped 17 h
+   later reads a power reserve of 41 h.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
