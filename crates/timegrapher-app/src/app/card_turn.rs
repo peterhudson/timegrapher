@@ -72,18 +72,22 @@ impl TimegrapherApp {
         };
         // Listed afresh (it opens no port): plugged in or out since.
         let listed = (self.stands.lister)(std::slice::from_ref(&id));
+        self.stand_listed(&id, &listed);
         if !listed.iter().any(|s| s.id == id) {
+            self.stand_motion(&id).set_lost(true);
             return self.info_msg(words::CARD_NOT_CONNECTED.into());
         }
         if let Some(why) = stand_turn::unready(&id) {
+            self.stand_motion(&id).set_lost(true);
             return self.info_msg(words::card_unready(why).into());
         }
         applog::info(&format!("stand turns the watch to {}", p.code()));
         self.info_msg(words::card_turning(p.name_in(self.position_names)));
         let names = self.position_names;
         let now = self.heard_now().filter(|_| self.settles_now());
+        let motion = self.stand_motion(&id);
         let turn = (self.bench.test.card_turn).get_or_insert_with(|| CardTurn {
-            stand: stand_turn::TestStand::open(id, names),
+            stand: stand_turn::TestStand::open(id, names, motion),
             asked: Default::default(),
             at: was,
             from: None,

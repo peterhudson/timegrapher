@@ -235,7 +235,9 @@ fn esc_holds_a_turn_under_way_until_all_clear_finishes_it() {
         unread: None,
         unconfirmed: false,
     };
-    app.test_stand_turns(TestStand::with(stop, move || Ok(Box::new(slow))));
+    app.test_stand_turns(TestStand::with(stop, Default::default(), move || {
+        Ok(Box::new(slow))
+    }));
     wait("the stand never began", || !log.lock().unwrap().is_empty());
     let ctx = themed();
     let raw = egui::RawInput {
@@ -708,7 +710,7 @@ fn a_stand_opened_while_held_turns_nothing_until_all_clear() {
     app.e_stop();
     assert!(app.held_here());
     let names = app.position_names;
-    let mut s = app.held_if_stopped(TestStand::open(sim_stand(1), names));
+    let mut s = app.held_if_stopped(TestStand::open(sim_stand(1), names, Default::default()));
     s.turn(Stop::from(Position::DialUp.core()));
     std::thread::sleep(Duration::from_millis(100));
     assert!(log.lock().unwrap().is_empty(), "turned while held");
@@ -790,7 +792,7 @@ fn a_stand_let_go_while_held_never_turns() {
     app.stations[0].stand = Some(sim_stand(1));
     app.e_stop();
     let names = app.position_names;
-    let mut s = app.held_if_stopped(TestStand::open(sim_stand(1), names));
+    let mut s = app.held_if_stopped(TestStand::open(sim_stand(1), names, Default::default()));
     s.turn(Stop::from(Position::DialUp.core()));
     s.let_go();
     s.release();
@@ -891,6 +893,52 @@ fn only_a_stand_not_known_is_read_back_and_only_as_set_up_closes() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
+/// Hugh 200 on #3290: All Clear's Set Up… on a row not known opens Set
+/// Up for the held stand, though every other stand move is refused while
+/// it is held (#3293); the stand stays held until All Clear.
+#[test]
+fn all_clears_set_up_opens_for_a_held_stand_not_known() {
+    open_reads(Some("the stand isn't set up yet"));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stands_found(crate::app::stand_row::tests::two_found());
+    app.stations[0].stand = Some(sim_stand(1));
+    app.e_stop();
+    app.e_stop_follow();
+    assert!(!app.row_words(0).unwrap().known);
+    // Elsewhere, Set Up is refused while held.
+    app.set_up_stand(&ctx, 0);
+    assert!(app.stands.setup.is_none());
+    app.e_stop.as_mut().unwrap().open = true;
+    let sheet = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        ctx.run(input, |ctx| app.all_clear_dialog(ctx))
+    };
+    sheet(&mut app, Vec::new());
+    let out = sheet(&mut app, Vec::new());
+    let at = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == SET_UP => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .expect("the row's Set Up…");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    sheet(
+        &mut app,
+        vec![egui::Event::PointerMoved(at), button(true), button(false)],
+    );
+    assert!(app.stands.setup.is_some(), "Set Up opened");
+    assert!(app.e_stop_holds(0), "still held");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// Norm 245 point 4 on #3285: a cycled Power Reserve run held mid-visit
 /// owes the visit the held stretch, to the end of its settle after All
 /// Clear, and names no position inside it.
@@ -985,5 +1033,24 @@ fn the_engine_reads_again_after_all_clear() {
         .filter(|p| p.amplitude_deg.is_some())
         .count();
     assert!(read > 0, "nothing read after All Clear");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Each All Clear row names one station: its mark before its name
+/// (#3225).
+#[test]
+fn each_all_clear_row_marks_its_station() {
+    open_reads(Some("no answer from bus ID 1"));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.stations[0].colour = Some(crate::settings::Tape::Violet);
+    app.e_stop();
+    app.e_stop.as_mut().unwrap().open = true;
+    let _ = ctx.run(screen(), |ctx| app.all_clear_dialog(ctx));
+    let out = ctx.run(screen(), |ctx| app.all_clear_dialog(ctx));
+    let violet = crate::app::stations::tape_in(crate::settings::Tape::Violet);
+    let name = app.station_title(0);
+    assert!(crate::app::stations::marked(&out, &name, violet));
     OPENER.with(|o| *o.borrow_mut() = None);
 }

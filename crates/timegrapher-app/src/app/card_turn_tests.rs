@@ -689,11 +689,11 @@ fn set_up_after_the_cards_no_waits_for_its_stand_to_go() {
     assert!(app.stands.setup.is_some(), "Set Up opened");
 }
 
-/// After Stop, the card's key still turns the stand, so the watch can be
+/// After Stop, the card's cursor still turns the stand, so the watch can be
 /// put in place for the next take (#3255). The pick is the next take's:
 /// nothing is noted in the stopped take, never heard there (Walter 243 on
 /// #3263), and the next take starts in it. A test not yet ended, stopped
-/// too, still sets the position itself: its key sets nothing and turns
+/// too, still sets the position itself: its cursor sets nothing and turns
 /// nothing.
 #[test]
 fn a_stopped_take_still_turns_the_stand_from_the_card() {
@@ -703,10 +703,18 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     app.stop_listening();
     assert!(!app.running() && app.bench.session.paused(), "stopped");
     let ctx = crate::app::tests::themed();
-    let key = |app: &mut TimegrapherApp, key| {
-        let input = egui::RawInput {
+    // Picked as Cmd + arrows and Enter pick it: the cursor stepped
+    // there, then set at once.
+    let key = |app: &mut TimegrapherApp, p: Position| {
+        app.bench.test.cursor = app
+            .position_editable()
+            .then_some(super::position_card::Cursor {
+                at: p,
+                since_s: 0.0,
+            });
+        let enter = egui::RawInput {
             events: vec![egui::Event::Key {
-                key,
+                key: egui::Key::Enter,
                 physical_key: None,
                 pressed: true,
                 repeat: false,
@@ -714,7 +722,7 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
             }],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| app.position_keys(ctx));
+        let _ = ctx.run(enter, |ctx| app.position_cursor(ctx));
     };
     app.watches_view.view = View::Bench;
     let before = app.bench.take.position;
@@ -722,7 +730,7 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     let history = app.bench.session.stretches();
     let saved = app.save_metadata();
     assert!(app.can_resume(), "a stopped take could carry on");
-    key(&mut app, Position::CrownDown.key().unwrap());
+    key(&mut app, Position::CrownDown);
     assert_eq!(app.shown_position(), Position::CrownDown, "on the card");
     follow_until_let_go(&mut app, None);
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
@@ -733,18 +741,18 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     // Nor carries on (a test's Restart): the watch has been turned, even
     // when turned back to where the take was heard (Norm 238).
     assert!(!app.can_resume(), "the pick is for a new take");
-    key(&mut app, before.key().unwrap());
+    key(&mut app, before);
     follow_until_let_go(&mut app, None);
     assert_eq!(app.shown_position(), before, "turned back");
     assert!(!app.can_resume(), "turned twice, still a new take");
-    key(&mut app, Position::CrownDown.key().unwrap());
+    key(&mut app, Position::CrownDown);
     follow_until_let_go(&mut app, None);
     let turns = log.lock().unwrap().clone();
     assert_eq!(turns.len(), 3, "{turns:?}");
     assert_eq!(turns[2], "turn 9H", "{turns:?}");
 
     app.bench.test.guided = Some(guided::Test::poise());
-    key(&mut app, Position::CrownLeft.key().unwrap());
+    key(&mut app, Position::CrownLeft);
     assert_eq!(app.shown_position(), Position::CrownDown, "the test's");
     assert_eq!(app.position_lock_words(), "The test sets the position.");
     assert!(app.bench.test.card_turn.is_none());
@@ -795,4 +803,175 @@ fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
     let kept = app.bench.take.mic_setup.as_ref().map(|s| s.position);
     assert_eq!(kept, Some(Position::CrownDown), "the next take's");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The stand's state for the card's line and the Stand pane, one rule
+/// (Vernon 360 on #3290): a set-up stand nothing has turned yet this run
+/// isn't known; once a turn arrives it holds the watch; once a pick finds
+/// it unplugged, it is not connected: the card shows no line and the
+/// pane says so, drawing nothing.
+#[test]
+fn an_unplugged_stand_is_not_known_to_hold_the_watch() {
+    let log = Log::default();
+    open_fakes(&log);
+    let ctx = crate::app::tests::themed();
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+    app.pick_position(Position::CrownUp);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Held));
+    assert_eq!(
+        app.position_sub_line().as_deref(),
+        Some(position_card::HELD_LINE)
+    );
+    app.stands.lister = |_| Vec::new();
+    app.pick_position(Position::CrownDown);
+    assert_eq!(
+        app.stand_doing(),
+        Some(position_card::StandDoing::NotConnected)
+    );
+    assert_eq!(app.position_sub_line(), None);
+    let texts = pane_texts(&mut app, &ctx);
+    assert!(texts.iter().any(|t| t == "Not connected"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
+}
+
+/// The texts one frame of the Stand pane draws.
+fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context) -> Vec<String> {
+    let out = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.stand_pane(ui));
+    });
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A card turn that fails leaves the stand where nobody knows; the next
+/// one that arrives holds the watch again (Vernon 360 on #3290).
+#[test]
+fn a_failed_turn_leaves_the_stand_not_known() {
+    let log = Log::default();
+    open_fakes_failing_at(&log, CorePosition::H9);
+    let (mut app, _gone) = listening("lost");
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.pick_position(Position::CrownDown);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Turning));
+    assert_eq!(app.position_sub_line().as_deref(), Some("Turning"));
+    let now = heard(&app) + 3.0;
+    follow_until_let_go(&mut app, Some(now));
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+    // Set up, its turn failed (Hugh 200 on #3290).
+    let texts = pane_texts(&mut app, &crate::app::tests::themed());
+    assert!(
+        texts.iter().any(|t| t == "Not known until it turns"),
+        "{texts:?}"
+    );
+}
+
+/// Out at launch, plugged in since: the card's pick lists it afresh, so
+/// once it turns and arrives it holds the watch, not "Not connected"
+/// (Vernon 360 on #3290).
+#[test]
+fn a_stand_plugged_in_after_launch_holds_the_watch_once_turned() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut app = idle();
+    app.stands.connected = Some(Vec::new());
+    assert_eq!(
+        app.stand_doing(),
+        Some(position_card::StandDoing::NotConnected)
+    );
+    app.pick_position(Position::CrownUp);
+    follow_until_let_go(&mut app, None);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Held));
+    assert_eq!(app.set_up_refused(app.bench.station), None);
+}
+
+/// While the card's stand turns, the picker row is the red Stop Esc, the
+/// E-STOP (Hugh 200's card B on #3290); once there, the picker is back.
+#[test]
+fn the_picker_is_stop_esc_while_the_stand_turns() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let ctx = crate::app::tests::themed();
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.pick_position(Position::CrownDown);
+    let frame = |app: &mut TimegrapherApp| {
+        let out = ctx.run(crate::app::tests::screen(), |ctx| app.panels(ctx));
+        crate::app::tests::painted_text(&out)
+    };
+    frame(&mut app);
+    let turning = frame(&mut app);
+    assert!(turning.contains("Stop  Esc"), "{turning}");
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, None);
+    frame(&mut app);
+    let there = frame(&mut app);
+    assert!(!there.contains("Stop  Esc"), "{there}");
+}
+
+/// The red Stop  Esc clicked is the E-STOP, and All Clear says the Stop
+/// button stopped it, not Esc (Hugh 200 on #3290).
+#[test]
+fn all_clear_says_the_stop_button_stopped_it() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let ctx = crate::app::tests::themed();
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.pick_position(Position::CrownDown);
+    let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..crate::app::tests::screen()
+        };
+        ctx.run(input, |ctx| app.panels(ctx))
+    };
+    frame(&mut app, Vec::new());
+    let out = frame(&mut app, Vec::new());
+    let at = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Stop  Esc" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .expect("Stop  Esc drawn");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(
+        &mut app,
+        vec![egui::Event::PointerMoved(at), button(true), button(false)],
+    );
+    release.store(true, Ordering::Relaxed);
+    let e = app.e_stop.as_mut().expect("the E-STOP");
+    e.open = true;
+    let when = e.at.clone();
+    let sheet = |app: &mut TimegrapherApp| {
+        ctx.run(crate::app::tests::screen(), |ctx| app.all_clear_dialog(ctx))
+    };
+    sheet(&mut app);
+    let shown = crate::app::tests::painted_text(&sheet(&mut app));
+    let want = format!(
+        "Stopped at {when} by the Stop button. Each stand stopped where it was and won't move \
+         until it's resumed. Untick any stand to keep it held."
+    );
+    assert!(shown.contains(&want), "{shown}");
 }

@@ -165,7 +165,9 @@ impl TimegrapherApp {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
-                    self.kind_icon(ui, i, c);
+                    // On its tinted header the icon is in the text colour,
+                    // not the station's, which fades into the tint (Hugh 205).
+                    self.kind_icon(ui, i, theme::pal(ui).text);
                     let dots_w = stations::swatches_w(ui);
                     let name_w = match beside {
                         true => ui.available_width() - dots_w - 12.0,

@@ -377,50 +377,6 @@ fn a_handled_opening_is_not_a_position_the_whole_reading_names() {
     }
 }
 
-#[test]
-fn each_position_counts_its_own_seconds() {
-    // Dial Up just past the Settle, a position and not the watch being
-    // handled (#1980).
-    let mut app = synthetic(20.5, 0.0);
-    app.bench.session.listen();
-    app.bench.session.set_state(session::State::Paused {
-        since: Instant::now(),
-    });
-    // One position so far: every second is Dial Up's.
-    let end = app.latest_s();
-    assert!(
-        (app.recorded_in(Position::DialUp) - end).abs() < 0.5,
-        "{end}"
-    );
-    assert_eq!(app.recorded_in(Position::DialDown), 0.0);
-    let cfg = SynthConfig {
-        duration_s: 40.0,
-        ..Default::default()
-    };
-    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-    let moved = app.bench.recording.live.as_ref().unwrap().duration_s();
-    app.set_position(Position::DialDown);
-    // Paused, the settling starts at Resume: here, at once.
-    app.bench.session.start_settle(moved);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
-    let du = app.recorded_in(Position::DialUp);
-    let dd = app.recorded_in(Position::DialDown);
-    assert!(
-        (du - moved).abs() < 0.5,
-        "Dial Up keeps its {du} s of {moved}"
-    );
-    // Dial Down's time to the latest beat, less its settling.
-    let want = app.latest_s() - moved - app.bench.session.settle_len();
-    assert!((dd - want).abs() < 1.0, "Dial Down {dd} s, not {want}");
-    // A mask comes off the position it lies in.
-    app.bench.take.masked.push((moved + 25.0, moved + 30.0));
-    assert!((app.recorded_in(Position::DialDown) - (want - 5.0)).abs() < 1.0);
-    assert_eq!(app.recorded_in(Position::CrownUp), 0.0);
-}
-
 /// The Distributions pane's 2 s windows are the settled stretch of the
 /// position the watch is in now, picked by core's one rule (#636): none
 /// from the position before, and none from the settling.

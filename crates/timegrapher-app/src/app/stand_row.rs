@@ -39,6 +39,20 @@ pub(crate) struct Stands {
     /// Each station's stand drawn at rest on its card in Settings
     /// (#3240), by the station's place; made when first drawn.
     pub(super) card_drawings: Vec<Option<super::stand_drawing::StandDrawing>>,
+    /// The Stand pane's drawing (#3286), made when first drawn.
+    pub(super) pane_drawing: Option<super::stand_drawing::StandDrawing>,
+    /// The Stand pane's stand, position and pose as last read from Set
+    /// Up's settings, so they are read once for each position.
+    pub(super) pane_pose: Option<(
+        timegrapher_core::stand::pairing::StandId,
+        super::position::Position,
+        Option<timegrapher_core::stand::setup::Pose>,
+    )>,
+    /// What each stand is doing, by its id ([`super::stand_turn::Motion`]).
+    pub(super) motions: std::collections::HashMap<
+        timegrapher_core::stand::pairing::StandId,
+        std::sync::Arc<super::stand_turn::Motion>,
+    >,
 }
 
 impl Default for Stands {
@@ -53,9 +67,15 @@ impl Default for Stands {
             pairing: Pairing::default(),
             set_up_again: None,
             card_drawings: Vec::new(),
+            pane_drawing: None,
+            pane_pose: None,
+            motions: Default::default(),
         }
     }
 }
+
+/// Why a stand the E-STOP holds can't be moved or set up (#3293).
+pub(super) const HELD_FIRST: &str = "Held by E-STOP: All Clear first";
 
 /// The width of the Stand menu.
 const STAND_MENU_W: f32 = 200.0;
@@ -95,10 +115,10 @@ impl TimegrapherApp {
         self.stands.finding = Some(rx);
     }
 
-    /// Take in a look that has finished; keep drawing while one runs. The
-    /// first time, list which kept stands are connected: that opens no
-    /// port.
-    pub(super) fn poll_stands(&mut self, ctx: &egui::Context) {
+    /// List which kept stands are connected, once: that opens no port.
+    /// At launch too, so the card and the Stand pane know a connected
+    /// stand without Settings opened first (Walter 254 on #3290).
+    pub(super) fn list_stands(&mut self) {
         if self.stands.connected.is_none() {
             let kept: Vec<StandId> = (self.stations.iter())
                 .filter_map(|s| s.stand.clone())
@@ -108,6 +128,26 @@ impl TimegrapherApp {
                 false => (self.stands.lister)(&kept),
             });
         }
+    }
+
+    /// Stand `id` listed afresh as `listed` (none if unplugged): the list
+    /// the card and the Stand pane read follows it, plugged in or out
+    /// since launch (Vernon 360 on #3290).
+    pub(super) fn stand_listed(&mut self, id: &StandId, listed: &[FoundStand]) {
+        let stands = match (&mut self.stands.found, &mut self.stands.connected) {
+            (Some(f), _) => &mut f.stands,
+            (None, Some(c)) => c,
+            (None, None) => return,
+        };
+        stands.retain(|s| s.id != *id);
+        stands.extend(listed.iter().filter(|s| s.id == *id).cloned());
+    }
+
+    /// Take in a look that has finished; keep drawing while one runs. The
+    /// first time, list which kept stands are connected
+    /// ([`Self::list_stands`]).
+    pub(super) fn poll_stands(&mut self, ctx: &egui::Context) {
+        self.list_stands();
         if let Some(rx) = &self.stands.finding {
             match rx.try_recv() {
                 Ok(found) => self.stands_found(found),
@@ -129,7 +169,7 @@ impl TimegrapherApp {
 
     /// The stand `id`, if it is connected: as the last look found it, or
     /// before any look, as the ports listed say.
-    fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
+    pub(super) fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
         let stands = match (&self.stands.found, &self.stands.connected) {
             (Some(f), _) => &f.stands,
             (None, Some(c)) => c,
@@ -140,7 +180,7 @@ impl TimegrapherApp {
 
     /// Whether the page knows which stands are connected: after a look,
     /// or once the ports are listed.
-    fn stands_known(&self) -> bool {
+    pub(super) fn stands_known(&self) -> bool {
         self.stands.found.is_some() || self.stands.connected.is_some()
     }
 
@@ -165,6 +205,9 @@ impl TimegrapherApp {
             (self.stations[i].stand.as_ref()).is_some_and(|id| self.found_stand(id).is_some());
         if !found {
             Some("Pick a stand that is connected".into())
+        } else if self.e_stop_holds(i) {
+            // Nothing moves a held stand until All Clear (#3293).
+            Some(HELD_FIRST.into())
         } else if self.station_listening(i) {
             Some(LISTENING.into())
         } else if let Some(w) = self.card_turning_words() {

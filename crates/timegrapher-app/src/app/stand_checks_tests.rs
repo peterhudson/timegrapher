@@ -161,3 +161,26 @@ fn finish_marks_the_stand_set_up_and_says_what_its_limits_miss() {
         .collect();
     assert_eq!(set_up, [true, false]);
 }
+
+/// The Stand pane's pose, kept from before Set Up ("Not known until Set
+/// Up"), is read again once Set Up finishes, not kept until the position
+/// changes (Norm 248 on #3290).
+#[test]
+fn finishing_set_up_makes_the_stand_pane_read_its_pose_again() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    app.stands.pane_pose = Some((sim_stand(1), app.shown_position(), None));
+    let (mut s, _asked, answer) = at_match();
+    s.id = Some(sim_stand(1));
+    s.step = Step::TryIt(3);
+    answer.send(Answer::Finished(Ok(Vec::new()))).unwrap();
+    app.stands.setup = Some(s);
+    let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+    let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+    assert_eq!(
+        app.stands.setup.as_ref().map(|s| s.step),
+        Some(Step::Finished)
+    );
+    assert!(app.stands.pane_pose.is_none(), "{:?}", app.stands.pane_pose);
+}

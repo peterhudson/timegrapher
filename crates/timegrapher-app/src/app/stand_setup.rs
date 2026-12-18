@@ -25,7 +25,6 @@
 
 use super::stand_drawing::{Pose, StandDrawing, Swing};
 use super::*;
-use crate::settings::Tape;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -162,7 +161,7 @@ pub(crate) struct StandSetup {
     /// 1's stand is outside its limits." (#3260).
     named: String,
     /// The station's icon and colour, before its name (#3225).
-    mark: Option<(theme::Icon, Tape)>,
+    mark: Option<super::stations::Mark>,
     /// The stand, once Set Up opened it.
     id: Option<StandId>,
     servos: Option<[u8; 2]>,
@@ -655,11 +654,25 @@ impl TimegrapherApp {
         if self.set_up_refused(i).is_some() {
             return;
         }
+        self.open_set_up(ctx, i);
+    }
+
+    /// All Clear's Set Up… on a row whose stand isn't known: the one way
+    /// to set up a stand the E-STOP holds, so it can be resumed. It stays
+    /// held; the sheet reads it back as Set Up closes (Hugh 200 on #3290).
+    pub(super) fn set_up_held_stand(&mut self, ctx: &egui::Context, i: usize) {
+        let refused = self.set_up_refused(i);
+        if refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
+            self.open_set_up(ctx, i);
+        }
+    }
+
+    fn open_set_up(&mut self, ctx: &egui::Context, i: usize) {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
-        s.mark = Some((self.station_icon(i), self.station_tape(i)));
+        s.mark = Some(self.station_mark(i));
         self.stands.setup = Some(s);
     }
 
@@ -702,6 +715,9 @@ impl TimegrapherApp {
         for f in found.chain(listed).filter(|f| f.id == *id) {
             f.set_up = set_up;
         }
+        // The Stand pane reads its pose again from the new Set Up (Norm
+        // 248 on #3290).
+        self.stands.pane_pose = None;
     }
 
     /// Set Up, over the whole window, while open.
@@ -778,10 +794,6 @@ impl TimegrapherApp {
     }
 }
 
-/// The station's icon in the header: 18 pt beside the 20 pt "Set Up",
-/// as on a station's group title in Settings (the tab's is 14 pt).
-const MARK: f32 = 18.0;
-
 /// Below this width the step bar says "Step 2 of 3", and Match puts its
 /// words under the drawing.
 const NARROW: f32 = theme::SHEET_NARROW;
@@ -800,9 +812,8 @@ fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
     let row = egui::Layout::left_to_right(egui::Align::Center);
     ui.allocate_ui_with_layout(Vec2::new(w, 34.0), row, |ui| {
         ui.label(RichText::new("Set Up").font(theme::semibold(20.0)));
-        if let Some((icon, t)) = s.mark {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(MARK), egui::Sense::hover());
-            crate::icons::draw(ui.painter(), rect, icon, super::stations::tape(ui, t));
+        if let Some(m) = s.mark {
+            super::stations::mark(ui, m);
         }
         ui.label(RichText::new(&s.title).size(16.0).color(pal.text));
         let steps: &[&str] = match s.differently {

@@ -1183,6 +1183,12 @@ fn a_run_down_counts_no_beat_before_the_stand_arrives() {
         (b.app.bench.test.reserve.as_ref()).is_some_and(|t| t.first_turn.is_some()),
         "still waiting for the stand"
     );
+    // The card and the Stand pane say the stand turns (Vernon 360 on
+    // #3290).
+    assert_eq!(
+        b.app.stand_doing(),
+        Some(crate::app::position_card::StandDoing::Turning)
+    );
     release.store(true, Ordering::Relaxed);
     hear_run(&mut b, 15, 0, T0);
     // Arrived: the wait is over and the Info says where the run is.
