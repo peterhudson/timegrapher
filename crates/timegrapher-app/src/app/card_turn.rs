@@ -161,7 +161,8 @@ impl TimegrapherApp {
 
     /// The stretches the strip hatches as masked: the take's, and the
     /// card's stand's turn under way, from its start to what is heard
-    /// now (#3265).
+    /// now (#3265), and an E-STOP's hold, joined where they meet: one
+    /// hatch, one "Masked" (#3296).
     pub(super) fn masked_drawn(&self) -> Vec<(f64, f64)> {
         self.masked_drawn_at(self.heard_now())
     }
@@ -174,7 +175,8 @@ impl TimegrapherApp {
             v.extend((now > from).then_some((from, now)));
         }
         v.extend(self.e_stop_masked());
-        v
+        let spans: Vec<[f64; 2]> = v.iter().map(|&(a, b)| [a, b]).collect();
+        timegrapher_core::session::masked_spans(&spans)
     }
 
     /// [`Self::follow_card_turn`] at `now` in the take's sound.
