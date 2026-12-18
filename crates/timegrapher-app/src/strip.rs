@@ -453,17 +453,25 @@ fn along_rect(
 }
 
 /// When the settling that began the stretch from `a` to `b` ends: the
-/// end of those in `settles` running on from its start, else its start.
-/// A settling that began before it counts: a move made while the last one
-/// still settled starts its own, which the settlings merge into one with
-/// the last's (#1942), and the beats it holds back are this stretch's. One
-/// begun later in it, as an E-STOP's, doesn't: the time before it is the
-/// position's (Walter 255 on #3292).
+/// end of the last of those in `settles` running on from its start, else
+/// its start. A settling that began before it counts: a move made while
+/// the last one still settled starts its own, which the settlings merge
+/// into one with the last's (#1942), and the beats it holds back are this
+/// stretch's. The band runs on through time a test didn't use, to a
+/// Resume's or Restart's settle, but not across time it measured, as
+/// before an E-STOP's settle (Walter 255, Vernon 362 on #3292).
 fn settled_from(a: f64, b: f64, settles: &[(f64, f64, &str)]) -> f64 {
-    settles
-        .iter()
-        .filter(|s| s.0 < b && s.2 == SETTLING)
-        .fold(a, |to, s| if s.0 <= to { to.max(s.1.min(b)) } else { to })
+    let (mut reach, mut settled) = (a, a);
+    for s in settles.iter().filter(|s| s.0 < b && s.1 > a) {
+        if s.0 > reach {
+            break;
+        }
+        reach = reach.max(s.1);
+        if s.2 == SETTLING {
+            settled = settled.max(s.1.min(b));
+        }
+    }
+    settled
 }
 
 /// The track's strength at `t` in a stretch settled from `settled`: solid
@@ -2733,6 +2741,15 @@ mod tests {
         // position's (Walter 255 on #3292).
         let held = [(0.0, 20.0, SETTLING), (43.0, 80.0, SETTLING)];
         assert_eq!(settled_from(0.0, 100.0, &held), 20.0);
+        // A Pause and Resume's settle, across the time not used, is still
+        // the band's (Vernon 362 on #3292).
+        let not_used = crate::guided::NOT_USED;
+        let resumed = [
+            (0.0, 20.0, SETTLING),
+            (20.0, 60.0, not_used),
+            (60.0, 80.0, SETTLING),
+        ];
+        assert_eq!(settle_band(0.0, 200.0, &resumed), Some((0.0, 80.0)));
     }
 
     /// The strip's input after a wheel turn with `modifiers` over it.
