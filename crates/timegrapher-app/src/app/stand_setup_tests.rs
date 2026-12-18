@@ -659,11 +659,17 @@ fn each_step_says_what_to_do() {
             "Silver tube upright",
             "Dial toward you, 12 at the top",
             "Tilt cable not wrapped round anything",
-            "Hold an arrow to move it. Let go to stop.",
-            "Keys:  ← →  turn    ↑ ↓  tilt",
             "Turn on its dial",
-            "Clamp away from you",
-            "Clamp toward you",
+            "Anticlockwise",
+            "Clockwise",
+            "Tilt the clamp",
+            "Clamp Away From You",
+            "Clamp Toward You",
+            "Step",
+            "0.1°",
+            "1°",
+            "10°",
+            "Tap to move a step, hold to keep moving. Keys: ← → turn, ↑ ↓ tilt, Space stops.",
             "For a perfect match, lay a phone level on the cradle.",
             "It Looks Like This",
         ],
@@ -724,18 +730,16 @@ fn drawing_rect(out: &egui::FullOutput) -> egui::Rect {
     best
 }
 
-/// Hugh 193 on #3234: at 1000 and 800 Match's handles leave the layout
-/// alone: the phone-level line lies under the drawing, and no word of
-/// the column or of the words under it touches the drawing; the
-/// handles' own words lie on it.
+/// #3308: at 2560, 1000 and 800 Match's drawing has nothing on it: the
+/// phone-level line lies under it, and no word or button of the jog pad
+/// or the column touches it.
 #[test]
-fn match_words_keep_off_the_drawing_at_1000_and_800() {
-    let on = [
-        "Turn on its dial",
-        "Clamp away from you",
-        "Clamp toward you",
-    ];
-    for size in [Vec2::new(1000.0, 700.0), Vec2::new(800.0, 600.0)] {
+fn nothing_lies_on_matchs_drawing() {
+    for size in [
+        Vec2::new(2560.0, 1440.0),
+        Vec2::new(1000.0, 700.0),
+        Vec2::new(800.0, 600.0),
+    ] {
         let ctx = themed();
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let (s, _asked, _answer) = at_match();
@@ -752,11 +756,8 @@ fn match_words_keep_off_the_drawing_at_1000_and_800() {
         let out = out.unwrap();
         let drawn = drawing_rect(&out);
         assert!(drawn.width() > 300.0, "{size:?}: the drawing is {drawn:?}");
-        // A handle is a button with no words.
         for (t, r) in texts(&out).into_iter().filter(|(t, _)| !t.is_empty()) {
-            if on.contains(&t.as_str()) {
-                assert!(drawn.contains_rect(r), "{size:?}: {t} on the drawing");
-            } else if t.starts_with("For a perfect match") {
+            if t.starts_with("For a perfect match") {
                 assert!(r.top() >= drawn.bottom(), "{size:?}: {t} under {drawn:?}");
             } else {
                 assert!(!drawn.intersects(r), "{size:?}: {t} at {r:?} on {drawn:?}");
@@ -765,21 +766,41 @@ fn match_words_keep_off_the_drawing_at_1000_and_800() {
     }
 }
 
-/// Hugh 193 on #3234: each turning arrow's head points the way its arc
-/// ends moving: clockwise and anticlockwise both end going up.
+/// #3308: a tap moves the step picked, 1° until one is; the step picked
+/// is kept for the next Set Up while the app runs.
 #[test]
-fn each_turn_arrows_head_points_along_its_arc() {
-    let c = egui::pos2(50.0, 50.0);
-    for way in [1.0, -1.0] {
-        let (arc, [a, tip, b]) = pictures::turn_arrow(c, 10.0, way);
-        let end = arc[arc.len() - 1];
-        let travel = end - arc[arc.len() - 2];
-        assert!((tip - end).dot(travel) > 0.0, "way {way}: the tip leads");
-        assert!(tip.y < end.y, "way {way}: the arc ends going up");
-        assert!((a - end).dot(travel).abs() < 0.01 && (b - end).dot(travel).abs() < 0.01);
-        // Clockwise as seen ends at 9 o'clock, anticlockwise at 3.
-        assert_eq!(end.x < c.x, way > 0.0, "way {way} ends at {end:?}");
+fn a_tap_moves_the_step_picked() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (s, asked, answer) = at_match();
+    app.stands.setup = Some(s);
+    let mut out = (0..3)
+        .map(|k| at(&mut app, &ctx, -0.3 + 0.1 * f64::from(k), vec![]))
+        .last()
+        .unwrap();
+    let mut time = 0.0;
+    let mut tap = |app: &mut TimegrapherApp, words: &str, out: &egui::FullOutput| {
+        let p = spot(out, words);
+        time += 0.1;
+        at(app, &ctx, time, vec![egui::Event::PointerMoved(p)]);
+        time += 0.1;
+        at(app, &ctx, time, vec![button(p, true), button(p, false)])
+    };
+    let clockwise = |deg: f64| Ask::Hold {
+        role: Role::Rotation,
+        step_deg: deg,
+    };
+    out = tap(&mut app, "Clockwise", &out);
+    assert_eq!(asks(&asked), vec![clockwise(TAP_DEG)]);
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    for (words, deg) in [("0.1°", 0.1), ("10°", 10.0)] {
+        out = tap(&mut app, words, &out);
+        out = tap(&mut app, "Clockwise", &out);
+        assert_eq!(asks(&asked), vec![clockwise(deg)], "{words}");
+        answer.send(Answer::Done(Ok(()))).unwrap();
     }
+    let kept: Option<f64> = ctx.data(|d| d.get_temp(egui::Id::new("set up tap step")));
+    assert_eq!(kept, Some(10.0));
 }
 
 /// Hugh 193 on #3234: the pictures swing out and back over the whole
