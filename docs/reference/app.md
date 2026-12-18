@@ -890,10 +890,14 @@ it says "Wind the watch fully, put it in the clamp, then Start Plan on the
 Listen card.". A step waiting on its Until says so under its row, with
 **Continue** for Until Continue (also on the status bar). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
-plan, up to three across from 700 points each, then a **New Plan** tile.
+plan, 700 points wide, up to three across and centred (one card takes
+the width below that), then a **New Plan** tile.
 A card has the plan's name (changed in place, refused if another plan has
-it), **Duplicate** and **Delete** (asking first), a row per step (its
-kind, its setting, its Settle and Each Position, ↑, ↓ and **Remove**) and
+it), **Duplicate** and **Delete** (asking first), two lines per step
+(its number, kind and setting, with ↑, ↓ and × at the right, × greyed on
+a plan's only step; then, under the kind, a Cycle's Until and its number
+or note, Settle and Each Position, Settle and Each Position going under
+the Until together where the card is too narrow) and
 **Add Step**; every change is kept at once. Steps: **Positions Test** at
 **Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
 one and no Full Wind Positions Test before it is kept but can't start);

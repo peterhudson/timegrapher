@@ -141,7 +141,7 @@ fn each_default() -> f64 {
 /// A plan kept before #3272 loads its Hold a Position steps as a Cycle of
 /// that one position, for their time or until 24 h after winding, and its
 /// Run Down steps as a Cycle until the watch stops. Those steps kept no
-/// Settle and Each Position ([`Step::untimed`]): the app gives them its
+/// Settle and Each Position: the app gives them its
 /// own as it loads them ([`Plan::fill_timings`]), as they ran before.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -330,8 +330,9 @@ impl Step {
 
     /// Whether the step keeps no Settle and Each Position of its own: one
     /// kept before #3272, which ran with the app's ([`Plan::fill_timings`];
-    /// Felix 64 on #3281).
-    pub fn untimed(&self) -> bool {
+    /// Felix 64 on #3281). Tests read it; the app only fills them.
+    #[cfg(test)]
+    pub(crate) fn untimed(&self) -> bool {
         let (Step::PositionsTest {
             settle_s, each_s, ..
         }
@@ -501,13 +502,11 @@ impl Plan {
     /// The plan with the app's Settle and Each Position, `settle_s` and
     /// `each_s`, on each step that keeps none of its own: a step kept
     /// before #3272 ran with the app's, so goes on doing so (Felix 64 on
-    /// #3281). True when a step took them.
-    pub fn fill_timings(&mut self, settle_s: f64, each_s: f64) -> bool {
-        let untimed = self.steps.iter().any(Step::untimed);
+    /// #3281).
+    pub fn fill_timings(&mut self, settle_s: f64, each_s: f64) {
         for s in &mut self.steps {
             s.fill_timings(settle_s, each_s);
         }
-        untimed
     }
 
     /// Whether step `i` comes after a Cycle until it stops, so never

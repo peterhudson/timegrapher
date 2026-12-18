@@ -388,7 +388,7 @@ fn sheet_body(
                         .wrap(),
                     );
                 });
-                if let Some(a) = row_buttons(ui, i, n, ("stop", "list"), "Remove") {
+                if let Some(a) = row_buttons(ui, (i, n, 0), ("stop", "list"), "Remove") {
                     asked = Some((i, a));
                 }
                 ui.end_row();

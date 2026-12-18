@@ -7,6 +7,7 @@
 use super::*;
 use crate::app::tests::themed;
 use timegrapher_core::plan::{words, Plan, RunDownPositions, Step, Wind};
+use timegrapher_core::session::Position as CorePosition;
 use timegrapher_core::stand::pairing::StandId;
 
 /// A scratch settings folder of its own for each test.
@@ -225,6 +226,18 @@ fn a_cards_rows_move_take_out_and_add_steps() {
     assert_eq!(kinds(&steps)[0], "Dynamic Poise");
     assert_eq!(kinds(&steps)[4], "Cycle");
     plan_cards::ask_rows(&mut steps, 2, plan_cards::RowAsk::Remove);
+    // A plan's only step has its × greyed: a plan keeps one (Vernon 357).
+    assert!(plan_cards::row_can_go(2, 1));
+    assert!(!plan_cards::row_can_go(1, 1));
+    // A Cycle through the Positions Test's list reads verticals only
+    // where the list has one (Vernon 357).
+    let through_list = Step::cycle(RunDownPositions::CycleList, plan::Until::Stops);
+    let flat = [CorePosition::CH, CorePosition::CB];
+    assert!(!plan_cards::verticals_of(&through_list, &flat));
+    assert!(plan_cards::verticals_of(
+        &through_list,
+        &[CorePosition::CH, CorePosition::H6]
+    ));
     assert_eq!(
         kinds(&steps),
         ["Dynamic Poise", "Positions Test", "Positions Test", "Cycle"]
@@ -512,6 +525,9 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
     assert_eq!(plan_cards::plan_columns(1440.0), 2);
     assert_eq!(plan_cards::plan_columns(960.0), 1);
     assert_eq!(plan_cards::plan_columns(760.0), 1);
+    // Side by side, cards are 700 pt; alone, one takes the width.
+    assert_eq!(plan_cards::card_width(2500.0, 3), 700.0);
+    assert_eq!(plan_cards::card_width(950.0, 1), 950.0);
     let mut app = app_with("page", &[morning()]);
     for w in [2560.0, 1000.0, 800.0] {
         let texts = drawn_by(&mut app, w, |app, ui| app.plans_page(ui));
@@ -523,6 +539,39 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
         find(&texts, "Each Stop");
         find(&texts, "until it stops");
         let new_plan = *find(&texts, "New Plan");
+        // Every step two lines (Hugh 199): its Settle and Each on the
+        // line under its kind, never on the kind's line or a third.
+        let lines = |words: &[&str]| -> Vec<egui::Rect> {
+            let mut r: Vec<_> = (texts.iter())
+                .filter(|(t, _)| words.contains(&t.as_str()))
+                .map(|(_, r)| *r)
+                .collect();
+            r.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            r
+        };
+        let kinds = lines(&["Positions Test", "Dynamic Poise", "Cycle"]);
+        let settles = lines(&["Settle"]);
+        let eaches = lines(&["Each Position", "Each Stop"]);
+        assert_eq!((kinds.len(), settles.len(), eaches.len()), (5, 5, 5), "{w}");
+        for k in 0..5 {
+            let line2 = settles[k];
+            assert!(
+                line2.top() >= kinds[k].bottom(),
+                "{w}: step {k} Settle on line 1"
+            );
+            assert!(
+                kinds
+                    .get(k + 1)
+                    .is_none_or(|next| line2.bottom() <= next.top()),
+                "{w}: step {k} Settle past its row"
+            );
+            assert!(
+                (eaches[k].center().y - line2.center().y).abs() < 1.0,
+                "{w}: step {k} Each not beside Settle: {texts:?}"
+            );
+        }
+        // A Cycle's positions don't say Cycle again.
+        find(&texts, "DU DD CD CL CU CR");
         // Every text inside the window.
         for (t, r) in &texts {
             assert!(r.right() <= w + 0.5, "{w}: {t} at {r:?}");

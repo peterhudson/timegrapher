@@ -295,6 +295,21 @@ pub fn positions_line(positions: &RunDownPositions, names: PositionNames) -> Str
     }
 }
 
+/// A Cycle row's positions menu item on a plan card, in `names`: the
+/// row's kind already says Cycle, so this doesn't (Hugh 199 on #3287):
+/// "DU DD CD CL CU CR", "The Positions Test's List", "Current Position
+/// Only", one position, or the set chosen.
+pub fn cycle_positions(positions: &RunDownPositions, names: PositionNames) -> String {
+    let line = positions_line(positions, names);
+    match positions {
+        RunDownPositions::CycleList => "The Positions Test's List".into(),
+        RunDownPositions::CycleSix | RunDownPositions::Chosen(_) => {
+            line.trim_start_matches("Cycle ").to_string()
+        }
+        RunDownPositions::Current | RunDownPositions::One(_) => line,
+    }
+}
+
 /// The Power Reserve pane's Positions menu's last item: it opens the
 /// Choose Positions sheet (#3062 spec, pick 2A).
 pub const CHOOSE_POSITIONS: &str = "Choose Positions\u{2026}";
@@ -543,7 +558,8 @@ pub fn waiting(
 ) -> Option<String> {
     let step = run.plan.steps.get(i)?;
     let rec = run.steps.get(i)?;
-    if rec.began.is_none() || rec.ended.is_some() {
+    // A stopped run waits for nothing (Walter 251 on #3287).
+    if rec.began.is_none() || rec.ended.is_some() || run.stopped.is_some() {
         return None;
     }
     let Step::Cycle { until: u, note, .. } = step else {

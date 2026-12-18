@@ -524,6 +524,10 @@ fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
         words::waiting(&run, 0, &[], now, n).as_deref(),
         Some("Step 1 waits: no whole visit read yet, Poise starts at 190°")
     );
+    // A stopped run waits for nothing (Walter 251).
+    let mut stopped = run.clone();
+    stopped.stopped = Some("2026-12-10T12:00:00.000Z".into());
+    assert_eq!(words::waiting(&stopped, 0, &[], now, n), None);
     let ends = run_at(
         vec![cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 })],
         0,
@@ -874,14 +878,14 @@ fn old_steps_take_the_apps_timings_and_a_steps_own_are_kept() {
         {"kind":"dynamic-poise","stops":8,"settle_s":10,"each_s":30}]}"#;
     let mut plan: Plan = serde_json::from_str(text).unwrap();
     assert_eq!(plan.steps.iter().filter(|s| s.untimed()).count(), 2);
-    assert!(plan.fill_timings(25.0, 90.0));
+    plan.fill_timings(25.0, 90.0);
     let got: Vec<(f64, f64)> = plan.steps.iter().map(Step::timings).collect();
     assert_eq!(got, [(25.0, 90.0), (25.0, 90.0), (10.0, 30.0)]);
     assert!(!plan.steps.iter().any(Step::untimed));
-    // Kept, they keep them; a plan with nothing to fill says so.
+    // Kept, they keep them; filling again changes nothing.
     let again: Plan = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
     assert_eq!(again, plan);
-    assert!(!plan.fill_timings(5.0, 5.0));
+    plan.fill_timings(5.0, 5.0);
     assert_eq!(plan.steps[0].timings(), (25.0, 90.0));
 }
 
@@ -920,6 +924,30 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
     assert_eq!(words::until_unit(now), Some("° from full wind"));
     assert_eq!(now.with_value(65.0), Until::FallenBy { deg: 65.0 });
     assert_eq!(now.value_range(), Some(1.0..=360.0));
+    let names = PositionNames::Crown;
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::CycleSix, names),
+        "DU DD CD CL CU CR"
+    );
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::CycleList, names),
+        "The Positions Test's List"
+    );
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::Current, names),
+        "Current Position Only"
+    );
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::One("CL".into()), names),
+        "CL"
+    );
+    assert_eq!(
+        words::cycle_positions(
+            &RunDownPositions::Chosen(vec!["DU".into(), "CU".into()]),
+            names
+        ),
+        "DU CU"
+    );
     assert_eq!(
         Until::HoursAfterWind { h: 24.0 }.value_range(),
         Some(0.1..=1000.0)

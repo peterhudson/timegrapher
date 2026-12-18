@@ -1,6 +1,6 @@
 # 20d. Test Plans
 
-![The Test Plan pane with a plan of four steps set up on a clear Bench, before Start Plan, marks 1 to 7](images/test-plan.png)
+![The Test Plan pane with a plan of four steps set up on a clear Bench, before Start Plan, marks 1 to 6](images/test-plan.png)
 
 **What it shows:** a **test plan**, several tests one after another on a
 motorised stand, and where each step stands: done, under way, due, or
@@ -23,17 +23,16 @@ menu, hidden until you show it.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Plan** | Picks the plan, from the plans kept on this computer. **Edit Plans…** opens Settings › Test Plans (below). | Plans are kept for the whole app, so one plan runs on any watch. |
-| 2 | *(removed)* | Edit Steps… and its sheet are gone: plans are made and changed in Settings. | |
-| 3 | **New Test** | Sets the plan up on a clear Bench and starts nothing. **Cancel Test** takes its place until the plan starts. | To get ready: then press **Start Plan**. |
-| 4 | **?** | What the pane shows, in short. | |
+| 2 | **New Test** | Sets the plan up on a clear Bench and starts nothing. **Cancel Test** takes its place until the plan starts. | To get ready: then press **Start Plan**. |
+| 3 | **?** | What the pane shows, in short. | |
 
 ## The Steps
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 5 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." |
-| 6 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
-| 7 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. Greyed here, because no watch is picked. |
+| 4 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." |
+| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
+| 6 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. Greyed here, because no watch is picked. |
 
 ## Making a Plan
 
@@ -46,9 +45,11 @@ one under another in a narrow one. Every change is kept at once.
 - **The card's header** holds the plan's name, which you can type over
   (two plans can't share a name), and a line such as "6 steps · ends
   when the watch stops".
-- **Each step's row** has its number, its kind, its settings, its own
-  **Settle** and **Each Position** (a Dynamic Poise's **Each Stop**),
-  then **↑**, **↓** and **×** to move it or take it out. A new step
+- **Each step** has two lines. The first has its number, its kind and
+  its setting, then **↑**, **↓** and **×** to move it or take it out (a
+  plan keeps at least one step). The second has a Cycle's Until and its
+  number, then the step's own **Settle** and **Each Position** (a
+  Dynamic Poise's **Each Stop**). A new step
   copies the app's Settle and Each Position; after that it keeps its own,
   and the plan never reads the app's while it runs.
 - **Add Step** adds a step at the end; **Duplicate** keeps a copy of the

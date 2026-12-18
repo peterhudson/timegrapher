@@ -81,7 +81,7 @@ pub(super) struct Running {
     pub(super) reads: Vec<plan::until::Read>,
     /// The Cycle under way's: its step, how many spans they were read
     /// from, and the reads, made again only when a span is added.
-    pub(super) live_reads: Option<(usize, usize, Vec<plan::until::Read>)>,
+    pub(super) live_reads: Option<(super::plan_reads::LiveKey, Vec<plan::until::Read>)>,
     /// Continue pressed on the Cycle step until Continue under way.
     continued: Option<usize>,
 }
@@ -969,7 +969,7 @@ impl TimegrapherApp {
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
         let r = self.bench.test.plan_run.as_ref()?;
         let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())?;
-        let live = r.live_reads.as_ref().map(|(_, _, v)| v.as_slice());
+        let live = r.live_reads.as_ref().map(|(_, v)| v.as_slice());
         let reads: Vec<_> = r.reads.iter().chain(live.unwrap_or(&[])).copied().collect();
         let names = self.position_names;
         let words = plan::words::waiting(&r.run, i, &reads, plan_clock(), names)?;

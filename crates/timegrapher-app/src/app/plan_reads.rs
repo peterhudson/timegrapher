@@ -8,6 +8,12 @@ use super::*;
 use timegrapher_core::plan::{until, Step};
 use timegrapher_core::session::Position as CorePosition;
 
+/// What the Cycle under way's reads were made from: its step, how many
+/// spans it had closed, and the take's masks then. A mask added later
+/// changes a closed visit's figure, so the reads are made again (Vernon
+/// 357).
+pub(super) type LiveKey = (usize, usize, Vec<(f64, f64)>);
+
 impl TimegrapherApp {
     /// The reads of the plan running on this bench at `now`: those of the
     /// steps ended, then the Cycle under way's whole visits so far.
@@ -16,7 +22,7 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_ref() else {
             return Vec::new();
         };
-        let live = r.live_reads.as_ref().map(|(_, _, v)| v.as_slice());
+        let live = r.live_reads.as_ref().map(|(_, v)| v.as_slice());
         r.reads.iter().chain(live.unwrap_or(&[])).copied().collect()
     }
 
@@ -33,20 +39,17 @@ impl TimegrapherApp {
             return;
         };
         let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, t.now_s);
+        let key: LiveKey = (i, spans.len(), self.bench.take.masked.clone());
         let made = (self.bench.test.plan_run.as_ref())
             .and_then(|r| r.live_reads.as_ref())
-            .is_some_and(|(s, n, _)| *s == i && *n == spans.len());
+            .is_some_and(|(k, _)| *k == key);
         if made {
             return;
         }
         let at_unix = |x: f64| now - (t.now_s - x);
-        let Some(log) =
-            (self.bench.recording.live.as_ref()).and_then(|l| steady::log_of_at(l, t.bph))
-        else {
+        let Some((log, clock, breaks)) = self.reserve_inputs() else {
             return;
         };
-        let clock = self.reading_clock(log.duration_s);
-        let breaks = steady::reading_breaks(Vec::new(), &log);
         let masked = &self.bench.take.masked;
         let reads: Vec<until::Read> = (spans.iter())
             .filter_map(|s| {
@@ -65,7 +68,7 @@ impl TimegrapherApp {
             })
             .collect();
         if let Some(r) = self.bench.test.plan_run.as_mut() {
-            r.live_reads = Some((i, spans.len(), reads));
+            r.live_reads = Some((key, reads));
         }
     }
 
@@ -94,7 +97,7 @@ impl TimegrapherApp {
                     let heard = self.heard_s();
                     let at_unix = |x: f64| now - (heard - x);
                     let settle = g.settle_s;
-                    (g.spans().iter().zip(g.readings_so_far()))
+                    (g.stretches().iter().zip(g.readings_so_far()))
                         .map(|(&(_, from, to), reading)| until::Read {
                             step: i,
                             position: reading.position,
@@ -112,8 +115,8 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
-        let live = r.live_reads.take().filter(|(s, _, _)| *s == i);
-        r.reads.extend(live.map(|(_, _, v)| v).unwrap_or_default());
+        let live = r.live_reads.take().filter(|((s, _, _), _)| *s == i);
+        r.reads.extend(live.map(|(_, v)| v).unwrap_or_default());
         r.reads.extend(tested);
     }
 

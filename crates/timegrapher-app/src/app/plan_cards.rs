@@ -31,10 +31,11 @@ const NAME_PT: f32 = 19.0;
 const KIND_W: f32 = 130.0;
 const SETTING_W: f32 = 120.0;
 const POSITIONS_W: f32 = 150.0;
-const UNTIL_W: f32 = 190.0;
-const NUMBER_W: f32 = 48.0;
+/// A step's number, and line 2's indent under the kind menu.
+const ROW_NUMBER_W: f32 = 12.0;
+const NUMBER_W: f32 = 40.0;
 const NOTE_W: f32 = 170.0;
-const TIMING_W: f32 = 44.0;
+const TIMING_W: f32 = 48.0;
 
 /// The plan name field's hover, and why an empty one isn't kept.
 const NAME_HINT: &str = "The plan's name, as the Test Plan pane's Plan menu lists it";
@@ -101,12 +102,14 @@ impl TimegrapherApp {
         };
         let room = ui.available_width();
         let cols = plan_columns(room);
-        let w = (room - CARD_GAP * (cols - 1) as f32) / cols as f32;
+        let w = card_width(room, cols);
+        let lead = ((room - cols as f32 * w - CARD_GAP * (cols - 1) as f32) / 2.0).max(0.0);
         let cells: Vec<Option<&Plan>> = plans.iter().map(Some).chain([None]).collect();
         let mut asked = None;
         let mut new_plan = false;
         for (row, cells) in cells.chunks(cols).enumerate() {
             ui.horizontal_top(|ui| {
+                ui.add_space(lead);
                 ui.spacing_mut().item_spacing.x = CARD_GAP;
                 for (k, cell) in cells.iter().enumerate() {
                     ui.vertical(|ui| {
@@ -232,6 +235,15 @@ impl TimegrapherApp {
 pub(super) fn plan_columns(room: f32) -> usize {
     let fit = ((room + CARD_GAP) / (PLAN_CARD_W + CARD_GAP)).floor() as usize;
     fit.clamp(1, MOST_COLUMNS)
+}
+
+/// A card's width across `room` in `cols` columns: one card takes the
+/// width; side by side, each is 700 pt and the row is centred (Hugh 199).
+pub(super) fn card_width(room: f32, cols: usize) -> f32 {
+    if cols <= 1 {
+        return room;
+    }
+    PLAN_CARD_W.min((room - CARD_GAP * (cols - 1) as f32) / cols as f32)
 }
 
 /// What every card reads: position names, the app's timings for a step
@@ -430,9 +442,11 @@ fn card_foot(
     asked
 }
 
-/// Step row `(c, i)`: its menus and fields, which change `step`, wrapping
-/// when the card is narrow, its ↑ ↓ × at the right; then any line core
-/// has for it. Gives the button pressed.
+/// Step row `(c, i)`, two lines (Hugh 199): its number, kind and setting
+/// with ↑ ↓ × at the right; then, under the kind, a Cycle's Until and
+/// its number or note, Settle and Each Position, wrapping only between
+/// them on a card too narrow. Then any line core has for it. Gives the
+/// button pressed.
 fn step_row(
     ui: &mut egui::Ui,
     (c, i): (usize, usize),
@@ -445,18 +459,42 @@ fn step_row(
     let mut asked = None;
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            asked = row_buttons(ui, i, n, ("step", "plan"), "×");
-            ui.with_layout(
-                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
-                |ui| {
-                    ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
-                    step_kind_menu(ui, (c, i), step, ctx.timings);
-                    step_setting_menus(ui, (c, i), step, ctx.names);
-                    timing_fields(ui, (c, i), step);
-                },
-            );
+            asked = row_buttons(ui, (i, n, 1), ("step", "plan"), "×");
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let number = RichText::new(format!("{}", i + 1)).color(pal.text_secondary);
+                ui.add_sized(
+                    [ROW_NUMBER_W, ui.spacing().interact_size.y],
+                    egui::Label::new(number),
+                );
+                step_kind_menu(ui, (c, i), step, ctx.timings);
+                step_setting_menu(ui, (c, i), step, ctx.names);
+            });
         });
     });
+    // Line 2 is one line where Settle and Each Position fit after the
+    // Until; else they go under it, together. Their width is the one
+    // drawn last frame (a first guess before that).
+    let timings_id = egui::Id::new(("plan step timings width", c, i));
+    let timings_w =
+        (ui.data(|d| d.get_temp::<f32>(timings_id))).unwrap_or_else(|| timings_width(ui, step));
+    let verticals = verticals_of(step, &ctx.list);
+    let mut under = false;
+    ui.horizontal(|ui| {
+        ui.add_space(ROW_NUMBER_W + ui.spacing().item_spacing.x);
+        if let Step::Cycle { until, note, .. } = step {
+            until_group(ui, (c, i), until, note, verticals);
+        }
+        under = ui.available_width() < timings_w;
+        if !under {
+            drawn_timings(ui, (c, i), step, timings_id);
+        }
+    });
+    if under {
+        ui.horizontal(|ui| {
+            ui.add_space(ROW_NUMBER_W + ui.spacing().item_spacing.x);
+            drawn_timings(ui, (c, i), step, timings_id);
+        });
+    }
     for line in row_lines(plan, i, ctx) {
         ui.add(
             egui::Label::new(
@@ -468,6 +506,23 @@ fn step_row(
         );
     }
     asked
+}
+
+/// [`timing_fields`], its drawn width kept under `id` for the next frame.
+fn drawn_timings(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step, id: egui::Id) {
+    let from = ui.cursor().min.x;
+    timing_fields(ui, (c, i), step);
+    let w = ui.cursor().min.x - from;
+    ui.data_mut(|d| d.insert_temp(id, w));
+}
+
+/// Whether a Cycle `step`'s Until reads verticals (its menu's words),
+/// its positions read with the Positions Test's `list` (Vernon 357).
+pub(super) fn verticals_of(step: &Step, list: &[CorePosition]) -> bool {
+    let Step::Cycle { positions, .. } = step else {
+        return false;
+    };
+    plan::until::reads_verticals(&positions.positions(CorePosition::CH, list))
 }
 
 /// The lines core has under step `i`: a 24 Hours After step's, and a
@@ -483,11 +538,7 @@ fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
 /// fields, seconds.
 fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
     let (mut settle, mut each) = step.timings();
-    let each_name = match step {
-        Step::DynamicPoise { .. } => "Each Stop",
-        _ => "Each Position",
-    };
-    keep_together(ui, "Settle", TIMING_W);
+    let each_name = each_name(step);
     ui.label("Settle");
     let a = fields::entry(
         ui,
@@ -497,7 +548,6 @@ fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
         &DURATION,
         TIMING_W,
     );
-    keep_together(ui, each_name, TIMING_W);
     ui.label(each_name);
     let b = fields::entry(
         ui,
@@ -510,6 +560,22 @@ fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
     if a || b {
         *step = step.clone().timed(settle, each);
     }
+}
+
+/// The name of a step's time in each position: Each Stop for a Dynamic
+/// Poise.
+fn each_name(step: &Step) -> &'static str {
+    match step {
+        Step::DynamicPoise { .. } => "Each Stop",
+        _ => "Each Position",
+    }
+}
+
+/// How wide Settle and Each Position are drawn, with their fields.
+fn timings_width(ui: &mut egui::Ui, step: &Step) -> f32 {
+    let field = TIMING_W + 2.0 * ui.spacing().button_padding.x;
+    let gap = ui.spacing().item_spacing.x;
+    text_width(ui, "Settle") + text_width(ui, each_name(step)) + 2.0 * field + 4.0 * gap
 }
 
 /// Row `(c, i)`'s step kind menu: a kind picked anew starts as [`kinds`]
@@ -562,25 +628,18 @@ fn settings_of(step: &Step) -> Vec<Step> {
         .collect()
 }
 
-/// Row `(c, i)`'s setting: one menu, or for a Cycle its positions, its
-/// Until and the number or note it needs.
-fn step_setting_menus(
+/// Row `(c, i)`'s setting menu: a test's wind or stops, or a Cycle's
+/// positions.
+fn step_setting_menu(
     ui: &mut egui::Ui,
     (c, i): (usize, usize),
     step: &mut Step,
     names: position::Names,
 ) {
-    if let Step::Cycle {
-        positions,
-        until,
-        note,
-        ..
-    } = step
-    {
-        return cycle_menus(ui, (c, i), positions, until, note, names);
+    if let Step::Cycle { positions, .. } = step {
+        return positions_menu(ui, (c, i), positions, names);
     }
     let mut picked = None;
-    room(ui, SETTING_W + 2.0 * ui.spacing().button_padding.x);
     egui::ComboBox::from_id_salt(("plan step setting", c, i))
         .selected_text(words::settings_line(step, names))
         .width(SETTING_W)
@@ -610,24 +669,25 @@ fn position_choices() -> Vec<RunDownPositions> {
         .collect()
 }
 
-/// A Cycle's menus: its positions; its Until, then the number it takes
-/// and its unit, or Continue's note.
-fn cycle_menus(
+/// A Cycle's positions menu, in core's words for a Cycle row, as wide
+/// as its widest item so none is cut (Hugh 199).
+fn positions_menu(
     ui: &mut egui::Ui,
     (c, i): (usize, usize),
     positions: &mut RunDownPositions,
-    until: &mut Until,
-    note: &mut String,
     names: position::Names,
 ) {
+    let choices = position_choices();
+    let widest = (choices.iter().chain([&*positions]))
+        .map(|p| text_width(ui, &words::cycle_positions(p, names)))
+        .fold(POSITIONS_W, f32::max);
     let mut picked = None;
-    room(ui, POSITIONS_W + 2.0 * ui.spacing().button_padding.x);
     egui::ComboBox::from_id_salt(("plan cycle positions", c, i))
-        .selected_text(words::positions_line(positions, names))
-        .width(POSITIONS_W)
+        .selected_text(words::cycle_positions(positions, names))
+        .width(widest + ui.spacing().icon_width + ui.spacing().item_spacing.x)
         .show_ui(ui, |ui| {
-            for p in position_choices() {
-                let w = words::positions_line(&p, names);
+            for p in choices {
+                let w = words::cycle_positions(&p, names);
                 if ui.selectable_label(p == *positions, w).clicked() {
                     picked = Some(p);
                 }
@@ -636,19 +696,40 @@ fn cycle_menus(
     if let Some(p) = picked {
         *positions = p;
     }
-    let ps = positions.positions(CorePosition::CH, &[]);
-    let verticals = plan::until::reads_verticals(&ps) || ps.is_empty();
-    until_menu(ui, (c, i), until, verticals);
+}
+
+/// A Cycle's Until menu, then its number and unit or Continue's note.
+fn until_group(
+    ui: &mut egui::Ui,
+    (c, i): (usize, usize),
+    until: &mut Until,
+    note: &mut String,
+    verticals: bool,
+) {
+    let menu_w = until_menu_width(ui, *until, verticals);
+    until_menu(ui, (c, i), until, verticals, menu_w);
     until_value(ui, (c, i), until, note);
 }
 
-/// A Cycle's Until menu, core's items in core's order.
-fn until_menu(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, verticals: bool) {
+/// The Until menu's width: its words and its arrow, so line 2 keeps
+/// room for Settle and Each Position.
+fn until_menu_width(ui: &mut egui::Ui, until: Until, verticals: bool) -> f32 {
+    let words = words::until_kind(until, verticals);
+    text_width(ui, words) + ui.spacing().icon_width + ui.spacing().item_spacing.x
+}
+
+/// A Cycle's Until menu, `w` wide, core's items in core's order.
+fn until_menu(
+    ui: &mut egui::Ui,
+    (c, i): (usize, usize),
+    until: &mut Until,
+    verticals: bool,
+    w: f32,
+) {
     let mut picked = None;
-    room(ui, UNTIL_W + 2.0 * ui.spacing().button_padding.x);
     egui::ComboBox::from_id_salt(("plan cycle until", c, i))
         .selected_text(words::until_kind(*until, verticals))
-        .width(UNTIL_W)
+        .width(w)
         .show_ui(ui, |ui| {
             for item in words::until_items(*until, verticals) {
                 let Some((u, w)) = item else {
@@ -684,7 +765,6 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
     ) else {
         return;
     };
-    keep_together(ui, unit, NUMBER_W);
     if fields::entry(
         ui,
         &format!("plan {c} step {i} until"),
@@ -698,25 +778,20 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
     ui.label(unit);
 }
 
-/// In a wrapping row, starts a new line unless `text` and a field
-/// `field_w` wide both fit on this one, so a name and its field (or a
-/// number and its unit) never part.
-fn keep_together(ui: &mut egui::Ui, text: &str, field_w: f32) {
+/// How wide `text` is drawn in the body font.
+fn text_width(ui: &mut egui::Ui, text: &str) -> f32 {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let text_w = ui.fonts_mut(|f| {
+    ui.fonts_mut(|f| {
         f.layout_no_wrap(text.into(), font, egui::Color32::WHITE)
             .size()
             .x
-    });
-    room(ui, text_w + ui.spacing().item_spacing.x + field_w);
+    })
 }
 
-/// In a wrapping row, starts a new line unless `w` more points fit on
-/// this one: a menu never runs under the row's buttons.
-fn room(ui: &mut egui::Ui, w: f32) {
-    if ui.available_size_before_wrap().x < w + ui.spacing().item_spacing.x {
-        ui.end_row();
-    }
+/// Whether a row of `n` may be taken out, where `least` must stay: a
+/// plan keeps one step, as core's check asks (Vernon 357).
+pub(super) fn row_can_go(n: usize, least: usize) -> bool {
+    n > least
 }
 
 /// What a row's buttons asked for.
@@ -744,12 +819,17 @@ pub(super) fn ask_rows<T>(rows: &mut Vec<T>, i: usize, a: RowAsk) {
 /// naming a row `what` ("step") of `of` ("plan").
 pub(super) fn row_buttons(
     ui: &mut egui::Ui,
-    i: usize,
-    n: usize,
+    (i, n, least): (usize, usize, usize),
     (what, of): (&str, &str),
     remove: &str,
 ) -> Option<RowAsk> {
     let mut asked = None;
+    let removable = row_can_go(n, least);
+    let remove_hint = if removable {
+        format!("Take the {what} out of the {of}")
+    } else {
+        format!("A {of} keeps at least one {what}")
+    };
     // Drawn right to left on a card, left to right in a list.
     let mut buttons = vec![
         (RowAsk::Up, "↑", format!("Move the {what} up"), i > 0),
@@ -759,12 +839,7 @@ pub(super) fn row_buttons(
             format!("Move the {what} down"),
             i + 1 < n,
         ),
-        (
-            RowAsk::Remove,
-            remove,
-            format!("Take the {what} out of the {of}"),
-            true,
-        ),
+        (RowAsk::Remove, remove, remove_hint, removable),
     ];
     if ui.layout().prefer_right_to_left() {
         buttons.reverse();
