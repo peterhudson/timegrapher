@@ -195,6 +195,12 @@ impl Test {
 
     /// Seconds from the first beat heard to now, or to the last beat once
     /// ended, in audio seconds.
+    /// What Stop Test keeps of it, as its question says it, the title's
+    /// figure ([`power_reserve::stop_kept`]).
+    pub fn stop_kept(&self, kept: &str) -> String {
+        power_reserve::stop_kept(self.wind_s, self.run_so_far_s(), kept)
+    }
+
     pub fn run_so_far_s(&self) -> f64 {
         match (self.heard.first_s, self.heard.last_s) {
             (Some(a), Some(b)) if !self.running() => b - a,
@@ -1920,6 +1926,12 @@ mod tests {
             info[0],
             "Running in Dial Up (DU). The run so far, from the first beat heard to now."
         );
+        // Stop Test's question says what is kept, as on main.
+        assert_eq!(
+            t.stop_kept(" in W"),
+            "The run so far, 32 s from the first beat heard, is kept in W. Its run time then \
+             says it was stopped by hand."
+        );
         t.wind_s = 24.0 * 3600.0;
         let from_wind = run_title(&t);
         assert!(
@@ -1930,6 +1942,12 @@ mod tests {
         assert_eq!(
             info[0],
             "Running in Dial Up (DU). The power reserve so far, from the plan's full wind to now."
+        );
+        // Its Stop Test question keeps the title's figure (Hugh 199).
+        assert_eq!(
+            t.stop_kept(" in W"),
+            "The power reserve so far, 24 h 00 min from the plan's full wind, is kept in W. \
+             Its run time then says it was stopped by hand."
         );
     }
 
