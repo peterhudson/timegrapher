@@ -996,13 +996,19 @@ fn stopped_while_held_the_cards_say_masked() {
     open_reads(None);
     let (mut app, _gone) = listening("stopheld");
     hear(&mut app, 28);
+    let pressed = heard(&app);
     press_esc(&mut app);
     hear(&mut app, 30);
     app.stop();
+    let masked = Some((Wait::Masked.title(), Wait::Masked.text()));
     let r = app.card_reading();
-    assert_eq!(
-        app.waiting(r.as_ref()),
-        Some((Wait::Masked.title(), Wait::Masked.text()))
-    );
+    assert_eq!(app.waiting(r.as_ref()), masked);
+    // The strip moved back into the hold: Masked, not a settle counted
+    // inside it (Walter 260 on #3302).
+    for back in [5.0, 17.0, 28.0] {
+        app.bench.panes_view.strip_end = Some(pressed + 30.0 - back);
+        let r = app.card_reading();
+        assert_eq!(app.waiting(r.as_ref()), masked, "{back} s back");
+    }
     OPENER.with(|o| *o.borrow_mut() = None);
 }

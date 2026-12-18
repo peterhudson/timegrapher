@@ -676,6 +676,13 @@ impl TimegrapherApp {
         if let Some(r) = r {
             return no_beat(r).then(|| wait_words(quiet));
         }
+        // A masked moment on a stopped take or the strip moved back says
+        // so, not a settle counted inside it; live, still held, the
+        // settle counts on (Walter 260 on #3302).
+        let looked_back = !self.running() || self.bench.panes_view.strip_end.is_some();
+        if looked_back && self.cards_masked() {
+            return Some(wait_words(Wait::Masked));
+        }
         // At the moment the cards show: the strip's newest edge when it
         // is moved back, as `card_reading` reads it.
         let left = match self.bench.panes_view.strip_end {
