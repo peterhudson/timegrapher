@@ -346,6 +346,9 @@ pub enum Wait {
     /// A stopped take or an opened recording with no beat in the stretch
     /// read: a fact, not a wait (Hugh on #2036).
     NoBeatsHeard,
+    /// The moment the cards show is masked: nothing in a masked stretch
+    /// is read, as the Tick Tock Profile says it (#3300).
+    Masked,
     /// Beat error, where the reading has figures but hasn't told the Tick
     /// from the Tock yet (Hugh 5 on #2133).
     TickAndTock,
@@ -416,6 +419,7 @@ impl Wait {
             Wait::Analysing => "Analysing".into(),
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
+            Wait::Masked => "Masked".into(),
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
             Wait::OutOfRange => "Out of Range".into(),
@@ -456,6 +460,7 @@ impl Wait {
             Wait::NoBeatsHeard => {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
+            Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
             Wait::TickAndTock => "Beat error needs the Tick and the Tock told apart: reading \
                                   starts once they are."
                 .into(),

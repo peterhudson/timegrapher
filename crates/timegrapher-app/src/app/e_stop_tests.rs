@@ -987,3 +987,22 @@ fn the_engine_reads_again_after_all_clear() {
     assert!(read > 0, "nothing read after All Clear");
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// #3300 (Walter 258): stopped while held, the cards say the end is
+/// masked, as the Tick Tock Profile does, not that no beats were heard.
+#[test]
+fn stopped_while_held_the_cards_say_masked() {
+    use timegrapher_core::measure::Wait;
+    open_reads(None);
+    let (mut app, _gone) = listening("stopheld");
+    hear(&mut app, 28);
+    press_esc(&mut app);
+    hear(&mut app, 30);
+    app.stop();
+    let r = app.card_reading();
+    assert_eq!(
+        app.waiting(r.as_ref()),
+        Some((Wait::Masked.title(), Wait::Masked.text()))
+    );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}

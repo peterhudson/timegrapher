@@ -666,7 +666,9 @@ impl TimegrapherApp {
         use measure::Wait;
         // No beat in the stretch: a wait while listening, a fact once
         // stopped or opened (Hugh on #2036).
-        let quiet = if self.running() {
+        let quiet = if self.cards_masked() {
+            Wait::Masked
+        } else if self.running() {
             Wait::NoBeats
         } else {
             Wait::NoBeatsHeard
@@ -693,6 +695,14 @@ impl TimegrapherApp {
             return Some(wait_words(w));
         };
         Some(self.settle_words(left_s))
+    }
+
+    /// Whether the moment the cards show is masked: the strip's newest
+    /// edge, moved back or not, in a masked stretch, the E-STOP's hold
+    /// and a turn under way included. The cards then say "Masked", as the
+    /// Tick Tock Profile does, not that no beats were heard (#3300).
+    fn cards_masked(&self) -> bool {
+        timegrapher_core::session::in_mask(&self.masked_drawn(), self.strip_end_s())
     }
 
     /// That the Rate figure `rate` is on the sound card's clock until the
