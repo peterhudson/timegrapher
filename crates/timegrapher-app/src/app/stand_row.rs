@@ -74,6 +74,9 @@ impl Default for Stands {
     }
 }
 
+/// Why a stand the E-STOP holds can't be moved or set up (#3293).
+pub(super) const HELD_FIRST: &str = "Held by E-STOP: All Clear first";
+
 /// The width of the Stand menu.
 const STAND_MENU_W: f32 = 200.0;
 
@@ -202,6 +205,9 @@ impl TimegrapherApp {
             (self.stations[i].stand.as_ref()).is_some_and(|id| self.found_stand(id).is_some());
         if !found {
             Some("Pick a stand that is connected".into())
+        } else if self.e_stop_holds(i) {
+            // Nothing moves a held stand until All Clear (#3293).
+            Some(HELD_FIRST.into())
         } else if self.station_listening(i) {
             Some(LISTENING.into())
         } else if let Some(w) = self.card_turning_words() {

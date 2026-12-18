@@ -223,3 +223,21 @@ fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     }
     assert!(!texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
 }
+
+/// A stand the E-STOP holds isn't moved by Set Up, or any other stand
+/// move, until All Clear: Set Up… is greyed, saying why (#3293).
+#[test]
+fn set_up_is_refused_while_the_e_stop_holds_the_stand() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stands_found(crate::app::stand_row::tests::two_found());
+    app.station_mut().stand = Some(sim_stand(2));
+    let i = app.bench.station;
+    assert_eq!(app.set_up_refused(i), None);
+    app.e_stop();
+    let held = Some("Held by E-STOP: All Clear first");
+    assert_eq!(app.set_up_refused(i).as_deref(), held);
+    assert_eq!(app.stand_move_refused(i).as_deref(), held);
+    let ctx = themed();
+    app.set_up_stand(&ctx, i);
+    assert!(app.stands.setup.is_none(), "Set Up didn't open");
+}
