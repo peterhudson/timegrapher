@@ -525,9 +525,10 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
     assert_eq!(plan_cards::plan_columns(1440.0), 2);
     assert_eq!(plan_cards::plan_columns(960.0), 1);
     assert_eq!(plan_cards::plan_columns(760.0), 1);
-    // Side by side, cards are 700 pt; alone, one takes the width.
+    // Cards are 700 pt at every width, or the room where it is less.
     assert_eq!(plan_cards::card_width(2500.0, 3), 700.0);
-    assert_eq!(plan_cards::card_width(950.0, 1), 950.0);
+    assert_eq!(plan_cards::card_width(950.0, 1), 700.0);
+    assert_eq!(plan_cards::card_width(600.0, 1), 600.0);
     let mut app = app_with("page", &[morning()]);
     for w in [2560.0, 1000.0, 800.0] {
         let texts = drawn_by(&mut app, w, |app, ui| app.plans_page(ui));
@@ -568,6 +569,17 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
             assert!(
                 (eaches[k].center().y - line2.center().y).abs() < 1.0,
                 "{w}: step {k} Each not beside Settle: {texts:?}"
+            );
+        }
+        // A Cycle's Settle is on its Until's line, never a third (Hugh 199).
+        let untils = lines(&["until it stops", "until hours after winding"]);
+        let cycles = lines(&["Cycle"]);
+        assert_eq!(cycles.len(), untils.len(), "{w}: a Until per Cycle");
+        for (cycle, until) in cycles.iter().zip(&untils) {
+            let settle = (settles.iter().find(|r| r.top() >= cycle.bottom())).unwrap();
+            assert!(
+                (settle.center().y - until.center().y).abs() < 1.0,
+                "{w}: Settle not on its Until's line: {settle:?} {until:?}"
             );
         }
         // A Cycle's positions don't say Cycle again.

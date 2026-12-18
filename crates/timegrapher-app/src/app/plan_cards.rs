@@ -31,10 +31,12 @@ const NAME_PT: f32 = 19.0;
 const KIND_W: f32 = 130.0;
 const SETTING_W: f32 = 120.0;
 const POSITIONS_W: f32 = 150.0;
+/// The gap between line 2's groups (Hugh 199).
+const LINE_2_GAP: f32 = 8.0;
 /// A step's number, and line 2's indent under the kind menu.
 const ROW_NUMBER_W: f32 = 12.0;
 const NUMBER_W: f32 = 40.0;
-const NOTE_W: f32 = 170.0;
+const NOTE_W: f32 = 120.0;
 const TIMING_W: f32 = 48.0;
 
 /// The plan name field's hover, and why an empty one isn't kept.
@@ -237,12 +239,9 @@ pub(super) fn plan_columns(room: f32) -> usize {
     fit.clamp(1, MOST_COLUMNS)
 }
 
-/// A card's width across `room` in `cols` columns: one card takes the
-/// width; side by side, each is 700 pt and the row is centred (Hugh 199).
+/// A card's width across `room` in `cols` columns: 700 pt, or less where
+/// the room is narrower; the row is centred (Hugh 199).
 pub(super) fn card_width(room: f32, cols: usize) -> f32 {
-    if cols <= 1 {
-        return room;
-    }
     PLAN_CARD_W.min((room - CARD_GAP * (cols - 1) as f32) / cols as f32)
 }
 
@@ -444,9 +443,8 @@ fn card_foot(
 
 /// Step row `(c, i)`, two lines (Hugh 199): its number, kind and setting
 /// with ↑ ↓ × at the right; then, under the kind, a Cycle's Until and
-/// its number or note, Settle and Each Position, wrapping only between
-/// them on a card too narrow. Then any line core has for it. Gives the
-/// button pressed.
+/// its number or note, Settle and Each Position. Then any line core has
+/// for it. Gives the button pressed.
 fn step_row(
     ui: &mut egui::Ui,
     (c, i): (usize, usize),
@@ -471,30 +469,17 @@ fn step_row(
             });
         });
     });
-    // Line 2 is one line where Settle and Each Position fit after the
-    // Until; else they go under it, together. Their width is the one
-    // drawn last frame (a first guess before that).
-    let timings_id = egui::Id::new(("plan step timings width", c, i));
-    let timings_w =
-        (ui.data(|d| d.get_temp::<f32>(timings_id))).unwrap_or_else(|| timings_width(ui, step));
+    // Line 2, one line under the kind: a Cycle's Until, then Settle and
+    // Each Position.
     let verticals = verticals_of(step, &ctx.list);
-    let mut under = false;
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = LINE_2_GAP;
         ui.add_space(ROW_NUMBER_W + ui.spacing().item_spacing.x);
         if let Step::Cycle { until, note, .. } = step {
             until_group(ui, (c, i), until, note, verticals);
         }
-        under = ui.available_width() < timings_w;
-        if !under {
-            drawn_timings(ui, (c, i), step, timings_id);
-        }
+        timing_fields(ui, (c, i), step);
     });
-    if under {
-        ui.horizontal(|ui| {
-            ui.add_space(ROW_NUMBER_W + ui.spacing().item_spacing.x);
-            drawn_timings(ui, (c, i), step, timings_id);
-        });
-    }
     for line in row_lines(plan, i, ctx) {
         ui.add(
             egui::Label::new(
@@ -506,14 +491,6 @@ fn step_row(
         );
     }
     asked
-}
-
-/// [`timing_fields`], its drawn width kept under `id` for the next frame.
-fn drawn_timings(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step, id: egui::Id) {
-    let from = ui.cursor().min.x;
-    timing_fields(ui, (c, i), step);
-    let w = ui.cursor().min.x - from;
-    ui.data_mut(|d| d.insert_temp(id, w));
 }
 
 /// Whether a Cycle `step`'s Until reads verticals (its menu's words),
@@ -569,13 +546,6 @@ fn each_name(step: &Step) -> &'static str {
         Step::DynamicPoise { .. } => "Each Stop",
         _ => "Each Position",
     }
-}
-
-/// How wide Settle and Each Position are drawn, with their fields.
-fn timings_width(ui: &mut egui::Ui, step: &Step) -> f32 {
-    let field = TIMING_W + 2.0 * ui.spacing().button_padding.x;
-    let gap = ui.spacing().item_spacing.x;
-    text_width(ui, "Settle") + text_width(ui, each_name(step)) + 2.0 * field + 4.0 * gap
 }
 
 /// Row `(c, i)`'s step kind menu: a kind picked anew starts as [`kinds`]
@@ -755,7 +725,11 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
                 .hint_text("Rewind it fully")
                 .desired_width(NOTE_W),
         )
-        .on_hover_text("What the plan shows while it waits for Continue");
+        .on_hover_text(if note.is_empty() {
+            "What the plan shows while it waits for Continue"
+        } else {
+            note.as_str()
+        });
         return;
     }
     let (Some(mut v), Some(unit), Some(range)) = (
