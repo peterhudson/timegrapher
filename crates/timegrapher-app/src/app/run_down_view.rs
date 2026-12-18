@@ -3,15 +3,29 @@
 //! then shown in the Power Reserve pane, its hours placed from the wind,
 //! and in the Isochronism pane, position by position.
 
-use super::TimegrapherApp;
+use super::{Pane, TimegrapherApp};
 use crate::reserve;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use timegrapher_core::plan::run_down::{self, RunDown};
 
+/// Why a take the run-down is reading can't be moved or deleted.
+pub(super) const RUN_DOWN_READING: &str =
+    "This take is being read for the run-down. Wait for it to finish, then try again.";
+
 /// The run-down asked for: being read, or read.
 pub(super) enum RunDownView {
-    Reading(Receiver<Result<RunDown, String>>),
+    Reading(Reading),
     Shown(Box<Shown>),
+}
+
+/// A run-down being read off the window's thread.
+pub(super) struct Reading {
+    rx: Receiver<Result<RunDown, String>>,
+    /// What the Power Reserve pane says meanwhile ([`run_down::reading`]).
+    pub(super) line: String,
+    /// The takes it holds open till it is read ([`run_down::take_dirs`]).
+    takes: Vec<PathBuf>,
 }
 
 /// A run-down read, as the Power Reserve pane draws it.
@@ -43,28 +57,44 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_ref() else {
             return false;
         };
-        !self.plan_running() && run_down::offered(&r.run.plan, &r.run)
+        // A Cycle's results still waiting to be written (#2718) would
+        // read as no Cycle: it waits for them (Felix 66 on #3295).
+        let unwritten = (self.bench.test.reserve.as_ref()).is_some_and(|t| t.unwritten.is_some());
+        !self.plan_running() && !unwritten && run_down::offered(&r.run.plan, &r.run)
     }
 
-    /// Open Run-Down: read the run's takes off the window's thread.
+    /// Whether a run-down being read holds a take at or under `root` open
+    /// (Felix 66 on #3295).
+    pub(super) fn run_down_reading_under(&self, root: &Path) -> bool {
+        match &self.bench.test.run_down {
+            Some(RunDownView::Reading(r)) => r.takes.iter().any(|t| t.starts_with(root)),
+            _ => false,
+        }
+    }
+
+    /// Open Run-Down: read the run's takes off the window's thread, the
+    /// Power Reserve pane brought into view to say so (Hugh 199 on #3295).
     pub(super) fn open_run_down(&mut self, ctx: &eframe::egui::Context) {
         let Some(r) = self.bench.test.plan_run.as_ref() else {
             return;
         };
         let (dir, run) = (r.watch_dir().to_path_buf(), r.run.clone());
+        let line = run_down::reading(&run.plan.name);
+        let takes = run_down::take_dirs(&dir, &run.plan, &run);
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(run_down::read(&dir, &run.plan, &run));
             ctx.request_repaint();
         });
-        self.bench.test.run_down = Some(RunDownView::Reading(rx));
+        self.bench.test.run_down = Some(RunDownView::Reading(Reading { rx, line, takes }));
+        self.reveal_pane(Pane::PowerReserve);
     }
 
     /// The run-down on show, once read; a read that failed is said once.
     pub(super) fn run_down_shown(&mut self) -> Option<&Shown> {
-        if let Some(RunDownView::Reading(rx)) = &self.bench.test.run_down {
-            match rx.try_recv() {
+        if let Some(RunDownView::Reading(r)) = &self.bench.test.run_down {
+            match r.rx.try_recv() {
                 Ok(Ok(read)) => {
                     self.bench.test.run_down = Some(RunDownView::Shown(Box::new(Shown::of(read))));
                 }
@@ -89,20 +119,39 @@ impl TimegrapherApp {
         }
     }
 
+    /// The Power Reserve pane's caption while a run-down is open: core's
+    /// reading line until it is read, then its caption.
+    pub(super) fn run_down_caption(&mut self) -> Option<&str> {
+        self.run_down_shown();
+        match self.bench.test.run_down.as_ref()? {
+            RunDownView::Reading(r) => Some(&r.line),
+            RunDownView::Shown(s) => Some(&s.read.caption),
+        }
+    }
+
+    /// The Isochronism pane's lines over the joined run: its caption, then
+    /// the takes left out of it (Hugh 199 on #3295).
+    pub(super) fn run_down_iso_lines(&self) -> Option<Vec<String>> {
+        let s = self.run_down_read()?;
+        Some(
+            std::iter::once(s.read.caption.clone())
+                .chain(s.read.notes.iter().cloned())
+                .collect(),
+        )
+    }
+
     /// The Power Reserve pane on the run-down, where one is open: whether
-    /// it drew it.
+    /// it drew it. While it is read, the pane says so and nothing else.
     pub(super) fn run_down_pane(&mut self, ui: &mut eframe::egui::Ui) -> bool {
         let shown = self.bench.panes_view.reserve_series;
-        let Some(s) = self.run_down_shown() else {
+        let Some(caption) = self.run_down_caption().map(str::to_string) else {
             return false;
         };
-        reserve::run_down_pane(
-            ui,
-            (&s.read.caption, &s.read.notes),
-            &s.hours,
-            &s.placed,
-            shown,
-        );
+        let (hours, placed) = match self.run_down_read() {
+            Some(s) => (&s.hours[..], Some(&s.placed)),
+            None => (&[][..], None),
+        };
+        reserve::run_down_pane(ui, &caption, hours, placed, shown);
         true
     }
 }

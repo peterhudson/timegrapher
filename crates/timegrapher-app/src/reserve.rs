@@ -275,23 +275,20 @@ pub fn pane_first(
 }
 
 /// The pane on a plan run's takes read as one run-down (#3272, Hugh
-/// 199): its caption from core, any note on what was left out, then each
-/// take's hours placed at their hours since the wind, the gaps between
-/// takes left as gaps.
+/// 199): its caption from core (or, while it is read, core's reading
+/// line alone), then each take's hours placed at their hours since the
+/// wind, the gaps between takes left as gaps.
 pub fn run_down_pane(
     ui: &mut egui::Ui,
-    (caption, notes): (&str, &[String]),
+    caption: &str,
     hours: &[power_reserve::Hour],
-    placed: &Placed,
+    placed: Option<&Placed>,
     shown: [bool; 3],
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let pal = theme::pal(ui);
     ui.add(egui::Label::new(theme::caption(caption).color(pal.text)).truncate());
-    for n in notes {
-        ui.add(egui::Label::new(RichText::new(n).color(pal.text_secondary)).wrap());
-    }
-    if !hours.is_empty() {
+    if let (false, Some(placed)) = (hours.is_empty(), placed) {
         hour_area(ui, hours, false, shown, Some(placed));
     }
 }

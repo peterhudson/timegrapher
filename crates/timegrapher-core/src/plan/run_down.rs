@@ -24,7 +24,7 @@ use crate::session::Manifest;
 use crate::steadiness::{hours_since_wind, isochronism_by_position, Config, PositionIsochronism};
 use crate::stream::BeatLog;
 use crate::{joined, take};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One step's take, as the run-down reads it.
 pub struct Take {
@@ -154,7 +154,8 @@ pub fn isochronism(takes: &[Take], bph: u32) -> Isochronism {
 }
 
 /// The panes' caption for the run: "Run-down of Morning Check: 6 takes,
-/// 41.2 h from the wind" (Hugh 199), the hours where the run gives them.
+/// 41 h 12 min from the wind" (Hugh 199), the time where the run gives
+/// it, as the power reserve words it ([`power_reserve::run_text`]).
 pub fn caption(plan: &str, takes: usize, from_wind_h: Option<f64>) -> String {
     let n = if takes == 1 {
         "1 take".to_string()
@@ -163,11 +164,17 @@ pub fn caption(plan: &str, takes: usize, from_wind_h: Option<f64>) -> String {
     };
     match from_wind_h {
         Some(h) => format!(
-            "Run-down of {plan}: {n}, {} h from the wind",
-            fixed_text(h, 1)
+            "Run-down of {plan}: {n}, {} from the wind",
+            power_reserve::run_text(h * 3600.0)
         ),
         None => format!("Run-down of {plan}: {n}"),
     }
+}
+
+/// The Power Reserve pane's line while the run-down of `plan` is read
+/// (Hugh 199 on #3295).
+pub fn reading(plan: &str) -> String {
+    format!("Reading the run-down of {plan}\u{2026}")
 }
 
 /// The steps left out of the isochronism at another beat rate, in words:
@@ -247,10 +254,9 @@ pub struct RunDown {
 /// Read the run `run` of `plan`, its takes in the watch's folder
 /// `watch_dir`, as one run-down.
 pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String> {
-    let takes_dir = watch_dir.join(crate::library::TAKES);
-    let takes = read_steps(plan, run)
+    let takes = steps_read(watch_dir, plan, run)
         .into_iter()
-        .map(|(i, name)| open(i, &takes_dir.join(name)))
+        .map(|(i, dir)| open(i, &dir))
         .collect::<Result<Vec<Take>, String>>()?;
     let iso = run_bph(&takes).map(|bph| isochronism(&takes, bph));
     let (by_position, left_out) =
@@ -263,6 +269,24 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
     })
 }
 
+/// The take folders [`read`] opens, each with its step: what it holds
+/// open while it reads (Felix 66 on #3295).
+fn steps_read(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<(usize, PathBuf)> {
+    let takes_dir = watch_dir.join(crate::library::TAKES);
+    read_steps(plan, run)
+        .into_iter()
+        .map(|(i, name)| (i, takes_dir.join(name)))
+        .collect()
+}
+
+/// The take folders [`read`] opens.
+pub fn take_dirs(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<PathBuf> {
+    steps_read(watch_dir, plan, run)
+        .into_iter()
+        .map(|(_, d)| d)
+        .collect()
+}
+
 /// Open step `step`'s take in the folder `dir` as the run-down reads it:
 /// the whole take as every surface opens it ([`take::open_entry`]), its
 /// visits from its Power Reserve results (a Cycle), else from its session
@@ -270,39 +294,38 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
 pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
     let (m, _) = crate::take_path::take_of(dir)?
         .ok_or_else(|| format!("{}: no {}", dir.display(), take::MANIFEST))?;
-    let (base, m, e) = take::whole_entry(dir, Some(&m))?;
+    // A results file there but unreadable is said, as the app says it on
+    // opening the take, never read as no Cycle (Felix 66 on #3295); read
+    // before the sound, so it is said at once.
+    let results = power_reserve::read_in(dir)?;
     let settings = take::EntrySettings {
         stream: take::stream_settings(&m, None, take::Given::default()),
         card_clock: false,
         settle_s: None,
     };
-    let opened = take::open_entry(
-        &base,
+    let (ctx, log) = crate::take_context::TakeContext::open(
+        dir,
         &m,
-        &e,
-        &settings,
+        settings,
+        crate::take_context::Masks::Cut,
         take::usb,
         |first| take::correction_for(&m, first, None, None),
         |_, _| {},
     )?;
-    let on = |s: f64| opened.clock.as_ref().map_or(s, |c| c.map(s));
-    let results = std::fs::read_to_string(dir.join(power_reserve::FILE))
-        .ok()
-        .and_then(|text| power_reserve::Results::from_json(&text).ok());
-    let duration_s = opened.log.duration_s;
+    let on = |s: f64| ctx.clock.as_ref().map_or(s, |c| c.map(s));
     let (visits, hours, first_beat_h) = match results {
         Some(r) => (
             cycle_visits(&r),
             r.hours.clone(),
             on(r.first_beat_s) / 3600.0,
         ),
-        None => (positions_visits(&m, duration_s), Vec::new(), 0.0),
+        None => (positions_visits(&ctx, &m), Vec::new(), 0.0),
     };
     Ok(Take {
         step,
-        log: opened.log,
-        breaks: opened.breaks,
-        clock: opened.clock,
+        log,
+        breaks: ctx.breaks,
+        clock: ctx.clock,
         visits,
         wind_h: crate::full_wind::take_wind_h(&m),
         hours,
@@ -324,20 +347,18 @@ fn cycle_visits(r: &power_reserve::Results) -> Vec<Visit> {
     }
 }
 
-/// A Positions Test's visits: each entry naming a position, from its
-/// settling's end ([`take::reading_window`]).
-fn positions_visits(m: &Manifest, duration_s: f64) -> Vec<Visit> {
-    m.recordings
-        .iter()
-        .filter_map(|e| {
-            let position = e.position.clone()?;
-            let w = take::reading_window(e, m, None, duration_s).ok()?;
-            Some(Visit {
-                position,
-                from_s: w.start_s,
-                measure_from_s: w.from_s,
-                to_s: Some(w.to_s),
-            })
+/// A Positions Test's visits: each listed position, from its settling's
+/// end, in take seconds, as every surface lists a take's positions
+/// ([`crate::take_context::TakeContext::listed_positions`]), so a take of
+/// several files is placed right (Norm 250 on #3295).
+fn positions_visits(ctx: &crate::take_context::TakeContext, m: &Manifest) -> Vec<Visit> {
+    ctx.listed_positions(m)
+        .into_iter()
+        .map(|(from_s, measure_from_s, to_s, p, _)| Visit {
+            position: p.common().to_string(),
+            from_s,
+            measure_from_s,
+            to_s,
         })
         .collect()
 }

@@ -968,12 +968,14 @@ Dynamic Poise's (`plan::run_down::offered`), hover
 `run_down::OPEN_RUN_DOWN_HINT`. It reads the takes off the window's
 thread (`plan::run_down::read`: each opened whole as every surface opens a
 take; a Cycle's visits from its results, a Positions Test's from its
-session file). The Power Reserve pane then shows the caption
-(`run_down::caption`), any take left out at another beat rate
-(`left_out_words`), and each Cycle's hours placed at their hours since
+session file), bringing the Power Reserve pane into view, which says
+`run_down::reading` ("Reading the run-down of Morning Check…") and
+nothing else until the read ends. The pane then shows the caption
+(`run_down::caption`, the time by `power_reserve::run_text`) and each Cycle's hours placed at their hours since
 the wind (`placed_hours`, by `hours_since_wind`; a take with no wind given
 is left out), rows named "20.3–21.3 h" and gaps between takes left as
-gaps. The Isochronism pane shows each position's curve over the takes
+gaps. The Isochronism pane shows the same caption, then any take left
+out at another beat rate (`left_out_words`), then each position's curve over the takes
 joined, each on its own clock with every seam a cut
 (`joined::join_parts`), read at the run's last Cycle's rate, with no walk.
 A new take or plan set up lets it go.

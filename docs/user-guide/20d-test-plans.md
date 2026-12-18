@@ -144,15 +144,16 @@ Once a plan has ended (the watch stopped, the plan finished, or Stop Plan
 was pressed) with two or more takes, **Open Run-Down** under its rows
 reads them as one run-down, from the wind to the stop:
 
-- The **Power Reserve** pane says "Run-down of Morning Check: 6 takes,
-  41.2 h from the wind". Each Cycle's hours sit at their hours since the
+- The **Power Reserve** pane comes into view and says "Reading the
+  run-down of Morning Check…" until the takes are read, then "Run-down of
+  Morning Check: 6 takes, 41 h 12 min from the wind". Each Cycle's hours sit at their hours since the
   wind, so the amplitude and rate from full wind to the stop are in one
   chart and table. The time between takes (a Positions Test, a Dynamic
   Poise, a turn) is left as a gap.
-- The **Isochronism** pane reads the takes joined, each position on its
+- The **Isochronism** pane, under the same caption, reads the takes joined, each position on its
   own, so a position's offset is never read as isochronism. A Dynamic
   Poise's stops are left out. A take read at another beat rate is left
-  out, and the Power Reserve pane says which. The Walk view is not shown
+  out, and the Isochronism pane says which. The Walk view is not shown
   for the joined takes: the time between them is taken out.
 
 Opening another take, or setting up a new test or plan, puts the panes

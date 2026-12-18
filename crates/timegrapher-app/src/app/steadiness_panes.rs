@@ -545,6 +545,12 @@ impl TimegrapherApp {
     pub(super) fn isochronism_pane(&mut self, ui: &mut egui::Ui) {
         self.update_steady(ui.ctx());
         let pal = theme::pal(ui);
+        // A plan run's run-down says it is the joined run, and which takes
+        // it leaves out (Hugh 199 on #3295).
+        for (i, l) in self.run_down_iso_lines().into_iter().flatten().enumerate() {
+            let color = if i == 0 { pal.text } else { pal.text_secondary };
+            ui.add(egui::Label::new(theme::caption(&l).color(color)).wrap());
+        }
         if let Some(read) = self.iso_positions_shown() {
             let rows: Vec<_> = read
                 .iter()

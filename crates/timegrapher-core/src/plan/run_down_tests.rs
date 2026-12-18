@@ -271,8 +271,39 @@ fn hours_are_placed_at_their_hours_since_the_wind() {
 #[test]
 fn the_caption_says_the_run_is_joined() {
     assert_eq!(
-        caption("Morning Check", 6, Some(41.23)),
-        "Run-down of Morning Check: 6 takes, 41.2 h from the wind"
+        caption("Morning Check", 6, Some(41.2)),
+        "Run-down of Morning Check: 6 takes, 41 h 12 min from the wind"
     );
     assert_eq!(caption("One", 1, None), "Run-down of One: 1 take");
+    assert_eq!(
+        reading("Morning Check"),
+        "Reading the run-down of Morning Check\u{2026}"
+    );
+}
+
+/// A Cycle's take whose results file is there but can't be read is an
+/// error, as opening the take says it, never read as a Positions Test;
+/// only a missing file is none (Felix 66 on #3295).
+#[test]
+fn a_take_with_unreadable_results_is_an_error() {
+    let dir = std::env::temp_dir().join(format!("otg-run-down-broken-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let m = toml::to_string(&crate::session::Manifest {
+        recordings: vec![crate::session::RecordingEntry {
+            file: ".".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+    .unwrap();
+    std::fs::write(dir.join(crate::take::MANIFEST), m).unwrap();
+    assert_eq!(power_reserve::read_in(&dir), Ok(None));
+    std::fs::write(dir.join(power_reserve::FILE), "{ not json").unwrap();
+    let e = open(1, &dir).err().expect("an error");
+    assert!(
+        e.starts_with("This take's Power Reserve results can't be read: "),
+        "{e}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

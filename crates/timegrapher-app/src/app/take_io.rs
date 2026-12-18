@@ -1349,16 +1349,10 @@ impl TimegrapherApp {
         if self.bench.test.positions_take {
             self.reveal_pane(Pane::PositionsTest);
         }
-        let Ok(text) = std::fs::read_to_string(dir.join(power_reserve::FILE)) else {
-            return;
-        };
-        let r = match power_reserve::Results::from_json(&text) {
-            Ok(r) => r,
-            Err(e) => {
-                return self.error(format!(
-                    "This take's Power Reserve results can't be read: {e}"
-                ))
-            }
+        let r = match power_reserve::read_in(dir) {
+            Ok(Some(r)) => r,
+            Ok(None) => return,
+            Err(e) => return self.error(e),
         };
         // A cycled run names several positions there: it began in its
         // first visit's (Felix 39 on #3066).
