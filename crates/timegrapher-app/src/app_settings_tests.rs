@@ -445,7 +445,7 @@ fn the_panes_start_below_the_cards_and_their_controls() {
             .into_iter()
             .find(|k| bottom_of.contains_key(*k))
             .expect("the calibre");
-        for control in ["DU", calibre, "Auto"] {
+        for control in ["Dial Up", calibre, "Auto"] {
             assert!(
                 bottom_of[control] < pane,
                 "{control} ends at {} under the panes at {pane}",

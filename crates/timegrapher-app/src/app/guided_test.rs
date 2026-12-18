@@ -84,6 +84,8 @@ pub(super) struct GuidedTest {
     /// The Current Position card offers ten positions, the four 45°
     /// stops too, rather than six (its 6 | 10 switch, kept).
     pub(super) ten_positions: bool,
+    /// The Current Position card's cursor, while it is out (#3286).
+    pub(super) cursor: Option<super::position_card::Cursor>,
     /// Seconds of measuring in each position, for the next test. Its
     /// settling is the Settle the session keeps (`Session::settle_len`),
     /// the one record the strip and every test read.
@@ -160,6 +162,7 @@ impl Default for GuidedTest {
             bench_before: None,
             stop_test_ask: false,
             ten_positions: false,
+            cursor: None,
             guided_measure_s: guided::MEASURE_S,
             positions_list: guided::List::Six,
             guided_after_ask: None,

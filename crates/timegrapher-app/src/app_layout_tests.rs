@@ -495,7 +495,14 @@ fn every_toolbar_keeps_to_one_row_and_folds_only_when_narrow() {
                 .into_iter()
                 .filter_map(|(k, r)| k.strip_prefix(&prefix).map(|k| (k.to_string(), r)))
                 .collect();
-            if tools.is_empty() {
+            // The Stand pane has nothing to switch: its Pane Controls zone
+            // is empty, but its row still holds its "?" (Hugh 200 on
+            // #3290, design guide §9).
+            let help = out
+                .shapes
+                .iter()
+                .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "?"));
+            if tools.is_empty() && !(p == Pane::Stand && help) {
                 wrong.push(format!("{at}: nothing drawn"));
                 continue;
             }

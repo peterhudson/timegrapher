@@ -6,6 +6,7 @@ use timegrapher_core::distribution::{self, STRETCH_S};
 use timegrapher_core::figure_text::duration_text;
 use timegrapher_core::live::MIN_SNR;
 use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S, SHORT_SPAN_S};
+use timegrapher_core::position_cursor;
 use timegrapher_core::steadiness::{ISO_BIN_DEG, ISO_MIN_BINS, ISO_MIN_READINGS};
 use timegrapher_core::take::{DEFAULT_LIFT_DEG, SETTLE_S};
 
@@ -208,21 +209,28 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      edge with the crown up, down, left or right."
             .into(),
         "## What It Shows".into(),
-        "- The picture shows the watch as it lies, the hour that points up at the top. \
-     Beside it are its name and codes, the common one then Witschi's (CD · 9H)."
+        "- The picture shows the watch as it lies, the hour that points up at the top, with \
+     its name beside it. Under the name, with a servo stand: Held by the stand, or Turning."
             .into(),
-        "- The 6 | 10 in the title adds a second row: the four stops halfway between the \
-     standing ones, 1:30 Up (1H30), 4:30 Up, 7:30 Up and 10:30 Up."
-            .into(),
-        "- The second row is for a stand that stops every 45°, as a Dynamic Poise test turns \
-     the watch."
+        "- The 6 | 10 in the title adds the four stops halfway between the standing ones, \
+     1:30 Up (1H30), 4:30 Up, 7:30 Up and 10:30 Up, for a stand that stops every 45°."
             .into(),
         "## Controls".into(),
-        "- While you listen, the six buttons DU, DD, CU, CD, CL and CR set it (on a narrow \
-     window, one pop-up of them)."
+        "- While you listen, the picker under the name sets it, and a servo stand turns the \
+     watch there: pick from its menu to set it at once, or step with ‹ and ›."
             .into(),
-        "- Looking at a take, or during a Positions Test or a Power Reserve Test, the buttons \
-     only show the position: the one at the strip's latest beat on show, or the one the \
+        "- Cmd + arrows on a Mac, Ctrl + arrows elsewhere, step the same way, on the Bench and \
+     not while typing: → and ↓ forward, ← and ↑ back, Dial Up, Dial Down, then round the \
+     dial from 6 Down."
+            .into(),
+        format!(
+            "- A step is set {} after the last one (the picker flashes from {}), or at once \
+     with Enter.",
+            duration_text(position_cursor::SET_S),
+            duration_text(position_cursor::FLASH_S)
+        ),
+        "- Looking at a take, or during a Positions Test or a Power Reserve Test, the card \
+     only shows the position: the one at the strip's latest beat on show, or the one the \
      test set."
             .into(),
         "- To correct a stretch, use the Paper Strip's Position Brush. Removing the painted \
@@ -230,14 +238,6 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             .into(),
         "- The brush is unavailable during a Power Reserve Test and during or after a \
      Positions Test."
-            .into(),
-        "## Keys".into(),
-        "- Each position has a key, on the Bench and not while typing: U and D lying.".into(),
-        "- Standing, the key is the last digit of the hour at the top: 3, 6, 9 and 2 for 3H, \
-     6H, 9H and 12H, and 1, 4, 7 and 0 for the 45° stops."
-            .into(),
-        "- A 45° stop's key, or one painted or on show, turns the card to 10. Each button's \
-     hover gives its key."
             .into(),
         "## Changing It".into(),
         "- Changing it while listening marks a new stretch on the strip and the charts. The \
@@ -1165,6 +1165,7 @@ mod tests {
             ("LIBRARY_HELP", own(crate::settings_window::LIBRARY_HELP)),
             ("MANAGE_HELP", own(crate::calibre_ui::MANAGE_HELP)),
             ("watches::HELP", own(crate::watches::HELP)),
+            ("stand_pane::HELP", own(crate::app::stand_pane::HELP)),
         ]
     }
 

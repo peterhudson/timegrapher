@@ -2157,7 +2157,7 @@ fn waiting_for_more_beats_shows_whole_at_every_width() {
         let b = at("Beat Error", &out).expect("Beat Error");
         let pad = f32::from(theme::CARD_PADDING);
         let card_w = b.x - a.x - theme::GAP;
-        let h = app.readings_card_h(&ctx);
+        let h = theme::READINGS_CARD_H;
         let card = egui::Rect::from_min_size(egui::pos2(a.x - pad, 0.0), Vec2::new(card_w, h));
         let rows = CardRows::of(card);
         let (fig, _, _) = crate::sparkline::lay(rows.inner, rows.figure, rows.controls);
