@@ -190,7 +190,7 @@ take or one opened. It corrects the position record after the fact.
 1. Pick a position from the brush's menu (mark 8).
 2. Drag along the strip. A teal preview says the position and the times,
    such as "CD 4:30 to 5:30".
-3. **Stop Painting**, at the end of its menu, or **Esc**, puts it down.
+3. **Stop Painting**, at the end of its menu, puts it down.
 
 - **Why:** you turned the watch but forgot to press the position button,
   or a recording from another app has no positions.

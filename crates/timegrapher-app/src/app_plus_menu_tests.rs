@@ -238,14 +238,8 @@ fn a_watchs_takes_stay_on_top_when_plus_opens_again() {
             }
         }
         assert!(shown > 0, "{time}: {}", painted_text(&out));
-        let key = egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        };
-        let _ = frame(&mut app, &ctx, vec![key]);
+        // "+" again closes it (Esc is the E-STOP alone, #3285).
+        let _ = click(&mut app, &ctx, plus);
         let out = frame(&mut app, &ctx, vec![]);
         assert!(placed(&out, OPEN_A_TAKE).is_empty(), "{time}: closed");
     }

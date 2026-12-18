@@ -98,6 +98,10 @@ enum Ask {
     /// The person's answer to [`Answer::Confirm`]: whether the stand
     /// matches its drawing.
     Confirm(bool),
+    /// The E-STOP (#3285): read both servos back where the stand stopped.
+    Held,
+    /// All Clear (#3285): wakes a thread waiting while held.
+    Release,
 }
 
 /// What the stand's thread answers.
@@ -118,6 +122,162 @@ enum Answer {
     /// say whether it matches its drawing at this pose. It turns nothing
     /// until then.
     Confirm(setup::Pose),
+    /// Held by the E-STOP (#3285): both servos read back where the stand
+    /// stopped, or why they couldn't be; the turn it stopped part way,
+    /// if one was under way; the last stop it got to since it opened.
+    Held(HeldAt),
+}
+
+/// Where an E-STOP left a stand, as its thread read it back (#3285).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HeldAt {
+    /// Both servos read back, or why they couldn't be.
+    pub(crate) read: Result<(), String>,
+    /// The turn stopped part way, if one was under way.
+    pub(crate) to: Option<Stop>,
+    /// The last stop it got to since it opened.
+    pub(crate) from: Option<Stop>,
+}
+
+/// A stand thread's flags (#3285): `stop` stops a move part way, torque
+/// off (core's); `held` is set from the E-STOP until All Clear, and no
+/// move starts while it is; `gone` once the test lets the stand go, so a
+/// release never clears a stop the test asked for.
+#[derive(Clone, Default)]
+pub(crate) struct Flags {
+    stop: Arc<AtomicBool>,
+    held: Arc<AtomicBool>,
+    gone: Arc<AtomicBool>,
+}
+
+/// What a held stand's thread is about: the turn it waits to finish, and
+/// the last stop it got to.
+struct Course {
+    to: Option<Stop>,
+    from: Option<Stop>,
+}
+
+impl Flags {
+    /// Wait while the E-STOP holds the stand, answering each [`Ask::Held`]
+    /// with where it is and keeping any other ask for after. Then clear
+    /// the stop (unless the test let the stand go), so the next move can
+    /// start. False once the test has let the stand go.
+    fn wait_release(
+        &self,
+        stand: &mut dyn Drive,
+        course: &Course,
+        asks: &Receiver<Ask>,
+        answers: &Sender<Answer>,
+        waiting: &mut VecDeque<Ask>,
+    ) -> bool {
+        loop {
+            while self.held.load(Ordering::SeqCst) {
+                match asks.recv() {
+                    Ok(Ask::Held) => {
+                        let _ = answers.send(Answer::Held(held_at(stand, course)));
+                    }
+                    Ok(Ask::Release) => {}
+                    Ok(ask) => waiting.push_back(ask),
+                    Err(_) => return false,
+                }
+            }
+            // The stop cleared first, then looked at again: a let-go or
+            // an E-STOP that came meanwhile sets it back (Vernon 359 on
+            // #3289), so nothing moves that wasn't asked.
+            self.stop.store(false, Ordering::SeqCst);
+            if self.gone.load(Ordering::SeqCst) {
+                self.stop.store(true, Ordering::SeqCst);
+                return false;
+            }
+            if !self.held.load(Ordering::SeqCst) {
+                return true;
+            }
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Both servos read back where the stand is, for [`Answer::Held`].
+fn held_at(stand: &mut dyn Drive, course: &Course) -> HeldAt {
+    HeldAt {
+        read: stand.pose().map(|_| ()),
+        to: course.to.clone(),
+        from: course.from.clone(),
+    }
+}
+
+/// Ask the person whether `stand` matches its drawing, before it turns
+/// for the first time since the app started or last lost track of it
+/// (plan #3198 step 3): asks that come meanwhile are kept in `waiting`.
+/// False when they said No, or the test let the stand go; its answer
+/// then sent.
+fn confirm_first(
+    stand: &mut dyn Drive,
+    asks: &Receiver<Ask>,
+    answers: &Sender<Answer>,
+    waiting: &mut VecDeque<Ask>,
+) -> bool {
+    if stand.confirmed() {
+        return true;
+    }
+    let pose = match stand.pose() {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = answers.send(Answer::Failed(e));
+            return false;
+        }
+    };
+    if answers.send(Answer::Confirm(pose)).is_err() {
+        return false;
+    }
+    loop {
+        match asks.recv() {
+            Ok(Ask::Confirm(true)) => {
+                stand.confirm();
+                return true;
+            }
+            Ok(Ask::Confirm(false)) | Err(_) => {
+                let _ = answers.send(Answer::Failed(NOT_MATCHED.into()));
+                return false;
+            }
+            Ok(ask) => waiting.push_back(ask),
+        }
+    }
+}
+
+/// Turn `stand` to `stop`, the E-STOP's hold kept (#3285): no move
+/// starts while the stand is held; one it stops part way waits for All
+/// Clear and then finishes, asking first whether the stand matches its
+/// drawing where core lost track of it. None once the test has let the
+/// stand go, or the person said it doesn't match (that answer sent).
+fn turn_held(
+    stand: &mut dyn Drive,
+    stop: Stop,
+    flags: &Flags,
+    course: &mut Course,
+    io: (&Receiver<Ask>, &Sender<Answer>),
+    waiting: &mut VecDeque<Ask>,
+) -> Option<Answer> {
+    let (asks, answers) = io;
+    course.to = Some(stop.clone());
+    loop {
+        if !flags.wait_release(stand, course, asks, answers, waiting) {
+            return None;
+        }
+        if !confirm_first(stand, asks, answers, waiting) {
+            return None;
+        }
+        match stand.turn(stop.clone()) {
+            Ok(()) => {
+                course.from = course.to.take();
+                return Some(Answer::Arrived);
+            }
+            // Stopped by the E-STOP: it waits for All Clear, then
+            // finishes the turn.
+            Err(_) if flags.held.load(Ordering::SeqCst) => {}
+            Err(e) => return Some(Answer::Failed(e)),
+        }
+    }
 }
 
 /// The thread that holds the stand while its test runs. It ends when the
@@ -125,6 +285,7 @@ enum Answer {
 /// switches its torque off where it is.
 fn run(
     open: impl FnOnce() -> Result<Box<dyn Drive>, String>,
+    flags: &Flags,
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
 ) {
@@ -137,34 +298,23 @@ fn run(
     };
     // Asked before the person answered, kept for after.
     let mut waiting = VecDeque::new();
-    if !stand.confirmed() {
-        let pose = match stand.pose() {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = answers.send(Answer::Failed(e));
-                return;
-            }
-        };
-        if answers.send(Answer::Confirm(pose)).is_err() {
-            return;
-        }
-        loop {
-            match asks.recv() {
-                Ok(Ask::Confirm(true)) => break stand.confirm(),
-                Ok(Ask::Confirm(false)) | Err(_) => {
-                    let _ = answers.send(Answer::Failed(NOT_MATCHED.into()));
-                    return;
-                }
-                Ok(ask) => waiting.push_back(ask),
-            }
-        }
+    if !confirm_first(&mut *stand, &asks, &answers, &mut waiting) {
+        return;
     }
+    let mut course = Course {
+        to: None,
+        from: None,
+    };
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let answer = match ask {
-            Ask::Turn(stop) => match stand.turn(stop) {
-                Ok(()) => Answer::Arrived,
-                Err(e) => Answer::Failed(e),
-            },
+            Ask::Turn(stop) => {
+                let io = (&asks, &answers);
+                match turn_held(&mut *stand, stop, flags, &mut course, io, &mut waiting) {
+                    Some(a) => a,
+                    None => return,
+                }
+            }
+            Ask::Held => Answer::Held(held_at(&mut *stand, &course)),
             // One that fails to start ends the stand's part in the test:
             // no reading is kept against a position not reached (Norm 200
             // on #3182, Norm 212 on #3185).
@@ -180,7 +330,7 @@ fn run(
                     None => continue,
                 }
             }
-            Ask::Confirm(_) => continue,
+            Ask::Confirm(_) | Ask::Release => continue,
         };
         let failed = matches!(answer, Answer::Failed(_) | Answer::NotStarted(_));
         if answers.send(answer).is_err() || failed {
@@ -195,14 +345,16 @@ pub(crate) struct TestStand {
     /// Gone once the test lets the stand go: the thread then ends.
     asks: Option<Sender<Ask>>,
     answers: Receiver<Answer>,
-    /// Set to stop a move part way, torque off.
-    stop: Arc<AtomicBool>,
+    /// Stop a move part way, torque off; hold it for the E-STOP.
+    flags: Flags,
     thread: Option<JoinHandle<()>>,
     /// The step whose reading is open on the stand.
     reading: Option<usize>,
     /// The pose the stand waits at for the person to say it matches its
     /// drawing, and the drawing ([`TimegrapherApp::stand_confirm_dialog`]).
     asking: Option<Box<(setup::Pose, Option<StandDrawing>)>>,
+    /// Where the E-STOP left it, once its thread has read it back.
+    pub(super) held_at: Option<Box<HeldAt>>,
 }
 
 /// Why stand `id` can't turn the watch in a test, from the stands'
@@ -239,18 +391,51 @@ impl TestStand {
     ) -> TestStand {
         let (asks, asked) = mpsc::channel();
         let (answered, answers) = mpsc::channel();
+        let flags = Flags {
+            stop,
+            ..Flags::default()
+        };
+        let theirs = flags.clone();
         let thread = std::thread::Builder::new()
             .name("stand test".into())
-            .spawn(move || run(open, asked, answered))
+            .spawn(move || run(open, &theirs, asked, answered))
             .ok();
         TestStand {
             asks: Some(asks),
             answers,
-            stop,
+            flags,
             thread,
             reading: None,
             asking: None,
+            held_at: None,
         }
+    }
+
+    /// The E-STOP (#3285): a move under way stops where the stand is,
+    /// torque off; no move starts until [`Self::release`]; and its thread
+    /// reads both servos back ([`Self::held_at`]).
+    pub(super) fn hold(&mut self) {
+        self.flags.held.store(true, Ordering::SeqCst);
+        self.flags.stop.store(true, Ordering::SeqCst);
+        self.held_at = None;
+        self.ask(Ask::Held);
+    }
+
+    /// All Clear (#3285): a turn the E-STOP stopped finishes, and the
+    /// moves asked since start.
+    pub(super) fn release(&mut self) {
+        self.held_at = None;
+        self.flags.held.store(false, Ordering::SeqCst);
+        self.ask(Ask::Release);
+    }
+
+    /// Keep `a` if it is where the E-STOP left the stand: true when it
+    /// was, so the caller passes it over.
+    fn kept_held(&mut self, a: &Answer) -> bool {
+        if let Answer::Held(at) = a {
+            self.held_at = Some(Box::new(at.clone()));
+        }
+        matches!(a, Answer::Held(_))
     }
 
     fn ask(&self, ask: Ask) {
@@ -272,6 +457,7 @@ impl TestStand {
         loop {
             match self.answers.try_recv() {
                 Ok(Answer::Confirm(pose)) => self.asking = Some(Box::new((pose, None))),
+                Ok(Answer::Held(at)) => self.held_at = Some(Box::new(at)),
                 Ok(Answer::Arrived) => return Some(Ok(())),
                 Ok(Answer::Failed(why) | Answer::NotStarted(why)) => return Some(Err(why)),
                 Ok(Answer::Ended(..)) => {}
@@ -298,7 +484,8 @@ impl TestStand {
     /// is, torque off, and nothing more is asked. Answers already on their
     /// way still come in, the last reading's note among them.
     pub(crate) fn let_go(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.flags.gone.store(true, Ordering::SeqCst);
+        self.flags.stop.store(true, Ordering::SeqCst);
         self.asks = None;
         self.asking = None;
     }
@@ -333,12 +520,13 @@ impl TimegrapherApp {
         }
         applog::info(&format!("stand turns the test's watch: {}", id.detail()));
         self.card_turn_stops();
-        self.test_stand_turns(TestStand::open(id, self.position_names));
+        let stand = self.held_if_stopped(TestStand::open(id, self.position_names));
+        self.test_stand_turns(stand);
     }
 
     /// `stand` turns the watch to the first stop of the test just begun,
     /// which waits for it.
-    fn test_stand_turns(&mut self, stand: TestStand) {
+    pub(super) fn test_stand_turns(&mut self, stand: TestStand) {
         let Some(test) = self.bench.test.guided.as_mut() else {
             return;
         };
@@ -374,6 +562,7 @@ impl TimegrapherApp {
         let gone = loop {
             match stand.answers.try_recv() {
                 Ok(Answer::Confirm(pose)) => stand.asking = Some(Box::new((pose, None))),
+                Ok(a) if stand.kept_held(&a) => {}
                 Ok(a) => answers.push(a),
                 Err(TryRecvError::Empty) => break false,
                 Err(TryRecvError::Disconnected) => break true,
@@ -439,7 +628,7 @@ impl TimegrapherApp {
             Answer::Arrived => self.stand_arrived(now),
             Answer::Failed(why) if held => self.stand_failed(why),
             Answer::NotStarted(why) if held => self.stand_not_at_position(why, now),
-            Answer::Failed(_) | Answer::NotStarted(_) | Answer::Confirm(_) => {}
+            Answer::Failed(_) | Answer::NotStarted(_) | Answer::Confirm(_) | Answer::Held(_) => {}
         }
     }
 

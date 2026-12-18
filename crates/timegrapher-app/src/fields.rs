@@ -84,7 +84,7 @@ pub fn parse_duration(s: &str) -> Option<f64> {
 
 /// A text box for `value`. While it has focus the typed text is kept as is;
 /// Enter or clicking away reads it, clamps it to `range` and returns true if
-/// the value changed; Escape drops it and puts the value back (#2518).
+/// the value changed (#2518). Esc is the E-STOP alone (#3285).
 /// Text that doesn't read as a number is dropped.
 pub fn entry(
     ui: &mut egui::Ui,
@@ -138,8 +138,7 @@ fn entry_framed(
 /// as is; where `start` differs from `shown` (a box whose words go round
 /// its value, `Auto 28800`), typing starts from `start`, all of it
 /// selected, so what is typed replaces it. Return or clicking away hands
-/// back the text typed, where it is neither; Escape drops it and puts
-/// `shown` back (#2518).
+/// back the text typed, where it is neither (#2518).
 fn typed_framed(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -173,9 +172,7 @@ fn typed_framed(
     );
     let mut typed = None;
     if resp.lost_focus() {
-        // Escape takes the focus too, but undoes what was typed.
-        let undone = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if !undone && text != start && text != shown {
+        if text != start && text != shown {
             typed = Some(text);
         }
         ui.data_mut(|d| d.remove::<String>(buf));
@@ -431,10 +428,10 @@ mod tests {
             .into()
     }
 
-    /// Escape in a typed number box puts back the value it had and
-    /// commits nothing, an emptied box included; Return commits (#2518).
+    /// Return in a typed number box commits what was typed (#2518). (Esc
+    /// is the E-STOP alone, #3285: it never reaches a box.)
     #[test]
-    fn escape_puts_a_typed_number_back_and_return_keeps_it() {
+    fn return_keeps_a_typed_number() {
         const F: Format = Format {
             show: plain,
             parse: parse_number_or_none,
@@ -466,22 +463,6 @@ mod tests {
             }
             e
         };
-        for typed in ["0", "21600", ""] {
-            frame(&mut value, vec![]);
-            ctx.memory_mut(|m| m.request_focus(id));
-            frame(&mut value, vec![]);
-            frame(&mut value, select_all());
-            if typed.is_empty() {
-                frame(&mut value, key(egui::Key::Backspace));
-            } else {
-                frame(&mut value, vec![egui::Event::Text(typed.into())]);
-            }
-            assert!(!frame(&mut value, key(egui::Key::Escape)), "{typed:?}");
-            assert_eq!(value, 28800.0, "{typed:?}");
-            assert!(!ctx.memory(|m| m.has_focus(id)), "{typed:?}");
-            let kept = ctx.data_mut(|d| d.get_temp::<String>(id.with("text")));
-            assert!(kept.is_none(), "{typed:?}: the typed text is dropped");
-        }
         frame(&mut value, vec![]);
         ctx.memory_mut(|m| m.request_focus(id));
         frame(&mut value, vec![]);

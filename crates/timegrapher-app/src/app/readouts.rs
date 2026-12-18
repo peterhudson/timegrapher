@@ -1765,6 +1765,8 @@ impl TimegrapherApp {
     /// release) and the take's USB lines and clock log disagreeing, each
     /// opening its whole message and buttons over the window. The bar keeps its height whatever it shows.
     fn status_notices(&mut self, ui: &mut egui::Ui) {
+        // Rightmost, while the E-STOP holds a stand (#3285).
+        self.e_stop_chip(ui);
         let popover = |resp: &egui::Response, body: &mut dyn FnMut(&mut egui::Ui)| {
             egui::Popup::menu(resp)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

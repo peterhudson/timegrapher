@@ -106,7 +106,7 @@ there is one station, Station 1. Each station listens in its own tab
 | 6 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening or holds sound not saved. Nothing saved is touched. The station of the bench on show has Show Every Input in its place. | When a microphone is gone for good. |
 | 7 | **Add Station** and **Look for Stands** | Add Station adds a station on the first microphone no station has yet, or none until the app has looked for microphones: then pick it in its menu. Look for Stands looks for motorised stands plugged in, and moves nothing. | For each more microphone you time watches on. |
 | 8 | **Level** | **Input Level** and **Peak** for the station whose tab is on show ("Level: Station 1" once there are several). | To set the level while a watch ticks. |
-| 9 | **Done** | Closes Settings. So do Escape and a click outside. | |
+| 9 | **Done** | Closes Settings. So does a click outside. | |
 
 - **Input Level** is the microphone's gain, where the app can set it. In
   this picture it reads "Not adjustable here": the virtual microphone

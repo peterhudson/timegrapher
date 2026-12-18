@@ -408,7 +408,8 @@ fn positions_painted_on_a_take_are_saved_to_it() {
 
 /// A change of position dragged moves with its settling; painting to
 /// the newest beat puts the watch in that position from then on; the
-/// brush is put down by Esc (as Mask is) and by the Mask tool, and isn't offered
+/// brush is put down by the Mask tool, never by Esc (the E-STOP alone,
+/// #3285), and isn't offered
 /// during a Positions Test.
 #[test]
 fn the_position_brush_paints_and_moves_changes() {
@@ -431,7 +432,7 @@ fn the_position_brush_paints_and_moves_changes() {
         app.bench.session.stretches().last(),
         Some(&(40.0, Position::CrownLeft))
     );
-    // Esc puts it down.
+    // Esc is the E-STOP alone (#3285): it puts neither tool down.
     let ctx = themed();
     let esc = |pressed| egui::Event::Key {
         key: egui::Key::Escape,
@@ -440,24 +441,23 @@ fn the_position_brush_paints_and_moves_changes() {
         repeat: false,
         modifiers: Default::default(),
     };
-    let _ = ctx.run(
-        egui::RawInput {
-            events: vec![esc(true), esc(false)],
-            ..Default::default()
-        },
-        |ctx| app.panels(ctx),
-    );
-    assert_eq!(app.bench.take.brush, None);
-    // Esc puts the Mask tool down as well.
+    let esc_frame = |app: &mut TimegrapherApp| {
+        let _ = crate::app::e_stop::esc_frame(
+            app,
+            &ctx,
+            egui::RawInput {
+                events: vec![esc(true), esc(false)],
+                ..Default::default()
+            },
+            |a, ctx| a.panels(ctx),
+        );
+    };
+    esc_frame(&mut app);
+    assert_eq!(app.bench.take.brush, Some(Position::CrownLeft));
+    app.bench.take.brush = None;
     app.bench.take.masking = true;
-    let _ = ctx.run(
-        egui::RawInput {
-            events: vec![esc(true), esc(false)],
-            ..Default::default()
-        },
-        |ctx| app.panels(ctx),
-    );
-    assert!(!app.bench.take.masking, "Esc puts Mask down");
+    esc_frame(&mut app);
+    assert!(app.bench.take.masking, "Esc leaves Mask in hand");
     // Picking the Mask tool puts it down too.
     app.bench.take.brush = Some(Position::DialUp);
     app.bench.take.masking = true;

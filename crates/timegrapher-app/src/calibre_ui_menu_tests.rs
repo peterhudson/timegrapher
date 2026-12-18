@@ -303,8 +303,8 @@ fn click(at: egui::Pos2) -> Vec<egui::Event> {
 
 /// The search menu's rules (Peter, 5 Nov; docs/developer/design/design-guide.md,
 /// "Search menus"): a click in its field keeps it open with the caret
-/// there; Esc clears the text first and only then closes it; each open
-/// starts with an empty search; ↓ and Enter pick from the list.
+/// there; ⊗ clears the text; each open starts with an empty search; ↓
+/// and Enter pick from the list. Esc is the E-STOP alone (#3285).
 #[test]
 fn a_click_in_the_calibre_search_keeps_the_menu_open() {
     let mut c = Calibres::in_memory();
@@ -370,20 +370,10 @@ fn a_click_in_the_calibre_search_keeps_the_menu_open() {
         drawn_at(&cleared, "Short List").is_some(),
         "⊗ clears the search"
     );
-    // Esc clears the text first, then closes.
-    run(&mut c, vec![egui::Event::Text("2824".into())]);
-    let esc = run(&mut c, key(egui::Key::Escape));
-    assert!(
-        drawn_at(&esc, "Short List").is_some(),
-        "the first Esc clears the text"
-    );
-    let esc = run(&mut c, key(egui::Key::Escape));
-    assert!(
-        drawn_at(&esc, "Search every calibre").is_none(),
-        "Esc on an empty field closes"
-    );
     // Each open starts empty, with the caret in the field.
     run(&mut c, vec![egui::Event::Text("zzz".into())]);
+    // Its button closes it, and the next open starts empty.
+    run(&mut c, click(egui::pos2(60.0, 18.0)));
     let again = open(&mut c, &mut run);
     assert!(
         drawn_at(&again, "Short List").is_some(),
@@ -491,7 +481,6 @@ fn enter_on_opening_keeps_the_calibre_and_esc_stays_in_the_menu() {
     crate::theme::install(&ctx);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
     let picked = std::cell::RefCell::new(None);
-    let esc_behind = std::cell::Cell::new(false);
     let enter_behind = std::cell::Cell::new(false);
     let run = |c: &mut Calibres, events: Vec<egui::Event>| {
         ctx.run(
@@ -506,7 +495,6 @@ fn enter_on_opening_keeps_the_calibre_and_esc_stays_in_the_menu() {
                     if let Some(p) = c.picker(ui, &current, None) {
                         *picked.borrow_mut() = Some(p);
                     }
-                    esc_behind.set(ui.input(|i| i.key_pressed(egui::Key::Escape)));
                     enter_behind.set(ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 });
             },
@@ -521,22 +509,6 @@ fn enter_on_opening_keeps_the_calibre_and_esc_stays_in_the_menu() {
     assert!(
         !enter_behind.get(),
         "the window behind saw the menu's Enter"
-    );
-    // Again, and Esc on the empty field.
-    run(&mut c, vec![]);
-    run(&mut c, vec![]);
-    run(&mut c, click(egui::pos2(60.0, 18.0)));
-    let open = run(&mut c, vec![]);
-    assert!(
-        drawn_at(&open, "Search every calibre").is_some(),
-        "open again"
-    );
-    run(&mut c, key(egui::Key::Escape));
-    assert!(!esc_behind.get(), "the window behind saw the menu's Esc");
-    let shut = run(&mut c, vec![]);
-    assert!(
-        drawn_at(&shut, "Search every calibre").is_none(),
-        "Esc closed the menu"
     );
 }
 
@@ -589,18 +561,25 @@ fn enter_on_opening_picks_nothing_when_the_calibre_isnt_listed() {
         drawn_at(&open, "Search every calibre").is_some(),
         "the menu stays open"
     );
-    // Trevor's HOLD: a search cleared by Esc lights nothing again.
+    // Trevor's HOLD: a search cleared (by Backspace; Esc is the E-STOP
+    // alone, #3285) lights nothing again.
     run(&mut c, vec![egui::Event::Text("2824".into())]);
     run(&mut c, vec![]);
-    run(&mut c, key(egui::Key::Escape));
+    for _ in 0..4 {
+        run(&mut c, key(egui::Key::Backspace));
+    }
     run(&mut c, vec![]);
     run(&mut c, key(egui::Key::Enter));
     run(&mut c, vec![]);
-    assert_eq!(picked.borrow().as_deref(), None, "Enter after Esc picked");
+    assert_eq!(
+        picked.borrow().as_deref(),
+        None,
+        "Enter after clearing picked"
+    );
     let open = run(&mut c, vec![]);
     assert!(
         drawn_at(&open, "Search every calibre").is_some(),
-        "the menu stays open after Esc and Enter"
+        "the menu stays open after clearing and Enter"
     );
     run(&mut c, key(egui::Key::ArrowDown));
     run(&mut c, key(egui::Key::Enter));
@@ -774,10 +753,9 @@ fn opens_at(button: &str, at: egui::Rect) -> egui::Pos2 {
     }
 }
 
-/// Astra's shakedown, #2377: in Edit Watch, one Escape in a drop-down or
-/// menu closes only that, never the dialog and the edits typed into it,
-/// and Return there never saves it. A second Escape, with nothing open,
-/// is Cancel.
+/// Astra's shakedown, #2377: in Edit Watch, Return in a drop-down or
+/// menu never saves the dialog or loses the edits typed into it. (Esc is
+/// the E-STOP alone, #3285: it never reaches the dialog or its menus.)
 #[test]
 fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
     use timegrapher_core::library::{Field, FieldKind, Watch};
@@ -844,26 +822,14 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
             let (_, out, _) = run(vec![]);
             assert!(drawn_at(&out, inside).is_some(), "{button}: open again");
         }
-        let (act, _, _) = run(key(egui::Key::Escape));
-        assert!(act.is_none(), "{button}: Escape closed the dialog");
         let (act, out, (notes, fields)) = run(vec![]);
         assert!(act.is_none(), "{button}: the dialog closed after");
-        assert!(
-            drawn_at(&out, inside).is_none(),
-            "{button}: menu still open"
-        );
         assert!(
             drawn_at(&out, "Edit Watch").is_some(),
             "{button}: dialog gone"
         );
         assert_eq!(notes.as_deref(), Some("Timing"), "{button}");
         assert_eq!(fields, 1, "{button}");
-        // Nothing open now: Escape is Cancel.
-        let (act, _, _) = run(key(egui::Key::Escape));
-        assert!(
-            matches!(act, Some(crate::watches::FormAction::Cancel)),
-            "{button}: the second Escape didn't cancel"
-        );
         for _ in 0..2 {
             let _ = ctx.run(input(vec![]), |ctx| {
                 egui::CentralPanel::default().show(ctx, |_ui| {});
@@ -873,10 +839,11 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
 }
 
 /// Trevor's HOLD on #2392: a dialog that went away with a menu open
-/// leaves that behind, and the first Escape the next time it is shown
-/// is still Cancel. The record counts only from the pass before.
+/// leaves that behind, and the first Return the next time it is shown
+/// still presses its default button. The record counts only from the
+/// pass before.
 #[test]
-fn a_reshown_dialog_takes_its_first_escape() {
+fn a_reshown_dialog_takes_its_first_return() {
     use timegrapher_core::library::Watch;
     let mut c = Calibres::in_memory();
     let ctx = egui::Context::default();
@@ -914,9 +881,9 @@ fn a_reshown_dialog_takes_its_first_escape() {
     for _ in 0..5 {
         run(false, vec![]);
     }
-    let (act, _) = run(true, key(egui::Key::Escape));
+    let (act, _) = run(true, key(egui::Key::Enter));
     assert!(
-        matches!(act, Some(crate::watches::FormAction::Cancel)),
-        "the first Escape on a reshown dialog: {act:?}"
+        matches!(act, Some(crate::watches::FormAction::Save)),
+        "the first Return on a reshown dialog: {act:?}"
     );
 }

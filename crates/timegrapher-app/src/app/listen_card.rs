@@ -146,7 +146,11 @@ impl TimegrapherApp {
         let here = self.shown_position();
         let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
         let settle = settle_hint(self.bench.session.settle_len());
-        let codes = position_codes(here, self.position_names);
+        // Held by the E-STOP, its line in place of the codes (#3285).
+        let codes = match self.held_here() {
+            true => e_stop::HELD_LINE.to_string(),
+            false => position_codes(here, self.position_names),
+        };
         let ten = self.card_ten();
         let side = if compact {
             POSITION_PIC_COMPACT
@@ -449,6 +453,9 @@ impl TimegrapherApp {
         // The six or ten in one pop-up; their keys still pick them. Where
         // the position can't be set (a take on show, a test running),
         // no pop-up: the code beside the picture says it all.
+        if self.held_here() {
+            return self.held_button(ui, rows.controls);
+        }
         if !editable {
             return;
         }
@@ -505,6 +512,13 @@ impl TimegrapherApp {
         tracks: &[(egui::Rect, &[Position])],
         settle: &str,
     ) -> Option<Position> {
+        // Held by the E-STOP: one red button across them opens All Clear
+        // (#3285).
+        if self.held_here() {
+            let all = (tracks.iter()).fold(egui::Rect::NOTHING, |a, &(t, _)| a.union(t));
+            self.held_button(ui, all);
+            return None;
+        }
         let buttons = tracks
             .iter()
             .flat_map(|&(track, ps)| position_button_rects(track, ps));

@@ -198,6 +198,16 @@ that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
 Which Motor** sets the stand up again from the start.
 
+## E-STOP and All Clear
+
+**Esc**, anywhere in the app, is the E-STOP: every stand on every
+station stops where it is and stays held. Takes keep recording. The
+status bar shows a red **E-STOP** chip; click it, or the held station's
+red **Held · All Clear…** button, for **All Clear**. Untick any stand to
+keep it held, then **Resume**: each stand finishes its turn, settles, and
+its test goes on. A stand the app couldn't read back says **Not known**:
+open **Set Up…** for it first.
+
 ## Why the Stand Never Turns a Full Turn
 
 Each servo reads its angle within one turn: past its seam, count 4095

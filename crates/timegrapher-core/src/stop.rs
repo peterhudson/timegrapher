@@ -145,6 +145,15 @@ impl Stop {
         }
     }
 
+    /// The name in words in `names`: a position's; typed angles' own
+    /// name.
+    pub fn words_in(&self, names: PositionNames) -> String {
+        match self {
+            Stop::Position(p) => p.words_in(names),
+            Stop::Typed { name, .. } => name.clone(),
+        }
+    }
+
     /// The label a table row gives the stop in `names`: a position's
     /// ([`Position::label_in`]); typed angles' own name.
     pub fn label_in(&self, names: PositionNames) -> String {
