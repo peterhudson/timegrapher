@@ -283,6 +283,20 @@ fn a_check_tile_counts_as_paired_before_find() {
     assert_eq!(app.stands.pairing.heard(), 0);
     let text = painted(&mut app);
     assert!(text.contains("1 of 1 paired"), "{text}");
+    // Pair goes by what was heard: greyed with only the Check, drawn
+    // plainly once Find hears it (Vernon 372).
+    let greyed = [
+        drawn_alpha(&mut app, "Pair Only"),
+        drawn_alpha(&mut app, "Pair and Set Up"),
+    ];
+    app.pairing_heard(&sim_stand(1), Heard::On(Mic::Station(0)));
+    let shown = [
+        drawn_alpha(&mut app, "Pair Only"),
+        drawn_alpha(&mut app, "Pair and Set Up"),
+    ];
+    for (g, s) in greyed.iter().zip(shown) {
+        assert!(*g < s, "greyed {greyed:?}, shown {shown:?}");
+    }
 }
 
 /// The Check tile's own station's microphone left out of Find (it sent
