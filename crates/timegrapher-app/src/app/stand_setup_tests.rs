@@ -916,3 +916,43 @@ fn the_header_marks_the_station_in_its_colour() {
     }
     assert_eq!(name, text, "the name is in the text colour");
 }
+
+/// Which Motor asks each picture for its own move, framed once over it
+/// (Vernon 353 on #3274): swung right out, each tile shows its picture's
+/// pose, on the swing from 6 down to that pose.
+#[test]
+fn each_which_motor_picture_asks_for_its_own_swing_framed_once() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, _answer) = opened();
+    s.step = Step::WhichMotor(0);
+    s.busy = None;
+    s.ways = [Some(1), None];
+    let half = std::time::Duration::from_secs_f32(pictures::SWING_S / 2.0);
+    s.showing_since = Some(std::time::Instant::now() - half);
+    assert_eq!(pictures::swing(&s), 1.0);
+    app.stands.setup = Some(s);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let input = egui::RawInput {
+        screen_rect: Some(window),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+    let s = app.stands.setup.as_ref().expect("Set Up is open");
+    assert_eq!(s.tiles.len(), Saw::ALL.len());
+    let pose = |p: setup::Pose| Pose {
+        rotation_deg: p.rotation_deg,
+        tilt_deg: p.tilt_deg,
+    };
+    for (saw, tile) in Saw::ALL.into_iter().zip(&s.tiles) {
+        let swing = Swing {
+            from: pose(setup::rest_pose()),
+            to: pose(saw.pose()),
+        };
+        assert_eq!(
+            tile.asked(),
+            Some((pose(saw.pose()), Some(swing))),
+            "{saw:?}"
+        );
+    }
+}

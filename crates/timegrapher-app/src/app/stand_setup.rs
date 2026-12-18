@@ -23,7 +23,7 @@
 //! what is running. A handle or arrow key held keeps the stand moving
 //! until it is let go; Space or Escape stops it.
 
-use super::stand_drawing::{Pose, StandDrawing};
+use super::stand_drawing::{Pose, StandDrawing, Swing};
 use super::*;
 use crate::settings::Tape;
 use std::sync::atomic::{AtomicBool, Ordering};
