@@ -341,7 +341,7 @@ fn names_tiles(ui: &mut egui::Ui, names: &mut Names) {
         // Never wider than the card itself.
         let w = room.width().min(super::POSITION_W);
         let card = egui::Rect::from_center_size(room.center(), Vec2::new(w, h));
-        super::listen_card::position_preview(ui, card, Names::ALL[i]);
+        super::position_card::position_preview(ui, card, Names::ALL[i]);
     });
     if let Some(i) = clicked {
         *names = Names::ALL[i];

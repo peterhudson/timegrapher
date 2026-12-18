@@ -497,6 +497,22 @@ impl Turner {
         reaches_in(&store, unreadable, id, stop, names)
     }
 
+    /// Where stand `id` holds the watch at `stop`, by the stands'
+    /// settings, read without opening its controller: the stand as the
+    /// app believes it is, which the Stand pane draws (#3286). None until
+    /// Set Up has matched it to the reference design, or where its limits
+    /// don't reach `stop`.
+    pub fn pose_at(id: &StandId, stop: &Stop) -> Option<Pose> {
+        let (_, store, unreadable) = load_store();
+        let (stand, _, _) = kept_set_up(&store, unreadable, id).ok()?;
+        reach(&stand, stop).ok()?;
+        let a = target(&stand, stop).ok()?;
+        Some(Pose {
+            tilt_deg: a.tilt_deg,
+            rotation_deg: a.rotation_deg,
+        })
+    }
+
     /// Why stand `id` can't turn the watch in a test, read from the
     /// stands' settings without opening its controller, by the check
     /// [`Turner::open`] makes: none once Set Up has matched it to the
@@ -590,20 +606,7 @@ impl Turner {
     /// angles as typed. [`ordered_move`] takes each into the limits, give
     /// or take whole turns, or refuses.
     fn target(&self, stop: &Stop) -> Result<Angles, TurnError> {
-        match stop {
-            Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
-            Stop::Position(p) => {
-                (self.stand.angles(*p)).map_err(|u| StandError::Unreached(u).into())
-            }
-            Stop::Typed {
-                tilt_deg,
-                rotation_deg,
-                ..
-            } => Ok(Angles {
-                tilt_deg: *tilt_deg,
-                rotation_deg: *rotation_deg,
-            }),
-        }
+        target(&self.stand, stop)
     }
 
     /// The moves to `stop`, made in order by [`ordered_move`]: the angles
@@ -827,6 +830,24 @@ fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
         limits,
     }
 }
+
+/// Where `stand` holds the watch at `stop`: a named position by its
+/// geometry, typed angles as typed.
+fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {
+    match stop {
+        Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
+        Stop::Position(p) => (stand.angles(*p)).map_err(|u| StandError::Unreached(u).into()),
+        Stop::Typed {
+            tilt_deg,
+            rotation_deg,
+            ..
+        } => Ok(Angles {
+            tilt_deg: *tilt_deg,
+            rotation_deg: *rotation_deg,
+        }),
+    }
+}
+
 
 /// Whether `stand`'s limits reach typed angles `stop`, give or take
 /// whole turns, as [`ordered_move`] plans them: the rotation first, then

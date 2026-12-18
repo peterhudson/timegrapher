@@ -92,6 +92,7 @@ mod plan_run;
 mod plan_sheet;
 mod poise_pane;
 pub(crate) mod position;
+mod position_card;
 mod positions_test;
 mod power_reserve_pane;
 mod readings_strip;
@@ -889,9 +890,6 @@ const CALIBRE_COMPACT_W: f32 = 126.0;
 /// The Current Position card's picture, and on a compact card.
 const POSITION_PIC: f32 = 46.0;
 const POSITION_PIC_COMPACT: f32 = 40.0;
-/// The picture on the card at 10, and its two rows of buttons' height.
-const POSITION_PIC_TEN: f32 = 30.0;
-const POSITION_ROW_TEN: f32 = 22.0;
 /// The Listen card's buttons, and the gap between them.
 const LISTEN_BUTTON: f32 = 40.0;
 const LISTEN_GAP: f32 = 8.0;
@@ -921,7 +919,7 @@ impl CardRows {
             inner,
             title: band(0.0, theme::TITLE_ROW_H),
             figure: band(theme::TITLE_ROW_H + theme::ROW_GAP, theme::FIGURE_ROW_H),
-            // At the foot, where a taller card puts it (10 positions).
+            // At the foot.
             controls: band(inner.height() - theme::CONTROL_H, theme::CONTROL_H),
         }
     }
@@ -3004,7 +3002,7 @@ impl TimegrapherApp {
             }
         }
         // The position keys (U, D and the hour digits), alone.
-        self.position_keys(ctx);
+        self.position_cursor(ctx);
         egui::CentralPanel::default()
             .frame(bar.inner_margin(egui::Margin {
                 left: 12,

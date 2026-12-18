@@ -46,52 +46,20 @@ fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<(String, 
     found
 }
 
-/// In Hour Down the card's ten buttons read 9D … 4:30D, its name "Dial
-/// Up" with "DU" and no crown code; every code is whole and clear of
-/// the next on its row, the longest, 10:30D, included (#1994's width
-/// check), at the narrowest window that has buttons.
+/// In Hour Down the card names the position "9 Down" beside the picture
+/// and in its picker, and its menu's codes are Hour Down's: no crown
+/// code anywhere on the card (#3286).
 #[test]
-fn the_card_names_positions_as_chosen_and_each_code_fits() {
+fn the_card_names_positions_as_chosen() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.position_names = Names::HourDown;
     app.bench.test.ten_positions = true;
-    // The narrowest of the_position_buttons_keep_their_size's widths with
-    // buttons.
+    app.set_position(Position::CrownUp);
     let found = drawn(&mut app, &ctx, 1610.0);
-    // A code can show twice, beside the name and on its button: the one
-    // on the buttons' row of `row_of`.
-    let at_row = |code: &str, row_of: &str| {
-        let y = found
-            .iter()
-            .find(|(t, _)| t == row_of)
-            .map(|(_, r)| r.center().y);
-        let y = y.unwrap_or_else(|| panic!("{row_of}: {found:?}"));
-        found
-            .iter()
-            .filter(|(t, _)| t == code)
-            .map(|(_, r)| *r)
-            .min_by(|a, b| {
-                (a.center().y - y)
-                    .abs()
-                    .total_cmp(&(b.center().y - y).abs())
-            })
-            .unwrap_or_else(|| panic!("{code}: {found:?}"))
-    };
-    let six = ["DU", "DD", "9D", "3D", "12D", "6D"];
-    let four = ["7:30D", "10:30D", "1:30D", "4:30D"];
-    for (row, of) in [(&six[..], "9D"), (&four[..], "10:30D")] {
-        for pair in row.windows(2) {
-            let (a, b) = (at_row(pair[0], of), at_row(pair[1], of));
-            assert!(
-                (a.center().y - b.center().y).abs() < 1.0,
-                "{pair:?} on one row"
-            );
-            assert!(b.left() - a.right() >= 8.0, "{pair:?} clear: {a:?} {b:?}");
-        }
-    }
-    assert!(found.iter().any(|(t, _)| t == "Dial Up"), "{found:?}");
-    for crown in ["CU", "CD", "CL", "CR", "DU · CH", "1H30"] {
+    let named = found.iter().filter(|(t, _)| t == "9 Down").count();
+    assert_eq!(named, 2, "beside the picture and in the picker: {found:?}");
+    for crown in ["CU", "CD", "CL", "CR", "Crown Up", "DU · CH", "1H30"] {
         assert!(
             !found.iter().any(|(t, _)| t == crown),
             "{crown} in Hour Down: {found:?}"

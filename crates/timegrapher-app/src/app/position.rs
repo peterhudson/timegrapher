@@ -56,14 +56,6 @@ impl Position {
         Position::CrownRight,
     ];
 
-    /// The four 45° stops, in hour order: the card's second row at 10.
-    pub const HALF_HOURS: [Position; 4] = [
-        Position::Up1h30,
-        Position::Up4h30,
-        Position::Up7h30,
-        Position::Up10h30,
-    ];
-
     /// All ten, the six then the four.
     pub const TEN: [Position; 10] = [
         Position::DialUp,
@@ -244,32 +236,6 @@ impl Position {
     pub fn is_typed(self) -> bool {
         matches!(self, Position::Typed(_))
     }
-
-    /// The key that puts the watch here (Peter's pick, 12 Nov): U and D
-    /// lying, and standing the last digit of the hour at the top, so 3H is
-    /// 3, 12H is 2, 4H30 is 4 and 10H30 is 0.
-    pub fn key_name(self) -> &'static str {
-        match self {
-            Position::DialUp => "U",
-            Position::DialDown => "D",
-            // No key: typed angles are turned to by their test alone.
-            Position::Typed(_) => "",
-            p => {
-                let code = p.witschi();
-                let hour = code.split('H').next().unwrap_or(code);
-                &hour[hour.len() - 1..]
-            }
-        }
-    }
-
-    pub fn key(self) -> Option<egui::Key> {
-        egui::Key::from_name(self.key_name())
-    }
-
-    /// The position whose key this is, if any.
-    pub fn of_key(key: egui::Key) -> Option<Position> {
-        Position::TEN.into_iter().find(|p| p.key() == Some(key))
-    }
 }
 
 /// Typed angles' code, name, label and other names: their own name, in
@@ -291,42 +257,4 @@ fn typed_shown(t: Typed) -> &'static [String; 4] {
             String::new(),
         ]))
     })
-}
-
-impl super::TimegrapherApp {
-    /// The position key pressed this frame, alone: never with a modifier
-    /// held, nor in the Watches view, nor while a field is being typed in,
-    /// nor behind a dialog. The modifiers are the key event's own, as a
-    /// shortcut's are: one pressed and let go within a frame is gone from
-    /// the frame's by the time it is read. A 45° stop's key turns the card
-    /// to 10 ([`super::App::change_position`]).
-    pub(super) fn position_keys(&mut self, ctx: &egui::Context) {
-        let dialog = ctx.memory(|m| m.top_modal_layer().is_some());
-        if self.watches_view.view != super::View::Bench || ctx.wants_keyboard_input() || dialog {
-            return;
-        }
-        let pressed = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } if modifiers.is_none() => Position::of_key(*key),
-                _ => None,
-            })
-        });
-        if let Some(p) = pressed.filter(|_| self.position_editable()) {
-            if p != self.shown_position() {
-                self.pick_position(p);
-            }
-        }
-    }
-
-    /// Whether the card offers ten: set by its 6 | 10 switch, and always
-    /// while it shows a 45° stop, so it never shows one it has no button
-    /// for.
-    pub(super) fn card_ten(&self) -> bool {
-        self.bench.test.ten_positions || self.shown_position().is_half_hour()
-    }
 }

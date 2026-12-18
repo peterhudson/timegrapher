@@ -79,6 +79,7 @@ pub mod poise_correction;
 pub mod poise_picture;
 pub mod poise_test;
 pub mod pose;
+pub mod position_cursor;
 pub mod position_line;
 pub mod position_names;
 pub mod power_reserve;

@@ -843,7 +843,7 @@ impl TimegrapherApp {
         let position_compact = widths[0] < POSITION_W;
         let listen_compact = widths[1] < LISTEN_W;
         let compact = widths[2] < READING_FULL_W;
-        let h = self.readings_card_h(ui.ctx());
+        let h = theme::READINGS_CARD_H;
         let cards = lay_cards(ui, (total, h), widths, gap, pal);
         let (r, heard, unheard) = self.cards_state(r);
         let r = r.as_ref().filter(|_| heard);

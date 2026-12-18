@@ -306,7 +306,8 @@ fn settings_fills_the_window_less_set_ups_inset() {
 }
 
 /// #3240 spec test: each Position Names tile shows the watch crown up in
-/// its own naming, the name whole, with the words under it.
+/// its own naming, the name whole, with the words under it, and its
+/// picker naming it too.
 #[test]
 fn each_position_names_tile_names_crown_up_in_its_naming() {
     let ctx = themed();
@@ -324,28 +325,11 @@ fn each_position_names_tile_names_crown_up_in_its_naming() {
                 assert!(whole(&g) && g.rows.len() == 1, "{text} cut at {w}");
             }
         }
-        // Each tile's lit button is crown up's code in its naming.
-        let mut lit: Vec<(f32, String)> = galleys(&out)
-            .into_iter()
-            .filter(|(_, g)| {
-                g.job
-                    .sections
-                    .iter()
-                    .all(|s| s.format.color == theme::ON_TEAL)
-            })
-            .map(|(p, g)| (p.x, g.text().to_string()))
-            .collect();
-        lit.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let lit: Vec<String> = lit.into_iter().map(|l| l.1).collect();
-        let want: Vec<String> = (position::Names::ALL.iter())
-            .map(|n| Position::CrownUp.code_in(*n).to_string())
-            .collect();
-        // At 800 the tiles are two across: the second row's are lower down,
-        // so compare as sets.
-        let (mut a, mut b) = (lit, want);
-        a.sort();
-        b.sort();
-        assert_eq!(a, b, "at {w}");
+        // Each tile's picker names crown up in its naming (#3286).
+        for n in position::Names::ALL {
+            let picker = format!("{} ▾", Position::CrownUp.name_in(n));
+            galley_of(&out, &picker);
+        }
     }
 }
 
@@ -522,7 +506,7 @@ fn generals_one_column_is_at_most_1000_wide_and_centred() {
 /// #3240 S2 (Hugh 197, issuecomment-7793247041): Position Names tiles are
 /// each at least the card's own width, four across at 2560 (Hugh 197 on
 /// #3246), two across in General's left
-/// column at 1600, and no tile's code buttons overlap.
+/// column at 1600, each with its picker.
 #[test]
 fn position_names_tiles_are_never_narrower_than_the_card() {
     let ctx = themed();
@@ -548,20 +532,10 @@ fn position_names_tiles_are_never_narrower_than_the_card() {
                 "squeezed at {w}: {pair:?}"
             );
         }
-        // The code buttons on the first row, each tile's six: none
-        // overlaps the next.
-        let lit_y = (galleys(&out).into_iter())
-            .find(|(_, g)| (g.job.sections.iter()).all(|s| s.format.color == theme::ON_TEAL))
-            .map(|(p, _)| p.y)
-            .expect("a lit code");
-        let mut codes: Vec<egui::Rect> = (galleys(&out).into_iter())
-            .filter(|(p, _)| (p.y - lit_y).abs() < 1.0)
-            .map(|(p, g)| g.rect.translate(p.to_vec2()))
-            .collect();
-        codes.sort_by(|a, b| a.left().total_cmp(&b.left()));
-        assert_eq!(codes.len(), 6 * cards.len(), "at {w}: {codes:?}");
-        for pair in codes.windows(2) {
-            assert!(pair[0].right() < pair[1].left(), "touch at {w}: {pair:?}");
-        }
+        // Each tile's picker on the first row, whole inside its tile.
+        let steps = (galleys(&out).into_iter())
+            .filter(|(p, g)| g.text() == "‹" && p.y > top)
+            .count();
+        assert!(steps >= cards.len(), "at {w}: {steps}");
     }
 }

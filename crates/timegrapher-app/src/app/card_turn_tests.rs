@@ -685,11 +685,11 @@ fn set_up_after_the_cards_no_waits_for_its_stand_to_go() {
     assert!(app.stands.setup.is_some(), "Set Up opened");
 }
 
-/// After Stop, the card's key still turns the stand, so the watch can be
+/// After Stop, the card's cursor still turns the stand, so the watch can be
 /// put in place for the next take (#3255). The pick is the next take's:
 /// nothing is noted in the stopped take, never heard there (Walter 243 on
 /// #3263), and the next take starts in it. A test not yet ended, stopped
-/// too, still sets the position itself: its key sets nothing and turns
+/// too, still sets the position itself: its cursor sets nothing and turns
 /// nothing.
 #[test]
 fn a_stopped_take_still_turns_the_stand_from_the_card() {
@@ -699,10 +699,15 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     app.stop_listening();
     assert!(!app.running() && app.bench.session.paused(), "stopped");
     let ctx = crate::app::tests::themed();
-    let key = |app: &mut TimegrapherApp, key| {
-        let input = egui::RawInput {
+    // Picked as Cmd + arrows and Enter pick it: the cursor stepped
+    // there, then set at once.
+    let key = |app: &mut TimegrapherApp, p: Position| {
+        app.bench.test.cursor = app
+            .position_editable()
+            .then_some(super::position_card::Cursor { at: p, since_s: 0.0 });
+        let enter = egui::RawInput {
             events: vec![egui::Event::Key {
-                key,
+                key: egui::Key::Enter,
                 physical_key: None,
                 pressed: true,
                 repeat: false,
@@ -710,7 +715,7 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
             }],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| app.position_keys(ctx));
+        let _ = ctx.run(enter, |ctx| app.position_cursor(ctx));
     };
     app.watches_view.view = View::Bench;
     let before = app.bench.take.position;
@@ -718,7 +723,7 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     let history = app.bench.session.stretches();
     let saved = app.save_metadata();
     assert!(app.can_resume(), "a stopped take could carry on");
-    key(&mut app, Position::CrownDown.key().unwrap());
+    key(&mut app, Position::CrownDown);
     assert_eq!(app.shown_position(), Position::CrownDown, "on the card");
     follow_until_let_go(&mut app, None);
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
@@ -729,18 +734,18 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
     // Nor carries on (a test's Restart): the watch has been turned, even
     // when turned back to where the take was heard (Norm 238).
     assert!(!app.can_resume(), "the pick is for a new take");
-    key(&mut app, before.key().unwrap());
+    key(&mut app, before);
     follow_until_let_go(&mut app, None);
     assert_eq!(app.shown_position(), before, "turned back");
     assert!(!app.can_resume(), "turned twice, still a new take");
-    key(&mut app, Position::CrownDown.key().unwrap());
+    key(&mut app, Position::CrownDown);
     follow_until_let_go(&mut app, None);
     let turns = log.lock().unwrap().clone();
     assert_eq!(turns.len(), 3, "{turns:?}");
     assert_eq!(turns[2], "turn 9H", "{turns:?}");
 
     app.bench.test.guided = Some(guided::Test::poise());
-    key(&mut app, Position::CrownLeft.key().unwrap());
+    key(&mut app, Position::CrownLeft);
     assert_eq!(app.shown_position(), Position::CrownDown, "the test's");
     assert_eq!(app.position_lock_words(), "The test sets the position.");
     assert!(app.bench.test.card_turn.is_none());

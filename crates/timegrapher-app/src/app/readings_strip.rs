@@ -33,7 +33,7 @@ impl TimegrapherApp {
         let gap = theme::GAP;
         let total = ui.available_width();
         let h = if self.bench.panes_view.readings_pinned {
-            self.readings_card_h(ui.ctx())
+            theme::READINGS_CARD_H
         } else {
             STRIP_H
         };
@@ -141,7 +141,7 @@ impl TimegrapherApp {
     /// shadow; they close when the pointer leaves them, or on Esc.
     fn cards_over(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let ctx = ui.ctx().clone();
-        let high = self.readings_card_h(&ctx);
+        let high = theme::READINGS_CARD_H;
         let area = egui::Area::new(ui.id().with("readings over"))
             .order(egui::Order::Foreground)
             .fixed_pos(rect.min)

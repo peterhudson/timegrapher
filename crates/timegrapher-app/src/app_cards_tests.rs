@@ -410,14 +410,15 @@ fn an_old_layout_starts_afresh_on_the_quick_listen_layout() {
     );
 }
 
-/// The Current Position card's six buttons stay big enough to read and
-/// press, in one row, where the window has room for every card's full
-/// form (1610). Narrower (1000, 800), the card is captioned Position
-/// and one pop-up of the six takes the buttons' place. Either way every
-/// card of the row stays inside the window with the Calibre card's
-/// caption whole.
+/// The Current Position card (card B, #3286): where the window has room
+/// for every card's full form (1610), the name beside the picture and
+/// one picker, ‹ name ▾ › on one row under it, no button for each
+/// position. Narrower (1000, 800), the card is captioned Position, with
+/// the code beside the picture and the menu alone. Either way every card
+/// of the row stays inside the window with the Calibre card's caption
+/// whole.
 #[test]
-fn the_position_buttons_keep_their_size() {
+fn the_position_card_has_one_picker() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let rects = |app: &mut TimegrapherApp, w: f32| {
@@ -455,17 +456,17 @@ fn the_position_buttons_keep_their_size() {
         let found = rects(&mut app, w);
         at(&found, caption);
         if buttons {
-            let (du, cd) = (at(&found, "DU"), at(&found, "CD"));
-            assert!((du.center().y - cd.center().y).abs() < 1.0, "{w}");
-            // Next to each other, the codes' centres are far enough
-            // apart for a button of 28 points or more each.
-            let cu = at(&found, "CU");
-            assert!(cu.center().x - du.center().x >= 2.0 * 28.0, "{w}");
+            let name = at(&found, "Dial Up");
+            let (back, on) = (at(&found, "‹"), at(&found, "›"));
+            assert!((back.center().y - on.center().y).abs() < 1.0, "{w}");
+            assert!(back.center().y > name.center().y + 10.0, "{w}: under the name");
+            let picker: Vec<_> = found.iter().filter(|(t, _)| t == "Dial Up").collect();
+            assert_eq!(picker.len(), 2, "{w}: the name and the picker's: {found:?}");
         } else {
-            // The pop-up shows the current position's code alone.
+            assert!(!found.iter().any(|(t, _)| t == "‹"), "{w}: {found:?}");
             at(&found, "DU");
-            assert!(!found.iter().any(|(t, _)| t == "CR"), "{w}: {found:?}");
         }
+        assert!(!found.iter().any(|(t, _)| t == "CR"), "{w}: {found:?}");
         // The Calibre card's title, its Watch line.
         let calibre = found
             .iter()
@@ -529,78 +530,36 @@ fn the_calibre_cards_fields_end_on_one_right_edge() {
 }
 
 /// The Current Position card sets the position only while it can:
-/// before anything is on show its six buttons can be pressed; with a
-/// take on show they only show the position, as history, their codes
-/// dimmed. Either way the card names the position with both its codes
-/// and has all six.
+/// before anything is on show its picker can be used; with a take on
+/// show it only names the position, as history. Either way the card
+/// names the position, and compact gives its code beside the picture
+/// and in the menu, not the name, which a compact card cuts short.
 #[test]
 fn the_position_card_only_shows_a_takes_position() {
     let ctx = themed();
-    // The colour "DD" (never the current position here) is drawn in.
-    let ink = |app: &mut TimegrapherApp| {
-        let mut colour = None;
-        for _ in 0..3 {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    Vec2::new(1610.0, 800.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run(input, |ctx| app.panels(ctx));
-            colour = out.shapes.iter().find_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == "DD" => {
-                    Some(t.galley.job.sections[0].format.color)
-                }
-                _ => None,
-            });
-        }
-        colour.expect("the DD button")
-    };
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     assert!(app.position_editable());
-    let settable = ink(&mut app);
     let texts = window_texts(&mut app, &ctx, 1610.0);
     assert!(texts.iter().any(|t| t == "Current Position"), "{texts:?}");
-    assert!(texts.iter().any(|t| t == "DU · CH"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Dial Up"), "{texts:?}");
-    for p in Position::ALL {
-        assert!(
-            texts.iter().any(|t| t == p.code()),
-            "{}: {texts:?}",
-            p.code()
-        );
-    }
     let mut app = synthetic(20.0, 0.0);
     assert!(!app.position_editable());
     let texts = window_texts(&mut app, &ctx, 1610.0);
-    for p in Position::ALL {
-        assert!(
-            texts.iter().any(|t| t == p.code()),
-            "{}: {texts:?}",
-            p.code()
-        );
-    }
-    // Compact, the two-letter code beside the picture, once, not the
-    // name, which a compact card cuts short.
+    assert!(texts.iter().any(|t| t == "Dial Up"), "{texts:?}");
     let texts = window_texts(&mut app, &ctx, 1000.0);
     assert!(texts.iter().any(|t| t == "Position"), "{texts:?}");
     // The cards are drawn before the panes; the Paper Strip's Position
     // Brush shows a code of its own.
     let cards = texts.iter().take_while(|t| *t != "Paper Strip");
-    assert_eq!(cards.filter(|t| *t == "DU").count(), 1, "{texts:?}");
+    assert_eq!(cards.filter(|t| *t == "DU").count(), 2, "{texts:?}");
     for gone in ["Dial", "Up", "Dial Up"] {
         assert!(!texts.iter().any(|t| t == gone), "{gone}: {texts:?}");
     }
-    let pal = theme::palette(ctx.style().visuals.dark_mode);
-    assert_eq!(settable, pal.text);
-    assert_eq!(ink(&mut app), pal.text_tertiary);
 }
 
-/// The card's 6 | 10 (#1473, Hugh's spec): at 6 the six buttons as
-/// before; clicking 10 adds the four 45° stops in a second row, in hour
-/// order, under the six, and the name and its one code on one line. A
-/// 45° stop on show keeps the card at 10 even with the switch at 6.
+/// The card's 6 | 10 (#1473, Hugh's spec): clicking 10 sets it, and 6
+/// sets it back; the card keeps its height (#3286). A 45° stop on show
+/// keeps the card at 10 even with the switch at 6, and is named.
 #[test]
 fn the_position_card_turns_to_ten_and_back() {
     let ctx = themed();
@@ -636,9 +595,6 @@ fn the_position_card_turns_to_ten_and_back() {
     };
     let six = frame(&mut app, Vec::new());
     assert!(!app.bench.test.ten_positions);
-    assert!(Position::HALF_HOURS
-        .iter()
-        .all(|p| at(&six, p.code()).is_none()));
     let ten = at(&six, "10").expect("the 6 | 10 switch");
     let click = |pos| {
         let button = |pressed| egui::Event::PointerButton {
@@ -651,23 +607,6 @@ fn the_position_card_turns_to_ten_and_back() {
     };
     let texts = frame(&mut app, click(ten));
     assert!(app.bench.test.ten_positions, "10 clicked");
-    let row = |p: Position| at(&texts, p.code()).unwrap_or_else(|| panic!("{p:?}: {texts:?}"));
-    let first = row(Position::DialUp).y;
-    for pair in Position::HALF_HOURS.windows(2) {
-        assert!(row(pair[0]).x < row(pair[1]).x, "{pair:?} in hour order");
-    }
-    for p in Position::HALF_HOURS {
-        assert!(row(p).y > first + 10.0, "{p:?} under the six");
-    }
-    for p in Position::ALL {
-        assert!((row(p).y - first).abs() < 1.0, "{p:?} on the first row");
-    }
-    // The name and its code on one line.
-    let (name, code) = (
-        at(&texts, "Dial Up").unwrap(),
-        at(&texts, "DU · CH").unwrap(),
-    );
-    assert!((name.y - code.y).abs() < 3.0 && code.x > name.x);
     // Back to 6.
     // The switch's 6, left of its 10 so it reads 6 | 10: the picture has a
     // 6 of its own.
@@ -680,25 +619,17 @@ fn the_position_card_turns_to_ten_and_back() {
         .map(|(_, p)| *p)
         .next()
         .expect("the 6");
-    let texts = frame(&mut app, click(six_at));
+    let _ = frame(&mut app, click(six_at));
     assert!(!app.bench.test.ten_positions);
-    assert!(at(&texts, "1H30").is_none());
-    // A 45° stop on show keeps the card at 10, its code once.
+    // A 45° stop on show keeps the card at 10, and names it.
     app.set_position(Position::Up4h30);
     let texts = frame(&mut app, Vec::new());
     assert!(
         !app.bench.test.ten_positions,
         "showing it doesn't change the setting"
     );
-    assert!(at(&texts, "1H30").is_some(), "{texts:?}");
-    // The cards are drawn before the panes, whose strip names it too.
-    let cards = texts.iter().take_while(|(t, _)| t != "Paper Strip");
-    assert_eq!(
-        cards.filter(|(t, _)| t == "4H30").count(),
-        2,
-        "beside the name and on its button: {texts:?}"
-    );
-    assert!(at(&texts, "4:30 Up").is_some());
+    assert!(app.card_ten());
+    assert!(at(&texts, "4:30 Up").is_some(), "{texts:?}");
 }
 
 /// Each position's second code is Witschi's: the hour that points up
@@ -722,7 +653,7 @@ fn each_position_has_witschis_code_and_its_hour_up() {
             ("CR", "12H")
         ]
     );
-    let halves: Vec<(&str, &str, &str)> = Position::HALF_HOURS
+    let halves: Vec<(&str, &str, &str)> = Position::TEN[6..]
         .iter()
         .map(|p| (p.code(), p.witschi(), p.label()))
         .collect();
@@ -1273,62 +1204,89 @@ fn the_cards_read_position_calibre_listen_then_the_readings() {
     }
 }
 
-/// Each key is the last digit of the hour at the top, U and D lying
-/// (Peter's pick, #1473): every one pinned. The 45° stops' keys turn the
-/// card to 10, and the six's leave it as it is.
+/// Cmd + arrows (Ctrl + arrows off a Mac) step the cursor in Hugh 200's
+/// order, → and ↓ forward, ← and ↑ back, wrapping; Enter sets its pick
+/// at once (#3286). At 10 the 45° stops come between.
 #[test]
-fn each_hour_key_picks_its_position_and_a_45_degree_one_turns_the_card_to_10() {
+fn cmd_arrows_step_the_cursor_in_order_and_enter_sets_it() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let ctx = themed();
+    let _ = ctx.run(screen(), |ctx| app.panels(ctx));
+    app.set_position(Position::DialUp);
+    let cmd = egui::Modifiers::COMMAND;
+    let stepped = |app: &mut TimegrapherApp, key| {
+        let _ = ctx.run(key_frame(key, cmd), |ctx| app.panels(ctx));
+        app.bench.test.cursor.expect("the cursor is out").at
+    };
+    use Position::*;
+    let six = [DialDown, CrownRight, CrownUp, CrownLeft, CrownDown, DialUp];
+    for (n, want) in six.into_iter().enumerate() {
+        let key = if n % 2 == 0 { egui::Key::ArrowRight } else { egui::Key::ArrowDown };
+        assert_eq!(stepped(&mut app, key), want, "step {n}");
+    }
+    assert_eq!(stepped(&mut app, egui::Key::ArrowLeft), CrownDown, "back");
+    assert_eq!(stepped(&mut app, egui::Key::ArrowUp), CrownLeft, "back");
+    assert_eq!(app.bench.take.position, DialUp, "nothing set yet");
+    let _ = ctx.run(key_frame(egui::Key::Enter, egui::Modifiers::NONE), |ctx| {
+        app.panels(ctx)
+    });
+    assert_eq!(app.bench.take.position, CrownLeft, "Enter sets it");
+    assert_eq!(app.bench.test.cursor, None);
+    app.bench.test.ten_positions = true;
+    app.set_position(Position::DialDown);
+    let ten = [CrownRight, Up1h30, CrownUp, Up4h30, CrownLeft, Up7h30, CrownDown, Up10h30, DialUp];
+    for want in ten {
+        assert_eq!(stepped(&mut app, egui::Key::ArrowRight), want);
+    }
+}
+
+/// The cursor's pick is set 1.5 s after its last step, and not before;
+/// the picker flashes from 1 s. Each step starts the wait again
+/// (#3286).
+#[test]
+fn the_cursors_pick_is_set_at_one_and_a_half_seconds() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    app.set_position(Position::DialUp);
+    let at = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+        time: Some(time),
+        events,
+        ..screen()
+    };
+    let cmd_right = key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND).events;
+    let _ = ctx.run(at(10.0, Vec::new()), |ctx| app.panels(ctx));
+    let _ = ctx.run(at(10.0, cmd_right.clone()), |ctx| app.panels(ctx));
+    let _ = ctx.run(at(11.0, cmd_right), |ctx| app.panels(ctx));
+    assert_eq!(app.bench.test.cursor.map(|c| c.at), Some(Position::CrownRight));
+    let _ = ctx.run(at(12.45, Vec::new()), |ctx| app.panels(ctx));
+    assert_eq!(app.bench.take.position, Position::DialUp, "1.45 s after the last step");
+    let _ = ctx.run(at(12.5, Vec::new()), |ctx| app.panels(ctx));
+    assert_eq!(app.bench.take.position, Position::CrownRight, "set at 1.5 s");
+    assert_eq!(app.bench.test.cursor, None);
+}
+
+/// The ten v1.0 keys (U, D and the hour digits) are gone: none moves the
+/// watch (#3286).
+#[test]
+fn the_old_position_keys_do_nothing() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    let start = app.bench.take.position;
     use egui::Key;
-    let keys = [
-        (Key::U, Position::DialUp),
-        (Key::D, Position::DialDown),
-        (Key::Num3, Position::CrownUp),
-        (Key::Num9, Position::CrownDown),
-        (Key::Num6, Position::CrownLeft),
-        (Key::Num2, Position::CrownRight),
-        (Key::Num1, Position::Up1h30),
-        (Key::Num4, Position::Up4h30),
-        (Key::Num7, Position::Up7h30),
-        (Key::Num0, Position::Up10h30),
-    ];
-    for (key, p) in keys {
-        assert_eq!(p.key(), Some(key), "{p:?}");
-    }
-    for (key, p) in keys.into_iter().rev() {
-        app.bench.test.ten_positions = false;
-        let press = |pressed| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Default::default(),
-        };
-        let _ = ctx.run(
-            egui::RawInput {
-                events: vec![press(true), press(false)],
-                ..Default::default()
-            },
-            |ctx| app.panels(ctx),
-        );
-        assert_eq!(app.bench.take.position, p, "{key:?}");
-        assert_eq!(
-            app.bench.test.ten_positions,
-            p.is_half_hour(),
-            "{key:?} at 6"
-        );
-    }
-    // Keys 5 and 8 are no one's.
-    for key in [Key::Num5, Key::Num8] {
-        assert_eq!(Position::of_key(key), None);
+    for key in [
+        Key::U, Key::D, Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num6,
+        Key::Num7, Key::Num9,
+    ] {
+        let _ = ctx.run(key_frame(key, egui::Modifiers::NONE), |ctx| app.panels(ctx));
+        assert_eq!(app.bench.take.position, start, "{key:?}");
+        assert_eq!(app.bench.test.cursor, None, "{key:?}");
     }
 }
 
 /// Walter's walk of #1194: with New Watch open and no field typed in,
-/// the position keys change nothing behind the dialog.
+/// the cursor's keys change nothing behind the dialog.
 #[test]
-fn keys_one_to_six_wait_behind_a_dialog() {
+fn the_cursor_waits_behind_a_dialog() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let ctx = themed();
     app.watches_view.watch_form = Some(crate::watches::Form {
@@ -1337,7 +1295,6 @@ fn keys_one_to_six_wait_behind_a_dialog() {
         error: None,
     });
     let start = app.bench.take.position;
-    assert_ne!(start, Position::ALL[2]);
     let frame = |app: &mut TimegrapherApp, input| {
         let _ = ctx.run(input, |ctx| {
             app.panels(ctx);
@@ -1346,7 +1303,8 @@ fn keys_one_to_six_wait_behind_a_dialog() {
     };
     frame(&mut app, screen());
     frame(&mut app, screen());
-    frame(&mut app, key_frame(egui::Key::Num3, egui::Modifiers::NONE));
+    frame(&mut app, key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND));
+    assert_eq!(app.bench.test.cursor, None, "no cursor behind the dialog");
     assert!(
         app.watches_view.watch_form.is_some(),
         "the dialog stays open"
@@ -1359,8 +1317,9 @@ fn keys_one_to_six_wait_behind_a_dialog() {
     app.watches_view.watch_form = None;
     frame(&mut app, screen());
     frame(&mut app, screen());
-    frame(&mut app, key_frame(egui::Key::Num3, egui::Modifiers::NONE));
-    assert_eq!(app.bench.take.position, Position::ALL[2]);
+    frame(&mut app, key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND));
+    frame(&mut app, key_frame(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_ne!(app.bench.take.position, start);
 }
 
 /// A key press, alone or with modifiers held, for one frame.
@@ -1379,17 +1338,15 @@ fn key_frame(key: egui::Key, modifiers: egui::Modifiers) -> egui::RawInput {
     }
 }
 
-/// Cmd+1 and Cmd+2 pick the view and never move the watch. The digits
-/// alone still pick a position on the Bench, but not in Watches, nor
-/// with a modifier held. The app opens on the Bench.
+/// Cmd+1 and Cmd+2 pick the view and never move the watch; in Watches
+/// the cursor's keys move nothing either. The app opens on the Bench.
 #[test]
-fn cmd_1_and_2_pick_the_view_and_the_digits_alone_the_position() {
+fn cmd_1_and_2_pick_the_view_and_never_the_position() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let ctx = themed();
     let _ = ctx.run(screen(), |ctx| app.panels(ctx));
     assert_eq!(app.watches_view.view, View::Bench);
     let start = app.bench.take.position;
-    assert_ne!(start, Position::ALL[2]);
     let press = |app: &mut TimegrapherApp, key, m| {
         let _ = ctx.run(key_frame(key, m), |ctx| app.panels(ctx));
     };
@@ -1398,35 +1355,15 @@ fn cmd_1_and_2_pick_the_view_and_the_digits_alone_the_position() {
         (app.watches_view.view, app.bench.take.position),
         (View::Watches, start)
     );
-    press(&mut app, egui::Key::Num3, egui::Modifiers::NONE);
+    press(&mut app, egui::Key::ArrowRight, egui::Modifiers::COMMAND);
+    press(&mut app, egui::Key::Enter, egui::Modifiers::NONE);
     assert_eq!(app.bench.take.position, start, "no positions in Watches");
+    assert_eq!(app.bench.test.cursor, None);
     press(&mut app, egui::Key::Num1, egui::Modifiers::COMMAND);
     assert_eq!(
         (app.watches_view.view, app.bench.take.position),
         (View::Bench, start)
     );
-    for held in [
-        egui::Modifiers::SHIFT,
-        egui::Modifiers::ALT,
-        egui::Modifiers::CTRL,
-    ] {
-        press(&mut app, egui::Key::Num3, held);
-        assert_eq!(
-            (app.watches_view.view, app.bench.take.position),
-            (View::Bench, start),
-            "{held:?}"
-        );
-        // Pressed and let go within the frame: only the key event
-        // carries the modifier, the frame's are none.
-        let quick = egui::RawInput {
-            modifiers: egui::Modifiers::NONE,
-            ..key_frame(egui::Key::Num3, held)
-        };
-        let _ = ctx.run(quick, |ctx| app.panels(ctx));
-        assert_eq!(app.bench.take.position, start, "{held:?} on the event only");
-    }
-    press(&mut app, egui::Key::Num3, egui::Modifiers::NONE);
-    assert_eq!(app.bench.take.position, Position::ALL[2]);
 }
 
 /// The top of the window is one row (#1000): the menus, the tab row
@@ -1602,16 +1539,14 @@ fn the_readings_strip_opens_its_cards_over_the_panes() {
 }
 
 /// Walter's walk of #1491: with the switch stored at 6 and a 45° stop
-/// current, the compact card's Set offers all ten, the current one among
-/// them, as the full card shows ten.
+/// current, the compact card's menu offers all ten, the current one among
+/// them, each by its label (#3286).
 #[test]
 fn the_compact_pop_up_offers_ten_while_a_45_degree_stop_is_current() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let _ = window_texts(&mut app, &ctx, 1610.0);
-    let _ = ctx.run(key_frame(egui::Key::Num4, egui::Modifiers::NONE), |ctx| {
-        app.panels(ctx)
-    });
+    app.set_position(Position::Up4h30);
     // The switch put back at 6 by hand: the 45° stop still holds ten.
     app.bench.test.ten_positions = false;
     let run = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
@@ -1637,11 +1572,15 @@ fn the_compact_pop_up_offers_ten_while_a_45_degree_stop_is_current() {
     };
     let _ = run(&mut app, Vec::new());
     let texts = run(&mut app, Vec::new());
+    // The menu names the current position by its code, under the code
+    // beside the picture; the cards are drawn before the panes.
     let set = texts
         .iter()
-        .find(|(t, _)| t == "Set")
+        .take_while(|(t, _)| t != "Paper Strip")
+        .filter(|(t, _)| t == "4H30")
         .map(|(_, p)| *p)
-        .expect("Set");
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+        .expect("the menu");
     let button = |pressed| egui::Event::PointerButton {
         pos: set,
         button: egui::PointerButton::Primary,
@@ -1663,11 +1602,12 @@ fn the_compact_pop_up_offers_ten_while_a_45_degree_stop_is_current() {
         ..Default::default()
     };
     let out = ctx.run(input, |ctx| app.panels(ctx));
+    let labels: Vec<&str> = Position::TEN.iter().map(|p| p.label()).collect();
     let items: Vec<(String, bool)> = out
         .shapes
         .iter()
         .filter_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text().contains("· key") => {
+            egui::Shape::Text(t) if labels.contains(&t.galley.text()) => {
                 let r = t.galley.rect.translate(t.pos.to_vec2());
                 Some((t.galley.text().to_string(), c.clip_rect.contains_rect(r)))
             }
@@ -1677,7 +1617,7 @@ fn the_compact_pop_up_offers_ten_while_a_45_degree_stop_is_current() {
     assert_eq!(items.len(), 10, "{items:?}");
     assert!(items.iter().all(|(_, seen)| *seen), "{items:?}");
     assert!(
-        items.iter().any(|(t, _)| t == "4:30 Up (4H30) · key 4"),
+        items.iter().any(|(t, _)| t == "4:30 Up (4H30)"),
         "{items:?}"
     );
 }

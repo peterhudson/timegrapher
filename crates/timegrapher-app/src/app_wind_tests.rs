@@ -194,8 +194,7 @@ fn a_tests_heading_never_calls_an_unset_wind_full_wind() {
     );
 }
 
-/// Draw the Position card, `w` wide and as tall as the row, three times
-/// so a 10 card's title row is measured first.
+/// Draw the Position card, `w` wide and as tall as the row, three times.
 fn position_card_out(
     app: &mut TimegrapherApp,
     ctx: &egui::Context,
@@ -205,7 +204,7 @@ fn position_card_out(
     let mut out = None;
     let mut card = egui::Rect::NOTHING;
     for _ in 0..3 {
-        let high = app.readings_card_h(ctx);
+        let high = theme::READINGS_CARD_H;
         card = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), Vec2::new(w, high));
         out = Some(ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -219,8 +218,8 @@ fn position_card_out(
 }
 
 /// The Position card shows the position alone, as on 24 Oct, at every
-/// width, at 6 and at 10: the wind is the Listen card's (#1915). At 10
-/// the name clears the title row and the picture is centred on it.
+/// width, at 6 and at 10: the wind is the Listen card's (#1915). The
+/// picture is centred on the name, above the picker (#3286).
 #[test]
 fn the_position_card_shows_no_wind() {
     let ctx = egui::Context::default();
@@ -243,19 +242,15 @@ fn the_position_card_shows_no_wind() {
                 !words.contains("wind") && !words.contains("Wind") && !words.contains("given"),
                 "{w} {compact} {ten}: {words}"
             );
-            if ten && !compact {
+            if !compact {
                 let rows = CardRows::of(card);
-                let buttons = rows.controls.bottom()
-                    - 2.0 * POSITION_ROW_TEN
-                    - 2.0 * listen_card::POSITION_TEN_GAP;
-                title_clear(&out, app.bench.test.position_card_title, w);
-                clock_centred(&out, app.shown_position().name(), buttons);
+                clock_centred(&out, app.shown_position().name(), rows.controls.top());
             }
         }
     }
 }
 
-/// The 10 card's clock picture is centred on its name line, not high
+/// The card's clock picture is centred on its name line, not high
 /// beside it (Hugh, #1745).
 fn clock_centred(out: &egui::FullOutput, name: &str, buttons: f32) {
     let name = out
@@ -284,47 +279,6 @@ fn clock_centred(out: &egui::FullOutput, name: &str, buttons: f32) {
     );
 }
 
-/// The 10 card's name and codes start 3 pt under the title row as
-/// drawn: under its 6 | 10 switch's frame, which runs past the row, and
-/// its caption (Hugh, Walter's walk of #1745).
-fn title_clear(out: &egui::FullOutput, caption: &str, w: f32) {
-    let texts: Vec<(&str, egui::Rect)> = out
-        .shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Text(t) => {
-                Some((t.galley.text(), t.galley.rect.translate(t.pos.to_vec2())))
-            }
-            _ => None,
-        })
-        .collect();
-    let at = |name: &str| texts.iter().find(|t| t.0 == name).map(|t| t.1);
-    let ten = at("10").expect("the 6 | 10 switch");
-    // The switch's frame: the filled rects round its "10".
-    let frame = out
-        .shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Rect(r) if r.rect.contains_rect(ten) && r.rect.height() < 40.0 => {
-                Some(r.rect)
-            }
-            _ => None,
-        })
-        .reduce(|a, b| a.union(b))
-        .expect("the switch's frame");
-    let title = frame.union(at(caption).expect("the caption"));
-    for (text, r) in &texts {
-        // The title row's own words, and the picture's tiny numerals.
-        if ["6", "10", "?", caption].contains(text) || r.width() < 4.0 {
-            continue;
-        }
-        assert!(
-            r.top() >= title.bottom() + listen_card::POSITION_TEN_GAP - 0.5,
-            "{w}: {text:?} {r:?} under {title:?}"
-        );
-    }
-}
-
 /// Draw the Listen card's rows, `w` wide, in a card as tall as the row.
 fn listen_card_out(
     app: &mut TimegrapherApp,
@@ -334,7 +288,7 @@ fn listen_card_out(
 ) -> (egui::FullOutput, egui::Rect) {
     let card = egui::Rect::from_min_size(
         egui::pos2(20.0, 20.0),
-        Vec2::new(w, app.readings_card_h(ctx)),
+        Vec2::new(w, theme::READINGS_CARD_H),
     );
     let rows = CardRows::of(card);
     let mut out = None;
@@ -372,7 +326,7 @@ fn the_listen_card_shows_the_wind_beside_average_over() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.pick_wind(WindPick::HoursAgo(24.2));
     assert_eq!(
-        app.readings_card_h(&ctx),
+        theme::READINGS_CARD_H,
         theme::READINGS_CARD_H,
         "no taller"
     );
@@ -554,7 +508,7 @@ fn window_wind(app: &mut TimegrapherApp, w: f32, h: f32) -> (listen_card::FieldF
     }
     let out = out.unwrap();
     assert_eq!(
-        app.readings_card_h(&ctx),
+        theme::READINGS_CARD_H,
         theme::READINGS_CARD_H,
         "no taller"
     );
@@ -629,7 +583,7 @@ fn hovered_at(app: &mut TimegrapherApp, ctx: &egui::Context, text: &str, w: f32)
             egui::CentralPanel::default().show(ctx, |ui| {
                 let card = egui::Rect::from_min_size(
                     egui::pos2(20.0, 20.0),
-                    Vec2::new(w, app.readings_card_h(ctx)),
+                    Vec2::new(w, theme::READINGS_CARD_H),
                 );
                 let rows = CardRows::of(card);
                 let area = rows.figure.union(rows.controls);
@@ -784,70 +738,6 @@ fn a_wind_set_late_is_saved_with_the_take() {
     assert_eq!(app.take_wind_h(), None);
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
-}
-
-/// While listening, each position button's code sits clear above the bar
-/// filling under it, at 6 and at 10 (#1752, Hugh).
-#[test]
-fn a_buttons_code_clears_its_bar() {
-    let ctx = egui::Context::default();
-    theme::install(&ctx);
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::new(
-        48_000,
-        timegrapher_core::live::LiveConfig::default(),
-    ));
-    for ten in [false, true] {
-        app.bench.test.ten_positions = ten;
-        let mut out = None;
-        for _ in 0..3 {
-            let high = app.readings_card_h(&ctx);
-            let card = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), Vec2::new(330.0, high));
-            out = Some(ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let inner = card.shrink(f32::from(theme::CARD_PADDING));
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-                    app.position_card(&mut child, false);
-                });
-            }));
-        }
-        let out = out.unwrap();
-        // The bars' tracks: flat rects under 6 pt tall.
-        let bars: Vec<egui::Rect> = out
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Rect(r) if r.rect.height() < 6.0 && r.rect.width() > 10.0 => {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .collect();
-        let codes = if ten {
-            &["DU", "CR", "1H30"][..]
-        } else {
-            &["DU", "CR"][..]
-        };
-        for code in codes {
-            let drawn = out
-                .shapes
-                .iter()
-                .find_map(|c| match &c.shape {
-                    egui::Shape::Text(t) if t.galley.text() == *code => {
-                        Some(t.galley.rect.translate(t.pos.to_vec2()))
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("{code} not drawn"));
-            let bar = bars
-                .iter()
-                .find(|b| b.x_range().contains(drawn.center().x) && b.top() > drawn.top())
-                .unwrap_or_else(|| panic!("{ten} {code}: no bar under {drawn:?} in {bars:?}"));
-            // The glyphs' foot: the galley's, less its line's spare below.
-            let foot = drawn.bottom() - 2.0;
-            assert!(foot <= bar.top(), "{ten} {code}: {drawn:?} over {bar:?}");
-        }
-    }
 }
 
 /// A Power Reserve Test that finds the watch stopped lets its wind go:
