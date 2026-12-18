@@ -269,6 +269,7 @@ impl TimegrapherApp {
             guided::Phase::Settling(_)
                 | guided::Phase::Measuring(_)
                 | guided::Phase::Paused
+                | guided::Phase::Held
                 | guided::Phase::Moving
         ) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

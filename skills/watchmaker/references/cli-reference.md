@@ -227,7 +227,9 @@ exit 1; `ending`: `stopped`, `by_hand`, `limit`, or
 sound doesn't show (a beat heard less than 10 minutes before the end); the app's tests can also end `recording_failed` or `input_failed`
 (an unplugged or silent sound input); each of the last three a run at
 least that long;
-`run_s` in true seconds; the silences of 30 s or more; `hours[]`, each
+`run_s` in true seconds; `wind_s`, a plan Cycle's true seconds from the
+plan's full wind to its first beat heard, left out at 0 (the power reserve
+is `wind_s + run_s`); the silences of 30 s or more; `hours[]`, each
 measured as `session` measures a stretch). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one: the
 recording itself, in a folder named by the date and time and "Power

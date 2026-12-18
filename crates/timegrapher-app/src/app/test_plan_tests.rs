@@ -535,8 +535,13 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
         let name = *find(&texts, "Morning Check");
         let caption = *find(&texts, "5 steps · ends when the watch stops");
         assert!(caption.top() >= name.bottom() - 1.0, "{w}: {texts:?}");
-        find(&texts, "Full Wind");
-        find(&texts, "8 Stops");
+        let wind = *find(&texts, "Full Wind");
+        let stops = *find(&texts, "8 Stops");
+        // The poise's words start where the menu's above do (Hugh 199).
+        assert!(
+            (stops.left() - wind.left()).abs() < 2.0,
+            "{w}: {stops:?} under {wind:?}"
+        );
         find(&texts, "Each Stop");
         find(&texts, "until it stops");
         let new_plan = *find(&texts, "New Plan");

@@ -184,7 +184,9 @@ connected, the status bar says why it didn't turn (#3236).
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. Each held stand
 is read back. Takes keep recording; what is heard from the stop until All
-Clear is masked, and a Positions Test or Dynamic Poise measuring pauses.
+Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
+cycled Power Reserve Test's visit, is held: its step says **Held by
+E-STOP**.
 The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
 and a held station's card says **Held by E-STOP**, its buttons replaced
 by a red **Held · All Clear…**; either opens **All Clear**: a row per held
@@ -192,8 +194,10 @@ station, ticked, with where its stand is and what resumes. A stand that
 couldn't be read back is **Not known**, can't be ticked, and offers
 **Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's
 interrupted turn, asking first whether it matches its drawing where the
-app lost track of it, and its test settles and measures that position
-again; **Keep All Held** or a click outside keeps them held, and an
+app lost track of it. A test or cycled visit held part way settles for
+its own Settle, then measures the time it had left: the held stretch, to
+the end of that settle, is masked and owed back, so the position still
+measures its whole time, ending that much later; **Keep All Held** or a click outside keeps them held, and an
 unticked stand stays held. With no stand paired, Esc does nothing. With a take
 opened from Watches or a folder, and during a test not yet ended (stopped
 too) or a Power Reserve Test, the picker only shows the position, the
@@ -946,7 +950,11 @@ the stand turning the watch there, torque off, and a take listening until
 its time is up; a 24 Hours After step waiting for its time. Each step
 keeps its own take in the watch, its session file naming the run, and
 the run file in the watch's folder notes when each step began and ended
-and which take it kept. **Stop Plan…** asks "Stop the Test Plan?", Keep
+and which take it kept. A Cycle's Power Reserve Test keeps the true time
+from the run's wind to its first beat (`power_reserve::Results::wind_s`,
+left out of the file at 0), and its power reserve, title and library line
+count from the wind (`Results::reserve_s`), the pane saying so
+(`Results::measured`; #3272). **Stop Plan…** asks "Stop the Test Plan?", Keep
 Measuring the default (Keep Waiting while no take is being made); stopping
 keeps every step's take and starts no more. The plan runs only while the
 app is open. **After a cut** (#3198: no Resume): at launch the app ends

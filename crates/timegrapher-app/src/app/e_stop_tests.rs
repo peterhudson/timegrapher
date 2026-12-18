@@ -26,6 +26,8 @@ struct Slow {
     stop: Arc<AtomicBool>,
     first: bool,
     unread: Option<String>,
+    /// Not yet said to match its drawing: it asks first.
+    unconfirmed: bool,
 }
 
 impl Drive for Slow {
@@ -49,7 +51,7 @@ impl Drive for Slow {
         None
     }
     fn confirmed(&self) -> bool {
-        true
+        !self.unconfirmed
     }
     fn pose(&mut self) -> Result<setup::Pose, String> {
         match &self.unread {
@@ -60,7 +62,9 @@ impl Drive for Slow {
             }),
         }
     }
-    fn confirm(&mut self) {}
+    fn confirm(&mut self) {
+        self.unconfirmed = false;
+    }
 }
 
 fn esc(pressed: bool) -> egui::Event {
@@ -92,6 +96,7 @@ fn open_reads(unread: Option<&str>) {
                 stop: Arc::new(AtomicBool::new(true)),
                 first: false,
                 unread: unread.clone(),
+                unconfirmed: false,
             }) as Box<dyn Drive>)
         }));
     });
@@ -228,6 +233,7 @@ fn esc_holds_a_turn_under_way_until_all_clear_finishes_it() {
         stop: Arc::clone(&stop),
         first: true,
         unread: None,
+        unconfirmed: false,
     };
     app.test_stand_turns(TestStand::with(stop, Default::default(), move || {
         Ok(Box::new(slow))
@@ -511,6 +517,18 @@ fn a_power_reserve_run_held_mid_visit_settles_from_all_clear() {
 /// bar says it is held, not turning; at All Clear it says turning again.
 #[test]
 fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
+    card_turn_stopped_part_way(false);
+}
+
+/// Walter 254, #3294: the same with the E-STOP pressed while the person
+/// is asked whether the stand matches its drawing, before it turns: All
+/// Clear names both ends and what resumes, not "nothing to resume".
+#[test]
+fn a_card_turn_stopped_while_asked_names_its_two_ends() {
+    card_turn_stopped_part_way(true);
+}
+
+fn card_turn_stopped_part_way(unconfirmed: bool) {
     let log = Log::default();
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -522,6 +540,7 @@ fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
                     stop: Arc::clone(&stop),
                     first: true,
                     unread: None,
+                    unconfirmed,
                 }) as Box<dyn Drive>)
             }))
         });
@@ -542,8 +561,27 @@ fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
     let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
     app.pick_position(to);
     assert!(app.bench.test.card_turn.is_some(), "the card turns");
-    wait("the stand never began", || !log.lock().unwrap().is_empty());
-    press_esc(&mut app);
+    if unconfirmed {
+        let stand = |a: &mut TimegrapherApp| {
+            a.bench
+                .test
+                .card_turn
+                .as_mut()
+                .unwrap()
+                .stand_mut()
+                .asking()
+        };
+        wait("never asked", || {
+            app.follow_card_turn();
+            stand(&mut app)
+        });
+        press_esc(&mut app);
+        let card = app.bench.test.card_turn.as_mut().unwrap();
+        card.stand_mut().confirm(true);
+    } else {
+        wait("the stand never began", || !log.lock().unwrap().is_empty());
+        press_esc(&mut app);
+    }
     // Core's stop, as the stand's own flag.
     stop.store(true, Ordering::Relaxed);
     wait("never read back", || {
@@ -552,8 +590,13 @@ fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
     });
     let names = app.position_names;
     let w = app.row_words(0).unwrap();
-    let ends = between(was.name_in(names), &Stop::from(to.core()).words_in(names));
+    let to_words = Stop::from(to.core()).words_in(names);
+    let ends = between(was.name_in(names), &to_words);
     assert_eq!(w.at, ends);
+    assert_eq!(
+        w.resumes,
+        format!("Current Position: finishes the turn to {to_words}")
+    );
     let said = |a: &TimegrapherApp| a.message.as_ref().map(|(m, _)| m.clone());
     assert_eq!(said(&app).as_deref(), Some(HELD_LINE), "not turning");
     app.all_clear();
@@ -584,36 +627,58 @@ fn a_stand_not_known_is_read_back_again_when_set_up_closes() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Vernon 359 ask 3: a test measuring is paused while held and goes on
-/// at All Clear.
+/// Norm 245 point 2 on #3285 (Vernon 359 ask 3 on #3289): a test held
+/// while measuring isn't paused but held; at All Clear it settles for its
+/// own Settle, then measures the time it had left: the time measured just
+/// before the press is the time measured just after that settle, and the
+/// held stretch, to the settle's end, is masked.
 #[test]
-fn a_test_measuring_is_paused_while_held_and_goes_on_at_all_clear() {
+fn a_test_held_while_measuring_measures_the_time_it_had_left() {
     open_reads(None);
-    let (mut app, _gone) = listening("paused");
-    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 60.0));
+    let (mut app, _gone) = listening("owed");
+    let mut t = guided::Test::new().timed(0.5, 60.0);
+    assert_eq!(t.tick(5.0), guided::Phase::Settling(0.5));
+    app.bench.test.guided = Some(t);
+    let pressed = heard(&app);
+    let before = app.bench.test.guided.as_mut().unwrap().tick(pressed);
     press_esc(&mut app);
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert!(t.is_paused() && app.bench.test.e_stop_paused, "paused");
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(t.is_held() && !t.is_paused());
+    assert_eq!(t.tick(pressed + 5.0), guided::Phase::Held);
     hear(&mut app, 20);
+    let cleared = heard(&app);
     app.all_clear();
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert!(!t.is_paused(), "goes on at All Clear");
-    assert!(!app.bench.test.e_stop_paused);
+    let settled = cleared + 0.5;
+    assert_eq!(app.bench.take.masked, [(pressed, settled)]);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(!t.is_held());
+    assert!(matches!(t.tick(cleared + 0.2), guided::Phase::Settling(_)));
+    let after = t.tick(settled);
+    let (guided::Phase::Measuring(a), guided::Phase::Measuring(b)) = (before, after) else {
+        panic!("{before:?} {after:?}");
+    };
+    assert!((a - b).abs() < 1e-9, "{a} then {b}");
+    // It ends the held stretch's length later, measuring 60 s outside it.
+    let end = settled + (60.0 - a);
+    assert!(matches!(t.tick(end - 0.01), guided::Phase::Measuring(_)));
+    assert_eq!(t.tick(end + 0.01), guided::Phase::Turn);
+    let &(_, from, to) = t.stretches().last().unwrap();
+    assert!((to - from - (settled - pressed) - 60.0).abs() < 1e-9);
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Vernon 359 ask 4: a test whose stand is turning isn't paused: its
-/// turn is held, and finishes at All Clear.
+/// Vernon 359 ask 4: a test whose stand is turning isn't held: its turn
+/// is, and finishes at All Clear.
 #[test]
-fn a_test_whose_stand_turns_is_not_paused() {
+fn a_test_whose_stand_turns_is_not_held() {
     open_reads(None);
     let (mut app, _gone) = listening("turning");
     let mut t = guided::Test::new().timed(0.5, 60.0);
     t.stand_moving = true;
     app.bench.test.guided = Some(t);
     press_esc(&mut app);
-    assert!(!app.bench.test.guided.as_ref().unwrap().is_paused());
-    assert!(!app.bench.test.e_stop_paused);
+    let t = app.bench.test.guided.as_ref().unwrap();
+    assert!(!t.is_held() && !t.is_paused());
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
@@ -628,6 +693,7 @@ fn open_logging(log: &Log) {
                 stop: Arc::new(AtomicBool::new(true)),
                 first: false,
                 unread: None,
+                unconfirmed: false,
             }) as Box<dyn Drive>)
         }))
     });
@@ -853,5 +919,57 @@ fn all_clears_set_up_opens_for_a_held_stand_not_known() {
     );
     assert!(app.stands.setup.is_some(), "Set Up opened");
     assert!(app.e_stop_holds(0), "still held");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Norm 245 point 4 on #3285: a cycled Power Reserve run held mid-visit
+/// owes the visit the held stretch, to the end of its settle after All
+/// Clear, and names no position inside it.
+#[test]
+fn a_cycled_visit_held_mid_visit_is_owed_its_time() {
+    use timegrapher_core::power_reserve::cycle::Cycle;
+    open_reads(None);
+    let (mut app, _gone) = listening("cycle");
+    let mut t = crate::reserve::Test::new(Position::DialUp, true, String::new(), 0.0);
+    let (du, dd) = (Position::DialUp.core(), Position::DialDown.core());
+    t.cycle = Cycle::start(&[du, dd], 10.0, 600.0, 0.0);
+    app.bench.test.reserve = Some(t);
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    let cycle = |a: &TimegrapherApp| a.bench.test.reserve.as_ref().unwrap().cycle.clone();
+    assert!(cycle(&app).unwrap().is_held());
+    hear(&mut app, 5);
+    let cleared = heard(&app);
+    app.all_clear();
+    let c = cycle(&app).unwrap();
+    assert!(!c.is_held());
+    let settled = cleared + 10.0;
+    assert_eq!(c.visits()[0].held, [(pressed, settled)]);
+    assert!(app.bench.take.masked.contains(&(pressed, settled)));
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Walter 255 and Norm 249 on #3292: a test held while settling settles
+/// its own Settle after All Clear, counting down once, then measures.
+#[test]
+fn a_test_held_while_settling_settles_once_after_all_clear() {
+    open_reads(None);
+    let (mut app, _gone) = listening("settling");
+    let mut t = guided::Test::new().timed(20.0, 60.0);
+    let began = heard(&app);
+    assert_eq!(t.tick(began), guided::Phase::Settling(20.0));
+    app.bench.test.guided = Some(t);
+    hear(&mut app, 5);
+    press_esc(&mut app);
+    hear(&mut app, 10);
+    let cleared = heard(&app);
+    app.all_clear();
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.settling_left(cleared), Some(20.0));
+    let left: Vec<f64> = (0..20)
+        .map(|s| t.settling_left(cleared + s as f64).unwrap())
+        .collect();
+    assert!(left.windows(2).all(|w| w[1] < w[0]), "{left:?}");
+    assert_eq!(t.tick(cleared + 20.0), guided::Phase::Measuring(0.0));
     OPENER.with(|o| *o.borrow_mut() = None);
 }

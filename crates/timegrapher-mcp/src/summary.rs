@@ -272,20 +272,13 @@ fn with_limits(mut lines: Vec<String>, doc: &Value) -> Option<String> {
 /// A Power Reserve take's run, as the CLI's text gives it, with the stops
 /// on the way and the hours read.
 fn power_reserve(p: &Value) -> Option<String> {
-    use timegrapher_core::power_reserve::{last_beat_words, sentence, Ending, Source};
-    let run_s = p["run_s"].as_f64()?;
-    let ending: Ending = serde_json::from_value(p["ending"].clone()).ok()?;
-    let source: Source = serde_json::from_value(p["source"].clone()).unwrap_or_default();
-    let position = position_name(p["position"].as_str().unwrap_or(""));
-    // As core words it: a long take's run is never a power reserve.
-    // A run no beat ended names when its last beat was heard (#1895).
-    let last_beat = last_beat_words(
-        p["started_utc"].as_str().unwrap_or(""),
-        p["first_beat_s"].as_f64().unwrap_or(0.0),
-        run_s,
-    );
-    let mut s = sentence(run_s, ending, source, &position, last_beat.as_deref());
-    let pauses = p["pauses"].as_array().map_or(0, |a| a.len()) as u64;
+    // Read as core reads the file, so the run counts as core counts it:
+    // a plan Cycle's from the plan's full wind (#3272). As core words it,
+    // a long take's run is never a power reserve, and a run no beat ended
+    // names when its last beat was heard (#1895).
+    let r: timegrapher_core::power_reserve::Results = serde_json::from_value(p.clone()).ok()?;
+    let mut s = r.sentence(&position_name(&r.position));
+    let pauses = r.pauses.len() as u64;
     if pauses > 0 {
         s += &format!(
             " The beats stopped for 30 s or more and came back {} on the way.",
@@ -296,7 +289,7 @@ fn power_reserve(p: &Value) -> Option<String> {
             }
         );
     }
-    let hours = p["hours"].as_array().map_or(0, |a| a.len()) as u64;
+    let hours = r.hours.len() as u64;
     if hours > 0 {
         s += &format!(
             " Measured hour by hour: {} in `hours`.",
@@ -887,12 +880,18 @@ mod tests {
 
     #[test]
     fn a_power_reserve_take_leads_with_its_run() {
+        let hour = |h: u32| {
+            json!({ "hour": h, "span_s": 3600.0, "read_s": 3600.0, "rate_s_per_day": null,
+                "amplitude_deg": null, "beat_error_ms": null })
+        };
         let doc = json!({
             "schema": "timegrapher.session/1",
             "power_reserve": { "schema": "power-reserve/1", "position": "DU",
+                "started_utc": "", "sound_kept": false, "first_beat_s": 0.0,
+                "last_beat_s": 151_380.0,
                 "ending": "stopped", "run_s": 151_380.0,
                 "pauses": [{ "from_s": 100.0, "to_s": 140.0 }],
-                "hours": [{ "hour": 0 }, { "hour": 1 }, { "hour": 2 }] },
+                "hours": [hour(0), hour(1), hour(2)] },
             "readings": [],
         });
         let s = lead(&doc).unwrap();
@@ -934,6 +933,14 @@ mod tests {
              ended while the watch still ran. Read from a long take, not a Power Reserve \
              Test.\nReadings"
         ));
+        // A plan Cycle's run counts from the plan's full wind, as core
+        // counts it (#3272): 18 h begun 23.2 h after the wind is 41 h 12 min.
+        let mut cycled = by_hand.clone();
+        cycled["power_reserve"]["run_s"] = json!(64_800.0);
+        cycled["power_reserve"]["wind_s"] = json!(83_520.0);
+        assert!(lead(&cycled)
+            .unwrap()
+            .starts_with("Power reserve 41 h 12 min in Dial Up (DU). Stopped by hand"));
         let mut plain = doc.clone();
         plain.as_object_mut().unwrap().remove("power_reserve");
         assert!(lead(&plain).unwrap().starts_with("Readings by position:"));

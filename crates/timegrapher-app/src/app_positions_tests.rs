@@ -2498,7 +2498,8 @@ fn a_position_left_within_its_settle_ended_in_settle_live_and_reopened() {
             .collect();
         let (a, b, _) = app.bench.session.position_spans(app.bench.take.position)[0];
         let (a, b) = (a.max(0.0), b);
-        let s = crate::strip::settle_band(a, b, &settles).expect("a settle band");
+        let s = crate::strip::settle_band(a, b, &settles, &app.bench.take.masked)
+            .expect("a settle band");
         let said = crate::strip::band_hover(a, b, s, "Dial Up (DU)", &ended);
         (settles, s, said)
     };
@@ -2626,7 +2627,8 @@ fn assert_live_marks_exactly(app: &TimegrapherApp) {
         "{settles:?}"
     );
     assert_eq!(settles[0].2, guided::SETTLING);
-    let dd = crate::strip::settle_band(ended[0].1, 53.0, &settles).expect("Dial Down's band");
+    let dd = crate::strip::settle_band(ended[0].1, 53.0, &settles, &app.bench.take.masked)
+        .expect("Dial Down's band");
     let ended_at: Vec<(f64, f64)> = ended.iter().map(|e| (e.0, e.1)).collect();
     assert_eq!(
         crate::strip::band_hover(ended[0].1, 53.0, dd, "Dial Down (DD)", &ended_at),

@@ -1570,7 +1570,7 @@ fn print_report(r: &Report) {
 /// words ([`power_reserve::run_words`]), "at least" for a run that ended
 /// while the watch still ran, then how it ended.
 fn reserve_line(p: &power_reserve::Results) -> String {
-    let run = power_reserve::run_words(p.run_s, p.ending, p.source);
+    let run = p.run_words();
     format!("Power reserve {run}. {}.", p.ending_text())
 }
 

@@ -226,6 +226,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         positions: vec!["CL".into()],
         power_reserve: Some(timegrapher_core::power_reserve::Summary {
             run_s: 166_320.0,
+            wind_s: 0.0,
             ending: timegrapher_core::power_reserve::Ending::Stopped,
             position: "CL".into(),
         }),
