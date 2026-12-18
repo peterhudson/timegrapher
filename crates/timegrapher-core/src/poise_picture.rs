@@ -67,20 +67,22 @@ pub fn dial_end_in(names: PositionNames) -> &'static str {
 
 /// The Dial's menu item that turns it back to 12H at the top, and its
 /// hover, as `names` names the stops: "Turn to 12H at the Top", or in
-/// Hour Down, where 12H at the top is 6D and marked at the bottom, "Turn
-/// to 6D at the Bottom" (#3014).
+/// Hour Down, where 12H at the top is 6 Down, "Turn to 6 Down" (#3014,
+/// #3137).
 pub fn dial_back_in(names: PositionNames) -> (String, String) {
     let twelve = hour_short_in(0.0, names);
-    let end = dial_end_in(names);
-    let title = match names {
-        PositionNames::HourDown => "Bottom",
-        _ => "Top",
+    let (title, hover) = match names {
+        PositionNames::HourDown => (twelve.clone(), twelve),
+        _ => (
+            format!("{twelve} at the Top"),
+            format!("{twelve} at the top"),
+        ),
     };
     (
-        format!("Turn to {twelve} at the {title}"),
+        format!("Turn to {title}"),
         format!(
-            "Turn the dial back to {twelve} at the {end}; it turns to the stop again when the \
-             next one is measured"
+            "Turn the dial back to {hover}; it turns to the stop again when the next one is \
+             measured"
         ),
     )
 }
@@ -91,7 +93,7 @@ pub fn fastest_name(deg: f64) -> String {
 }
 
 /// [`fastest_name`] as `names` names the hours: "Fastest 3H", or
-/// "Fastest 9D" in Hour Down (#2940).
+/// "Fastest 9 Down" in Hour Down (#2940).
 pub fn fastest_name_in(deg: f64, names: PositionNames) -> String {
     format!("Fastest {}", hour_short_in(deg, names))
 }
@@ -445,9 +447,12 @@ mod tests {
             let (off, end) = (dial_from_top_in(names), dial_end_in(names));
             if names == PositionNames::HourDown {
                 assert_eq!((off, end), (180.0, "bottom"));
-                // 3D, 9H at the top: drawn at 3H, the hour down.
+                // 3 Down, 9H at the top: drawn at 3H, the hour down.
                 let at = (Position::H9.top_deg().unwrap() + off).rem_euclid(360.0);
-                assert_eq!(hour_short_in(Position::H9.top_deg().unwrap(), names), "3D");
+                assert_eq!(
+                    hour_short_in(Position::H9.top_deg().unwrap(), names),
+                    "3 Down"
+                );
                 assert_eq!(at, 90.0);
             } else {
                 assert_eq!((off, end), (0.0, "top"), "{names:?}");
@@ -456,9 +461,9 @@ mod tests {
         assert_eq!(
             dial_back_in(PositionNames::HourDown),
             (
-                "Turn to 6D at the Bottom".to_string(),
-                "Turn the dial back to 6D at the bottom; it turns to the stop again when the \
-                 next one is measured"
+                "Turn to 6 Down".to_string(),
+                "Turn the dial back to 6 Down; it turns to the stop again when the next one is \
+                 measured"
                     .to_string()
             )
         );

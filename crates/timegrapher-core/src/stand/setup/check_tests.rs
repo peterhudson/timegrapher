@@ -89,7 +89,7 @@ const ROOMY: StandLimits = StandLimits {
 };
 
 /// Hugh 189 on #3219: Try It turns to 4:30 down, tilts the clamp toward
-/// you, then comes back to 6D, the torque off after each.
+/// you, then comes back to 6 Down, the torque off after each.
 #[test]
 fn try_it_turns_tilts_and_comes_back() {
     let p = scratch("try");
@@ -278,7 +278,7 @@ fn after_match_free_steps_stop_within_a_step_of_the_seam() {
     }
 }
 
-/// Norm 216's follow-up on #3198: each seam starts 30° from 6D, on the
+/// Norm 216's follow-up on #3198: each seam starts 30° from 6 Down, on the
 /// side Try It turns to. Match centres both, so Try It's 45° moves pass
 /// without crossing a seam.
 #[test]
@@ -393,7 +393,7 @@ fn the_reach_check_names_what_the_limits_miss() {
     };
     assert_eq!(
         reach(&short, PositionNames::HourDown).unwrap(),
-        ["Rotation needs to reach 12D (+180°). Your limits stop at +170°."]
+        ["Rotation needs to reach 12 Down (+180°). Your limits stop at +170°."]
     );
     let low_tilt = StandLimits {
         rotation: [-135.0, 180.0],
@@ -415,7 +415,7 @@ fn the_reach_check_names_what_the_limits_miss() {
     };
     assert_eq!(
         reach(&no_rest, PositionNames::HourDown),
-        Err("Tilt: the limits must include 6D (0°).".to_string())
+        Err("Tilt: the limits must include 6 Down (0°).".to_string())
     );
     assert_eq!(rest_name(PositionNames::Crown), "CR");
 }
@@ -621,7 +621,7 @@ fn a_recentred_servo_keeps_its_taught_counts_where_they_were() {
 }
 
 /// Hugh 189 on #3219: Try It turns 45° clockwise to 4:30 down, tilts
-/// 45° the clamp toward you there, then comes back to 6D, and says so in
+/// 45° the clamp toward you there, then comes back to 6 Down, and says so in
 /// the user's position names.
 #[test]
 fn try_its_poses_turn_then_tilt_then_come_back() {

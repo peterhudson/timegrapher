@@ -529,7 +529,7 @@ impl fmt::Display for Renamed {
 
 /// Where `move` goes: a position, or angles for one servo or both.
 pub enum Target<'a> {
-    /// A position by any name [`Position::parse`] takes (DU, 6D, 3H...).
+    /// A position by any name [`Position::parse`] takes (DU, 6 Down, 3H...).
     Position(&'a str),
     /// Degrees in the stand's frame; a servo not given stays.
     Angles {
@@ -1034,7 +1034,7 @@ impl Bench {
             Err(e) => {
                 self.update_kept(|s| s.forget(id))?;
                 Err(format!(
-                    "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
+                    "{}, so the stand no longer knows where 6 Down is, nor its limits: set it up \
                      again from Match",
                     control(e)
                 ))
@@ -1151,7 +1151,7 @@ impl Bench {
         if let Err(e) = centred {
             self.update_kept(|s| s.forget(id))?;
             return Err(format!(
-                "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
+                "{}, so the stand no longer knows where 6 Down is, nor its limits: set it up \
                  again from Match",
                 control(e)
             ));
@@ -1304,7 +1304,7 @@ impl Bench {
         })?;
         let moves = legs.iter().map(|l| leg_row(&stand, ids, l)).collect();
         let mut moved = self.moved(position, 0, moves);
-        // Named as the user typed it: `move 6D` says "To 6 Down (6D)"
+        // Named as the user typed it: `move 6D` says "To 6 Down"
         // (docs/reference/stand-vocabulary.md, section 4).
         if let (Some(name), Some(p)) = (typed, position) {
             moved.label = Some(p.label_as_typed(name));

@@ -36,18 +36,18 @@ clock. The full set of words is the
 The poses below are named by the hour at the bottom (**Hour Down**
 names), as the stand vocabulary names them. The app shows each in your
 **Position Names** setting ([chapter 24](24-settings-and-calibres.md)):
-in the default names, 6D is Crown Right (CR).
+in the default names, 6 Down is Crown Right (CR).
 
 | Pose | Rotation | Tilt | Seen from the front |
 | --- | --- | --- | --- |
-| **6D** | 0° | 0° | Dial toward you, 12 at the top, clamp on your right. Every angle is measured from here. |
-| **3D** | +90° | 0° | 3 at the bottom, clamp at the bottom. |
-| **12D** | +180° or −180° | 0° | 12 at the bottom, clamp on your left. |
-| **9D** | −90° | 0° | 9 at the bottom, clamp at the top. |
+| **6 Down** | 0° | 0° | Dial toward you, 12 at the top, clamp on your right. Every angle is measured from here. |
+| **3 Down** | +90° | 0° | 3 at the bottom, clamp at the bottom. |
+| **12 Down** | +180° or −180° | 0° | 12 at the bottom, clamp on your left. |
+| **9 Down** | −90° | 0° | 9 at the bottom, clamp at the top. |
 | **Dial Up** | +90° | +90° | The dial faces the ceiling. |
 | **Dial Down** | +90° | −90° | The dial faces the desk. |
 
-12D is reached clockwise, at +180°. The rotation turns from −163.75°
+12 Down is reached clockwise, at +180°. The rotation turns from −163.75°
 to +186.25°, never a full turn, so the tilt cable is never wound round
 more than once (see [Why the Stand Never Turns a Full Turn](#why-the-stand-never-turns-a-full-turn)).
 

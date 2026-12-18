@@ -68,7 +68,7 @@ impl Cycled {
 }
 
 /// Positions given by their codes, joined by spaces (as a cycled run's
-/// `position` keeps them), in `names`: "DU DD 3D" in Hour Down. A code
+/// `position` keeps them), in `names`: "DU DD 3 Down" in Hour Down. A code
 /// that names no position stays as it is.
 pub fn codes_in(joined: &str, names: PositionNames) -> String {
     joined

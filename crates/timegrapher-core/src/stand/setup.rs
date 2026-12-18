@@ -8,7 +8,7 @@
 //! that stand's roles and directions (its twin); Match and Try It still
 //! run, because each servo horn sits at its own angle.
 //!
-//! **Match** is the person's eye confirmation that the stand is at 6D
+//! **Match** is the person's eye confirmation that the stand is at 6 Down
 //! with its lead unwound: where each servo reads is kept as its zero, and
 //! each servo's seam is then centred for the reference limits, so it lies
 //! in their gap (Norm 216 on #3198), and each is brought back to where
@@ -26,8 +26,8 @@
 //! the servo is, ends with its torque off, keeps inside the limits of a
 //! servo already set up and never passes the encoder's seam. A jog step
 //! is signed the way the user sees it: + turns the watch clockwise as you
-//! look at the dial (rotation), or the tilt's + way (toward dial up at 3D,
-//! the dial turned to face your left at 6D). A servo whose direction Set
+//! look at the dial (rotation), or the tilt's + way (toward dial up at 3 Down,
+//! the dial turned to face your left at 6 Down). A servo whose direction Set
 //! Up hasn't been given yet is taken as [`Direction::Forward`].
 //!
 //! The store is written when Which Motor is answered (the roles and
@@ -97,7 +97,7 @@ pub enum Saw {
     ClampAway,
 }
 
-/// How far a Which Motor picture swings out from 6D, degrees: more than
+/// How far a Which Motor picture swings out from 6 Down, degrees: more than
 /// the real move's 5° (`WIGGLE_DEG`), so a small picture shows which way
 /// it goes.
 pub const PICTURE_SWING_DEG: f64 = 20.0;
@@ -138,7 +138,7 @@ impl Saw {
         }
     }
 
-    /// The pose the picture swings out to from 6D, and back.
+    /// The pose the picture swings out to from 6 Down, and back.
     pub fn pose(self) -> Pose {
         rest_pose().swung(self.role(), f64::from(self.sign()) * PICTURE_SWING_DEG)
     }
@@ -185,7 +185,7 @@ impl Roles {
 /// tilt.
 pub const ROLES: [Role; 2] = [Role::Rotation, Role::Tilt];
 
-/// The pose the Match drawing shows: the rest pose, 6D, as core's
+/// The pose the Match drawing shows: the rest pose, 6 Down, as core's
 /// positions give it ([`ways`] of [`REST`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
@@ -518,7 +518,7 @@ impl SetUp {
             let id = self.bus_id(role)?;
             let centred = (self.bench).centre_within(id, StandLimits::REFERENCE.of(role));
             // Centring may leave the servo off where it was matched: back
-            // to 6D, its zero.
+            // to 6 Down, its zero.
             if let Err(e) = centred.and_then(|()| self.back(role)) {
                 // A zero forgotten on the way leaves nothing to count
                 // from: Set Up goes back to Match.

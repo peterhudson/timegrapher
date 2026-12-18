@@ -1316,10 +1316,10 @@ right-click on the dial offers Turn to 12H at the Top. In Hour Down,
 which names each stop by the hour at the bottom, the case turns the same
 way, but each stop's point and name are drawn at the hour that names it,
 half a turn from its hour at the top, so the stop being measured is lit at
-the bottom: at 3D the case has 9 o'clock up and 3D is lit beside the 3
+the bottom: at 3 Down the case has 9 o'clock up and 3 Down is lit beside the 3
 o'clock, at the bottom (#3014; core `poise_picture::dial_from_top_in`). The
 wave, the fastest line and the hover follow the points; the View hover
-says "at the bottom", and the menu offers Turn to 6D at the Bottom (core
+says "at the bottom", and the menu offers Turn to 6 Down (core
 `poise_picture::dial_back_in`). The Plot is not turned. Turned, the Dial's case is drawn smaller only where the turned case
 would not fit the shared size, with room for the lit name, at the top, or at the bottom in Hour Down. A
 ring's number keeps a gap from each hour's name and from the numbers
@@ -1651,7 +1651,7 @@ Info panel says "Waiting for the stand to turn the watch to Dial Up (DU):
 the run begins there."; then it says where the run is and "The stand
 turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
 settle.", each position in the user's Position Names (Hour Down: "DU DD
-3D 12D 9D 6D"). Its record, `cycle` in `power-reserve.json`, keeps every
+3 Down 12 Down 9 Down 6 Down"). Its record, `cycle` in `power-reserve.json`, keeps every
 visit and the position of each pause and of the stop; once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
@@ -2761,7 +2761,7 @@ after Which Motor. A stand on the same bus IDs as one already set up
 starts at Match with its motors copied, naming the station whose stand
 it is ("Motors copied from Station 2.")
 and **Ask me instead** to go back to Which Motor. **Match** draws the
-reference stand at 6D (in the user's Position Names setting), to scale
+reference stand at 6 Down (in the user's Position Names setting), to scale
 from the dimensioned model on #3030, with the rotation-to-tilt lead in
 one fixed green shape between its two ports (out of the top of the tilt
 servo and arching over to the rotation servo's top and down its back, as
@@ -2784,7 +2784,7 @@ to 0°; jogs never
 cross a seam (one that would is refused and moves nothing, plan #3198),
 so one reading of each servo gives its angle and no turn is counted.
 **Try It** turns the stand to 4:30 down, tilts the clamp 45° toward you,
-then brings it back to 6D, the drawing following the stand with a
+then brings it back to 6 Down, the drawing following the stand with a
 caption for each move; then "Did your stand move the same way?": **Yes,
 the Same Way** keeps the reference limits (rotation −163.75° to
 +186.25°, tilt ±95°), puts each servo's seam in the middle of its gap

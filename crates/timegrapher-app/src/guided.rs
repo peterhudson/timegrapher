@@ -1513,11 +1513,7 @@ fn turn_title(test: &Test, i: usize) -> String {
         }
         (Some(_), Kind::Poise) => format!("Done: {}", step_title_at(test, i)),
         (Some(p), Kind::Positions) if p.is_typed() => format!("Next: {}", p.name_in(test.names)),
-        (Some(p), Kind::Positions) => format!(
-            "Next: {} ({})",
-            p.name_in(test.names),
-            p.code_in(test.names)
-        ),
+        (Some(p), Kind::Positions) => format!("Next: {}", p.named(test.names)),
         (None, Kind::Positions) if test.list == List::Mine => match test.order().len() {
             1 => "The test's one stop measured".to_string(),
             n => format!("All {n} stops measured"),
