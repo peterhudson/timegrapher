@@ -410,3 +410,13 @@ fn keeping_a_stand_again_rekeys_the_stands_file() {
     assert_eq!(kept, [&new_key, &new_key, &tty("/dev/ttyUSB1")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_paired_stand_goes_by_its_station_and_a_free_one_by_its_letter() {
+    // #3260: a station's stand is named by the station, whatever letter a
+    // look gave it; a stand no station has keeps that letter.
+    assert_eq!(called(Some("Station 1"), "Stand B"), "Station 1's stand");
+    assert_eq!(called(Some("Bench"), "Kept Stand"), "Bench's stand");
+    assert_eq!(called(None, "Stand B"), "Stand B");
+    assert_eq!(THIS_STATIONS_STAND, "This station's stand");
+}
