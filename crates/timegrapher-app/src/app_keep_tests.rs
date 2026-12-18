@@ -166,19 +166,15 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
     assert_eq!(app.take_busy(&take, false), None);
 }
 
-/// A take moved to another watch while it is read for the Watches list
-/// isn't refused for good: the app says it moves once its figures are
-/// read, and moves it once nothing that ends by itself holds it, an
-/// analysis started meanwhile included (#3311, Walter 262 on #3312).
-#[test]
-fn a_take_moved_while_read_for_the_list_moves_once_read() {
-    let base = std::env::temp_dir().join(format!("tg-app-move-read-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+/// A Watches folder under `base` with two watches, Daytona and
+/// Reverso, and a 60 s take of Daytona's: the folder, the take, and the
+/// two watches' ids.
+fn daytona_and_reverso(base: &Path) -> (PathBuf, PathBuf, [String; 2]) {
     let root = base.join("Timegrapher Data");
     let mut lib = library::Library::create(&root).unwrap();
     let daytona = lib.add(&library::Watch::new("Daytona")).unwrap();
     lib.add(&library::Watch::new("Reverso")).unwrap();
-    let reverso = lib.find("Reverso").unwrap().watch.id.clone();
+    let ids = ["Daytona", "Reverso"].map(|n| lib.find(n).unwrap().watch.id.clone());
     drop(lib);
     let take = daytona.join(library::TAKES).join("2026-12-17 09.50");
     std::fs::create_dir_all(&take).unwrap();
@@ -196,6 +192,48 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
         "watch = \"Daytona\"\nbph = 28800\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n",
     )
     .unwrap();
+    (root, take, ids)
+}
+
+/// One frame of the whole window, through the app's own update.
+fn one_window_frame(app: &mut TimegrapherApp) {
+    let ctx = super::tests::themed();
+    let mut frame = eframe::Frame::_new_kittest();
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(1920.0, 1080.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| eframe::App::update(app, ctx, &mut frame),
+    );
+}
+
+/// Whether the Tick Tock Profile at `end` shows, once worked out.
+fn profile_shows(app: &mut TimegrapherApp, end: f64) -> bool {
+    let t = Instant::now();
+    loop {
+        if app.profiles_at(end).profiles.iter().any(Option::is_some) {
+            return true;
+        }
+        if t.elapsed().as_secs() > 30 {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A take moved to another watch while it is read for the Watches list
+/// isn't refused for good: the app says it moves once its figures are
+/// read, and moves it once nothing that ends by itself holds it, an
+/// analysis started meanwhile included (#3311, Walter 262 on #3312).
+#[test]
+fn a_take_moved_while_read_for_the_list_moves_once_read() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-read-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, take, [daytona_id, reverso]) = daytona_and_reverso(&base);
     let at = root
         .join("Reverso")
         .join(library::TAKES)
@@ -231,29 +269,31 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
         super::result_keys::SoundKey::now(end, app.bench.take.rev),
         rx,
     ));
-    app.move_when_read();
+    // So is the Scope's, which answers that it couldn't read the sound.
+    let (scope_tx, scope_rx) = std::sync::mpsc::channel();
+    app.bench.results.scope_job = Some(scope_rx);
+    // The window's next frame moves it.
+    one_window_frame(&mut app);
     assert!(!take.exists() && at.exists(), "moved once analysed");
     assert_eq!(app.watches_view.move_waiting, None);
     let _ = tx.send([None, None]);
-    // It is read again from where the take is now: the profile shows.
-    let t = Instant::now();
-    let mut shown = app.profiles_at(end);
-    while shown.profiles.iter().all(Option::is_none) && t.elapsed().as_secs() < 30 {
-        std::thread::sleep(Duration::from_millis(20));
-        shown = app.profiles_at(end);
-    }
-    assert!(
-        shown.profiles.iter().any(Option::is_some),
-        "{:?}",
-        shown.line
+    let _ = scope_tx.send(super::result_keys::ScopeRead {
+        take: app.bench.take.rev.opens,
+        from: 0.0,
+        to: end,
+        got: Err("the take moved".into()),
+    });
+    // The Scope reads it again from where the take is now.
+    app.poll_scope_job();
+    assert_eq!(
+        app.scope_cut(1.0, 2.0).and_then(|c| c.1).as_deref(),
+        Some("Reading the sound from the recording…")
     );
+    // It is read again from where the take is now: the profile shows.
+    assert!(profile_shows(&mut app, end));
 
     // Played when the read ends, which only the person can end: the move
     // is dropped, and a warning names it (Hugh 205 on #3312).
-    let daytona_id = match &app.library {
-        Ok(Some(l)) => l.find("Daytona").unwrap().watch.id.clone(),
-        _ => panic!("no library"),
-    };
     app.watches_view.take_readings.set_now(Some(at.clone()));
     app.move_take(&at, &daytona_id);
     let (capture, _tx) = super::tests::quiet_input(&base);
@@ -1324,7 +1364,8 @@ fn a_watchs_takes_are_kept_moved_deleted_and_added() {
     // Keep Analysis Only: the sound goes only once the analysis is in place.
     app.watches_view.take_readings.wait();
     app.start_take_keep(take.clone());
-    assert!(app.take_busy(&take, false).is_some());
+    // Only the person ends it: a move waiting for the take is dropped (#3311).
+    assert!(app.take_refusal(&take, false).is_some_and(|r| !r.ends));
     let t = Instant::now();
     while app.bench.keeping.take_keep.is_some() && t.elapsed().as_secs() < 120 {
         app.poll_take_keep();

@@ -143,10 +143,13 @@ fn a_take_recorded_on_a_bench_not_on_show_is_busy() {
         a.bench.session.mark_saved(1.0, take.clone(), m);
     });
     let busy = [false, true].map(|keep| app.take_busy(&take, keep));
+    // Only the person ends it: a move waiting for the take is dropped (#3311).
+    let ends = app.take_refusal(&take, false).map(|r| r.ends);
     let moving = app.move_wait(&b);
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
     assert_eq!(quiet, (None, None), "nothing saved into it yet");
+    assert_eq!(ends, Some(false));
     assert_eq!(
         busy,
         [0, 1].map(|_| Some(crate::take_note::RECORDING.to_string()))

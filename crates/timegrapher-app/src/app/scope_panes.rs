@@ -565,7 +565,7 @@ impl TimegrapherApp {
         }
     }
 
-    fn poll_scope_job(&mut self) {
+    pub(super) fn poll_scope_job(&mut self) {
         if let Some(rx) = &self.bench.results.scope_job {
             match rx.try_recv() {
                 Ok(cut) => {
