@@ -468,6 +468,8 @@ impl TimegrapherApp {
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.bench.recording.take_no += 1;
+        // A run-down open is the run's, not the take's to come (#3272).
+        self.bench.test.run_down = None;
         // The position picked after Stop is the new take's.
         if let Some(p) = self.bench.take.next_position.take() {
             self.bench.take.position = p;

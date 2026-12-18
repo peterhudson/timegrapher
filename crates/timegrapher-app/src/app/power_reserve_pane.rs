@@ -868,6 +868,9 @@ impl TimegrapherApp {
 
     /// The Power Reserve pane: the run so far, or its result.
     pub(super) fn reserve_pane(&mut self, ui: &mut egui::Ui) {
+        if self.run_down_pane(ui) {
+            return;
+        }
         let free = if self.bench.test.reserve.is_none() {
             self.reserve_takes_dir().ok().and_then(|d| {
                 let have = reserve::free_bytes(&d)?;

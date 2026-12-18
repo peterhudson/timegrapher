@@ -9,7 +9,7 @@
 
 use super::*;
 use std::path::PathBuf;
-use timegrapher_core::plan::{self, store::PlanStore, words, Plan};
+use timegrapher_core::plan::{self, run_down, store::PlanStore, words, Plan};
 
 /// The window width under which a step's state moves under its settings
 /// line, rather than at the row's right (the spec: at 2560 and 1000 it
@@ -231,6 +231,20 @@ impl TimegrapherApp {
                 if let Some(rows) = self.running_rows() {
                     if running_body(ui, &rows, window_w) {
                         self.plan_continue();
+                    }
+                    if self.run_down_offered() {
+                        ui.add_space(8.0);
+                        let reading = matches!(
+                            self.bench.test.run_down,
+                            Some(super::run_down_view::RunDownView::Reading(_))
+                        );
+                        let open = ui
+                            .add_enabled(!reading, egui::Button::new(run_down::OPEN_RUN_DOWN))
+                            .on_hover_text(run_down::OPEN_RUN_DOWN_HINT)
+                            .clicked();
+                        if open {
+                            self.open_run_down(ui.ctx());
+                        }
                     }
                     return;
                 }

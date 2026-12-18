@@ -268,10 +268,32 @@ pub fn pane_first(
         },
         |ui| {
             if !hours.is_empty() {
-                hour_area(ui, hours, t.running(), shown);
+                hour_area(ui, hours, t.running(), shown, None);
             }
         },
     );
+}
+
+/// The pane on a plan run's takes read as one run-down (#3272, Hugh
+/// 199): its caption from core, any note on what was left out, then each
+/// take's hours placed at their hours since the wind, the gaps between
+/// takes left as gaps.
+pub fn run_down_pane(
+    ui: &mut egui::Ui,
+    (caption, notes): (&str, &[String]),
+    hours: &[power_reserve::Hour],
+    placed: &Placed,
+    shown: [bool; 3],
+) {
+    ui.spacing_mut().item_spacing.y = 6.0;
+    let pal = theme::pal(ui);
+    ui.add(egui::Label::new(theme::caption(caption).color(pal.text)).truncate());
+    for n in notes {
+        ui.add(egui::Label::new(RichText::new(n).color(pal.text_secondary)).wrap());
+    }
+    if !hours.is_empty() {
+        hour_area(ui, hours, false, shown, Some(placed));
+    }
 }
 
 /// The run's title line (#1528): while it runs, the run so far and how
@@ -503,25 +525,35 @@ fn kept_words(name: &str, alone: Option<bool>) -> String {
 /// The hour charts and table, taking the rest of the pane and scrolling
 /// in it, their bar drawn at rest, from the top each time the pane is
 /// shown; `so_far` while the run goes on, its newest hour still filling.
-fn hour_area(ui: &mut egui::Ui, hours: &[power_reserve::Hour], so_far: bool, shown: [bool; 3]) {
+fn hour_area(
+    ui: &mut egui::Ui,
+    hours: &[power_reserve::Hour],
+    so_far: bool,
+    shown: [bool; 3],
+    placed: Option<&Placed>,
+) {
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let whole = charted_hours(hours, so_far);
     let charts = reserve_charts(&hours[..whole], shown);
     let charts: Vec<&hour_steps::Chart> = charts.iter().collect();
-    let spans: Vec<(f64, f64)> = hours[..whole]
-        .iter()
-        .map(|h| (f64::from(h.hour), f64::from(h.hour) + h.span_s / 3600.0))
-        .collect();
+    let spans: Vec<(f64, f64)> = match placed {
+        Some(p) => p.spans[..whole].to_vec(),
+        None => hours[..whole]
+            .iter()
+            .map(|h| (f64::from(h.hour), f64::from(h.hour) + h.span_s / 3600.0))
+            .collect(),
+    };
+    let labels = placed.map(|p| &p.labels[..]);
     // The hour under the pointer last frame, in the table or a chart.
     let id = egui::Id::new("reserve hover");
     let hover: Option<usize> = ui.data(|d| d.get_temp(id)).flatten();
     let room = ui.available_rect_before_wrap();
-    let table_w = table_width(ui, hours) + ui.spacing().scroll.allocated_width();
+    let table_w = table_width(ui, hours, labels) + ui.spacing().scroll.allocated_width();
     let gap = theme::GAP;
-    let words = |h: usize| axis_words(&hours[h]);
+    let words = |h: usize| axis_words(&hours[h], labels.map(|l| l[h].as_str()));
     let chart_hover = hover.filter(|&h| h < whole);
     let now = if whole == 0 || charts.is_empty() {
-        table_scroll(ui, room, hours, hover)
+        table_scroll(ui, room, (hours, labels), hover)
     } else if room.width() - table_w - gap >= CHARTS_MIN_W {
         // The charts beside the table (#1729), the pane's height, or
         // their least in a column of their own that scrolls when the pane
@@ -529,7 +561,7 @@ fn hour_area(ui: &mut egui::Ui, hours: &[power_reserve::Hour], so_far: bool, sho
         let split = room.left() + table_w;
         let table = egui::Rect::from_x_y_ranges(room.left()..=split, room.y_range());
         let column = egui::Rect::from_x_y_ranges(split + gap..=room.right(), room.y_range());
-        let now = table_scroll(ui, table, hours, hover);
+        let now = table_scroll(ui, table, (hours, labels), hover);
         let high = column.height().max(hour_steps::read_h(charts.len()));
         let at = ui
             .scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
@@ -563,7 +595,7 @@ fn hour_area(ui: &mut egui::Ui, hours: &[power_reserve::Hour], so_far: bool, sho
                     let (chart, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                     let at = hour_steps::stack(ui, chart, &charts, &spans, chart_hover, words);
                     ui.add_space(gap);
-                    hour_grid(ui, hours, hover).or(at)
+                    hour_grid(ui, (hours, labels), hover).or(at)
                 })
                 .inner
         })
@@ -585,7 +617,7 @@ pub(crate) const CHARTS_MIN_W: f32 = 320.0;
 fn table_scroll(
     ui: &mut egui::Ui,
     rect: egui::Rect,
-    hours: &[power_reserve::Hour],
+    hours: Labelled,
     hover: Option<usize>,
 ) -> Option<usize> {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -623,10 +655,11 @@ fn run_scroll(ui: &egui::Ui, rect: egui::Rect) -> egui::ScrollArea {
 
 /// The hour under the hover line, as the bottom chart names it: "4–5 h ·
 /// read 100%" (#1729).
-fn axis_words(h: &power_reserve::Hour) -> String {
+fn axis_words(h: &power_reserve::Hour, label: Option<&str>) -> String {
+    let label = label.map_or_else(|| hour_label(h), str::to_string);
     match h.read_share() {
-        Some(r) => format!("{} · read {}%", hour_label(h), fixed_text(100.0 * r, 0)),
-        None => hour_label(h),
+        Some(r) => format!("{label} · read {}%", fixed_text(100.0 * r, 0)),
+        None => label,
     }
 }
 
@@ -940,13 +973,9 @@ type Cell = (String, Option<(String, bool)>);
 
 /// The table itself: the hour named at the left, the figures right-aligned
 /// under their titles.
-fn hour_grid(
-    ui: &mut egui::Ui,
-    hours: &[power_reserve::Hour],
-    hover: Option<usize>,
-) -> Option<usize> {
+fn hour_grid(ui: &mut egui::Ui, hours: Labelled, hover: Option<usize>) -> Option<usize> {
     let pal = theme::pal(ui);
-    let rows = hour_rows(hours);
+    let rows = labelled_rows(hours);
     let widths = column_widths(ui, &rows);
     let row_h = ui.spacing().interact_size.y;
     let put = |ui: &mut egui::Ui, c: usize, text: RichText| {
@@ -1017,6 +1046,28 @@ fn hour_grid(
 
 /// The gap between the table's columns, points.
 const COLUMN_GAP: f32 = 18.0;
+
+/// Hours, and the words that name each in place of its own hours: a
+/// run-down's, at its hours since the wind (#3272).
+type Labelled<'a> = (&'a [power_reserve::Hour], Option<&'a [String]>);
+
+/// A run-down's hours placed from the wind: each hour's span on the
+/// chart's axis and its row's words ([`timegrapher_core::plan::run_down`]).
+pub struct Placed {
+    pub spans: Vec<(f64, f64)>,
+    pub labels: Vec<String>,
+}
+
+/// [`hour_rows`], each named by its label where it has one.
+fn labelled_rows((hours, labels): Labelled) -> Vec<[Cell; 6]> {
+    let mut rows = hour_rows(hours);
+    if let Some(labels) = labels {
+        for (row, label) in rows.iter_mut().zip(labels) {
+            row[0] = (label.clone(), None);
+        }
+    }
+    rows
+}
 
 /// The table's rows: for each hour, each cell's text, and the words of
 /// its hover with whether it is dimmed.
@@ -1113,8 +1164,8 @@ const UNREAD_HOUR: &str =
     "Heard, but too little of this hour held together to read a rate, amplitude or beat error.";
 
 /// The width of the table of `hours`, its stripes' edges included.
-fn table_width(ui: &egui::Ui, hours: &[power_reserve::Hour]) -> f32 {
-    let widths = column_widths(ui, &hour_rows(hours));
+fn table_width(ui: &egui::Ui, hours: &[power_reserve::Hour], labels: Option<&[String]>) -> f32 {
+    let widths = column_widths(ui, &labelled_rows((hours, labels)));
     widths.iter().sum::<f32>() + COLUMN_GAP * (widths.len() - 1) as f32 + 4.0
 }
 
@@ -2077,7 +2128,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        hour_grid(ui, &t.results.as_ref().unwrap().hours, None);
+                        hour_grid(ui, (&t.results.as_ref().unwrap().hours, None), None);
                     });
                 },
             );
@@ -2718,7 +2769,9 @@ mod tests {
         let refs: Vec<&hour_steps::Chart> = made.iter().collect();
         let rect =
             egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), h));
-        hour_steps::stack(ui, rect, &refs, &spans, hover, |i| axis_words(&hours[i]));
+        hour_steps::stack(ui, rect, &refs, &spans, hover, |i| {
+            axis_words(&hours[i], None)
+        });
     }
 
     /// Whole hours at these rates, the rest of each the same.

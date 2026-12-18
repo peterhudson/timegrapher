@@ -2050,3 +2050,81 @@ fn a_poise_after_a_cycle_under_150_is_skipped() {
     assert_eq!(step.began, step.ended, "skipped where it was due");
     assert!(!b.app.guided_running(), "the poise never ran");
 }
+
+/// Open Run-Down (#3272 step 3, Hugh 199): once a run of a Positions Test
+/// and a Cycle has ended (here by Stop Plan), its row offers the button, and
+/// the run's two takes are read as one run-down: core's caption, the
+/// Cycle's hours placed after the wind (later than the test before it),
+/// and the Isochronism pane reading the joined takes' positions.
+#[test]
+fn an_ended_run_opens_its_takes_as_one_run_down() {
+    let plan = Plan {
+        name: "Down".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind).timed(2.0, 10.0),
+            Step::cycle(RunDownPositions::One("CH".into()), plan::Until::Stops).timed(2.0, 10.0),
+        ],
+    };
+    let mut b = bench("run-down-view", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let began = hear_steps(&mut b, 400, T0, |a| a.reserve_running());
+    assert!(began, "the cycle never began");
+    assert!(!b.app.run_down_offered(), "not while the plan runs");
+    // Heard a while at 250°, then Stop Plan.
+    let now = T0 + 400.0;
+    hear_steps(&mut b, 90, now, |_| false);
+    b.app.stop_plan_at(now + 90.0);
+    b.until_within(now + 90.0, "the cycle kept its take", 120, |a| {
+        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+        r.stopped.is_some() && r.steps[1].take.is_some()
+    });
+    assert!(b.app.run_down_offered(), "an ended run of two takes");
+
+    let ctx = egui::Context::default();
+    b.app.open_run_down(&ctx);
+    for _ in 0..1200 {
+        if b.app.run_down_shown().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let cycle_began_h = {
+        let run = b.run();
+        run.wind_h_at(run.began_unix(1).unwrap())
+    };
+    assert!(
+        b.app.run_down_shown().is_some(),
+        "the run-down read: {:?}",
+        b.app.message
+    );
+    let shown = b.app.run_down_read().unwrap();
+    assert!(
+        shown
+            .read
+            .caption
+            .starts_with("Run-down of Down: 2 takes, "),
+        "{}",
+        shown.read.caption
+    );
+    assert!(!shown.read.hours.is_empty(), "the Cycle's hours");
+    assert!(shown.read.hours.iter().all(|h| h.step == 1));
+    assert!(
+        shown.read.hours[0].from_h >= cycle_began_h - 0.1,
+        "placed after the wind: {} vs {cycle_began_h}",
+        shown.read.hours[0].from_h
+    );
+    let iso = b.app.iso_positions_shown().expect("the joined isochronism");
+    assert!(
+        iso.iter().any(|p| p.position == "DU"),
+        "{:?}",
+        iso.iter().map(|p| &p.position).collect::<Vec<_>>()
+    );
+    assert!(
+        iso.iter().all(|p| p.walk.is_none()),
+        "no walk over joined takes"
+    );
+    // A new take lets the run-down go.
+    b.app.new_session();
+    assert!(b.app.run_down_read().is_none());
+}

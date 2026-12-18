@@ -210,6 +210,59 @@ pub fn read_steps(plan: &Plan, run: &Run) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// The Test Plan pane's button on an ended run's row, and its hover
+/// (Hugh 199).
+pub const OPEN_RUN_DOWN: &str = "Open Run-Down";
+pub const OPEN_RUN_DOWN_HINT: &str =
+    "Power Reserve and Isochronism for the whole run, from the wind to the stop";
+
+/// Whether an ended run's row offers [`OPEN_RUN_DOWN`]: two or more of
+/// its steps have a take the run-down reads ([`read_steps`]); a run of
+/// one take already has its own Power Reserve.
+pub fn offered(plan: &Plan, run: &Run) -> bool {
+    read_steps(plan, run).len() >= 2
+}
+
+/// The rate the run is read at (Norm 246 (b), one rate for the whole
+/// run): its last Cycle's, the take that ran down, else its first take's.
+pub fn run_bph(takes: &[Take]) -> Option<u32> {
+    takes
+        .iter()
+        .rev()
+        .find(|t| !t.hours.is_empty())
+        .or(takes.first())
+        .map(|t| t.log.bph)
+}
+
+/// A run read as one run-down: what the panes show.
+pub struct RunDown {
+    /// [`caption`].
+    pub caption: String,
+    /// What was left out, in words ([`left_out_words`]).
+    pub notes: Vec<String>,
+    pub hours: Vec<Placed>,
+    pub by_position: Vec<PositionIsochronism>,
+}
+
+/// Read the run `run` of `plan`, its takes in the watch's folder
+/// `watch_dir`, as one run-down.
+pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String> {
+    let takes_dir = watch_dir.join(crate::library::TAKES);
+    let takes = read_steps(plan, run)
+        .into_iter()
+        .map(|(i, name)| open(i, &takes_dir.join(name)))
+        .collect::<Result<Vec<Take>, String>>()?;
+    let iso = run_bph(&takes).map(|bph| isochronism(&takes, bph));
+    let (by_position, left_out) =
+        iso.map_or((Vec::new(), Vec::new()), |i| (i.by_position, i.left_out));
+    Ok(RunDown {
+        caption: caption(&plan.name, takes.len(), run_h(run)),
+        notes: left_out_words(&left_out).into_iter().collect(),
+        hours: placed_hours(&takes),
+        by_position,
+    })
+}
+
 /// Open step `step`'s take in the folder `dir` as the run-down reads it:
 /// the whole take as every surface opens it ([`take::open_entry`]), its
 /// visits from its Power Reserve results (a Cycle), else from its session
