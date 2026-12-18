@@ -184,7 +184,7 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
     std::fs::create_dir_all(&take).unwrap();
     let audio = generate(
         &SynthConfig {
-            duration_s: 20.0,
+            duration_s: 60.0,
             ..Default::default()
         },
         |_| 280.0,
@@ -223,9 +223,30 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
         app.poll();
         std::thread::sleep(Duration::from_millis(20));
     }
+    // The Tick Tock Profile's sound is being read from the take as it
+    // moves, and that read is cut short (here, its answer: no profile).
+    let end = app.strip_end_s();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.bench.results.sound_job = Some((
+        super::result_keys::SoundKey::now(end, app.bench.take.rev),
+        rx,
+    ));
     app.move_when_read();
     assert!(!take.exists() && at.exists(), "moved once analysed");
     assert_eq!(app.watches_view.move_waiting, None);
+    let _ = tx.send([None, None]);
+    // It is read again from where the take is now: the profile shows.
+    let t = Instant::now();
+    let mut shown = app.profiles_at(end);
+    while shown.profiles.iter().all(Option::is_none) && t.elapsed().as_secs() < 30 {
+        std::thread::sleep(Duration::from_millis(20));
+        shown = app.profiles_at(end);
+    }
+    assert!(
+        shown.profiles.iter().any(Option::is_some),
+        "{:?}",
+        shown.line
+    );
 
     // Played when the read ends, which only the person can end: the move
     // is dropped, and a warning names it (Hugh 205 on #3312).

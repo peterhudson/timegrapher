@@ -907,6 +907,12 @@ impl TimegrapherApp {
         }
         if let Ok(rest) = Path::new(self.bench.recording.file_path.trim()).strip_prefix(from) {
             self.bench.recording.file_path = to.join(rest).display().to_string();
+            // The Tick Tock Profile's and the Scope's sound, being read
+            // from where the recording was, or read from there: read again
+            // from where it is now, so a read the move cut short isn't
+            // kept as no sound (Walter 262 on #3312).
+            let r = &mut self.bench.results;
+            (r.sound_job, r.sound_at, r.scope_job, r.scope_audio) = (None, None, None, None);
         }
         // A plan running notes its steps where its watch is now (Felix 46
         // on #3095).
