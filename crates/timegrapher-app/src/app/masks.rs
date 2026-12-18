@@ -352,10 +352,14 @@ impl TimegrapherApp {
     /// The engine's masks: those by hand with each settling left out as a
     /// mask is ([`timegrapher_core::session::with_holes`]), the settlings
     /// the strip shades, so no reading falls where the watch was just
-    /// handled (#1233).
+    /// handled (#1233). While the E-STOP holds, from its press on: the
+    /// hold is masked when it ends, so nothing in it is read before then
+    /// either (#3298).
     pub(super) fn engine_masked(&self) -> Vec<(f64, f64)> {
+        let mut by_hand = self.bench.take.masked.clone();
+        by_hand.extend(self.bench.test.e_stop_from.map(|from| (from, f64::MAX)));
         engine_masks(
-            &self.bench.take.masked,
+            &by_hand,
             &self.bench.session,
             &self.bench.test.guided_unused,
         )
