@@ -595,6 +595,87 @@ fn a_held_jogs_carry_is_capped() {
     }
 }
 
+/// One tap of `step_deg` on the rotation: a press let go at once.
+fn tap(s: &mut SetUp, step_deg: f64) {
+    s.hold(Role::Rotation, step_deg, &AtomicBool::new(true))
+        .unwrap();
+}
+
+/// Norm 253 on #3308: on a servo that turns as asked, ten 0.1° taps turn
+/// 1° to within a count, and one 1° or 10° tap its step.
+#[test]
+fn each_tap_step_turns_its_degrees() {
+    let counts = crate::stand::geometry::counts_of;
+    for (step, taps, want) in [(0.1, 10, 1.0), (1.0, 1, 1.0), (10.0, 1, 10.0)] {
+        let p = scratch(&format!("tap-{step}"));
+        let (bus, mut s) = set_up([2048, 2048], &p);
+        s.keep_roles(PROTOTYPE).unwrap();
+        let start = position(&bus, HIGH);
+        for _ in 0..taps {
+            tap(&mut s, step);
+        }
+        let turned = f64::from(position(&bus, HIGH).abs_diff(start));
+        assert!(
+            (turned - counts(want)).abs() <= 1.0,
+            "{taps} taps of {step}°: {turned} counts for {}",
+            counts(want)
+        );
+    }
+}
+
+/// Norm 253 on #3308: a servo that stops a count short of every goal
+/// still turns ten 0.1° taps most of 1°, as each tap carries what the
+/// one before didn't turn; and no tap asks for more than two steps.
+#[test]
+fn small_taps_carry_what_the_servo_did_not_turn() {
+    let p = scratch("tap-short");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    bus.bus().set_short(HIGH, 1);
+    let start = position(&bus, HIGH);
+    let from = goals(&bus, HIGH).len();
+    for _ in 0..10 {
+        tap(&mut s, 0.1);
+    }
+    let turned = position(&bus, HIGH).abs_diff(start);
+    assert!(turned >= 8, "turned {turned} counts");
+    let most = crate::stand::geometry::counts_of(0.2).round();
+    // Each move writes its goal where the servo reads first, then the goal.
+    let sent = goals(&bus, HIGH)[from..].to_vec();
+    for pair in sent.chunks(2).filter(|c| c.len() == 2) {
+        let ask = f64::from(pair[1].abs_diff(pair[0]));
+        assert!(
+            ask <= most,
+            "a tap asked {ask} counts, past {most}: {sent:?}"
+        );
+    }
+}
+
+/// Norm 253 on #3308: what a tap didn't turn is dropped when the next
+/// tap goes the other way, or is another size: that one asks for its own
+/// step only.
+#[test]
+fn a_taps_carry_is_dropped_when_the_way_or_the_step_changes() {
+    let one = crate::stand::geometry::counts_of(0.1).round() as u16;
+    let ten = crate::stand::geometry::counts_of(1.0).round() as u16;
+    for (next, want) in [(-0.1, one), (1.0, ten)] {
+        let p = scratch(&format!("tap-drop-{next}"));
+        let (bus, mut s) = set_up([2048, 2048], &p);
+        s.keep_roles(PROTOTYPE).unwrap();
+        bus.bus().set_short(HIGH, 1);
+        tap(&mut s, 0.1);
+        let from = goals(&bus, HIGH).len();
+        tap(&mut s, next);
+        let sent = goals(&bus, HIGH)[from..].to_vec();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(
+            sent[1].abs_diff(sent[0]),
+            want,
+            "after 0.1°, {next}°: {sent:?}"
+        );
+    }
+}
+
 /// A Set Up whose stand is kept with the tilt (bus ID 1) set up: zero on
 /// count 2048, rising counts toward you, limits ±95°, and the tilt
 /// sagging `sag` counts each time its torque goes off.

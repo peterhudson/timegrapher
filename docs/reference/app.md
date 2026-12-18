@@ -2793,12 +2793,19 @@ side column 520 points wide at 1400 and over, 280 below (under 900, the
 words go under the drawing). The view turns with a drag and back on a
 double-click. The column says "Make your stand look like this", with
 three points to look at (silver tube upright; dial toward you, 12 at the
-top; tilt cable not wrapped round anything), "Hold an arrow to move it. Let go
-to stop.", the keys at 1400 and over, and **It Looks Like This**. Hold
-handles on the drawing, round and filled, move the stand: the turn's on
-the left, "Turn on its dial", the tilt's at the top right, "Clamp away
-from you" and "Clamp toward you", their words at every width; a tap moves 1°, a hold keeps moving until let go (← and →
-the rotation, ↑ and ↓ the tilt; Space stops). Under the drawing: "For a
+top; tilt cable not wrapped round anything), the jog pad, and **It Looks
+Like This**. Nothing is drawn on the drawing. The jog pad (#3308), the
+same wherever Set Up jogs (Match, a stand outside its limits, Teach):
+"Turn on its dial" with **Anticlockwise** and **Clockwise**, "Tilt the
+clamp" with **Clamp Away From You** and **Clamp Toward You** (Teach names
+its rows Rotation and Tilt, with − and +), a **Step** picker `0.1° | 1° |
+10°` (1° until one is picked; kept while the app runs), and "Tap to move a
+step, hold to keep moving. Arrow keys too; Space stops." A tap moves the
+step; a hold keeps moving at 10°/s until let go (← and → the rotation, ↑
+and ↓ the tilt). What a tap asks for and the servo doesn't turn (a 0.1°
+tap is about one count, and a servo can stop a count short) carries into
+the next tap the same way and size, at most a step, so ten 0.1° taps turn
+1° (Norm 253 on #3308). Under the drawing: "For a
 perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam
 lies where the reference limits want it (the rotation's at +191.25°,
