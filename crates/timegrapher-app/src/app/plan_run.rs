@@ -102,6 +102,11 @@ impl Running {
             && (self.doing.is_some() || plan::next(&self.run, now, &[]) != Next::Done)
     }
 
+    /// The watch's folder the run's takes are kept in.
+    pub(super) fn watch_dir(&self) -> &std::path::Path {
+        &self.watch_dir
+    }
+
     /// Why the plan stopped on its own, once noted; none for Stop Plan.
     pub(super) fn stopped_why(&self) -> Option<&str> {
         self.stopped_why.as_deref()

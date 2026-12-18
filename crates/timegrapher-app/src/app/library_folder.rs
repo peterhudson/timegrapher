@@ -80,6 +80,12 @@ pub(super) const POISE_READING_INSIDE: &str = "The Watches folder can't move whi
      are being read for the Dynamic Poise test. Wait for that to finish, then choose Move \
      Watches… again.";
 
+/// Move Watches… while a plan run's takes in the folder are being read
+/// for Open Run-Down (Felix 66 on #3295).
+pub(super) const RUN_DOWN_READING_INSIDE: &str = "The Watches folder can't move while takes in \
+     it are being read for the run-down. Wait for that to finish, then choose Move Watches… \
+     again.";
+
 /// Move Watches… while a take in the folder is being played: its sound
 /// is open, as when it is read (#2644).
 pub(super) const PLAYING_INSIDE: &str = "The Watches folder can't move while a take in it is \
@@ -435,7 +441,8 @@ impl TimegrapherApp {
     /// half written, and the save would note the old place after the
     /// move (Vernon on #1667); nor while a take in it is played, or read
     /// or waiting to be read for the Watches list, its sound open
-    /// (#2576, #2644, #2645), or for the Dynamic Poise test (#2721), or
+    /// (#2576, #2644, #2645), or for the Dynamic Poise test (#2721) or the
+    /// run-down (#3295), or
     /// while a report is saved into it or from a take in it (#2754).
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
         let recording = self.running()
@@ -469,6 +476,9 @@ impl TimegrapherApp {
         }
         if self.poise_reading_under(root) {
             return Some(POISE_READING_INSIDE);
+        }
+        if self.run_down_reading_under(root) {
+            return Some(RUN_DOWN_READING_INSIDE);
         }
         self.watches_view
             .take_readings

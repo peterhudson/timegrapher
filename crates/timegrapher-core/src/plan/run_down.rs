@@ -1,0 +1,399 @@
+//! A plan run's takes read as one run-down, from the wind to the stop
+//! (#3272 step 3): the Power Reserve hours of each take placed at their
+//! hours since the run's wind, and the isochronism of the takes joined,
+//! position by position. Hugh 199 (where it shows) and Norm 246 (how it
+//! is read), issuecomment-7829465348 and issuecomment-7829473529:
+//!
+//! - **Hours:** each take keeps its own grid, from its first beat on its
+//!   own clock; an hour is placed with [`hours_since_wind`], so the real
+//!   gaps between takes stay gaps and no hour spans two takes. A take
+//!   whose wind isn't given is left out of the run's hours.
+//! - **Isochronism:** every take at the run's beat rate is put on its own
+//!   clock, its visits joined in time order ([`joined::join_parts`]),
+//!   each seam a cut, and read per position
+//!   ([`isochronism_by_position`]). A Dynamic Poise's typed angles are
+//!   left out; a take at another rate is left out and named. The walk is
+//!   never read over joined takes: their time between is taken out.
+
+use super::{Plan, Run, Step};
+use crate::breaks::Break;
+use crate::clock::ClockFit;
+use crate::figure_text::fixed_text;
+use crate::power_reserve::{self, Hour, Visit};
+use crate::session::Manifest;
+use crate::steadiness::{hours_since_wind, isochronism_by_position, Config, PositionIsochronism};
+use crate::stream::BeatLog;
+use crate::{joined, take};
+use std::path::{Path, PathBuf};
+
+/// One step's take, as the run-down reads it.
+pub struct Take {
+    /// The step it is the take of, from 0.
+    pub step: usize,
+    pub log: BeatLog,
+    pub breaks: Vec<Break>,
+    pub clock: Option<ClockFit>,
+    /// What it measured in each position: whole visits, audio seconds.
+    pub visits: Vec<Visit>,
+    /// Hours since the run's wind at the take's start; none where not
+    /// given.
+    pub wind_h: Option<f64>,
+    /// Its Power Reserve hours, on its own grid; none but a Cycle's.
+    pub hours: Vec<Hour>,
+    /// True hours from the take's start to its first beat, where its
+    /// hours begin.
+    pub first_beat_h: f64,
+    /// A Cycle's power reserve, true seconds from the wind to its last
+    /// beat ([`power_reserve::Results::reserve_s`]); none but a Cycle's.
+    pub reserve_s: Option<f64>,
+}
+
+/// One Power Reserve hour of the run, placed at its hours since the wind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    /// The step whose take it is.
+    pub step: usize,
+    pub from_h: f64,
+    pub to_h: f64,
+    pub hour: Hour,
+}
+
+impl Placed {
+    /// Its row's words: "20.3–21.3 h", hours since the wind to a tenth.
+    pub fn label(&self) -> String {
+        format!(
+            "{}–{} h",
+            fixed_text(self.from_h, 1),
+            fixed_text(self.to_h, 1)
+        )
+    }
+}
+
+/// Every take's hours, placed at their hours since the wind and in time
+/// order (Norm 246 (a)): the hour's start in true hours from its take's
+/// start, the first beat's offset included, after the take's `wind_h`.
+pub fn placed_hours(takes: &[Take]) -> Vec<Placed> {
+    let mut placed: Vec<Placed> = takes
+        .iter()
+        .flat_map(|t| {
+            t.hours.iter().filter_map(move |h| {
+                let start = t.first_beat_h + f64::from(h.hour);
+                let from_h = hours_since_wind(t.wind_h, start)?;
+                Some(Placed {
+                    step: t.step,
+                    from_h,
+                    to_h: from_h + h.span_s / 3600.0,
+                    hour: h.clone(),
+                })
+            })
+        })
+        .collect();
+    placed.sort_by(|a, b| a.from_h.total_cmp(&b.from_h));
+    placed
+}
+
+/// The run's isochronism, position by position, and the steps left out
+/// at another beat rate.
+pub struct Isochronism {
+    pub by_position: Vec<PositionIsochronism>,
+    pub left_out: Vec<usize>,
+}
+
+/// The isochronism of `takes` read as one run at `bph` (Norm 246 (b)):
+/// each take's visits joined on its own clock, a cut at every seam, read
+/// per position; a take at another rate left out. The walk is dropped:
+/// joined, its hours would be wrong.
+pub fn isochronism(takes: &[Take], bph: u32) -> Isochronism {
+    let (kept, left): (Vec<&Take>, Vec<&Take>) = takes.iter().partition(|t| t.log.bph == bph);
+    // Each visit as the run reads it, less what the E-STOP held
+    // ([`power_reserve::cycle::measured`], Norm 250 on #3295): each kept
+    // piece a span of its own, in that visit's position.
+    let pieces: Vec<Vec<(&str, (f64, f64))>> = kept
+        .iter()
+        .map(|t| {
+            t.visits
+                .iter()
+                .flat_map(|v| {
+                    power_reserve::cycle::measured(std::slice::from_ref(v), t.log.duration_s)
+                        .into_iter()
+                        .map(move |s| (v.position.as_str(), s))
+                })
+                .collect()
+        })
+        .collect();
+    let spans: Vec<Vec<(f64, f64)>> = pieces
+        .iter()
+        .map(|p| p.iter().map(|(_, s)| *s).collect())
+        .collect();
+    let parts: Vec<joined::Part> = kept
+        .iter()
+        .zip(&spans)
+        .map(|(t, s)| joined::Part {
+            log: &t.log,
+            spans: s,
+            breaks: &t.breaks,
+            clock: t.clock.as_ref(),
+        })
+        .collect();
+    let left_out = left.iter().map(|t| t.step).collect();
+    let Some(j) = joined::join_parts(&parts) else {
+        return Isochronism {
+            by_position: Vec::new(),
+            left_out,
+        };
+    };
+    // Each piece where its span landed: a visit measured from its start.
+    let visits: Vec<Visit> = pieces
+        .iter()
+        .zip(&j.spans)
+        .flat_map(|(p, landed)| p.iter().zip(landed))
+        .filter_map(|((position, _), at)| {
+            at.map(|(a, b)| Visit {
+                position: (*position).to_string(),
+                from_s: a,
+                measure_from_s: a,
+                to_s: Some(b),
+                held: Vec::new(),
+            })
+        })
+        .collect();
+    let mut by_position =
+        isochronism_by_position(&j.log, None, &j.breaks, &visits, &Config::default());
+    for p in &mut by_position {
+        p.walk = None;
+    }
+    Isochronism {
+        by_position,
+        left_out,
+    }
+}
+
+/// The panes' caption for the run: "Run-down of Morning Check: 6 takes,
+/// 41 h 12 min from the wind" (Hugh 199), the true seconds from the wind
+/// ([`run_s`]) where the run gives them, as the power reserve words them
+/// ([`power_reserve::run_text`]).
+pub fn caption(plan: &str, takes: usize, from_wind_s: Option<f64>) -> String {
+    let n = if takes == 1 {
+        "1 take".to_string()
+    } else {
+        format!("{takes} takes")
+    };
+    match from_wind_s {
+        Some(s) => format!(
+            "Run-down of {plan}: {n}, {} from the wind",
+            power_reserve::run_text(s)
+        ),
+        None => format!("Run-down of {plan}: {n}"),
+    }
+}
+
+/// The Power Reserve pane's line while the run-down of `plan` is read
+/// (Hugh 199 on #3295).
+pub fn reading(plan: &str) -> String {
+    format!("Reading the run-down of {plan}\u{2026}")
+}
+
+/// The steps left out of the isochronism at another beat rate, in words:
+/// "Step 3 is left out of the isochronism: its beat rate differs." None
+/// when none is.
+pub fn left_out_words(steps: &[usize]) -> Option<String> {
+    let names: Vec<String> = steps.iter().map(|s| (s + 1).to_string()).collect();
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(format!(
+            "Step {one} is left out of the isochronism: its beat rate differs."
+        )),
+        _ => Some(format!(
+            "Steps {} are left out of the isochronism: their beat rates differ.",
+            names.join(", ")
+        )),
+    }
+}
+
+/// The run's true seconds from the wind to its last beat heard, never
+/// rounded before they are worded (Norm 250 on #3295): where the last
+/// take read is a Cycle with results, its power reserve `last_reserve_s`
+/// ([`power_reserve::Results::reserve_s`], whatever ended it); else from
+/// the wind to the last step's last beat, else its end, else the run's
+/// Stop Plan. None before any of these.
+pub fn run_s(run: &Run, last_reserve_s: Option<f64>) -> Option<f64> {
+    if last_reserve_s.is_some() {
+        return last_reserve_s;
+    }
+    let unix = |s: &Option<String>| s.as_deref().and_then(crate::full_wind::unix_of_utc);
+    let last = run.steps.iter().rev().find(|s| s.began.is_some())?;
+    let end = unix(&last.last_beat)
+        .or_else(|| unix(&last.ended))
+        .or_else(|| unix(&run.stopped))?;
+    let s = end - run.wound_unix();
+    s.is_finite().then_some(s.max(0.0))
+}
+
+/// The steps of `run` with a take the run-down reads: each step's own
+/// that has one, but a Dynamic Poise's (its stops are typed angles).
+pub fn read_steps(plan: &Plan, run: &Run) -> Vec<(usize, String)> {
+    run.steps
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !matches!(plan.steps.get(*i), Some(Step::DynamicPoise { .. })))
+        .filter_map(|(i, s)| s.take.clone().map(|t| (i, t)))
+        .collect()
+}
+
+/// The Test Plan pane's button on an ended run's row, and its hover
+/// (Hugh 199).
+pub const OPEN_RUN_DOWN: &str = "Open Run-Down";
+pub const OPEN_RUN_DOWN_HINT: &str =
+    "Power Reserve and Isochronism for the whole run, from the wind to the stop";
+
+/// Whether an ended run's row offers [`OPEN_RUN_DOWN`]: two or more of
+/// its steps have a take the run-down reads ([`read_steps`]); a run of
+/// one take already has its own Power Reserve.
+pub fn offered(plan: &Plan, run: &Run) -> bool {
+    read_steps(plan, run).len() >= 2
+}
+
+/// The rate the run is read at (Norm 246 (b), one rate for the whole
+/// run): its last Cycle's, the take that ran down, else its first take's.
+pub fn run_bph(takes: &[Take]) -> Option<u32> {
+    takes
+        .iter()
+        .rev()
+        .find(|t| !t.hours.is_empty())
+        .or(takes.first())
+        .map(|t| t.log.bph)
+}
+
+/// A run read as one run-down: what the panes show.
+pub struct RunDown {
+    /// [`caption`].
+    pub caption: String,
+    /// What was left out, in words ([`left_out_words`]).
+    pub notes: Vec<String>,
+    pub hours: Vec<Placed>,
+    pub by_position: Vec<PositionIsochronism>,
+}
+
+/// Read the run `run` of `plan`, its takes in the watch's folder
+/// `watch_dir`, as one run-down.
+pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String> {
+    let takes = steps_read(watch_dir, plan, run)
+        .into_iter()
+        .map(|(i, dir)| open(i, &dir))
+        .collect::<Result<Vec<Take>, String>>()?;
+    let iso = run_bph(&takes).map(|bph| isochronism(&takes, bph));
+    let (by_position, left_out) =
+        iso.map_or((Vec::new(), Vec::new()), |i| (i.by_position, i.left_out));
+    Ok(RunDown {
+        caption: caption(
+            &plan.name,
+            takes.len(),
+            run_s(run, takes.last().and_then(|t| t.reserve_s)),
+        ),
+        notes: left_out_words(&left_out).into_iter().collect(),
+        hours: placed_hours(&takes),
+        by_position,
+    })
+}
+
+/// The take folders [`read`] opens, each with its step: what it holds
+/// open while it reads (Felix 66 on #3295).
+fn steps_read(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<(usize, PathBuf)> {
+    let takes_dir = watch_dir.join(crate::library::TAKES);
+    read_steps(plan, run)
+        .into_iter()
+        .map(|(i, name)| (i, takes_dir.join(name)))
+        .collect()
+}
+
+/// The take folders [`read`] opens.
+pub fn take_dirs(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<PathBuf> {
+    steps_read(watch_dir, plan, run)
+        .into_iter()
+        .map(|(_, d)| d)
+        .collect()
+}
+
+/// Open step `step`'s take in the folder `dir` as the run-down reads it:
+/// the whole take as every surface opens it ([`take::open_entry`]), its
+/// visits from its Power Reserve results (a Cycle), else from its session
+/// file's positions (a Positions Test).
+pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
+    let (m, _) = crate::take_path::take_of(dir)?
+        .ok_or_else(|| format!("{}: no {}", dir.display(), take::MANIFEST))?;
+    // A results file there but unreadable is said, as the app says it on
+    // opening the take, never read as no Cycle (Felix 66 on #3295); read
+    // before the sound, so it is said at once.
+    let results = power_reserve::read_in(dir)?;
+    let settings = take::EntrySettings {
+        stream: take::stream_settings(&m, None, take::Given::default()),
+        card_clock: false,
+        settle_s: None,
+    };
+    let (ctx, log) = crate::take_context::TakeContext::open(
+        dir,
+        &m,
+        settings,
+        crate::take_context::Masks::Cut,
+        take::usb,
+        |first| take::correction_for(&m, first, None, None),
+        |_, _| {},
+    )?;
+    let on = |s: f64| ctx.clock.as_ref().map_or(s, |c| c.map(s));
+    let reserve_s = results.as_ref().map(power_reserve::Results::reserve_s);
+    let (visits, hours, first_beat_h) = match results {
+        Some(r) => (
+            cycle_visits(&r),
+            r.hours.clone(),
+            on(r.first_beat_s) / 3600.0,
+        ),
+        None => (positions_visits(&ctx, &m), Vec::new(), 0.0),
+    };
+    Ok(Take {
+        step,
+        log,
+        breaks: ctx.breaks,
+        clock: ctx.clock,
+        visits,
+        wind_h: crate::full_wind::take_wind_h(&m),
+        hours,
+        first_beat_h,
+        reserve_s,
+    })
+}
+
+/// A Cycle's visits, as its results keep them; a run in one position is
+/// one visit from its first beat to its last.
+fn cycle_visits(r: &power_reserve::Results) -> Vec<Visit> {
+    match &r.cycle {
+        Some(c) => c.visits.clone(),
+        None => vec![Visit {
+            position: r.position.clone(),
+            from_s: r.first_beat_s,
+            measure_from_s: r.first_beat_s,
+            to_s: Some(r.last_beat_s),
+            held: Vec::new(),
+        }],
+    }
+}
+
+/// A Positions Test's visits: each listed position, from its settling's
+/// end, in take seconds, as every surface lists a take's positions
+/// ([`crate::take_context::TakeContext::listed_positions`]), so a take of
+/// several files is placed right (Norm 250 on #3295).
+fn positions_visits(ctx: &crate::take_context::TakeContext, m: &Manifest) -> Vec<Visit> {
+    ctx.listed_positions(m)
+        .into_iter()
+        .map(|(from_s, measure_from_s, to_s, p, _)| Visit {
+            position: p.common().to_string(),
+            from_s,
+            measure_from_s,
+            to_s,
+            held: Vec::new(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "run_down_tests.rs"]
+mod tests;

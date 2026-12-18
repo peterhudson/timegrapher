@@ -102,6 +102,7 @@ mod recording;
 mod reserve_cycle;
 mod result_keys;
 mod results;
+mod run_down_view;
 use readouts::caveat_facts;
 mod redraw;
 mod scope_panes;
@@ -3135,6 +3136,7 @@ impl eframe::App for TimegrapherApp {
         self.close_requests(ctx);
         crate::pump::timed("Positions Test", || self.guided_tick(ctx));
         self.reserve_tick(ctx);
+        self.run_down_follow();
         self.no_beat_follow();
         self.panels(ctx);
         self.confirm_dialog(ctx);

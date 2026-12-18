@@ -752,6 +752,9 @@ impl TimegrapherApp {
                     .into(),
             );
         }
+        if self.run_down_reading_under(take) {
+            return Some(super::run_down_view::RUN_DOWN_READING.into());
+        }
         if !keep
             && self.bench.recording.batch.is_some()
             && inside(Path::new(&self.bench.keeping.opened_path))
