@@ -215,6 +215,53 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
     assert!(app.stands.pairing.read_mics.is_empty());
 }
 
+/// A Check whose own station's microphone was left out takes no
+/// microphone from a new stand: both heard loudest on one free
+/// microphone, the Check's tile says Find couldn't listen on its station's
+/// microphone, and the new stand still pairs there (Vernon 372).
+#[test]
+fn a_check_left_without_its_microphone_takes_none_from_a_new_stand() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into(), "/dev/ttyACM1".into()],
+            unkept: true,
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    fn finder(_: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
+        let free = mics.iter().position(|m| m.contains("Mic1")).unwrap();
+        let own = mics.iter().position(|m| *m == on(1)).unwrap();
+        let mut a: Answer = Finding::Paired(timegrapher_core::stand::find::Pairing {
+            input: free,
+            rise_db: 7.0,
+            chance_db: 1.1,
+            next: None,
+        })
+        .into();
+        a.dropped = vec![(own, "it sent no sound in 5 s".into())];
+        Ok(a)
+    }
+    let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
+    app.bench.recording.devices = vec![usb(1)];
+    app.stands.find = Finds::with(finder);
+    tick(&mut app);
+    app.stands_found(found(2));
+    assert_eq!(app.stands.pairing.tiles[0].check, Some(0));
+    assert_eq!(app.stands.pairing.tiles[1].check, None);
+    app.find_pairs(&[0, 1]);
+    finish(&mut app);
+    assert_eq!(
+        app.stands.pairing.tiles[0].state,
+        State::Heard(Heard::Fault(
+            "Couldn't listen on Station 1's microphone.".into()
+        ))
+    );
+    assert_eq!(
+        app.stands.pairing.tiles[1].state,
+        State::Heard(Heard::On(Mic::Free("alsa:hw:CARD=Mic1,DEV=0".into())))
+    );
+}
+
 /// A Check tile is a pair its station keeps already: before Find it
 /// counts as paired, "1 of 1 paired", not "0 of 1" (#3307). Pair stays
 /// off: nothing has been heard to keep.

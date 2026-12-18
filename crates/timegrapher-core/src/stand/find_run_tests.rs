@@ -451,6 +451,128 @@ fn a_microphone_that_wont_open_is_left_out() {
     );
 }
 
+/// A fault after a microphone was left out names the microphone by its
+/// place in the list given, never by its place among those left (Vernon
+/// 372): the tile says which one to look at.
+#[test]
+fn a_fault_after_a_drop_names_the_microphone_given() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let late = "it started 0.5 s late".to_string();
+    // [dead, A, B], A started 1 s late: A, input 1.
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let mut mics = three(&moves, [before, before + 1.0, before]);
+    mics[0] = silent_mic(&moves, 1);
+    assert_eq!(
+        listen(mics, wiggle(&moves), |_| {}),
+        Err(FindFault::Listen {
+            input: 1,
+            detail: late.clone()
+        })
+    );
+    // ["busy", A, B, C], B opened late: B, input 2.
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let heard = RefCell::new(three(&moves, [before, before + 1.0, before]).into_iter());
+    let open = |m: &str| match m {
+        "busy" => Err("the device is busy".to_string()),
+        _ => heard.borrow_mut().next().ok_or_else(String::new),
+    };
+    assert_eq!(
+        opened(&["busy", "a", "b", "c"], open, wiggle(&moves), |_| {}),
+        Err(FindFault::Listen {
+            input: 2,
+            detail: late
+        })
+    );
+}
+
+/// A Couldn't Tell after a microphone was left out names its microphones
+/// by their place in the list given, as the log words them with the
+/// caller's names (Vernon 372).
+#[test]
+fn a_couldnt_tell_after_a_drop_names_the_microphones_given() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    // [dead, A, B]: neither A nor B is on the stand.
+    let mut quiet = three(&moves, [before; 3]).into_iter();
+    let (a, _, b) = (quiet.next(), quiet.next(), quiet.next());
+    let mics = vec![silent_mic(&moves, 9), a.unwrap(), b.unwrap()];
+    let got = listen(mics, wiggle(&moves), |_| {}).unwrap();
+    match got.finding {
+        Finding::CouldntTell(Doubt::NotHeard { input, .. }) => assert_eq!(input, 2),
+        f => panic!("{f:?}"),
+    }
+    // Every input a doubt names is given back, both of a two-input one.
+    let to = |i: usize| i + 10;
+    let pairs = [
+        (
+            Doubt::TooLittleQuiet {
+                input: 1,
+                windows: 3,
+            },
+            Doubt::TooLittleQuiet {
+                input: 11,
+                windows: 3,
+            },
+        ),
+        (
+            Doubt::NotLoudestEveryMove {
+                input: 1,
+                other: 2,
+                moves_lost: 1,
+            },
+            Doubt::NotLoudestEveryMove {
+                input: 11,
+                other: 12,
+                moves_lost: 1,
+            },
+        ),
+        (
+            Doubt::NoClearMargin {
+                input: 1,
+                next: 2,
+                rise_db: 3.0,
+                next_db: 2.5,
+                margin_db: 1.0,
+            },
+            Doubt::NoClearMargin {
+                input: 11,
+                next: 12,
+                rise_db: 3.0,
+                next_db: 2.5,
+                margin_db: 1.0,
+            },
+        ),
+        (Doubt::NoMicrophone, Doubt::NoMicrophone),
+        (
+            Doubt::TooFewMoves { moves: 2 },
+            Doubt::TooFewMoves { moves: 2 },
+        ),
+    ];
+    for (d, want) in pairs {
+        assert_eq!(
+            renumbered(Finding::CouldntTell(d), to),
+            Finding::CouldntTell(want)
+        );
+    }
+}
+
+/// A microphone that never sends.
+fn silent_mic(moves: &Rc<RefCell<Vec<Range<f64>>>>, seed: u64) -> Box<dyn Listener> {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    Box::new(Mic {
+        seed,
+        origin: before,
+        opened: before,
+        closed: T0 + 10.0,
+        block: 480,
+        late: 0.0,
+        servo_db: None,
+        moves: moves.clone(),
+        lost: false,
+        silent: u32::MAX,
+    })
+}
+
 /// A live input as Find takes it: a replayed empty file whose events are
 /// then sent by the test, as the app's tests stand in for a microphone.
 fn live(tag: &str) -> (Live, std::sync::mpsc::Sender<Event>) {
