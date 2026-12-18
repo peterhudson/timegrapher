@@ -1938,10 +1938,21 @@ mod tests {
         t.results = Some(r.clone());
         let own = run_title(&t);
         assert!(own.starts_with("Ran 31 s"), "{own}");
+        let info = info_lines(&t, "", &[]);
+        assert!(info[0].ends_with(power_reserve::RUN_MEASURED), "{info:?}");
         r.wind_s = 24.0 * 3600.0;
         t.results = Some(r);
         let from_wind = run_title(&t);
         assert!(from_wind.starts_with("Ran 24 h 00 min"), "{from_wind}");
+        // And its Info line says the figure is from the plan's wind.
+        let info = info_lines(&t, "", &[]);
+        assert!(
+            info[0].ends_with(
+                "The power reserve is from the plan's full wind to the last beat heard, in \
+                 true time."
+            ),
+            "{info:?}"
+        );
     }
 
     /// A running run's title says how the beats stand: waiting for the

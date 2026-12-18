@@ -254,6 +254,13 @@ fn a_tests_facts_leave_out_its_last_window() {
         ..t
     };
     assert_eq!(r.facts(None), ["Power Reserve 1 h 30 min", "Dial Up"]);
+    // A plan Cycle's take gives its power reserve from the plan's wind
+    // (#3272; Vernon 361 on #3291).
+    let mut cycled = r.clone();
+    if let Some(p) = cycled.power_reserve.as_mut() {
+        p.wind_s = 23.2 * 3600.0;
+    }
+    assert_eq!(cycled.facts(None), ["Power Reserve 24 h 42 min", "Dial Up"]);
 }
 
 #[test]
