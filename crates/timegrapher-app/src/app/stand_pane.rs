@@ -41,6 +41,8 @@ pub(crate) const HELP: &[&str] = &[
     "- Where it is in words, and its two angles while it is still.",
     "## Controls",
     "- The pane only shows the stand. The Current Position card moves it.",
+    "- Stop Esc is the E-STOP, as Esc: every stand stops where it is. Held, it opens All \
+     Clear.",
     "- Set Up… opens the stand's Set Up, as on its station's card.",
     "- Only for a station with a servo stand: otherwise the pane is greyed.",
 ];
@@ -90,6 +92,7 @@ impl TimegrapherApp {
         let here = self.shown_position();
         let status = match (doing, pose) {
             (Some(StandDoing::NotConnected), _) => NOT_CONNECTED.to_string(),
+            (Some(StandDoing::EStopped), _) => e_stop::HELD_LINE.to_string(),
             (Some(StandDoing::Turning), _) => position_card::TURNING_LINE.to_string(),
             (_, Some(p)) => format!(
                 "{STILL} · rotation {}, tilt {}",
@@ -109,7 +112,7 @@ impl TimegrapherApp {
         };
         let side = (ui.available_height().min(ui.available_width() / 2.0)).clamp(1.0, DRAWING_MAX);
         let title = format!("{}'s stand", self.station_title(i));
-        let mut set_up = false;
+        let (mut set_up, mut stop) = (false, false);
         ui.horizontal_top(|ui| {
             if let Some(p) = pose {
                 let d = self
@@ -130,11 +133,28 @@ impl TimegrapherApp {
                         .color(pal.text),
                 );
                 ui.label(RichText::new(status).color(pal.text_secondary));
-                let off = self.set_up_refused(i);
-                let r = ui
-                    .add_enabled(off.is_none(), egui::Button::new("Set Up…"))
-                    .on_disabled_hover_text(off.as_deref().unwrap_or_default());
-                set_up = r.clicked();
+                ui.horizontal(|ui| {
+                    // The E-STOP, or All Clear while it holds (#3285).
+                    let held = doing == Some(StandDoing::EStopped);
+                    let words = match held {
+                        true => e_stop::HELD_BUTTON,
+                        false => position_card::STOP_BUTTON,
+                    };
+                    let red = egui::Button::new(RichText::new(words).color(egui::Color32::WHITE))
+                        .fill(pal.bad)
+                        .corner_radius(theme::CONTROL_RADIUS);
+                    if ui.add(red).clicked() {
+                        match held {
+                            true => ui.data_mut(|d| d.insert_temp(e_stop::open_id(), true)),
+                            false => stop = true,
+                        }
+                    }
+                    let off = self.set_up_refused(i);
+                    let r = ui
+                        .add_enabled(off.is_none(), egui::Button::new("Set Up…"))
+                        .on_disabled_hover_text(off.as_deref().unwrap_or_default());
+                    set_up = r.clicked();
+                });
                 // The last line goes first where it doesn't fit whole.
                 let wide = ui.fonts_mut(|f| {
                     f.layout_no_wrap(
@@ -150,6 +170,9 @@ impl TimegrapherApp {
                 }
             });
         });
+        if stop {
+            self.e_stop();
+        }
         if set_up {
             // Set Up shows over Settings (Walter 254 on #3290).
             let ctx = ui.ctx().clone();

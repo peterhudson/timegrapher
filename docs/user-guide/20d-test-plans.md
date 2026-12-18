@@ -1,6 +1,6 @@
 # 20d. Test Plans
 
-![The Test Plan pane with a plan of four steps set up on a clear Bench, before Start Plan, marks 1 to 7](images/test-plan.png)
+![The Test Plan pane with a plan of four steps set up on a clear Bench, before Start Plan, marks 1 to 6](images/test-plan.png)
 
 **What it shows:** a **test plan**, several tests one after another on a
 motorised stand, and where each step stands: done, under way, due, or
@@ -22,36 +22,68 @@ menu, hidden until you show it.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | **Plan** | Picks the plan, from the plans kept on this computer. **New Plan…** makes one. | Plans are kept for the whole app, so one plan runs on any watch. |
-| 2 | **Edit Steps…** | Opens the plan in the Edit Plan sheet (below). | To change its name or its steps. |
-| 3 | **New Test** | Sets the plan up on a clear Bench and starts nothing. **Cancel Test** takes its place until the plan starts. | To get ready: then press **Start Plan**. |
-| 4 | **?** | What the pane shows, in short. | |
+| 1 | **Plan** | Picks the plan, from the plans kept on this computer. **Edit Plans…** opens Settings › Test Plans (below). | Plans are kept for the whole app, so one plan runs on any watch. |
+| 2 | **New Test** | Sets the plan up on a clear Bench and starts nothing. **Cancel Test** takes its place until the plan starts. | To get ready: then press **Start Plan**. |
+| 3 | **?** | What the pane shows, in short. | |
 
 ## The Steps
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 5 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." |
-| 6 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
-| 7 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. Greyed here, because no watch is picked. |
+| 4 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." |
+| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
+| 6 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. Greyed here, because no watch is picked. |
 
 ## Making a Plan
 
-**New Plan…** in the Plan menu opens a sheet titled **New Plan**, with
-one step, a Full Wind Positions Test. **Edit Steps…** opens the same
-sheet for the plan picked, titled **Edit Plan**.
+Plans live in **Settings › Test Plans** (or **Edit Plans…** in the Plan
+menu), one card for each plan, up to three across in a wide window and
+one under another in a narrow one. Every change is kept at once.
 
-- **Name:** the plan's name, as the Plan menu lists it. Two plans can't
-  share a name.
-- **Add Step** adds a step at the end; **↑** and **↓** move a step;
-  **Remove** takes it out.
-- **Save Plan** keeps it. **Cancel** leaves the plan as it was.
+- **New Plan**, the dashed tile after the cards, makes a plan called
+  "New Plan" with one step, a Full Wind Positions Test.
+- **The card's header** holds the plan's name, which you can type over
+  (two plans can't share a name), and a line such as "6 steps · ends
+  when the watch stops".
+- **Each step** has two lines. The first has its number, its kind and
+  its setting, then **↑**, **↓** and **×** to move it or take it out (a
+  plan keeps at least one step). The second has a Cycle's Until and its
+  number, then the step's own **Settle** and **Each Position** (a
+  Dynamic Poise's **Each Stop**). A new step
+  copies the app's Settle and Each Position; after that it keeps its own,
+  and the plan never reads the app's while it runs.
+- **Add Step** adds a step at the end; **Duplicate** keeps a copy of the
+  plan ("Morning Check copy"); **Delete Plan…** asks once, then deletes
+  it. Runs already made keep their own copy of the plan.
 
 | Step | Its setting | What it does |
 | --- | --- | --- |
-| **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)) with the Positions Test pane's own Settle and Each Position. A 24 Hours After step waits until 24 hours after Start Plan, and needs a Full Wind step before it in the plan to compare with. |
-| **Dynamic Poise** | **8 Stops** | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). |
-| **Cycle** | Its positions: **Current Position Only**, one of the six, **Cycle DU DD CD CL CU CR** or **Cycle the Positions Test's List**; and how long: **for 1 h**, **2 h**, **4 h**, **8 h**, **12 h**, **until 24 h after winding** or **until it stops** | In one position for a time, the stand turns the watch there and the app listens for that long. Otherwise a Power Reserve Test ([chapter 21](21-power-reserve-test.md)): the stand turns the watch through the positions in turn, one Settle and Each Position in each, only while the watch is heard. Until it stops, it listens until the watch stops, and steps after it never start. |
+| **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)). A 24 Hours After step waits until 24 hours after Start Plan, and needs a Full Wind step before it in the plan to compare with. |
+| **Dynamic Poise** | **8 Stops** | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). It is skipped, its row saying so, if the verticals already average under 150° when it falls due. |
+| **Cycle** | Its positions (**Current Position Only**, one of the six, the six in turn, or the Positions Test's list) and its **Until** | The stand turns the watch through the positions, one Settle and Each Position in each, round and round, until its Until is met. |
+
+A Cycle's **Until** is one of:
+
+| Until | Ends when |
+| --- | --- |
+| **for a time…** | the hours you type have passed. |
+| **until hours after winding…** | that many hours after Start Plan (at once, if that has passed). |
+| **until the verticals average…** | the four vertical positions' latest whole visits average at or under the degrees you type (190° to start a Dynamic Poise). With one position it reads **until it is under…**, its last three visits. |
+| **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. A row says so if no step before it visits a position in time, and Start Plan is greyed. |
+| **until Steady** | two half-hour stretches of whole rounds agree: amplitude moving no more than 10° an hour and rate no more than 2 s/d an hour. A pause starts the count again. |
+| **until it stops** | the watch stops (10 min with no beat). Steps after it never start. |
+| **until Continue…** | you press **Continue**. The note you type ("Rewind it fully") shows on the pane and the status bar while it waits, and the watch keeps cycling. |
+
+A Cycle that waits on its visits says how it stands, on the pane and the
+status bar: "Step 4 waits: the verticals average 196°, Poise starts at
+190°". If the watch stops before its Until is met, the plan ends, the
+row saying when: "Stopped at 41.2 h, before the verticals averaged
+190°".
+
+A plan kept by an earlier version opens as it was: a Hold a Position
+step becomes a Cycle of that position, and a Run Down a Cycle until it
+stops. Its steps run with the app's Settle and Each Position until you
+change them on its card.
 
 ## Running a Plan
 
@@ -65,6 +97,8 @@ sheet for the plan picked, titled **Edit Plan**.
 4. Each step runs in turn: the stand turns the watch for each test and
    hold, as in [chapter 20](20-positions-test.md#on-a-motorised-stand).
    A 24 Hours After step waits for its time, with no take being made.
+   A Cycle until Continue waits for **Continue**, on the pane or the
+   status bar.
 5. Each step keeps its own take in the watch. The watch's folder also
    keeps a record of the run: when each step began and ended (a step Stop Plan ended has only the run's stop time), and which
    take it kept.
@@ -74,7 +108,8 @@ sheet for the plan picked, titled **Edit Plan**.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
-  it, a Cycle through My List with no
+  it, a Cycle until it has fallen with no visit to its position within
+  2 h of the wind before it, a Cycle through My List with no
   named position, a stand that isn't set up yet or
   was taught position by position (a taught stand doesn't turn the
   watch in a test yet, [chapter 3c](03c-motorised-stand.md)), or no

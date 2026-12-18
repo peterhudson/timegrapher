@@ -208,13 +208,25 @@ angles while it is still ("Still · rotation +90°, tilt 0°"),
 or **Turning** while it moves; **Not known until Set Up** before its Set
 Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
-**Not connected** when its controller isn't plugged in; with **Set Up…** and the line "Real stand
+**Not connected** when its controller isn't plugged in; or **Held by
+E-STOP**. Under it, the red **Stop  Esc** (the E-STOP, as Esc; while
+held, **Held · All Clear…**) and **Set Up…**, then the line "Real stand
 looks different? Stop, then Set Up again." Drag the drawing to turn the
 view; double-click for the front.
 
 The pane only shows the stand: the Current Position card moves it. For a
 station with no servo stand the pane is greyed in the View menu and the
 icon bar ("Only for a station with a servo stand").
+
+## E-STOP and All Clear
+
+**Esc**, anywhere in the app, is the E-STOP: every stand on every
+station stops where it is and stays held. Takes keep recording. The
+status bar shows a red **E-STOP** chip; click it, or the held station's
+red **Held · All Clear…** button, for **All Clear**. Untick any stand to
+keep it held, then **Resume**: each stand finishes its turn, settles, and
+its test goes on. A stand the app couldn't read back says **Not known**:
+open **Set Up…** for it first.
 
 ## Why the Stand Never Turns a Full Turn
 

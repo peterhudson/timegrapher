@@ -1289,7 +1289,8 @@ pub fn destructive(ui: &Ui, text: &str) -> egui::Button<'static> {
 pub enum Role {
     /// Filled; Return presses it.
     Default,
-    /// Escape presses it.
+    /// Beside the default; Esc never presses it (Esc is the E-STOP,
+    /// #3285).
     Cancel,
     Other,
     /// Throws something away: far from the default.
@@ -1325,7 +1326,7 @@ impl<'a> DialogButton<'a> {
 
 /// A dialog's button row along its foot: each button where its role puts
 /// it, all of one height. Return presses the default button (when it is
-/// enabled and no field has the keyboard), Escape the Cancel button.
+/// enabled and no field has the keyboard).
 /// Returns the index in `buttons` of the one pressed.
 pub fn dialog_buttons(ui: &mut Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
     let mut hit = None;
@@ -1362,9 +1363,9 @@ pub fn dialog_buttons_right(ui: &mut Ui, buttons: &[DialogButton<'_>]) -> Option
     hit
 }
 
-/// Was a drop-down or menu open as this pass began? egui's drop-downs
-/// close on the Escape without consuming it, so by the button row the
-/// menu is already shut: the row records, per dialog layer, what it saw
+/// Was a drop-down or menu open as this pass began? A drop-down closed
+/// this pass by the key that reached it is already shut by the button
+/// row: the row records, per dialog layer, what it saw
 /// each pass and reads the pass before (#2377).
 fn menu_was_open(ui: &Ui) -> bool {
     let id = egui::Id::new("dialog menu open").with(ui.layer_id());
@@ -1377,9 +1378,10 @@ fn menu_was_open(ui: &Ui) -> bool {
     was
 }
 
-/// Return and Escape on a dialog's button row. While a drop-down or menu
-/// is open the keys are its: Escape closes only the menu, and Return
-/// never reaches the dialog (#2377).
+/// Return on a dialog's button row presses its default button. While a
+/// drop-down or menu is open Return is the menu's, and never reaches the
+/// dialog (#2377). Esc is the E-STOP alone (#3285): it never reaches a
+/// dialog.
 pub fn dialog_keys(ui: &Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
     let menu_was_open = menu_was_open(ui);
     let free = ui.memory(|m| m.focused().is_none());
@@ -1390,9 +1392,6 @@ pub fn dialog_keys(ui: &Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
     };
     if free && !menu_was_open && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         return find(Role::Default);
-    }
-    if !menu_was_open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        return find(Role::Cancel);
     }
     None
 }
@@ -1635,7 +1634,7 @@ mod tests {
     /// A dialog's button row as on a Mac, whatever order the buttons are
     /// given in: the default rightmost, Cancel to its left, others left of
     /// Cancel, a button that throws something away at the far left. Return
-    /// presses the default (not while greyed out), Escape Cancel.
+    /// presses the default (not while greyed out).
     #[test]
     fn a_dialog_row_puts_each_button_where_its_role_says() {
         let ctx = egui::Context::default();
@@ -1687,7 +1686,6 @@ mod tests {
         assert!(x("Cancel") < x("Save…"));
         assert!(x("Save…") > 450.0, "{at:?}");
         assert_eq!(run(&[egui::Key::Enter], &buttons).0, Some(3));
-        assert_eq!(run(&[egui::Key::Escape], &buttons).0, Some(1));
         let mut greyed = buttons;
         greyed[3] = greyed[3].enabled_unless(false, "Fill it in first");
         assert_eq!(run(&[egui::Key::Enter], &greyed).0, None);
@@ -2937,7 +2935,7 @@ pub fn icon_button(
 /// - ↑/↓ move a highlight over the list, from the first match, and Enter
 ///   picks the item highlighted ([`MenuSearch::item`]);
 /// - a ⊗ at the field's right clears it once it has text;
-/// - Esc clears the text first, and on an empty field closes the menu;
+/// - Backspace clears the text; a click outside closes the menu;
 /// - Tab and Shift+Tab stay within the menu.
 pub struct MenuSearch {
     id: egui::Id,
@@ -2953,7 +2951,7 @@ pub struct MenuSearch {
     pub enter: bool,
 }
 
-/// How a searchable menu closes: a pick, Esc on an empty field, a click
+/// How a searchable menu closes: a pick, a click
 /// outside it, or its button again; never a click in its field. Plain
 /// menus, with no field, close on any click.
 pub const SEARCH_MENU_CLOSE: egui::PopupCloseBehavior =
@@ -2978,16 +2976,6 @@ impl MenuSearch {
             typed.clear();
         }
         let mut refocus = opened;
-        // Esc clears the text first; on an empty field it closes the menu,
-        // and only the menu: a dialog behind it never sees the Esc.
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            if typed.is_empty() {
-                ui.close();
-            } else {
-                typed.clear();
-                refocus = true;
-            }
-        }
         let (down, up, enter) = ui.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
@@ -3055,7 +3043,9 @@ impl MenuSearch {
         }
         // With the search empty, the current item is lit if it is listed,
         // and otherwise nothing, so Enter never picks what wasn't chosen.
-        let seek_current = typed.is_empty() && (opened || cleared || refocus) && !down && !up;
+        // A search emptied by Backspace counts as cleared.
+        let emptied = field.changed() || cleared;
+        let seek_current = typed.is_empty() && (opened || emptied || refocus) && !down && !up;
         if seek_current {
             highlight = None;
         }

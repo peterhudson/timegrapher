@@ -95,6 +95,13 @@ pub(crate) struct ReserveStand {
     turning_from: Option<f64>,
 }
 
+impl ReserveStand {
+    /// Its stand, while it turns the run's watch.
+    pub(super) fn stand_mut(&mut self) -> Option<&mut stand_turn::TestStand> {
+        self.stand.as_mut()
+    }
+}
+
 impl TimegrapherApp {
     /// The run's positions for its choice `p`: the position the card
     /// holds now, the six, the Positions Test's list or the ones chosen,
@@ -352,7 +359,8 @@ impl TimegrapherApp {
         ));
         self.card_turn_stops();
         let motion = self.stand_motion(&id);
-        let mut stand = stand_turn::TestStand::open(id, self.position_names, motion);
+        let mut stand =
+            self.held_if_stopped(stand_turn::TestStand::open(id, self.position_names, motion));
         stand.turn(first.into());
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.first_turn = Position::of_core(first);
@@ -381,7 +389,7 @@ impl TimegrapherApp {
 
     /// The stand turning this bench's Power Reserve run, if one is.
     pub(super) fn reserve_test_stand(&mut self) -> Option<&mut stand_turn::TestStand> {
-        (self.bench.test.reserve_stand.as_mut()).and_then(|r| r.stand.as_mut())
+        (self.bench.test.reserve_stand.as_mut()).and_then(ReserveStand::stand_mut)
     }
 
     /// Follow the stand turning the run's watch, at `now` in the take's

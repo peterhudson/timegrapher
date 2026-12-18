@@ -645,6 +645,7 @@ fn the_stands_thread_turns_to_any_stop() {
     drop(ask);
     run(
         move || Ok(Box::new(stand)),
+        &Flags::default(),
         asks,
         answer,
         &Motion::default(),
@@ -826,6 +827,7 @@ fn a_confirmed_stand_asks_nothing() {
     let stand = fake(&log);
     run(
         move || Ok(Box::new(stand)),
+        &Flags::default(),
         asks,
         answer,
         &Motion::default(),

@@ -1577,15 +1577,11 @@ fn the_readings_strip_opens_its_cards_over_the_panes() {
     let (open, at_open) = pass(&mut app, pointer(rate, false));
     assert!(open.contains("Wind"), "{open}");
     assert_eq!(at_open, Some(closed), "the panes stay where they were");
-    // Esc closes them.
-    let esc = egui::Event::Key {
-        key: egui::Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    pass(&mut app, vec![esc]);
+    // The pointer leaving closes them (Esc is the E-STOP alone, #3285).
+    pass(
+        &mut app,
+        vec![egui::Event::PointerMoved(egui::pos2(640.0, 700.0))],
+    );
     let (shut, _) = pass(&mut app, Vec::new());
     assert!(!shut.contains("Wind"), "{shut}");
     // The pin is kept.
@@ -2524,4 +2520,27 @@ fn the_cursor_sets_nothing_on_a_take_on_show() {
     let _ = ctx.run(enter, |ctx| app.panels(ctx));
     assert_eq!(app.bench.take.position, start);
     assert_eq!(app.bench.test.cursor, None);
+}
+
+/// The E-STOP drops the cursor: a step still waiting never lands on a
+/// held stand (Hugh 200 on #3290).
+#[test]
+fn the_e_stop_drops_a_waiting_step() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(crate::app::stand_row::tests::sim_stand(1));
+    let ctx = themed();
+    app.set_position(Position::DialUp);
+    let at = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+        time: Some(time),
+        events,
+        ..screen()
+    };
+    let cmd_right = key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND).events;
+    let _ = ctx.run(at(10.0, Vec::new()), |ctx| app.panels(ctx));
+    let _ = ctx.run(at(10.0, cmd_right), |ctx| app.panels(ctx));
+    assert!(app.bench.test.cursor.is_some());
+    app.e_stop();
+    assert_eq!(app.bench.test.cursor, None);
+    let _ = ctx.run(at(20.0, Vec::new()), |ctx| app.panels(ctx));
+    assert_eq!(app.bench.take.position, Position::DialUp);
 }

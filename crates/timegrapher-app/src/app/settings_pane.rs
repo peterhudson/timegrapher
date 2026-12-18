@@ -470,6 +470,10 @@ impl TimegrapherApp {
             Tab::Stations => settings_page(ui, "stations settings", |ui| {
                 self.stations_page(ui);
             }),
+            // A card per plan (#3272).
+            Tab::TestPlans => settings_page(ui, "test plans settings", |ui| {
+                self.plans_page(ui);
+            }),
             Tab::Calibres => {
                 let current = self.bench.take.calibre.clone();
                 let out = self.cal.contents(ui, &current, env!("CARGO_PKG_VERSION"));
@@ -947,6 +951,9 @@ fn settings_header(ui: &mut egui::Ui, tab: &mut Tab, w: f32) -> bool {
             }
             Tab::Calibres => {
                 theme::help(ui, "Calibres", calibre_ui::MANAGE_HELP);
+            }
+            Tab::TestPlans => {
+                theme::help(ui, "Test Plans", &help::TEST_PLAN);
             }
             Tab::General => {}
         }

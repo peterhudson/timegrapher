@@ -890,3 +890,29 @@ fn a_stand_plugged_in_after_launch_holds_the_watch_once_turned() {
     assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Held));
     assert_eq!(app.set_up_refused(app.bench.station), None);
 }
+
+/// While the card's stand turns, the picker row is the red Stop Esc, the
+/// E-STOP (Hugh 200's card B on #3290); once there, the picker is back.
+#[test]
+fn the_picker_is_stop_esc_while_the_stand_turns() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let ctx = crate::app::tests::themed();
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.pick_position(Position::CrownDown);
+    let frame = |app: &mut TimegrapherApp| {
+        let out = ctx.run(crate::app::tests::screen(), |ctx| app.panels(ctx));
+        crate::app::tests::painted_text(&out)
+    };
+    frame(&mut app);
+    let turning = frame(&mut app);
+    assert!(turning.contains("Stop  Esc"), "{turning}");
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, None);
+    frame(&mut app);
+    let there = frame(&mut app);
+    assert!(!there.contains("Stop  Esc"), "{there}");
+}

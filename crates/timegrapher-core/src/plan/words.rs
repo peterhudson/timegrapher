@@ -1,4 +1,4 @@
-//! Every string the Test Plan pane, its Edit Plan sheet and the status bar
+//! Every string the Test Plan pane, its Test Plans cards and the status bar
 //! show, whole (#3062 spec, pick 1A). Times of day are this computer's.
 
 use chrono::{Local, TimeZone};
@@ -14,12 +14,9 @@ use crate::take_length::length_text;
 pub const BEFORE_START: &str =
     "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
 
-/// The Edit Plan sheet's foot line.
+/// The help's line on steps after a Cycle until it stops.
 pub const AFTER_RUN_DOWN: &str =
     "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";
-
-/// Edit Steps…'s hover while a plan runs.
-pub const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
 
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
@@ -78,7 +75,7 @@ pub fn card_back(name: &str) -> String {
     format!("The card is back at {name}.")
 }
 
-/// A 24 Hours After step's row and sheet line with no Full Wind
+/// A 24 Hours After step's row and card line with no Full Wind
 /// Positions Test before it (Hugh 160 on #3095).
 pub const NEEDS_FULL_WIND: &str = "Needs a Full Wind Positions Test before it in the plan";
 
@@ -111,7 +108,7 @@ pub const TEST_PLAN: &str = "Test Plan";
 /// The "Stop the Test Plan?" sheet's button that ends the run.
 pub const STOP_PLAN: &str = "Stop Plan";
 
-/// A step kind's name, as the sheet's step menu and the pane's rows give
+/// A step kind's name, as a card's step menu and the pane's rows give
 /// it, and the status bar's short name for the step.
 pub fn step_name(step: &Step) -> &'static str {
     match step {
@@ -169,6 +166,93 @@ pub fn until_phrase(until: Until, verticals: bool) -> String {
     }
 }
 
+/// A Cycle's Until menu (Hugh 199 on #3272): each kind in order, `None`
+/// where a separator goes, each item the Until it picks (keeping `now`'s
+/// number where it is of the same kind) and its words. With no vertical
+/// among its positions (`verticals` false) the verticals item reads
+/// "until it is under…".
+pub fn until_items(now: Until, verticals: bool) -> Vec<Option<(Until, &'static str)>> {
+    let item = |u: Until| {
+        let words = match u {
+            Until::ForH { .. } => "for a time\u{2026}",
+            Until::HoursAfterWind { .. } => "until hours after winding\u{2026}",
+            Until::VerticalsAtOrUnder { .. } if verticals => "until the verticals average\u{2026}",
+            Until::VerticalsAtOrUnder { .. } => "until it is under\u{2026}",
+            Until::FallenBy { .. } => "until it has fallen\u{2026}",
+            Until::Steady => "until Steady",
+            Until::Stops => "until it stops",
+            Until::Continue => "until Continue\u{2026}",
+        };
+        let picks = if u.same_kind(now) { now } else { u };
+        Some((picks, words))
+    };
+    let k = Until::KINDS;
+    vec![
+        item(k[0]),
+        item(k[1]),
+        None,
+        item(k[2]),
+        item(k[3]),
+        item(k[4]),
+        None,
+        item(k[5]),
+        item(k[6]),
+    ]
+}
+
+/// What a Cycle's Until menu shows when closed: its kind, without the
+/// number its field beside it holds ("until the verticals average", "for
+/// a time", "until it stops").
+pub fn until_kind(until: Until, verticals: bool) -> &'static str {
+    let (_, words) = until_items(until, verticals)
+        .into_iter()
+        .flatten()
+        .find(|(u, _)| u.same_kind(until))
+        .unwrap_or((until, ""));
+    words.trim_end_matches('\u{2026}')
+}
+
+/// The unit after a Cycle's Until field: "h", "h after winding", "°",
+/// "° from full wind"; none for an Until with no number.
+pub fn until_unit(until: Until) -> Option<&'static str> {
+    match until {
+        Until::ForH { .. } => Some("h"),
+        Until::HoursAfterWind { .. } => Some("h after winding"),
+        Until::VerticalsAtOrUnder { .. } => Some("°"),
+        Until::FallenBy { .. } => Some("° from full wind"),
+        Until::Steady | Until::Stops | Until::Continue => None,
+    }
+}
+
+/// A plan card's caption: "6 steps · ends when the watch stops", or
+/// "3 steps · ends after step 3".
+pub fn plan_caption(plan: &Plan) -> String {
+    let n = plan.steps.len();
+    let steps = if n == 1 { "step" } else { "steps" };
+    let ends = match plan.steps.iter().position(Step::ends_on_stop) {
+        Some(_) => "ends when the watch stops".to_string(),
+        None => format!("ends after step {n}"),
+    };
+    format!("{n} {steps} · {ends}")
+}
+
+/// A plan New Plan makes is called this (then "New Plan 2"…).
+pub const NEW_PLAN_NAME: &str = "New Plan";
+
+/// What Duplicate calls a copy of the plan `name`: "Morning Check copy"
+/// (then "Morning Check copy 2"…).
+pub fn copy_name(name: &str) -> String {
+    format!("{} copy", name.trim())
+}
+
+/// Delete Plan…'s question, once: what goes and what stays.
+pub fn delete_question(name: &str) -> String {
+    format!(
+        "Delete the plan \"{}\"? Runs already made keep their own copy of it.",
+        name.trim()
+    )
+}
+
 /// A number as a field shows it: whole as "190", else to a tenth.
 fn num(x: f64) -> String {
     if x.fract() == 0.0 {
@@ -208,6 +292,21 @@ pub fn positions_line(positions: &RunDownPositions, names: PositionNames) -> Str
                 .map(|c| Position::parse(c).map_or_else(|| c.clone(), |p| p.short_in(names)))
                 .collect(),
         ),
+    }
+}
+
+/// A Cycle row's positions menu item on a plan card, in `names`: the
+/// row's kind already says Cycle, so this doesn't (Hugh 199 on #3287):
+/// "DU DD CD CL CU CR", "The Positions Test's List", "Current Position
+/// Only", one position, or the set chosen.
+pub fn cycle_positions(positions: &RunDownPositions, names: PositionNames) -> String {
+    let line = positions_line(positions, names);
+    match positions {
+        RunDownPositions::CycleList => "The Positions Test's List".into(),
+        RunDownPositions::CycleSix | RunDownPositions::Chosen(_) => {
+            line.trim_start_matches("Cycle ").to_string()
+        }
+        RunDownPositions::Current | RunDownPositions::One(_) => line,
     }
 }
 
@@ -459,7 +558,8 @@ pub fn waiting(
 ) -> Option<String> {
     let step = run.plan.steps.get(i)?;
     let rec = run.steps.get(i)?;
-    if rec.began.is_none() || rec.ended.is_some() {
+    // A stopped run waits for nothing (Walter 251 on #3287).
+    if rec.began.is_none() || rec.ended.is_some() || run.stopped.is_some() {
         return None;
     }
     let Step::Cycle { until: u, note, .. } = step else {

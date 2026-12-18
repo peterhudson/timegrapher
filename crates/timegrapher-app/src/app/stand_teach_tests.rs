@@ -262,21 +262,25 @@ fn a_stand_closed_while_taught_again_is_not_set_up() {
     let (mut s, _asked, _answer) = at_teach();
     s.id = Some(id);
     app.stands.setup = Some(s);
-    let escape = egui::Event::Key {
-        key: egui::Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
+    // A click outside closes it (Esc is the E-STOP alone, #3285).
+    let at = egui::pos2(1.0, 1.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
         modifiers: Default::default(),
     };
-    for events in [vec![], vec![escape]] {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+    let moved = vec![egui::Event::PointerMoved(at)];
+    for events in [vec![], moved, vec![button(true)], vec![button(false)]] {
         let input = egui::RawInput {
+            screen_rect: Some(screen),
             events,
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
     }
-    assert!(app.stands.setup.is_none(), "Escape closes it");
+    assert!(app.stands.setup.is_none(), "a click outside closes it");
     let row = &app.stands.found.as_ref().unwrap().stands[0];
     assert!(!row.set_up, "not set up until Finish");
 }

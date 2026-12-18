@@ -17,10 +17,15 @@ const TYPED_NAME_PT: f32 = 13.0;
 /// The line under the name.
 pub(super) const TURNING_LINE: &str = "Turning";
 pub(super) const HELD_LINE: &str = "Held by the stand";
+/// The E-STOP's button while the stand turns (Hugh 200's card B).
+pub(super) const STOP_BUTTON: &str = "Stop  Esc";
+const STOP_HINT: &str = "Stop every stand where it is, as Esc does: the E-STOP";
 
 /// What the station on show's stand is doing: [`TimegrapherApp::stand_doing`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum StandDoing {
+    /// Held where it stopped by the E-STOP, until All Clear (#3285).
+    EStopped,
     Turning,
     Held,
     NotKnown,
@@ -162,6 +167,7 @@ impl TimegrapherApp {
     pub(super) fn position_sub_line(&self) -> Option<String> {
         if let Some(doing) = self.stand_doing() {
             match doing {
+                StandDoing::EStopped => Some(e_stop::HELD_LINE.into()),
                 StandDoing::Turning => Some(TURNING_LINE.into()),
                 StandDoing::Held => Some(HELD_LINE.into()),
                 StandDoing::NotKnown | StandDoing::NotConnected => None,
@@ -192,7 +198,9 @@ impl TimegrapherApp {
         let motion = self.stands.motions.get(id);
         let found = self.found_stand(id);
         let set_up = found.is_some_and(|s| s.set_up);
-        Some(if motion.is_some_and(|m| m.moving()) {
+        Some(if self.held_here() {
+            StandDoing::EStopped
+        } else if motion.is_some_and(|m| m.moving()) {
             StandDoing::Turning
         } else if found.is_none() && self.stands_known() {
             StandDoing::NotConnected
@@ -242,7 +250,13 @@ impl TimegrapherApp {
                 self.position_sub_line().as_deref(),
             );
         }
-        self.position_picker(ui, rows.controls, compact, &settle);
+        // Held by the E-STOP, All Clear in its place; while the stand
+        // turns, the E-STOP itself (#3285, Hugh 200's card B).
+        match self.stand_doing() {
+            Some(StandDoing::EStopped) => self.held_button(ui, rows.controls),
+            Some(StandDoing::Turning) => self.stop_button(ui, rows.controls),
+            _ => self.position_picker(ui, rows.controls, compact, &settle),
+        }
     }
 
     /// The watch as it lies, in `pic`, saying on hover where it is and
@@ -343,6 +357,17 @@ impl TimegrapherApp {
     /// it names the cursor's pick in the accent, outlined, with a bar
     /// filling over the wait, and flashes once the pick is close. Where
     /// the position can't be set, it only names it.
+    /// The red Stop Esc button in `rect`: the E-STOP, as Esc is.
+    pub(super) fn stop_button(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let pal = theme::pal(ui);
+        let button = egui::Button::new(RichText::new(STOP_BUTTON).color(egui::Color32::WHITE))
+            .fill(pal.bad)
+            .corner_radius(theme::CONTROL_RADIUS);
+        if ui.put(rect, button).on_hover_text(STOP_HINT).clicked() {
+            self.e_stop();
+        }
+    }
+
     fn position_picker(&mut self, ui: &mut egui::Ui, row: egui::Rect, compact: bool, settle: &str) {
         let pal = theme::pal(ui);
         let here = self.shown_position();

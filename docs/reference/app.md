@@ -179,7 +179,22 @@ position (#3265). A turn the stand can't make says why on the status bar and
 stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
-connected, the status bar says why it didn't turn (#3236). With a take
+connected, the status bar says why it didn't turn (#3236).
+**Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
+it stops every servo stand on every station at once, each where it is,
+torque off, and holds it: no move starts until All Clear. Each held stand
+is read back. Takes keep recording; what is heard from the stop until All
+Clear is masked, and a Positions Test or Dynamic Poise measuring pauses.
+The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
+and a held station's card says **Held by E-STOP**, its buttons replaced
+by a red **Held · All Clear…**; either opens **All Clear**: a row per held
+station, ticked, with where its stand is and what resumes. A stand that
+couldn't be read back is **Not known**, can't be ticked, and offers
+**Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's
+interrupted turn, asking first whether it matches its drawing where the
+app lost track of it, and its test settles and measures that position
+again; **Keep All Held** or a click outside keeps them held, and an
+unticked stand stays held. With no stand paired, Esc does nothing. With a take
 opened from Watches or a folder, and during a test not yet ended (stopped
 too) or a Power Reserve Test, the picker only shows the position, the
 take's latest or the one the test set: an opened take's positions can't
@@ -213,7 +228,7 @@ end of the readings) folds the six cards into a strip 44 points tall
 across the top: the position, the watch, ▶ with the take's length and
 state, and the three figures. Clicking the strip opens the full cards
 over the panes, so nothing under them moves; they close when the pointer
-leaves them, or on Esc. The pin stays where it is either way: lit, it
+leaves them. The pin stays where it is either way: lit, it
 keeps the cards open in the layout, as they are with Compact Readings
 off.
 
@@ -879,36 +894,49 @@ minutes that listening is still going.
 under Tests in the icon bar and the View menu (its icon dominoes), runs
 several tests in turn on a station's stand after one full wind. Its
 toolbar has **Plan** (the plans kept on this computer, app-wide, in
-`plans.json` beside the settings; **New Plan…** makes one), **Edit
-Steps…**, and **New Test**, which sets the plan up on a clear Bench and
-starts nothing (**Cancel Test** in its place until it starts), then its
-"?". The body is the plan's title line ("Morning Check · 5 steps") and a
-row per step, its kind and setting, its state at the right at 2560 and
-1000 points wide and under the settings line below 1000: "Done 10:41 ·
-1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h after winding",
-"Never starts: the plan ends when the watch stops", "Not run", with ✓ for a step done and
-▶ for the one under way; before the start it says "Wind the watch fully,
-put it in the clamp, then Start Plan on the Listen card.". The **Edit
-Plan** sheet (titled New Plan for a new one) has **Name**, a
-row per step (its kind, its setting, ↑, ↓ and **Remove**), **Add Step**,
-**Save Plan** (refused without a name or a step, or with another plan's
-name) and **Cancel**. Steps: **Positions Test** at **Full Wind** or **24
-Hours After** (due 24 h after Start Plan; a plan with one and no Full
-Wind Positions Test before it is kept but can't start); **Dynamic
-Poise** (its eight stops); **Cycle** (#3272), its positions (the
-current one, one of the six, the six in turn, or the Positions Test's
-list) and its Until (for 1, 2, 4, 8 or 12 h, until 24 h after winding,
-or until it stops, after which no step starts). A Cycle of one named
-position until a time is held, torque off, as a Hold a Position was;
-any other runs as the Power Reserve Test does. Each step keeps the
-Settle and Each Position the app had when it was added (core's
-`plan::Step`); for now the runner still reads the app's own. A plan
-kept before #3272 loads its Hold a Position steps as a Cycle of that
-position and its Run Down steps as a Cycle until it stops. **Start Plan**
+`plans.json` beside the settings, then **Edit Plans…**, which opens
+Settings › Test Plans), and **New Test**, which sets the plan up on a clear
+Bench and starts nothing (**Cancel Test** in its place until it starts),
+then its "?". The body is the plan's title line ("Morning Check · 5
+steps") and a row per step, its kind and setting, its state at the right
+at 2560 and 1000 points wide and under the settings line below 1000:
+"Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h
+after winding", "Never starts: the plan ends when the watch stops", "Not
+run", with ✓ for a step done and ▶ for the one under way; before the start
+it says "Wind the watch fully, put it in the clamp, then Start Plan on the
+Listen card.". A step waiting on its Until says so under its row, with
+**Continue** for Until Continue (also on the status bar). Plans are made
+and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
+plan, 700 points wide, up to three across and centred (one card takes
+the width below that), then a **New Plan** tile.
+A card has the plan's name (changed in place, refused if another plan has
+it), **Duplicate** and **Delete** (asking first), two lines per step
+(its number, kind and setting, with ↑, ↓ and × at the right, × greyed on
+a plan's only step; then, under the kind, a Cycle's Until and its number
+or note, then Settle and Each Position, on one line at every width) and
+**Add Step**; every change is kept at once. Steps: **Positions Test** at
+**Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
+one and no Full Wind Positions Test before it is kept but can't start);
+**Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
+(the current one, one of the six, the six in turn, or the Positions Test's
+list) and its Until, from core's `plan::until`: for a time, until hours
+after winding, until it is under an amplitude ("until the verticals
+average" when it visits a vertical), until it has fallen some degrees from
+full wind (70° to begin with), until Steady, until it stops, or until
+Continue (with a note shown while it waits). After
+Until It Stops no step starts. A Cycle of one named position until a time
+is held, torque off; any other runs as the Power Reserve Test does. Each
+step keeps its own Settle and Each Position and runs with them (core's
+`plan::Step`). A plan kept before #3272 loads its Hold a Position steps as
+a Cycle of that position and its Run Down steps as a Cycle until it stops,
+and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
 the station, a 24 Hours After step with nothing to pair with, a Cycle
-through My List with no named position, a
+through My List with no named position, a Cycle until fallen with no step
+sure to visit its position within 2 h of the wind (core's
+`plan::needs_reference`, hover "Needs a visit in DU within 2 h of the
+wind: …"), a
 stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
 `plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
@@ -2102,7 +2130,7 @@ runs, which keeps one position.
   back what was recorded there, its changes and settling with it (the
   app has no Undo, so this is the way back). Hovering a painted stretch
   there says so.
-- **Stop Painting** at the end of its menu, or Esc, puts the brush down.
+- **Stop Painting** at the end of its menu puts the brush down.
   It and Mask turn each other off. It isn't offered during a Positions
   Test, which sets each position itself.
 - Dragging a change of position along the track moves it, brush on or
@@ -2699,7 +2727,7 @@ it listens, the clock as it is timed, with Keep once offered. Under the
 grid, "Kept clocks of 2 other microphones ›" opens the rows of clocks
 kept for microphones no station has, each with Forget. **Calibres** (Manage Calibres, below). It
 opens at the page it was last left on, kept with the app's settings across
-restarts. **Done**, at the top right, Escape or a click outside closes it. What belongs to
+restarts. **Done**, at the top right, or a click outside closes it. What belongs to
 the take on show (its calibre, lift angle, beat rate, position and
 Average Over) stays on the readings' cards, beside what it sets.
 
@@ -2913,8 +2941,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       With the box empty the highlight starts on the current calibre, or
       on nothing when it isn't listed, so Enter straight after opening
       never changes it.
-    - A ⊗ clears the search, and so does Esc. Esc in an empty box closes
-      the menu, and never the New Watch form behind it.
+    - A ⊗ or Backspace clears the search; a click outside closes the
+      menu, never the New Watch form behind it.
     - Tab stays in the menu. Empty, the menu offers Not
     Set, then **Recent**, the **Short List** by maker and **Custom** (your
     own calibres). The list keeps one height while you search, and
@@ -2962,11 +2990,11 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       **(Select All Search Results)** and picks just the values the search
       lists, as a spreadsheet's does. The star column's funnel with only
       Starred ticked shows just the short list. The
-      ticks apply on **OK** or Enter. **Cancel**, or Esc with the search
-      empty, leaves the filter as it was, and OK needs at least one value
+      ticks apply on **OK** or Enter. **Cancel**, or a click outside,
+      leaves the filter as it was, and OK needs at least one value
       ticked. With a search typed, OK keeps only the ticked values the
       search lists. Its search works as the Calibre menu's: a click in it keeps the
-      menu open, a ⊗ or Esc clears it, and Tab stays in the menu. It lists the values the other
+      menu open, a ⊗ clears it, and Tab stays in the menu. It lists the values the other
       filters let through; the funnels combine, so a row shows only when
       every column's value is ticked, and the search over the table
       narrows them too.
@@ -2975,8 +3003,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       names it goes by under it), then for a custom calibre its name,
       maker, beat rate, lift angle and escapement (Swiss lever, co-axial,
       pin lever or detent; Swiss lever until another is picked, #2387);
-      each box is kept on Return or clicking away and Escape puts it back
-      (#2518), and a name the list already has stays as it was, saying
+      each box is kept on Return or clicking away (#2518), and a name the list already has stays as it was, saying
       so under the box (#2481); then the **Wheels** group, a row
       for each wheel's time for one turn, a caption under the group saying
       so:
@@ -3117,12 +3144,12 @@ folder can't be moved while another copy has it open. The Watches view adds watc
 
 Every question the app asks lays its buttons out as a Mac dialog does:
 the default, filled, at the right, which Return presses; **Cancel** to its
-left, which Escape presses; and a button that throws something away
+left; and a button that throws something away
 (**Don't Save**, **Throw Away**, **Delete**) at the far left. Where
 throwing away is all the question offers, nothing is the default and
 Return does nothing.
-While a menu or drop-down in the question is open, Escape closes only
-that menu and Return does nothing; the next Escape is Cancel.
+While a menu or drop-down in the question is open, Return does nothing.
+Esc never answers a question: it is the E-STOP alone (#3285).
 
 At the first launch the app shows **Set Up the Microphone**, and listens
 while it is open. It is three numbered steps: **1, Choose the microphone
@@ -3137,7 +3164,7 @@ dot and "Listening to …", a failure (the red icon, then its words, cut at
 two lines with the whole of it on hover), "Opening the microphone…" while the microphone opens, a warning such as "Clipping:
 lower the Input Level.", or "Not listening.". It changes nothing around
 it. At the bottom are two notes and **Not Now** and **Done**; Return
-presses Done and Escape presses Not Now. Choosing another microphone
+presses Done, and a click outside presses Not Now. Choosing another microphone
 listens to that one instead. Done keeps Quick Listen running and counts
 the microphone as set up. Not Now stops listening and closes the sheet,
 which then doesn't come back by itself (Settings > Stations sets it

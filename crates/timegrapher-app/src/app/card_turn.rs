@@ -35,11 +35,34 @@ pub(crate) struct CardTurn {
     from: Option<f64>,
 }
 
+impl CardTurn {
+    /// Its stand, for the E-STOP to hold (#3285).
+    pub(super) fn stand_mut(&mut self) -> &mut stand_turn::TestStand {
+        &mut self.stand
+    }
+
+    /// Where the watch was last known to be: the turn under way began
+    /// there.
+    pub(super) fn at(&self) -> Position {
+        self.at
+    }
+
+    /// The last position asked, the turn's end.
+    pub(super) fn going_to(&self) -> Option<Position> {
+        self.asked.back().copied()
+    }
+}
+
 impl TimegrapherApp {
     /// Position `p` picked on the Current Position card: taken at once,
     /// and turned to by the station's stand when it is set up and no test
     /// or plan has it; a stand not set up says why on the status bar.
     pub(super) fn pick_position(&mut self, p: Position) {
+        // Held by the E-STOP: nothing is taken or turned until All Clear
+        // (#3285).
+        if self.held_here() {
+            return self.info_msg(e_stop::HELD_LINE.into());
+        }
         let stand = (self.station().stand.clone()).filter(|_| !self.stand_taken());
         let was = self.shown_position();
         self.card_takes(p);
@@ -150,6 +173,7 @@ impl TimegrapherApp {
         if let (Some(from), Some(now)) = (turning, now) {
             v.extend((now > from).then_some((from, now)));
         }
+        v.extend(self.e_stop_masked());
         v
     }
 
@@ -217,7 +241,7 @@ impl TimegrapherApp {
 
     /// Mask the stand's turn from `from` to `now`: nothing heard while it
     /// turned is read, and the strip hatches it (#3265).
-    fn mask_turn(&mut self, from: Option<f64>, now: Option<f64>) {
+    pub(super) fn mask_turn(&mut self, from: Option<f64>, now: Option<f64>) {
         if let (Some(a), Some(b)) = (from, now) {
             if b > a {
                 let mut v = self.bench.take.masked.clone();
@@ -229,7 +253,7 @@ impl TimegrapherApp {
 
     /// While the stand turns, listening, the settling since the pick goes
     /// on past `now`, however short the Settle (Norm 230 on #3237).
-    fn held_settling(&mut self, now: Option<f64>) {
+    pub(super) fn held_settling(&mut self, now: Option<f64>) {
         if let Some(at) = now.filter(|_| self.settles_now()) {
             if self.bench.session.settle_through(at) {
                 self.bench.take.rev.breaks += 1;
@@ -238,7 +262,7 @@ impl TimegrapherApp {
     }
 
     /// Whether the session marks settling now: listening, not paused.
-    fn settles_now(&self) -> bool {
+    pub(super) fn settles_now(&self) -> bool {
         let session = &self.bench.session;
         session.allows(Action::Move) && !session.paused()
     }

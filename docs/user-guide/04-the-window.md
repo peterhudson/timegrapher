@@ -56,7 +56,7 @@ and **Listen**, then **Rate**, **Amplitude** and **Beat Error**.
 - **Unpinned:** the cards fold into a strip 44 points tall: the
   position, the watch, ▶ with the take's length, and the three figures.
   A click on the strip opens the full cards over the panes; they close
-  when the pointer leaves, or on Escape.
+  when the pointer leaves.
 - **Pinned** (lit): the cards stay open in the layout.
 - **Why:** more room for the panes on a small screen, with the figures
   still in sight. **View > Compact Readings** does the same.
@@ -210,7 +210,7 @@ In Watches, all but Bench and Watches are dimmed.
 | --- | --- |
 | **Cmd + arrows** (Mac), **Ctrl + arrows** | Step the Current Position card's picker: → and ↓ forward, ← and ↑ back, Dial Up, Dial Down, then round the dial from 6 Down. The position stepped to is set 1.5 s after the last step. On the Bench, while listening or before anything is on show. Not while typing, behind a dialog, or while a guided test (Positions, Dynamic Poise or Complication) or a Power Reserve Test runs. |
 | **Enter** | Sets the position stepped to at once. |
-| **Esc** | Puts down the Position Brush or the Mask tool. |
+| **Esc** | The E-STOP: stops every servo stand on every station, each held where it stopped until **All Clear**. Esc does nothing else. |
 | **Ctrl+1**, **Ctrl+2** | Bench, Watches. |
 | **Ctrl+O** | Open Recording. |
 | **Ctrl+S**, **Ctrl+Shift+S** | Save, Save As. |

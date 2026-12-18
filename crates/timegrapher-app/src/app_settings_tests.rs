@@ -176,10 +176,12 @@ fn return_in_the_sheets_microphone_menu_stays_in_the_menu() {
     run(&mut app, vec![]);
     assert!(app.setup_sheet, "Return in the menu shut the sheet");
     assert!(!app.station().mic_set_up, "Return in the menu pressed Done");
-    // Escape closes only the menu; then Return, with nothing open, is Done.
-    run(&mut app, key(egui::Key::Escape));
+    // Its button again closes only the menu (Esc is the E-STOP alone,
+    // #3285); then Return, with nothing open, is Done.
+    run(&mut app, vec![press(true)]);
+    run(&mut app, vec![press(false)]);
     let out = run(&mut app, vec![]);
-    assert!(app.setup_sheet, "Escape in the menu shut the sheet");
+    assert!(app.setup_sheet, "closing the menu shut the sheet");
     assert!(drawn(&out, "Desk Microphone").is_none(), "menu still open");
     run(&mut app, vec![]);
     run(&mut app, key(egui::Key::Enter));

@@ -200,3 +200,26 @@ fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
     assert!(!texts.iter().any(|t| t == NOT_KNOWN), "{texts:?}");
     assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
 }
+
+/// Held by the E-STOP: the card's line and the pane's state say so, and
+/// the pane offers All Clear in place of Stop Esc (#3285, Hugh 200's
+/// card B on #3290); otherwise the pane's red button is Stop Esc.
+#[test]
+fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
+    assert!(texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+    app.e_stop();
+    assert_eq!(
+        app.stand_doing(),
+        Some(super::position_card::StandDoing::EStopped)
+    );
+    assert_eq!(app.position_sub_line().as_deref(), Some("Held by E-STOP"));
+    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
+    for want in ["Held by E-STOP", "Held · All Clear…"] {
+        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
+    }
+    assert!(!texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+}
