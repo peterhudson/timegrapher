@@ -1311,6 +1311,33 @@ fn the_old_position_keys_do_nothing() {
     }
 }
 
+/// While a text field has the keyboard, Cmd + arrows and Enter are the
+/// field's: the cursor stays in (#3286).
+#[test]
+fn the_cursor_waits_while_a_field_is_typed_in() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    let start = app.bench.take.position;
+    let mut text = String::new();
+    let mut frame = |app: &mut TimegrapherApp, input| {
+        let _ = ctx.run(input, |ctx| {
+            egui::Window::new("field").show(ctx, |ui| {
+                ui.text_edit_singleline(&mut text).request_focus();
+            });
+            app.panels(ctx);
+        });
+    };
+    frame(&mut app, screen());
+    frame(&mut app, screen());
+    frame(
+        &mut app,
+        key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND),
+    );
+    frame(&mut app, key_frame(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(app.bench.test.cursor, None);
+    assert_eq!(app.bench.take.position, start);
+}
+
 /// Walter's walk of #1194: with New Watch open and no field typed in,
 /// the cursor's keys change nothing behind the dialog.
 #[test]
@@ -1637,23 +1664,40 @@ fn the_compact_pop_up_offers_ten_while_a_45_degree_stop_is_current() {
     };
     let out = ctx.run(input, |ctx| app.panels(ctx));
     let labels: Vec<&str> = Position::TEN.iter().map(|p| p.label()).collect();
-    let items: Vec<(String, bool)> = out
+    let items: Vec<(String, bool, egui::Pos2)> = out
         .shapes
         .iter()
         .filter_map(|c| match &c.shape {
             egui::Shape::Text(t) if labels.contains(&t.galley.text()) => {
                 let r = t.galley.rect.translate(t.pos.to_vec2());
-                Some((t.galley.text().to_string(), c.clip_rect.contains_rect(r)))
+                let seen = c.clip_rect.contains_rect(r);
+                Some((t.galley.text().to_string(), seen, r.center()))
             }
             _ => None,
         })
         .collect();
     assert_eq!(items.len(), 10, "{items:?}");
-    assert!(items.iter().all(|(_, seen)| *seen), "{items:?}");
+    assert!(items.iter().all(|(_, seen, _)| *seen), "{items:?}");
     assert!(
-        items.iter().any(|(t, _)| t == "4:30 Up (4H30)"),
+        items.iter().any(|(t, ..)| t == "4:30 Up (4H30)"),
         "{items:?}"
     );
+    // A pick from the menu is set at once, with no wait (#3286).
+    let (_, _, at) = (items.iter())
+        .find(|(t, ..)| t == "1:30 Up (1H30)")
+        .expect("1:30 Up");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: *at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = run(
+        &mut app,
+        vec![egui::Event::PointerMoved(*at), button(true), button(false)],
+    );
+    assert_eq!(app.bench.take.position, Position::Up1h30);
+    assert_eq!(app.bench.test.cursor, None);
 }
 
 /// With no watch, every width of the readings strip's watch cell keeps
