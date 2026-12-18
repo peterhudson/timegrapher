@@ -26,6 +26,8 @@ struct Slow {
     stop: Arc<AtomicBool>,
     first: bool,
     unread: Option<String>,
+    /// Not yet said to match its drawing: it asks first.
+    unconfirmed: bool,
 }
 
 impl Drive for Slow {
@@ -49,7 +51,7 @@ impl Drive for Slow {
         None
     }
     fn confirmed(&self) -> bool {
-        true
+        !self.unconfirmed
     }
     fn pose(&mut self) -> Result<setup::Pose, String> {
         match &self.unread {
@@ -60,7 +62,9 @@ impl Drive for Slow {
             }),
         }
     }
-    fn confirm(&mut self) {}
+    fn confirm(&mut self) {
+        self.unconfirmed = false;
+    }
 }
 
 fn esc(pressed: bool) -> egui::Event {
@@ -92,6 +96,7 @@ fn open_reads(unread: Option<&str>) {
                 stop: Arc::new(AtomicBool::new(true)),
                 first: false,
                 unread: unread.clone(),
+                unconfirmed: false,
             }) as Box<dyn Drive>)
         }));
     });
@@ -228,6 +233,7 @@ fn esc_holds_a_turn_under_way_until_all_clear_finishes_it() {
         stop: Arc::clone(&stop),
         first: true,
         unread: None,
+        unconfirmed: false,
     };
     app.test_stand_turns(TestStand::with(stop, move || Ok(Box::new(slow))));
     wait("the stand never began", || !log.lock().unwrap().is_empty());
@@ -509,6 +515,18 @@ fn a_power_reserve_run_held_mid_visit_settles_from_all_clear() {
 /// bar says it is held, not turning; at All Clear it says turning again.
 #[test]
 fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
+    card_turn_stopped_part_way(false);
+}
+
+/// Walter 254, #3294: the same with the E-STOP pressed while the person
+/// is asked whether the stand matches its drawing, before it turns: All
+/// Clear names both ends and what resumes, not "nothing to resume".
+#[test]
+fn a_card_turn_stopped_while_asked_names_its_two_ends() {
+    card_turn_stopped_part_way(true);
+}
+
+fn card_turn_stopped_part_way(unconfirmed: bool) {
     let log = Log::default();
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -520,6 +538,7 @@ fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
                     stop: Arc::clone(&stop),
                     first: true,
                     unread: None,
+                    unconfirmed,
                 }) as Box<dyn Drive>)
             }))
         });
@@ -540,8 +559,27 @@ fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
     let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
     app.pick_position(to);
     assert!(app.bench.test.card_turn.is_some(), "the card turns");
-    wait("the stand never began", || !log.lock().unwrap().is_empty());
-    press_esc(&mut app);
+    if unconfirmed {
+        let stand = |a: &mut TimegrapherApp| {
+            a.bench
+                .test
+                .card_turn
+                .as_mut()
+                .unwrap()
+                .stand_mut()
+                .asking()
+        };
+        wait("never asked", || {
+            app.follow_card_turn();
+            stand(&mut app)
+        });
+        press_esc(&mut app);
+        let card = app.bench.test.card_turn.as_mut().unwrap();
+        card.stand_mut().confirm(true);
+    } else {
+        wait("the stand never began", || !log.lock().unwrap().is_empty());
+        press_esc(&mut app);
+    }
     // Core's stop, as the stand's own flag.
     stop.store(true, Ordering::Relaxed);
     wait("never read back", || {
@@ -550,8 +588,13 @@ fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
     });
     let names = app.position_names;
     let w = app.row_words(0).unwrap();
-    let ends = between(was.name_in(names), &Stop::from(to.core()).words_in(names));
+    let to_words = Stop::from(to.core()).words_in(names);
+    let ends = between(was.name_in(names), &to_words);
     assert_eq!(w.at, ends);
+    assert_eq!(
+        w.resumes,
+        format!("Current Position: finishes the turn to {to_words}")
+    );
     let said = |a: &TimegrapherApp| a.message.as_ref().map(|(m, _)| m.clone());
     assert_eq!(said(&app).as_deref(), Some(HELD_LINE), "not turning");
     app.all_clear();
@@ -648,6 +691,7 @@ fn open_logging(log: &Log) {
                 stop: Arc::new(AtomicBool::new(true)),
                 first: false,
                 unread: None,
+                unconfirmed: false,
             }) as Box<dyn Drive>)
         }))
     });
