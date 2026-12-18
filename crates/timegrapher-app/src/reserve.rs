@@ -110,6 +110,10 @@ pub struct Test {
     /// A cycled run waiting for the stand to turn the watch to its first
     /// position, where the run begins: that position.
     pub first_turn: Option<Position>,
+    /// The positions this run turns through, as it began: the pane's
+    /// menu or a plan step's own. What the greyed menu shows while it
+    /// runs (#3282).
+    pub positions: Option<timegrapher_core::plan::RunDownPositions>,
 }
 
 impl Test {
@@ -134,6 +138,7 @@ impl Test {
             wind_s: 0.0,
             cycle: None,
             first_turn: None,
+            positions: None,
         }
     }
 
