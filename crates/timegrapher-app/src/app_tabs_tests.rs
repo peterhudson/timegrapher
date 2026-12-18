@@ -440,6 +440,16 @@ fn only_the_tab_on_show_is_tinted_its_stations_colour() {
     assert!(!f.contains(&blue), "a tab not on show is tinted");
     assert!(names.len() == 2 && names[0].0 != names[1].0, "{names:?}");
     assert!(names.iter().any(|n| n.0 == text), "{names:?}");
+    // The icon on the tab on show is in the text colour, over the tint;
+    // a tab not on show keeps its station's colour (Hugh 205, Vernon 368).
+    let marked = crate::app::stations::marked;
+    let tape = crate::app::stations::tape_in;
+    assert!(marked(&out, "Datejust", text), "the icon on show");
+    assert!(!marked(&out, "Datejust", tape(Tape::Orange)));
+    assert!(
+        marked(&out, "Station 1", tape(Tape::Blue)),
+        "a tab not on show"
+    );
     // Hovered, Station 1's tab takes the hover fill, never its tint.
     let at = names[0].1 + Vec2::new(4.0, 4.0);
     for _ in 0..2 {

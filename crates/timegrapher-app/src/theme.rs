@@ -2763,9 +2763,9 @@ pub enum Icon {
     StillPaper,
     /// The Paper Strip's time of day.
     TimeOfDay,
-    /// A station's icon (#3225, #3258): a mic stand, a mic stand with
-    /// servos once one is paired.
-    MicStand,
+    /// A station's icon (#3225, #3258, Hugh 205): a cradle mic, a mic
+    /// stand with servos once one is paired.
+    Cradle,
     ServoStand,
 }
 

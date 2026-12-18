@@ -212,12 +212,12 @@ Masks are hatched (section 11), so a masked stretch can't be taken for a faint o
 
 ### Station marks
 
-A station is told apart by its **mark**: a kind icon drawn in the station's colour, then its name in the text colour (#3225). The mark says which physical stand or microphone the app means.
+A station is told apart by its **mark**: a kind icon in the station's colour, then its name in the text colour (#3225). On a ground tinted in the station's colour the icon is in the text colour instead. The mark says which physical stand or microphone the app means.
 
-- **Icons:** two line icons, picked by the app: **Mic stand with servos** when a servo stand is paired, otherwise **Mic Stand** (#3258). The icon is not a button. USB or line-in is not part of the icon; the microphone's name says it.
+- **Icons:** two line icons, picked by the app: **Mic stand with servos** when a servo stand is paired, otherwise the **Cradle** mic (#3258; Hugh 205: the two looked too alike). The icon is not a button. USB or line-in is not part of the icon; the microphone's name says it.
 - **Colours:** seven, named for electrical tape so a stand can wear its tab's colour: Blue, Orange, Violet, Yellow, Red, Grey, Black (`stations.rs` `tape`). No green: a green dot on a tab means it is listening (the live colour), so no station may be green. A new station gets the first one no station has, in that order. Red comes late because it reads as an error. Black is drawn in the text colour in dark mode.
-- **Where it shows:** the station tabs, Set Up's title, pairing tiles, any question about one stand, test plan rows, a saved take's station line, and each station's card in Settings.
-- **Tint, never a band.** The tab on show and a station card's header are tinted with the colour (16% over white, 22% over the card in dark mode). There is no band across the window or a sheet: a red band reads as an error.
+- **Where it shows:** the station tabs, Set Up's title, pairing tiles, any question about one stand, the All Clear rows, and each station's card in Settings.
+- **Tint, never a band.** The tab on show and a station card's header are tinted with the colour (16% over white, 22% over the card in dark mode). There the icon is in the text colour, so it never fades into the tint (Hugh 205). There is no band across the window or a sheet: a red band reads as an error.
 - **Never on a button or as text colour.** The accent stays the one colour for what can be pressed.
 
 ### Rules that stay
