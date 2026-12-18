@@ -140,7 +140,7 @@ impl TimegrapherApp {
 
     /// The stand `id`, if it is connected: as the last look found it, or
     /// before any look, as the ports listed say.
-    fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
+    pub(super) fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
         let stands = match (&self.stands.found, &self.stands.connected) {
             (Some(f), _) => &f.stands,
             (None, Some(c)) => c,

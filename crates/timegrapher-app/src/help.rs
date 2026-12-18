@@ -225,7 +225,7 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             .into(),
         format!(
             "- A step is set {} after the last one (the picker flashes from {}), or at once \
-     with Enter; Esc puts it back.",
+     with Enter.",
             duration_text(position_cursor::SET_S),
             duration_text(position_cursor::FLASH_S)
         ),

@@ -210,7 +210,7 @@ In Watches, all but Bench and Watches are dimmed.
 | --- | --- |
 | **Cmd + arrows** (Mac), **Ctrl + arrows** | Step the Current Position card's picker: → and ↓ forward, ← and ↑ back, Dial Up, Dial Down, then round the dial from 6 Down. The position stepped to is set 1.5 s after the last step. On the Bench, while listening or before anything is on show. Not while typing, behind a dialog, or while a guided test (Positions, Dynamic Poise or Complication) or a Power Reserve Test runs. |
 | **Enter** | Sets the position stepped to at once. |
-| **Esc** | Puts down the Position Brush or the Mask tool, and puts the picker's step back. |
+| **Esc** | Puts down the Position Brush or the Mask tool. |
 | **Ctrl+1**, **Ctrl+2** | Bench, Watches. |
 | **Ctrl+O** | Open Recording. |
 | **Ctrl+S**, **Ctrl+Shift+S** | Save, Save As. |

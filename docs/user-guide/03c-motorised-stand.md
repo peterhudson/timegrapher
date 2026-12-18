@@ -204,7 +204,7 @@ Which Motor** sets the stand up again from the start.
 the app believes it is: at the position on the Current Position card,
 by its Set Up. Check it against the real stand at a glance. Beside the
 drawing are the station's stand, where it is in words, and its two
-angles while it holds still ("Holding still · rotation +90°, tilt 0°"),
+angles while it is still ("Still · rotation +90°, tilt 0°"),
 or **Turning** while it moves, with **Set Up…** and the line "Real stand
 looks different? Stop, then Set Up again." Drag the drawing to turn the
 view; double-click for the front.

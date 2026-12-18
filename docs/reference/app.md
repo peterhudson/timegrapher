@@ -160,8 +160,7 @@ it the same way (→ and ↓ forward, ← and ↑ back), on the Bench, not while
 a field is typed in or a dialog is open. While the cursor is out the
 picker names its pick in the accent, outlined, with a bar filling over
 the wait; at `FLASH_S` (1 s) after the last step it flashes, and at
-`SET_S` (1.5 s) the pick is set; Enter sets it at once and Esc puts it
-back. The card is the same height at 6 and at 10. The title row's **6 |
+`SET_S` (1.5 s) the pick is set; Enter sets it at once. The card is the same height at 6 and at 10. The title row's **6 |
 10** (kept between runs) adds the four 45° stops, **1H30 4H30 7H30
 10H30** (1:30 Up and so on), to the picker; a 45° stop picked, painted
 with the Position Brush or on a take on show turns the card to 10. The

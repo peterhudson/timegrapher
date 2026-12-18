@@ -702,6 +702,9 @@ impl TimegrapherApp {
         for f in found.chain(listed).filter(|f| f.id == *id) {
             f.set_up = set_up;
         }
+        // The Stand pane reads its pose again from the new Set Up (Norm
+        // 248 on #3290).
+        self.stands.pane_pose = None;
     }
 
     /// Set Up, over the whole window, while open.

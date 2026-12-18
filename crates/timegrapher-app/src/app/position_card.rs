@@ -50,9 +50,8 @@ pub(super) fn cursor_keys(ctx: &egui::Context) -> &'static str {
 /// The picker's hover, where the position can be set.
 pub(super) fn picker_hint(keys: &str) -> String {
     format!(
-        "Where the watch is. ‹ and › or {keys} step through the positions: the one \
-         stepped to is set {} after the last step, or at once with Enter. Esc puts it \
-         back. Pick from the menu to set one at once.",
+        "Where the watch is. ‹ › or {keys} step to a position, set {} after the last \
+         step, or at once with Enter. The menu sets one at once.",
         timegrapher_core::figure_text::duration_text(cursor::SET_S)
     )
 }
@@ -151,12 +150,14 @@ impl TimegrapherApp {
     }
 
     /// The line under the name: the stand turning the watch, or holding
-    /// it; with no stand, typed angles' angles (Hugh 180), else none.
-    fn position_sub_line(&self) -> Option<String> {
+    /// it once Set Up has matched it (Walter 254 on #3290); with no
+    /// stand, typed angles' angles (Hugh 180), else none.
+    pub(super) fn position_sub_line(&self) -> Option<String> {
         if self.bench.test.card_turn.is_some() {
             Some(TURNING_LINE.into())
-        } else if self.station().stand.is_some() {
-            Some(HELD_LINE.into())
+        } else if let Some(id) = &self.station().stand {
+            let set_up = self.found_stand(id).is_some_and(|s| s.set_up);
+            set_up.then(|| HELD_LINE.into())
         } else if let Position::Typed(t) = self.shown_position() {
             Some(t.angle_words())
         } else {
@@ -286,7 +287,7 @@ impl TimegrapherApp {
                 ui,
                 &mut ten,
                 &[
-                    (true, "10", "The six and the four 45° stops, 1H30 to 10H30"),
+                    (true, "10", "The six and the four 45° stops"),
                     (false, "6", six_hint),
                 ],
             );
@@ -540,13 +541,26 @@ pub(super) fn position_preview(ui: &egui::Ui, card: egui::Rect, names: super::po
         face.clone(),
         pal.text,
     );
-    painter.text(
+    // The menu's arrow painted, as egui's ComboBox paints it: the font
+    // has no ▾ (Walter 254 on #3290).
+    let name = painter.text(
         rows.controls.center(),
         egui::Align2::CENTER_CENTER,
-        format!("{} ▾", here.name_in(names)),
+        here.name_in(names),
         face.clone(),
         pal.text,
     );
+    let side = face.size / 2.0;
+    let at = egui::pos2(name.right() + side, name.center().y);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            at + Vec2::new(-side / 2.0, -side / 4.0),
+            at + Vec2::new(side / 2.0, -side / 4.0),
+            at + Vec2::new(0.0, side / 4.0),
+        ],
+        pal.text,
+        egui::Stroke::NONE,
+    ));
     painter.text(
         rows.controls.right_center() - Vec2::new(8.0, 0.0),
         egui::Align2::RIGHT_CENTER,

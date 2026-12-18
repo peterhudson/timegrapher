@@ -70,3 +70,69 @@ fn the_stand_pane_names_its_stand_and_position() {
     assert!(!narrow.iter().any(|t| t == LOOKS_DIFFERENT), "{narrow:?}");
     assert!(narrow.iter().any(|t| t == "Crown Up"), "{narrow:?}");
 }
+
+/// Set Up… in the pane opens Set Up over Settings at Stations, where Set
+/// Up is drawn, so it stays open the next frame (Walter 254 on #3290).
+#[test]
+fn the_panes_set_up_opens_set_up() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.devices_listed = true;
+    app.stands_found(crate::app::stand_row::tests::two_found());
+    app.station_mut().stand = Some(sim_stand(1));
+    let screen = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1000.0, 400.0),
+        )),
+        ..Default::default()
+    };
+    let mut events = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            events: std::mem::take(&mut events),
+            ..screen()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.stand_pane(ui));
+        });
+        if app.stands.setup.is_none() {
+            let at = (out.shapes.iter())
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Set Up…" => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("Set Up… drawn");
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
+        }
+    }
+    assert!(app.stands.setup.is_some(), "Set Up opened");
+    assert_eq!(
+        app.settings_tab,
+        Some(crate::settings_window::Tab::Stations)
+    );
+}
+
+/// Card B's line under the name says the stand holds the watch only once
+/// Set Up has matched the stand: a paired stand not set up has turned
+/// nothing (Walter 254 on #3290).
+#[test]
+fn only_a_set_up_stand_holds_the_watch() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stands_found(crate::app::stand_row::tests::two_found());
+    app.station_mut().stand = Some(sim_stand(1));
+    assert_eq!(app.position_sub_line(), None);
+    app.station_mut().stand = Some(sim_stand(2));
+    assert_eq!(
+        app.position_sub_line().as_deref(),
+        Some(super::position_card::HELD_LINE)
+    );
+}

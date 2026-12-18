@@ -28,7 +28,7 @@ the controls each read in one line across:
 - **The wait:** while you step, the picker names the position stepped to
   in blue, with a thin bar filling under it. At 1 s it flashes; at 1.5 s
   the position is set (and a servo stand turns the watch there). **Enter**
-  sets it at once; **Esc** puts it back.
+  sets it at once.
 - **When the picker only shows:** with a take on show, or during a
   Positions Test or Power Reserve Test, the picker shows the position but
   can't change it. A saved take's positions are fixed.

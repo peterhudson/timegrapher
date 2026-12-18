@@ -15,7 +15,7 @@ pub(super) const PANE_OFF: &str = "Only for a station with a servo stand";
 /// The pane's last line.
 pub(super) const LOOKS_DIFFERENT: &str = "Real stand looks different? Stop, then Set Up again.";
 /// The stand still, before its angles.
-const HOLDING: &str = "Holding still";
+const STILL: &str = "Still";
 /// Where Set Up hasn't matched the stand yet, or it can't reach the
 /// position shown.
 const NOT_KNOWN: &str = "Not known until Set Up";
@@ -32,7 +32,7 @@ pub(crate) const HELP: &[&str] = &[
     "## What It Shows",
     "- The stand at the position on the Current Position card, by its Set Up: drag to turn \
      the view, double-click for the front.",
-    "- Where it is in words, and its two angles while it holds still.",
+    "- Where it is in words, and its two angles while it is still.",
     "## Controls",
     "- The pane only shows the stand. The Current Position card moves it.",
     "- Set Up… opens the stand's Set Up, as on its station's card.",
@@ -81,7 +81,7 @@ impl TimegrapherApp {
             position_card::TURNING_LINE.to_string()
         } else if let Some(p) = pose {
             format!(
-                "{HOLDING} · rotation {}, tilt {}",
+                "{STILL} · rotation {}, tilt {}",
                 angle_words(p.rotation_deg),
                 angle_words(p.tilt_deg)
             )
@@ -132,7 +132,9 @@ impl TimegrapherApp {
             });
         });
         if set_up {
+            // Set Up shows over Settings (Walter 254 on #3290).
             let ctx = ui.ctx().clone();
+            self.open_settings(crate::settings_window::Tab::Stations);
             self.set_up_stand(&ctx, i);
         }
     }

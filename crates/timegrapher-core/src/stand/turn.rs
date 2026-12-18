@@ -505,12 +505,7 @@ impl Turner {
     pub fn pose_at(id: &StandId, stop: &Stop) -> Option<Pose> {
         let (_, store, unreadable) = load_store();
         let (stand, _, _) = kept_set_up(&store, unreadable, id).ok()?;
-        reach(&stand, stop).ok()?;
-        let a = target(&stand, stop).ok()?;
-        Some(Pose {
-            tilt_deg: a.tilt_deg,
-            rotation_deg: a.rotation_deg,
-        })
+        placed_pose(&stand, stop)
     }
 
     /// Why stand `id` can't turn the watch in a test, read from the
@@ -833,6 +828,19 @@ fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
 
 /// Where `stand` holds the watch at `stop`: a named position by its
 /// geometry, typed angles as typed.
+/// Where `stand` holds the watch at `stop`: each angle placed inside its
+/// servo's limits, as [`Axis::plan`] places it (typed rotation 450° is
+/// held at 90°), and `None` where the turn is refused or an angle falls
+/// in the gap (Norm 248 on #3290).
+fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
+    reach(stand, stop).ok()?;
+    let a = target(stand, stop).ok()?;
+    Some(Pose {
+        tilt_deg: stand.axis(Role::Tilt).limits().place(a.tilt_deg)?,
+        rotation_deg: stand.axis(Role::Rotation).limits().place(a.rotation_deg)?,
+    })
+}
+
 fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {
     match stop {
         Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),

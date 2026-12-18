@@ -1281,3 +1281,26 @@ fn a_knock_during_a_reading_asks_again() {
         .unwrap_err()
         .starts_with("nobody has said"));
 }
+
+/// The pose shown for a stop is where the stand holds it: typed angles
+/// placed inside the limits as the turn places them, none where the turn
+/// is refused (Norm 248 on #3290).
+#[test]
+fn the_pose_shown_is_where_the_stand_goes() {
+    let (mut t, _w, stand) = wide();
+    let again = Stop::typed("Round Again", 0.0, 450.0).unwrap();
+    let pose = placed_pose(&stand, &again).unwrap();
+    let arrived = t.turn_to_stop(&again).unwrap();
+    assert!((pose.rotation_deg - 90.0).abs() < 1e-9, "{pose:?}");
+    assert!(
+        (pose.rotation_deg - arrived.angles.rotation_deg).abs() < COUNT_DEG,
+        "{pose:?} {arrived:?}"
+    );
+    let back = Stop::typed("Back Round", 30.0, -270.0).unwrap();
+    assert!((placed_pose(&stand, &back).unwrap().rotation_deg - 90.0).abs() < 1e-9);
+    for (tilt, rotation) in [(0.0, 305.0), (-100.0, 90.0)] {
+        let beyond = Stop::typed("Beyond", tilt, rotation).unwrap();
+        assert!(t.turn_to_stop(&beyond).is_err(), "{tilt} {rotation}");
+        assert_eq!(placed_pose(&stand, &beyond), None, "{tilt} {rotation}");
+    }
+}
