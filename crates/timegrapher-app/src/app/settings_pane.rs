@@ -425,6 +425,7 @@ impl TimegrapherApp {
             self.cal.apply_rate_preset();
         }
         self.poll_library_move(ctx);
+        self.end_name_edit(|id| ctx.memory(|m| m.has_focus(id)));
         // Find ends and pairs with Settings closed too.
         self.poll_find(ctx);
         self.set_up_next(ctx);
