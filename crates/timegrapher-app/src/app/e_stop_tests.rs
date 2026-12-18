@@ -966,3 +966,24 @@ fn nothing_is_read_in_the_hold_while_held() {
     assert_eq!(read_in(&app, pressed + 1.0, now), 0, "read after All Clear");
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// Vernon 365 on #3299: after All Clear the engine reads again, the
+/// hold's open mask gone, even with no sound heard since the press.
+#[test]
+fn the_engine_reads_again_after_all_clear() {
+    open_reads(None);
+    let (mut app, _gone) = listening("again");
+    hear(&mut app, 10);
+    press_esc(&mut app);
+    hear(&mut app, 0);
+    let cleared = heard(&app);
+    app.all_clear();
+    hear(&mut app, 60);
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let read = (live.trend(app.bench.take.average_s).into_iter())
+        .filter(|p| p.t > cleared + 30.0)
+        .filter(|p| p.amplitude_deg.is_some())
+        .count();
+    assert!(read > 0, "nothing read after All Clear");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
