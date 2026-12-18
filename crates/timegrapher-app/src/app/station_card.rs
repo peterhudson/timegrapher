@@ -285,10 +285,14 @@ impl TimegrapherApp {
                     theme::dot(ui, theme::pal(ui).live);
                     words(ui, LISTENING_FOR_SETTINGS).on_hover_text(LISTENING_FOR_SETTINGS_HINT)
                 }
-                (false, false) => words(ui, "Not listening"),
+                // Why its own listen failed, in one sentence (#3306).
+                (false, false) => match self.scope_fault(i).and_then(capture::error_cause) {
+                    Some(cause) => words(ui, &format!("{NOT_LISTENING}: {cause}")),
+                    None => words(ui, NOT_LISTENING),
+                },
             };
             if let Some(why) = self.scope_fault(i) {
-                r.on_hover_text(why);
+                r.on_hover_text(capture::explain_error(why));
             }
             if self.selected_card() == Some(i) {
                 ui.add_space(3.0);
@@ -364,9 +368,11 @@ impl TimegrapherApp {
     /// its input won't open, or that it is opening.
     fn card_microphone(&mut self, g: &mut theme::Group<'_>, i: usize) {
         let shown = Some(i) == self.shown_station();
-        let fault = self
-            .bench_of_station(i)
-            .and_then(|b| b.recording.input_fault.clone());
+        // A bench's failure is older news while the card listens on
+        // that input (#3306).
+        let fault = (self.bench_of_station(i))
+            .and_then(|b| b.recording.input_fault.clone())
+            .filter(|_| !self.scope_listening(i));
         let opening = shown && self.opening_input();
         let face = fault.as_deref().map(fault_face).unwrap_or_default();
         // An earlier failure isn't this opening's (#2733).
@@ -839,6 +845,8 @@ const HEADPHONES_MARK: f32 = 14.0;
 pub(super) const HEADPHONES_ON_HINT: &str = "You hear this station's microphone. Click to stop.";
 pub(super) const HEADPHONES_OFF_HINT: &str =
     "Click to hear this station's microphone in the headphones.";
+/// A card neither its bench nor itself listens on.
+pub(super) const NOT_LISTENING: &str = "Not listening";
 /// Every station's Microphone caption: each station listens in its own
 /// bench's tab (#1862), so none is only kept for later.
 pub(super) const MIC_CAPTION: &str = "The input the watch sits on.";

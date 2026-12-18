@@ -499,3 +499,66 @@ fn a_card_listening_on_its_own_shows_no_other_benchs_clock_timing() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+thread_local! {
+    /// How many more opens [`flaky_open`] fails.
+    static FAILS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How a held input fails to open (ALSA's words).
+const BUSY: &str = "Device or resource busy";
+
+/// As [`test_open`], once [`FAILS`] opens have failed as a busy input.
+fn flaky_open(mic: &str) -> recording::inputs::OpenAway {
+    match FAILS.with(|f| f.replace(f.get().saturating_sub(1))) {
+        0 => test_open(mic),
+        _ => Away::answered(Err(BUSY.to_string())),
+    }
+}
+
+/// A card whose microphone failed to open says why, and listens once a
+/// later try opens it, the page never left (#3306).
+#[test]
+fn a_card_whose_microphone_failed_tries_again_while_the_page_is_open() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    app.scopes.opener = flaky_open;
+    FAILS.with(|f| f.set(2));
+    shown(&mut app, &ctx, 3);
+    assert!(!app.scope_listening(0) && !app.scope_listening(1));
+    let cause = capture::error_cause(app.scope_fault(1).expect("a fault")).expect("its cause");
+    let text = painted_text(&shown(&mut app, &ctx, 1));
+    let words = format!("{}: {cause}", super::station_card::NOT_LISTENING);
+    assert_eq!(text.matches(&words).count(), 2, "{text}");
+    assert!(opened().is_empty(), "no try again before RETRY_S");
+    // RETRY_S gone by: each card tries again, and listens.
+    for c in app.scopes.cards.iter_mut().flatten() {
+        let retry = std::time::Duration::from_secs_f64(station_scope::RETRY_S);
+        c.failed_at = c.failed_at.map(|t| t - retry);
+    }
+    let text = painted_text(&shown(&mut app, &ctx, 2));
+    assert_eq!(opened(), ["coreaudio:a", "coreaudio:b"]);
+    assert!(app.scope_listening(0) && app.scope_listening(1));
+    assert!(app.scope_fault(1).is_none());
+    let listening = super::station_card::LISTENING_FOR_SETTINGS;
+    assert_eq!(text.matches(listening).count(), 2, "{text}");
+}
+
+/// A bench's earlier failure isn't shown under Microphone while the card
+/// listens on that input (#3306).
+#[test]
+fn a_benchs_old_fault_goes_while_its_card_listens() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    let fault = format!(
+        "Can't open the input. {}",
+        capture::no_input_error(Some("a"))
+    );
+    app.bench.recording.input_fault = Some(fault.clone());
+    let text = painted_text(&shown(&mut app, &ctx, 2));
+    assert!(app.scope_listening(0));
+    let face = super::station_card::fault_face(&fault);
+    assert!(!text.contains(&face), "{text}");
+    let caption = super::station_card::MIC_CAPTION;
+    assert_eq!(text.matches(caption).count(), 3, "{text}");
+}
