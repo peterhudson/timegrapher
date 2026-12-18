@@ -86,6 +86,7 @@ fn take(
         wind_h: None,
         hours: Vec::new(),
         first_beat_h: 0.0,
+        reserve_s: None,
     }
 }
 
@@ -266,12 +267,15 @@ fn hours_are_placed_at_their_hours_since_the_wind() {
     assert_eq!(placed[1].label(), "1.2–2.2 h");
 }
 
-/// The caption gives the plan, the takes and the hours from the wind
-/// (Hugh 199).
+/// The caption gives the plan, the takes and the time from the wind
+/// (Hugh 199): a Cycle's power reserve of 41 h 12 min 30 s, never
+/// rounded to a tenth before it is worded (Norm 250 on #3295, (b)).
 #[test]
 fn the_caption_says_the_run_is_joined() {
+    let run = walk_run();
+    let reserve = 41.0 * 3600.0 + 12.0 * 60.0 + 30.0;
     assert_eq!(
-        caption("Morning Check", 6, Some(41.2)),
+        caption("Morning Check", 6, run_s(&run, Some(reserve))),
         "Run-down of Morning Check: 6 takes, 41 h 12 min from the wind"
     );
     assert_eq!(caption("One", 1, None), "Run-down of One: 1 take");
@@ -306,4 +310,60 @@ fn a_take_with_unreadable_results_is_an_error() {
         "{e}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run ended by Stop Plan in its Cycle counts to that Cycle's own power
+/// reserve, from the wind (Norm 250 on #3295, (a)); a run whose last take
+/// is a Positions Test counts in whole seconds to its end, never "0 s"
+/// ((c), Walter 256's run).
+#[test]
+fn the_caption_counts_true_seconds_from_the_wind() {
+    let mut run = walk_run();
+    run.steps[0].began = Some("2026-12-18T13:43:21Z".into());
+    run.steps[0].ended = Some("2026-12-18T13:46:04Z".into());
+    run.steps[1].began = Some("2026-12-18T13:46:04Z".into());
+    run.stopped = Some("2026-12-18T13:49:40Z".into());
+    // (a) Its Cycle's results: 163 s from the wind to its first beat, and
+    // 215 s run.
+    let cycled = run_s(&run, Some(power_reserve::reserve_s(163.0, 215.0)));
+    assert_eq!(
+        caption("Run Walk", 2, cycled),
+        "Run-down of Run Walk: 2 takes, 6 min 18 s from the wind"
+    );
+    // (c) No Cycle results: the last step's end, else the Stop Plan.
+    let stopped = caption("Run Walk", 2, run_s(&run, None));
+    assert_eq!(
+        stopped,
+        "Run-down of Run Walk: 2 takes, 6 min 19 s from the wind"
+    );
+    run.steps.truncate(1);
+    run.stopped = None;
+    run.steps[0].ended = Some("2026-12-18T13:49:40Z".into());
+    assert_eq!(
+        caption("Run Walk", 1, run_s(&run, None)),
+        "Run-down of Run Walk: 1 take, 6 min 19 s from the wind"
+    );
+}
+
+/// Walter 256's run: a Positions Test at full wind, then a Cycle until it
+/// stops, wound at 13:43:21.
+fn walk_run() -> Run {
+    let plan = Plan {
+        name: "Run Walk".into(),
+        steps: vec![
+            Step::positions_test(super::super::Wind::FullWind),
+            Step::cycle(
+                super::super::RunDownPositions::CycleSix,
+                super::super::Until::Stops,
+            ),
+        ],
+    };
+    Run::new(
+        "6c3ab5aa1dce68e1".into(),
+        "w",
+        &plan,
+        "2026-12-18T13:43:21Z",
+        None,
+    )
+    .unwrap()
 }

@@ -2108,12 +2108,7 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
         false,
     );
     b.app.open_run_down(&ctx);
-    // The press brings the Power Reserve pane into view, saying it reads
-    // (Hugh 199 on #3295).
-    assert!(crate::app::pane_visible(
-        &b.app.bench.panes_view.panes.tiles,
-        Pane::PowerReserve
-    ));
+    // It says it reads (Hugh 199 on #3295), its takes held meanwhile.
     assert!(
         matches!(
             &b.app.bench.test.run_down,
@@ -2123,6 +2118,13 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
         "the reading line"
     );
     let (held, root) = run_down_holds(&mut b);
+    // The press brings the Power Reserve pane into view on the next frame
+    // (Walter 256 on #3295).
+    b.app.run_down_follow();
+    assert!(crate::app::pane_visible(
+        &b.app.bench.panes_view.panes.tiles,
+        Pane::PowerReserve
+    ));
     for _ in 0..1200 {
         if b.app.run_down_shown().is_some() {
             break;
@@ -2152,9 +2154,10 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
     let expected = timegrapher_core::plan::run_down::caption(
         "Down",
         2,
-        timegrapher_core::plan::run_down::run_h(b.run()),
+        timegrapher_core::plan::run_down::run_s(b.run(), Some(run_down_results(&b, 1).reserve_s())),
     );
     assert_eq!(shown.read.caption, expected);
+    assert!(!expected.ends_with(" 0 s from the wind"), "{expected}");
     assert_eq!(b.app.run_down_caption(), Some(expected.as_str()));
     let shown = b.app.run_down_read().unwrap();
     assert_eq!(

@@ -971,7 +971,7 @@ take; a Cycle's visits from its results, a Positions Test's from its
 session file), bringing the Power Reserve pane into view, which says
 `run_down::reading` ("Reading the run-down of Morning Check…") and
 nothing else until the read ends. The pane then shows the caption
-(`run_down::caption`, the time by `power_reserve::run_text`) and each Cycle's hours placed at their hours since
+(`run_down::caption`: the true seconds from the wind, `run_down::run_s`, the last Cycle's own power reserve where it has one, worded by `power_reserve::run_text`) and each Cycle's hours placed at their hours since
 the wind (`placed_hours`, by `hours_since_wind`; a take with no wind given
 is left out), rows named "20.3–21.3 h" and gaps between takes left as
 gaps. The Isochronism pane shows the same caption, then any take left

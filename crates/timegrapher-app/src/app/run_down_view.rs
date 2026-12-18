@@ -26,6 +26,10 @@ pub(super) struct Reading {
     pub(super) line: String,
     /// The takes it holds open till it is read ([`run_down::take_dirs`]).
     takes: Vec<PathBuf>,
+    /// The Power Reserve pane still to be brought into view: on the next
+    /// frame, since a tab chosen while the panes draw is drawn over
+    /// (Walter 256 on #3295).
+    reveal: bool,
 }
 
 /// A run-down read, as the Power Reserve pane draws it.
@@ -73,7 +77,8 @@ impl TimegrapherApp {
     }
 
     /// Open Run-Down: read the run's takes off the window's thread, the
-    /// Power Reserve pane brought into view to say so (Hugh 199 on #3295).
+    /// Power Reserve pane brought into view on the next frame to say so
+    /// (Hugh 199 on #3295; [`Self::run_down_follow`]).
     pub(super) fn open_run_down(&mut self, ctx: &eframe::egui::Context) {
         let Some(r) = self.bench.test.plan_run.as_ref() else {
             return;
@@ -87,8 +92,24 @@ impl TimegrapherApp {
             let _ = tx.send(run_down::read(&dir, &run.plan, &run));
             ctx.request_repaint();
         });
-        self.bench.test.run_down = Some(RunDownView::Reading(Reading { rx, line, takes }));
-        self.reveal_pane(Pane::PowerReserve);
+        self.bench.test.run_down = Some(RunDownView::Reading(Reading {
+            rx,
+            line,
+            takes,
+            reveal: true,
+        }));
+    }
+
+    /// Each frame, before the panes draw: the Power Reserve pane brought
+    /// into view once Open Run-Down is pressed, and the read taken in
+    /// whichever pane is in front, so its takes are let go once read.
+    pub(super) fn run_down_follow(&mut self) {
+        if let Some(RunDownView::Reading(r)) = &mut self.bench.test.run_down {
+            if std::mem::take(&mut r.reveal) {
+                self.reveal_pane(Pane::PowerReserve);
+            }
+        }
+        self.run_down_shown();
     }
 
     /// The run-down on show, once read; a read that failed is said once.

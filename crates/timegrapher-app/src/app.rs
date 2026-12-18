@@ -3132,6 +3132,7 @@ impl eframe::App for TimegrapherApp {
         self.close_requests(ctx);
         crate::pump::timed("Positions Test", || self.guided_tick(ctx));
         self.reserve_tick(ctx);
+        self.run_down_follow();
         self.no_beat_follow();
         self.panels(ctx);
         self.confirm_dialog(ctx);

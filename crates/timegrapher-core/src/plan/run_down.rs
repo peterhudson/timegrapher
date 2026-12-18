@@ -43,6 +43,9 @@ pub struct Take {
     /// True hours from the take's start to its first beat, where its
     /// hours begin.
     pub first_beat_h: f64,
+    /// A Cycle's power reserve, true seconds from the wind to its last
+    /// beat ([`power_reserve::Results::reserve_s`]); none but a Cycle's.
+    pub reserve_s: Option<f64>,
 }
 
 /// One Power Reserve hour of the run, placed at its hours since the wind.
@@ -154,18 +157,19 @@ pub fn isochronism(takes: &[Take], bph: u32) -> Isochronism {
 }
 
 /// The panes' caption for the run: "Run-down of Morning Check: 6 takes,
-/// 41 h 12 min from the wind" (Hugh 199), the time where the run gives
-/// it, as the power reserve words it ([`power_reserve::run_text`]).
-pub fn caption(plan: &str, takes: usize, from_wind_h: Option<f64>) -> String {
+/// 41 h 12 min from the wind" (Hugh 199), the true seconds from the wind
+/// ([`run_s`]) where the run gives them, as the power reserve words them
+/// ([`power_reserve::run_text`]).
+pub fn caption(plan: &str, takes: usize, from_wind_s: Option<f64>) -> String {
     let n = if takes == 1 {
         "1 take".to_string()
     } else {
         format!("{takes} takes")
     };
-    match from_wind_h {
-        Some(h) => format!(
+    match from_wind_s {
+        Some(s) => format!(
             "Run-down of {plan}: {n}, {} from the wind",
-            power_reserve::run_text(h * 3600.0)
+            power_reserve::run_text(s)
         ),
         None => format!("Run-down of {plan}: {n}"),
     }
@@ -194,16 +198,23 @@ pub fn left_out_words(steps: &[usize]) -> Option<String> {
     }
 }
 
-/// The run's hours from the wind to its last beat, or to its last step's
-/// end where the watch didn't stop; none before any step ended.
-pub fn run_h(run: &Run) -> Option<f64> {
+/// The run's true seconds from the wind to its last beat heard, never
+/// rounded before they are worded (Norm 250 on #3295): where the last
+/// take read is a Cycle with results, its power reserve `last_reserve_s`
+/// ([`power_reserve::Results::reserve_s`], whatever ended it); else from
+/// the wind to the last step's last beat, else its end, else the run's
+/// Stop Plan. None before any of these.
+pub fn run_s(run: &Run, last_reserve_s: Option<f64>) -> Option<f64> {
+    if last_reserve_s.is_some() {
+        return last_reserve_s;
+    }
     let unix = |s: &Option<String>| s.as_deref().and_then(crate::full_wind::unix_of_utc);
-    let end = run
-        .steps
-        .iter()
-        .rev()
-        .find_map(|s| unix(&s.last_beat).or_else(|| unix(&s.ended)))?;
-    Some(run.wind_h_at(end))
+    let last = run.steps.iter().rev().find(|s| s.began.is_some())?;
+    let end = unix(&last.last_beat)
+        .or_else(|| unix(&last.ended))
+        .or_else(|| unix(&run.stopped))?;
+    let s = end - run.wound_unix();
+    s.is_finite().then_some(s.max(0.0))
 }
 
 /// The steps of `run` with a take the run-down reads: each step's own
@@ -262,7 +273,11 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
     let (by_position, left_out) =
         iso.map_or((Vec::new(), Vec::new()), |i| (i.by_position, i.left_out));
     Ok(RunDown {
-        caption: caption(&plan.name, takes.len(), run_h(run)),
+        caption: caption(
+            &plan.name,
+            takes.len(),
+            run_s(run, takes.last().and_then(|t| t.reserve_s)),
+        ),
         notes: left_out_words(&left_out).into_iter().collect(),
         hours: placed_hours(&takes),
         by_position,
@@ -313,6 +328,7 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
         |_, _| {},
     )?;
     let on = |s: f64| ctx.clock.as_ref().map_or(s, |c| c.map(s));
+    let reserve_s = results.as_ref().map(power_reserve::Results::reserve_s);
     let (visits, hours, first_beat_h) = match results {
         Some(r) => (
             cycle_visits(&r),
@@ -330,6 +346,7 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
         wind_h: crate::full_wind::take_wind_h(&m),
         hours,
         first_beat_h,
+        reserve_s,
     })
 }
 
