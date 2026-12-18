@@ -178,6 +178,12 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
 }
 
 impl eframe::App for Shell {
+    /// The app's own hook: Esc is taken out for the E-STOP before egui
+    /// reads it (#3285).
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        eframe::App::raw_input_hook(&mut *self.app(), ctx, raw_input);
+    }
+
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let asked = Instant::now();
         let mut app = self.app();

@@ -116,6 +116,28 @@ fn esc_is_taken_out_of_the_input_before_egui_reads_it() {
     assert_eq!(raw.events, vec![a]);
 }
 
+/// The window runs the app through the listening shell: Esc reaches the
+/// E-STOP through it too, taken out before egui reads it (Walter 253 on
+/// #3289).
+#[test]
+fn the_window_s_shell_passes_esc_to_the_e_stop() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    let mut shell = crate::pump::Shell::new(app);
+    let mut raw = egui::RawInput {
+        events: vec![esc(true), esc(false)],
+        ..Default::default()
+    };
+    eframe::App::raw_input_hook(&mut shell, &egui::Context::default(), &mut raw);
+    assert!(raw.events.is_empty(), "egui never sees Esc");
+    let mut app = shell.app();
+    open_reads(None);
+    app.e_stop_if_pressed();
+    assert!(app.e_stop.is_some(), "the stand is held");
+    drop(app);
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// Esc with no stand paired anywhere does nothing.
 #[test]
 fn esc_with_no_stand_does_nothing() {
@@ -337,5 +359,224 @@ fn all_clear_masks_the_held_stretch() {
         app.bench.take.masked
     );
     assert_eq!(app.bench.test.e_stop_from, None);
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// A bench listening, 20 s heard, a stand paired to its station; the
+/// input held open and its folder gone at the end of a test.
+fn listening(base: &str) -> (TimegrapherApp, impl Drop) {
+    let dir = std::env::temp_dir().join(format!("otg-e-stop-{base}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = synthetic(20.0, 0.0);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.bench.session.listen();
+    let tx = queued_capture(&mut app, &dir);
+    (app, Gone(tx, dir))
+}
+
+struct Gone<T>(T, std::path::PathBuf);
+
+impl<T> Drop for Gone<T> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.1);
+    }
+}
+
+fn heard(app: &TimegrapherApp) -> f64 {
+    app.bench.recording.live.as_ref().unwrap().duration_s()
+}
+
+/// `s` seconds more of the watch heard, then a frame's start.
+fn hear(app: &mut TimegrapherApp, s: usize) {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    if s > 0 {
+        let cfg = SynthConfig {
+            duration_s: s as f64,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+        let live = app.bench.recording.live.as_mut().unwrap();
+        for b in audio.samples.chunks(960) {
+            live.push(b);
+        }
+    }
+    app.e_stop_if_pressed();
+}
+
+/// Esc pressed as a frame takes it in.
+fn press_esc(app: &mut TimegrapherApp) {
+    let mut raw = egui::RawInput {
+        events: vec![esc(true), esc(false)],
+        ..Default::default()
+    };
+    app.catch_esc(&mut raw);
+    app.e_stop_if_pressed();
+}
+
+/// Norm 247 test A: Esc while listening, then 30 s held. Nothing heard
+/// while held counts: the watch settles from the press throughout. At
+/// All Clear the held stretch is masked and the watch settles from
+/// there, with a break, so only the beats after that settle count.
+#[test]
+fn nothing_heard_while_held_counts_and_all_clear_settles_from_there() {
+    open_reads(None);
+    let (mut app, _gone) = listening("held");
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    assert_eq!(app.bench.test.e_stop_from, Some(pressed), "a real Esc");
+    for _ in 0..30 {
+        hear(&mut app, 1);
+        let now = heard(&app);
+        let open = app.bench.session.settles().last().copied().unwrap();
+        assert!(open.0 == pressed && open.1 > now, "at {now}: {open:?}");
+        assert!(app.settling_left().is_some(), "the card reads nothing held");
+    }
+    let cleared = heard(&app);
+    let breaks = app.bench.take.rev.breaks;
+    app.all_clear();
+    assert_eq!(app.bench.take.masked, [(pressed, cleared)]);
+    let settles = app.bench.session.settles();
+    assert!(
+        settles.iter().all(|s| s.0 < pressed || s.0 >= cleared),
+        "{settles:?}"
+    );
+    let len = app.bench.session.settle_len();
+    assert_eq!(settles.last().copied(), Some((cleared, cleared + len)));
+    assert_eq!(app.bench.take.rev.breaks, breaks + 1, "a break");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Norm 247 test B: listening stopped while held saves the take with the
+/// held stretch masked, and the span goes with it. A new take on that
+/// station is held from its start, and All Clear masks only its own.
+#[test]
+fn a_take_stopped_while_held_is_masked_and_the_next_is_held_from_its_start() {
+    open_reads(None);
+    let (mut app, _gone) = listening("stopped");
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    hear(&mut app, 5);
+    let end = heard(&app);
+    app.stop_listening();
+    assert!(!app.running());
+    assert_eq!(app.bench.take.masked, [(pressed, end)], "saved masked");
+    assert_eq!(app.bench.test.e_stop_from, None, "the span went with it");
+    // A new take on the held station: held from its start.
+    app.reset_session(48000, "next".into());
+    let dir = std::env::temp_dir().join(format!("otg-e-stop-next-{}", std::process::id()));
+    let _next = Gone(queued_capture(&mut app, &dir), dir);
+    app.bench.session.listen();
+    hear(&mut app, 0);
+    let start = heard(&app);
+    assert_eq!(app.bench.test.e_stop_from, Some(start));
+    hear(&mut app, 30);
+    let cleared = heard(&app);
+    app.all_clear();
+    assert_eq!(app.bench.take.masked, [(start, cleared)], "its own only");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Norm 247 test C: a Power Reserve run held mid-visit, not turning: at
+/// All Clear the watch settles for a Settle from there, with a break, so
+/// no run crosses the held stretch.
+#[test]
+fn a_power_reserve_run_held_mid_visit_settles_from_all_clear() {
+    open_reads(None);
+    let (mut app, _gone) = listening("reserve");
+    app.bench.test.reserve = Some(crate::reserve::Test::new(
+        Position::DialUp,
+        true,
+        String::new(),
+        0.0,
+    ));
+    assert!(app.reserve_running());
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    hear(&mut app, 10);
+    let cleared = heard(&app);
+    let breaks = app.bench.take.rev.breaks;
+    app.all_clear();
+    assert_eq!(app.bench.take.masked, [(pressed, cleared)]);
+    let len = app.bench.session.settle_len();
+    let last = app.bench.session.settles().last().copied();
+    assert_eq!(last, Some((cleared, cleared + len)));
+    assert_eq!(app.bench.take.rev.breaks, breaks + 1, "a break");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Walter 253 on #3289: a card's turn stopped part way reads between
+/// where the card's turn began and where it was going, and the status
+/// bar says it is held, not turning; at All Clear it says turning again.
+#[test]
+fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
+    let log = Log::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let (log, stop) = (Arc::clone(&log), Arc::clone(&stop));
+        OPENER.with(|o| {
+            *o.borrow_mut() = Some(Arc::new(move || {
+                Ok(Box::new(Slow {
+                    log: Arc::clone(&log),
+                    stop: Arc::clone(&stop),
+                    first: true,
+                    unread: None,
+                }) as Box<dyn Drive>)
+            }))
+        });
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.stands.lister = |ids| {
+        (ids.iter())
+            .map(|id| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand A".into(),
+                detail: String::new(),
+                set_up: true,
+            })
+            .collect()
+    };
+    let was = app.shown_position();
+    let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
+    app.pick_position(to);
+    assert!(app.bench.test.card_turn.is_some(), "the card turns");
+    wait("the stand never began", || !log.lock().unwrap().is_empty());
+    press_esc(&mut app);
+    // Core's stop, as the stand's own flag.
+    stop.store(true, Ordering::Relaxed);
+    wait("never read back", || {
+        app.follow_card_turn();
+        (app.bench_stands().iter()).any(|s| s.held_at.is_some())
+    });
+    let names = app.position_names;
+    let w = app.row_words(0).unwrap();
+    let ends = between(was.name_in(names), &Stop::from(to.core()).words_in(names));
+    assert_eq!(w.at, ends);
+    let said = |a: &TimegrapherApp| a.message.as_ref().map(|(m, _)| m.clone());
+    assert_eq!(said(&app).as_deref(), Some(HELD_LINE), "not turning");
+    app.all_clear();
+    let turning = timegrapher_core::plan::words::card_turning(to.name_in(names));
+    assert_eq!(said(&app), Some(turning));
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Walter 253 on #3289: a stand that couldn't be read back, set up from
+/// its row, is read back again once Set Up closes, and can resume.
+#[test]
+fn a_stand_set_up_from_its_row_is_read_back_again() {
+    open_reads(Some("the stand isn't set up yet"));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stations[0].stand = Some(sim_stand(1));
+    app.e_stop();
+    app.e_stop_follow();
+    assert!(!app.row_words(0).unwrap().known);
+    // Set Up… pressed, and Set Up since closed, the stand set up.
+    app.e_stop.as_mut().unwrap().rows[0].again = true;
+    open_reads(None);
+    app.e_stop_follow();
+    app.e_stop_follow();
+    let w = app.row_words(0).unwrap();
+    assert!(w.known, "{w:?}");
+    assert!(app.e_stop.as_ref().unwrap().rows[0].tick, "ticked again");
     OPENER.with(|o| *o.borrow_mut() = None);
 }

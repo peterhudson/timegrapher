@@ -59,8 +59,8 @@ pub(crate) fn chip(n: usize) -> String {
 /// The sheet's line under its title, the stop at `at`, local time.
 pub(crate) fn stopped_line(at: &str) -> String {
     format!(
-        "Stopped at {at} by Esc. Every stand is holding where it stopped. Untick any stand to \
-         keep it held."
+        "Stopped at {at} by Esc. Each stand stopped where it was and won't move until it's \
+         resumed. Untick any stand to keep it held."
     )
 }
 
@@ -118,6 +118,8 @@ pub(crate) struct Row {
     /// Its stand read back where it stopped, when nothing of a test's
     /// held it open: under way, or done (`Err` with why it couldn't be).
     read: Option<Read>,
+    /// Set Up… pressed on it: read back again once Set Up closes.
+    again: bool,
 }
 
 /// A stand's read-back when no test had it open.
@@ -177,11 +179,44 @@ impl TimegrapherApp {
         self.esc_pressed |= catch_esc(raw);
     }
 
-    /// At the frame's start: the E-STOP, when Esc was pressed.
+    /// At the frame's start: the E-STOP, when Esc was pressed, and each
+    /// held bench's span kept open.
     pub(super) fn e_stop_if_pressed(&mut self) {
         if std::mem::take(&mut self.esc_pressed) {
             self.e_stop();
         }
+        if self.e_stop.is_some() {
+            for b in 0..self.bench_count() {
+                self.with_bench(b, |a| a.held_span());
+            }
+        }
+    }
+
+    /// While this bench's station is held and listening, the held span is
+    /// open, from the press or from when listening began, and the
+    /// watch's settling goes on through it: nothing heard counts until
+    /// All Clear (Norm 247 on #3289).
+    fn held_span(&mut self) {
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        let Some(now) = now.filter(|_| self.held_here() && self.running()) else {
+            return;
+        };
+        if self.bench.test.e_stop_from.is_none() {
+            self.bench.test.e_stop_from = Some(now);
+            if self.settles_now() {
+                self.bench.session.start_settle(now);
+            }
+        }
+        self.held_settling(Some(now));
+    }
+
+    /// Listening stops while held: the held span closes at the take's
+    /// end, masked, so the take is saved without it; listening again
+    /// opens a new one (Norm 247 on #3289).
+    pub(super) fn close_held_span(&mut self) {
+        let from = self.bench.test.e_stop_from.take();
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        self.mask_turn(from, now);
     }
 
     /// Esc pressed (#3285): every servo stand on every station stops where
@@ -216,6 +251,7 @@ impl TimegrapherApp {
                 station: i,
                 tick: true,
                 read: None,
+                again: false,
             });
         }
         e.rows.sort_by_key(|r| r.station);
@@ -280,8 +316,8 @@ impl TimegrapherApp {
     }
 
     /// The E-STOP on this bench: each stand it holds open stops and is
-    /// held; a test measuring pauses; what is heard from now is masked
-    /// until All Clear.
+    /// held; a test measuring pauses. The held span opens the same frame
+    /// ([`Self::held_span`]).
     fn hold_bench(&mut self) {
         if self.bench.take_only || self.stations[self.bench.station].stand.is_none() {
             return;
@@ -289,10 +325,12 @@ impl TimegrapherApp {
         for s in self.bench_stands() {
             s.hold();
         }
-        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
-        if let (Some(now), true) = (now, self.running()) {
-            self.bench.test.e_stop_from.get_or_insert(now);
+        // The card's turn no longer goes on: the status bar says so
+        // (Walter 253 on #3289).
+        if self.bench.test.card_turn.is_some() {
+            self.info_msg(HELD_LINE.into());
         }
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let Some(t) = self.bench.test.guided.as_mut() else {
             return;
         };
@@ -307,26 +345,25 @@ impl TimegrapherApp {
 
     /// All Clear on this bench: its stands go on, a test it paused
     /// settles and measures that position again, and the held stretch is
-    /// masked, the watch settling from now.
+    /// masked. A turn still to finish settles the watch at its arrival;
+    /// otherwise it settles from now, with a break (Norm 247 on #3289).
     fn clear_bench(&mut self) {
+        let turning = self.bench_held_at().is_some_and(|h| h.to.is_some());
         for s in self.bench_stands() {
             s.release();
         }
+        // The card's turn goes on, and the status bar says so again.
+        let going = (self.bench.test.card_turn.as_ref()).and_then(|t| t.going_to());
+        let held = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
+        if let (Some(p), true) = (going, held) {
+            self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
+        }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let from = self.bench.test.e_stop_from.take();
+        self.mask_turn(from, now);
         if let (Some(from), Some(now)) = (from, now) {
-            if now > from {
-                let mut v = self.bench.take.masked.clone();
-                v.push((from, now));
-                self.set_masked(v);
-            }
-            // A test, a run or a card's turn settles by its own rule.
-            let own = self.bench.test.card_turn.is_some()
-                || self.bench.test.guided.is_some()
-                || self.reserve_running();
-            let session = &mut self.bench.session;
-            if !own && session.allows(Action::Move) && !session.paused() {
-                session.start_settle(now);
+            if !turning && self.settles_now() {
+                self.bench.session.settle_after_turn(from, now);
                 self.bench.take.rev.breaks += 1;
             }
         }
@@ -347,10 +384,23 @@ impl TimegrapherApp {
 
     /// Take in the read-backs that have come.
     fn e_stop_follow(&mut self) {
+        let names = self.position_names;
+        let set_up = self.stands.setup.is_some();
+        let stands: Vec<Option<StandId>> =
+            (self.stations.iter()).map(|s| s.stand.clone()).collect();
         let Some(e) = self.e_stop.as_mut() else {
             return;
         };
         for r in &mut e.rows {
+            // Set Up done: where the stand is now, read back again
+            // (Walter 253 on #3289).
+            if r.again && !set_up {
+                r.again = false;
+                if let Some(Some(id)) = stands.get(r.station) {
+                    r.read = Some(Read::Reading(read_back(id.clone(), names)));
+                    r.tick = true;
+                }
+            }
             if let Some(Read::Reading(rx)) = &r.read {
                 match rx.try_recv() {
                     Ok(done) => r.read = Some(Read::Done(done)),
@@ -427,7 +477,11 @@ impl TimegrapherApp {
             .find(|&b| self.with_bench(b, |a| a.bench.listens_for(station)) == Some(true));
         let words = |a: &mut Self| {
             let held = a.bench_held_at();
-            let here = a.shown_position().name_in(names).to_string();
+            // A card's turn opens its stand afresh, the card already at
+            // the turn's end: it began where the card's turn last was.
+            let was =
+                (a.bench.test.card_turn.as_ref()).map_or_else(|| a.shown_position(), |t| t.at());
+            let here = was.name_in(names).to_string();
             let read = held.as_ref().map(|h| h.read.clone()).or(read.clone());
             let to = held
                 .as_ref()
@@ -557,6 +611,7 @@ impl TimegrapherApp {
                         false => ui.label(line.color(pal.bad)),
                     };
                     if !w.known && ui.button(SET_UP).clicked() {
+                        r.again = true;
                         set_up = Some(r.station);
                     }
                 });
