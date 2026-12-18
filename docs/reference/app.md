@@ -3308,8 +3308,10 @@ stopped; and "No Beats Heard", a fact rather than a wait, for a stopped
 take or an opened recording with no beat in the stretch read (not "No
 Regular Beat", which is about beats that are there); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-under way included, as the Tick Tock Profile says it (#3300). A card that
-says "No Beats" or "No Beats Heard" draws no sparkline. The settle's
+included, on a stopped take, an opened recording or with the strip moved
+back, as the Tick Tock Profile says it; while listening at the newest
+moment the settle's count shows instead (#3300). A card that says "No
+Beats", "No Beats Heard" or "Masked" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
