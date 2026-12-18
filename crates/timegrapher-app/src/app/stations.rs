@@ -157,17 +157,23 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s icon (#3225), picked by the app (#3258): the stand
-    /// with servos once a stand is paired, else a mic stand.
+    /// with servos once a stand is paired, else the cradle mic (Hugh 205).
     pub(super) fn station_icon(&self, i: usize) -> theme::Icon {
         match self.stations[i].stand.is_some() {
             true => theme::Icon::ServoStand,
-            false => theme::Icon::MicStand,
+            false => theme::Icon::Cradle,
         }
     }
 
     /// Station `i`'s colour as drawn (#3225).
     pub(super) fn station_colour(&self, ui: &egui::Ui, i: usize) -> Color32 {
         tape(ui, self.station_tape(i))
+    }
+
+    /// Station `i`'s mark (#3225): its icon and its colour, drawn by
+    /// [`mark`] before a line that names it.
+    pub(super) fn station_mark(&self, i: usize) -> Mark {
+        (self.station_icon(i), self.station_tape(i))
     }
 
     /// Station `i`'s colour: Blue while none is kept (#3225).
@@ -458,6 +464,20 @@ fn swatch(ui: &mut egui::Ui, t: Tape, on: bool) -> egui::Response {
     r.on_hover_text(format!("{}: this station's colour on its tab", t.name()))
 }
 
+/// A station's mark: its icon and its colour.
+pub(super) type Mark = (theme::Icon, Tape);
+
+/// The side of a station's mark, points: beside a sheet's title or a
+/// line that names one station (#3225).
+pub(super) const MARK: f32 = 18.0;
+
+/// Station mark `m`, [`MARK`] square, in `ui`'s row: where the app means
+/// one station, before its name in the text colour (#3225).
+pub(super) fn mark(ui: &mut egui::Ui, (icon, t): Mark) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(MARK), egui::Sense::hover());
+    crate::icons::draw(ui.painter(), rect, icon, tape(ui, t));
+}
+
 /// Station colour `t` (#3225) as drawn: Black is the text colour in the
 /// dark theme, where black would not show.
 pub(super) fn tape(ui: &egui::Ui, t: Tape) -> Color32 {
@@ -482,6 +502,63 @@ pub(super) fn tab_tint(ui: &egui::Ui, c: Color32) -> Color32 {
         true => p.card.lerp_to_gamma(c, 0.22),
         false => p.raised.lerp_to_gamma(c, 0.16),
     }
+}
+
+/// Whether `out` draws a mark in `colour` just before the text `words`,
+/// on its row (#3225): what tests of each place that means one station
+/// look for.
+#[cfg(test)]
+pub(in crate::app) fn marked(out: &egui::FullOutput, words: &str, colour: Color32) -> bool {
+    let shape_colour = |s: &egui::Shape| match s {
+        egui::Shape::Path(p) => match p.stroke.color {
+            egui::epaint::ColorMode::Solid(c) if p.stroke.width > 0.0 => Some(c),
+            _ => Some(p.fill),
+        },
+        egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+        egui::Shape::Circle(c) => Some(c.stroke.color),
+        egui::Shape::Mesh(m) => m.vertices.first().map(|v| v.color),
+        _ => None,
+    };
+    let Some(at) = (out.shapes.iter()).find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text() == words => {
+            Some(t.galley.rect.translate(t.pos.to_vec2()))
+        }
+        _ => None,
+    }) else {
+        return false;
+    };
+    // A sheet fades in: the colour at any opacity, each channel scaled
+    // alike.
+    let faded = |c: Color32| {
+        let k = f32::from(c.a()) / f32::from(colour.a());
+        k > 0.1
+            && [
+                (c.r(), colour.r()),
+                (c.g(), colour.g()),
+                (c.b(), colour.b()),
+            ]
+            .iter()
+            .all(|&(x, y)| (f32::from(x) - k * f32::from(y)).abs() <= 2.0)
+    };
+    (out.shapes.iter())
+        .filter(|c| shape_colour(&c.shape).is_some_and(faded))
+        .map(|c| c.shape.visual_bounding_rect())
+        .any(|r| {
+            (r.center().y - at.center().y).abs() < MARK
+                && r.right() <= at.left() + 0.5
+                && r.left() >= at.left() - 2.0 * MARK
+        })
+}
+
+/// Station colour `t` as drawn in the tests' theme, read in a context of
+/// its own so the test's own frames are left as they are.
+#[cfg(test)]
+pub(in crate::app) fn tape_in(t: Tape) -> Color32 {
+    let mut c = Color32::TRANSPARENT;
+    let _ = crate::app::tests::themed().run(Default::default(), |ctx| {
+        egui::Area::new(egui::Id::new("tape colour")).show(ctx, |ui| c = tape(ui, t));
+    });
+    c
 }
 
 #[cfg(test)]
@@ -583,13 +660,13 @@ mod tests {
     /// A station's icon is picked by pairing alone (#3258): the stand
     /// with servos once a stand is paired, a mic stand before and after.
     #[test]
-    fn a_stations_icon_is_its_paired_stand_else_a_mic_stand() {
+    fn a_stations_icon_is_its_paired_stand_else_the_cradle() {
         let mut app = three();
-        assert_eq!(app.station_icon(0), theme::Icon::MicStand);
+        assert_eq!(app.station_icon(0), theme::Icon::Cradle);
         app.stations[0].stand = Some(crate::app::stand_row::tests::sim_stand(1));
         assert_eq!(app.station_icon(0), theme::Icon::ServoStand);
         app.stations[0].stand = None;
-        assert_eq!(app.station_icon(0), theme::Icon::MicStand);
+        assert_eq!(app.station_icon(0), theme::Icon::Cradle);
     }
 
     /// A new station takes the first colour no station has, in tape

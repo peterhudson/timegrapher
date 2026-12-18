@@ -846,6 +846,7 @@ impl TimegrapherApp {
     fn stand_confirm_sheet(&mut self, ctx: &egui::Context) {
         let station = self.bench.station;
         let title = self.station_title(station);
+        let mark = self.station_mark(station);
         let Some(stand) = self.asking_stand() else {
             return;
         };
@@ -861,7 +862,10 @@ impl TimegrapherApp {
         theme::sheet(egui::Id::new("stand confirm")).show(ctx, |ui| {
             ui.set_width(CONFIRM_W);
             let q = format!("Does {title}'s stand match its drawing?");
-            ui.label(RichText::new(q).font(theme::semibold(15.0)));
+            ui.horizontal_top(|ui| {
+                super::stations::mark(ui, mark);
+                ui.add(egui::Label::new(RichText::new(q).font(theme::semibold(15.0))).wrap());
+            });
             ui.add_space(4.0);
             let d = drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
             d.show(ui, pose, Vec2::new(CONFIRM_W, CONFIRM_W * 0.75))

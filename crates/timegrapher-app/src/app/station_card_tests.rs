@@ -233,7 +233,7 @@ fn every_card_has_its_stand_part_and_its_icon_is_no_button() {
     let before = app.stations.clone();
     click(&mut app, &ctx, icon, size);
     assert_eq!(app.stations, before);
-    assert_eq!(app.station_icon(1), theme::Icon::MicStand);
+    assert_eq!(app.station_icon(1), theme::Icon::Cradle);
     // Station 1's, paired.
     let state = placed(&out, "Not listening")[0];
     let icon = egui::pos2(state.left() - 12.0 - 16.0, state.top() - 4.0);
@@ -852,4 +852,43 @@ fn a_listening_fault_shows_its_own_cause() {
     );
     assert!(!text.contains("Can't open"), "{text}");
     assert!(!text.contains(&fault), "{text}");
+}
+
+/// On the card's header, tinted in the station's colour, the icon is in
+/// the text colour, so it never fades into the tint; with no stand it is
+/// the cradle (Hugh 205 on #3225).
+#[test]
+fn a_card_header_paints_its_icon_in_the_text_colour() {
+    let ctx = themed();
+    let mut text = None;
+    let _ = themed().run(Default::default(), |ctx| {
+        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| {
+            text = Some(theme::pal(ui).text);
+        });
+    });
+    let text = text.unwrap();
+    let mut app = three();
+    app.stations[0].colour = Some(crate::settings::Tape::Violet);
+    assert_eq!(app.station_icon(0), theme::Icon::Cradle);
+    let size = (2560.0, 1440.0);
+    let mut out = None;
+    // Seconds on, so the sheet has faded in and draws its own colours.
+    for t in 0..3 {
+        let input = egui::RawInput {
+            time: Some(f64::from(t)),
+            ..sized(size.0, size.1, vec![])
+        };
+        out = Some(ctx.run(input, |ctx| app.settings_window(ctx)));
+    }
+    let out = out.unwrap();
+    let s = placed(&out, "Not listening")[0];
+    let icon = egui::Rect::from_min_max(
+        egui::pos2(s.left() - 12.0 - HEAD_ICON - 4.0, s.top() - 40.0),
+        egui::pos2(s.left() - 4.0, s.bottom() + 10.0),
+    );
+    let drawn = inks(&out, icon);
+    assert!(
+        !drawn.is_empty() && drawn.iter().all(|&c| c == text),
+        "{drawn:?}"
+    );
 }

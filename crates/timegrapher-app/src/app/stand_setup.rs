@@ -25,7 +25,6 @@
 
 use super::stand_drawing::{Pose, StandDrawing, Swing};
 use super::*;
-use crate::settings::Tape;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -35,7 +34,7 @@ use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
     self, Role, Roles, Saw, SetUp, StandLimits, TaughtRow, ANTICLOCKWISE, CLAMP_AWAY_FROM_YOU,
-    CLAMP_TOWARD_YOU, CLOCKWISE, SHOW_AGAIN, TAP_DEG,
+    CLAMP_TOWARD_YOU, CLOCKWISE, JOG_STEPS_DEG, SHOW_AGAIN, TAP_DEG,
 };
 
 #[path = "stand_checks.rs"]
@@ -162,7 +161,7 @@ pub(crate) struct StandSetup {
     /// 1's stand is outside its limits." (#3260).
     named: String,
     /// The station's icon and colour, before its name (#3225).
-    mark: Option<(theme::Icon, Tape)>,
+    mark: Option<super::stations::Mark>,
     /// The stand, once Set Up opened it.
     id: Option<StandId>,
     servos: Option<[u8; 2]>,
@@ -184,6 +183,9 @@ pub(crate) struct StandSetup {
     busy: Option<Busy>,
     fault: Option<String>,
     held: Option<Held>,
+    /// The step a tap moves, picked from [`JOG_STEPS_DEG`] and kept while
+    /// the app runs (#3308).
+    tap_deg: f64,
     drawing: Option<StandDrawing>,
     /// Which Motor's four pictures, in [`Saw::ALL`]'s order.
     tiles: Vec<StandDrawing>,
@@ -280,6 +282,7 @@ impl StandSetup {
     /// controller now.
     fn open(ctx: &egui::Context, id: StandId, title: String, name: String) -> StandSetup {
         let (mut sheet, asked, answered) = StandSetup::new(title);
+        sheet.tap_deg = ctx.data(|d| d.get_temp(tap_id())).unwrap_or(TAP_DEG);
         sheet.id = Some(id.clone());
         sheet.named = name.clone();
         applog::info(&format!(
@@ -323,6 +326,7 @@ impl StandSetup {
             busy: Some(Busy::Opening),
             fault: None,
             held: None,
+            tap_deg: TAP_DEG,
             drawing: None,
             tiles: Vec::new(),
             angles: None,
@@ -541,7 +545,7 @@ impl StandSetup {
             return;
         }
         self.stop.store(false, Ordering::Relaxed);
-        let step_deg = sign * TAP_DEG;
+        let step_deg = sign * self.tap_deg;
         self.ask(Ask::Hold { role, step_deg }, Busy::Jogging);
         self.held = Some(Held { role, sign, by });
     }
@@ -605,7 +609,7 @@ fn jogs(names: PositionNames) -> Jogs {
     [
         (
             Role::Rotation,
-            "Rotation",
+            "Turn on its dial",
             [
                 (
                     ANTICLOCKWISE,
@@ -619,7 +623,7 @@ fn jogs(names: PositionNames) -> Jogs {
         ),
         (
             Role::Tilt,
-            "Tilt",
+            "Tilt the clamp",
             [
                 (
                     CLAMP_AWAY_FROM_YOU,
@@ -673,7 +677,7 @@ impl TimegrapherApp {
             return;
         };
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
-        s.mark = Some((self.station_icon(i), self.station_tape(i)));
+        s.mark = Some(self.station_mark(i));
         self.stands.setup = Some(s);
     }
 
@@ -795,16 +799,11 @@ impl TimegrapherApp {
     }
 }
 
-/// The station's icon in the header: 18 pt beside the 20 pt "Set Up",
-/// as on a station's group title in Settings (the tab's is 14 pt).
-const MARK: f32 = 18.0;
-
 /// Below this width the step bar says "Step 2 of 3", and Match puts its
 /// words under the drawing.
 const NARROW: f32 = theme::SHEET_NARROW;
 
-/// From this window width up, the pictures' side column is wide, and
-/// Match names the keys and its handles.
+/// From this window width up, the pictures' side column is wide.
 const WIDE: f32 = theme::SHEET_WIDE;
 
 /// The header: Set Up and the station's icon in its colour and name
@@ -817,9 +816,8 @@ fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
     let row = egui::Layout::left_to_right(egui::Align::Center);
     ui.allocate_ui_with_layout(Vec2::new(w, 34.0), row, |ui| {
         ui.label(RichText::new("Set Up").font(theme::semibold(20.0)));
-        if let Some((icon, t)) = s.mark {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(MARK), egui::Sense::hover());
-            crate::icons::draw(ui.painter(), rect, icon, super::stations::tape(ui, t));
+        if let Some(m) = s.mark {
+            super::stations::mark(ui, m);
         }
         ui.label(RichText::new(&s.title).size(16.0).color(pal.text));
         let steps: &[&str] = match s.differently {
@@ -906,25 +904,85 @@ fn steps_bar(
     job
 }
 
-/// The jog buttons named by `jogs` and the arrow keys of those roles:
-/// for Teach and for a stand outside its limits.
+/// Where the step a tap moves is kept while the app runs.
+fn tap_id() -> egui::Id {
+    egui::Id::new("set up tap step")
+}
+
+/// From this width up a jog pad row's name sits beside its buttons, in
+/// this much room, points.
+const PAD_BESIDE: f32 = 440.0;
+const PAD_NAME_W: f32 = 120.0;
+/// A jog pad button's height, points: big enough to hold down.
+const PAD_BUTTON_H: f32 = 32.0;
+
+/// The words under the jog pad.
+const PAD_KEYS_WORDS: &str =
+    "Tap to move a step, hold to keep moving. Keys: ← → turn, ↑ ↓ tilt, Space stops.";
+
+/// The jog pad (#3308): each row of `jogs` with its name above its two
+/// buttons, the Step picker, and the keys; the arrow keys of those roles
+/// jog too. For Match, Teach and a stand outside its limits.
 fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
     jog_keys(ui, s, jogs);
-    for (role, name, ways) in jogs {
+    let pal = theme::pal(ui);
+    // Each row's name beside its buttons where they fit, above them in a
+    // narrow column.
+    let beside = ui.available_width() >= PAD_BESIDE;
+    let name = |ui: &mut egui::Ui, words: &str| {
+        let words = RichText::new(words).size(14.0).color(pal.text_secondary);
+        match beside {
+            true => {
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(Vec2::new(PAD_NAME_W, PAD_BUTTON_H), left, |ui| {
+                    ui.set_min_width(PAD_NAME_W);
+                    ui.label(words)
+                });
+            }
+            false => {
+                ui.label(words);
+            }
+        };
+    };
+    for (role, row, ways) in jogs {
         let role = *role;
-        ui.horizontal(|ui| {
-            ui.add_sized([70.0, 20.0], egui::Label::new(*name));
+        let buttons = |ui: &mut egui::Ui, s: &mut StandSetup| {
             for (k, (words, hint)) in ways.iter().enumerate() {
                 let sign = if k == 0 { -1.0 } else { 1.0 };
-                let button = egui::Button::new(*words).min_size(Vec2::new(32.0, 20.0));
+                let words = RichText::new(*words).size(15.0);
+                let button = egui::Button::new(words).min_size(Vec2::new(44.0, PAD_BUTTON_H));
                 jog_held(ui, s, role, sign, button, hint);
             }
-        });
+        };
+        match beside {
+            true => ui.horizontal(|ui| {
+                name(ui, row);
+                buttons(ui, s);
+            }),
+            false => {
+                name(ui, row);
+                ui.horizontal_wrapped(|ui| buttons(ui, s))
+            }
+        };
     }
-    let keys = RichText::new("Arrow keys move it too. Space stops.")
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        name(ui, "Step");
+        let words: Vec<(f64, String, String)> = (JOG_STEPS_DEG.iter())
+            .map(|d| (*d, format!("{d}°"), format!("A tap moves the stand {d}°")))
+            .collect();
+        let choices: Vec<(f64, &str, &str)> = (words.iter())
+            .map(|(d, w, h)| (*d, w.as_str(), h.as_str()))
+            .collect();
+        if theme::segmented(ui, &mut s.tap_deg, &choices) {
+            let step = s.tap_deg;
+            ui.data_mut(|d| d.insert_temp(tap_id(), step));
+        }
+    });
+    let keys = RichText::new(PAD_KEYS_WORDS)
         .size(12.0)
-        .color(theme::pal(ui).text_secondary);
-    ui.label(keys);
+        .color(pal.text_secondary);
+    ui.add(egui::Label::new(keys).wrap());
 }
 
 /// A jog `button`: pressed, the stand moves a step; held, it keeps moving

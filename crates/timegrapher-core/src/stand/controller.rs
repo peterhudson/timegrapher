@@ -47,6 +47,12 @@ const _: () = assert!(2.0 * 360.0 / TURN_DEG_PER_S <= MOVE_TIMEOUT.as_secs() as 
 /// turns before it is driven.
 pub(crate) const LEFT_COUNTS: u16 = 3;
 
+/// Whether a servo reading `present` is taken as untouched since it was
+/// left reading `left`: within [`LEFT_COUNTS`], in plain counts.
+pub(crate) fn untouched(present: u16, left: u16) -> bool {
+    present.abs_diff(left) <= LEFT_COUNTS
+}
+
 /// How many times one command to a servo is sent before a move gives up
 /// on it, when its reply goes missing or comes garbled (#3059: one
 /// dropped reply ended a wiggle, and three tries a minute later all
@@ -454,7 +460,7 @@ impl Controller {
         let present = self.read(id)?;
         let left = self.left.iter().find(|l| l.0 == id).map(|l| l.1);
         let unfinished = self.kept.iter().any(|k| k.0 == id);
-        if !unfinished && left.is_some_and(|l| present.abs_diff(l) <= LEFT_COUNTS) {
+        if !unfinished && left.is_some_and(|l| untouched(present, l)) {
             return Ok(present);
         }
         let correction = match self.kept.iter().find(|k| k.0 == id) {

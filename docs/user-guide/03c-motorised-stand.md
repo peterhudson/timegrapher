@@ -135,16 +135,18 @@ instead** goes back to Which Motor.
 | Mark | Part | What it does |
 | --- | --- | --- |
 | 1 | The drawing | The reference stand at 6 down, as big as the window lets it be. |
-| 2 | The turn arrows | Hold one to turn the watch on its dial. |
-| 3 | The tilt arrows | Hold one to tilt the clamp toward you or away from you. |
+| 2 | The jog pad | Turn the watch on its dial, or tilt the clamp toward you or away from you. |
+| 3 | **Step** | How far a tap moves the stand: 0.1°, 1° or 10°. |
 | 4 | **It Looks Like This** | Keeps where both motors are as 6 down, then tries it. |
 
 Make your stand look like the drawing: the silver tube upright, the dial
 toward you with 12 at the top, and the tilt cable not wrapped round anything.
 For a perfect match, lay a phone level on the cradle.
 
-- **Hold an arrow** to move the stand, and let go to stop. A tap moves
-  it 1°.
+- **Tap** a jog button to move the stand one step; **hold** it to keep
+  moving, and let go to stop. Pick the step for a fine match: 0.1° is
+  about the smallest turn a servo makes, so a single 0.1° tap may not
+  show, but the next one the same way catches it up.
 - **Keys:** → and ← turn the watch on its dial; ↑ tilts the clamp toward
   you and ↓ away from you. **Space** stops.
 - **Drag** the drawing to turn the view; **double-click** turns it back.
