@@ -212,6 +212,21 @@ fn a_plan_runs_each_step_on_the_stand_keeping_its_take() {
         b.app.bench.test.guided.as_ref().map(|t| t.kind),
         Some(guided::Kind::Positions)
     );
+    // Stop Test lets the stand go: each step is ended once its stand is
+    // there, not before its turn (Vernon 359 on #3289).
+    let log = Arc::clone(&b.log);
+    let turned = move |n: usize| {
+        let log = Arc::clone(&log);
+        move |_: &TimegrapherApp| {
+            log.lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.starts_with("turn"))
+                .count()
+                >= n
+        }
+    };
+    b.until(T0, "the stand turned to Dial Up", turned(1));
     b.end_test(0, T0 + 600.0);
     let link = b.kept_take(0);
     assert_eq!((link.step, link.run.len()), (1, 16));
@@ -224,6 +239,7 @@ fn a_plan_runs_each_step_on_the_stand_keeping_its_take() {
         b.app.bench.test.guided.as_ref().map(|t| t.kind),
         Some(guided::Kind::Poise)
     );
+    b.until(T0 + 600.0, "the stand turned to its first stop", turned(2));
     b.end_test(1, T0 + 1200.0);
     assert_eq!(b.kept_take(1).step, 2);
     assert_eq!(b.app.wound_unix(), Some(T0), "not wound again");

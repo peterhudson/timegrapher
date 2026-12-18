@@ -108,6 +108,9 @@ pub(crate) struct EStop {
     pub(super) rows: Vec<Row>,
     /// The All Clear sheet is open.
     pub(super) open: bool,
+    /// Set Up was open last frame: as it closes, each stand not known is
+    /// read back again (Walter 253 on #3289).
+    set_up_open: bool,
 }
 
 /// A held station on the All Clear sheet.
@@ -118,8 +121,6 @@ pub(crate) struct Row {
     /// Its stand read back where it stopped, when nothing of a test's
     /// held it open: under way, or done (`Err` with why it couldn't be).
     read: Option<Read>,
-    /// Set Up… pressed on it: read back again once Set Up closes.
-    again: bool,
 }
 
 /// A stand's read-back when no test had it open.
@@ -242,6 +243,7 @@ impl TimegrapherApp {
             at: local_now(),
             rows: Vec::new(),
             open: false,
+            set_up_open: false,
         });
         for i in paired {
             if e.rows.iter().any(|r| r.station == i) {
@@ -251,7 +253,6 @@ impl TimegrapherApp {
                 station: i,
                 tick: true,
                 read: None,
-                again: false,
             });
         }
         e.rows.sort_by_key(|r| r.station);
@@ -391,11 +392,12 @@ impl TimegrapherApp {
         let Some(e) = self.e_stop.as_mut() else {
             return;
         };
+        let closed = std::mem::replace(&mut e.set_up_open, set_up) && !set_up;
         for r in &mut e.rows {
-            // Set Up done: where the stand is now, read back again
+            // Set Up closed: a stand not known is read back again
             // (Walter 253 on #3289).
-            if r.again && !set_up {
-                r.again = false;
+            let unknown = matches!(r.read, Some(Read::Done(Err(_))));
+            if closed && unknown {
                 if let Some(Some(id)) = stands.get(r.station) {
                     r.read = Some(Read::Reading(read_back(id.clone(), names)));
                     r.tick = true;
@@ -611,7 +613,6 @@ impl TimegrapherApp {
                         false => ui.label(line.color(pal.bad)),
                     };
                     if !w.known && ui.button(SET_UP).clicked() {
-                        r.again = true;
                         set_up = Some(r.station);
                     }
                 });

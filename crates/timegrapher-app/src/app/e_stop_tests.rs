@@ -560,18 +560,19 @@ fn a_card_turn_stopped_part_way_reads_between_its_two_ends() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Walter 253 on #3289: a stand that couldn't be read back, set up from
-/// its row, is read back again once Set Up closes, and can resume.
+/// Walter 253 on #3289: a stand that couldn't be read back is read back
+/// again once Set Up closes, however Set Up was opened, and can resume.
 #[test]
-fn a_stand_set_up_from_its_row_is_read_back_again() {
+fn a_stand_not_known_is_read_back_again_when_set_up_closes() {
     open_reads(Some("the stand isn't set up yet"));
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.stations[0].stand = Some(sim_stand(1));
     app.e_stop();
     app.e_stop_follow();
     assert!(!app.row_words(0).unwrap().known);
-    // Set Up… pressed, and Set Up since closed, the stand set up.
-    app.e_stop.as_mut().unwrap().rows[0].again = true;
+    // Set Up open (from the row, or before the E-STOP), then closed, the
+    // stand set up.
+    app.e_stop.as_mut().unwrap().set_up_open = true;
     open_reads(None);
     app.e_stop_follow();
     app.e_stop_follow();

@@ -170,19 +170,30 @@ impl Flags {
         answers: &Sender<Answer>,
         waiting: &mut VecDeque<Ask>,
     ) -> bool {
-        while self.held.load(Ordering::Relaxed) {
-            match asks.recv() {
-                Ok(Ask::Held) => {
-                    let _ = answers.send(Answer::Held(held_at(stand, course)));
+        loop {
+            while self.held.load(Ordering::SeqCst) {
+                match asks.recv() {
+                    Ok(Ask::Held) => {
+                        let _ = answers.send(Answer::Held(held_at(stand, course)));
+                    }
+                    Ok(Ask::Release) => {}
+                    Ok(ask) => waiting.push_back(ask),
+                    Err(_) => return false,
                 }
-                Ok(Ask::Release) => {}
-                Ok(ask) => waiting.push_back(ask),
-                Err(_) => return false,
             }
+            // The stop cleared first, then looked at again: a let-go or
+            // an E-STOP that came meanwhile sets it back (Vernon 359 on
+            // #3289), so nothing moves that wasn't asked.
+            self.stop.store(false, Ordering::SeqCst);
+            if self.gone.load(Ordering::SeqCst) {
+                self.stop.store(true, Ordering::SeqCst);
+                return false;
+            }
+            if !self.held.load(Ordering::SeqCst) {
+                return true;
+            }
+            self.stop.store(true, Ordering::SeqCst);
         }
-        let gone = self.gone.load(Ordering::Relaxed);
-        self.stop.store(gone, Ordering::Relaxed);
-        !gone
     }
 }
 
@@ -263,7 +274,7 @@ fn turn_held(
             }
             // Stopped by the E-STOP: it waits for All Clear, then
             // finishes the turn.
-            Err(_) if flags.held.load(Ordering::Relaxed) => {}
+            Err(_) if flags.held.load(Ordering::SeqCst) => {}
             Err(e) => return Some(Answer::Failed(e)),
         }
     }
@@ -404,8 +415,8 @@ impl TestStand {
     /// torque off; no move starts until [`Self::release`]; and its thread
     /// reads both servos back ([`Self::held_at`]).
     pub(super) fn hold(&mut self) {
-        self.flags.held.store(true, Ordering::Relaxed);
-        self.flags.stop.store(true, Ordering::Relaxed);
+        self.flags.held.store(true, Ordering::SeqCst);
+        self.flags.stop.store(true, Ordering::SeqCst);
         self.held_at = None;
         self.ask(Ask::Held);
     }
@@ -414,7 +425,7 @@ impl TestStand {
     /// moves asked since start.
     pub(super) fn release(&mut self) {
         self.held_at = None;
-        self.flags.held.store(false, Ordering::Relaxed);
+        self.flags.held.store(false, Ordering::SeqCst);
         self.ask(Ask::Release);
     }
 
@@ -473,8 +484,8 @@ impl TestStand {
     /// is, torque off, and nothing more is asked. Answers already on their
     /// way still come in, the last reading's note among them.
     pub(crate) fn let_go(&mut self) {
-        self.flags.gone.store(true, Ordering::Relaxed);
-        self.flags.stop.store(true, Ordering::Relaxed);
+        self.flags.gone.store(true, Ordering::SeqCst);
+        self.flags.stop.store(true, Ordering::SeqCst);
         self.asks = None;
         self.asking = None;
     }
