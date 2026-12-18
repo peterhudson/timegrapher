@@ -94,6 +94,7 @@ mod plan_reads;
 mod plan_run;
 mod poise_pane;
 pub(crate) mod position;
+mod position_card;
 mod positions_test;
 mod power_reserve_pane;
 mod readings_strip;
@@ -113,6 +114,7 @@ mod settings_previews;
 mod stand_drawing;
 mod stand_find;
 mod stand_pairing;
+pub(crate) mod stand_pane;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
@@ -484,11 +486,13 @@ pub enum Pane {
     PowerReserve,
     /// A test plan's steps (#3062).
     TestPlan,
+    /// The station's servo stand, as the app believes it is (#3286).
+    Stand,
 }
 
 impl Pane {
     /// Every pane, in the order the Panes list shows them.
-    const ALL: [Pane; 20] = [
+    const ALL: [Pane; 21] = [
         Pane::TestPlan,
         Pane::PositionsTest,
         Pane::DynamicPoise,
@@ -497,6 +501,7 @@ impl Pane {
         Pane::Strip,
         Pane::Sound,
         Pane::Scope,
+        Pane::Stand,
         Pane::Isochronism,
         Pane::Charts,
         Pane::Distributions,
@@ -522,7 +527,8 @@ impl Pane {
         Pane::SteadyStft,
         Pane::SteadyWavelet,
     ];
-    /// The core panes, first in the icon bar.
+    /// The core panes, first in the icon bar. The Stand pane has no icon:
+    /// the View menu opens it (Hugh 200 on #3290).
     const CORE: [Pane; 3] = [Pane::Strip, Pane::Sound, Pane::Scope];
     /// The analysis views: the charts, the distributions, the Steadiness
     /// views and Isochronism.
@@ -571,6 +577,7 @@ impl Pane {
             Pane::Complication => "Complication",
             Pane::PowerReserve => "Power Reserve",
             Pane::TestPlan => timegrapher_core::plan::words::TEST_PLAN,
+            Pane::Stand => stand_pane::TITLE,
         }
     }
 
@@ -637,6 +644,7 @@ impl Pane {
                 "Several tests run in turn on a stand, unattended, after one full wind: each \
                  step keeps its own take"
             }
+            Pane::Stand => stand_pane::HINT,
         }
     }
 }
@@ -684,6 +692,7 @@ fn pane_icon(pane: Pane) -> theme::Icon {
         Pane::Complication => Icon::Complication,
         Pane::PowerReserve => Icon::Reserve,
         Pane::TestPlan => Icon::Plan,
+        Pane::Stand => Icon::ServoStand,
         Pane::Charts => Icon::Charts,
         Pane::Distributions => Icon::Distributions,
     }
@@ -822,6 +831,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
     let complication = tiles.insert_pane(Pane::Complication);
     let reserve = tiles.insert_pane(Pane::PowerReserve);
     let plan = tiles.insert_pane(Pane::TestPlan);
+    let stand = tiles.insert_pane(Pane::Stand);
     if let Some(egui_tiles::Tile::Container(c)) = tiles.get_mut(sound) {
         c.add_child(scope);
         c.add_child(charts);
@@ -835,6 +845,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
         c.add_child(complication);
         c.add_child(reserve);
         c.add_child(plan);
+        c.add_child(stand);
     }
     // The strip across the middle and the profile across the bottom, with
     // the panes hidden until wanted as tabs behind the profile.
@@ -892,9 +903,6 @@ const CALIBRE_COMPACT_W: f32 = 126.0;
 /// The Current Position card's picture, and on a compact card.
 const POSITION_PIC: f32 = 46.0;
 const POSITION_PIC_COMPACT: f32 = 40.0;
-/// The picture on the card at 10, and its two rows of buttons' height.
-const POSITION_PIC_TEN: f32 = 30.0;
-const POSITION_ROW_TEN: f32 = 22.0;
 /// The Listen card's buttons, and the gap between them.
 const LISTEN_BUTTON: f32 = 40.0;
 const LISTEN_GAP: f32 = 8.0;
@@ -924,7 +932,7 @@ impl CardRows {
             inner,
             title: band(0.0, theme::TITLE_ROW_H),
             figure: band(theme::TITLE_ROW_H + theme::ROW_GAP, theme::FIGURE_ROW_H),
-            // At the foot, where a taller card puts it (10 positions).
+            // At the foot.
             controls: band(inner.height() - theme::CONTROL_H, theme::CONTROL_H),
         }
     }
@@ -1166,6 +1174,10 @@ fn upgraded_layout(mut p: Tree<Pane>) -> Tree<Pane> {
     if p.tiles.find_pane(&Pane::TestPlan).is_none() {
         add_missing(&mut p, Pane::TestPlan);
         set_pane_visible(&mut p.tiles, Pane::TestPlan, false);
+    }
+    if p.tiles.find_pane(&Pane::Stand).is_none() {
+        add_missing(&mut p, Pane::Stand);
+        set_pane_visible(&mut p.tiles, Pane::Stand, false);
     }
     p
 }
@@ -1678,6 +1690,9 @@ pub struct TimegrapherApp {
     /// Each station with no bench's microphone level, as last read for
     /// its card in Settings › Stations (#3240), by its microphone.
     idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
+    /// The station whose name is being edited, its field, and the name it
+    /// had when the edit began (#3269).
+    name_edit: Option<(usize, egui::Id, String)>,
     /// Each station card's live view while Settings › Stations is open
     /// (#3247).
     scopes: card_scope::CardScopes,
@@ -1870,6 +1885,7 @@ impl TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
             idle_levels: Default::default(),
+            name_edit: None,
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
@@ -2163,6 +2179,7 @@ impl TimegrapherApp {
             Pane::Complication => self.complication_tools(ui, title),
             Pane::PowerReserve => self.reserve_toolbar(ui, title),
             Pane::TestPlan => self.plan_tools(ui, title),
+            Pane::Stand => theme::pane_toolbar(ui, title, stand_pane::HELP, |_| {}),
             Pane::Distributions => theme::pane_toolbar(ui, title, &help::HISTOGRAMS, |ui| {
                 steady::series_switches(ui, &mut self.bench.panes_view.dist_series);
                 theme::bar_gap(ui);
@@ -2300,6 +2317,9 @@ impl TimegrapherApp {
     /// Show a pane at the front of its tabs, or hide it: what its icon and
     /// its View menu item do.
     fn show_pane(&mut self, pane: Pane, on: bool) {
+        if on && pane == Pane::Stand && self.stand_pane_off() {
+            return;
+        }
         if on {
             self.reveal_pane(pane);
         } else {
@@ -3005,8 +3025,9 @@ impl TimegrapherApp {
                 self.run_menu_command(ctx, c);
             }
         }
-        // The position keys (U, D and the hour digits), alone.
-        self.position_keys(ctx);
+        self.list_stands();
+        // The position cursor's keys, alone.
+        self.position_cursor(ctx);
         egui::CentralPanel::default()
             .frame(bar.inner_margin(egui::Margin {
                 left: 12,

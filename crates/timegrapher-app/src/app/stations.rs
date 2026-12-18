@@ -49,6 +49,13 @@ impl TimegrapherApp {
             }
         }
         kept[0].panes = None;
+        // A name mid-edit is kept only once free (#3269): a save while
+        // typing, or at quit, keeps the name the edit began with.
+        if let Some((i, _, old)) = &self.name_edit {
+            if *i < kept.len() && !self.title_free(*i, &self.station_title(*i)) {
+                kept[*i].name = old.clone();
+            }
+        }
         kept
     }
 
@@ -122,6 +129,30 @@ impl TimegrapherApp {
         match self.stations[i].name.trim() {
             "" => Station::named(i + 1).name,
             name => name.to_string(),
+        }
+    }
+
+    /// Whether station `i` may be shown as `title` (#3269): no other
+    /// station is shown so, and its stand wouldn't read as the words a
+    /// card uses for its own stand.
+    pub(super) fn title_free(&self, i: usize, title: &str) -> bool {
+        use timegrapher_core::stand::pairing::{called, THIS_STATIONS_STAND};
+        called(Some(title), "") != THIS_STATIONS_STAND
+            && !(0..self.stations.len()).any(|j| j != i && self.station_title(j) == title)
+    }
+
+    /// End the station name edit `name_edit` keeps, unless its field is
+    /// still `focused`: a name not free goes back to the one it had when
+    /// the edit began (#3269). Run each frame, Settings open or not, so
+    /// an edit left by another tab or by closing Settings ends too.
+    pub(super) fn end_name_edit(&mut self, focused: impl Fn(egui::Id) -> bool) {
+        let Some((i, id, old)) = self.name_edit.take() else {
+            return;
+        };
+        if focused(id) {
+            self.name_edit = Some((i, id, old));
+        } else if i < self.stations.len() && !self.title_free(i, &self.station_title(i)) {
+            self.stations[i].name = old;
         }
     }
 
@@ -254,7 +285,15 @@ impl TimegrapherApp {
         if self.station_has_bench(i) || self.remove_refused().is_some() {
             return;
         }
+        self.end_name_edit(|_| false);
         applog::info(&format!("station removed: {}", self.station_title(i)));
+        // A station after it left empty keeps the number it is shown by,
+        // so none moves onto another's name (#3269).
+        for j in i + 1..self.stations.len() {
+            if self.stations[j].name.trim().is_empty() {
+                self.stations[j].name = self.station_title(j);
+            }
+        }
         self.stations.remove(i);
         // Each card's stand drawing moves with its station.
         if i < self.stands.card_drawings.len() {

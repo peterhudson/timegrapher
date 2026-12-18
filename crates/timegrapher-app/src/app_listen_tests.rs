@@ -1903,11 +1903,11 @@ fn the_beat_error_card_knows_when_the_sound_is_over() {
 #[test]
 fn the_cards_settle_line_writes_its_length_as_the_field_does() {
     assert_eq!(
-        listen_card::settle_hint(60.0),
+        position_card::settle_hint(60.0),
         "Each change of position settles for 1 min (Settle, on the Positions Test pane), \
          and those seconds are left out of the readings."
     );
     assert!(
-        listen_card::settle_hint(20.0).starts_with("Each change of position settles for 20 s (")
+        position_card::settle_hint(20.0).starts_with("Each change of position settles for 20 s (")
     );
 }

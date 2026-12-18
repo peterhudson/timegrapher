@@ -497,6 +497,17 @@ impl Turner {
         reaches_in(&store, unreadable, id, stop, names)
     }
 
+    /// Where stand `id` holds the watch at `stop`, by the stands'
+    /// settings, read without opening its controller: the stand as the
+    /// app believes it is, which the Stand pane draws (#3286). None until
+    /// Set Up has matched it to the reference design, or where its limits
+    /// don't reach `stop`.
+    pub fn pose_at(id: &StandId, stop: &Stop) -> Option<Pose> {
+        let (_, store, unreadable) = load_store();
+        let (stand, _, _) = kept_set_up(&store, unreadable, id).ok()?;
+        placed_pose(&stand, stop)
+    }
+
     /// Why stand `id` can't turn the watch in a test, read from the
     /// stands' settings without opening its controller, by the check
     /// [`Turner::open`] makes: none once Set Up has matched it to the
@@ -590,20 +601,7 @@ impl Turner {
     /// angles as typed. [`ordered_move`] takes each into the limits, give
     /// or take whole turns, or refuses.
     fn target(&self, stop: &Stop) -> Result<Angles, TurnError> {
-        match stop {
-            Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
-            Stop::Position(p) => {
-                (self.stand.angles(*p)).map_err(|u| StandError::Unreached(u).into())
-            }
-            Stop::Typed {
-                tilt_deg,
-                rotation_deg,
-                ..
-            } => Ok(Angles {
-                tilt_deg: *tilt_deg,
-                rotation_deg: *rotation_deg,
-            }),
-        }
+        target(&self.stand, stop)
     }
 
     /// The moves to `stop`, made in order by [`ordered_move`]: the angles
@@ -825,6 +823,36 @@ fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
         role,
         need_deg: deg,
         limits,
+    }
+}
+
+/// Where `stand` holds the watch at `stop`: a named position by its
+/// geometry, typed angles as typed.
+/// Where `stand` holds the watch at `stop`: each angle placed inside its
+/// servo's limits, as [`Axis::plan`] places it (typed rotation 450° is
+/// held at 90°), and `None` where the turn is refused or an angle falls
+/// in the gap (Norm 248 on #3290).
+fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
+    reach(stand, stop).ok()?;
+    let a = target(stand, stop).ok()?;
+    Some(Pose {
+        tilt_deg: stand.axis(Role::Tilt).limits().place(a.tilt_deg)?,
+        rotation_deg: stand.axis(Role::Rotation).limits().place(a.rotation_deg)?,
+    })
+}
+
+fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {
+    match stop {
+        Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
+        Stop::Position(p) => (stand.angles(*p)).map_err(|u| StandError::Unreached(u).into()),
+        Stop::Typed {
+            tilt_deg,
+            rotation_deg,
+            ..
+        } => Ok(Angles {
+            tilt_deg: *tilt_deg,
+            rotation_deg: *rotation_deg,
+        }),
     }
 }
 

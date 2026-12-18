@@ -198,6 +198,27 @@ that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
 Which Motor** sets the stand up again from the start.
 
+## The Stand Pane
+
+**View > Stand** shows the servo stand of the station on show, drawn as
+the app believes it is: at the position on the Current Position card,
+by its Set Up. Check it against the real stand at a glance. Beside the
+drawing are the station's stand, where it is in words, and its two
+angles while it is still ("Still · rotation +90°, tilt 0°"),
+or **Turning** while it moves; **Not known until Set Up** before its Set
+Up; **Not known until it turns** when it is set up but hasn't turned
+anywhere since the app started, or its last turn didn't get there; or
+**Not connected** when its controller isn't plugged in; or **Held by
+E-STOP**. Under it, the red **Stop  Esc** (the E-STOP, as Esc; while
+held, **Held · All Clear…**) and **Set Up…**, then the line "Real stand
+looks different? Stop, then Set Up again." Drag the drawing to turn the
+view; double-click for the front.
+
+The pane only shows the stand: the Current Position card moves it. For a
+station with no servo stand it is greyed in the View menu ("Only for a
+station with a servo stand"). It has no icon in the icon bar: once
+open, it keeps its tab like any other pane.
+
 ## E-STOP and All Clear
 
 **Esc**, anywhere in the app, is the E-STOP: every stand on every

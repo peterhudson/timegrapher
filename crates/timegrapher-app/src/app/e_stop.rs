@@ -56,10 +56,16 @@ pub(crate) fn chip(n: usize) -> String {
     format!("E-STOP: {n} {stands} held · All Clear…")
 }
 
-/// The sheet's line under its title, the stop at `at`, local time.
-pub(crate) fn stopped_line(at: &str) -> String {
+/// What stopped every stand: Esc, or the red Stop  Esc button on the
+/// Current Position card or the Stand pane (Hugh 200 on #3290).
+pub(crate) const BY_ESC: &str = "Esc";
+pub(crate) const BY_BUTTON: &str = "the Stop button";
+
+/// The sheet's line under its title, the stop at `at`, local time, by
+/// `by` ([`BY_ESC`] or [`BY_BUTTON`]).
+pub(crate) fn stopped_line(at: &str, by: &str) -> String {
     format!(
-        "Stopped at {at} by Esc. Each stand stopped where it was and won't move until it's \
+        "Stopped at {at} by {by}. Each stand stopped where it was and won't move until it's \
          resumed. Untick any stand to keep it held."
     )
 }
@@ -104,6 +110,8 @@ pub(crate) fn catch_esc(raw: &mut egui::RawInput) -> bool {
 pub(crate) struct EStop {
     /// When it stopped, local time ("14:32").
     pub(super) at: String,
+    /// What stopped it first: [`BY_ESC`] or [`BY_BUTTON`].
+    pub(super) by: &'static str,
     /// One row per held station, in station order.
     pub(super) rows: Vec<Row>,
     /// The All Clear sheet is open.
@@ -170,7 +178,7 @@ fn local_now() -> String {
 }
 
 /// egui's memory key for a press on the card's Held button this frame.
-fn open_id() -> egui::Id {
+pub(super) fn open_id() -> egui::Id {
     egui::Id::new("all clear open")
 }
 
@@ -226,9 +234,24 @@ impl TimegrapherApp {
     /// it is and is held until All Clear. With no stand paired anywhere,
     /// nothing happens.
     pub(super) fn e_stop(&mut self) {
+        self.e_stop_by(BY_ESC);
+    }
+
+    /// The red Stop  Esc button pressed: the E-STOP, as Esc.
+    pub(super) fn stop_pressed(&mut self) {
+        self.e_stop_by(BY_BUTTON);
+    }
+
+    /// The E-STOP, by `by`, which the All Clear sheet names.
+    fn e_stop_by(&mut self, by: &'static str) {
         let paired: Vec<usize> = (0..self.stations.len())
             .filter(|&i| self.stations[i].stand.is_some())
             .collect();
+        // A step the cursor waits on never lands on a held stand (Hugh
+        // 200 on #3290).
+        for b in 0..self.bench_count() {
+            self.with_bench(b, |a| a.bench.test.cursor = None);
+        }
         // Set Up's jog or Try It move stops too.
         if let Some(s) = self.stands.setup.as_mut() {
             s.let_go();
@@ -243,6 +266,7 @@ impl TimegrapherApp {
         let names = self.position_names;
         let e = self.e_stop.get_or_insert_with(|| EStop {
             at: local_now(),
+            by,
             rows: Vec::new(),
             open: false,
             set_up_open: false,
@@ -608,7 +632,7 @@ impl TimegrapherApp {
         if !e.open {
             return;
         }
-        let at = e.at.clone();
+        let (at, by) = (e.at.clone(), e.by);
         let n = e.rows.len();
         let words: Vec<RowWords> = (0..n).filter_map(|r| self.row_words(r)).collect();
         let Some(e) = self.e_stop.as_mut() else {
@@ -623,7 +647,7 @@ impl TimegrapherApp {
         let modal = theme::sheet(egui::Id::new("all clear")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.label(RichText::new(TITLE).font(theme::semibold(15.0)));
-            ui.add(egui::Label::new(stopped_line(&at)).wrap());
+            ui.add(egui::Label::new(stopped_line(&at, by)).wrap());
             ui.add_space(6.0);
             for (r, w) in e.rows.iter_mut().zip(&words) {
                 ui.horizontal(|ui| {
@@ -669,7 +693,7 @@ impl TimegrapherApp {
                 e.open = false;
             }
             self.open_settings(Tab::Stations);
-            self.set_up_stand(ctx, i);
+            self.set_up_held_stand(ctx, i);
         }
     }
 }

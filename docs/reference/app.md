@@ -143,32 +143,33 @@ and all, as the watch in your hand would be: the crown on top for Crown
 Up, at the bottom for Crown Down, on the left for Crown Left and on the
 right for Crown Right. Lying, it is drawn flat with its side wall below:
 the dial for Dial Up, and for Dial Down only the case back's fluted
-ring, crown on the left. The picture sits at the card's left, across the
-title and figure rows; beside it are the caption, the name ("Crown
-Down") and both codes, the common one then Witschi's ("CD · 9H"; DU · CH
-and DD · CB lying flat). Across the controls row are six buttons, **DU DD
-CU CD CL CR**, the current one filled teal. The title row's **6 | 10**
-(kept between runs) adds the four 45° stops, **1H30 4H30 7H30 10H30**
-(1:30 Up and so on), in a second row under the six, with a 30 pt picture
-and the name and code on one line; a 45° stop picked by its key, the
-Position Brush or a take on show turns the card to 10. Each button's hover
-gives its name, codes and key ("Crown Down (CD, 9H) · key 9") and how long each
-change of position settles (the Positions Test pane's Settle). Along each
-button's foot a teal bar, over a faint track, fills with the seconds
-heard in that position, in Quick Listen as in a test or a take on show:
-settled and not masked, each position's own time only. It is full at the
-Positions Test pane's Each Position (60 s unless set otherwise; at 120 s, 60 s
-heard fills half), so a free-form test shows which positions still need
-time; the hover gives the seconds. While you listen, after Stop, or before
-anything is on show, a button sets the position; its key does the same (U and D lying,
-and standing the last digit of the hour at the top: 3, 6, 9 and 2, and 1, 4, 7
-and 0 for the 45° stops), on the Bench,
-alone (never with Ctrl, Cmd, Alt or Shift held) and not while typing in
-a field or while a dialog is open. After Stop, a pick is the next take's:
+ring, crown on the left. The picture sits at the card's left, centred
+between the title row and the picker; beside it is the position's name
+("Crown Down") and, with a servo stand, a line under it: "Held by the
+stand", or "Turning" while the card's stand turns it (Hugh 200's card B,
+#3286). The picture's hover gives the position's label ("Crown Down (CD,
+9H)"), its other names and how long each change of position settles
+(the Positions Test pane's Settle). Across the controls row is the
+picker, **‹ name ▾ ›**: the menu lists the six (or ten) by their labels
+and sets a pick at once; ‹ and › step a cursor in core's order
+(`position_cursor`): Dial Up, Dial down, then round the dial the way the
+stand turns from 6 Down (at 6: 6, 9, 12 and 3 Down; at 10 the 45° stops
+between), wrapping. Cmd + arrows on macOS, Ctrl + arrows elsewhere, step
+it the same way (→ and ↓ forward, ← and ↑ back), on the Bench, not while
+a field is typed in or a dialog is open. While the cursor is out the
+picker names its pick in the accent, outlined, with a bar filling over
+the wait; at `FLASH_S` (1 s) after the last step it flashes, and at
+`SET_S` (1.5 s) the pick is set; Enter sets it at once. The card is the same height at 6 and at 10. The title row's **6 |
+10** (kept between runs) adds the four 45° stops, **1H30 4H30 7H30
+10H30** (1:30 Up and so on), to the picker; a 45° stop picked, painted
+with the Position Brush or on a take on show turns the card to 10. The
+ten v1.0 position keys (U, D and the hour digits) are gone (#3286).
+While you listen, after Stop, or before anything is on show, the picker
+sets the position. After Stop, a pick is the next take's:
 the next Listen starts a new take in that position, and the stopped take
 can't carry on.
 With a servo stand set up on the
-bench's station, a button, the card's menu or a key also turns the stand
+bench's station, a pick also turns the stand
 to that position, the status bar saying so until it is there. The card
 takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
@@ -198,7 +199,7 @@ the end of that settle, is masked and owed back, so the position still
 measures its whole time, ending that much later; **Keep All Held** or a click outside keeps them held, and an
 unticked stand stays held. With no stand paired, Esc does nothing. With a take
 opened from Watches or a folder, and during a test not yet ended (stopped
-too) or a Power Reserve Test, the buttons only show the position, the
+too) or a Power Reserve Test, the picker only shows the position, the
 take's latest or the one the test set: an opened take's positions can't
 be changed afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
 (below), or with a watch picked that watch's Listen take, and becomes a
@@ -282,10 +283,10 @@ their short captions (**Amp.**, **B.E.**) at 800. In a watch's take, a
 test or a recording opened it holds two icons and keeps 140 and 126.
 The three figures share
 one size, the largest at which every card's figure and unit fit whole. Compact,
-Current Position is captioned **Position**, with a smaller picture, the
-position's two-letter code beside it ("CR"; the name is in its hover),
-and under it one pop-up, **Set**, of the six positions (with their keys)
-instead of the buttons (none while a take is on show or a test runs); the keys still work, and the bars aren't shown. Listen keeps
+Current Position is captioned **Position**, with a smaller picture and
+nothing beside it, and under it the picker's menu alone, naming the
+position ("10:30 Down ▾"); Cmd + arrows
+(Ctrl + arrows) still work. Listen keeps
 its icons, gives the take's length beside its caption ("Listen
 12:48"; on the narrowest windows in the Listen icon's hover instead),
 and its two boxes take the widest form that fits whole, down to **10 s**
@@ -3137,7 +3138,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
 - **Lift angle.** **Lift**, on the Calibre card: 52° by default. Type the calibre's angle and press Enter,
   or pick a common one. Amplitude is worked out again at once, history
   included.
-- **Position.** On the Current Position card, or keys U, D, 3, 9, 6 and 2: DU, DD, CU, CD, CL, CR, with the Swiss laboratory names
+- **Position.** On the Current Position card's picker, or Cmd + arrows (Ctrl + arrows): DU, DD, CU, CD, CL, CR, with the Swiss laboratory names
   beside the crown positions, the hour that points up: Crown Up (CU, 3H),
   Crown Down (CD, 9H), Crown Left (CL, 6H) and Crown Right (CR, 12H).
   The Positions Test's table names them the same way. A new position is a new

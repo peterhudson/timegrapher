@@ -18,20 +18,22 @@ the controls each read in one line across:
 
 | Mark | Part | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | Picture and name | The watch as it lies, in teal: the dial for Dial Up, the case back for Dial Down, the crown at the top for Crown Up, and so on. Beside it, the name and both codes: the common one, then Witschi's ("CD · 9H"). | To check at a glance that the app has the position you put the watch in. |
-| 2 | **DU DD CU CD CL CR** | Sets the position. The current one is filled. Its key does the same: **U** and **D** lying, and standing the last digit of the hour at the top, **3**, **6**, **9** and **2** (chapter 4). | Each time you turn the watch, so the readings are filed under the right position. |
-| 15 | **6 \| 10** | **10** adds a second row of buttons, the four 45° stops **1H30 4H30 7H30 10H30** (1:30 Up and so on: the hour at the top), keys **1**, **4**, **7** and **0**. A 45° stop picked by its key, the Position Brush, or a take on show turns the card to 10. Kept between runs. | For a stand that stops every 45°, to file readings taken between the crown positions. **6** keeps the card to the six usual positions. |
+| 1 | Picture and name | The watch as it lies, in teal: the dial for Dial Up, the case back for Dial Down, the crown at the top for Crown Up, and so on. Beside it, its name. With a servo stand, a line under the name: **Held by the stand**, or **Turning** while the stand moves it. | To check at a glance that the app has the position you put the watch in. |
+| 2 | **‹ name ▾ ›** | The picker. Pick from the menu to set the position at once; **‹** and **›** step through the positions, and the one stepped to is set 1.5 s after the last step. **Cmd + arrows** on a Mac (**Ctrl + arrows** elsewhere) step the same way (chapter 4). | Each time you turn the watch, so the readings are filed under the right position. |
+| 15 | **6 \| 10** | **10** adds the four 45° stops **1H30 4H30 7H30 10H30** (1:30 Up and so on: the hour at the top) to the picker. A 45° stop picked, painted with the Position Brush, or on a take on show turns the card to 10. Kept between runs. | For a stand that stops every 45°, to file readings taken between the crown positions. **6** keeps the card to the six usual positions. |
 
-- **The bar under each button** fills with the seconds heard in that
-  position, settled and not masked. It is full at the Positions Test's
-  **Each Position** time, 60 s unless you change it.
-- **Why the bars help:** in a free-form test, where you turn the watch
-  yourself, they show which positions still need time.
-- **When the buttons only show:** with a take on show, or during a
-  Positions Test or Power Reserve Test, the buttons show the position but
+- **The order the picker steps:** Dial Up, Dial Down, then round the dial
+  the way the stand turns, from 6 Down: 6 Down, 9 Down, 12 Down, 3 Down,
+  with the 45° stops between them at 10. It wraps at either end.
+- **The wait:** while you step, the picker names the position stepped to
+  in blue, with a thin bar filling under it. At 1 s it flashes; at 1.5 s
+  the position is set (and a servo stand turns the watch there). **Enter**
+  sets it at once.
+- **When the picker only shows:** with a take on show, or during a
+  Positions Test or Power Reserve Test, the picker shows the position but
   can't change it. A saved take's positions are fixed.
 - **Settling:** after each change of position, the first seconds aren't
-  read while the watch settles. The button's hover gives the time.
+  read while the watch settles. The picture's hover gives the time.
 
 **Good practice:** after you turn the watch, wait until its readings
 steady before you judge them, and give a slow position longer. Witschi
@@ -289,9 +291,9 @@ position, the watch, the take's length and the three figures. See
 
 On a narrow window the cards also take smaller forms by themselves:
 
-- **Current Position** becomes **Position**, with a **Set** pop-up of the
-  six positions in place of the buttons, all ten when a 45° stop is
-  current. The keys still work.
+- **Current Position** becomes **Position**: a smaller picture, and the
+  picker's menu alone, naming the position, of the six, all ten when
+  a 45° stop is current. Cmd + arrows (Ctrl + arrows) still work.
 - **Listen** gives the length beside its caption, and its two boxes take
   the widest form that fits whole, down to **10 s** and **Wind** without
   their arrows, as at 1000 and 800 wide. Wind steps down with the room: "Full 2.0 h ago" beside
