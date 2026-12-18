@@ -313,7 +313,7 @@ fn read_at(p: Position) -> crate::session::Reading {
 }
 
 /// In Hour Down the CSV's position rows, its comparison and its Dynamic
-/// Poise rows read "3 Down (3D)", with no crown name and no H; Crown's
+/// Poise rows read "3 Down", with no crown name and no H; Crown's
 /// as before (Vernon on #1994).
 #[test]
 fn the_csv_names_positions_as_chosen() {
@@ -342,23 +342,15 @@ fn the_csv_names_positions_as_chosen() {
     let rows = |t: &str| -> Vec<String> {
         t.lines()
             .filter_map(|l| l.split(',').next())
-            .filter(|c| c.contains(" Down (") || c.contains(" Up ("))
+            .filter(|c| c.ends_with(" Down") || c.contains(" Up ("))
             .map(str::to_string)
             .collect()
     };
     let (down, poise_rows) = (rows(&text), rows(&poise_text));
-    assert!(down.iter().any(|r| r == "3 Down (3D)"), "{text}");
+    assert!(down.iter().any(|r| r == "3 Down"), "{text}");
     // Each position twice: its table row and its comparison row.
-    assert_eq!(
-        down.iter().filter(|r| *r == "9 Down (9D)").count(),
-        2,
-        "{text}"
-    );
-    assert_eq!(
-        poise_rows,
-        ["3 Down (3D)", "7:30 Down (7:30D)"],
-        "{poise_text}"
-    );
+    assert_eq!(down.iter().filter(|r| *r == "9 Down").count(), 2, "{text}");
+    assert_eq!(poise_rows, ["3 Down", "7:30 Down"], "{poise_text}");
     for (r, t) in down.iter().chain(&poise_rows).map(|r| (r, &text)) {
         assert!(!r.contains("Crown") && !r.contains('H'), "{r}: {t}");
     }

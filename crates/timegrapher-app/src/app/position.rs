@@ -157,8 +157,8 @@ impl Position {
         &labels[self.slot()]
     }
 
-    /// Its button code in `names` (#1994): "CU", "3H", "9D", "PU",
-    /// "7:30D". [`Position::code`] is Crown's, which ids and keys use.
+    /// Its button code in `names` (#1994): "CU", "3H", "9 Down", "PU",
+    /// "7:30 Down". [`Position::code`] is Crown's, which ids and keys use.
     pub fn code_in(self, names: Names) -> &'static str {
         &self.shown(names)[0]
     }
@@ -168,7 +168,7 @@ impl Position {
         &self.shown(names)[1]
     }
 
-    /// Core's label in `names`, "9 Down (9D)"; Crown's is
+    /// Core's label in `names`, "9 Down"; Crown's is
     /// [`Position::label`].
     pub fn label_in(self, names: Names) -> &'static str {
         &self.shown(names)[2]
@@ -183,18 +183,41 @@ impl Position {
             .map_or(label, |p| p.label_in(names))
     }
 
+    /// Its code to show beside its name in `names`, "CU", "3H"; none in
+    /// Hour Down upright, whose code is its name, "9 Down" (core
+    /// `short_beside_in`, #3137).
+    pub fn code_beside(self, names: Names) -> Option<&'static str> {
+        Some(self.shown(names)[4].as_str()).filter(|c| !c.is_empty())
+    }
+
+    /// Its name with the code beside it in `names`, "Crown Up (CU)", "3 Up
+    /// (3H)"; the name alone in Hour Down, "9 Down" (#3137).
+    pub fn named(self, names: Names) -> String {
+        with_codes(
+            self.name_in(names),
+            self.code_beside(names).unwrap_or_default(),
+        )
+    }
+
+    /// The tag a strip stretch too narrow for its name shows: "9",
+    /// "7:30" in Hour Down upright, else the code, "CU", "DU" (core
+    /// `tag_in`, Hugh 197 on #3254).
+    pub fn tag_in(self, names: Names) -> &'static str {
+        &self.shown(names)[5]
+    }
+
     /// Its other names for a hover, "Also: Crown Up, CU, 3H, PU", or empty.
     pub fn also_in(self, names: Names) -> &'static str {
         &self.shown(names)[3]
     }
 
-    /// Core's code, name, label and other names in `names`, made once each
-    /// so the strip's bands can keep them.
-    fn shown(self, names: Names) -> &'static [String; 4] {
+    /// Core's code, name, label, other names, code beside the name and tag in
+    /// `names`, made once each so the strip's bands can keep them.
+    fn shown(self, names: Names) -> &'static [String; 6] {
         if let Position::Typed(t) = self {
             return typed_shown(t);
         }
-        static SHOWN: std::sync::OnceLock<Vec<[String; 4]>> = std::sync::OnceLock::new();
+        static SHOWN: std::sync::OnceLock<Vec<[String; 6]>> = std::sync::OnceLock::new();
         let shown = SHOWN.get_or_init(|| {
             Names::ALL
                 .into_iter()
@@ -206,6 +229,8 @@ impl Position {
                             c.words_in(n),
                             c.label_in(n),
                             c.also_in(n).unwrap_or_default(),
+                            c.short_beside_in(n).unwrap_or_default(),
+                            c.tag_in(n),
                         ]
                     })
                 })
@@ -272,12 +297,22 @@ impl Position {
     }
 }
 
-/// Typed angles' code, name, label and other names: their own name, in
+/// A position's name with its codes after it, "Crown Up (CU · 3H)"; the
+/// name alone where it has none beside it, "9 Down" (#3137).
+pub fn with_codes(name: &str, codes: &str) -> String {
+    if codes.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} ({codes})")
+    }
+}
+
+/// Typed angles' code, name, label, other names, code beside and tag: their own name, in
 /// every choice, and no other names; made once for each typed stop.
-fn typed_shown(t: Typed) -> &'static [String; 4] {
+fn typed_shown(t: Typed) -> &'static [String; 6] {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static SHOWN: OnceLock<Mutex<HashMap<Typed, &'static [String; 4]>>> = OnceLock::new();
+    static SHOWN: OnceLock<Mutex<HashMap<Typed, &'static [String; 6]>>> = OnceLock::new();
     let mut shown = SHOWN
         .get_or_init(Default::default)
         .lock()
@@ -289,6 +324,8 @@ fn typed_shown(t: Typed) -> &'static [String; 4] {
             c.words_in(Names::Crown),
             c.label_in(Names::Crown),
             String::new(),
+            c.short_beside_in(Names::Crown).unwrap_or_default(),
+            c.tag_in(Names::Crown),
         ]))
     })
 }

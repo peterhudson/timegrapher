@@ -415,7 +415,7 @@ fn names(ui: &egui::Ui) -> crate::app::position::Names {
 }
 
 /// A lane's code, core's stable one (DU, CU, 1H30), as shown in `names`:
-/// "9D" in Hour Down.
+/// "9 Down" in Hour Down.
 fn shown_code(code: &str, names: crate::app::position::Names) -> String {
     timegrapher_core::session::Position::parse(code)
         .map_or_else(|| code.to_string(), |p| p.short_in(names))

@@ -10,7 +10,7 @@ use timegrapher_core::chart_scale;
 use timegrapher_core::poise::{self, PoiseFit};
 use timegrapher_core::poise_case;
 use timegrapher_core::poise_picture;
-use timegrapher_core::position_names::hour_short_in;
+use timegrapher_core::position_names::{hour_short_in, hour_tag_in};
 
 #[path = "poise_balance.rs"]
 mod poise_balance;
@@ -44,6 +44,13 @@ pub const POISE_VIEWS: [bool; 3] = [true, false, true];
 /// The picture's height, points, and the width below which it goes over
 /// the table rather than beside it (Hugh, #1499).
 const PICTURE_H: f32 = 300.0;
+/// The least the Plot shrinks to where the pane is shorter than
+/// [`PICTURE_H`], so its hours stay in the pane (Walter 241 on #3254),
+/// points. The Dial and the Balance keep [`PICTURE_H`]: their names need
+/// the room.
+const PLOT_FLOOR: f32 = 270.0;
+/// The least gap between two of the plot's hour names, points.
+const HOUR_GAP: f32 = 6.0;
 const PICTURE_MIN_W: f32 = 320.0;
 /// The plot's height to its width at most, as in Hugh's spec.
 const PLOT_ASPECT: f32 = 0.5;
@@ -666,7 +673,7 @@ fn lead_notes(
 
 /// Core's two rows on two tests ([`Comparison::heavy_rows`]), the
 /// heavy spot's place in the position names chosen: "6H at the top, …",
-/// or "12 Down (12D), …" in Hour Down (#2940).
+/// or "12 Down, …" in Hour Down (#2940).
 ///
 /// [`Comparison::heavy_rows`]: timegrapher_core::poise_compare::Comparison::heavy_rows
 fn compare_rows(
@@ -791,7 +798,7 @@ fn picture_block(
                     ui.add_space(gap - ui.spacing().item_spacing.x);
                 }
                 let size = match view {
-                    PoiseView::Plot => Vec2::new(plot_w, d),
+                    PoiseView::Plot => Vec2::new(plot_w, d.min(room).max(PLOT_FLOOR)),
                     _ => Vec2::splat(d),
                 };
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -858,14 +865,14 @@ fn stacked(views: &[PoiseView], w: f32, share: f32) -> (Vec<(PoiseView, Vec2)>, 
     let sized: Vec<(PoiseView, Vec2)> = views
         .iter()
         .map(|&view| {
-            // The room left in the pane, never under PICTURE_H; the dial
-            // and the balance never taller than wide, the plot half as
-            // tall.
-            let tallest = match view {
-                PoiseView::Plot => w * PLOT_ASPECT,
-                _ => w,
+            // The room left in the pane, never under PICTURE_H (the plot
+            // PLOT_FLOOR); the dial and the balance never taller than wide,
+            // the plot half as tall.
+            let (tallest, floor) = match view {
+                PoiseView::Plot => (w * PLOT_ASPECT, PLOT_FLOOR),
+                _ => (w, PICTURE_H),
             };
-            (view, Vec2::new(w, share.min(tallest).max(PICTURE_H)))
+            (view, Vec2::new(w, share.min(tallest).max(floor)))
         })
         .collect();
     let ring = sized
@@ -974,13 +981,13 @@ fn facts_lines(ui: &mut egui::Ui, rows: &[(String, String)]) {
 }
 
 /// The room above `bottom` from where the picture starts, never under
-/// [`PICTURE_H`], as if its scroll area were at its top: scrolled, the
+/// [`PLOT_FLOOR`], as if its scroll area were at its top: scrolled, the
 /// cursor moves up, and the picture mustn't grow with it (#1777).
 fn picture_room(ui: &egui::Ui, bottom: f32) -> f32 {
     // A scroll area clips a margin wider than what it shows.
     let shown_top = ui.clip_rect().top() + ui.visuals().clip_rect_margin;
     let scrolled = (shown_top - ui.max_rect().top()).max(0.0);
-    (bottom - ui.cursor().top() - scrolled).max(PICTURE_H)
+    (bottom - ui.cursor().top() - scrolled).max(PLOT_FLOOR)
 }
 
 /// What the pane says before a test: how the test runs, led by the
@@ -994,8 +1001,8 @@ fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
 
 /// [`about_text`] with where the test begins and what each step names
 /// as `names` names the positions: "from 9H at the top" and "which hour
-/// to turn to the top", or in Hour Down, which has no H, "from 3 Down
-/// (3D)" and "which position to turn the watch to" (#2940).
+/// to turn to the top", or in Hour Down, which has no H, "from 3 Down"
+/// and "which position to turn the watch to" (#2940).
 fn about_text_in(
     settle_s: f64,
     measure_s: f64,
@@ -1243,9 +1250,22 @@ fn plot_hours(
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, pal.separator);
     let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
-    // The hours as the positions are named: "1H30", or "7:30D" (#2940).
+    // The hours as the positions are named: "1H30"; in Hour Down the hour
+    // alone, "7:30", under the axis's "Hour at the bottom" (#2940; Hugh 197
+    // on #3254). The lit stop keeps its whole name.
     let names = super::position::names(ui.ctx());
     let (n_hours, hour_step) = hours();
+    // Where the hours crowd, the half hours' names go; their ticks stay.
+    let widest = (0..=n_hours)
+        .map(|i| {
+            let text = hour_tag_in(i as f64 * hour_step, names);
+            painter
+                .layout_no_wrap(text, small.clone(), pal.text)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let crowded = widest + HOUR_GAP > x(hour_step) - x(0.0);
     for i in 0..=n_hours {
         let deg = i as f64 * hour_step;
         let half = i % 2 == 1;
@@ -1264,17 +1284,31 @@ fn plot_hours(
         let at = egui::pos2(x(deg), area.bottom() + 4.0);
         if lit == Some(deg.rem_euclid(360.0)) {
             let galley = painter.layout_no_wrap(hour_short_in(deg, names), small.clone(), ON_TEAL);
-            let min = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).min;
+            let min = inside(at.x, galley.size().x, area)
+                .anchor_size(at, galley.size())
+                .min;
             crate::position_lanes::lit_galley(painter, min, galley, pal);
-        } else {
-            painter.text(
-                at,
-                egui::Align2::CENTER_TOP,
-                hour_short_in(deg, names),
-                small.clone(),
-                ink,
-            );
+        } else if !(crowded && half) {
+            let galley = painter.layout_no_wrap(hour_tag_in(deg, names), small.clone(), ink);
+            let min = inside(at.x, galley.size().x, area)
+                .anchor_size(at, galley.size())
+                .min;
+            painter.galley(min, galley, ink);
         }
+    }
+}
+
+/// Where a label `w` points wide, placed at `x` over or under the plot
+/// `area`, hangs from it so it stays inside: centred on it, else ending at
+/// it by the right edge, else starting at it by the left (Hugh 197 on
+/// #3254). Top-aligned; a label above the plot takes the side alone.
+fn inside(x: f32, w: f32, area: egui::Rect) -> egui::Align2 {
+    if x + w / 2.0 > area.right() {
+        egui::Align2::RIGHT_TOP
+    } else if x - w / 2.0 < area.left() {
+        egui::Align2::LEFT_TOP
+    } else {
+        egui::Align2::CENTER_TOP
     }
 }
 
@@ -1483,13 +1517,14 @@ fn plot_wave(
         let line = [egui::pos2(x(peak), area.top()), egui::pos2(x(peak), y(top))];
         fastest_line(painter, line, dashed, pal);
         if named {
-            painter.text(
-                egui::pos2(x(peak), area.top() - 2.0),
-                egui::Align2::CENTER_BOTTOM,
-                poise_picture::fastest_name_in(peak, super::position::names(painter.ctx())),
-                small.clone(),
-                pal.text,
-            );
+            let name = poise_picture::fastest_name_in(peak, super::position::names(painter.ctx()));
+            let galley = painter.layout_no_wrap(name, small.clone(), pal.text);
+            let at = egui::pos2(x(peak), area.top() - 2.0);
+            let [h, _] = inside(at.x, galley.size().x, area).0;
+            let min = egui::Align2([h, egui::Align::BOTTOM])
+                .anchor_size(at, galley.size())
+                .min;
+            painter.galley(min, galley, pal.text);
         }
     }
 }
@@ -1497,7 +1532,7 @@ fn plot_wave(
 /// View's hover, then its Plot's and Dial's, in the position names
 /// chosen: by the hour at the top, the Dial's resting top named "12H"; in
 /// Hour Down, which has no H, by the hour at the bottom, the Dial's top
-/// named as the picture labels it, "6D" (#2940, Hugh 131). The Dial turns
+/// named as the picture labels it, "6 Down" (#2940, Hugh 131). The Dial turns
 /// the stop being read, or last read, to the top (#1993, Hugh 136), and in
 /// Hour Down marks it at the bottom (#3014).
 fn view_hints(names: super::position::Names) -> (&'static str, &'static str, String) {
@@ -1531,7 +1566,7 @@ fn poise_help(ctx: &egui::Context) -> &'static [&'static str] {
 }
 
 /// New Test's hover on the Dynamic Poise pane: where the test begins, in
-/// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
+/// the position names chosen (#1994): "9H at the top", or "3 Down"
 /// in Hour Down, which has no H.
 fn poise_new_test_hint(names: super::position::Names) -> String {
     let first = help::poise_first_stop(names);
@@ -2026,6 +2061,18 @@ mod tests {
     /// The texts `poise_body` draws for `case` with the positions named
     /// `names`, as Settings › General › Position Names sets them.
     fn case_texts_in(case: &Case<'_>, names: super::super::position::Names) -> Vec<String> {
+        case_shapes_in(case, names)
+            .into_iter()
+            .map(|(t, _, _)| t)
+            .collect()
+    }
+
+    /// Each text the pane draws for `case` in `names`, where it is drawn
+    /// and the rect it is clipped to.
+    fn case_shapes_in(
+        case: &Case<'_>,
+        names: super::super::position::Names,
+    ) -> Vec<(String, egui::Rect, egui::Rect)> {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         super::super::position::set_names(&ctx, names);
@@ -2052,10 +2099,123 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.visual_bounding_rect(),
+                    c.clip_rect,
+                )),
                 _ => None,
             })
             .collect()
+    }
+
+    /// In Hour Down the plot's end hours and a fastest hour at its end
+    /// read whole, inside the plot: "6" right-aligned at the right end, "Fastest 6 Down" turned to the marker's left (Walter 241, Hugh
+    /// 197 on #3254).
+    #[test]
+    fn the_plots_names_at_its_ends_stay_inside_it() {
+        use super::super::position::Names;
+        let mut stops = eight_stops();
+        for r in &mut stops {
+            let deg = r.position.top_deg().expect("upright");
+            r.measurement.rate_s_per_day = Some(30.0 * deg.to_radians().cos());
+        }
+        let case = Case::new([true; 3], Some(&stops));
+        for size in [Vec2::new(1600.0, 900.0), Vec2::new(900.0, 700.0)] {
+            let case = Case { size, ..case };
+            let shapes = case_shapes_in(&case, Names::HourDown);
+            let mut seen = 0;
+            for (t, r, clip) in &shapes {
+                if t == "6" || t == "Fastest 6 Down" {
+                    seen += 1;
+                    assert!(
+                        clip.contains_rect(*r),
+                        "{t} cut at {size:?}: {r:?} in {clip:?}"
+                    );
+                }
+            }
+            assert!(
+                shapes.iter().any(|(t, _, _)| t == "Fastest 6 Down"),
+                "{shapes:?}"
+            );
+            assert!(
+                seen >= 3,
+                "both ends and the fastest at {size:?}: {shapes:?}"
+            );
+        }
+    }
+
+    /// In Hour Down the plot's axis names each hour alone, "7:30", under
+    /// "Hour at the bottom", and no two overlap at 1000 (Hugh 197 on
+    /// #3254).
+    #[test]
+    fn the_plots_hours_are_the_hour_alone_and_never_overlap() {
+        use super::super::position::Names;
+        let stops = eight_stops();
+        let hour_alone = |t: &str| {
+            let (h, m) = t.split_once(':').unwrap_or((t, "00"));
+            h.parse::<u8>().is_ok_and(|h| (1..=12).contains(&h))
+                && ["00", "15", "30", "45"].contains(&m)
+        };
+        for size in [Vec2::new(1000.0, 1000.0), Vec2::new(1600.0, 900.0)] {
+            let case = Case {
+                size,
+                ..Case::new([true, false, false], Some(&stops))
+            };
+            let shapes = case_shapes_in(&case, Names::HourDown);
+            // The axis: the row of hours under the plot.
+            let bottom = shapes
+                .iter()
+                .filter(|(t, _, _)| hour_alone(t))
+                .map(|(_, r, _)| r.top())
+                .fold(f32::MIN, f32::max);
+            let mut axis: Vec<egui::Rect> = shapes
+                .iter()
+                .filter(|(t, r, _)| hour_alone(t) && (r.top() - bottom).abs() < 1.0)
+                .map(|(_, r, _)| *r)
+                .collect();
+            assert!(axis.len() >= 5, "{size:?}: {shapes:?}");
+            axis.sort_by(|a, b| a.left().total_cmp(&b.left()));
+            for pair in axis.windows(2) {
+                assert!(pair[0].right() < pair[1].left(), "{size:?}: {pair:?}");
+            }
+            assert!(
+                !shapes
+                    .iter()
+                    .any(|(t, r, _)| t.ends_with(" Down") && (r.top() - bottom).abs() < 1.0),
+                "{size:?}: {shapes:?}"
+            );
+        }
+    }
+
+    /// A pane shorter than the pictures' usual height shrinks the Plot to
+    /// fit, alone or beside the Dial, so its hours stay in it (Walter 241
+    /// on #3254).
+    #[test]
+    fn the_plot_fits_a_short_pane() {
+        use super::super::position::Names;
+        let stops = eight_stops();
+        // The Plot alone, and beside the Dial, which keeps its size
+        // (Vernon 346 on #3254).
+        for (h, views) in [
+            (330.0, [true, false, false]),
+            (345.0, [true, false, false]),
+            (345.0, [true, true, false]),
+        ] {
+            let case = Case {
+                size: Vec2::new(1600.0, h),
+                ..Case::new(views, Some(&stops))
+            };
+            let shapes = case_shapes_in(&case, Names::HourDown);
+            let hours: Vec<_> = shapes.iter().filter(|(t, _, _)| t == "6").collect();
+            assert!(!hours.is_empty(), "{shapes:?}");
+            for (t, r, clip) in hours {
+                assert!(
+                    r.bottom() <= h && clip.contains_rect(*r),
+                    "{t} at {h}: {r:?} {clip:?}"
+                );
+            }
+        }
     }
 
     /// Eight upright stops of a done take, fastest with 6H at the top, at
@@ -2107,21 +2267,20 @@ mod tests {
         let with_h: Vec<&String> = down.iter().filter(|t| has_h_code(t)).collect();
         assert!(with_h.is_empty(), "{with_h:?}");
         assert!(!down.iter().any(|t| t.contains("at the top")), "{down:?}");
-        assert!(down.iter().any(|t| t == "Fastest 12D"), "{down:?}");
+        assert!(down.iter().any(|t| t == "Fastest 12 Down"), "{down:?}");
         assert!(down.iter().any(|t| t == "Hour at the bottom"), "{down:?}");
         assert!(
-            down.iter().any(|t| t == "4:30D"),
+            down.iter().any(|t| t == "4:30"),
             "the axis's hours: {down:?}"
         );
         assert!(
-            down.iter()
-                .any(|t| t.contains("fastest near 12 Down (12D)")),
+            down.iter().any(|t| t.contains("fastest near 12 Down")),
             "the fit's line: {down:?}"
         );
     }
 
     /// View's hovers name the Dial's top as its picture labels it: "12H
-    /// at the top", or "6D at the bottom" in Hour Down, with no H, where
+    /// at the top", or "6 Down" in Hour Down, with no H, where
     /// the stop is marked at the bottom (#3014); the Plot's by the hour at
     /// the bottom in Hour Down (Hugh 131 on #2972).
     #[test]
@@ -2131,7 +2290,7 @@ mod tests {
         assert_eq!(
             dial,
             "Rate round a watch face, turned so the stop being read, or last read, is at the \
-             bottom (6D when none is), further out when faster"
+             bottom (6 Down when none is), further out when faster"
         );
         assert_eq!(plot, "Rate along a line, the hour at the bottom across it");
         assert!(
@@ -2199,12 +2358,12 @@ mod tests {
             .collect();
         assert!(with_h.is_empty(), "{with_h:?}");
         assert!(
-            down.iter().any(|t| t.starts_with("10:30 Down (10:30D), ")),
+            down.iter().any(|t| t.starts_with("10:30 Down, ")),
             "the Heavy spot row: {down:?}"
         );
         assert!(
             down.iter()
-                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down (10:30D)")),
+                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down")),
             "Info's note: {down:?}"
         );
     }
@@ -2216,7 +2375,7 @@ mod tests {
         use super::super::position::Names;
         let down = about_text_in(20.0, 60.0, false, Names::HourDown);
         assert!(!has_h_code(&down), "{down}");
-        assert!(down.contains("from 3 Down (3D), turning"), "{down}");
+        assert!(down.contains("from 3 Down, turning"), "{down}");
         assert!(
             down.contains("1. It says which position to turn the watch to.\n"),
             "{down}"
@@ -2258,7 +2417,7 @@ mod tests {
     }
 
     /// The pane's "?" follows the Position Names the window holds
-    /// (#2978): in Hour Down step 2 begins "from 3 Down (3D)", as the step
+    /// (#2978): in Hour Down step 2 begins "from 3 Down", as the step
     /// panel names the first stop; in Crown, as before.
     #[test]
     fn the_panes_help_follows_the_names_chosen() {
@@ -2273,8 +2432,8 @@ mod tests {
         set_names(&ctx, Names::HourDown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. Turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
-             12D, 10:30D, 9D, 7:30D, 6D and 4:30D."
+            "2. Turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
+             12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down and 4:30 Down."
         );
         assert!(step(poise_help(&ctx)).starts_with(&format!(
             "2. Turn the watch the same way round each time, from {}:",

@@ -38,6 +38,8 @@ mod key_tests;
 mod overlay_tests;
 #[cfg(test)]
 mod still_tests;
+#[cfg(test)]
+mod stretch_tests;
 mod sweep;
 
 /// Colours of the ticks (even beats) and tocks (odd beats).
@@ -324,7 +326,8 @@ pub struct Extras<'a> {
     /// place of looking back, and a click brings one back.
     pub masking: bool,
     /// Every stretch of the take in one position, for the track: start,
-    /// end, the position's name and its code. One over the whole take
+    /// end, the position's name and the tag shown where the name won't
+    /// fit ("DU", "9"). One over the whole take
     /// while the watch stayed put.
     pub track: &'a [(f64, f64, &'a str, &'a str)],
     /// The stretches of the track that ended within their Settle: start
@@ -519,8 +522,8 @@ fn paint_density(
 }
 
 /// Write `name` along the stretch `seg` of the track `lane` from its start
-/// (`start_at` its start's place along the time), else `code` when the
-/// name doesn't fit, else nothing, in `color` on a small `plate`, so it
+/// (`start_at` its start's place along the time), else `code`, its tag,
+/// when the name doesn't fit, else nothing, in `color` on a small `plate`, so it
 /// reads the same on solid teal, faded teal or hatching. Turned a quarter,
 /// read from the top, when the track runs down.
 #[allow(clippy::too_many_arguments)]
@@ -1248,6 +1251,20 @@ impl Frame<'_> {
         })
     }
 
+    /// Over a stretch on the track: its position's name, so a stretch too
+    /// narrow for it, or for its tag, is still named (Hugh 197 on #3254).
+    fn stretch_at(&self, p: Pos2) -> Option<String> {
+        if !self.lane.contains(p) {
+            return None;
+        }
+        let t = self.g.time_at(p);
+        self.extras
+            .track
+            .iter()
+            .find(|s| t >= s.0 && t < s.1)
+            .map(|s| s.2.to_string())
+    }
+
     /// Over a painted stretch on the track: the time there.
     fn painted_at(&self, p: Pos2) -> Option<f64> {
         let t = self.g.time_at(p);
@@ -1369,7 +1386,8 @@ impl Frame<'_> {
     }
 
     /// Over a settle band on the track, what it is and how long, whatever
-    /// word fits it; over a painted stretch, the painting and the way back.
+    /// word fits it; over a painted stretch, the painting and the way back;
+    /// over any other stretch, its position's name.
     /// A right click on a painted stretch in the track's lane takes the
     /// painting off; anywhere else, on a masked stretch, it brings that
     /// back, Mask on or off.
@@ -1381,6 +1399,8 @@ impl Frame<'_> {
                 "Painted with the Position Brush. Right-click to remove the painting and bring \
                  back the positions recorded.",
             );
+        } else if let Some(name) = resp.hover_pos().and_then(|p| self.stretch_at(p)) {
+            resp.clone().on_hover_text_at_pointer(name);
         }
         input.hover_t = self.at(resp.hover_pos().filter(|p| self.g.r.contains(*p)));
         if resp.secondary_clicked() {

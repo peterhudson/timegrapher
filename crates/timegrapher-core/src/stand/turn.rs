@@ -9,7 +9,7 @@
 //! **Move order** (math ruling on #3030, Norm 166). The rotation servo
 //! turns only with the tilt at 0: into dial up or down the stand rotates
 //! first, then tilts; leaving them it tilts back to 0 first. Every tilt a
-//! test makes then happens at 3D or 9D, about a level axis, and every pose on the
+//! test makes then happens at 3 Down or 9 Down, about a level axis, and every pose on the
 //! way is one the upright positions already pass. A turn between dial up
 //! and dial down at the same rotation is a tilt alone. A servo within
 //! [`READBACK_DEG`] of where it is to go counts as there and isn't

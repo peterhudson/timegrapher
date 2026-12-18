@@ -69,7 +69,7 @@ const STAND_HINT: &str =
 pub(super) const LISTENING: &str =
     "Stop Listen first: a stand doesn't move while its station listens";
 
-/// Set Up's hint; `zero` is 6D as the user names positions.
+/// Set Up's hint; `zero` is 6 Down as the user names positions.
 fn set_up_hint(zero: &str) -> String {
     format!("Tell the app which servo does what and where {zero} is, step by step")
 }

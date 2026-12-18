@@ -319,7 +319,7 @@ fn each_step_names_itself_and_its_settings() {
     assert_eq!(words::settings_line(&hold, crown), "CL for 2 h");
     assert_eq!(
         words::settings_line(&hold, PositionNames::HourDown),
-        "12D for 2 h"
+        "12 Down for 2 h"
     );
     // A length that isn't whole hours reads as the take's length does.
     let short_hold = Step::hold("CL", Some(600.0));

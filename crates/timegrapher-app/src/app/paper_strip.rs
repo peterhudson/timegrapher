@@ -947,7 +947,7 @@ impl TimegrapherApp {
 
     /// The position track along the strip and the stretches painted with
     /// the Position Brush.
-    fn strip_tracks(&self) -> (StripTrack, Vec<(f64, f64)>) {
+    pub(super) fn strip_tracks(&self) -> (StripTrack, Vec<(f64, f64)>) {
         // A cycled run's positions are its visits, not the session's
         // stretches (Walter 203 on #3114).
         let spans = self
@@ -957,7 +957,7 @@ impl TimegrapherApp {
             .into_iter()
             .map(|(a, b, p)| {
                 let n = self.position_names;
-                (a.max(0.0), b, p.label_in(n), p.code_in(n))
+                (a.max(0.0), b, p.label_in(n), p.tag_in(n))
             })
             .collect();
         let painted: Vec<(f64, f64)> = self
@@ -1066,8 +1066,9 @@ fn round_span(s: f64) -> f64 {
     (s / k).round() * k
 }
 
-/// The position track along the strip: (from s, to s, label, code).
-type StripTrack = Vec<(f64, f64, &'static str, &'static str)>;
+/// The position track along the strip: (from s, to s, label, the tag a
+/// stretch too narrow for its label shows).
+pub(super) type StripTrack = Vec<(f64, f64, &'static str, &'static str)>;
 
 /// How many of the faint dots fall in the strip's view, from `shown` to
 /// `end` seconds (#2053).
