@@ -342,6 +342,10 @@ impl TimegrapherApp {
             true => self.shown_at,
             false => self.shown_at - 1,
         };
+        // A cursor's wait ends with the bench on show: it is never set on
+        // coming back (Vernon 360 on #3290).
+        was.test.cursor = None;
+        self.bench.test.cursor = None;
         self.hidden.insert(back, was);
         self.shown_at = i;
         // A take tab's refusal, or a refusal for the watch picked there

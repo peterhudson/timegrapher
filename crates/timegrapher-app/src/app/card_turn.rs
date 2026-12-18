@@ -50,9 +50,11 @@ impl TimegrapherApp {
         // Listed afresh (it opens no port): plugged in or out since.
         let listed = (self.stands.lister)(std::slice::from_ref(&id));
         if !listed.iter().any(|s| s.id == id) {
+            self.bench.test.stand_lost = true;
             return self.info_msg(words::CARD_NOT_CONNECTED.into());
         }
         if let Some(why) = stand_turn::unready(&id) {
+            self.bench.test.stand_lost = true;
             return self.info_msg(words::card_unready(why).into());
         }
         applog::info(&format!("stand turns the watch to {}", p.code()));
@@ -170,6 +172,7 @@ impl TimegrapherApp {
                     let from = std::mem::replace(&mut t.from, now.filter(|_| last.is_none()));
                     if last.is_some() {
                         self.bench.test.card_turn = None;
+                        self.bench.test.stand_lost = false;
                     }
                     self.settle_from_arrival(from, now);
                     if let Some(p) = last {
@@ -179,6 +182,7 @@ impl TimegrapherApp {
                 Some(Err(why)) => {
                     let (at, from) = (t.at, t.from);
                     self.bench.test.card_turn = None;
+                    self.bench.test.stand_lost = true;
                     self.mask_turn(from, now);
                     if self.running() {
                         self.stop_listening();

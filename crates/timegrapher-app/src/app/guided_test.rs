@@ -86,6 +86,10 @@ pub(super) struct GuidedTest {
     pub(super) ten_positions: bool,
     /// The Current Position card's cursor, while it is out (#3286).
     pub(super) cursor: Option<super::position_card::Cursor>,
+    /// The stand didn't get where the card says: a turn failed, or a pick
+    /// found it unplugged or not set up. Until it next arrives or Set Up
+    /// finishes, where it is isn't known (Vernon 360 on #3290).
+    pub(super) stand_lost: bool,
     /// Seconds of measuring in each position, for the next test. Its
     /// settling is the Settle the session keeps (`Session::settle_len`),
     /// the one record the strip and every test read.
@@ -157,6 +161,7 @@ impl Default for GuidedTest {
             stop_test_ask: false,
             ten_positions: false,
             cursor: None,
+            stand_lost: false,
             guided_measure_s: guided::MEASURE_S,
             positions_list: guided::List::Six,
             guided_after_ask: None,

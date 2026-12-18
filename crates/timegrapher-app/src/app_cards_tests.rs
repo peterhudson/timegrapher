@@ -2481,3 +2481,47 @@ fn the_position_card_gives_typed_angles_name_then_angles_whole() {
         }
     }
 }
+
+/// A cursor's wait ends with the bench on show: stepped just before
+/// another bench is shown, nothing is set on coming back, however long
+/// after (Vernon 360 on #3290).
+#[test]
+fn a_cursor_left_on_a_bench_is_never_set_on_coming_back() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    let ctx = themed();
+    app.set_position(Position::DialUp);
+    let at = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+        time: Some(time),
+        events,
+        ..screen()
+    };
+    let cmd_right = key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND).events;
+    let _ = ctx.run(at(10.0, Vec::new()), |ctx| app.panels(ctx));
+    let _ = ctx.run(at(10.0, cmd_right), |ctx| app.panels(ctx));
+    assert!(app.bench.test.cursor.is_some());
+    app.show_bench(1);
+    app.show_bench(0);
+    let _ = ctx.run(at(61.0, Vec::new()), |ctx| app.panels(ctx));
+    assert_eq!(app.bench.take.position, Position::DialUp);
+    assert_eq!(app.bench.test.cursor, None);
+}
+
+/// Where the position can't be set (a take on show), Cmd + arrows and
+/// Enter set nothing and leave no cursor (Vernon 360 on #3290).
+#[test]
+fn the_cursor_sets_nothing_on_a_take_on_show() {
+    let mut app = synthetic(20.0, 0.0);
+    assert!(!app.position_editable());
+    let ctx = themed();
+    let start = app.bench.take.position;
+    let _ = ctx.run(screen(), |ctx| app.panels(ctx));
+    let cmd_right = key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND);
+    let _ = ctx.run(cmd_right, |ctx| app.panels(ctx));
+    assert_eq!(app.bench.test.cursor, None);
+    let enter = key_frame(egui::Key::Enter, egui::Modifiers::NONE);
+    let _ = ctx.run(enter, |ctx| app.panels(ctx));
+    assert_eq!(app.bench.take.position, start);
+    assert_eq!(app.bench.test.cursor, None);
+}

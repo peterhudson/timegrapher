@@ -800,3 +800,58 @@ fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
     assert_eq!(kept, Some(Position::CrownDown), "the next take's");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The stand's state for the card's line and the Stand pane, one rule
+/// (Vernon 360 on #3290): a set-up stand holds the watch, but once a pick
+/// finds it unplugged it never moved there, so where it is isn't known:
+/// the card shows no line and the pane says so, drawing nothing.
+#[test]
+fn an_unplugged_stand_is_not_known_to_hold_the_watch() {
+    let log = Log::default();
+    open_fakes(&log);
+    let ctx = crate::app::tests::themed();
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Held));
+    assert_eq!(
+        app.position_sub_line().as_deref(),
+        Some(position_card::HELD_LINE)
+    );
+    app.stands.lister = |_| Vec::new();
+    app.pick_position(Position::CrownDown);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+    let out = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.stand_pane(ui));
+    });
+    let texts: Vec<String> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|t| t == "Not known until Set Up"),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
+}
+
+/// A card turn that fails leaves the stand where nobody knows; the next
+/// one that arrives holds the watch again (Vernon 360 on #3290).
+#[test]
+fn a_failed_turn_leaves_the_stand_not_known() {
+    let log = Log::default();
+    open_fakes_failing_at(&log, CorePosition::H9);
+    let (mut app, _gone) = listening("lost");
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.pick_position(Position::CrownDown);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Turning));
+    assert_eq!(app.position_sub_line().as_deref(), Some("Turning"));
+    let now = heard(&app) + 3.0;
+    follow_until_let_go(&mut app, Some(now));
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+}

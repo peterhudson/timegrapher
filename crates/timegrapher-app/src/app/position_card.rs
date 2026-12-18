@@ -18,6 +18,14 @@ const TYPED_NAME_PT: f32 = 13.0;
 pub(super) const TURNING_LINE: &str = "Turning";
 pub(super) const HELD_LINE: &str = "Held by the stand";
 
+/// What the station on show's stand is doing: [`TimegrapherApp::stand_doing`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum StandDoing {
+    Turning,
+    Held,
+    NotKnown,
+}
+
 /// The cursor over the positions: where it is, and when (the input's
 /// time, seconds) it last stepped.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,8 +67,8 @@ pub(super) fn picker_hint(keys: &str) -> String {
 impl TimegrapherApp {
     /// The cursor's keys this frame, and its pick once due: Cmd + arrows
     /// (Ctrl + arrows off a Mac) step it, → and ↓ forward, ← and ↑ back;
-    /// Enter sets it at once and Esc puts it back. Never in the Watches
-    /// view, while a field is typed in, behind a dialog, or where the
+    /// Enter sets it at once. Esc is the E-STOP's alone (#3289). Never in
+    /// the Watches view, while a field is typed in, behind a dialog, or where the
     /// position can't be set: there the cursor goes.
     pub(super) fn position_cursor(&mut self, ctx: &egui::Context) {
         let dialog = ctx.memory(|m| m.top_modal_layer().is_some());
@@ -72,9 +80,9 @@ impl TimegrapherApp {
             self.bench.test.cursor = None;
             return;
         }
-        let (steps, enter, esc, now) = ctx.input(|i| {
+        let (steps, enter, now) = ctx.input(|i| {
             let mut steps = Vec::new();
-            let (mut enter, mut esc) = (false, false);
+            let mut enter = false;
             for e in &i.events {
                 let egui::Event::Key {
                     key,
@@ -97,17 +105,13 @@ impl TimegrapherApp {
                         steps.push(false)
                     }
                     egui::Key::Enter if modifiers.is_none() => enter = true,
-                    egui::Key::Escape => esc = true,
                     _ => {}
                 }
             }
-            (steps, enter, esc, i.time)
+            (steps, enter, i.time)
         });
         for forward in steps {
             self.cursor_step(forward, now);
-        }
-        if esc {
-            self.bench.test.cursor = None;
         }
         self.cursor_due(enter, now, ctx);
     }
@@ -153,16 +157,37 @@ impl TimegrapherApp {
     /// it once Set Up has matched it (Walter 254 on #3290); with no
     /// stand, typed angles' angles (Hugh 180), else none.
     pub(super) fn position_sub_line(&self) -> Option<String> {
-        if self.bench.test.card_turn.is_some() {
-            Some(TURNING_LINE.into())
-        } else if let Some(id) = &self.station().stand {
-            let set_up = self.found_stand(id).is_some_and(|s| s.set_up);
-            set_up.then(|| HELD_LINE.into())
+        if let Some(doing) = self.stand_doing() {
+            match doing {
+                StandDoing::Turning => Some(TURNING_LINE.into()),
+                StandDoing::Held => Some(HELD_LINE.into()),
+                StandDoing::NotKnown => None,
+            }
         } else if let Position::Typed(t) = self.shown_position() {
             Some(t.angle_words())
         } else {
             None
         }
+    }
+
+    /// What the station on show's stand is doing, for the card's line and
+    /// the Stand pane alike (Vernon 360 on #3290): turning the watch for
+    /// the card or a test; holding it where the card says, once Set Up
+    /// has matched it and no turn since has failed or found it unplugged;
+    /// else not known. None with no stand.
+    pub(super) fn stand_doing(&self) -> Option<StandDoing> {
+        let id = self.station().stand.as_ref()?;
+        let test = &self.bench.test;
+        let turning =
+            test.card_turn.is_some() || (test.guided.as_ref()).is_some_and(|t| t.stand_moving);
+        let set_up = self.found_stand(id).is_some_and(|s| s.set_up);
+        Some(if turning {
+            StandDoing::Turning
+        } else if set_up && !test.stand_lost {
+            StandDoing::Held
+        } else {
+            StandDoing::NotKnown
+        })
     }
 
     /// The Current Position card, in `ui`'s rect inside its padding: the

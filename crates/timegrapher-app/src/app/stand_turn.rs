@@ -464,6 +464,10 @@ impl TimegrapherApp {
         if !std::mem::take(&mut test.stand_moving) {
             return;
         }
+        self.bench.test.stand_lost = false;
+        let Some(test) = self.bench.test.guided.as_mut() else {
+            return;
+        };
         let measured = test.stretches().len() > test.step;
         if let (true, Some(now)) = (measured, now) {
             self.apply_guided_action(guided::Action::Next, now);
@@ -478,6 +482,7 @@ impl TimegrapherApp {
     /// measured. Under a plan, the plan stops it, saying why.
     fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
+        self.bench.test.stand_lost = true;
         if let Some(s) = self.bench.test.stand.as_mut() {
             s.let_go();
         }

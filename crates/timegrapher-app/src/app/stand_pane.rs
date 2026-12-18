@@ -75,9 +75,12 @@ impl TimegrapherApp {
             return;
         }
         let i = self.bench.station;
-        let pose = self.stand_pane_pose();
+        let doing = self.stand_doing();
+        let pose = self
+            .stand_pane_pose()
+            .filter(|_| doing != Some(position_card::StandDoing::NotKnown));
         let here = self.shown_position();
-        let status = if self.bench.test.card_turn.is_some() {
+        let status = if doing == Some(position_card::StandDoing::Turning) {
             position_card::TURNING_LINE.to_string()
         } else if let Some(p) = pose {
             format!(
