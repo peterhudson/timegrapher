@@ -46,10 +46,6 @@ pub(crate) fn day_after_unix(wound_unix: f64) -> f64 {
     wound_unix + DUE_AFTER_WIND_H * 3600.0
 }
 
-/// The hours the Edit Plan sheet offers a one-position Cycle, before
-/// "until 24 h after winding".
-pub const HOLD_FOR_H: [f64; 5] = [1.0, 2.0, 4.0, 8.0, 12.0];
-
 /// The Positions Test step's two states of wind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -140,8 +136,9 @@ fn each_default() -> f64 {
 ///
 /// A plan kept before #3272 loads its Hold a Position steps as a Cycle of
 /// that one position, for their time or until 24 h after winding, and its
-/// Run Down steps as a Cycle until the watch stops; its steps take
-/// [`crate::take::SETTLE_S`] and [`EACH_POSITION_S`].
+/// Run Down steps as a Cycle until the watch stops. Those steps kept no
+/// Settle and Each Position: the app gives them its
+/// own as it loads them ([`Plan::fill_timings`]), as they ran before.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -153,12 +150,19 @@ pub enum Step {
     /// A Positions Test at full wind or 24 hours after.
     PositionsTest {
         wind: Wind,
-        settle_s: f64,
-        each_s: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settle_s: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        each_s: Option<f64>,
     },
     /// A Dynamic Poise test over its eight upright stops
     /// ([`crate::stop::Stop::poise`]).
-    DynamicPoise { settle_s: f64, each_s: f64 },
+    DynamicPoise {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settle_s: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        each_s: Option<f64>,
+    },
     /// Turn the watch through `positions`, round and round, listening,
     /// until `until`. `note` is what the plan shows while it waits for
     /// Continue ([`Until::Continue`]).
@@ -167,8 +171,10 @@ pub enum Step {
         until: Until,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         note: String,
-        settle_s: f64,
-        each_s: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settle_s: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        each_s: Option<f64>,
     },
 }
 
@@ -179,10 +185,10 @@ pub enum Step {
 enum StepFile {
     PositionsTest {
         wind: Wind,
-        #[serde(default = "settle_default")]
-        settle_s: f64,
-        #[serde(default = "each_default")]
-        each_s: f64,
+        #[serde(default)]
+        settle_s: Option<f64>,
+        #[serde(default)]
+        each_s: Option<f64>,
     },
     DynamicPoise {
         /// Kept by builds before #3284, which offered 12 and 16 stops: read
@@ -190,18 +196,20 @@ enum StepFile {
         /// always the eight stops now.
         #[serde(default, rename = "stops")]
         _stops: Option<u8>,
-        #[serde(default = "settle_default")]
-        settle_s: f64,
-        #[serde(default = "each_default")]
-        each_s: f64,
+        #[serde(default)]
+        settle_s: Option<f64>,
+        #[serde(default)]
+        each_s: Option<f64>,
     },
     Cycle {
         positions: RunDownPositions,
         until: Until,
         #[serde(default)]
         note: String,
-        settle_s: f64,
-        each_s: f64,
+        #[serde(default)]
+        settle_s: Option<f64>,
+        #[serde(default)]
+        each_s: Option<f64>,
     },
     HoldAPosition {
         position: String,
@@ -241,8 +249,12 @@ impl From<StepFile> for Step {
                 settle_s,
                 each_s,
             },
-            StepFile::HoldAPosition { position, for_s } => Step::hold(&position, for_s),
-            StepFile::RunDown { positions } => Step::cycle(positions, Until::Stops),
+            StepFile::HoldAPosition { position, for_s } => {
+                Step::hold(&position, for_s).without_timings()
+            }
+            StepFile::RunDown { positions } => {
+                Step::cycle(positions, Until::Stops).without_timings()
+            }
         }
     }
 }
@@ -252,16 +264,16 @@ impl Step {
     pub fn positions_test(wind: Wind) -> Step {
         Step::PositionsTest {
             wind,
-            settle_s: settle_default(),
-            each_s: each_default(),
+            settle_s: Some(settle_default()),
+            each_s: Some(each_default()),
         }
     }
 
     /// A Dynamic Poise, with the default timings.
     pub fn dynamic_poise() -> Step {
         Step::DynamicPoise {
-            settle_s: settle_default(),
-            each_s: each_default(),
+            settle_s: Some(settle_default()),
+            each_s: Some(each_default()),
         }
     }
 
@@ -272,8 +284,8 @@ impl Step {
             positions,
             until,
             note: String::new(),
-            settle_s: settle_default(),
-            each_s: each_default(),
+            settle_s: Some(settle_default()),
+            each_s: Some(each_default()),
         }
     }
 
@@ -302,8 +314,80 @@ impl Step {
             }
             | Step::Cycle {
                 settle_s, each_s, ..
-            } => (*settle_s, *each_s),
+            } => (
+                settle_s.unwrap_or_else(settle_default),
+                each_s.unwrap_or_else(each_default),
+            ),
         }
+    }
+
+    /// Whether the step keeps no Settle and Each Position of its own: one
+    /// kept before #3272, which ran with the app's ([`Plan::fill_timings`];
+    /// Felix 64 on #3281). Tests read it; the app only fills them.
+    #[cfg(test)]
+    pub(crate) fn untimed(&self) -> bool {
+        let (Step::PositionsTest {
+            settle_s, each_s, ..
+        }
+        | Step::DynamicPoise {
+            settle_s, each_s, ..
+        }
+        | Step::Cycle {
+            settle_s, each_s, ..
+        }) = self;
+        settle_s.is_none() || each_s.is_none()
+    }
+
+    /// The step with its Settle and Each Position `settle_s` and `each_s`.
+    pub fn timed(mut self, settle_s: f64, each_s: f64) -> Step {
+        let (Step::PositionsTest {
+            settle_s: s,
+            each_s: e,
+            ..
+        }
+        | Step::DynamicPoise {
+            settle_s: s,
+            each_s: e,
+            ..
+        }
+        | Step::Cycle {
+            settle_s: s,
+            each_s: e,
+            ..
+        }) = &mut self;
+        (*s, *e) = (Some(settle_s), Some(each_s));
+        self
+    }
+
+    /// The step keeping no Settle and Each Position of its own, as a step
+    /// kept before #3272 did.
+    fn without_timings(mut self) -> Step {
+        let (Step::PositionsTest {
+            settle_s, each_s, ..
+        }
+        | Step::DynamicPoise {
+            settle_s, each_s, ..
+        }
+        | Step::Cycle {
+            settle_s, each_s, ..
+        }) = &mut self;
+        (*settle_s, *each_s) = (None, None);
+        self
+    }
+
+    /// The step with `settle` and `each` where it keeps none of its own.
+    fn fill_timings(&mut self, settle: f64, each: f64) {
+        let (Step::PositionsTest {
+            settle_s, each_s, ..
+        }
+        | Step::DynamicPoise {
+            settle_s, each_s, ..
+        }
+        | Step::Cycle {
+            settle_s, each_s, ..
+        }) = self;
+        settle_s.get_or_insert(settle);
+        each_s.get_or_insert(each);
     }
 
     /// A Cycle's Until; none for the other steps.
@@ -406,6 +490,16 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// The plan with the app's Settle and Each Position, `settle_s` and
+    /// `each_s`, on each step that keeps none of its own: a step kept
+    /// before #3272 ran with the app's, so goes on doing so (Felix 64 on
+    /// #3281).
+    pub fn fill_timings(&mut self, settle_s: f64, each_s: f64) {
+        for s in &mut self.steps {
+            s.fill_timings(settle_s, each_s);
+        }
+    }
+
     /// Whether step `i` comes after a Cycle until it stops, so never
     /// starts: the plan ends when the watch stops.
     pub(crate) fn never_starts(&self, i: usize) -> bool {

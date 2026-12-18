@@ -1729,6 +1729,15 @@ impl TimegrapherApp {
             // cut short with an ellipsis rather than running under them.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.status_notices(ui);
+                // A plan waiting for Continue (#3272).
+                if self.plan_waits().is_some_and(|(_, c)| c)
+                    && ui
+                        .small_button(test_plan_pane::CONTINUE)
+                        .on_hover_text(test_plan_pane::CONTINUE_HINT)
+                        .clicked()
+                {
+                    self.plan_continue();
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     // Nothing runs under the notices, even past an ellipsis.
                     ui.shrink_clip_rect(ui.max_rect());

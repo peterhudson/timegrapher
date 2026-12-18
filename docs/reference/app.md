@@ -892,36 +892,49 @@ minutes that listening is still going.
 under Tests in the icon bar and the View menu (its icon dominoes), runs
 several tests in turn on a station's stand after one full wind. Its
 toolbar has **Plan** (the plans kept on this computer, app-wide, in
-`plans.json` beside the settings; **New Plan…** makes one), **Edit
-Steps…**, and **New Test**, which sets the plan up on a clear Bench and
-starts nothing (**Cancel Test** in its place until it starts), then its
-"?". The body is the plan's title line ("Morning Check · 5 steps") and a
-row per step, its kind and setting, its state at the right at 2560 and
-1000 points wide and under the settings line below 1000: "Done 10:41 ·
-1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h after winding",
-"Never starts: the plan ends when the watch stops", "Not run", with ✓ for a step done and
-▶ for the one under way; before the start it says "Wind the watch fully,
-put it in the clamp, then Start Plan on the Listen card.". The **Edit
-Plan** sheet (titled New Plan for a new one) has **Name**, a
-row per step (its kind, its setting, ↑, ↓ and **Remove**), **Add Step**,
-**Save Plan** (refused without a name or a step, or with another plan's
-name) and **Cancel**. Steps: **Positions Test** at **Full Wind** or **24
-Hours After** (due 24 h after Start Plan; a plan with one and no Full
-Wind Positions Test before it is kept but can't start); **Dynamic
-Poise** (its eight stops); **Cycle** (#3272), its positions (the
-current one, one of the six, the six in turn, or the Positions Test's
-list) and its Until (for 1, 2, 4, 8 or 12 h, until 24 h after winding,
-or until it stops, after which no step starts). A Cycle of one named
-position until a time is held, torque off, as a Hold a Position was;
-any other runs as the Power Reserve Test does. Each step keeps the
-Settle and Each Position the app had when it was added (core's
-`plan::Step`); for now the runner still reads the app's own. A plan
-kept before #3272 loads its Hold a Position steps as a Cycle of that
-position and its Run Down steps as a Cycle until it stops. **Start Plan**
+`plans.json` beside the settings, then **Edit Plans…**, which opens
+Settings › Test Plans), and **New Test**, which sets the plan up on a clear
+Bench and starts nothing (**Cancel Test** in its place until it starts),
+then its "?". The body is the plan's title line ("Morning Check · 5
+steps") and a row per step, its kind and setting, its state at the right
+at 2560 and 1000 points wide and under the settings line below 1000:
+"Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h
+after winding", "Never starts: the plan ends when the watch stops", "Not
+run", with ✓ for a step done and ▶ for the one under way; before the start
+it says "Wind the watch fully, put it in the clamp, then Start Plan on the
+Listen card.". A step waiting on its Until says so under its row, with
+**Continue** for Until Continue (also on the status bar). Plans are made
+and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
+plan, 700 points wide, up to three across and centred (one card takes
+the width below that), then a **New Plan** tile.
+A card has the plan's name (changed in place, refused if another plan has
+it), **Duplicate** and **Delete** (asking first), two lines per step
+(its number, kind and setting, with ↑, ↓ and × at the right, × greyed on
+a plan's only step; then, under the kind, a Cycle's Until and its number
+or note, then Settle and Each Position, on one line at every width) and
+**Add Step**; every change is kept at once. Steps: **Positions Test** at
+**Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
+one and no Full Wind Positions Test before it is kept but can't start);
+**Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
+(the current one, one of the six, the six in turn, or the Positions Test's
+list) and its Until, from core's `plan::until`: for a time, until hours
+after winding, until it is under an amplitude ("until the verticals
+average" when it visits a vertical), until it has fallen some degrees from
+full wind (70° to begin with), until Steady, until it stops, or until
+Continue (with a note shown while it waits). After
+Until It Stops no step starts. A Cycle of one named position until a time
+is held, torque off; any other runs as the Power Reserve Test does. Each
+step keeps its own Settle and Each Position and runs with them (core's
+`plan::Step`). A plan kept before #3272 loads its Hold a Position steps as
+a Cycle of that position and its Run Down steps as a Cycle until it stops,
+and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
 the station, a 24 Hours After step with nothing to pair with, a Cycle
-through My List with no named position, a
+through My List with no named position, a Cycle until fallen with no step
+sure to visit its position within 2 h of the wind (core's
+`plan::needs_reference`, hover "Needs a visit in DU within 2 h of the
+wind: …"), a
 stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
 `plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or

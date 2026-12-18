@@ -22,6 +22,7 @@ pub enum Tab {
     General,
     Stations,
     Calibres,
+    TestPlans,
 }
 
 impl Tab {
@@ -31,6 +32,7 @@ impl Tab {
             Tab::General => "general",
             Tab::Stations => "stations",
             Tab::Calibres => "calibres",
+            Tab::TestPlans => "test_plans",
         }
     }
 
@@ -52,7 +54,7 @@ impl Tab {
 }
 
 /// The tabs, in order, each with its icon, name and hover.
-pub const TABS: [(Tab, Icon, &str, &str); 3] = [
+pub const TABS: [(Tab, Icon, &str, &str); 4] = [
     (
         Tab::General,
         Icon::Settings,
@@ -72,6 +74,12 @@ pub const TABS: [(Tab, Icon, &str, &str); 3] = [
         Icon::Gears,
         "Calibres",
         "Every calibre in a table to sort and filter, your short list and your custom calibres",
+    ),
+    (
+        Tab::TestPlans,
+        Icon::Plan,
+        "Test Plans",
+        "Each test plan as a card: its steps, how long each listens and when each ends",
     ),
 ];
 

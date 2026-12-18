@@ -433,6 +433,27 @@ impl TimegrapherApp {
         }
     }
 
+    /// What a running Power Reserve Test is read on: its beats at the
+    /// test's rate (else the input's), the clock measured while listening
+    /// (else the input's stored correction) and the take's breaks. The
+    /// chart's hours and a plan Cycle's visits read the same (Norm 246).
+    pub(super) fn reserve_inputs(
+        &self,
+    ) -> Option<(
+        BeatLog,
+        Option<timegrapher_core::clock::ClockFit>,
+        Vec<timegrapher_core::breaks::Break>,
+    )> {
+        let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
+        let log = (self.bench.recording.live.as_ref())
+            .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))?;
+        let fit = (self.bench.recording.clock_track.as_ref())
+            .and_then(|c| c.fit.clone())
+            .or_else(|| self.reading_clock(log.duration_s));
+        let breaks = self.reading_breaks(&log);
+        Some((log, fit, breaks))
+    }
+
     /// The run's hours from its first beat at audio second `first` to
     /// `to`, from hour `from_hour` on ([`power_reserve::hours_from`]), as
     /// `timegrapher session` reads each stretch, on the session's clock,
@@ -443,24 +464,9 @@ impl TimegrapherApp {
         to: f64,
         from_hour: u32,
     ) -> Vec<power_reserve::Hour> {
-        let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
-        let Some(log) = self
-            .bench
-            .recording
-            .live
-            .as_ref()
-            .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))
-        else {
+        let Some((log, fit, breaks)) = self.reserve_inputs() else {
             return Vec::new();
         };
-        let fit = self
-            .bench
-            .recording
-            .clock_track
-            .as_ref()
-            .and_then(|c| c.fit.clone())
-            .or_else(|| self.reading_clock(log.duration_s));
-        let breaks = self.reading_breaks(&log);
         power_reserve::hours_from(
             &log,
             fit.as_ref(),

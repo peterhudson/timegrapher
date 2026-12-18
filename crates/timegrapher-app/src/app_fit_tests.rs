@@ -137,14 +137,15 @@ fn general_fits_a_1080_screen_and_stations_lists_every_kept_clock() {
     }
 }
 
-/// #3240 spec test: three tabs, General, Stations, Calibres; each kept
-/// under its own key, and the keys of the pages that went open the page
-/// their group went to: Quartz Correction's Stations, Watches Folder's
-/// General.
+/// #3240 spec test, with #3272's fourth tab: General, Stations,
+/// Calibres, Test Plans; each kept under its own key, and the keys of the
+/// pages that went open the page their group went to: Quartz
+/// Correction's Stations, Watches Folder's General.
 #[test]
-fn three_tabs_and_the_old_pages_keys_open_their_groups_page() {
+fn four_tabs_and_the_old_pages_keys_open_their_groups_page() {
     let names: Vec<&str> = settings_window::TABS.iter().map(|t| t.2).collect();
-    assert_eq!(names, ["General", "Stations", "Calibres"]);
+    assert_eq!(names, ["General", "Stations", "Calibres", "Test Plans"]);
+    assert_eq!(Tab::from_key("test_plans"), Tab::TestPlans);
     assert_eq!(Tab::from_key("quartz_correction"), Tab::Stations);
     assert_eq!(Tab::from_key("watches_folder"), Tab::General);
     assert_eq!(Tab::from_key("microphone"), Tab::Stations);

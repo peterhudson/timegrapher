@@ -416,16 +416,16 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
     // (timed as four, 3,680 s, it would be).
     let poise_first = plan(vec![
         Step::DynamicPoise {
-            settle_s: 20.0,
-            each_s: 900.0,
+            settle_s: Some(20.0),
+            each_s: Some(900.0),
         },
         fallen.clone(),
     ]);
     assert_eq!(needs_reference(&poise_first, 1, &list), Some(p("DU")));
     let short_poise = plan(vec![
         Step::DynamicPoise {
-            settle_s: 20.0,
-            each_s: 860.0,
+            settle_s: Some(20.0),
+            each_s: Some(860.0),
         },
         fallen.clone(),
     ]);
@@ -452,7 +452,10 @@ fn old_hold_and_run_down_steps_load_as_cycles() {
             cycle(&["DU"], Until::HoursAfterWind { h: 24.0 }),
             Step::cycle(RunDownPositions::CycleSix, Until::Stops),
         ]
+        .map(Step::without_timings)
     );
+    // Untimed, each reads core's until the app gives it its own.
+    assert!(plan.steps.iter().all(Step::untimed));
     assert_eq!(
         plan.steps[0].timings(),
         (crate::take::SETTLE_S, EACH_POSITION_S)
@@ -468,8 +471,8 @@ fn a_cycle_keeps_its_until_its_note_and_its_timings_in_this_form() {
         positions: RunDownPositions::CycleSix,
         until: Until::Continue,
         note: "Rewind it fully".into(),
-        settle_s: 30.0,
-        each_s: 600.0,
+        settle_s: Some(30.0),
+        each_s: Some(600.0),
     };
     let text = serde_json::to_string(&step).unwrap();
     assert_eq!(
@@ -495,8 +498,8 @@ fn a_cycle_keeps_its_until_its_note_and_its_timings_in_this_form() {
     assert!(bad(cycle(&["CL"], Until::FallenBy { deg: f64::NAN })));
     assert!(bad(Step::PositionsTest {
         wind: Wind::FullWind,
-        settle_s: 20.0,
-        each_s: 0.0
+        settle_s: Some(20.0),
+        each_s: Some(0.0)
     }));
     assert!(bad(cycle(&["XX"], Until::Stops)));
 }
@@ -540,6 +543,10 @@ fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
         words::waiting(&run, 0, &[], now, n).as_deref(),
         Some("Step 1 waits: no whole visit read yet, Poise starts at 190°")
     );
+    // A stopped run waits for nothing (Walter 251).
+    let mut stopped = run.clone();
+    stopped.stopped = Some("2026-12-10T12:00:00.000Z".into());
+    assert_eq!(words::waiting(&stopped, 0, &[], now, n), None);
     let ends = run_at(
         vec![cycle(&VERT, Until::VerticalsAtOrUnder { deg: 190.0 })],
         0,
@@ -560,8 +567,8 @@ fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
             positions: RunDownPositions::One("CL".into()),
             until: Until::Continue,
             note: note.into(),
-            settle_s: 20.0,
-            each_s: 60.0,
+            settle_s: Some(20.0),
+            each_s: Some(60.0),
         };
         let run = run_at(vec![step], 0, 1.0, &["CL"]);
         words::waiting(&run, 0, &[], now, n)
@@ -877,5 +884,107 @@ fn the_editor_and_the_fall_time_a_reference_by_the_visits_start() {
         next(&run, T0 + 21.0 * H, &reads),
         Next::End(1),
         "fallen 80°"
+    );
+}
+
+#[test]
+fn old_steps_take_the_apps_timings_and_a_steps_own_are_kept() {
+    // Felix 64 on #3281: v1.2 ran a plan with the app's own Settle and
+    // Each Position.
+    let text = r#"{"name":"Old","steps":[
+        {"kind":"hold-a-position","position":"CL","for_s":7200},
+        {"kind":"positions-test","wind":"full-wind"},
+        {"kind":"dynamic-poise","stops":8,"settle_s":10,"each_s":30}]}"#;
+    let mut plan: Plan = serde_json::from_str(text).unwrap();
+    assert_eq!(plan.steps.iter().filter(|s| s.untimed()).count(), 2);
+    plan.fill_timings(25.0, 90.0);
+    let got: Vec<(f64, f64)> = plan.steps.iter().map(Step::timings).collect();
+    assert_eq!(got, [(25.0, 90.0), (25.0, 90.0), (10.0, 30.0)]);
+    assert!(!plan.steps.iter().any(Step::untimed));
+    // Kept, they keep them; filling again changes nothing.
+    let again: Plan = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+    assert_eq!(again, plan);
+    plan.fill_timings(5.0, 5.0);
+    assert_eq!(plan.steps[0].timings(), (25.0, 90.0));
+}
+
+#[test]
+fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
+    let now = Until::FallenBy { deg: 80.0 };
+    let items = words::until_items(now, true);
+    let got: Vec<&str> = items.iter().map(|i| i.map_or("—", |(_, w)| w)).collect();
+    assert_eq!(
+        got,
+        [
+            "for a time…",
+            "until hours after winding…",
+            "—",
+            "until the verticals average…",
+            "until it has fallen…",
+            "until Steady",
+            "—",
+            "until it stops",
+            "until Continue…"
+        ]
+    );
+    // The picked kind keeps its number; another starts at its default.
+    assert_eq!(items[4].unwrap().0, now);
+    assert_eq!(
+        items[3].unwrap().0,
+        Until::VerticalsAtOrUnder {
+            deg: POISE_START_DEG
+        }
+    );
+    assert_eq!(
+        words::until_items(now, false)[3].unwrap().1,
+        "until it is under…"
+    );
+    assert_eq!(words::until_kind(now, true), "until it has fallen");
+    assert_eq!(words::until_unit(now), Some("° from full wind"));
+    assert_eq!(now.with_value(65.0), Until::FallenBy { deg: 65.0 });
+    assert_eq!(now.value_range(), Some(1.0..=360.0));
+    let names = PositionNames::Crown;
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::CycleSix, names),
+        "DU DD CD CL CU CR"
+    );
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::CycleList, names),
+        "The Positions Test's List"
+    );
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::Current, names),
+        "Current Position Only"
+    );
+    assert_eq!(
+        words::cycle_positions(&RunDownPositions::One("CL".into()), names),
+        "CL"
+    );
+    assert_eq!(
+        words::cycle_positions(
+            &RunDownPositions::Chosen(vec!["DU".into(), "CU".into()]),
+            names
+        ),
+        "DU CU"
+    );
+    assert_eq!(
+        Until::HoursAfterWind { h: 24.0 }.value_range(),
+        Some(0.1..=1000.0)
+    );
+    assert_eq!(Until::Continue.value_range(), None);
+    let plan = |steps| Plan {
+        name: "P".into(),
+        steps,
+    };
+    assert_eq!(
+        words::plan_caption(&plan(vec![
+            Step::positions_test(Wind::FullWind),
+            cycle(&["DU"], Until::Stops)
+        ])),
+        "2 steps · ends when the watch stops"
+    );
+    assert_eq!(
+        words::plan_caption(&plan(vec![Step::dynamic_poise()])),
+        "1 step · ends after step 1"
     );
 }
