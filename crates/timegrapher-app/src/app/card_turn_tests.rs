@@ -165,7 +165,11 @@ fn a_later_pick_keeps_the_turn_masked_from_the_first() {
     }
     assert_eq!(app.bench.take.masked, [(click, click + 5.0)]);
     let drawn = app.masked_drawn_at(Some(click + 7.0));
-    assert_eq!(drawn, [(click, click + 5.0), (click + 5.0, click + 7.0)]);
+    assert_eq!(
+        drawn,
+        [(click, click + 7.0)],
+        "one hatch, one label (#3296)"
+    );
     let arrived = click + 9.0;
     release.store(true, Ordering::Relaxed);
     follow_until_let_go(&mut app, Some(arrived));
