@@ -681,6 +681,12 @@ fn a_check_tile_is_never_paired_at_once() {
     assert!(rows >= 2, "{rows} rows");
     assert_eq!(right(&out), before, "the tile kept its width");
     assert!(crate::app::stations::marked(&out, &kept, violet));
+    // A tile whose station listens says so beside the station's mark
+    // (Vernon 368 on #3304).
+    app.stands.pairing.tiles[0].state = State::Listening(0);
+    let out = drawn(&mut app);
+    let listening = format!("{long} is listening.");
+    assert!(crate::app::stations::marked(&out, &listening, violet));
 }
 
 /// Every station's microphone is offered to Find: no station is
