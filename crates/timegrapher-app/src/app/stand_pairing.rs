@@ -774,7 +774,9 @@ impl TimegrapherApp {
         let pal = *theme::pal(ui);
         let t = &self.stands.pairing.tiles[k];
         let quiet = |ui: &mut egui::Ui, words: &str| {
-            ui.label(RichText::new(words).size(13.0).color(pal.text_secondary));
+            ui.add(
+                egui::Label::new(RichText::new(words).size(13.0).color(pal.text_secondary)).wrap(),
+            );
         };
         // A Find that left microphones out says so under what it heard,
         // so a pair to a neighbouring microphone is never silent (#3307).
@@ -787,44 +789,44 @@ impl TimegrapherApp {
         let mut act = None;
         match &t.state {
             State::Ready => match t.check {
-                Some(i) => quiet(
-                    ui,
-                    &format!("Kept by {}. Find Pairs checks it.", self.station_title(i)),
-                ),
+                Some(i) => {
+                    ui.horizontal_top(|ui| {
+                        super::stations::mark(ui, self.station_mark(i));
+                        let kept =
+                            format!("Kept by {}. Find Pairs checks it.", self.station_title(i));
+                        quiet(ui, &kept);
+                    });
+                }
                 None => quiet(ui, "Not paired yet."),
             },
             State::Finding if moving => quiet(ui, "Wiggling…"),
             State::Finding if self.stands.find.answered(&t.id) => quiet(ui, "Wiggled"),
             State::Finding => quiet(ui, "Waiting"),
             State::Listening(i) => {
-                quiet(ui, &format!("{} is listening.", self.station_title(*i)));
+                ui.horizontal_top(|ui| {
+                    super::stations::mark(ui, self.station_mark(*i));
+                    quiet(ui, &format!("{} is listening.", self.station_title(*i)));
+                });
                 if ui.add(theme::secondary(ui, "Stop and Find")).clicked() {
                     act = Some(Act::StopAndFind(*i, k));
                 }
             }
             State::Heard(Heard::On(mic)) => {
-                let (name, icon, colour, words) = match mic {
+                let (name, tape, words) = match mic {
                     Mic::Station(i) => (
                         self.station_title(*i),
-                        theme::Icon::ServoStand,
-                        self.station_colour(ui, *i),
+                        self.station_tape(*i),
                         self.mic_label(*i),
                     ),
                     Mic::Free(_) => {
                         let (name, tape) = new_names
                             .next()
                             .unwrap_or(("New Station".into(), Tape::ALL[0]));
-                        (
-                            name,
-                            theme::Icon::ServoStand,
-                            super::stations::tape(ui, tape),
-                            self.mic_name(mic),
-                        )
+                        (name, tape, self.mic_name(mic))
                     }
                 };
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
-                    crate::icons::draw(ui.painter(), r, icon, colour);
+                    super::stations::mark(ui, (theme::Icon::ServoStand, tape));
                     ui.label(RichText::new(name).font(theme::semibold(14.0)));
                 });
                 quiet(ui, &words);

@@ -886,6 +886,41 @@ fn the_confirm_sheet_asks_three_things_and_no_opens_set_up() {
     for w in &want {
         assert!(words.contains(w), "{w} not in {words:?}");
     }
+    // The question names one station: its mark before it (#3225).
+    let colour = crate::app::stations::tape_in(app.station_tape(station));
+    assert!(
+        crate::app::stations::marked(&out, &want[0], colour),
+        "no station mark before the question"
+    );
+    // A long name the user gave wraps beside the mark, inside the sheet
+    // (Hugh 204 on #3304).
+    let short = app.stations[station].name.clone();
+    let long = "Weishi QC bench, left end of the second shelf";
+    app.stations[station].name = long.into();
+    let mut long_out = None;
+    for _ in 0..2 {
+        long_out = Some(ctx.run(crate::app::tests::screen(), |ctx| {
+            app.stand_confirm_dialog(ctx)
+        }));
+    }
+    let long_out = long_out.unwrap();
+    let q = format!("Does {long}'s stand match its drawing?");
+    let (rows, width) = (long_out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == q => {
+                Some((t.galley.rows.len(), t.galley.rect.width()))
+            }
+            _ => None,
+        })
+        .expect("the long question");
+    assert!(rows >= 2 && width <= CONFIRM_W, "{rows} rows, {width} wide");
+    assert!(crate::app::stations::marked(&long_out, &q, colour));
+    app.stations[station].name = short;
+    for _ in 0..2 {
+        let _ = ctx.run(crate::app::tests::screen(), |ctx| {
+            app.stand_confirm_dialog(ctx)
+        });
+    }
     let no = (out.shapes.iter())
         .find_map(|c| match &c.shape {
             egui::Shape::Text(t) if t.galley.text() == "No, Open Set Up" => {

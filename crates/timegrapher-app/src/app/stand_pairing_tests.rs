@@ -813,6 +813,52 @@ fn a_check_tile_is_never_paired_at_once() {
         text.contains("Find which microphone hears Station 1's stand?"),
         "{text}"
     );
+    // The line naming its station has the station's mark (#3225).
+    app.stations[0].colour = Some(crate::settings::Tape::Violet);
+    let ctx = themed();
+    let _ = ctx.run(wide(), |ctx| app.pairing_screen(ctx));
+    let out = ctx.run(wide(), |ctx| app.pairing_screen(ctx));
+    let violet = crate::app::stations::tape_in(crate::settings::Tape::Violet);
+    let kept = "Kept by Station 1. Find Pairs checks it.";
+    assert!(crate::app::stations::marked(&out, kept, violet));
+    // At 800 wide a long name wraps beside the mark, and the tile keeps
+    // its width (Hugh 204 on #3304).
+    let narrow = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(800.0, 600.0),
+        )),
+        ..Default::default()
+    };
+    let drawn = |app: &mut TimegrapherApp| {
+        let _ = ctx.run(narrow.clone(), |ctx| app.pairing_screen(ctx));
+        ctx.run(narrow.clone(), |ctx| app.pairing_screen(ctx))
+    };
+    let right = |out: &egui::FullOutput| {
+        (out.shapes.iter())
+            .map(|c| c.shape.visual_bounding_rect().right())
+            .fold(f32::MIN, f32::max)
+    };
+    let before = right(&drawn(&mut app));
+    let long = "Weishi QC bench, left end of the second shelf";
+    app.stations[0].name = long.into();
+    let out = drawn(&mut app);
+    let kept = format!("Kept by {long}. Find Pairs checks it.");
+    let rows = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == kept => Some(t.galley.rows.len()),
+            _ => None,
+        })
+        .expect("the long line");
+    assert!(rows >= 2, "{rows} rows");
+    assert_eq!(right(&out), before, "the tile kept its width");
+    assert!(crate::app::stations::marked(&out, &kept, violet));
+    // A tile whose station listens says so beside the station's mark
+    // (Vernon 368 on #3304).
+    app.stands.pairing.tiles[0].state = State::Listening(0);
+    let out = drawn(&mut app);
+    let listening = format!("{long} is listening.");
+    assert!(crate::app::stations::marked(&out, &listening, violet));
 }
 
 /// Every station's microphone is offered to Find: no station is
