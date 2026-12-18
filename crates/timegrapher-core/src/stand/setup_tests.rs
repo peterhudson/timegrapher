@@ -623,32 +623,58 @@ fn each_tap_step_turns_its_degrees() {
     }
 }
 
-/// Norm 253 on #3308: a servo that stops a count short of every goal
-/// still turns ten 0.1° taps most of 1°, as each tap carries what the
-/// one before didn't turn; and no tap asks for more than two steps.
+/// Norm 253 on #3308 and #3319: a servo that stops a count or two short
+/// of every goal still turns ten 0.1° taps most of 1°, as each tap carries
+/// what the ones before didn't turn, at most HOLD_OWED_DEG; no tap asks
+/// further than its step and that, and the taps turn no more in all than
+/// they asked for.
 #[test]
 fn small_taps_carry_what_the_servo_did_not_turn() {
-    let p = scratch("tap-short");
+    let counts = crate::stand::geometry::counts_of;
+    for short in [2, 1] {
+        let p = scratch(&format!("tap-short-{short}"));
+        let (bus, mut s) = set_up([2048, 2048], &p);
+        s.keep_roles(PROTOTYPE).unwrap();
+        bus.bus().set_short(HIGH, short);
+        let start = position(&bus, HIGH);
+        let from = goals(&bus, HIGH).len();
+        for _ in 0..10 {
+            tap(&mut s, 0.1);
+        }
+        let turned = position(&bus, HIGH).abs_diff(start);
+        assert!(turned >= 8, "short {short}: turned {turned} counts");
+        assert!(
+            f64::from(turned) <= counts(1.0) + 1.0,
+            "short {short}: turned {turned} counts"
+        );
+        let most = counts(0.1 + HOLD_OWED_DEG) + 1.0;
+        // Each move writes its goal where the servo reads first, then the goal.
+        let sent = goals(&bus, HIGH)[from..].to_vec();
+        for pair in sent.chunks(2).filter(|c| c.len() == 2) {
+            let ask = f64::from(pair[1].abs_diff(pair[0]));
+            assert!(
+                ask <= most,
+                "short {short}: a tap asked {ask} counts, past {most}: {sent:?}"
+            );
+        }
+    }
+}
+
+/// Norm 253 on #3319: before Match, a 10° tap that falls short and then
+/// another 10° tap the same way: the second carries at most HOLD_OWED_DEG,
+/// so it stays inside the most a servo not set up may jog, and moves.
+#[test]
+fn a_second_big_tap_after_a_short_one_is_not_refused() {
+    let p = scratch("tap-big-short");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    bus.bus().set_short(HIGH, 1);
-    let start = position(&bus, HIGH);
-    let from = goals(&bus, HIGH).len();
-    for _ in 0..10 {
-        tap(&mut s, 0.1);
-    }
-    let turned = position(&bus, HIGH).abs_diff(start);
-    assert!(turned >= 8, "turned {turned} counts");
-    let most = crate::stand::geometry::counts_of(0.2).round();
-    // Each move writes its goal where the servo reads first, then the goal.
-    let sent = goals(&bus, HIGH)[from..].to_vec();
-    for pair in sent.chunks(2).filter(|c| c.len() == 2) {
-        let ask = f64::from(pair[1].abs_diff(pair[0]));
-        assert!(
-            ask <= most,
-            "a tap asked {ask} counts, past {most}: {sent:?}"
-        );
-    }
+    // Short by about 8.8°, so the first tap leaves most of its 10° owed.
+    bus.bus().set_short(HIGH, 100);
+    tap(&mut s, 10.0);
+    let before = position(&bus, HIGH);
+    s.hold(Role::Rotation, 10.0, &AtomicBool::new(true))
+        .expect("the second tap is not refused");
+    assert_ne!(position(&bus, HIGH), before, "the second tap moved");
 }
 
 /// Norm 253 on #3308: what a tap didn't turn is dropped when the next

@@ -924,7 +924,7 @@ const PAD_BUTTON_H: f32 = 32.0;
 
 /// The words under the jog pad.
 const PAD_KEYS_WORDS: &str =
-    "Tap to move a step, hold to keep moving. Arrow keys too; Space stops.";
+    "Tap to move a step, hold to keep moving. Keys: ← → turn, ↑ ↓ tilt, Space stops.";
 
 /// The jog pad (#3308): each row of `jogs` with its name above its two
 /// buttons, the Step picker, and the keys; the arrow keys of those roles

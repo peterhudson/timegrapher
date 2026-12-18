@@ -85,10 +85,11 @@ const STOP_POLL: Duration = Duration::from_millis(10);
 /// The degrees one tick of a held jog turns.
 pub const HOLD_TICK_DEG: f64 = HOLD_DEG_PER_S * HOLD_TICK.as_secs_f64();
 
-// Every tap step and a held tick each stay inside the most a servo not
-// set up may jog at once; the steps go smallest first.
+// Every tap step and a held tick, each with the most it carries, stay
+// inside the most a servo not set up may jog at once; the steps go
+// smallest first.
 const _: () = assert!(JOG_STEPS_DEG[0] < JOG_STEPS_DEG[1] && JOG_STEPS_DEG[1] < JOG_STEPS_DEG[2]);
-const _: () = assert!(JOG_STEPS_DEG[2] <= super::bench::MAX_UNSET_JOG_DEG);
+const _: () = assert!(JOG_STEPS_DEG[2] + HOLD_OWED_DEG <= super::bench::MAX_UNSET_JOG_DEG);
 const _: () = assert!(HOLD_TICK_DEG <= super::bench::MAX_UNSET_JOG_DEG);
 
 /// What a Which Motor picture shows the servo that just moved do, as
@@ -240,8 +241,8 @@ pub struct SetUp {
     /// back at ([`Bench::nudge`], #3256).
     shown_home: Option<(u8, u16)>,
     /// The last tap's role and step, and what it asked for and the servo
-    /// hasn't turned yet: the next tap the same way and size asks for that
-    /// too (Norm 253 on #3308).
+    /// hasn't turned yet, at most [`HOLD_OWED_DEG`]: the next tap the same
+    /// way and size asks for that too (Norm 253 on #3308).
     tap_owed: Option<(Role, f64, f64)>,
 }
 
@@ -469,12 +470,13 @@ impl SetUp {
         mut seen: impl FnMut(&mut SetUp),
     ) -> Result<(), String> {
         // A tap carries what the last tap the same way and size didn't
-        // turn, at most a step (Norm 253 on #3308).
+        // turn, at most HOLD_OWED_DEG, as a held tick does (Norm 253 on
+        // #3319).
         let owed = match self.tap_owed.take() {
             Some((r, step, deg)) if r == role && step == step_deg => deg,
             _ => 0.0,
         };
-        let (moved, owed) = self.jog_owed(role, step_deg, owed, step_deg.abs())?;
+        let (moved, owed) = self.jog_owed(role, step_deg, owed, HOLD_OWED_DEG)?;
         self.tap_owed = Some((role, step_deg, owed));
         seen(self);
         let pressed = Instant::now();

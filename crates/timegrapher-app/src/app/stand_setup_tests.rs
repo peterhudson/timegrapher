@@ -669,7 +669,7 @@ fn each_step_says_what_to_do() {
             "0.1°",
             "1°",
             "10°",
-            "Tap to move a step, hold to keep moving. Arrow keys too; Space stops.",
+            "Tap to move a step, hold to keep moving. Keys: ← → turn, ↑ ↓ tilt, Space stops.",
             "For a perfect match, lay a phone level on the cradle.",
             "It Looks Like This",
         ],

@@ -2800,12 +2800,12 @@ same wherever Set Up jogs (Match, a stand outside its limits, Teach):
 clamp" with **Clamp Away From You** and **Clamp Toward You** (Teach names
 its rows Rotation and Tilt, with − and +), a **Step** picker `0.1° | 1° |
 10°` (1° until one is picked; kept while the app runs), and "Tap to move a
-step, hold to keep moving. Arrow keys too; Space stops." A tap moves the
+step, hold to keep moving. Keys: ← → turn, ↑ ↓ tilt, Space stops." A tap moves the
 step; a hold keeps moving at 10°/s until let go (← and → the rotation, ↑
 and ↓ the tilt). What a tap asks for and the servo doesn't turn (a 0.1°
 tap is about one count, and a servo can stop a count short) carries into
-the next tap the same way and size, at most a step, so ten 0.1° taps turn
-1° (Norm 253 on #3308). Under the drawing: "For a
+the next tap the same way and size, at most 1° (as a held tick), so ten 0.1° taps turn
+1° (Norm 253 on #3308 and #3319). Under the drawing: "For a
 perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam
 lies where the reference limits want it (the rotation's at +191.25°,
