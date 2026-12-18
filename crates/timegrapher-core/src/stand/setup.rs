@@ -249,10 +249,21 @@ pub struct SetUp {
     /// The servo Which Motor last turned and the count its wiggles aim
     /// back at ([`Bench::nudge`], #3256).
     shown_home: Option<(u8, u16)>,
-    /// The last tap's role and step, and what it asked for and the servo
-    /// hasn't turned yet, at most [`HOLD_OWED_DEG`]: the next tap the same
-    /// way and size asks for that too (Norm 253 on #3308).
-    tap_owed: Option<(Role, f64, f64)>,
+    /// What the last tap asked for and the servo hasn't turned yet: the
+    /// next tap carries it only the same way and size, on the same servo,
+    /// still where that tap left it (Norm 253 on #3308, Vernon 373 on
+    /// #3319).
+    tap_owed: Option<TapOwed>,
+}
+
+/// The last tap: its role, its signed step, its servo's bus ID and the
+/// count that servo read after it, and what it didn't turn, degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TapOwed {
+    role: Role,
+    step_deg: f64,
+    at: (u8, u16),
+    deg: f64,
 }
 
 impl SetUp {
@@ -481,12 +492,22 @@ impl SetUp {
         // A tap carries what the last tap the same way and size didn't
         // turn, at most HOLD_OWED_DEG, as a held tick does (Norm 253 on
         // #3319).
-        let owed = match self.tap_owed.take() {
-            Some((r, step, deg)) if r == role && step == step_deg => deg,
+        // Only on the same servo, still where that tap left it: Which
+        // Motor, Match and every other move start the carry again.
+        let last = self.tap_owed.take();
+        let id = self.bus_id(role)?;
+        let here = (id, self.bench.raw(id)?);
+        let owed = match last {
+            Some(t) if t.role == role && t.step_deg == step_deg && t.at == here => t.deg,
             _ => 0.0,
         };
-        let (moved, owed) = self.jog_owed(role, step_deg, owed, HOLD_OWED_DEG)?;
-        self.tap_owed = Some((role, step_deg, owed));
+        let (moved, deg) = self.jog_owed(role, step_deg, owed, HOLD_OWED_DEG)?;
+        self.tap_owed = Some(TapOwed {
+            role,
+            step_deg,
+            at: (id, self.bench.raw(id)?),
+            deg,
+        });
         seen(self);
         let pressed = Instant::now();
         while pressed.elapsed() < HOLD_DELAY {

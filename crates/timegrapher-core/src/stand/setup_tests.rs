@@ -704,6 +704,103 @@ fn a_taps_carry_is_dropped_when_the_way_or_the_step_changes() {
     }
 }
 
+/// The goals sent to servo `id` by `run`, as each move's step in counts.
+fn asked(bus: &SharedSim, id: u8, run: impl FnOnce()) -> Vec<u16> {
+    let from = goals(bus, id).len();
+    run();
+    // Each move writes its goal where the servo reads first, then the goal.
+    (goals(bus, id)[from..].chunks(2))
+        .filter(|c| c.len() == 2)
+        .map(|c| c[1].abs_diff(c[0]))
+        .collect()
+}
+
+/// Three 0.1° rotation taps on servo 2 (the rotation), stopping 2 counts
+/// short, so each leaves a carry.
+fn short_taps() -> (SharedSim, SetUp) {
+    let p = scratch(&format!(
+        "carry-{}",
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    bus.bus().set_short(HIGH, 2);
+    for _ in 0..3 {
+        tap(&mut s, 0.1);
+    }
+    (bus, s)
+}
+
+static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Vernon 373 on #3319: a tap's carry stays with its servo where the tap
+/// left it. After Which Motor swaps the roles, after Match, on the other
+/// role, and after a hold, the next 0.1° tap asks one count only.
+#[test]
+fn a_taps_carry_stays_with_its_servo_where_it_left_it() {
+    let one = crate::stand::geometry::counts_of(0.1).round() as u16;
+    // Which Motor answered again with the roles swapped.
+    let (bus, mut s) = short_taps();
+    s.keep_roles(Roles {
+        rotation: LOW,
+        tilt: HIGH,
+    })
+    .unwrap();
+    assert_eq!(
+        asked(&bus, LOW, || tap(&mut s, 0.1)),
+        vec![one],
+        "after the swap"
+    );
+    // It Looks Like This.
+    let (bus, mut s) = short_taps();
+    s.matched().unwrap();
+    assert_eq!(
+        asked(&bus, HIGH, || tap(&mut s, 0.1)),
+        vec![one],
+        "after Match"
+    );
+    // The other role.
+    let (bus, mut s) = short_taps();
+    let tilt = asked(&bus, LOW, || {
+        s.hold(Role::Tilt, 0.1, &AtomicBool::new(true)).unwrap()
+    });
+    assert_eq!(tilt, vec![one], "the tilt");
+    // A hold.
+    let (bus, mut s) = short_taps();
+    let start = position(&bus, HIGH);
+    let (stop, let_go) = let_go_when(
+        &bus,
+        HIGH,
+        move |at| at > start + 2 * tick(),
+        Duration::ZERO,
+    );
+    s.hold(Role::Rotation, 0.1, &stop).unwrap();
+    let_go.join().unwrap();
+    assert_eq!(
+        asked(&bus, HIGH, || tap(&mut s, 0.1)),
+        vec![one],
+        "after a hold"
+    );
+}
+
+/// Norm 222 on #3221: a held jog's ticks carry what the servo didn't
+/// turn, so on a servo that stops short by more than a tick's counts the
+/// hold still turns it.
+#[test]
+fn a_held_jog_turns_a_servo_short_by_more_than_a_tick() {
+    let p = scratch("hold-short-tick");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    bus.bus().set_short(HIGH, tick() + 4);
+    let start = position(&bus, HIGH);
+    let (stop, let_go) = let_go_when(&bus, HIGH, move |at| at > start + 4, Duration::ZERO);
+    s.hold(Role::Rotation, 0.1, &stop).unwrap();
+    let_go.join().unwrap();
+    let moved = position(&bus, HIGH).abs_diff(start);
+    assert!(moved > 4, "moved {moved} counts");
+}
+
 /// A Set Up whose stand is kept with the tilt (bus ID 1) set up: zero on
 /// count 2048, rising counts toward you, limits ±95°, and the tilt
 /// sagging `sag` counts each time its torque goes off.
