@@ -719,9 +719,6 @@ impl TimegrapherApp {
         // The Stand pane reads its pose again from the new Set Up (Norm
         // 248 on #3290).
         self.stands.pane_pose = None;
-        if set_up {
-            self.stand_motion(id).set_lost(false);
-        }
     }
 
     /// Set Up, over the whole window, while open.

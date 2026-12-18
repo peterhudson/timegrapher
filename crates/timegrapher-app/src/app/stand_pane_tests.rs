@@ -241,3 +241,28 @@ fn set_up_is_refused_while_the_e_stop_holds_the_stand() {
     app.set_up_stand(&ctx, i);
     assert!(app.stands.setup.is_none(), "Set Up didn't open");
 }
+
+/// The pane's pose is kept for its stand: two stations, each with its
+/// own stand, the same position on show, and the second station shown,
+/// the pane reads the second stand's pose, not the first's (Vernon 360
+/// on #3290).
+#[test]
+fn the_panes_pose_follows_the_stand_on_show() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.station_mut().stand = Some(sim_stand(1));
+    let here = super::position::Position::CrownUp;
+    app.set_position(here);
+    let first = StandPose {
+        tilt_deg: 90.0,
+        rotation_deg: 0.0,
+    };
+    app.stands.pane_pose = Some((sim_stand(1), here, Some(first)));
+    assert_eq!(app.stand_pane_pose(), Some(first), "kept for its stand");
+    app.show_bench(1);
+    app.station_mut().stand = Some(sim_stand(2));
+    app.set_position(here);
+    // Stand B has no Set Up kept here, so no pose of its own.
+    assert_eq!(app.stand_pane_pose(), None);
+}

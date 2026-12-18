@@ -281,8 +281,9 @@ impl TimegrapherApp {
     }
 
     /// A compact card's code for the position shown, beside the picture
-    /// `pic`, set smaller where it is wider than the room, so a 45° stop's
-    /// longer code ("10H30") fits whole. Typed angles, which have no code
+    /// `pic`, a word a line where it is wider than the room, and set
+    /// smaller only where a word is still wider, so a 45° stop's longer
+    /// code ("10H30", "10:30 Down") fits whole. Typed angles, which have no code
     /// and no picture, give their name in both rooms, folding as it needs
     /// (Hugh 180).
     fn position_code_compact(&self, ui: &egui::Ui, rows: &CardRows, pic: egui::Rect) {
@@ -303,22 +304,32 @@ impl TimegrapherApp {
         let x = pic.right() + 8.0;
         let room = rows.figure.right() - x;
         let code = here.code_in(self.position_names);
-        let wide = painter
-            .layout_no_wrap(code.to_string(), theme::semibold(20.0), pal.text)
-            .size()
-            .x;
-        let size = if wide > room {
-            20.0 * room / wide
+        // Hour Down's code is words, "10:30 Down": a line each where they
+        // don't fit on one, at full size (#3137, Hugh 200 on #3290); set
+        // smaller only where a word is still wider or the lines too tall.
+        let laid = |pt: f32| painter.layout(code.to_string(), theme::semibold(pt), pal.text, room);
+        let widest = code
+            .split(' ')
+            .map(|w| {
+                painter
+                    .layout_no_wrap(w.to_string(), theme::semibold(20.0), pal.text)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max);
+        let full = laid(20.0);
+        let shrink = (room / widest)
+            .min(rows.figure.height() / full.size().y)
+            .min(1.0);
+        let galley = if shrink < 1.0 {
+            laid(20.0 * shrink)
         } else {
-            20.0
+            full
         };
-        painter.with_clip_rect(rows.figure).text(
-            egui::pos2(x, pic.center().y),
-            egui::Align2::LEFT_CENTER,
-            code,
-            theme::semibold(size),
-            pal.text,
-        );
+        let at = egui::pos2(x, pic.center().y - galley.size().y / 2.0);
+        painter
+            .with_clip_rect(rows.figure)
+            .galley(at, galley, pal.text);
     }
 
     /// The card's caption in `rect`, with its 6 | 10 switch and help at

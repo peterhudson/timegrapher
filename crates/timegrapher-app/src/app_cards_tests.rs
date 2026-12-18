@@ -2544,3 +2544,199 @@ fn the_e_stop_drops_a_waiting_step() {
     let _ = ctx.run(at(20.0, Vec::new()), |ctx| app.panels(ctx));
     assert_eq!(app.bench.take.position, Position::DialUp);
 }
+
+/// One frame at `time` with `events`, its texts and their rects, in
+/// the order drawn.
+fn timed_texts(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    time: f64,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Rect)> {
+    let input = egui::RawInput {
+        time: Some(time),
+        events,
+        ..screen()
+    };
+    let out = ctx.run(input, |ctx| app.panels(ctx));
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A click at `at`: the pointer there, pressed and let go.
+fn click_events(at: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(at), button(true), button(false)]
+}
+
+/// The cursor's keys are Cmd + arrows and a plain Enter alone: a plain →
+/// steps no cursor, and Shift + Enter sets no pick (Vernon 360 on
+/// #3290). Plain arrows are other panes' keys.
+#[test]
+fn plain_arrows_and_shift_enter_leave_the_cursor_alone() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    app.set_position(Position::DialUp);
+    let at = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+        time: Some(time),
+        events,
+        ..screen()
+    };
+    let key = |k, m| key_frame(k, m).events;
+    let _ = ctx.run(at(10.0, Vec::new()), |ctx| app.panels(ctx));
+    let plain = key(egui::Key::ArrowRight, egui::Modifiers::NONE);
+    let _ = ctx.run(at(10.0, plain), |ctx| app.panels(ctx));
+    assert_eq!(app.bench.test.cursor, None, "a plain → steps nothing");
+    let cmd_right = key(egui::Key::ArrowRight, egui::Modifiers::COMMAND);
+    let _ = ctx.run(at(10.1, cmd_right), |ctx| app.panels(ctx));
+    assert!(app.bench.test.cursor.is_some());
+    let shift_enter = key(egui::Key::Enter, egui::Modifiers::SHIFT);
+    let _ = ctx.run(at(10.2, shift_enter), |ctx| app.panels(ctx));
+    assert_eq!(app.bench.take.position, Position::DialUp, "Shift + Enter");
+    assert!(app.bench.test.cursor.is_some(), "still waiting");
+}
+
+/// The 6 | 10 switch drops the cursor: at 10, stepped to 1:30 Up, then
+/// switched to 6, nothing is set when the wait would have ended (Vernon
+/// 360 on #3290).
+#[test]
+fn the_six_ten_switch_drops_the_cursor() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    app.bench.test.ten_positions = true;
+    app.set_position(Position::CrownRight);
+    let _ = timed_texts(&mut app, &ctx, 10.0, Vec::new());
+    let cmd_right = key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND).events;
+    let texts = timed_texts(&mut app, &ctx, 10.0, cmd_right);
+    assert_eq!(app.bench.test.cursor.map(|c| c.at), Some(Position::Up1h30));
+    let ten = (texts.iter())
+        .find(|(t, _)| t == "10")
+        .map(|(_, r)| *r)
+        .expect("the switch's 10");
+    let six = (texts.iter())
+        .filter(|(t, r)| t == "6" && (r.center().y - ten.center().y).abs() < 2.0)
+        .map(|(_, r)| r.center())
+        .next()
+        .expect("the switch's 6");
+    let _ = timed_texts(&mut app, &ctx, 10.2, click_events(six));
+    assert!(!app.bench.test.ten_positions, "switched to 6");
+    assert_eq!(app.bench.test.cursor, None);
+    let _ = timed_texts(&mut app, &ctx, 12.0, Vec::new());
+    assert_eq!(app.bench.take.position, Position::CrownRight);
+    assert!(!app.bench.test.ten_positions, "still at 6");
+}
+
+/// A pick from the menu drops the cursor: stepped to Dial Down, then
+/// Crown Left picked from the menu, Crown Left is set at once and is
+/// still the position when the wait would have ended, so a stand turns
+/// once (Vernon 360 on #3290).
+#[test]
+fn a_menu_pick_drops_the_cursor() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    app.set_position(Position::DialUp);
+    let names = app.position_names;
+    let _ = timed_texts(&mut app, &ctx, 10.0, Vec::new());
+    let cmd_right = key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND).events;
+    let texts = timed_texts(&mut app, &ctx, 10.0, cmd_right);
+    assert_eq!(
+        app.bench.test.cursor.map(|c| c.at),
+        Some(Position::DialDown)
+    );
+    // The cards are drawn before the panes; the menu names the cursor.
+    let menu = (texts.iter())
+        .take_while(|(t, _)| t != "Paper Strip")
+        .filter(|(t, _)| *t == Position::DialDown.name_in(names))
+        .map(|(_, r)| r.center())
+        .last()
+        .expect("the menu");
+    let _ = timed_texts(&mut app, &ctx, 10.1, click_events(menu));
+    let texts = timed_texts(&mut app, &ctx, 10.2, Vec::new());
+    let item = (texts.iter())
+        .filter(|(t, _)| *t == Position::CrownLeft.label_in(names))
+        .map(|(_, r)| r.center())
+        .next_back()
+        .expect("the menu's Crown Left");
+    let _ = timed_texts(&mut app, &ctx, 10.3, click_events(item));
+    assert_eq!(app.bench.take.position, Position::CrownLeft, "set at once");
+    assert_eq!(app.bench.test.cursor, None);
+    let _ = timed_texts(&mut app, &ctx, 12.0, Vec::new());
+    assert_eq!(app.bench.take.position, Position::CrownLeft);
+}
+
+/// With a 45° stop on show and the switch at 6, the card offers ten, and
+/// the cursor steps in the ten order: from 4:30 Up, Cmd + → goes to
+/// Crown Left (Vernon 360 on #3290).
+#[test]
+fn the_cursor_steps_the_ten_while_a_45_degree_stop_is_on_show() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    app.set_position(Position::Up4h30);
+    app.bench.test.ten_positions = false;
+    let _ = ctx.run(screen(), |ctx| app.panels(ctx));
+    let cmd_right = key_frame(egui::Key::ArrowRight, egui::Modifiers::COMMAND);
+    let _ = ctx.run(cmd_right, |ctx| app.panels(ctx));
+    assert_eq!(
+        app.bench.test.cursor.map(|c| c.at),
+        Some(Position::CrownLeft)
+    );
+}
+
+/// On a compact card in Hour Down, the position beside the picture
+/// wraps by word, as #3254 drew it: "10:30" over "Down", each word whole,
+/// never shrunk onto one line (Hugh 200 on #3290). Beside the compact
+/// picture there are 32 points, so the words are set smaller to fit, but
+/// half as large again as one line would be.
+#[test]
+fn the_compact_cards_hour_down_name_wraps_by_word() {
+    use timegrapher_core::position_names::PositionNames;
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.position_names = PositionNames::HourDown;
+    let p = Position::offered(true)
+        .iter()
+        .copied()
+        .find(|p| p.code_in(PositionNames::HourDown) == "10:30 Down")
+        .expect("10:30 Down");
+    app.set_position(p);
+    let mut drawn = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| app.panels(ctx));
+        drawn = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "10:30 Down" => Some((
+                    (t.galley.rows.iter())
+                        .map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>())
+                        .map(|r| r.trim().to_string())
+                        .collect::<Vec<_>>(),
+                    t.galley.job.sections[0].format.font_id.size,
+                )),
+                _ => None,
+            })
+            .collect();
+    }
+    // The picker's menu names it too, on one line at the menu's size.
+    let (_, size) = (drawn.iter())
+        .find(|(rows, _)| *rows == ["10:30", "Down"])
+        .unwrap_or_else(|| panic!("a word a line: {drawn:?}"));
+    assert!(*size >= 8.0, "{drawn:?}");
+}
