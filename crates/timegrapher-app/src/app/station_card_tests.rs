@@ -294,6 +294,30 @@ fn a_name_not_free_goes_back_when_its_edit_ends() {
     assert_eq!(typed(&mut app, "Station 2"), "Station 1");
     assert_eq!(typed(&mut app, "This station"), "Station 1");
     assert_eq!(typed(&mut app, "Bench"), "Bench");
+    // An edit left by another tab, then Settings closed, ends too (Hugh
+    // 202): "Station 2" typed over Bench, no Enter.
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let name = placed(&out, "Bench")[0];
+    click(
+        &mut app,
+        &ctx,
+        egui::pos2(name.right() + 13.0, name.center().y),
+        size,
+    );
+    let _ = ctx.run(
+        sized(size.0, size.1, vec![egui::Event::Text("Station 2".into())]),
+        |ctx| app.settings_window(ctx),
+    );
+    let general = placed(&settled(&mut app, &ctx, size.0, size.1), "General")[0];
+    click(&mut app, &ctx, general.center(), size);
+    assert_eq!(app.settings_tab, Some(Tab::General));
+    settled(&mut app, &ctx, size.0, size.1);
+    app.settings_tab = None;
+    settled(&mut app, &ctx, size.0, size.1);
+    assert_eq!(
+        [app.station_title(0), app.station_title(1)],
+        ["Bench", "Station 2"]
+    );
 }
 
 /// Removing a station leaves no station left empty shown by another's

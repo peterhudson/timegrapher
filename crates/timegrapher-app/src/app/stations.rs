@@ -134,6 +134,21 @@ impl TimegrapherApp {
             && !(0..self.stations.len()).any(|j| j != i && self.station_title(j) == title)
     }
 
+    /// End the station name edit `name_edit` keeps, unless its field is
+    /// still `focused`: a name not free goes back to the one it had when
+    /// the edit began (#3269). Run each frame, Settings open or not, so
+    /// an edit left by another tab or by closing Settings ends too.
+    pub(super) fn end_name_edit(&mut self, focused: impl Fn(egui::Id) -> bool) {
+        let Some((i, id, old)) = self.name_edit.take() else {
+            return;
+        };
+        if focused(id) {
+            self.name_edit = Some((i, id, old));
+        } else if i < self.stations.len() && !self.title_free(i, &self.station_title(i)) {
+            self.stations[i].name = old;
+        }
+    }
+
     /// Station `i`'s icon (#3225), picked by the app (#3258): the stand
     /// with servos once a stand is paired, else a mic stand.
     pub(super) fn station_icon(&self, i: usize) -> theme::Icon {
@@ -263,10 +278,11 @@ impl TimegrapherApp {
         if self.station_has_bench(i) || self.remove_refused().is_some() {
             return;
         }
+        self.end_name_edit(|_| false);
         applog::info(&format!("station removed: {}", self.station_title(i)));
-        // A station left empty keeps the number it is shown by, so none
-        // moves onto another's name (#3269).
-        for j in 0..self.stations.len() {
+        // A station after it left empty keeps the number it is shown by,
+        // so none moves onto another's name (#3269).
+        for j in i + 1..self.stations.len() {
             if self.stations[j].name.trim().is_empty() {
                 self.stations[j].name = self.station_title(j);
             }

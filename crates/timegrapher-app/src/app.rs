@@ -1677,6 +1677,9 @@ pub struct TimegrapherApp {
     /// Each station with no bench's microphone level, as last read for
     /// its card in Settings › Stations (#3240), by its microphone.
     idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
+    /// The station whose name is being edited, its field, and the name it
+    /// had when the edit began (#3269).
+    name_edit: Option<(usize, egui::Id, String)>,
     /// Each station card's live view while Settings › Stations is open
     /// (#3247).
     scopes: card_scope::CardScopes,
@@ -1869,6 +1872,7 @@ impl TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
             idle_levels: Default::default(),
+            name_edit: None,
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,

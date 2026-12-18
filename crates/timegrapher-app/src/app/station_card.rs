@@ -227,9 +227,8 @@ impl TimegrapherApp {
             true => w,
             false => text_w.min(w - PENCIL_GAP - PENCIL).max(0.0),
         };
-        // The name as it was when its edit began: put back once the edit
-        // ends on a name not free (#3269).
-        let was = id.with("name before");
+        // The name as it was when its edit began, kept for
+        // `end_name_edit` (#3269).
         let before = self.stations[i].name.clone();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -244,14 +243,9 @@ impl TimegrapherApp {
                         .desired_width(field_w),
                 )
                 .on_hover_text(NAME_HINT);
-            if r.has_focus() {
-                ui.data_mut(|d| {
-                    d.get_temp_mut_or(was, before);
-                });
-            } else if let Some(old) = ui.data_mut(|d| d.remove_temp::<String>(was)) {
-                if !self.title_free(i, &self.station_title(i)) {
-                    self.stations[i].name = old;
-                }
+            if r.has_focus() && self.name_edit.as_ref().map(|e| e.1) != Some(id) {
+                self.end_name_edit(|_| false);
+                self.name_edit = Some((i, id, before));
             }
             if editing {
                 return;
