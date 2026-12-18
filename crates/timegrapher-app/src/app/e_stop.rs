@@ -215,6 +215,7 @@ impl TimegrapherApp {
             if self.settles_now() {
                 self.bench.session.start_settle(now);
             }
+            self.mask_engine();
         }
         self.held_settling(Some(now));
     }
@@ -226,6 +227,7 @@ impl TimegrapherApp {
         let from = self.bench.test.e_stop_from.take();
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         self.mask_turn(from, now);
+        self.mask_engine();
     }
 
     /// Esc pressed (#3285): every servo stand on every station stops where
@@ -399,6 +401,8 @@ impl TimegrapherApp {
                 self.bench.take.rev.breaks += 1;
             }
         }
+        // The hold's open mask goes, the hold itself now masked (#3298).
+        self.mask_engine();
     }
 
     /// At All Clear at `now`: the settle a test or cycled visit held part
