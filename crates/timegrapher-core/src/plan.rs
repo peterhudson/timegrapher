@@ -23,33 +23,36 @@
 
 pub mod store;
 pub mod takes;
+pub mod until;
 pub mod words;
+
+pub use until::{
+    Read, Until, FALLEN_BY_DEFAULT_DEG, FULL_WIND_REF_H, MIN_VISITS_READ, POISE_SKIP_UNDER_DEG,
+    POISE_START_DEG, STEADY_AMPLITUDE_DEG_PER_H, STEADY_HALF_S, STEADY_RATE_PER_H,
+};
 
 use crate::full_wind::unix_of_utc;
 use crate::library::Take;
 use crate::session::Position;
 use serde::{Deserialize, Serialize};
 
-/// Hours from the wind at which a 24 Hours After step falls due, and a
-/// Hold a Position step held until 24 h after winding ends (Norm 175 on
-/// #3062, Q5): 24.0 h, timed from the wind.
+/// Hours from the wind at which a 24 Hours After step falls due (Norm
+/// 175 on #3062, Q5): 24.0 h, timed from the wind.
 pub(crate) const DUE_AFTER_WIND_H: f64 = 24.0;
 
 /// Unix seconds [`DUE_AFTER_WIND_H`] after the wind at `wound_unix`: the
-/// one rule for when a 24 Hours After step falls due and a hold until
-/// 24 h after winding ends.
+/// one rule for when a 24 Hours After step falls due.
 pub(crate) fn day_after_unix(wound_unix: f64) -> f64 {
     wound_unix + DUE_AFTER_WIND_H * 3600.0
 }
 
-/// How long a Hold a Position step may hold, hours, as the Edit Plan
-/// sheet offers them, before "until 24 h after winding" (#3062 spec,
-/// pick 1A: a set time, or until 24 h after winding).
-pub const HOLD_FOR_H: [f64; 5] = [1.0, 2.0, 4.0, 8.0, 12.0];
-
 /// The Dynamic Poise step's stop counts, the first the default: 8 stops
 /// 45° apart, 12 at 30°, 16 at 22.5° (#3062 spec, pick 3A).
 pub const POISE_STOPS: [u8; 3] = [8, 12, 16];
+
+/// The hours the Edit Plan sheet offers a one-position Cycle, before
+/// "until 24 h after winding".
+pub const HOLD_FOR_H: [f64; 5] = [1.0, 2.0, 4.0, 8.0, 12.0];
 
 /// The Positions Test step's two states of wind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,13 +65,18 @@ pub enum Wind {
     DayAfter,
 }
 
-/// Which positions a Run Down step runs in (#3062 spec, pick 2A).
+/// Which positions a Cycle step, or the Power Reserve pane's run, goes
+/// through (#3062 spec, pick 2A; #3272).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RunDownPositions {
-    /// The position the stand holds when the step starts, as today's
-    /// Power Reserve Test.
+    /// The position the stand holds when the run starts, as today's
+    /// Power Reserve Test. A plan's Cycle names its position instead
+    /// ([`RunDownPositions::One`]); a plan kept before #3272 may hold it.
     Current,
+    /// One position, by Witschi's code ([`Position::code`]): the stand
+    /// holds the watch there.
+    One(String),
     /// DU DD CD CL CU CR, one visit each, round and round.
     CycleSix,
     /// The Positions Test's own list, round and round.
@@ -79,16 +87,18 @@ pub enum RunDownPositions {
 }
 
 impl RunDownPositions {
-    /// The positions a run-down goes through, in order, round and round:
-    /// `current` alone for [`RunDownPositions::Current`], the six for
-    /// [`RunDownPositions::CycleSix`], `list` (the Positions Test's own
-    /// list) for [`RunDownPositions::CycleList`], and the chosen ones in
-    /// their order. The one place a choice becomes positions, for the
-    /// Power Reserve pane's Positions menu and a plan's Run Down step
-    /// alike; a code that names no position is left out.
+    /// The positions a run goes through, in order, round and round:
+    /// `current` alone for [`RunDownPositions::Current`], the one named,
+    /// the six for [`RunDownPositions::CycleSix`], `list` (the Positions
+    /// Test's own list) for [`RunDownPositions::CycleList`], and the
+    /// chosen ones in their order. The one place a choice becomes
+    /// positions, for the Power Reserve pane's Positions menu and a
+    /// plan's Cycle step alike; a code that names no position is left
+    /// out.
     pub fn positions(&self, current: Position, list: &[Position]) -> Vec<Position> {
         match self {
             RunDownPositions::Current => vec![current],
+            RunDownPositions::One(code) => Position::parse(code).into_iter().collect(),
             RunDownPositions::CycleSix => Position::ALL.to_vec(),
             RunDownPositions::CycleList => list.to_vec(),
             RunDownPositions::Chosen(codes) => {
@@ -96,29 +106,230 @@ impl RunDownPositions {
             }
         }
     }
+
+    fn check(&self) -> Result<(), String> {
+        let parse = |p: &String| {
+            Position::parse(p)
+                .map(|_| ())
+                .ok_or_else(|| format!("\"{p}\" is not a position"))
+        };
+        match self {
+            RunDownPositions::One(p) => parse(p),
+            RunDownPositions::Chosen(list) if list.is_empty() => {
+                Err("a cycle goes through at least one position".into())
+            }
+            RunDownPositions::Chosen(list) => list.iter().try_for_each(parse),
+            _ => Ok(()),
+        }
+    }
 }
 
-/// One step of a plan. Settle and Each Position are the Positions Test's
-/// own settings and are never copied into a plan.
+/// Each Position, seconds, where neither a plan step nor the user has
+/// set another: how long a position, or a poise stop, is read after its
+/// Settle ([`crate::take::SETTLE_S`]).
+pub const EACH_POSITION_S: f64 = 60.0;
+
+fn settle_default() -> f64 {
+    crate::take::SETTLE_S
+}
+
+fn each_default() -> f64 {
+    EACH_POSITION_S
+}
+
+/// One step of a plan (#3272). Every step keeps its own Settle and Each
+/// Position (`settle_s`, `each_s`; a Dynamic Poise's `each_s` is its time
+/// at each stop), copied from the app's when the step is added: a plan
+/// never reads the app's settings while it runs.
+///
+/// A plan kept before #3272 loads its Hold a Position steps as a Cycle of
+/// that one position, for their time or until 24 h after winding, and its
+/// Run Down steps as a Cycle until the watch stops; its steps take
+/// [`crate::take::SETTLE_S`] and [`EACH_POSITION_S`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    deny_unknown_fields,
+    from = "StepFile"
+)]
 pub enum Step {
     /// A Positions Test at full wind or 24 hours after.
-    PositionsTest { wind: Wind },
+    PositionsTest {
+        wind: Wind,
+        settle_s: f64,
+        each_s: f64,
+    },
     /// A Dynamic Poise test over `stops` upright stops ([`POISE_STOPS`]).
-    DynamicPoise { stops: u8 },
-    /// Hold `position` (Witschi's code) and listen, for `for_s` seconds,
-    /// or, with none, until [`DUE_AFTER_WIND_H`] after the wind.
+    DynamicPoise {
+        stops: u8,
+        settle_s: f64,
+        each_s: f64,
+    },
+    /// Turn the watch through `positions`, round and round, listening,
+    /// until `until`. `note` is what the plan shows while it waits for
+    /// Continue ([`Until::Continue`]).
+    Cycle {
+        positions: RunDownPositions,
+        until: Until,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        settle_s: f64,
+        each_s: f64,
+    },
+}
+
+/// A step as a plans file or a run file keeps it: today's kinds, and the
+/// two kinds kept before #3272, which load as a Cycle.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum StepFile {
+    PositionsTest {
+        wind: Wind,
+        #[serde(default = "settle_default")]
+        settle_s: f64,
+        #[serde(default = "each_default")]
+        each_s: f64,
+    },
+    DynamicPoise {
+        stops: u8,
+        #[serde(default = "settle_default")]
+        settle_s: f64,
+        #[serde(default = "each_default")]
+        each_s: f64,
+    },
+    Cycle {
+        positions: RunDownPositions,
+        until: Until,
+        #[serde(default)]
+        note: String,
+        settle_s: f64,
+        each_s: f64,
+    },
     HoldAPosition {
         position: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default)]
         for_s: Option<f64>,
     },
-    /// Listen until the watch stops. Steps after it never start.
-    RunDown { positions: RunDownPositions },
+    RunDown {
+        positions: RunDownPositions,
+    },
+}
+
+impl From<StepFile> for Step {
+    fn from(f: StepFile) -> Step {
+        match f {
+            StepFile::PositionsTest {
+                wind,
+                settle_s,
+                each_s,
+            } => Step::PositionsTest {
+                wind,
+                settle_s,
+                each_s,
+            },
+            StepFile::DynamicPoise {
+                stops,
+                settle_s,
+                each_s,
+            } => Step::DynamicPoise {
+                stops,
+                settle_s,
+                each_s,
+            },
+            StepFile::Cycle {
+                positions,
+                until,
+                note,
+                settle_s,
+                each_s,
+            } => Step::Cycle {
+                positions,
+                until,
+                note,
+                settle_s,
+                each_s,
+            },
+            StepFile::HoldAPosition { position, for_s } => Step::hold(&position, for_s),
+            StepFile::RunDown { positions } => Step::cycle(positions, Until::Stops),
+        }
+    }
 }
 
 impl Step {
+    /// A Positions Test at `wind`, with the default timings.
+    pub fn positions_test(wind: Wind) -> Step {
+        Step::PositionsTest {
+            wind,
+            settle_s: settle_default(),
+            each_s: each_default(),
+        }
+    }
+
+    /// A Dynamic Poise over `stops`, with the default timings.
+    pub fn dynamic_poise(stops: u8) -> Step {
+        Step::DynamicPoise {
+            stops,
+            settle_s: settle_default(),
+            each_s: each_default(),
+        }
+    }
+
+    /// A Cycle through `positions` until `until`, with no note and the
+    /// default timings.
+    pub fn cycle(positions: RunDownPositions, until: Until) -> Step {
+        Step::Cycle {
+            positions,
+            until,
+            note: String::new(),
+            settle_s: settle_default(),
+            each_s: each_default(),
+        }
+    }
+
+    /// A Cycle of the one position `position` (Witschi's code) for `for_s`
+    /// seconds, or, with none, until [`DUE_AFTER_WIND_H`] after the wind:
+    /// what a Hold a Position step kept before #3272 is.
+    pub fn hold(position: &str, for_s: Option<f64>) -> Step {
+        let until = match for_s {
+            Some(s) => Until::ForH { h: s / 3600.0 },
+            None => Until::HoursAfterWind {
+                h: DUE_AFTER_WIND_H,
+            },
+        };
+        Step::cycle(RunDownPositions::One(position.to_string()), until)
+    }
+
+    /// The step's Settle and Each Position (a Dynamic Poise's time at
+    /// each stop), seconds.
+    pub fn timings(&self) -> (f64, f64) {
+        match self {
+            Step::PositionsTest {
+                settle_s, each_s, ..
+            }
+            | Step::DynamicPoise {
+                settle_s, each_s, ..
+            }
+            | Step::Cycle {
+                settle_s, each_s, ..
+            } => (*settle_s, *each_s),
+        }
+    }
+
+    /// A Cycle's Until; none for the other steps.
+    pub fn until(&self) -> Option<Until> {
+        match self {
+            Step::Cycle { until, .. } => Some(*until),
+            _ => None,
+        }
+    }
+
+    /// Whether the step ends when the watch stops, so ends the plan: a
+    /// Cycle until it stops.
+    pub fn ends_on_stop(&self) -> bool {
+        self.until() == Some(Until::Stops)
+    }
+
     /// When the step falls due, Unix seconds, for a run wound at
     /// `wound_unix`: only a 24 Hours After step has a time of its own;
     /// every other step starts once the step before it ends.
@@ -132,61 +343,67 @@ impl Step {
         matches!(
             self,
             Step::PositionsTest {
-                wind: Wind::DayAfter
+                wind: Wind::DayAfter,
+                ..
             }
         )
     }
 
-    /// When a Hold a Position step begun at `began_unix` ends, Unix
-    /// seconds: after its time, or [`DUE_AFTER_WIND_H`] after the wind
-    /// (at once, if that has passed). None for the other steps, which end
-    /// when the app's test ends them.
-    pub(crate) fn hold_ends_unix(&self, began_unix: f64, wound_unix: f64) -> Option<f64> {
-        match self {
-            Step::HoldAPosition { for_s: Some(s), .. } => Some(began_unix + s),
-            Step::HoldAPosition { for_s: None, .. } => {
-                Some(day_after_unix(wound_unix).max(began_unix))
-            }
+    /// When a Cycle begun at `began_unix` ends by the clock, Unix
+    /// seconds: after its hours, or that many hours after the wind (at
+    /// once, if that has passed). None for the other steps and Untils,
+    /// which end when the watch's visits, the watch, the user or the
+    /// app's test ends them.
+    pub(crate) fn ends_unix(&self, began_unix: f64, wound_unix: f64) -> Option<f64> {
+        match self.until()? {
+            Until::ForH { h } => Some(began_unix + h * 3600.0),
+            Until::HoursAfterWind { h } => Some((wound_unix + h * 3600.0).max(began_unix)),
             _ => None,
         }
     }
 
-    /// The position a Hold a Position step holds.
+    /// The one position a Cycle holds, where it names one.
     pub fn held(&self) -> Option<Position> {
         match self {
-            Step::HoldAPosition { position, .. } => Position::parse(position),
+            Step::Cycle {
+                positions: RunDownPositions::One(p),
+                ..
+            } => Position::parse(p),
             _ => None,
         }
+    }
+
+    /// Whether the step holds one named position until a time, by the
+    /// clock: a Cycle of [`RunDownPositions::One`] for some hours, or
+    /// until hours after the wind, as a Hold a Position step was.
+    pub fn holds(&self) -> bool {
+        self.held().is_some()
+            && matches!(
+                self.until(),
+                Some(Until::ForH { .. } | Until::HoursAfterWind { .. })
+            )
     }
 
     fn check(&self) -> Result<(), String> {
+        let (settle_s, each_s) = self.timings();
+        if !(settle_s.is_finite() && settle_s >= 0.0) {
+            return Err(format!("a settle of {settle_s} s"));
+        }
+        if !(each_s.is_finite() && each_s > 0.0) {
+            return Err(format!(
+                "{each_s} s in each position: a time over 0 is needed"
+            ));
+        }
         match self {
             Step::PositionsTest { .. } => Ok(()),
-            Step::DynamicPoise { stops } if POISE_STOPS.contains(stops) => Ok(()),
-            Step::DynamicPoise { stops } => Err(format!("{stops} poise stops: 8, 12 or 16")),
-            Step::HoldAPosition { position, for_s } => {
-                Position::parse(position)
-                    .ok_or_else(|| format!("\"{position}\" is not a position"))?;
-                match for_s {
-                    Some(s) if !(s.is_finite() && *s > 0.0) => {
-                        Err(format!("hold for {s} s: a time over 0 is needed"))
-                    }
-                    _ => Ok(()),
-                }
-            }
-            Step::RunDown {
-                positions: RunDownPositions::Chosen(list),
+            Step::DynamicPoise { stops, .. } if POISE_STOPS.contains(stops) => Ok(()),
+            Step::DynamicPoise { stops, .. } => Err(format!("{stops} poise stops: 8, 12 or 16")),
+            Step::Cycle {
+                positions, until, ..
             } => {
-                if list.is_empty() {
-                    return Err("a run-down cycles at least one position".into());
-                }
-                list.iter().try_for_each(|p| {
-                    Position::parse(p)
-                        .map(|_| ())
-                        .ok_or_else(|| format!("\"{p}\" is not a position"))
-                })
+                positions.check()?;
+                until.check()
             }
-            Step::RunDown { .. } => Ok(()),
         }
     }
 }
@@ -201,13 +418,10 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Whether step `i` comes after a Run Down, so never starts: a
-    /// run-down ends when the watch stops.
+    /// Whether step `i` comes after a Cycle until it stops, so never
+    /// starts: the plan ends when the watch stops.
     pub(crate) fn never_starts(&self, i: usize) -> bool {
-        self.steps
-            .iter()
-            .take(i)
-            .any(|s| matches!(s, Step::RunDown { .. }))
+        self.steps.iter().take(i).any(Step::ends_on_stop)
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
@@ -236,7 +450,10 @@ pub struct PlanLink {
 
 /// One step of a run: when it began and ended (UTC, as
 /// [`crate::recorder::utc`] writes it), and its take's folder name under
-/// the watch's `takes/`.
+/// the watch's `takes/`. A Cycle keeps the positions it went through, by
+/// their common codes, as they were when it began; a step that ended
+/// because the watch stopped says so, and a Dynamic Poise skipped keeps
+/// the verticals' mean that skipped it (#3272).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepRun {
@@ -246,6 +463,16 @@ pub struct StepRun {
     pub ended: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub take: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub watch_stopped: bool,
+    /// The watch's last beat, UTC, where it stopped: the step itself
+    /// ends the silence's wait later (Walter 250 on #3281).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_beat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_deg: Option<f64>,
 }
 
 /// One run of a plan on one watch.
@@ -285,10 +512,14 @@ pub enum Next {
     Wait { step: usize, at_unix: f64 },
     /// Step `0` is running; the app's test ends it.
     Running(usize),
-    /// Step `0`, a Hold a Position, has held its time: end it.
+    /// Step `0`, a Cycle, has met its Until: end it.
     End(usize),
+    /// Step `step`, a Dynamic Poise, is due with the verticals' mean at
+    /// `mean_deg`, under [`POISE_SKIP_UNDER_DEG`]: skip it
+    /// ([`Run::skip`]).
+    Skip { step: usize, mean_deg: f64 },
     /// Nothing more starts: every step has run, the run was stopped, or
-    /// the rest come after a Run Down.
+    /// the watch stopped.
     Done,
 }
 
@@ -365,14 +596,62 @@ impl Run {
             .fold(f64::NEG_INFINITY, f64::max)
     }
 
-    /// Step `i` began at `at` (UTC).
-    pub fn begin(&mut self, i: usize, at: &str) -> Result<(), String> {
+    /// Step `i` began at `at` (UTC), going through `positions` (a
+    /// Cycle's, as [`RunDownPositions::positions`] gave them then; none
+    /// for the other steps).
+    pub fn begin(&mut self, i: usize, at: &str, positions: &[Position]) -> Result<(), String> {
         let s = self.step_mut(i)?;
         if s.began.is_some() {
             return Err(format!("step {} has already begun", i + 1));
         }
         s.began = Some(at.to_string());
+        s.positions = positions.iter().map(|p| p.common().to_string()).collect();
         Ok(())
+    }
+
+    /// The positions step `i` went through, as it kept them when it
+    /// began.
+    pub fn positions(&self, i: usize) -> Vec<Position> {
+        self.steps.get(i).map_or_else(Vec::new, |s| {
+            s.positions
+                .iter()
+                .filter_map(|c| Position::parse(c))
+                .collect()
+        })
+    }
+
+    /// Step `i` ended at `at` (UTC) because the watch stopped, its last
+    /// beat at `last_beat` (UTC), its take kept as `take`: nothing more
+    /// starts (#3272).
+    pub fn end_stopped(
+        &mut self,
+        i: usize,
+        at: &str,
+        last_beat: &str,
+        take: Option<&str>,
+    ) -> Result<(), String> {
+        self.end(i, at, take)?;
+        self.steps[i].watch_stopped = true;
+        self.steps[i].last_beat = Some(last_beat.to_string());
+        Ok(())
+    }
+
+    /// Step `i`, a Dynamic Poise due at `at` (UTC), skipped: the
+    /// verticals averaged `mean_deg` ([`Next::Skip`]).
+    pub fn skip(&mut self, i: usize, at: &str, mean_deg: f64) -> Result<(), String> {
+        let s = self.step_mut(i)?;
+        if s.began.is_some() {
+            return Err(format!("step {} has already begun", i + 1));
+        }
+        s.began = Some(at.to_string());
+        s.ended = Some(at.to_string());
+        s.skipped_deg = Some(mean_deg);
+        Ok(())
+    }
+
+    /// Whether a step of the run ended because the watch stopped.
+    pub fn watch_stopped(&self) -> bool {
+        self.steps.iter().any(|s| s.watch_stopped)
     }
 
     /// Step `i` ended at `at` (UTC), its take kept as `take` (the folder
@@ -464,9 +743,20 @@ impl Run {
 /// next, whichever [`next`] gives. None for a run that is done or was
 /// stopped.
 pub(crate) fn cut_step(run: &Run, now_unix: f64) -> Option<usize> {
-    match next(run, now_unix) {
-        Next::Start(i) | Next::Running(i) | Next::End(i) | Next::Wait { step: i, .. } => Some(i),
-        Next::Done => None,
+    next(run, now_unix, &[]).step()
+}
+
+impl Next {
+    /// The step it is about, from 0; none for [`Next::Done`].
+    pub fn step(self) -> Option<usize> {
+        match self {
+            Next::Start(i)
+            | Next::Running(i)
+            | Next::End(i)
+            | Next::Wait { step: i, .. }
+            | Next::Skip { step: i, .. } => Some(i),
+            Next::Done => None,
+        }
     }
 }
 
@@ -523,12 +813,17 @@ pub fn interrupted(run: &Run, takes: &[Take], now_unix: f64) -> Option<Interrupt
     })
 }
 
-/// What the plan does next, for its run `run` at `now_unix`: the one
+/// What the plan does next, for its run `run` at `now_unix`, with the
+/// watch's whole visits `reads` so far (oldest first; [`Read`]): the one
 /// rule the runner follows. Steps run in their order; a 24 Hours After
-/// step waits for its due time; a Hold a Position step ends when its
-/// time is up; a step after a Run Down never starts; Stop Plan ends it.
-pub fn next(run: &Run, now_unix: f64) -> Next {
-    if run.stopped.is_some() {
+/// step waits for its due time; a Dynamic Poise due with the verticals
+/// under [`POISE_SKIP_UNDER_DEG`] is skipped; a Cycle ends when its Until
+/// is met, by the clock or by its visits ([`until::judge`]); nothing
+/// starts after the watch stopped or after a Cycle until it stops; Stop
+/// Plan ends it. A Cycle until Continue, or until it stops, is ended by
+/// the runner.
+pub fn next(run: &Run, now_unix: f64, reads: &[Read]) -> Next {
+    if run.stopped.is_some() || run.watch_stopped() {
         return Next::Done;
     }
     let wound = run.wound_unix();
@@ -540,16 +835,26 @@ pub fn next(run: &Run, now_unix: f64) -> Next {
     }
     let step = &run.plan.steps[i];
     match run.steps[i].began.as_deref().and_then(unix_of_utc) {
-        Some(began) => match step.hold_ends_unix(began, wound) {
-            Some(end) if now_unix >= end => Next::End(i),
-            _ => Next::Running(i),
-        },
+        Some(began) => {
+            let timed = step.ends_unix(began, wound).is_some_and(|e| now_unix >= e);
+            let read = step
+                .until()
+                .and_then(|u| until::judge(u, &run.positions(i), i, reads, wound, now_unix));
+            if timed || read == Some(until::Judged::Met) {
+                Next::End(i)
+            } else {
+                Next::Running(i)
+            }
+        }
         None => match step.due_unix(wound) {
             Some(at) if now_unix < at => Next::Wait {
                 step: i,
                 at_unix: at,
             },
-            _ => Next::Start(i),
+            _ => match (step, until::poise_skip(reads)) {
+                (Step::DynamicPoise { .. }, Some(mean_deg)) => Next::Skip { step: i, mean_deg },
+                _ => Next::Start(i),
+            },
         },
     }
 }
@@ -560,6 +865,11 @@ pub fn next(run: &Run, now_unix: f64) -> Next {
 pub enum RowState {
     /// Ended at `ended_unix`, after `length_s`.
     Done { ended_unix: f64, length_s: f64 },
+    /// A Cycle that the watch stopping ended `wind_h` hours after the
+    /// wind, before its Until (`until`) was met (#3272).
+    WatchStopped { wind_h: f64, until: Until },
+    /// A Dynamic Poise skipped: the verticals averaged `mean_deg`.
+    Skipped { mean_deg: f64 },
     /// Running for `elapsed_s` of `length_s`, where its length is known
     /// (a Hold a Position step's): the app gives a test step's.
     Now {
@@ -583,7 +893,8 @@ pub enum RowState {
     NeedsFullWind,
     /// Starts after step `0` (numbered from 1) ends.
     After(usize),
-    /// Comes after a Run Down: never starts.
+    /// Comes after a Cycle until it stops, or the watch stopped first:
+    /// never starts.
     NeverStarts,
     /// Never began: Stop Plan ended the run first.
     NotRun,
@@ -600,7 +911,18 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
     let ended = rec.ended.as_deref().and_then(unix_of_utc);
     let stopped = run.stopped.as_deref().and_then(unix_of_utc);
     let wound = run.wound_unix();
+    let after_stop = run.steps[..i].iter().any(|s| s.watch_stopped);
     match (began, ended, stopped) {
+        _ if rec.skipped_deg.is_some() => rec
+            .skipped_deg
+            .map(|mean_deg| RowState::Skipped { mean_deg }),
+        (Some(_), Some(e), _) if rec.watch_stopped && !step.ends_on_stop() => {
+            let last = rec.last_beat.as_deref().and_then(unix_of_utc);
+            step.until().map(|until| RowState::WatchStopped {
+                wind_h: run.wind_h_at(last.unwrap_or(e)),
+                until,
+            })
+        }
         (Some(b), Some(e), _) => Some(RowState::Done {
             ended_unix: e,
             length_s: e - b,
@@ -611,10 +933,10 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
         }),
         (Some(b), None, None) => Some(RowState::Now {
             elapsed_s: (now_unix - b).max(0.0),
-            length_s: step.hold_ends_unix(b, wound).map(|e| e - b),
+            length_s: step.ends_unix(b, wound).map(|e| e - b),
         }),
         (None, _, Some(_)) => Some(RowState::NotRun),
-        _ if run.plan.never_starts(i) => Some(RowState::NeverStarts),
+        _ if after_stop || run.plan.never_starts(i) => Some(RowState::NeverStarts),
         _ if needs_full_wind_before(&run.plan, i) => Some(RowState::NeedsFullWind),
         _ if set_hold_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
         _ => match step.due_unix(wound) {
@@ -643,15 +965,15 @@ pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
     }
 }
 
-/// Seconds the Hold a Position steps before step `i` hold by their set
-/// time: a hold until 24 h after winding adds nothing (Hugh 155 on #3076,
-/// with Norm 184).
+/// Seconds the Cycles before step `i` last by their set time: a Cycle
+/// until hours after winding, or until its visits or the user end it,
+/// adds nothing (Hugh 155 on #3076, with Norm 184).
 pub(crate) fn set_hold_before_s(plan: &Plan, i: usize) -> f64 {
     plan.steps
         .iter()
         .take(i)
-        .filter_map(|s| match s {
-            Step::HoldAPosition { for_s, .. } => *for_s,
+        .filter_map(|s| match s.until() {
+            Some(Until::ForH { h }) => Some(h * 3600.0),
             _ => None,
         })
         .sum()
@@ -674,10 +996,75 @@ pub fn set_hold_before_h(plan: &Plan, i: usize) -> Option<u32> {
 /// Norm 190 and Hugh 160 on #3095). Such a plan may be saved, never
 /// started.
 pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
-    let full = Step::PositionsTest {
-        wind: Wind::FullWind,
+    let full = |s: &Step| {
+        matches!(
+            s,
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+                ..
+            }
+        )
     };
-    plan.steps.get(i).is_some_and(Step::waits_for_wind) && !plan.steps[..i].contains(&full)
+    plan.steps.get(i).is_some_and(Step::waits_for_wind) && !plan.steps[..i].iter().any(full)
+}
+
+/// For a Cycle `i` of `plan` until it has fallen from full wind, the
+/// first of its positions that no step up to it is sure to visit within
+/// [`FULL_WIND_REF_H`] of the wind, so that would have no full-wind
+/// reference (Norm 242 and Hugh 199 on #3272); `list` is the Positions
+/// Test's list. A visit is sure when every step before it has a known
+/// length: a test's positions or stops times its Settle and Each
+/// Position, a Cycle's hours, or its hours after the wind. A visit counts
+/// from its start, before its Settle, as [`until::fall`] times it. None
+/// for every other step.
+pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Position> {
+    let step = plan.steps.get(i)?;
+    if !matches!(step.until(), Some(Until::FallenBy { .. })) {
+        return None;
+    }
+    let Step::Cycle { positions, .. } = step else {
+        return None;
+    };
+    let limit = FULL_WIND_REF_H * 3600.0;
+    let mut sure: Vec<Position> = Vec::new();
+    let mut at = 0.0;
+    for s in &plan.steps[..=i] {
+        let (settle, each) = s.timings();
+        let visits: Vec<Position> = match s {
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+                ..
+            } => list.to_vec(),
+            Step::Cycle {
+                positions: RunDownPositions::Current,
+                ..
+            } => Vec::new(),
+            Step::Cycle { positions, .. } => positions.positions(Position::CH, list),
+            _ => Vec::new(),
+        };
+        for (q, p) in until::distinct(&visits).into_iter().enumerate() {
+            if at + q as f64 * (settle + each) <= limit {
+                sure.push(p);
+            }
+        }
+        at = match s {
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+                ..
+            } => at + list.len() as f64 * (settle + each),
+            Step::PositionsTest { .. } => f64::INFINITY,
+            Step::DynamicPoise { stops, .. } => at + f64::from(*stops) * (settle + each),
+            Step::Cycle { until, .. } => match until {
+                Until::ForH { h } => at + h * 3600.0,
+                Until::HoursAfterWind { h } => at.max(h * 3600.0),
+                _ => f64::INFINITY,
+            },
+        };
+    }
+    positions
+        .positions(Position::CH, list)
+        .into_iter()
+        .find(|p| !sure.contains(p))
 }
 
 /// The first step of `plan` that [`needs_full_wind_before`], from 0; none

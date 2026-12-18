@@ -25,12 +25,7 @@ fn scratch(name: &str) -> PathBuf {
 fn plan(name: &str, n: usize) -> Plan {
     Plan {
         name: name.into(),
-        steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind
-            };
-            n
-        ],
+        steps: vec![Step::positions_test(Wind::FullWind); n],
     }
 }
 
@@ -170,9 +165,9 @@ fn unix(utc: &str) -> f64 {
 fn a_runs_row_says_how_far_it_got() {
     let now = unix("2026-12-11T09:30:00Z");
     let mut r = run(R1, "Morning Check ", 3);
-    r.begin(0, "2026-12-11T08:00:00Z").unwrap();
+    r.begin(0, "2026-12-11T08:00:00Z", &[]).unwrap();
     r.end(0, "2026-12-11T08:22:00Z", Some("a")).unwrap();
-    r.begin(1, "2026-12-11T09:00:00Z").unwrap();
+    r.begin(1, "2026-12-11T09:00:00Z", &[]).unwrap();
     assert_eq!(
         words::group_tags(&r, true, now),
         "Running · 1 of 3 steps done"
@@ -199,7 +194,7 @@ fn a_runs_row_says_how_far_it_got() {
          Step 3, Positions Test (Full Wind): Not run"
     );
     let mut one = run(R2, "Quick", 1);
-    one.begin(0, "2026-12-11T08:00:00Z").unwrap();
+    one.begin(0, "2026-12-11T08:00:00Z", &[]).unwrap();
     assert_eq!(words::group_tags(&one, false, now), "0 of 1 step done");
     one.end(0, "2026-12-11T08:41:00Z", Some("a")).unwrap();
     assert_eq!(words::group_tags(&one, false, now), "", "finished");
@@ -214,16 +209,15 @@ fn a_finished_plan_with_steps_after_a_run_down_shows_no_tag() {
     let p = Plan {
         name: "Down".into(),
         steps: vec![
-            Step::RunDown {
-                positions: super::super::RunDownPositions::Current,
-            },
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-            },
+            Step::cycle(
+                super::super::RunDownPositions::Current,
+                super::super::Until::Stops,
+            ),
+            Step::positions_test(Wind::FullWind),
         ],
     };
     let mut r = Run::new(R1.into(), "w", &p, "2026-12-11T08:00:00Z", None).unwrap();
-    r.begin(0, "2026-12-11T08:00:00Z").unwrap();
+    r.begin(0, "2026-12-11T08:00:00Z", &[]).unwrap();
     r.end(0, "2026-12-12T22:00:00Z", Some("a")).unwrap();
     assert_eq!(words::group_tags(&r, false, now), "");
 }

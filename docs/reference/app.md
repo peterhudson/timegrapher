@@ -159,24 +159,29 @@ heard in that position, in Quick Listen as in a test or a take on show:
 settled and not masked, each position's own time only. It is full at the
 Positions Test pane's Each Position (60 s unless set otherwise; at 120 s, 60 s
 heard fills half), so a free-form test shows which positions still need
-time; the hover gives the seconds. While you listen, or before anything
-is on show, a button sets the position; its key does the same (U and D lying,
+time; the hover gives the seconds. While you listen, after Stop, or before
+anything is on show, a button sets the position; its key does the same (U and D lying,
 and standing the last digit of the hour at the top: 3, 6, 9 and 2, and 1, 4, 7
 and 0 for the 45° stops), on the Bench,
 alone (never with Ctrl, Cmd, Alt or Shift held) and not while typing in
-a field or while a dialog is open. With a servo stand set up on the
+a field or while a dialog is open. After Stop, a pick is the next take's:
+the next Listen starts a new take in that position, and the stopped take
+can't carry on.
+With a servo stand set up on the
 bench's station, a button, the card's menu or a key also turns the stand
 to that position, the status bar saying so until it is there. The card
-takes the position at the pick, and the watch settles again from the
+takes the position at the pick; while listening, the turn is masked
+(hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position. A turn the stand can't make says why on the status bar and
+position (#3265). A turn the stand can't make says why on the status bar and
 stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
-connected, the status bar says why it didn't turn (#3236). With a take on show, and during a Positions Test
-or a Power Reserve Test, the buttons only show the position, the take's
-latest or the one the test set: a take's positions can't be changed
-afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
+connected, the status bar says why it didn't turn (#3236). With a take
+opened from Watches or a folder, and during a test not yet ended (stopped
+too) or a Power Reserve Test, the buttons only show the position, the
+take's latest or the one the test set: an opened take's positions can't
+be changed afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
 (below), or with a watch picked that watch's Listen take, and becomes a
 **Stop** icon while the microphone opens and while listening (Stop while
 it opens lets the opening go, however long the sound system takes);
@@ -879,7 +884,7 @@ starts nothing (**Cancel Test** in its place until it starts), then its
 row per step, its kind and setting, its state at the right at 2560 and
 1000 points wide and under the settings line below 1000: "Done 10:41 ·
 1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h after winding",
-"Never starts: after a Run Down", "Not run", with ✓ for a step done and
+"Never starts: the plan ends when the watch stops", "Not run", with ✓ for a step done and
 ▶ for the one under way; before the start it says "Wind the watch fully,
 put it in the clamp, then Start Plan on the Listen card.". The **Edit
 Plan** sheet (titled New Plan for a new one) has **Name**, a
@@ -887,15 +892,21 @@ row per step (its kind, its setting, ↑, ↓ and **Remove**), **Add Step**,
 **Save Plan** (refused without a name or a step, or with another plan's
 name) and **Cancel**. Steps: **Positions Test** at **Full Wind** or **24
 Hours After** (due 24 h after Start Plan; a plan with one and no Full
-Wind Positions Test before it is kept but can't start), with the
-Positions Test's own Settle and Each Position; **Dynamic Poise** of 8,
-12 or 16 stops; **Hold a Position**, a position for 1, 2, 4, 8 or 12 h
-or until 24 h after winding; **Run Down**, in the current position only
-or cycling through positions, after which no step starts. **Start Plan**
+Wind Positions Test before it is kept but can't start); **Dynamic
+Poise** of 8, 12 or 16 stops; **Cycle** (#3272), its positions (the
+current one, one of the six, the six in turn, or the Positions Test's
+list) and its Until (for 1, 2, 4, 8 or 12 h, until 24 h after winding,
+or until it stops, after which no step starts). A Cycle of one named
+position until a time is held, torque off, as a Hold a Position was;
+any other runs as the Power Reserve Test does. Each step keeps the
+Settle and Each Position the app had when it was added (core's
+`plan::Step`); for now the runner still reads the app's own. A plan
+kept before #3272 loads its Hold a Position steps as a Cycle of that
+position and its Run Down steps as a Cycle until it stops. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
-the station, a 24 Hours After step with nothing to pair with, a Run Down
-cycling My List with no named position, a
+the station, a 24 Hours After step with nothing to pair with, a Cycle
+through My List with no named position, a
 stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
 `plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or

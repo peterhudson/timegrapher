@@ -52,17 +52,12 @@ fn lib_named(tag: &str, name: &str) -> Lib {
     take(&takes.join("c"), "2026-12-10T08:00:00Z", None);
     let plan = Plan {
         name: name.into(),
-        steps: vec![
-            Step::PositionsTest {
-                wind: Wind::FullWind
-            };
-            3
-        ],
+        steps: vec![Step::positions_test(Wind::FullWind); 3],
     };
     let mut run = Run::new(RUN.into(), "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
-    run.begin(0, "2026-12-11T08:00:00Z").unwrap();
+    run.begin(0, "2026-12-11T08:00:00Z", &[]).unwrap();
     run.end(0, "2026-12-11T08:22:00Z", Some("a")).unwrap();
-    run.begin(1, "2026-12-11T08:30:00Z").unwrap();
+    run.begin(1, "2026-12-11T08:30:00Z", &[]).unwrap();
     run.end(1, "2026-12-11T08:52:00Z", Some("b")).unwrap();
     store::create_run(&dir, &run).unwrap();
     lib.scan();

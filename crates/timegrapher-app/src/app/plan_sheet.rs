@@ -9,7 +9,7 @@ use super::*;
 use timegrapher_core::plan::{
     self,
     store::{same_name, PlanStore},
-    words, Plan, RunDownPositions, Step, Wind,
+    words, Plan, RunDownPositions, Step, Until, Wind,
 };
 use timegrapher_core::session::Position as CorePosition;
 
@@ -36,43 +36,52 @@ pub(super) struct Sheet {
 }
 
 /// A step kind, as the step menu and Add Step offer them, with the step
-/// it starts as.
-pub(super) fn kinds() -> [Step; 4] {
+/// it starts as: its Settle and Each Position the app's now, `timings`
+/// (#3272).
+pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
+    let (settle_s, each_s) = timings;
     [
         Step::PositionsTest {
             wind: Wind::FullWind,
+            settle_s,
+            each_s,
         },
         Step::DynamicPoise {
             stops: plan::POISE_STOPS[0],
+            settle_s,
+            each_s,
         },
-        Step::HoldAPosition {
-            position: CorePosition::ALL[0].code().to_string(),
-            for_s: None,
-        },
-        Step::RunDown {
+        Step::Cycle {
             positions: RunDownPositions::Current,
+            until: Until::Stops,
+            note: String::new(),
+            settle_s,
+            each_s,
         },
     ]
 }
 
-/// The settings a step of `step`'s kind may take, as its setting menu
-/// offers them; a Hold a Position step has two menus of its own.
+/// The settings a test step of `step`'s kind may take, as its setting
+/// menu offers them, keeping its timings; a Cycle has two menus of its
+/// own.
 fn settings_of(step: &Step) -> Vec<Step> {
+    let (settle_s, each_s) = step.timings();
     match step {
         Step::PositionsTest { .. } => [Wind::FullWind, Wind::DayAfter]
-            .map(|wind| Step::PositionsTest { wind })
+            .map(|wind| Step::PositionsTest {
+                wind,
+                settle_s,
+                each_s,
+            })
             .to_vec(),
         Step::DynamicPoise { .. } => plan::POISE_STOPS
-            .map(|stops| Step::DynamicPoise { stops })
+            .map(|stops| Step::DynamicPoise {
+                stops,
+                settle_s,
+                each_s,
+            })
             .to_vec(),
-        Step::HoldAPosition { .. } => Vec::new(),
-        Step::RunDown { .. } => [
-            RunDownPositions::Current,
-            RunDownPositions::CycleSix,
-            RunDownPositions::CycleList,
-        ]
-        .map(|positions| Step::RunDown { positions })
-        .to_vec(),
+        Step::Cycle { .. } => Vec::new(),
     }
 }
 
@@ -85,12 +94,13 @@ pub(super) enum RowAsk {
 }
 
 impl Sheet {
-    /// New Plan…: no name yet, one step, a Positions Test at full wind.
-    pub(super) fn new_plan() -> Sheet {
+    /// New Plan…: no name yet, one step, a Positions Test at full wind
+    /// with the app's Settle and Each Position, `timings`.
+    pub(super) fn new_plan(timings: (f64, f64)) -> Sheet {
         Sheet {
             was: None,
             name: String::new(),
-            steps: vec![kinds()[0].clone()],
+            steps: vec![kinds(timings)[0].clone()],
             error: None,
         }
     }
@@ -143,13 +153,14 @@ impl TimegrapherApp {
     /// The Edit Plan sheet, while it is open.
     pub(super) fn plan_sheet_dialog(&mut self, ctx: &egui::Context) {
         let names = self.position_names;
+        let timings = self.plan_timings();
         let Some(sheet) = self.plans.sheet.as_mut() else {
             return;
         };
         let mut choice = None;
         theme::sheet(egui::Id::new("edit plan")).show(ctx, |ui| {
             ui.set_width(SHEET_W);
-            choice = sheet_body(ui, sheet, names);
+            choice = sheet_body(ui, sheet, names, timings);
         });
         match choice {
             Some(0) => self.save_plan_pressed(),
@@ -188,7 +199,12 @@ impl TimegrapherApp {
 
 /// The sheet's title, Name, steps, Add Step, foot line and buttons; gives
 /// the button pressed: 0 Save Plan, 1 Cancel.
-fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> Option<usize> {
+fn sheet_body(
+    ui: &mut egui::Ui,
+    sheet: &mut Sheet,
+    names: position::Names,
+    timings: (f64, f64),
+) -> Option<usize> {
     let pal = theme::pal(ui);
     let title = if sheet.was.is_some() {
         "Edit Plan"
@@ -219,7 +235,7 @@ fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> O
         .show(ui, |ui| {
             for (i, step) in sheet.steps.iter_mut().enumerate() {
                 ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
-                step_kind_menu(ui, i, step);
+                step_kind_menu(ui, i, step, timings);
                 step_setting_menus(ui, i, step, names);
                 if let Some(a) = row_buttons(ui, i, n, ("step", "plan")) {
                     asked = Some((i, a));
@@ -247,7 +263,7 @@ fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> O
         .selected_text("Add Step")
         .width(KIND_W)
         .show_ui(ui, |ui| {
-            for k in kinds() {
+            for k in kinds(timings) {
                 if ui.selectable_label(false, words::step_name(&k)).clicked() {
                     add = Some(k);
                 }
@@ -284,14 +300,14 @@ fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> O
 }
 
 /// Row `i`'s step kind menu: a kind picked anew starts as [`kinds`] has
-/// it.
-fn step_kind_menu(ui: &mut egui::Ui, i: usize, step: &mut Step) {
+/// it, with the app's Settle and Each Position, `timings`.
+fn step_kind_menu(ui: &mut egui::Ui, i: usize, step: &mut Step, timings: (f64, f64)) {
     let mut picked = None;
     egui::ComboBox::from_id_salt(("plan step kind", i))
         .selected_text(words::step_name(step))
         .width(KIND_W)
         .show_ui(ui, |ui| {
-            for k in kinds() {
+            for k in kinds(timings) {
                 let same = std::mem::discriminant(&k) == std::mem::discriminant(step);
                 if ui.selectable_label(same, words::step_name(&k)).clicked() && !same {
                     picked = Some(k);
@@ -303,12 +319,15 @@ fn step_kind_menu(ui: &mut egui::Ui, i: usize, step: &mut Step) {
     }
 }
 
-/// Row `i`'s setting: one menu, or for Hold a Position its position and
-/// how long.
+/// Row `i`'s setting: one menu, or for a Cycle its positions and its
+/// Until.
 fn step_setting_menus(ui: &mut egui::Ui, i: usize, step: &mut Step, names: position::Names) {
-    if let Step::HoldAPosition { position, for_s } = step {
+    if let Step::Cycle {
+        positions, until, ..
+    } = step
+    {
         ui.horizontal(|ui| {
-            hold_menus(ui, i, position, for_s, names);
+            cycle_menus(ui, i, positions, until, names);
         });
         return;
     }
@@ -329,80 +348,75 @@ fn step_setting_menus(ui: &mut egui::Ui, i: usize, step: &mut Step, names: posit
     }
 }
 
-/// A Hold a Position step's two menus: the position held, and how long.
-fn hold_menus(
+/// The positions a Cycle's menu offers: the one held when it starts,
+/// each of the six alone, the six in turn, and the Positions Test's list.
+fn position_choices() -> Vec<RunDownPositions> {
+    std::iter::once(RunDownPositions::Current)
+        .chain(
+            CorePosition::ALL
+                .iter()
+                .map(|p| RunDownPositions::One(p.code().to_string())),
+        )
+        .chain([RunDownPositions::CycleSix, RunDownPositions::CycleList])
+        .collect()
+}
+
+/// A Cycle's two menus: its positions, and its Until.
+fn cycle_menus(
     ui: &mut egui::Ui,
     i: usize,
-    position: &mut String,
-    for_s: &mut Option<f64>,
+    positions: &mut RunDownPositions,
+    until: &mut Until,
     names: position::Names,
 ) {
-    let held = CorePosition::parse(position);
-    egui::ComboBox::from_id_salt(("plan hold position", i))
-        .selected_text(held.map_or_else(|| position.clone(), |p| p.label_in(names)))
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(("plan cycle positions", i))
+        .selected_text(words::positions_line(positions, names))
         .width(HOLD_POSITION_W)
         .show_ui(ui, |ui| {
-            for p in CorePosition::ALL {
-                if ui
-                    .selectable_label(held == Some(p), p.label_in(names))
-                    .clicked()
-                {
-                    *position = p.code().to_string();
+            for p in position_choices() {
+                let w = words::positions_line(&p, names);
+                if ui.selectable_label(p == *positions, w).clicked() {
+                    picked = Some(p);
                 }
             }
         });
-    let choices = hold_choices(position, *for_s, names);
-    let shown = choices
-        .iter()
-        .find(|(c, _)| *c == *for_s)
-        .map_or_else(String::new, |(_, w)| w.clone());
+    if let Some(p) = picked {
+        *positions = p;
+    }
+    let choices = until_choices(*until);
     let mut picked = None;
-    egui::ComboBox::from_id_salt(("plan hold for", i))
-        .selected_text(shown)
+    egui::ComboBox::from_id_salt(("plan cycle until", i))
+        .selected_text(words::until_phrase(*until, true))
         .width(HOLD_FOR_W)
         .show_ui(ui, |ui| {
-            for (c, w) in &choices {
-                if ui.selectable_label(*for_s == *c, w).clicked() {
-                    picked = Some(*c);
+            for u in choices {
+                if ui
+                    .selectable_label(u == *until, words::until_phrase(u, true))
+                    .clicked()
+                {
+                    picked = Some(u);
                 }
             }
         });
-    if let Some(c) = picked {
-        *for_s = c;
+    if let Some(u) = picked {
+        *until = u;
     }
 }
 
-/// The Hold a Position step's length menu for a step holding `position`
-/// with its length `now`: each length the menu offers, then until 24 h
-/// after winding, with the words after the position on the step's
-/// settings line ("for 2 h"); `now` too where it is none of those.
-pub(super) fn hold_choices(
-    position: &str,
-    now: Option<f64>,
-    names: position::Names,
-) -> Vec<(Option<f64>, String)> {
-    let short =
-        CorePosition::parse(position).map_or_else(|| position.to_string(), |p| p.short_in(names));
-    let words = |s: Option<f64>| {
-        let full = words::settings_line(
-            &Step::HoldAPosition {
-                position: position.to_string(),
-                for_s: s,
-            },
-            names,
-        );
-        full.strip_prefix(&format!("{short} "))
-            .map_or_else(|| full.clone(), str::to_string)
-    };
-    let mut lengths: Vec<Option<f64>> = plan::HOLD_FOR_H
+/// A Cycle's Until menu for a step ending `now`: each length the menu
+/// offers, until 24 h after winding, until it stops; `now` too where it
+/// is none of those.
+pub(super) fn until_choices(now: Until) -> Vec<Until> {
+    let mut out: Vec<Until> = plan::HOLD_FOR_H
         .iter()
-        .map(|h| Some(h * 3600.0))
-        .chain(std::iter::once(None))
+        .map(|&h| Until::ForH { h })
+        .chain([Until::HoursAfterWind { h: 24.0 }, Until::Stops])
         .collect();
-    if !lengths.contains(&now) {
-        lengths.push(now);
+    if !out.contains(&now) {
+        out.push(now);
     }
-    lengths.into_iter().map(|s| (s, words(s))).collect()
+    out
 }
 
 /// Row `i` of `rows` moved up, down or taken out, as a sheet's ↑, ↓ and
