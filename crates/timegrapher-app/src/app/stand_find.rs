@@ -84,6 +84,26 @@ pub(super) enum Mic {
     Free(String),
 }
 
+/// The microphones a Find left out, by name, each with why: told on the
+/// tile of every stand it heard or couldn't tell (#3307, Hugh 205).
+pub(super) type LeftOut = Vec<(String, String)>;
+
+/// The line a tile shows for the microphones Find left out, and its hover
+/// (each with why); none when Find left none out (#3307, Hugh 205).
+pub(super) fn left_out_line(left_out: &[(String, String)]) -> Option<(String, String)> {
+    let names: Vec<&str> = left_out.iter().map(|(n, _)| n.as_str()).collect();
+    let line = match names.as_slice() {
+        [] => return None,
+        [one] => format!("Left out {one}: it sent no sound."),
+        many => format!("Left out {}: they sent no sound.", many.join(", ")),
+    };
+    let why = (left_out.iter())
+        .map(|(n, w)| format!("{n}: {w}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some((line, why))
+}
+
 /// What Find made of one stand.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Heard {
@@ -287,16 +307,17 @@ impl TimegrapherApp {
         }
         if let Some(run) = self.stands.find.running.take() {
             let heard = self.found_microphones(&run);
-            for (id, h) in run.stands.iter().zip(heard) {
-                self.pairing_heard(id, h);
+            for (id, (h, left_out)) in run.stands.iter().zip(heard) {
+                self.pairing_heard_without(id, h, left_out);
             }
         }
     }
 
     /// What Find made of each stand: the microphone that heard it, where
     /// no other stand was heard loudest there too and a station's is
-    /// still that station's.
-    fn found_microphones(&self, run: &Running) -> Vec<Heard> {
+    /// still that station's; and the microphones Find left out, by name,
+    /// each with why (#3307).
+    fn found_microphones(&self, run: &Running) -> Vec<(Heard, LeftOut)> {
         let names = &run.names;
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         // A stand whose own station's microphone was left out can't be
@@ -319,60 +340,83 @@ impl TimegrapherApp {
             .collect();
         let paired = find_run::one_each(&heard);
         let stand = |id: &StandId| id.detail();
+        let left_out = |got: &Option<Result<Answer, FindFault>>| -> LeftOut {
+            let Some(Ok(found)) = got else {
+                return Vec::new();
+            };
+            (found.dropped.iter())
+                .map(|(k, why)| {
+                    let mic = names.get(*k).map_or("a microphone", String::as_str);
+                    (mic.to_string(), why.clone())
+                })
+                .collect()
+        };
         (run.stands.iter().zip(&run.got).zip(&paired))
-            .map(|((id, got), pick)| match got {
-                Some(Ok(found)) => {
-                    for (k, detail) in &found.dropped {
-                        let mic = names.get(*k).map_or("a microphone", String::as_str);
-                        applog::info(&format!("find {}: left out {mic}: {detail}", stand(id)));
-                    }
-                    let finding = &found.finding;
-                    applog::info(&format!(
-                        "find {}: {}",
-                        stand(id),
-                        Detail {
-                            finding,
-                            names: &name_refs
+            .map(|((id, got), pick)| {
+                (
+                    match got {
+                        Some(Ok(found)) => {
+                            for (k, detail) in &found.dropped {
+                                let mic = names.get(*k).map_or("a microphone", String::as_str);
+                                applog::info(&format!(
+                                    "find {}: left out {mic}: {detail}",
+                                    stand(id)
+                                ));
+                            }
+                            let finding = &found.finding;
+                            applog::info(&format!(
+                                "find {}: {}",
+                                stand(id),
+                                Detail {
+                                    finding,
+                                    names: &name_refs
+                                }
+                            ));
+                            match (
+                                own_dropped(id, found),
+                                pick.and_then(|m| Some((run.mics.get(m)?, run.ids.get(m)?))),
+                            ) {
+                                (Some(k), _) => Heard::Fault(format!(
+                                    "Couldn't listen on {}'s microphone.",
+                                    names.get(k).map_or("its station", String::as_str)
+                                )),
+                                // The station is still the one Find listened on,
+                                // with the same microphone (Walter 218).
+                                (None, Some((Mic::Station(i), mic))) if !self.still_on(*i, mic) => {
+                                    Heard::Fault(format!(
+                                        "{} changed while Find listened.",
+                                        names[pick.unwrap_or(0)]
+                                    ))
+                                }
+                                (None, Some((m, _))) => Heard::On(m.clone()),
+                                (None, None) => Heard::CouldntTell,
+                            }
                         }
-                    ));
-                    match (
-                        own_dropped(id, found),
-                        pick.and_then(|m| Some((run.mics.get(m)?, run.ids.get(m)?))),
-                    ) {
-                        (Some(k), _) => Heard::Fault(format!(
-                            "Couldn't listen on {}'s microphone.",
-                            names.get(k).map_or("its station", String::as_str)
-                        )),
-                        // The station is still the one Find listened on,
-                        // with the same microphone (Walter 218).
-                        (None, Some((Mic::Station(i), mic))) if !self.still_on(*i, mic) => {
+                        Some(Err(FindFault::Wiggle(e))) => {
+                            applog::info(&format!(
+                                "find {}: wiggle failed: {}",
+                                stand(id),
+                                e.detail
+                            ));
                             Heard::Fault(format!(
-                                "{} changed while Find listened.",
-                                names[pick.unwrap_or(0)]
+                                "Couldn't wiggle: {}.",
+                                e.words.trim_end_matches('.')
                             ))
                         }
-                        (None, Some((m, _))) => Heard::On(m.clone()),
-                        (None, None) => Heard::CouldntTell,
-                    }
-                }
-                Some(Err(FindFault::Wiggle(e))) => {
-                    applog::info(&format!("find {}: wiggle failed: {}", stand(id), e.detail));
-                    Heard::Fault(format!(
-                        "Couldn't wiggle: {}.",
-                        e.words.trim_end_matches('.')
-                    ))
-                }
-                Some(Err(FindFault::Listen { input, detail })) => {
-                    let mic = names.get(*input).map_or("a microphone", String::as_str);
-                    applog::info(&format!("find {}: {mic}: {detail}", stand(id)));
-                    match run.mics.get(*input) {
-                        Some(Mic::Station(_)) => {
-                            Heard::Fault(format!("Couldn't listen on {mic}'s microphone."))
+                        Some(Err(FindFault::Listen { input, detail })) => {
+                            let mic = names.get(*input).map_or("a microphone", String::as_str);
+                            applog::info(&format!("find {}: {mic}: {detail}", stand(id)));
+                            match run.mics.get(*input) {
+                                Some(Mic::Station(_)) => {
+                                    Heard::Fault(format!("Couldn't listen on {mic}'s microphone."))
+                                }
+                                _ => Heard::Fault(format!("Couldn't listen on {mic}.")),
+                            }
                         }
-                        _ => Heard::Fault(format!("Couldn't listen on {mic}.")),
-                    }
-                }
-                None => Heard::Fault("Find stopped before this stand moved.".into()),
+                        None => Heard::Fault("Find stopped before this stand moved.".into()),
+                    },
+                    left_out(got),
+                )
             })
             .collect()
     }

@@ -267,6 +267,9 @@ fn a_check_whose_own_microphone_is_left_out_says_so() {
             "Couldn't listen on Station 1's microphone.".into()
         ))
     );
+    // A fault tile already says why: no left-out line (Hugh 205).
+    let text = painted(&mut app);
+    assert!(!text.contains("Left out"), "{text}");
 }
 
 /// A station listening keeps its stand unmoved: its Check tile says so,
@@ -369,6 +372,54 @@ fn painted_at(app: &mut TimegrapherApp, input: egui::RawInput) -> String {
         text = painted_text(&out);
     }
     text
+}
+
+/// A Find that left a microphone out says so on the tile it heard, and
+/// on the one it couldn't tell, so a pair to a neighbouring microphone is
+/// never silent; the hover gives why (#3307, Hugh 205).
+#[test]
+fn a_tile_says_which_microphone_find_left_out() {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
+        let mut a: Answer = heard_on(id, mics).into();
+        a.dropped = vec![(0, "the device is busy".into())];
+        Ok(a)
+    }
+    // Stand A heard on Station 2's microphone; Stand B on none.
+    let mut app = three(["mic-a", &on(1), "mic-c"], finder);
+    app.find_pairs(&[0, 1]);
+    finish(&mut app);
+    let text = painted(&mut app);
+    let line = "Left out Station 1: it sent no sound.";
+    assert_eq!(text.matches(line).count(), 2, "{text}");
+    assert_eq!(
+        crate::app::stand_find::left_out_line(&app.stands.pairing.tiles[0].left_out),
+        Some((line.into(), "Station 1: the device is busy".into()))
+    );
+    // Wiggle Again clears it until Find answers again.
+    app.stands.find = Finds::held();
+    app.find_pairs(&[1]);
+    assert!(app.stands.pairing.tiles[1].left_out.is_empty());
+}
+
+/// Two microphones left out: one line names both (#3307, Hugh 205).
+#[test]
+fn a_tile_names_every_microphone_find_left_out() {
+    fn finder(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
+        let mut a: Answer = heard_on(id, mics).into();
+        a.dropped = vec![
+            (0, "it sent no sound in 5 s".into()),
+            (2, "the device is busy".into()),
+        ];
+        Ok(a)
+    }
+    let mut app = three(["mic-a", &on(1), "mic-c"], finder);
+    app.find_pairs(&[0]);
+    finish(&mut app);
+    let text = painted(&mut app);
+    assert!(
+        text.contains("Left out Station 1, Station 3: they sent no sound."),
+        "{text}"
+    );
 }
 
 /// Any count of stands: the title counts the stands to pair, and each has
