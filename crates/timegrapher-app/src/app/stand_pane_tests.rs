@@ -111,10 +111,12 @@ fn the_drawing_fills_the_pane_beside_or_under_its_words() {
         layout(Vec2::new(1800.0, 1200.0), words),
         Layout::Beside(1200.0)
     );
-    // Too small for either: under at 120, the pane scrolling.
+    // Too small for either, the pane scrolling: a short, wide pane keeps
+    // its words in view beside a 120 pt drawing (Walter 281 on #3358);
+    // a narrow one puts them under it.
     assert_eq!(
         layout(Vec2::new(2000.0, 100.0), words),
-        Layout::Under(120.0)
+        Layout::Beside(120.0)
     );
     assert_eq!(layout(Vec2::new(300.0, 200.0), words), Layout::Under(120.0));
 }

@@ -59,8 +59,9 @@ const DRAWING_MIN: f32 = 120.0;
 
 /// Where the words go, and the drawing's side: beside the drawing or
 /// under it, whichever gives the larger drawing (beside on a tie), in a
-/// pane `room` across whose words stand `words_h` tall. Under, the
-/// drawing is never less than [`DRAWING_MIN`], the pane scrolling.
+/// pane `room` across whose words stand `words_h` tall. The drawing is
+/// never less than [`DRAWING_MIN`], the pane scrolling; where neither
+/// gives that, the words go beside it if the pane is wide enough.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Layout {
     Beside(f32),
@@ -72,8 +73,12 @@ pub(super) fn layout(room: Vec2, words_h: f32) -> Layout {
     let under = room.x.min(room.y - words_h);
     if beside >= under && beside >= DRAWING_MIN {
         Layout::Beside(beside)
-    } else {
+    } else if under >= DRAWING_MIN || room.x - WORDS_W - GAP < DRAWING_MIN {
         Layout::Under(under.max(DRAWING_MIN))
+    } else {
+        // Too short for either, but wide: the words stay in view beside
+        // the least drawing (Walter 281 on #3358).
+        Layout::Beside(DRAWING_MIN)
     }
 }
 

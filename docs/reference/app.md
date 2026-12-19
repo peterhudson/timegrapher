@@ -189,8 +189,9 @@ servo stand as the app believes it is, as large as the pane allows: its
 words (the station's stand, the position, its state, **Set Up…** and "If
 the real stand doesn't look like this drawing, click Set Up.") go in a
 300 pt column beside the drawing or under it, whichever gives the larger
-drawing; under it, the drawing is never less than 120 pt and the pane
-scrolls (#3347). It has no stop button: Esc and the card's red button
+drawing. The drawing is never less than 120 pt, the pane scrolling; a
+pane too short for that keeps the words beside it where it is wide
+enough (#3347). It has no stop button: Esc and the card's red button
 are the E-STOP.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
