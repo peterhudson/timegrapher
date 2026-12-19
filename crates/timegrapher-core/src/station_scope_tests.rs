@@ -94,6 +94,48 @@ fn a_full_scale_tap_on_a_watch_at_the_gain_target_is_heard() {
     );
 }
 
+/// `x` with 20 ms of a full-scale tap at 5 s, as on the gain target above.
+fn full_scale_tap(mut x: Vec<f32>) -> Vec<f32> {
+    let from = 5 * FS as usize;
+    for (k, v) in x[from..from + 960].iter_mut().enumerate() {
+        *v = if k % 2 == 0 { 1.0 } else { -1.0 };
+    }
+    x
+}
+
+/// The synthetic watch scaled so the median of its [`PEAK_S`] stretches'
+/// peaks is `dbfs`, clipped at full scale.
+fn watch_with_median_peak(seconds: f64, dbfs: f64) -> Vec<f32> {
+    let x = watch(seconds);
+    let stretch = (PEAK_S * f64::from(FS)) as usize;
+    let mut peaks: Vec<f64> = x
+        .chunks_exact(stretch)
+        .map(|c| f64::from(c.iter().fold(0.0f32, |m, v| m.max(v.abs()))))
+        .collect();
+    let gain = 10f64.powf(dbfs / 20.0) / crate::dsp::median(&mut peaks);
+    x.iter()
+        .map(|&v| (f64::from(v) * gain).clamp(-1.0, 1.0) as f32)
+        .collect()
+}
+
+/// A watch whose beats peak near full scale (−2 dBFS, the station on
+/// #3337) still leaves room for a tap's energy, though not its peak.
+#[test]
+fn a_full_scale_tap_on_a_watch_peaking_at_minus_2_dbfs_is_heard() {
+    let heard = heard_by_block(&full_scale_tap(watch_with_median_peak(8.0, -2.0)));
+    assert!(
+        !heard[..block_at(5.0)].iter().any(|&h| h),
+        "heard before it"
+    );
+    assert!(heard[block_at(5.02)], "the tap");
+    assert!(
+        !heard_by_block(&watch_with_median_peak(20.0, -2.0))
+            .iter()
+            .any(|&h| h),
+        "the watch alone"
+    );
+}
+
 #[test]
 fn a_steady_ticking_watch_is_never_heard() {
     let heard = heard_by_block(&watch(20.0));
