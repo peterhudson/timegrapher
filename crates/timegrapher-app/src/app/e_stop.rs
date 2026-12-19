@@ -230,8 +230,11 @@ impl TimegrapherApp {
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         self.mask_turn(from, now);
         // The hold's own settle goes with it: masked, it settles nothing,
-        // and the time read before it stays the position's (#3305).
-        if let (Some(from), Some(now)) = (from, now) {
+        // and the time read before it stays the position's (#3305). Not
+        // where the press cut a settle still running: nothing was read
+        // before it, so the stretch still ended in settle (Norm 256).
+        let cut = |f: f64| (self.bench.session.settles().iter()).any(|s| s.0 < f && s.1 == f);
+        if let (Some(from), Some(now)) = (from.filter(|&f| !cut(f)), now) {
             self.bench.session.unsettle(from, now);
             self.bench.take.rev.breaks += 1;
         }

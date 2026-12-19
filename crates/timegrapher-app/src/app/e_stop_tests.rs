@@ -1195,3 +1195,40 @@ fn stopped_while_held_the_time_read_before_stays_the_positions() {
     );
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// Norm 256 on #3328: Esc while the arrival's settle still runs, then
+/// Stop: nothing was read before the press, so the stretch still ended
+/// in settle.
+#[test]
+fn esc_inside_the_arrivals_settle_then_stop_still_ended_in_settle() {
+    let log = Log::default();
+    open_logging(&log);
+    let (mut app, _gone) = listening("inside");
+    app.stands.lister = |ids| {
+        (ids.iter())
+            .map(|id| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand A".into(),
+                detail: String::new(),
+                set_up: true,
+            })
+            .collect()
+    };
+    hear(&mut app, 25);
+    let was = app.shown_position();
+    let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
+    app.pick_position(to);
+    hear(&mut app, 6);
+    wait("never arrived", || {
+        app.follow_card_turn();
+        app.bench.test.card_turn.is_none()
+    });
+    let settle = app.bench.session.settle_len();
+    hear(&mut app, (settle / 2.0) as usize);
+    press_esc(&mut app);
+    hear(&mut app, 10);
+    app.stop();
+    let ended = app.ended_in_settle();
+    assert!(ended.iter().any(|e| e.2 == to), "{ended:?}");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
