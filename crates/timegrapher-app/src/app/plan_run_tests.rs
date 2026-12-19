@@ -2386,3 +2386,32 @@ fn a_drop_heard_while_held_meets_no_until() {
         "never ended after All Clear"
     );
 }
+
+/// Walter 269 on #3324: Start Plan pressed while the E-STOP holds the
+/// stand. The run opens held: its first step begins only at All Clear,
+/// so it gets its whole time.
+#[test]
+fn a_plan_started_while_held_begins_at_all_clear() {
+    let mut b = bench("e-stop-start", &[an_hour_held()]);
+    e_stop_at(&mut b, T0);
+    b.app.start_plan_at(T0);
+    assert!(b.run().holding(), "opened held");
+    b.app.plan_tick_at(T0 + 600.0);
+    assert_eq!(b.run().steps[0].began, None, "nothing begins while held");
+    assert!(b.turns().is_empty(), "nothing turned");
+    let cleared = T0 + 900.0;
+    all_clear_at(&mut b, cleared);
+    b.until(cleared, "listening in CL", |a| a.running());
+    assert_eq!(b.run().began_unix(0), Some(cleared));
+    assert_eq!(
+        plan::row_state(b.run(), 0, cleared),
+        Some(plan::RowState::Now {
+            elapsed_s: 0.0,
+            length_s: Some(H)
+        }),
+        "its whole time left"
+    );
+    b.app.plan_tick_at(cleared + H - 1.0);
+    assert!(b.app.running(), "its whole hour");
+    b.until(cleared + H, "the hold ended", step_kept);
+}

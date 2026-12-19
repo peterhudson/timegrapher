@@ -258,6 +258,11 @@ impl TimegrapherApp {
             continued: None,
             stop_ask: false,
         });
+        // Started while the E-STOP holds the stand: the run opens held,
+        // and its first step waits for All Clear (Walter 269 on #3324).
+        if self.held_here() {
+            self.plan_hold(now);
+        }
         self.plan_tick_at(now);
     }
 
