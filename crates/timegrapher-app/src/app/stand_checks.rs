@@ -1,5 +1,5 @@
-//! Set Up's last picture, **Try It** (Hugh 189's spec on #3219), the
-//! words once set up, and the prompt for a stand that stands outside its
+//! Set Up's last picture, **Try It** (Hugh 189's spec on #3219), and the
+//! prompt for a stand that stands outside its
 //! limits (#3030). Every move, pose and word of fact is core's
 //! ([`timegrapher_core::stand::setup`]); these only show them and ask.
 
@@ -7,9 +7,6 @@ use super::*;
 
 const TRY_HEADLINE: &str = "Watch it move";
 const TRY_QUESTION: &str = "Did your stand move the same way?";
-
-/// The words after Finish.
-pub(super) const FINISHED_WORDS: &str = "This stand is set up.";
 
 const BACK_WORDS: &str = "It is back between its limits.";
 
@@ -107,21 +104,6 @@ fn try_words_column(ui: &mut egui::Ui, s: &mut StandSetup, n: usize, w: f32, nam
         .clicked()
     {
         s.ask_again();
-    }
-}
-
-/// After Finish: set up, and anything the limits miss.
-pub(super) fn finished_step(ui: &mut egui::Ui, s: &StandSetup) {
-    finished_lines(ui, FINISHED_WORDS, &s.missed);
-}
-
-/// The words after Finish, then each line of what it left out.
-pub(super) fn finished_lines(ui: &mut egui::Ui, words: &str, missed: &[String]) {
-    ui.add(egui::Label::new(RichText::new(words).font(theme::semibold(20.0))).wrap());
-    let pal = theme::pal(ui);
-    for line in missed {
-        let words = RichText::new(line).size(13.0).color(pal.text_secondary);
-        ui.add(egui::Label::new(words).wrap());
     }
 }
 

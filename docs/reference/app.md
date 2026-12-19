@@ -2826,7 +2826,8 @@ then brings it back to 6 Down, the drawing following the stand with a
 caption for each move; then "Did your stand move the same way?": **Yes,
 the Same Way** keeps the reference limits (rotation −163.75° to
 +186.25°, tilt ±95°), puts each servo's seam in the middle of its gap
-and says "This stand is set up." with **Done**; **No** turns the
+and closes Set Up, the station card saying "Set up." under its Stand
+row; **No** turns the
 servos' torque off and goes back to Which Motor. Each servo's limits
 span less than a full turn, leaving a gap of at least 10°
 (`MIN_GAP_DEG`), because the app reads one turn of the encoder.
@@ -2834,7 +2835,8 @@ span less than a full turn, leaving a gap of at least 10°
 the angle the rows show, held to keep moving); a row per position (the
 ten, in the user's Position Names setting), each **Saved** with both
 servos' angles or **Not yet**, with **Save Here**; **Finish**, once one
-is saved, keeps them. A stand taught this way doesn't turn the watch in a
+is saved, keeps them and closes Set Up; the station card's Stand row
+says "Set up." and a line for each position not taught (#3310). A stand taught this way doesn't turn the watch in a
 test yet: a test begun on it stops before it begins, saying the stand
 can't turn the watch. A stand set up before that now reads outside its limits
 opens on that first: core's words naming the button that brings it

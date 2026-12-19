@@ -497,8 +497,9 @@ impl StateIndices {
     }
 }
 
-/// "A", "A and B", "A, B and C".
-fn and_list(items: &[String]) -> String {
+/// "A", "A and B", "A, B and C". Also names the positions a taught
+/// stand left out (#3310).
+pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

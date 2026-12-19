@@ -39,11 +39,11 @@ use timegrapher_core::stand::setup::{
 
 #[path = "stand_checks.rs"]
 mod checks;
-use checks::{finished_lines, finished_step, outside_step, try_step};
+use checks::{outside_step, try_step};
 
 #[path = "stand_teach.rs"]
 mod teach;
-use teach::{differently_link, taught_finished_step, teach_jogs, teach_step, TEACH_STEPS};
+use teach::{differently_link, teach_jogs, teach_step, TEACH_STEPS};
 
 #[path = "stand_pictures.rs"]
 mod pictures;
@@ -131,8 +131,6 @@ enum Step {
     TryIt(usize),
     /// A stand built differently: jog to each position and save it.
     Teach,
-    /// The limits kept: set up.
-    Finished,
 }
 
 /// The steps as the header names them (Hugh 189 on #3219).
@@ -198,9 +196,10 @@ pub(crate) struct StandSetup {
     copied: Option<StandId>,
     /// Why the stand stands outside its limits, while it does.
     outside: Option<String>,
-    /// What the limits kept miss, once finished; or, for a stand built
-    /// differently, the positions not taught.
-    missed: Vec<String>,
+    /// Once Finish kept the limits, what they miss; or, for a stand built
+    /// differently, the positions not taught. Set Up closes then, and the
+    /// station card says them under its Stand row (#3310).
+    finished: Option<Vec<String>>,
     /// My stand is built differently chosen: Which Motor leads to Teach.
     differently: bool,
     /// Opened because the person said the stand doesn't match its
@@ -211,7 +210,6 @@ pub(crate) struct StandSetup {
 }
 
 const CLOSE_HINT: &str = "Stop setting up this stand. What it has kept stays kept.";
-const DONE_HINT: &str = "Close Set Up. The stand is set up.";
 
 /// The thread that holds the stand's controller while Set Up is open.
 fn run(
@@ -333,7 +331,7 @@ impl StandSetup {
             twin: None,
             copied: None,
             outside: None,
-            missed: Vec::new(),
+            finished: None,
             differently: false,
             rematch: false,
             taught: Vec::new(),
@@ -416,10 +414,7 @@ impl StandSetup {
                     self.refusal(&e);
                     self.shown_at = None;
                 }
-                Answer::Finished(Ok(missed)) => {
-                    self.missed = missed;
-                    self.step = Step::Finished;
-                }
+                Answer::Finished(Ok(missed)) => self.finished = Some(missed),
                 Answer::At(at) => {
                     self.angles = at;
                     self.busy = was;
@@ -720,6 +715,8 @@ impl TimegrapherApp {
         for f in found.chain(listed).filter(|f| f.id == *id) {
             f.set_up = set_up;
         }
+        // What an earlier Finish left out is said no longer.
+        self.stands.missed.remove(id);
         // The Stand pane reads its pose again from the new Set Up (Norm
         // 248 on #3290).
         self.stands.pane_pose = None;
@@ -758,8 +755,6 @@ impl TimegrapherApp {
                     Step::Match => match_step(ui, s, names, copied.as_deref()),
                     Step::TryIt(n) => try_step(ui, s, n, names),
                     Step::Teach => teach_step(ui, s, names),
-                    Step::Finished if s.differently => taught_finished_step(ui, s),
-                    Step::Finished => finished_step(ui, s),
                 }
                 if let Some(f) = &s.fault {
                     let words = RichText::new(f)
@@ -781,17 +776,25 @@ impl TimegrapherApp {
                 false => close = true,
             }
         }
-        let finished = (s.step == Step::Finished).then(|| s.id.clone()).flatten();
+        // Finished, Set Up closes, back where it was opened from: the
+        // station card says the stand is set up (#3310).
+        let finished = s.finished.take().zip(s.id.clone());
+        close |= finished.is_some();
         // Closed while teaching, the stand is kept as being taught, so not
         // set up, though it was before (Walter 189).
         let teaching = s.step == Step::Teach || s.busy == Some(Busy::Starting);
-        let left = (close && teaching).then(|| s.id.clone()).flatten();
+        let left = (close && teaching && finished.is_none())
+            .then(|| s.id.clone())
+            .flatten();
         if close {
             s.let_go();
             self.stands.setup = None;
         }
-        if let Some(id) = finished {
+        if let Some((missed, id)) = finished {
             self.stand_set_up(&id, true);
+            if !missed.is_empty() {
+                self.stands.missed.insert(id, missed);
+            }
         }
         if let Some(id) = left {
             self.stand_set_up(&id, false);
@@ -808,8 +811,7 @@ const WIDE: f32 = theme::SHEET_WIDE;
 
 /// The header: Set Up and the station's icon in its colour and name
 /// (#3225), the step bar in the middle,
-/// Close (or Done) at the right, `w` wide. True when Close or Done is
-/// pressed.
+/// Close at the right, `w` wide. True when Close is pressed.
 fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
     let pal = theme::pal(ui);
     let mut pressed = false;
@@ -824,19 +826,15 @@ fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
             true => &TEACH_STEPS,
             false => &STEPS,
         };
-        let (at, current) = step_at(s.step, steps.len());
+        let (at, current) = step_at(s.step);
         let bar = steps_bar(steps, at, current, w < NARROW, pal);
         let rest = ui.available_width();
         ui.allocate_ui_with_layout(
             Vec2::new(rest, 34.0),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                let finished = s.step == Step::Finished;
-                let (b, hint) = match finished {
-                    true => (theme::primary(ui, "Done"), DONE_HINT),
-                    false => (theme::secondary(ui, "Close"), CLOSE_HINT),
-                };
-                pressed = ui.add(b).on_hover_text(hint).clicked();
+                let close = theme::secondary(ui, "Close");
+                pressed = ui.add(close).on_hover_text(CLOSE_HINT).clicked();
                 let room = ui.available_width();
                 ui.allocate_ui_with_layout(
                     Vec2::new(room, 34.0),
@@ -849,16 +847,14 @@ fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
     pressed
 }
 
-/// Where `step` stands in the bar of `count` steps: its index, and
-/// whether it is current (none is while an outside stand is jogged back,
-/// nor once finished).
-fn step_at(step: Step, count: usize) -> (usize, bool) {
+/// Where `step` stands in the bar: its index, and whether it is current
+/// (none is while an outside stand is jogged back).
+fn step_at(step: Step) -> (usize, bool) {
     match step {
         Step::Outside => (0, false),
         Step::WhichMotor(_) => (0, true),
         Step::Match | Step::Teach => (1, true),
         Step::TryIt(_) => (2, true),
-        Step::Finished => (count, false),
     }
 }
 
