@@ -543,30 +543,6 @@ pub fn details(id: &store::StandId) -> Result<Details, String> {
     Bench::open(Some(&info.port))?.details(id.bus_ids)
 }
 
-/// [`Details`] of a stand on a simulated bus of its own, its two servos
-/// at count 2048 and kept by no store: for the app's tests, which leave
-/// the process's simulated controllers alone. Moves nothing.
-#[doc(hidden)]
-pub fn sim_details() -> Details {
-    use super::feetech::sim::{SimBus, SimServo};
-    use super::feetech::MID_POSITION;
-    let ids = [port::SIM_TILT_ID, port::SIM_ROTATION_ID];
-    let bus = SimBus::new(ids.map(|id| SimServo::new(id, MID_POSITION)).to_vec());
-    let mut b = Bench {
-        info: ControllerInfo {
-            port: "sim:1".into(),
-            key: ControllerKey::Sim(1),
-            product: None,
-            usb_ids: None,
-        },
-        ctl: Controller::new(Box::new(port::SharedSim::new(bus))),
-        stands: Vec::new(),
-        store: None,
-        store_error: None,
-    };
-    b.details(ids).expect("a simulated bus answers")
-}
-
 /// One servo's move as made.
 #[derive(Debug, Serialize)]
 pub struct MoveRow {
