@@ -116,6 +116,9 @@ the one inside its limits, and a read-back names the angle it took:
 - 6 Down stays both servos' angle 0, the pose where the tilt cable is
   unwound, and the pose a person unwinds to by eye when the cable wind is
   not known.
+- Before the servos move a watch, the manual joints go back so that, at
+  Dial Up (rotation −90°, tilt −90°), the dial faces up with 12 on your
+  left. Every pose the servos reach assumes that.
 - Every other naming convention names the same positions; JSON keeps its
   stable codes. In the app, 6 Down and every other pose is shown in the
   user's Position Names setting, and an agent speaks to a person in that
@@ -222,8 +225,7 @@ An agent gives a person the name in that person's Position Names setting
 
 | Never | Say instead |
 |---|---|
-| rest, rest pose, home, neutral, origin, start position | **6 Down** (angle 0), or **park** if you mean where the stand waits |
-| default position, idle position, standby, for where the stand waits | **park** |
+| rest, rest pose, home, neutral, origin, start position | **6 Down** (angle 0) |
 | hand pivots, pivots (for the stand's joints) | **manual joints** |
 | looking down, from above, from behind, from the side, top view | **from the front** |
 | CW, CCW, counter-clockwise, counterclockwise | **clockwise / anticlockwise, as seen from the front** |
