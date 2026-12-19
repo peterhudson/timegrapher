@@ -16,7 +16,7 @@
 //! where they are plugged in, so each is asked about at most once.
 
 use super::stand_drawing::{Pose, StandDrawing};
-use super::stand_find::{Heard, Mic};
+use super::stand_find::{left_out_line, Heard, LeftOut, Mic};
 use super::*;
 use crate::settings::Tape;
 use std::time::Instant;
@@ -106,6 +106,8 @@ pub(super) struct Tile {
     /// The station whose unsure pair this is: a Check tile.
     pub(super) check: Option<usize>,
     pub(super) state: State,
+    /// The microphones the last Find for it left out, each with why.
+    pub(super) left_out: LeftOut,
     drawing: Option<StandDrawing>,
 }
 
@@ -134,10 +136,18 @@ impl Pairing {
         }
     }
 
-    /// The tiles paired: heard on a microphone.
-    fn paired(&self) -> usize {
+    /// The tiles heard on a microphone: what Pair keeps.
+    fn heard(&self) -> usize {
         (self.tiles.iter())
             .filter(|t| matches!(t.state, State::Heard(Heard::On(_))))
+            .count()
+    }
+
+    /// The tiles paired: heard on a microphone, or a Check's, whose
+    /// station keeps it already (#3307).
+    fn paired(&self) -> usize {
+        (self.tiles.iter())
+            .filter(|t| t.check.is_some() || matches!(t.state, State::Heard(Heard::On(_))))
             .count()
     }
 }
@@ -327,6 +337,7 @@ impl TimegrapherApp {
                 id: s.id,
                 check,
                 state,
+                left_out: Vec::new(),
                 drawing: None,
             });
         }
@@ -360,6 +371,7 @@ impl TimegrapherApp {
         }
         for &k in which {
             self.stands.pairing.tiles[k].state = State::Finding;
+            self.stands.pairing.tiles[k].left_out.clear();
         }
         self.find_microphones(stands, mics);
     }
@@ -416,10 +428,17 @@ impl TimegrapherApp {
         }
     }
 
-    /// Find's answer for stand `id`.
+    /// Find's answer for stand `id`, with nothing left out.
+    #[cfg(test)]
     pub(super) fn pairing_heard(&mut self, id: &StandId, heard: Heard) {
+        self.pairing_heard_without(id, heard, Vec::new());
+    }
+
+    /// Find's answer for stand `id`, and the microphones it left out.
+    pub(super) fn pairing_heard_without(&mut self, id: &StandId, heard: Heard, left_out: LeftOut) {
         if let Some(t) = (self.stands.pairing.tiles.iter_mut()).find(|t| t.id == *id) {
             t.state = State::Heard(heard);
+            t.left_out = left_out;
         }
     }
 
@@ -625,6 +644,7 @@ impl TimegrapherApp {
                 }
             });
         let paired = self.stands.pairing.paired();
+        let heard = self.stands.pairing.heard();
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -633,7 +653,7 @@ impl TimegrapherApp {
                         .color(pal.text_secondary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can = paired > 0 && !finding;
+                    let can = heard > 0 && !finding;
                     if ui
                         .add_enabled(can, theme::primary(ui, "Pair and Set Up"))
                         .on_hover_text(PAIR_SET_UP_HINT)
@@ -758,6 +778,14 @@ impl TimegrapherApp {
                 egui::Label::new(RichText::new(words).size(13.0).color(pal.text_secondary)).wrap(),
             );
         };
+        // A Find that left microphones out says so under what it heard,
+        // so a pair to a neighbouring microphone is never silent (#3307).
+        let left_out = |ui: &mut egui::Ui| {
+            if let Some((line, why)) = left_out_line(&t.left_out) {
+                ui.label(RichText::new(line).size(13.0).color(pal.text_secondary))
+                    .on_hover_text(why);
+            }
+        };
         let mut act = None;
         match &t.state {
             State::Ready => match t.check {
@@ -802,6 +830,7 @@ impl TimegrapherApp {
                     ui.label(RichText::new(name).font(theme::semibold(14.0)));
                 });
                 quiet(ui, &words);
+                left_out(ui);
             }
             State::Heard(h) => {
                 let words = match h {
@@ -809,6 +838,9 @@ impl TimegrapherApp {
                     _ => "Couldn't tell",
                 };
                 quiet(ui, words);
+                if !matches!(h, Heard::Fault(_)) {
+                    left_out(ui);
+                }
                 ui.horizontal(|ui| {
                     let can = !self.pairing_mics().is_empty();
                     if ui

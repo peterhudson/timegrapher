@@ -150,7 +150,7 @@ fn the_stands_own_microphone_is_paired_on_one_clock() {
     ] {
         let moves = Rc::new(RefCell::new(Vec::new()));
         let mut waits = Vec::new();
-        let f = listen(three(&moves, opened), wiggle(&moves), |d| waits.push(d)).unwrap();
+        let f = (listen(three(&moves, opened), wiggle(&moves), |d| waits.push(d)).unwrap()).finding;
         assert_eq!(f.input(), Some(1), "{opened:?}: {f:?}");
         assert_eq!(
             waits,
@@ -174,7 +174,10 @@ fn the_margin_comes_from_the_same_quiet_however_long_the_microphones_listened() 
     let chance = |early: f64| {
         let moves = Rc::new(RefCell::new(Vec::new()));
         let at = T0 - SLACK_S - QUIET_BEFORE_S - early;
-        match listen(from(&moves, [at; 3], origin), wiggle(&moves), |_| {}).unwrap() {
+        match listen(from(&moves, [at; 3], origin), wiggle(&moves), |_| {})
+            .unwrap()
+            .finding
+        {
             Finding::Paired(p) => (p.chance_db, p.next.map(|n| n.margin_db)),
             f => panic!("{f:?}"),
         }
@@ -284,7 +287,7 @@ fn a_microphone_short_of_the_quiet_is_a_fault_never_a_shorter_quiet() {
         listen(three(&moves, opened), wiggle(&moves), |_| {})
     };
     assert_eq!(
-        run([before, before + 0.4, before]).unwrap().input(),
+        run([before, before + 0.4, before]).unwrap().finding.input(),
         Some(1)
     );
     assert_eq!(
@@ -322,7 +325,8 @@ fn a_microphone_short_of_the_quiet_is_a_fault_never_a_shorter_quiet() {
 /// The quiet starts only once every microphone is sending: one slow to
 /// send its first sound (as through the system's sound server, Walter 218
 /// on #3181) is waited for, up to [`START_MAX_S`], and one that sends
-/// nothing in that time is a fault that names it.
+/// nothing in that time is dropped, named with why, and Find goes on
+/// without it (#3307).
 #[test]
 fn the_quiet_starts_once_every_microphone_is_sending() {
     let before = T0 - SLACK_S - QUIET_BEFORE_S;
@@ -347,24 +351,226 @@ fn the_quiet_starts_once_every_microphone_is_sending() {
         (got, waits)
     };
     let (got, waits) = slow(30);
-    assert_eq!(got.unwrap().input(), Some(1));
+    assert_eq!(got.unwrap().finding.input(), Some(1));
     assert_eq!(waits.len(), 32);
     assert!(waits[..30].iter().all(|w| *w == poll), "{waits:?}");
     assert_eq!(waits[30], Duration::from_secs_f64(SLACK_S + QUIET_BEFORE_S));
     // Its first sound on the last look still starts the quiet.
     let most = (START_MAX_S / START_POLL_S).round() as u32;
     let (got, waits) = slow(most);
-    assert_eq!(got.unwrap().input(), Some(1));
+    assert_eq!(got.unwrap().finding.input(), Some(1));
     assert_eq!(waits.len(), most as usize + 2);
     let (got, waits) = slow(most + 1);
+    let got = got.unwrap();
+    assert_eq!(got.dropped, [(1, "it sent no sound in 5 s".to_string())]);
+    assert_eq!(got.finding.input(), None, "{got:?}");
+    assert_eq!(waits.len(), most as usize + 2, "the stand didn't move");
+}
+
+/// A microphone that never sends (a computer's own analog input with
+/// nothing plugged in, #3307) is left out, and the stand is still paired
+/// with the microphone that hears it, named by its place in the list
+/// given; with every microphone silent, the first is the fault.
+#[test]
+fn a_dead_microphone_is_left_out_and_the_rest_still_pair() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let dead = |moves: &Rc<RefCell<Vec<Range<f64>>>>, seed| {
+        Box::new(Mic {
+            seed,
+            origin: before,
+            opened: before,
+            closed: T0 + 10.0,
+            block: 480,
+            late: 0.0,
+            servo_db: None,
+            moves: moves.clone(),
+            lost: false,
+            silent: u32::MAX,
+        }) as Box<dyn Listener>
+    };
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let mut mics = three(&moves, [before; 3]);
+    mics[0] = dead(&moves, 1);
+    let got = listen(mics, wiggle(&moves), |_| {}).unwrap();
+    assert_eq!(got.finding.input(), Some(1), "{got:?}");
+    assert_eq!(got.dropped, [(0, "it sent no sound in 5 s".to_string())]);
+    match got.finding {
+        Finding::Paired(p) => assert_eq!(p.next.map(|n| n.input), Some(2)),
+        f => panic!("{f:?}"),
+    }
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let mut moved = false;
+    let got = listen(
+        vec![dead(&moves, 1), dead(&moves, 2)],
+        |_| {
+            moved = true;
+            Ok(Vec::new())
+        },
+        |_| {},
+    );
     assert_eq!(
         got,
         Err(FindFault::Listen {
-            input: 1,
+            input: 0,
             detail: "it sent no sound in 5 s".into()
         })
     );
-    assert_eq!(waits.len(), most as usize, "the stand moved");
+    assert!(!moved, "the stand moved with nothing listening");
+}
+
+/// A microphone that won't open is left out before anything listens, and
+/// the stand is still paired with the one that hears it, by its place in
+/// the list given; with none that opens, the first is the fault and the
+/// stand never moves (#3307).
+#[test]
+fn a_microphone_that_wont_open_is_left_out() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let heard = RefCell::new(three(&moves, [before; 3]).into_iter());
+    let open = |m: &str| match m {
+        "hda" => Err("the device is busy".to_string()),
+        _ => heard.borrow_mut().next().ok_or_else(String::new),
+    };
+    let got = opened(&["a", "hda", "stand", "c"], open, wiggle(&moves), |_| {}).unwrap();
+    assert_eq!(got.dropped, [(1, "the device is busy".to_string())]);
+    match &got.finding {
+        Finding::Paired(p) => {
+            assert_eq!(p.input, 2);
+            assert_eq!(p.next.as_ref().map(|n| n.input), Some(3));
+        }
+        f => panic!("{f:?}"),
+    }
+    let id = StandId::new(crate::stand::port::ControllerKey::Sim(1), 1, 2);
+    let got = find_stand(&id, &["a", "b"], |m| Err(format!("{m} is busy")));
+    assert_eq!(
+        got,
+        Err(FindFault::Listen {
+            input: 0,
+            detail: "a is busy".into()
+        })
+    );
+}
+
+/// A fault after a microphone was left out names the microphone by its
+/// place in the list given, never by its place among those left (Vernon
+/// 372): the tile says which one to look at.
+#[test]
+fn a_fault_after_a_drop_names_the_microphone_given() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let late = "it started 0.5 s late".to_string();
+    // [dead, A, B], A started 1 s late: A, input 1.
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let mut mics = three(&moves, [before, before + 1.0, before]);
+    mics[0] = silent_mic(&moves, 1);
+    assert_eq!(
+        listen(mics, wiggle(&moves), |_| {}),
+        Err(FindFault::Listen {
+            input: 1,
+            detail: late.clone()
+        })
+    );
+    // ["busy", A, B, C], B opened late: B, input 2.
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let heard = RefCell::new(three(&moves, [before, before + 1.0, before]).into_iter());
+    let open = |m: &str| match m {
+        "busy" => Err("the device is busy".to_string()),
+        _ => heard.borrow_mut().next().ok_or_else(String::new),
+    };
+    assert_eq!(
+        opened(&["busy", "a", "b", "c"], open, wiggle(&moves), |_| {}),
+        Err(FindFault::Listen {
+            input: 2,
+            detail: late
+        })
+    );
+}
+
+/// A Couldn't Tell after a microphone was left out names its microphones
+/// by their place in the list given, as the log words them with the
+/// caller's names (Vernon 372).
+#[test]
+fn a_couldnt_tell_after_a_drop_names_the_microphones_given() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    // [dead, A, B]: neither A nor B is on the stand.
+    let mut quiet = three(&moves, [before; 3]).into_iter();
+    let (a, _, b) = (quiet.next(), quiet.next(), quiet.next());
+    let mics = vec![silent_mic(&moves, 9), a.unwrap(), b.unwrap()];
+    let got = listen(mics, wiggle(&moves), |_| {}).unwrap();
+    match got.finding {
+        Finding::CouldntTell(Doubt::NotHeard { input, .. }) => assert_eq!(input, 2),
+        f => panic!("{f:?}"),
+    }
+    // Every input a doubt names is given back, both of a two-input one.
+    let to = |i: usize| i + 10;
+    let pairs = [
+        (
+            Doubt::TooLittleQuiet {
+                input: 1,
+                windows: 3,
+            },
+            Doubt::TooLittleQuiet {
+                input: 11,
+                windows: 3,
+            },
+        ),
+        (
+            Doubt::NotLoudestEveryMove {
+                input: 1,
+                other: 2,
+                moves_lost: 1,
+            },
+            Doubt::NotLoudestEveryMove {
+                input: 11,
+                other: 12,
+                moves_lost: 1,
+            },
+        ),
+        (
+            Doubt::NoClearMargin {
+                input: 1,
+                next: 2,
+                rise_db: 3.0,
+                next_db: 2.5,
+                margin_db: 1.0,
+            },
+            Doubt::NoClearMargin {
+                input: 11,
+                next: 12,
+                rise_db: 3.0,
+                next_db: 2.5,
+                margin_db: 1.0,
+            },
+        ),
+        (Doubt::NoMicrophone, Doubt::NoMicrophone),
+        (
+            Doubt::TooFewMoves { moves: 2 },
+            Doubt::TooFewMoves { moves: 2 },
+        ),
+    ];
+    for (d, want) in pairs {
+        assert_eq!(
+            renumbered(Finding::CouldntTell(d), to),
+            Finding::CouldntTell(want)
+        );
+    }
+}
+
+/// A microphone that never sends.
+fn silent_mic(moves: &Rc<RefCell<Vec<Range<f64>>>>, seed: u64) -> Box<dyn Listener> {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    Box::new(Mic {
+        seed,
+        origin: before,
+        opened: before,
+        closed: T0 + 10.0,
+        block: 480,
+        late: 0.0,
+        servo_db: None,
+        moves: moves.clone(),
+        lost: false,
+        silent: u32::MAX,
+    })
 }
 
 /// A live input as Find takes it: a replayed empty file whose events are
