@@ -723,7 +723,7 @@ fn a_take_recorded_on_auto_plays_and_opens_kept_on_auto() {
 }
 
 /// The take saved in `take`, opened as the app opens a take.
-fn opened_take(take: &Path) -> TimegrapherApp {
+pub(super) fn opened_take(take: &Path) -> TimegrapherApp {
     let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
     opened.open_recording(take, false);
     let t = std::time::Instant::now();

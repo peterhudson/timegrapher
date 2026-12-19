@@ -3232,6 +3232,8 @@ fn a_stopped_take_moved_back_after_a_jump_is_not_finding_the_beat() {
         audio.samples.extend_from_slice(&once.samples);
     }
     let mut app = stopped_listened(&base, &audio, |_| {});
+    // Stopped, then the same take saved and opened (Vernon 381).
+    let opened = super::whole_tests::opened_take(&base.join("live"));
     for end in [62.0, 65.0, 70.0, 125.0] {
         app.bench.panes_view.strip_end = Some(end);
         let _ = app.whole_take();
@@ -3243,15 +3245,25 @@ fn a_stopped_take_moved_back_after_a_jump_is_not_finding_the_beat() {
             "{end} s: {r:?}"
         );
     }
+    // The same take saved and opened reads as a file, never still
+    // finding the beat there (Vernon 381).
+    let average = opened.bench.take.average_s;
+    let live = opened.bench.recording.live.as_ref().unwrap();
+    for end in [62.0, 65.0, 70.0, 125.0] {
+        assert!(
+            !live.reading_at(end, average).finding_beat,
+            "opened, {end} s"
+        );
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
 /// Norm 257 on #3332: 60 s of watch, a Pause of 60 s, then 120 s of the
 /// watch again, its beat's phase jumping 60 s after the Resume, stopped.
 /// Moved back to just after the jump, where live is still finding the
-/// beat, the card reads
-/// the saved read of that moment's own sound, in the sound's time, which
-/// leaves the pause out: the same figures, or reason, as that span's read.
+/// beat, the card reads the saved read of that moment's own sound, in the
+/// sound's time, which leaves the pause out: the same figures, or reason,
+/// as that span's read.
 #[test]
 fn a_stopped_take_moved_back_after_a_pause_reads_its_own_sound() {
     use timegrapher_core::capture::{Block, Event};
@@ -3292,13 +3304,6 @@ fn a_stopped_take_moved_back_after_a_pause_reads_its_own_sound() {
     app.bench.session.resumed_at(resumed);
     send(&mut app, 63e6);
     send(&mut app, 123e6);
-    let live = app.bench.recording.live.as_ref().unwrap();
-    eprintln!(
-        "dur {} a182 {:?} a240 {:?}",
-        live.duration_s(),
-        app.bench.session.audio_of(182.0),
-        app.bench.session.audio_of(239.0)
-    );
     app.stop();
     let t = std::time::Instant::now();
     while app.stop_read_waits().is_some() {
