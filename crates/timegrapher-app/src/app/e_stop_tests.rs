@@ -1264,3 +1264,43 @@ fn listening_again_after_a_stop_while_held_reads_from_the_resume() {
     agree(&app, heard(&app));
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// #3329 (Walter 272): a stopped take, the strip moved back into a stand
+/// turn's masked stretch: the cards say Masked, not Listening, even where
+/// the reading is still within its first seconds after a break.
+#[test]
+fn a_stopped_take_moved_back_into_a_turn_says_masked() {
+    use timegrapher_core::measure::Wait;
+    let log = Log::default();
+    open_logging(&log);
+    let (mut app, _gone) = listening("turnback");
+    app.stands.lister = |ids| {
+        (ids.iter())
+            .map(|id| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand A".into(),
+                detail: String::new(),
+                set_up: true,
+            })
+            .collect()
+    };
+    hear(&mut app, 25);
+    let turned = heard(&app);
+    let was = app.shown_position();
+    let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
+    app.pick_position(to);
+    hear(&mut app, 30);
+    wait("never arrived", || {
+        app.follow_card_turn();
+        app.bench.test.card_turn.is_none()
+    });
+    hear(&mut app, 40);
+    app.stop();
+    let masked = Some((Wait::Masked.title(), Wait::Masked.text()));
+    for back in [5.0, 15.0, 29.0] {
+        app.bench.panes_view.strip_end = Some(turned + back);
+        let r = app.card_reading();
+        assert_eq!(app.cards_state(r).2, masked, "{back} s into the turn");
+    }
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
