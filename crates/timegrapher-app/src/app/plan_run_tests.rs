@@ -2230,7 +2230,12 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
     assert!(b.app.run_down_read().is_none());
 }
 
-/// One Hold a Position for an hour, in Crown Left.
+/// The plan's row as the Test Plan pane words it at `now`.
+fn row_words(b: &Bench, now: f64) -> Option<String> {
+    b.app.running_rows_at(now).unwrap().rows[0].state.clone()
+}
+
+/// One Cycle for an hour, in Crown Left.
 fn an_hour_held() -> Plan {
     Plan {
         name: "Hold".into(),
@@ -2268,14 +2273,18 @@ fn a_hold_the_e_stop_held_gets_its_time_back() {
     b.app.start_plan_at(T0);
     b.until(T0, "listening in CL", |a| a.running());
     let pressed = T0 + 0.25 * H;
-    let before = plan::row_state(b.run(), 0, pressed);
+    let before = row_words(&b, pressed);
+    assert!(
+        before.as_deref().is_some_and(|w| w.contains(" of ")),
+        "{before:?}"
+    );
     e_stop_at(&mut b, pressed);
     assert!(b.run().holding(), "noted in the run");
     b.app.plan_tick_at(T0 + 2.0 * H);
     assert!(b.app.running(), "held, its time doesn't run out");
     let settled = all_clear_at(&mut b, pressed + 300.0);
     assert!(!b.run().holding());
-    assert_eq!(plan::row_state(b.run(), 0, settled), before);
+    assert_eq!(row_words(&b, settled), before);
     let end = T0 + H + (settled - pressed);
     b.app.plan_tick_at(end - 1.0);
     assert!(b.app.running(), "still owed");
@@ -2294,7 +2303,11 @@ fn a_plan_on_an_unticked_stand_waits_until_it_is_resumed() {
     b.app.start_plan_at(T0);
     b.until(T0, "listening in CL", |a| a.running());
     let pressed = T0 + 0.25 * H;
-    let before = plan::row_state(b.run(), 0, pressed);
+    let before = row_words(&b, pressed);
+    assert!(
+        before.as_deref().is_some_and(|w| w.contains(" of ")),
+        "{before:?}"
+    );
     e_stop_at(&mut b, pressed);
     let rows = |a: &TimegrapherApp| (a.e_stop_holds(0), a.e_stop_holds(1));
     assert_eq!(rows(&b.app), (true, true));
@@ -2303,13 +2316,13 @@ fn a_plan_on_an_unticked_stand_waits_until_it_is_resumed() {
     assert_eq!(rows(&b.app), (true, false), "the other resumed");
     assert!(b.run().holding(), "the plan's stand still held");
     let resumed = T0 + 3.0 * H;
-    assert_eq!(plan::row_state(b.run(), 0, resumed), before, "frozen");
+    assert_eq!(row_words(&b, resumed), before, "frozen");
     b.app.plan_tick_at(resumed);
     assert!(b.app.running(), "its time doesn't run out while held");
     b.app.e_stop.as_mut().unwrap().rows[0].tick = true;
     let settled = all_clear_at(&mut b, resumed);
     assert_eq!(rows(&b.app), (false, false));
-    assert_eq!(plan::row_state(b.run(), 0, settled), before);
+    assert_eq!(row_words(&b, settled), before);
     let end = T0 + H + (settled - pressed);
     b.app.plan_tick_at(end - 1.0);
     assert!(b.app.running(), "still owed");

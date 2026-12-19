@@ -818,7 +818,7 @@ impl TimegrapherApp {
             Ok(())
         }) {
             Ok(run) => r.run = run,
-            Err(e) => self.error(format!("Couldn't note the plan's stand held: {e}")),
+            Err(e) => self.error(format!("Couldn't note the E-STOP in the plan\n{e}")),
         }
     }
 
