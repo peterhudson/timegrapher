@@ -578,6 +578,20 @@ fn the_headphones_button_is_greyed_on_a_station_with_no_microphone() {
         text.contains("Choose this station's microphone first"),
         "{text}"
     );
+    // Station 1 selected, Station 2 with no microphone: a click on
+    // Station 2's greyed button selects its card, and with the
+    // headphones off leaves them off, nothing to hear (Vernon 385).
+    let mut app = three();
+    app.add_station();
+    app.stations[1].mic = None;
+    app.bench.recording.hearing.on = true;
+    let out = faded_in(&mut app, &ctx, size);
+    assert_eq!(app.selected_card(), Some(0));
+    let second = button_on(&out, lit_buttons(&out, accent)[0], 0, 1);
+    app.bench.recording.hearing.on = false;
+    click(&mut app, &ctx, second.center(), size);
+    assert_eq!(app.selected_card(), Some(1));
+    assert!(!app.bench.recording.hearing.on);
 }
 
 /// The colours drawn in the square `r`, text left out.
