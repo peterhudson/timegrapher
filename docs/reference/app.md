@@ -197,7 +197,15 @@ app lost track of it. A test or cycled visit held part way settles for
 its own Settle, then measures the time it had left: the held stretch, to
 the end of that settle, is masked and owed back, so the position still
 measures its whole time, ending that much later; **Keep All Held** or a click outside keeps them held, and an
-unticked stand stays held. With no stand paired, Esc does nothing. With a take
+unticked stand stays held. In a test plan, a Cycle **for a time…** gets the held stretch back the
+same way: its time left is as it was before the stop. Times counted from
+Start Plan don't move. A Cycle **until hours after winding…** that falls
+due while held ends at All Clear, and a 24 Hours After step that falls
+due while held starts once the settle after All Clear is over. A
+Cycle's other Untils are judged only on what is heard outside the held
+stretch. If the watch stops while held, the step ends at the stop heard
+and the plan ends, as at any time; the stand stays held. With no stand
+paired, Esc does nothing. With a take
 opened from Watches or a folder, and during a test not yet ended (stopped
 too) or a Power Reserve Test, the picker only shows the position, the
 take's latest or the one the test set: an opened take's positions can't

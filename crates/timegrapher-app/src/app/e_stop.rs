@@ -354,6 +354,7 @@ impl TimegrapherApp {
         for s in self.bench_stands() {
             s.hold();
         }
+        self.plan_hold(plan_run::plan_clock());
         // The card's turn no longer goes on: the status bar says so
         // (Walter 253 on #3289).
         if self.bench.test.card_turn.is_some() {
@@ -395,14 +396,17 @@ impl TimegrapherApp {
         }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let from = self.bench.test.e_stop_from.take();
-        let settled = now.map(|n| n + self.owed_settle(n));
-        self.mask_turn(from, settled);
+        let mut settle = now.map_or(0.0, |n| self.owed_settle(n));
+        self.mask_turn(from, now.map(|n| n + settle));
         if let (Some(from), Some(now)) = (from, now) {
             if !turning && self.settles_now() {
                 self.bench.session.settle_after_turn(from, now);
                 self.bench.take.rev.breaks += 1;
+                settle = settle.max(self.bench.session.settle_len());
             }
         }
+        // A plan's step starts or ends only once that settle is over.
+        self.plan_unhold(plan_run::plan_clock(), settle);
         // The hold's open mask goes, the hold itself now masked (#3298).
         self.mask_engine();
     }

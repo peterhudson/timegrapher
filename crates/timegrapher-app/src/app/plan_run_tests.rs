@@ -923,6 +923,7 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
         }
         assert!(b.app.heard_s() >= to, "second {k} not taken in");
         b.app.bench.recording.audio_at = Some(Instant::now());
+        b.app.e_stop_if_pressed();
         b.app.reserve_follow();
         b.app.plan_tick_at(now + k as f64);
         // The stand's thread answers a turn at once; it is taken in on the
@@ -1760,6 +1761,7 @@ fn hear_until_at(
             }
         }
         b.app.bench.recording.audio_at = Some(Instant::now());
+        b.app.e_stop_if_pressed();
         b.app.reserve_follow();
         b.app.plan_tick_at(now + k as f64);
         std::thread::sleep(std::time::Duration::from_millis(3));
@@ -2226,4 +2228,190 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
     b.app.open_run_down(&ctx);
     b.app.new_session();
     assert!(b.app.run_down_read().is_none());
+}
+
+/// The plan's row as the Test Plan pane words it at `now`.
+fn row_words(b: &Bench, now: f64) -> Option<String> {
+    b.app.running_rows_at(now).unwrap().rows[0].state.clone()
+}
+
+/// One Cycle for an hour, in Crown Left.
+fn an_hour_held() -> Plan {
+    Plan {
+        name: "Hold".into(),
+        steps: vec![Step::hold("CL", Some(H))],
+    }
+}
+
+/// The E-STOP pressed at `at`, Unix seconds, and the frame's start that
+/// opens the held span.
+fn e_stop_at(b: &mut Bench, at: f64) {
+    CLOCK.with(|c| c.set(Some(at)));
+    b.app.e_stop();
+    b.app.e_stop_if_pressed();
+}
+
+/// All Clear pressed at `at`: when the settle after it is over.
+fn all_clear_at(b: &mut Bench, at: f64) -> f64 {
+    CLOCK.with(|c| c.set(Some(at)));
+    b.app.all_clear();
+    at + b.app.bench.session.settle_len()
+}
+
+fn step_kept(a: &TimegrapherApp) -> bool {
+    a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+        .take
+        .is_some()
+}
+
+/// Norm 245's test 1 on #3285, in the app: a Hold for an hour that the
+/// E-STOP held 5 min gets that time and the settle after All Clear back.
+/// Its time left is the same just before the press and after the settle.
+#[test]
+fn a_hold_the_e_stop_held_gets_its_time_back() {
+    let mut b = bench("e-stop-hold", &[an_hour_held()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening in CL", |a| a.running());
+    let pressed = T0 + 0.25 * H;
+    let before = row_words(&b, pressed);
+    assert!(
+        before.as_deref().is_some_and(|w| w.contains(" of ")),
+        "{before:?}"
+    );
+    e_stop_at(&mut b, pressed);
+    assert!(b.run().holding(), "noted in the run");
+    b.app.plan_tick_at(T0 + 2.0 * H);
+    assert!(b.app.running(), "held, its time doesn't run out");
+    let settled = all_clear_at(&mut b, pressed + 300.0);
+    assert!(!b.run().holding());
+    assert_eq!(row_words(&b, settled), before);
+    let end = T0 + H + (settled - pressed);
+    b.app.plan_tick_at(end - 1.0);
+    assert!(b.app.running(), "still owed");
+    b.until(end, "the hold ended", step_kept);
+}
+
+/// Norm 245's test 8 on #3285: two stations held, the plan's unticked.
+/// The other resumes; the plan's time left stays as it was until its
+/// stand is resumed, hours later, and then runs on from there.
+#[test]
+fn a_plan_on_an_unticked_stand_waits_until_it_is_resumed() {
+    let mut b = bench("e-stop-unticked", &[an_hour_held()]);
+    b.app.stations.push(crate::settings::Station::named(2));
+    b.app.stations[1].stand =
+        Some(serde_json::from_str(r#"{"controller":{"sim":2},"bus_ids":[1,2]}"#).unwrap());
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening in CL", |a| a.running());
+    let pressed = T0 + 0.25 * H;
+    let before = row_words(&b, pressed);
+    assert!(
+        before.as_deref().is_some_and(|w| w.contains(" of ")),
+        "{before:?}"
+    );
+    e_stop_at(&mut b, pressed);
+    let rows = |a: &TimegrapherApp| (a.e_stop_holds(0), a.e_stop_holds(1));
+    assert_eq!(rows(&b.app), (true, true));
+    b.app.e_stop.as_mut().unwrap().rows[0].tick = false;
+    all_clear_at(&mut b, pressed + 300.0);
+    assert_eq!(rows(&b.app), (true, false), "the other resumed");
+    assert!(b.run().holding(), "the plan's stand still held");
+    let resumed = T0 + 3.0 * H;
+    assert_eq!(row_words(&b, resumed), before, "frozen");
+    b.app.plan_tick_at(resumed);
+    assert!(b.app.running(), "its time doesn't run out while held");
+    b.app.e_stop.as_mut().unwrap().rows[0].tick = true;
+    let settled = all_clear_at(&mut b, resumed);
+    assert_eq!(rows(&b.app), (false, false));
+    assert_eq!(row_words(&b, settled), before);
+    let end = T0 + H + (settled - pressed);
+    b.app.plan_tick_at(end - 1.0);
+    assert!(b.app.running(), "still owed");
+    b.until(end, "the hold ended", step_kept);
+}
+
+/// Norm 245's test 3 on #3285: the watch stops while the stand is held.
+/// The run-down ends at the stop heard, the plan ends, and the stand
+/// stays held, turned no more.
+#[test]
+fn a_run_down_ends_when_the_watch_stops_while_held() {
+    let mut b = bench("e-stop-run-down", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    e_stop_at(&mut b, T0 + 40.0);
+    let turns = b.turns().len();
+    hear_run(&mut b, 1, 700, T0 + 40.0);
+    b.until_within(T0 + 800.0, "the run-down kept its take", 120, step_kept);
+    let step = &b.run().steps[0];
+    assert!(step.watch_stopped);
+    let unix = |s: &Option<String>| {
+        timegrapher_core::full_wind::unix_of_utc(s.as_deref().unwrap()).unwrap()
+    };
+    let waited = unix(&step.ended) - unix(&step.last_beat);
+    assert!(
+        (waited - core_reserve::STOP_AFTER_S).abs() < 5.0,
+        "the last beat {waited} s before the end"
+    );
+    assert!(!b.app.plan_running_at(T0 + 800.0), "the plan ended");
+    assert!(b.app.e_stop_holds(0), "the stand stays held");
+    assert_eq!(b.turns().len(), turns, "no turn while held");
+}
+
+/// Norm 245's test 5 on #3285: a Cycle until the verticals are at or
+/// under 300°, heard at 320°. A drop to 280° heard only while the stand
+/// is held doesn't end it; the same drop heard after All Clear's settle
+/// does.
+#[test]
+fn a_drop_heard_while_held_meets_no_until() {
+    let plan = Plan {
+        name: "Under 300".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+            plan::Until::VerticalsAtOrUnder { deg: 300.0 },
+        )
+        .timed(5.0, 20.0)],
+    };
+    let mut b = bench("e-stop-until", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let ended = |a: &TimegrapherApp| !a.reserve_running();
+    assert!(!hear_until_at(&mut b, 320.0, 60, T0, ended));
+    e_stop_at(&mut b, T0 + 60.0);
+    assert!(!hear_until_at(&mut b, 280.0, 300, T0 + 60.0, ended));
+    assert_eq!(b.app.plan_step(), Some(0), "still cycling");
+    all_clear_at(&mut b, T0 + 360.0);
+    assert!(
+        hear_until_at(&mut b, 280.0, 300, T0 + 360.0, ended),
+        "never ended after All Clear"
+    );
+}
+
+/// Walter 269 on #3324: Start Plan pressed while the E-STOP holds the
+/// stand. The run opens held: its first step begins only at All Clear,
+/// so it gets its whole time.
+#[test]
+fn a_plan_started_while_held_begins_at_all_clear() {
+    let mut b = bench("e-stop-start", &[an_hour_held()]);
+    e_stop_at(&mut b, T0);
+    b.app.start_plan_at(T0);
+    assert!(b.run().holding(), "opened held");
+    b.app.plan_tick_at(T0 + 600.0);
+    assert_eq!(b.run().steps[0].began, None, "nothing begins while held");
+    assert!(b.turns().is_empty(), "nothing turned");
+    let cleared = T0 + 900.0;
+    all_clear_at(&mut b, cleared);
+    b.until(cleared, "listening in CL", |a| a.running());
+    assert_eq!(b.run().began_unix(0), Some(cleared));
+    assert_eq!(
+        plan::row_state(b.run(), 0, cleared),
+        Some(plan::RowState::Now {
+            elapsed_s: 0.0,
+            length_s: Some(H)
+        }),
+        "its whole time left"
+    );
+    b.app.plan_tick_at(cleared + H - 1.0);
+    assert!(b.app.running(), "its whole hour");
+    b.until(cleared + H, "the hold ended", step_kept);
 }

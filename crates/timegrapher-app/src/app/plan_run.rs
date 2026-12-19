@@ -258,6 +258,11 @@ impl TimegrapherApp {
             continued: None,
             stop_ask: false,
         });
+        // Started while the E-STOP holds the stand: the run opens held,
+        // and its first step waits for All Clear (Walter 269 on #3324).
+        if self.held_here() {
+            self.plan_hold(now);
+        }
         self.plan_tick_at(now);
     }
 
@@ -794,6 +799,32 @@ impl TimegrapherApp {
         let saved = self.bench.session.saved_to()?;
         let dir = compare_take::folder_of(saved)?;
         Some(dir.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// The E-STOP holds this bench's stand at `now`: the plan's held
+    /// stretch opens, kept in its run (Norm 245 on #3285).
+    pub(super) fn plan_hold(&mut self, now: f64) {
+        let at = utc_of(now);
+        self.note_plan_held(|run| run.hold(&at));
+    }
+
+    /// All Clear at `now`: the plan's held stretch ends after `settle_s`.
+    pub(super) fn plan_unhold(&mut self, now: f64, settle_s: f64) {
+        let to = utc_of(now + settle_s);
+        self.note_plan_held(|run| run.unhold(&to));
+    }
+
+    fn note_plan_held(&mut self, change: impl FnOnce(&mut Run)) {
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        match store::update_run(&r.path, |run| {
+            change(run);
+            Ok(())
+        }) {
+            Ok(run) => r.run = run,
+            Err(e) => self.error(format!("Couldn't note the E-STOP in the plan\n{e}")),
+        }
     }
 
     /// Step `i` ended at `now`, its take kept: noted in the run.
