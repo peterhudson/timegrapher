@@ -907,8 +907,12 @@ stand kept with the servo.
   the gap) and `outside` (`past_high_deg`, `short_of_low_deg`; null
   unless set up and in the gap; high is the clockwise or
   clamp-toward-you limit, low the anticlockwise or clamp-away-from-you
-  one, as the text names them); `store_error` only when the store can't
-  be read.
+  one, as the text names them), `limits_deg` (low, high; null when not
+  set up), and the servo's own report as the `read` command above gives
+  it: `speed_deg_per_s`, `load_pct`, `voltage_v`, `temperature_c`,
+  `current_ma`, `moving`, `firmware`, `servo_version`,
+  `max_temperature_c`, `voltage_range_v`, `max_torque_pct` (#3342);
+  `store_error` only when the store can't be read.
 - `jog`, `move` and `wiggle`: `controller`, `position` (the position's
   code for a `move` to one, else null), `wiggles` (0 but for a wiggle)
   and `moves` in the order made (a jog's one; a move's tilt, rotation

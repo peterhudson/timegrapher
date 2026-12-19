@@ -787,7 +787,8 @@ fn a_read_survives_one_lost_reply_to_its_torque_read() {
     let mut other = Bus::new(bus.clone());
     other.set_torque(ROTATION, Torque::On).unwrap();
     let mut b = bench(&bus, Vec::new(), None);
-    // The ping and the position read answer; the torque read's is lost.
+    // The ping and the two block reads answer; the torque read's is lost.
+    bus.bus().queue_fault(Fault::Noise(vec![]));
     bus.bus().queue_fault(Fault::Noise(vec![]));
     bus.bus().queue_fault(Fault::Noise(vec![]));
     bus.bus().queue_fault(Fault::Drop);
