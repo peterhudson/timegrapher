@@ -527,9 +527,9 @@ impl Pane {
         Pane::SteadyStft,
         Pane::SteadyWavelet,
     ];
-    /// The core panes, first in the icon bar. The Stand pane has no icon:
-    /// the View menu opens it (Hugh 200 on #3290).
-    const CORE: [Pane; 3] = [Pane::Strip, Pane::Sound, Pane::Scope];
+    /// The core panes, first in the icon bar and never folded. The Stand
+    /// is greyed on a station with no servo stand (#3336).
+    const CORE: [Pane; 4] = [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand];
     /// The analysis views: the charts, the distributions, the Steadiness
     /// views and Isochronism.
     const ANALYSIS: [Pane; 12] = [
@@ -2302,10 +2302,16 @@ impl TimegrapherApp {
         for &pane in panes {
             let on = pane_visible(&self.bench.panes_view.panes.tiles, pane);
             let icon = pane_icon(pane);
-            if theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
-                .on_hover_text(format!("{}: {}", pane.title(), pane.hint()))
-                .clicked()
-            {
+            let greyed = pane == Pane::Stand && self.stand_pane_off();
+            let clicked = ui
+                .add_enabled_ui(!greyed, |ui| {
+                    theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
+                        .on_hover_text(format!("{}: {}", pane.title(), pane.hint()))
+                        .on_disabled_hover_text(stand_pane::PANE_OFF)
+                        .clicked()
+                })
+                .inner;
+            if clicked {
                 self.show_pane(pane, !on);
             }
         }

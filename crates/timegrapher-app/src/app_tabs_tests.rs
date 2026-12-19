@@ -789,20 +789,21 @@ fn the_close_question_on_screen_by_whether_it_listens() {
 }
 
 /// The tab row's fit counts each station's icon (#3225): three
-/// stations' names, whole from 1000 wide, are cut at 980, where they
-/// would fit without their icons, and the row stays in the window.
+/// stations' names, whole from 1024 wide (measured with the bar's four
+/// core icons, the Stand's among them, #3336), are cut at 1004, where
+/// they would fit without their icons, and the row stays in the window.
 #[test]
 fn the_tab_row_budgets_each_stations_icon() {
     let mut app = three();
     app.plus_picked(app.plus_pick("coreaudio:b"));
     app.plus_picked(app.plus_pick("coreaudio:c"));
-    let whole = top_row(&mut app, 1000.0);
+    let whole = top_row(&mut app, 1024.0);
     assert_eq!(
         tab_texts(&app, &whole.0),
         ["Station 1", "Station 2", "Station 3"]
     );
-    let row = top_row(&mut app, 980.0);
-    fits(&row, 980.0);
+    let row = top_row(&mut app, 1004.0);
+    fits(&row, 1004.0);
     let texts = tab_texts(&app, &row.0);
     assert_eq!(texts.len(), 3, "{:?}", row.0);
     assert!(texts.iter().all(|t| t.contains('…')), "{texts:?}");
