@@ -3237,6 +3237,109 @@ fn a_stopped_take_moved_back_after_a_jump_is_not_finding_the_beat() {
         let _ = app.whole_take();
         let r = app.card_reading().expect("a reading");
         assert!(!r.finding_beat, "{end} s: {r:?}");
+        let reason = timegrapher_core::measure::no_watch_reason_in(&r.caveats);
+        assert!(
+            r.rate_s_per_day.is_some() || reason.is_some(),
+            "{end} s: {r:?}"
+        );
     }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Norm 257 on #3332: 60 s of watch, a Pause of 60 s, then 120 s of the
+/// watch again, its beat's phase jumping 60 s after the Resume, stopped.
+/// Moved back to just after the jump, where live is still finding the
+/// beat, the card reads
+/// the saved read of that moment's own sound, in the sound's time, which
+/// leaves the pause out: the same figures, or reason, as that span's read.
+#[test]
+fn a_stopped_take_moved_back_after_a_pause_reads_its_own_sound() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::measure::no_watch_reason_in;
+    let base = std::env::temp_dir().join(format!("tg-pause-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "paused".into());
+    app.bench.session.listen();
+    let info = app.info("paused", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let send = |app: &mut TimegrapherApp, from_us: f64| {
+        for (k, samples) in once.samples.chunks(960).enumerate() {
+            let us = from_us + (k * 960) as f64 / 48_000.0 * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            tx.send(Event::Audio(Block {
+                samples: samples.to_vec(),
+                at,
+            }))
+            .unwrap();
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    send(&mut app, 3e6);
+    let paused_at = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.bench.session.pause(paused_at).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(60.0);
+    let resumed = live.duration_s();
+    app.bench.session.resumed_at(resumed);
+    send(&mut app, 63e6);
+    send(&mut app, 123e6);
+    let live = app.bench.recording.live.as_ref().unwrap();
+    eprintln!(
+        "dur {} a182 {:?} a240 {:?}",
+        live.duration_s(),
+        app.bench.session.audio_of(182.0),
+        app.bench.session.audio_of(239.0)
+    );
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(app.stopped_take().is_some());
+    let average = app.bench.take.average_s;
+    let mut finding = 0;
+    for after in [62.0, 65.0, 70.0] {
+        let end = resumed + after;
+        let live = app.bench.recording.live.as_ref().unwrap();
+        if !live.reading_at(end, average).finding_beat {
+            continue;
+        }
+        finding += 1;
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert!(!r.finding_beat, "{after} s after the Resume: {r:?}");
+        assert_eq!(r.time_s, end);
+        let at = app.bench.session.audio_of(end).unwrap();
+        assert!((at - (paused_at + after)).abs() < 0.1, "{at}");
+        // The stopped take's own reading of that sound, read as saved
+        // where it too is still finding the beat.
+        let saved = app.stopped_take().unwrap().live.reading_at(at, average);
+        let rate = match saved.finding_beat {
+            true => app.own_span_read(at - average, at).unwrap().rate_s_per_day,
+            false => saved.rate_s_per_day,
+        };
+        let reason = no_watch_reason_in(&r.caveats);
+        assert!(
+            r.rate_s_per_day.is_some() || reason.is_some(),
+            "{after} s: {r:?}"
+        );
+        assert_eq!(r.rate_s_per_day, rate, "{after} s");
+    }
+    assert!(finding > 0, "live finds the beat after the jump");
     let _ = std::fs::remove_dir_all(base);
 }

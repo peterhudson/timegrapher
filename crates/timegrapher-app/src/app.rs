@@ -2069,16 +2069,24 @@ impl TimegrapherApp {
             return None;
         }
         let average = self.bench.take.average_s;
-        let reading = live.reading_at(t, average);
+        let mut reading = live.reading_at(t, average);
         // On a stopped take, still finding the beat is a wait that can't
-        // end: as the saved read of its own span gives it, as at the
-        // take's end (Norm on #2311, #3330).
-        let reading = match (reading.finding_beat && !self.running())
-            .then(|| self.own_span_read(t - average, t))
-        {
-            Some(Some(own)) => reading.read_as_saved(&own, average),
-            _ => reading,
-        };
+        // end: read as saved, as at the take's end, in the saved sound's
+        // time, which leaves the pauses out (#3330, Norm 257).
+        if reading.finding_beat && !self.running() {
+            let stopped = self.stopped_take();
+            let at = match stopped {
+                Some(_) => self.bench.session.audio_of(t),
+                None => Some(t),
+            };
+            if let Some(at) = at {
+                let r = stopped.map_or(reading.clone(), |s| s.live.reading_at(at, average));
+                reading = LiveReading {
+                    time_s: t,
+                    ..self.found_as_saved(r, at, average)
+                };
+            }
+        }
         self.bench
             .session
             .replay_reading_allowed(reading.time_s)
