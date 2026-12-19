@@ -218,6 +218,22 @@ fn a_reading_past_one_turn_is_refused() {
     ));
 }
 
+/// A report's count is checked as a read's is (Vernon 386 on #3350):
+/// `stand read` takes its count from the report.
+#[test]
+fn a_report_past_one_turn_is_refused() {
+    let bus = sim(1000);
+    assert!(bus.bus().turn_by_hand(ROTATION, 5000));
+    let mut c = controller(&bus);
+    assert!(matches!(
+        c.report(ROTATION),
+        Err(ControlError::BadReading {
+            id: ROTATION,
+            value: 5000
+        })
+    ));
+}
+
 /// A rotation servo whose zero is at count `zero`, limits ±150° (the gap
 /// is 60° about 180°).
 fn rotation(direction: Direction, zero: u16) -> Axis {
