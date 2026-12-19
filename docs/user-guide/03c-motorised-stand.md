@@ -44,7 +44,7 @@ in the default names, 6 Down is Crown Right (CR).
 | **3 Down** | +90° | 0° | 3 at the bottom, clamp at the bottom. |
 | **12 Down** | +180° or −180° | 0° | 12 at the bottom, clamp on your left. |
 | **9 Down** | −90° | 0° | 9 at the bottom, clamp at the top. |
-| **Dial Up** | +90° | +90° | The dial faces the ceiling. |
+| **Dial Up** | −90° | −90° | The dial faces the ceiling, 12 on your left, the watch held away from the servos. |
 | **Dial Down** | +90° | −90° | The dial faces the desk. |
 
 12 Down is reached clockwise, at +180°. The rotation turns from −163.75°
