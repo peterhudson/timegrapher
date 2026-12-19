@@ -165,7 +165,8 @@ impl TimegrapherApp {
             if h != words_h {
                 // Laid out on a stale height: draw again before showing it.
                 ui.data_mut(|d| d.insert_temp(words_id, h));
-                ui.ctx().request_discard("the Stand pane's words changed height");
+                ui.ctx()
+                    .request_discard("the Stand pane's words changed height");
             }
         };
         let drawing = &mut self.stands.pane_drawing;
