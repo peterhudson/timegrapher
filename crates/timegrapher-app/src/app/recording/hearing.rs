@@ -256,7 +256,7 @@ impl Headphones {
     }
 
     /// The headphones switched on or off: the Listen card's icon and a
-    /// selected station card's mark alike (#3258).
+    /// station card's headphones button alike (#3258, #3341).
     pub(in crate::app) fn switch(&mut self) {
         self.on = !self.on;
         crate::applog::info(if self.on {
