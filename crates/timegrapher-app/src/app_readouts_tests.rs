@@ -3395,3 +3395,80 @@ fn the_cards_say_listening_while_under_ten_seconds_are_heard() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Walter 274 on #3332: 60 s of watch, the input stalled 30 s (a break),
+/// then 60 s more, stopped. Moved back to the first seconds after the
+/// break, the cards say "Under 10 s Heard", since the break, never "No
+/// Beats Heard" over beats, also where the stopped take is still finding
+/// the beat there (Hugh 210).
+#[test]
+fn a_stopped_take_moved_back_after_a_stall_says_under_ten_seconds_heard() {
+    use timegrapher_core::capture::{Block, Event};
+    let base = std::env::temp_dir().join(format!("tg-stall-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "paused".into());
+    app.bench.session.listen();
+    let info = app.info("paused", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let send = |app: &mut TimegrapherApp, from_us: f64| {
+        for (k, samples) in once.samples.chunks(960).enumerate() {
+            let us = from_us + (k * 960) as f64 / 48_000.0 * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            tx.send(Event::Audio(Block {
+                samples: samples.to_vec(),
+                at,
+            }))
+            .unwrap();
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    send(&mut app, 3e6);
+    // The input stalls 30 s: the jump is left out as a break.
+    send(&mut app, 93e6);
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(app.stopped_take().is_some());
+    let average = app.bench.take.average_s;
+    let since = "The figures need 10 s of sound: less than 10 s was heard since the break.";
+    let under = Some(("Under 10 s Heard".to_string(), since.to_string()));
+    for after in [1.0, 2.0, 3.0, 4.0] {
+        let end = 90.0 + after;
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert_eq!(
+            app.cards_state(Some(r)).2,
+            under,
+            "{after} s after the break"
+        );
+        // Where the stopped take is still finding the beat there, as on a
+        // real watch's first seconds, it keeps the beats it heard.
+        let at = app.bench.session.audio_of(end).unwrap();
+        let s = app.stopped_take().unwrap().live.reading_at(at, average);
+        assert!(s.beats_used > 0, "{after} s: {s:?}");
+        let finding = LiveReading {
+            finding_beat: true,
+            ..s
+        };
+        let r = app.found_as_saved(finding, at, average);
+        assert!(!r.finding_beat && r.beats_used > 0, "{after} s: {r:?}");
+        assert_eq!(app.cards_state(Some(r)).2, under, "{after} s, finding");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
