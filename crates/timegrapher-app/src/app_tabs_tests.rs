@@ -808,3 +808,60 @@ fn the_tab_row_budgets_each_stations_icon() {
     assert_eq!(texts.len(), 3, "{:?}", row.0);
     assert!(texts.iter().all(|t| t.contains('…')), "{texts:?}");
 }
+
+/// The Stand icon leaves the bar at a width where, with it, the longest
+/// tab name couldn't show whole on a tab of its own beside "+ N" (Hugh
+/// 211 on #3345). Decided by the width and every name, never by the
+/// station on show or its stand, so switching never moves the bar.
+#[test]
+fn the_stand_icon_leaves_the_bar_before_a_tab_name_is_cut() {
+    let ctx = themed();
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    app.show_bench(0);
+    app.station_mut().stand = Some(crate::app::stand_row::tests::sim_stand(1));
+    let on = |ctx: &egui::Context| TimegrapherApp::stand_on_bar(ctx);
+    // 800: the tab on show whole beside "+ 2", as on main, and no icon.
+    let row = top_row_in(&ctx, &mut app, 800.0);
+    fits(&row, 800.0);
+    assert_eq!(tab_texts(&app, &row.0), ["Station 1"]);
+    assert!(row.0.iter().any(|(t, _)| t == "+ 2"), "{:?}", row.0);
+    assert!(!on(&ctx));
+    for w in [1000.0, 1024.0, 2560.0] {
+        top_row_in(&ctx, &mut app, w);
+        assert!(on(&ctx), "at {w}");
+    }
+    // A station with a stand and one without: the same bar.
+    for w in [800.0, 1000.0] {
+        app.show_bench(0);
+        let a = top_row_in(&ctx, &mut app, w);
+        let was = on(&ctx);
+        app.show_bench(1);
+        assert!(app.stand_pane_off());
+        let b = top_row_in(&ctx, &mut app, w);
+        assert_eq!(a.1, b.1, "the gear moved at {w}");
+        assert_eq!(was, on(&ctx), "at {w}");
+    }
+    // The narrowest width keeping the icon, with each station on show.
+    let leaves = |app: &mut TimegrapherApp| -> Vec<u32> {
+        (0..3)
+            .map(|i| {
+                app.show_bench(i);
+                (800..1100)
+                    .step_by(2)
+                    .find(|&w| {
+                        top_row_in(&ctx, app, w as f32);
+                        on(&ctx)
+                    })
+                    .expect("on the bar by 1100")
+            })
+            .collect()
+    };
+    let short = leaves(&mut app);
+    assert!(short.iter().all(|&w| w == short[0]), "{short:?}");
+    app.stations[2].name = "Bench by the window".into();
+    let long = leaves(&mut app);
+    assert!(long.iter().all(|&w| w == long[0]), "{long:?}");
+    assert!(long[0] > short[0], "{short:?} {long:?}");
+}

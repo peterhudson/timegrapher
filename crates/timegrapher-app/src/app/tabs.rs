@@ -55,9 +55,16 @@ struct TabFit {
     /// The tabs listed first in "+", in tab order.
     folded: Vec<usize>,
 }
-/// Where the room the top row takes after the tab row is kept between
-/// frames.
+/// Where the room the top row takes after the tab row, less the Stand
+/// icon, is kept between frames.
 const REST_ID: &str = "tab row rest";
+/// Where the Stand icon's room on the bar is kept between frames.
+const STAND_W_ID: &str = "stand icon room";
+/// The Stand icon's room on the bar before it is first drawn: an icon
+/// and the space after it.
+const STAND_W: f32 = 28.0;
+/// Where this frame's [`TimegrapherApp::stand_on_bar`] is kept.
+const STAND_ON_ID: &str = "stand icon on the bar";
 /// The "+" button's hover.
 pub(super) const PLUS_HINT: &str =
     "Add a station on a free microphone, or open a take in a tab of its own.";
@@ -246,12 +253,27 @@ impl TimegrapherApp {
 
     /// Remember the room the top row takes after the tab row with every
     /// pane group folded, from `from` (where the tab row ended) to the
-    /// row's end, for later frames' [`Self::tab_fit`]: the icons fold
-    /// before any name is cut, whatever width the window had before.
-    pub(super) fn tab_row_rest(ui: &egui::Ui, from: f32) {
-        let rest = ui.cursor().min.x - from;
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(REST_ID), rest));
+    /// row's end, less the Stand icon's `stand_w` (none when it wasn't
+    /// drawn), for later frames' [`Self::tab_fit`]: the icons fold before
+    /// any name is cut, whatever width the window had before.
+    pub(super) fn tab_row_rest(ui: &egui::Ui, from: f32, stand_w: f32) {
+        let rest = ui.cursor().min.x - from - stand_w;
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(REST_ID), rest);
+            if stand_w > 0.0 {
+                d.insert_temp(egui::Id::new(STAND_W_ID), stand_w);
+            }
+        });
+    }
+
+    /// Whether the Stand icon is on the bar this frame (#3336): only where
+    /// the longest tab name can still show whole beside it, with the rest
+    /// in "+", as it does without it (Hugh 211 on #3345). Set by the tab
+    /// row, by the window's width and every tab's name, never by which is
+    /// on show, so switching tabs never adds or takes it away.
+    pub(super) fn stand_on_bar(ctx: &egui::Context) -> bool {
+        ctx.data(|d| d.get_temp(egui::Id::new(STAND_ON_ID)))
+            .unwrap_or(true)
     }
 
     /// Do what a press on the tab row asked for.
@@ -286,13 +308,25 @@ impl TimegrapherApp {
         let floor: Vec<f32> = names.iter().map(|t| w(&cut_name(t, 0.0, &w))).collect();
         let close = |i: usize| if self.closable(i) { CLOSE_W } else { 0.0 };
         let around = TAB_PAD * 2.0 + DOT_W + ICON_W + ui.spacing().item_spacing.x;
-        let rest = ui
-            .ctx()
-            .data(|d| d.get_temp::<f32>(egui::Id::new(REST_ID)))
-            .unwrap_or(0.0);
+        let (rest, stand_w) = ui.ctx().data(|d| {
+            let get = |id| d.get_temp::<f32>(egui::Id::new(id));
+            (
+                get(REST_ID).unwrap_or(0.0),
+                get(STAND_W_ID).unwrap_or(STAND_W),
+            )
+        });
         let plus = w("+") + TAB_PAD * 2.0;
-        let room = ui.available_width() - rest - plus - ROW_SLACK;
         let more = w(" 9");
+        // The Stand icon stays only where the longest name, whole, still
+        // fits on a tab of its own beside "+ N".
+        let room = ui.available_width() - rest - plus - ROW_SLACK;
+        let one = (0..n).map(|i| whole[i] + close(i)).fold(0.0, f32::max)
+            + around
+            + if n > 1 { more } else { 0.0 };
+        let stand = one <= room - stand_w;
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new(STAND_ON_ID), stand));
+        let room = room - if stand { stand_w } else { 0.0 };
         let mut last = None;
         for k in (1..=n).rev() {
             let mut drawn: Vec<usize> = (0..k).collect();

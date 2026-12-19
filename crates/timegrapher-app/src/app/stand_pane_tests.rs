@@ -372,8 +372,19 @@ fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
     look_away(&mut app);
     let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on)]);
     assert!(text.lines().any(|l| l == tip), "{text}");
+    // View > Stand alike: live and ticked while the pane shows.
+    assert!(app.menu_enabled(stand) && app.menu_checked(stand));
     click(&mut app, on);
     assert!(!shown(&app), "an icon shown on can turn its pane off");
+    assert!(!app.menu_enabled(stand), "greyed once hidden");
+    // And View > Stand can hide it the same way.
+    app.station_mut().stand = Some(sim_stand(1));
+    app.run_menu_command(&ctx, stand);
+    app.station_mut().stand = None;
+    assert!(shown(&app) && app.menu_enabled(stand));
+    app.run_menu_command(&ctx, stand);
+    assert!(!shown(&app), "View > Stand hides it too");
+    assert!(!app.menu_enabled(stand));
     look_away(&mut app);
     let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
     assert!(text.lines().any(|l| l == PANE_OFF), "{text}");

@@ -204,7 +204,8 @@ Which Motor** sets the stand up again from the start.
 
 ## The Stand Pane
 
-The Stand icon in the icon bar, after the Scope's, or **View > Stand**,
+The Stand icon in the icon bar, after the Scope's (left off a narrow
+window, so a station's name stays whole), or **View > Stand**,
 shows the servo stand of the station on show, drawn as
 the app believes it is: at the position on the Current Position card,
 by its Set Up. Check it against the real stand at a glance. Beside the
