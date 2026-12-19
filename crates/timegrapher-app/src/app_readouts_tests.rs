@@ -1782,13 +1782,13 @@ fn the_reading_figures_share_one_size() {
     }
 }
 
-/// With under 10 s of sound behind the reading, the cards show no figure,
-/// and say "Listening" with what they wait for in its place: not empty,
-/// and never a rate read from the stand's noise (#2014, Hugh). From 10 s
-/// the figures are back.
+/// An opened take moved back into its first 10 s: no figure, and "Under
+/// 10 s Heard" in its place, never "Listening", a wait an opened take
+/// can't end (Hugh 210 on #3332); never a rate read from the stand's
+/// noise (#2014, Hugh). From 10 s the figures are back.
 #[test]
-fn the_cards_say_listening_until_ten_seconds_are_heard() {
-    use timegrapher_core::measure::{listening_text, HeardSince, LISTENING_TITLE};
+fn an_opened_take_moved_back_into_its_first_ten_seconds_says_under_ten_seconds_heard() {
+    use timegrapher_core::measure::{HeardSince, LISTENING_TITLE};
     let ctx = themed();
     // A watch's beats opened with no snippets: their sound can't be
     // judged, so under 10 s of sound there is no verdict yet.
@@ -1828,13 +1828,12 @@ fn the_cards_say_listening_until_ten_seconds_are_heard() {
     assert_eq!(r.listening, Some(HeardSince::Start), "{r:?}");
     assert_eq!(r.rate_s_per_day, None);
     let early = cards(&app);
-    assert!(early.contains(LISTENING_TITLE), "{early}");
+    let title = "Under 10 s Heard";
+    let (head, tail) = title.rsplit_once(' ').expect("words");
+    assert_eq!(painted(&early, head), 3, "{early}");
+    assert_eq!(painted(&early, tail), 3, "{early}");
+    assert!(!early.contains(LISTENING_TITLE), "{early}");
     assert!(!early.contains("s/d"), "{early}");
-    assert!(
-        listening_text(HeardSince::Start).contains("since Listen started"),
-        "{}",
-        listening_text(HeardSince::Start)
-    );
     app.bench.panes_view.strip_end = Some(25.0);
     let r = app.card_reading().expect("a reading");
     assert_eq!(r.listening, None);
@@ -2684,9 +2683,13 @@ fn under_ten_seconds_heard_and_over_says_so_on_every_card() {
             "The figures need 10 s of sound: less than 10 s was heard since the break.".to_string()
         )
     );
-    // Moved back into it, the take goes on past there: still Listening.
+    // Moved back into it, a take that is over still never waits (Hugh
+    // 210 on #3332).
     app.bench.panes_view.strip_end = Some(5.0);
-    assert!(cards_text(&app, &ctx).contains("Listening"));
+    let text = cards_text(&app, &ctx);
+    assert_eq!(painted(&text, head), 3, "{text}");
+    assert_eq!(painted(&text, tail), 3, "{text}");
+    assert!(!text.contains("Listening"), "{text}");
 }
 
 /// A watch heard past its first seconds while the figures are read as a
@@ -3346,5 +3349,49 @@ fn a_stopped_take_moved_back_after_a_pause_reads_its_own_sound() {
         assert_eq!(r.rate_s_per_day, rate, "{after} s");
     }
     assert!(finding > 0, "live finds the beat after the jump");
+    // Just after the Resume, under 10 s heard since that break: a stopped
+    // take never waits, so Under 10 s Heard, since the break (Walter 274,
+    // Hugh 210).
+    let since = "The figures need 10 s of sound: less than 10 s was heard since the break.";
+    for after in [2.0, 5.0, 8.0] {
+        app.bench.panes_view.strip_end = Some(resumed + after);
+        let r = app.card_reading().expect("a reading");
+        assert!(!r.finding_beat, "{after} s after the Resume: {r:?}");
+        let words = app.cards_state(Some(r)).2;
+        assert_eq!(
+            words,
+            Some(("Under 10 s Heard".to_string(), since.to_string())),
+            "{after} s after the Resume"
+        );
+    }
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// Listening, under 10 s heard, at the newest moment: the cards say
+/// "Listening" with what they wait for, whole, and no figure (#2014,
+/// Hugh; kept covered by Hugh 210 on #3332).
+#[test]
+fn the_cards_say_listening_while_under_ten_seconds_are_heard() {
+    use timegrapher_core::measure::{listening_text, HeardSince, LISTENING_TITLE};
+    let ctx = themed();
+    let dir = std::env::temp_dir().join(format!("tg-listening-{}", std::process::id()));
+    let mut app = synthetic(6.0, 0.0);
+    app.bench.session.listen();
+    let _input = super::tests::queued_capture(&mut app, &dir);
+    assert!(app.running());
+    let r = app.card_reading().expect("a reading");
+    assert_eq!(r.listening, Some(HeardSince::Start), "{r:?}");
+    assert_eq!(r.rate_s_per_day, None);
+    let text = cards_text(&app, &ctx);
+    assert_eq!(painted(&text, LISTENING_TITLE), 3, "{text}");
+    assert!(!text.contains("s/d"), "{text}");
+    let r = app.card_reading();
+    let (title, hover) = app.cards_state(r).2.expect("a word");
+    assert_eq!(
+        (title.as_str(), hover),
+        (LISTENING_TITLE, listening_text(HeardSince::Start))
+    );
+    assert!(listening_text(HeardSince::Start).contains("since Listen started"));
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(dir);
 }
