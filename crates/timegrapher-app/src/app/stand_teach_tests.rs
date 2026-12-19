@@ -154,7 +154,9 @@ fn a_taught_finish_closes_and_the_card_names_what_isnt_taught() {
         }],
         ..Default::default()
     });
-    let missed = "CH isn't taught, so the stand can't turn the watch to it.";
+    // Core's one line for eight left out (Hugh 207 on #3310).
+    let missed = "CH, CB, 9H, 6H, 1H30, 4H30, 7H30 and 10H30 aren't taught, so the stand can't \
+                  turn the watch to them.";
     for (left_out, caption) in [
         (vec![missed.to_string()], format!("Set up. {missed}")),
         (Vec::new(), "Set up.".to_string()),

@@ -468,10 +468,14 @@ fn finish_puts_each_seam_in_its_gap_and_names_what_isnt_taught() {
     s.teach(Position::H3).unwrap();
     jog_by(&mut s, Role::Rotation, 45.0);
     let words = s.finish_taught(PositionNames::HourUp).unwrap();
-    assert_eq!(words.len(), 8);
+    // One line naming the eight left out, in TAUGHT order (Hugh 207 on
+    // #3310).
     assert_eq!(
-        words[0],
-        "CH isn't taught, so the stand can't turn the watch to it."
+        words,
+        vec![String::from(
+            "CH, CB, 9H, 6H, 1H30, 4H30, 7H30 and 10H30 aren't taught, so the stand can't turn \
+             the watch to them."
+        )]
     );
     let k = kept(&p);
     assert!(k.set_up(), "set up");
@@ -484,6 +488,22 @@ fn finish_puts_each_seam_in_its_gap_and_names_what_isnt_taught() {
     let b = bus.bus();
     assert!([LOW, HIGH].iter().all(|&i| b.torque_on(i) == Some(false)));
     assert!(s.teach(Position::H9).is_err(), "teaching ended");
+}
+
+/// None left out says nothing; one keeps its own line; more share one
+/// line, named in order (Hugh 207 on #3310).
+#[test]
+fn the_positions_not_taught_are_one_line() {
+    let names = PositionNames::HourUp;
+    assert_eq!(untaught_words(&[], names), None);
+    assert_eq!(
+        untaught_words(&[Position::CH], names).as_deref(),
+        Some("CH isn't taught, so the stand can't turn the watch to it.")
+    );
+    assert_eq!(
+        untaught_words(&[Position::CH, Position::CB], names).as_deref(),
+        Some("CH and CB aren't taught, so the stand can't turn the watch to them.")
+    );
 }
 
 #[test]
