@@ -229,7 +229,10 @@ status bar shows a red **E-STOP** chip; click it, or the held station's
 red **Held · All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
 its test goes on. A position held part way through measuring settles,
-then measures the time it had left, so it still gets its whole time. A stand the app couldn't read back says **Not known**:
+then measures the time it had left, so it still gets its whole time.
+In a test plan, a step for a time gets the held time back too; a step
+timed by the watch (24 h after winding, or until it stops) keeps its
+time. A stand the app couldn't read back says **Not known**:
 open **Set Up…** for it first.
 
 ## Why the Stand Never Turns a Full Turn

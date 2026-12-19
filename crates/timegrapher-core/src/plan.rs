@@ -39,6 +39,7 @@ use crate::full_wind::unix_of_utc;
 use crate::library::Take;
 use crate::session::Position;
 use serde::{Deserialize, Serialize};
+use std::iter::once;
 
 /// Hours from the wind at which a 24 Hours After step falls due (Norm
 /// 175 on #3062, Q5): 24.0 h, timed from the wind.
@@ -587,6 +588,21 @@ pub struct Run {
     /// ran to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
+    /// The stretches the E-STOP held the stand, oldest first ([`Held`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) held: Vec<Held>,
+}
+
+/// A stretch the E-STOP held the run's stand: from the press to the end
+/// of the settle after All Clear, UTC; `to` none while still held. A step
+/// for a time gets it back; the watch's own deadlines don't move (Norm
+/// 245 on #3285).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Held {
+    from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to: Option<String>,
 }
 
 /// What a plan does next ([`next`]). Steps are numbered from 0 here.
@@ -594,7 +610,8 @@ pub struct Run {
 pub enum Next {
     /// Start step `0` now.
     Start(usize),
-    /// Step `step` is due at `at_unix` (24 h after winding): wait.
+    /// Step `step` is due at `at_unix` (24 h after winding, or once the
+    /// stand is no longer held): wait.
     Wait { step: usize, at_unix: f64 },
     /// Step `0` is running; the app's test ends it.
     Running(usize),
@@ -629,6 +646,7 @@ impl Run {
             wound_given: wound.is_some(),
             steps: vec![StepRun::default(); plan.steps.len()],
             stopped: None,
+            held: Vec::new(),
         };
         run.check()?;
         Ok(run)
@@ -735,6 +753,64 @@ impl Run {
         Ok(())
     }
 
+    /// The E-STOP held the stand at `at` (UTC). Pressed again while held,
+    /// or before the settle after All Clear is over, it is the same
+    /// stretch, counted once (Norm 245 on #3285).
+    pub fn hold(&mut self, at: &str) {
+        let now = unix_of_utc(at);
+        match self.held.last_mut() {
+            Some(h) if h.to.is_none() => {}
+            Some(h) if h.to.as_deref().and_then(unix_of_utc) > now => h.to = None,
+            _ => self.held.push(Held {
+                from: at.to_string(),
+                to: None,
+            }),
+        }
+    }
+
+    /// All Clear: the stretch held ends at `to` (UTC), the end of the
+    /// settle after it.
+    pub fn unhold(&mut self, to: &str) {
+        if let Some(h) = self.held.last_mut().filter(|h| h.to.is_none()) {
+            h.to = Some(to.to_string());
+        }
+    }
+
+    /// Whether the E-STOP holds the stand, All Clear not yet pressed.
+    pub fn holding(&self) -> bool {
+        self.held.last().is_some_and(|h| h.to.is_none())
+    }
+
+    /// The stretches held, Unix seconds; one still held runs to `now_unix`.
+    fn held_spans(&self, now_unix: f64) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.held.iter().filter_map(move |h| {
+            let to = h.to.as_deref().map_or(Some(now_unix), unix_of_utc)?;
+            Some((unix_of_utc(&h.from)?, to))
+        })
+    }
+
+    /// Step `i`'s time owed at `now_unix`, seconds: the time held since it
+    /// began, for a step that runs for a time; none for any other, whose
+    /// clock is the watch's (Norm 245 on #3285).
+    fn owed_s(&self, i: usize, now_unix: f64) -> f64 {
+        let (Some(began), Some(Until::ForH { .. })) = (
+            self.began_unix(i),
+            self.plan.steps.get(i).and_then(Step::until),
+        ) else {
+            return 0.0;
+        };
+        self.held_spans(now_unix)
+            .map(|(a, b)| (b.min(now_unix) - a.max(began)).max(0.0))
+            .sum()
+    }
+
+    /// When the stretch held at `now_unix` is over: the end of its settle,
+    /// or `now_unix` while still held. None when not held.
+    fn held_until(&self, now_unix: f64) -> Option<f64> {
+        let (_, to) = self.held_spans(now_unix).last()?;
+        (self.holding() || now_unix < to).then_some(to)
+    }
+
     /// Whether a step of the run ended because the watch stopped.
     pub fn watch_stopped(&self) -> bool {
         self.steps.iter().any(|s| s.watch_stopped)
@@ -807,6 +883,11 @@ impl Run {
         let times = [&self.started, &self.wound]
             .into_iter()
             .chain(self.stopped.iter())
+            .chain(
+                self.held
+                    .iter()
+                    .flat_map(|h| once(&h.from).chain(h.to.iter())),
+            )
             .chain(
                 self.steps
                     .iter()
@@ -920,9 +1001,20 @@ pub fn next(run: &Run, now_unix: f64, reads: &[Read]) -> Next {
         return Next::Done;
     }
     let step = &run.plan.steps[i];
-    match run.steps[i].began.as_deref().and_then(unix_of_utc) {
+    let began = run.steps[i].began.as_deref().and_then(unix_of_utc);
+    // Held, nothing ends but by the watch stopping, which the runner
+    // hears, and nothing starts until the settle after All Clear is over
+    // (Norm 245 on #3285).
+    if began.is_some() && run.holding() {
+        return Next::Running(i);
+    }
+    if let (None, Some(at_unix)) = (began, run.held_until(now_unix)) {
+        return Next::Wait { step: i, at_unix };
+    }
+    match began {
         Some(began) => {
-            let timed = step.ends_unix(began, wound).is_some_and(|e| now_unix >= e);
+            let owed = run.owed_s(i, now_unix);
+            let timed = (step.ends_unix(began, wound)).is_some_and(|e| now_unix >= e + owed);
             let read = step
                 .until()
                 .and_then(|u| until::judge(u, &run.positions(i), i, reads, wound, now_unix));
@@ -1018,7 +1110,7 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
             length_s: (s - b).max(0.0),
         }),
         (Some(b), None, None) => Some(RowState::Now {
-            elapsed_s: (now_unix - b).max(0.0),
+            elapsed_s: (now_unix - b - run.owed_s(i, now_unix)).max(0.0),
             length_s: step.ends_unix(b, wound).map(|e| e - b),
         }),
         (None, _, Some(_)) => Some(RowState::NotRun),

@@ -1038,3 +1038,103 @@ fn duplicate_keeps_a_named_copy_after_the_plan_and_new_names_are_free() {
         "Delete the plan \"Morning\"? Runs already made keep their own copy of it."
     );
 }
+
+/// A one-step plan of `step`, begun at the run's start.
+fn begun(step: Step) -> Run {
+    let plan = Plan {
+        name: "One".into(),
+        steps: vec![step],
+    };
+    let mut run = run_of(&plan, None);
+    run.begin(0, &utc(0.0), &[]).unwrap();
+    run
+}
+
+/// Seconds as hours.
+fn s(secs: f64) -> f64 {
+    secs / H
+}
+
+#[test]
+fn a_hold_for_a_time_gets_the_held_stretch_back() {
+    // Norm 245's test 1: an E-STOP at 1 h, held 5 min, then a 30 s settle.
+    let mut run = begun(Step::hold("CL", Some(8.0 * H)));
+    let left = |run: &Run, h: f64| words::row_state_utc(row_state(run, 0, at(h)).unwrap());
+    let before = left(&run, 1.0);
+    run.hold(&utc(1.0));
+    assert_eq!(next(&run, at(9.0), &[]), Next::Running(0));
+    assert_eq!(left(&run, 1.0 + s(200.0)), before);
+    run.unhold(&utc(1.0 + s(330.0)));
+    // Settling after All Clear, the time left stays as it was.
+    assert_eq!(left(&run, 1.0 + s(310.0)), before);
+    assert_eq!(left(&run, 1.0 + s(330.0)), before);
+    let end = 8.0 + s(330.0);
+    assert_eq!(next(&run, at(end - s(0.02)), &[]), Next::Running(0));
+    assert_eq!(next(&run, at(end), &[]), Next::End(0));
+    let Some(RowState::Now { elapsed_s, .. }) = row_state(&run, 0, at(end)) else {
+        panic!("running");
+    };
+    assert!((elapsed_s - 8.0 * H).abs() < 0.02, "{elapsed_s}");
+}
+
+#[test]
+fn a_hold_until_24_h_after_the_wind_keeps_its_time() {
+    // Norm 245's test 2: held 5 min, the end doesn't move.
+    let mut run = begun(Step::hold("CL", None));
+    run.hold(&utc(10.0));
+    run.unhold(&utc(10.0 + s(330.0)));
+    assert_eq!(next(&run, at(24.0 - s(0.02)), &[]), Next::Running(0));
+    assert_eq!(next(&run, at(24.0), &[]), Next::End(0));
+    // The deadline passes while held: the step ends at the resume.
+    let mut run = begun(Step::hold("CL", None));
+    run.hold(&utc(23.9));
+    assert_eq!(next(&run, at(24.5), &[]), Next::Running(0));
+    run.unhold(&utc(24.6 + s(30.0)));
+    assert_eq!(next(&run, at(24.6), &[]), Next::End(0));
+}
+
+#[test]
+fn an_e_stop_in_the_settle_after_all_clear_is_the_same_stretch() {
+    // Norm 245's test 9: pressed again 10 s into the settle, resumed 90 s
+    // later: one stretch, 430 s, owed once.
+    let mut run = begun(Step::hold("CL", Some(8.0 * H)));
+    run.hold(&utc(1.0));
+    run.unhold(&utc(1.0 + s(330.0)));
+    run.hold(&utc(1.0 + s(310.0)));
+    run.hold(&utc(1.0 + s(320.0)));
+    run.unhold(&utc(1.0 + s(430.0)));
+    assert_eq!(run.held.len(), 1);
+    let end = 8.0 + s(430.0);
+    assert_eq!(next(&run, at(end - s(0.02)), &[]), Next::Running(0));
+    assert_eq!(next(&run, at(end), &[]), Next::End(0));
+    // After the settle, a new press is a new stretch, kept in the file.
+    run.hold(&utc(2.0));
+    assert_eq!(run.held.len(), 2);
+    let kept: Run = serde_json::from_str(&serde_json::to_string(&run).unwrap()).unwrap();
+    assert_eq!(kept, run);
+    assert_eq!(kept.check(), Ok(()));
+}
+
+#[test]
+fn a_24_hours_after_step_due_while_held_starts_after_the_settle() {
+    // Norm 245's test 10.
+    let plan = Plan {
+        name: "Two".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    let mut run = run_of(&plan, None);
+    ran(&mut run, &[1.0]);
+    run.hold(&utc(23.5));
+    let waits = |at_h: f64| Next::Wait {
+        step: 1,
+        at_unix: at(at_h),
+    };
+    assert_eq!(next(&run, at(24.5), &[]), waits(24.5));
+    // All Clear at 24.75 h, its settle over at 25 h.
+    run.unhold(&utc(25.0));
+    assert_eq!(next(&run, at(24.75), &[]), waits(25.0));
+    assert_eq!(next(&run, at(25.0), &[]), Next::Start(1));
+}
