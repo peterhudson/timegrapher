@@ -1706,7 +1706,9 @@ impl TimegrapherApp {
     /// chip names the rate to pick (Hugh 120, Walter 153 on #2904); so
     /// does a take opened, whose whole take names it (#2338).
     pub(super) fn status_limits(&self) -> Vec<(String, String)> {
-        let shown = self.shown_on_cards();
+        // A masked moment has no readings to limit: the cards say Masked,
+        // not that its beats span too little (#3303).
+        let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
         let r = shown.as_ref().filter(|r| heard(Some(r)));
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
         let mut caveats = self.shown_caveats(r);

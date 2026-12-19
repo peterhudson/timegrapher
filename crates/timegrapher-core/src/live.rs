@@ -875,12 +875,16 @@ impl LiveAnalyzer {
     /// Start a new stretch now, for a new position: the beats so far are
     /// kept, the sound still being worked on (the watch being handled) is
     /// let go, the profiles start again, and no reading fits across the
-    /// break.
+    /// break. The figures go on being read as a file and the template is
+    /// still built again, as a saved take of the same sound has the pick
+    /// as a break in it (Norm 253 on #3270): the break reaches the copy
+    /// reading the first chunk again, at this time, and the read as a
+    /// file already landed.
     pub fn new_stretch(&mut self) {
         self.in_held(LiveAnalyzer::new_stretch);
-        self.give_up_rebuild("a new stretch began first");
-        self.stop_reading_as_file();
         let now = self.duration_s();
+        self.in_shadow(|l| l.break_at(now));
+        self.in_view(|l| l.break_at(now));
         self.breaks.push(now);
         // The count across the handling is a guess: the sides are checked
         // by their sound once the watch is heard again.
@@ -890,6 +894,15 @@ impl LiveAnalyzer {
         self.next_amp_s = None;
         self.settled_to = now;
         self.next_pass = self.total;
+    }
+
+    /// A stretch boundary at `t` seconds, kept in time order: the pick
+    /// given to a copy whose clock is not there yet, or past it.
+    fn break_at(&mut self, t: f64) {
+        if !self.breaks.contains(&t) {
+            self.breaks.push(t);
+            self.breaks.sort_by(f64::total_cmp);
+        }
     }
 
     /// Known jumps and stretch boundaries, seconds, oldest first.

@@ -216,7 +216,7 @@ fn try_it_turns_tilts_and_comes_back_then_asks() {
     assert_eq!(asks(&asked), vec![Ask::Finish(PositionNames::HourDown)]);
     answer.send(Answer::Finished(Ok(Vec::new()))).unwrap();
     yes.poll();
-    assert_eq!(yes.step, Step::Finished);
+    assert_eq!(yes.finished, Some(Vec::new()));
     // No: back to Which Motor, from the first servo.
     let (mut s, asked, answer) = at_match();
     s.step = Step::TryIt(3);
@@ -594,12 +594,7 @@ fn drawn_at(step: Step, size: Vec2) -> (Vec<(String, egui::Rect)>, egui::Rect, e
 /// too; the step bar names the steps, or below 900 says which of three.
 #[test]
 fn set_up_fills_the_window_at_each_width() {
-    let steps = [
-        Step::WhichMotor(0),
-        Step::Match,
-        Step::TryIt(3),
-        Step::Finished,
-    ];
+    let steps = [Step::WhichMotor(0), Step::Match, Step::TryIt(3)];
     for (size, inset) in [
         (Vec2::new(2560.0, 1440.0), 32.0),
         (Vec2::new(1000.0, 700.0), 14.0),
@@ -683,17 +678,15 @@ fn each_step_says_what_to_do() {
             "No",
         ],
     );
-    has(Step::Finished, &["This stand is set up.", "Done"]);
 }
 
 /// The step bar: done and current in the accent, to come in grey.
 #[test]
 fn the_step_bar_marks_where_set_up_is() {
-    assert_eq!(step_at(Step::WhichMotor(1), 3), (0, true));
-    assert_eq!(step_at(Step::Match, 3), (1, true));
-    assert_eq!(step_at(Step::TryIt(2), 3), (2, true));
-    assert_eq!(step_at(Step::Finished, 3), (3, false));
-    assert_eq!(step_at(Step::Outside, 3), (0, false));
+    assert_eq!(step_at(Step::WhichMotor(1)), (0, true));
+    assert_eq!(step_at(Step::Match), (1, true));
+    assert_eq!(step_at(Step::TryIt(2)), (2, true));
+    assert_eq!(step_at(Step::Outside), (0, false));
     let pal = theme::LIGHT;
     let job = steps_bar(&STEPS, 1, true, false, &pal);
     let colour = |name: &str| {

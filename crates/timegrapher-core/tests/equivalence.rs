@@ -528,6 +528,119 @@ fn nh35_reads_alike(
     }
 }
 
+/// #3270: a position picked live before the template is built again
+/// (Norm 253's acceptance). The NH35 of #3197, at its lift of 53°, three
+/// times end to end, pushed live with its figures read as a file, a pick
+/// made (a new stretch, its 2 s turn masked) at 20 s, while the first
+/// chunk is gathered, or at 55 s, while it is read again: from 12 s after
+/// the pick to the end, every second, live's 10 s amplitude reads 250° to
+/// 290° and is the opened take's with the same break and mask, within the
+/// regress margin; and once the template is built again live's breaks
+/// hold the pick. A 10 s window reaching back across the takeover can
+/// part from the opened take's by more, with no pick too (1.8° at 65.25 s
+/// at main e25774a: the copy's windows are on its own grid): there only,
+/// the pick changes nothing, so the reading is live's without a pick
+/// (Norm 253 on #3325). Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_pick_before_the_template_is_built_again_reads_as_the_opened_take() {
+    for path in corpus_takes(&["nh35_DU_34s"]) {
+        let a = load(&path).unwrap();
+        let rate = a.sample_rate;
+        let samples = a.samples.repeat(3);
+        let mut scfg = StreamConfig::default();
+        scfg.analysis.amplitude.lift_deg = 53.0;
+        let log = analyze_samples(&samples, rate, &scfg);
+        let (bare_live, unpicked) = picked_live(&samples, rate, None);
+        let bare_switch = bare_live.template_switch_s().expect("taken over unpicked");
+        for pick_s in [20.0, 55.0] {
+            let what = format!("{} picked at {pick_s} s", path.display());
+            let (live, shown) = picked_live(&samples, rate, Some(pick_s));
+            let p = live
+                .breaks()
+                .iter()
+                .copied()
+                .find(|&b| (b - pick_s).abs() < 0.2);
+            let p =
+                p.unwrap_or_else(|| panic!("{what}: no break at the pick: {:?}", live.breaks()));
+            let mut opened = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+            opened.set_breaks(vec![p]);
+            opened.set_masked(&[(p, p + 2.0)]);
+            let shown: Vec<_> = shown.into_iter().filter(|s| s.0 >= p + 12.0).collect();
+            assert!(shown.len() > 30, "{what}: {} readings", shown.len());
+            let mut fallbacks = Vec::new();
+            for (end, amp) in shown {
+                let what = format!("{what}, to {end:.2} s");
+                let o = opened.reading_at(end, 10.0).amplitude_deg;
+                // Only a 10 s window reaching back across the takeover may
+                // fall back to live's reading without a pick (Norm 253).
+                let across = end >= bare_switch && end - 10.0 < bare_switch;
+                let bare = unpicked.iter().find(|u| u.0 == end).and_then(|u| u.1);
+                let want = match close("amplitude", bare, o, AMPLITUDE) {
+                    Err(_) if across && bare.is_some() => {
+                        fallbacks.push(end);
+                        bare
+                    }
+                    _ => o,
+                };
+                assert_none(
+                    &what,
+                    [close("amplitude", amp, want, AMPLITUDE)]
+                        .into_iter()
+                        .filter_map(Result::err)
+                        .collect(),
+                );
+                if let Some(amp) = amp {
+                    assert!((250.0..290.0).contains(&amp), "{what}: {amp}°");
+                }
+            }
+            assert!(
+                fallbacks
+                    .iter()
+                    .all(|&e| e >= bare_switch && e - 10.0 < bare_switch),
+                "{what}: fell back at {fallbacks:?}, taken over at {bare_switch}"
+            );
+            eprintln!("{what}: fell back to live unpicked at {fallbacks:?}");
+            let switch = live.template_switch_s();
+            assert!(
+                switch.is_some_and(|s| s > p),
+                "{what}: taken over {switch:?}"
+            );
+        }
+    }
+}
+
+/// [`a_pick_before_the_template_is_built_again_reads_as_the_opened_take`]'s
+/// live NH35 `samples` at `rate`, picked at `pick_s` if any (a new stretch
+/// and its 2 s turn masked): the analyzer at the end, and its 10 s
+/// amplitude each second, with the end of the sound it covers.
+fn picked_live(
+    samples: &[f32],
+    rate: u32,
+    pick_s: Option<f64>,
+) -> (LiveAnalyzer, Vec<(f64, Option<f64>)>) {
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.amplitude.lift_deg = 53.0;
+    let mut live = LiveAnalyzer::new(rate, cfg).with_figures_as_file();
+    let mut picked = false;
+    let mut shown = Vec::new();
+    for c in samples.chunks(rate as usize / 10) {
+        live.push(c);
+        let t = live.duration_s();
+        if !picked && pick_s.is_some_and(|p| t >= p) {
+            live.new_stretch();
+            live.set_masked(&[(t, t + 2.0)]);
+            picked = true;
+        }
+        // From 12 s after the earliest pick.
+        if t >= 32.0 && (t - t.round()).abs() < 0.05 {
+            let r = live.reading(10.0);
+            let end = live.read_as_file_to().unwrap_or(r.time_s);
+            shown.push((end, r.amplitude_deg));
+        }
+    }
+    (live, shown)
+}
+
 /// `x` at `from` Hz resampled to `to` Hz, in memory: each output sample a
 /// windowed-sinc sum of the input about its time, low-passed below the
 /// lower rate's Nyquist. The same input always gives the same output.

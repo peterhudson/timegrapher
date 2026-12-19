@@ -53,6 +53,10 @@ pub(crate) struct Stands {
         timegrapher_core::stand::pairing::StandId,
         std::sync::Arc<super::stand_turn::Motion>,
     >,
+    /// What each stand's last Finish left out, by its id, said under its
+    /// Stand row; none when it left nothing out (#3310).
+    pub(super) missed:
+        std::collections::HashMap<timegrapher_core::stand::pairing::StandId, Vec<String>>,
 }
 
 impl Default for Stands {
@@ -70,6 +74,7 @@ impl Default for Stands {
             pane_drawing: None,
             pane_pose: None,
             motions: Default::default(),
+            missed: Default::default(),
         }
     }
 }
@@ -245,7 +250,7 @@ impl TimegrapherApp {
     }
 
     /// The words under station `i`'s Stand row, and whether they warn.
-    fn stand_caption(&self, i: usize) -> (String, bool) {
+    pub(super) fn stand_caption(&self, i: usize) -> (String, bool) {
         let Some(id) = &self.stations[i].stand else {
             return ("A motorised stand, if the watch sits on one.".into(), false);
         };
@@ -253,15 +258,20 @@ impl TimegrapherApp {
             return ("Looking for stands…".into(), false);
         }
         let set_up = match self.found_stand(id) {
-            Some(s) if !s.set_up => "Not set up yet.",
-            Some(_) => "Set up.",
+            Some(s) if !s.set_up => "Not set up yet.".to_string(),
+            // What its Finish left out, said here, not on a screen of
+            // its own (#3310).
+            Some(_) => match self.stands.missed.get(id) {
+                Some(missed) => format!("Set up. {}", missed.join(" ")),
+                None => "Set up.".into(),
+            },
             None => return (format!("Not connected: {}.", id.detail()), true),
         };
         // While the station listens, Set Up… is greyed: why is said here,
         // not only on a hover (#3216).
         match self.station_listening(i) {
             true => (format!("{set_up} {LISTENING}."), false),
-            false => (set_up.into(), false),
+            false => (set_up, false),
         }
     }
 

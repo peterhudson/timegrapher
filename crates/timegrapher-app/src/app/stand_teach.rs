@@ -70,9 +70,6 @@ pub(super) fn teach_jogs() -> Jogs {
 
 const NOT_YET: &str = "Not yet";
 
-/// The words once a stand built differently is finished.
-const TAUGHT_FINISHED_WORDS: &str = "The positions saved are kept. The stand is set up.";
-
 /// The rows' height in the sheet: a short window scrolls them, so the
 /// sheet still fits 800 x 600.
 const ROWS_H: f32 = 220.0;
@@ -165,12 +162,6 @@ pub(super) fn teach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionN
     {
         s.ask(Ask::FinishTaught(names), Busy::Finishing);
     }
-}
-
-/// After Finish on a stand built differently: set up, and the positions
-/// it wasn't taught, which a test leaves out.
-pub(super) fn taught_finished_step(ui: &mut egui::Ui, s: &StandSetup) {
-    finished_lines(ui, TAUGHT_FINISHED_WORDS, &s.missed);
 }
 
 #[cfg(test)]

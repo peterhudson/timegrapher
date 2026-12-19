@@ -120,9 +120,8 @@ impl LiveAnalyzer {
         };
     }
 
-    /// Stop building the template again: what the caller changed (a new
-    /// stretch, a pause, its own breaks) has no place in the sound
-    /// gathered. The template stays as first built.
+    /// Stop building the template again: what the caller changed (a
+    /// pause, its own breaks) has no place in the sound gathered. The template stays as first built.
     pub(super) fn give_up_rebuild(&mut self, why: &'static str) {
         // Before the watch is heard nothing is gathered: a pause or breaks
         // then come before the first chunk, which the copy keeps.
@@ -306,9 +305,10 @@ impl LiveAnalyzer {
         l.stop_reading_as_file();
         let since = g0 as f64 / self.fs;
         let before = |v: &[f64]| -> Vec<f64> { v.iter().copied().filter(|&t| t < since).collect() };
-        // The caller's breaks all stand (set before the watch was heard,
-        // since any later gives the rebuild up); the jumps live found are
-        // found again from `g0`.
+        // The caller's breaks all stand: those set before the watch was
+        // heard, and the new stretches begun since (a pause or breaks set
+        // later give the rebuild up). The jumps live found are found
+        // again from `g0`.
         let jumps = before(&self.intrinsic_breaks);
         let breaks: Vec<f64> = (self.breaks.iter().copied())
             .filter(|t| *t < since || !self.intrinsic_breaks.contains(t))
@@ -537,13 +537,49 @@ mod tests {
         l
     }
 
+    /// A new stretch (a position picked) before the takeover gives
+    /// nothing up (Norm 253 on #3270): the figures are read as a file
+    /// until the takeover, the template is built again, and the pick is a
+    /// break after it, whether made while the first chunk is gathered or
+    /// while the copy reads it again and its clock is behind.
     #[test]
-    fn a_new_stretch_before_the_takeover_keeps_the_first_template_and_says_why() {
-        let l = given_up_by(|l| l.new_stretch());
-        assert_eq!(
-            l.template_rebuild_given_up(),
-            Some("a new stretch began first")
-        );
+    fn a_new_stretch_before_the_takeover_keeps_the_rebuild_and_its_break() {
+        for while_rereading in [false, true] {
+            let mut pick = None;
+            let mut as_file_till_switch = true;
+            let cfg = SynthConfig {
+                duration_s: 80.0,
+                ..Default::default()
+            };
+            let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+            let mut l =
+                LiveAnalyzer::new(cfg.sample_rate, LiveConfig::default()).with_figures_as_file();
+            for c in audio.samples.chunks(960) {
+                l.push(c);
+                let t = l.duration_s();
+                let due = if while_rereading {
+                    l.rereading()
+                } else {
+                    t >= 30.0
+                };
+                if pick.is_none() && due {
+                    l.new_stretch();
+                    pick = Some(t);
+                }
+                if l.template_switch_s().is_none() {
+                    as_file_till_switch &= l.reads_as_file();
+                }
+            }
+            let at = pick.expect("picked");
+            assert!(
+                l.template_switch_s().is_some_and(|s| s > at),
+                "taken over after the pick at {at}: {:?}",
+                l.template_switch_s()
+            );
+            assert_eq!(l.template_rebuild_given_up(), None);
+            assert!(as_file_till_switch && !l.reads_as_file());
+            assert!(l.breaks().contains(&at), "{at} {:?}", l.breaks());
+        }
     }
 
     #[test]
