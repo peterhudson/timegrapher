@@ -267,27 +267,114 @@ fn the_panes_pose_follows_the_stand_on_show() {
     assert_eq!(app.stand_pane_pose(), None);
 }
 
-/// The Stand pane has no icon, on the bar or in its folded menus, ever:
-/// View > Stand opens it, greyed with no servo stand, and once open it
-/// keeps its tab (Hugh 200 on #3290, so three stations' names still fit
-/// the tab row at 1000).
-#[test]
-fn the_stand_pane_has_no_icon_and_opens_from_the_view_menu() {
-    for (name, _, panes) in crate::app::pane_groups() {
-        assert!(!panes.contains(&Pane::Stand), "in {name:?}");
+/// The bar's frame with the pointer `at`, tooltips at once: what it
+/// painted, and where the Analysis group's name is.
+fn bar_frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> (String, Option<egui::Rect>) {
+    let mut out = None;
+    for e in [events, Vec::new()] {
+        let input = egui::RawInput {
+            events: e,
+            ..crate::app::tests::screen()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
     }
+    let out = out.unwrap();
+    let analysis = out.shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text() == "Analysis" => {
+            Some(t.galley.rect.translate(t.pos.to_vec2()))
+        }
+        _ => None,
+    });
+    (crate::app::tests::painted_text(&out), analysis)
+}
+
+/// Where the icon whose hover starts `tip` sits on the bar, found by
+/// resting the pointer along the core group, left of Analysis.
+fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<egui::Pos2> {
+    let (_, analysis) = bar_frame(app, ctx, Vec::new());
+    let analysis = analysis.expect("the Analysis group's name");
+    let y = analysis.center().y;
+    (0..200).step_by(2).find_map(|dx| {
+        let at = egui::pos2(analysis.left() - dx as f32, y);
+        let (text, _) = bar_frame(app, ctx, vec![egui::Event::PointerMoved(at)]);
+        text.lines().any(|l| l.starts_with(tip)).then_some(at)
+    })
+}
+
+/// The Stand icon sits after Scope in the bar's first group (#3336).
+/// With no servo stand on the station on show it is greyed, its hover
+/// "Only for a station with a servo stand", and a click opens nothing;
+/// with one it shows and hides the pane like the other icons. View >
+/// Stand does the same, greyed alike. A pane left showing when its
+/// stand is unpaired can still be hidden from its icon.
+#[test]
+fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
+    let core = crate::app::pane_groups()[0].2;
+    assert_eq!(core, [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand]);
     let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let shown = |app: &TimegrapherApp| pane_visible(&app.bench.panes_view.panes.tiles, Pane::Stand);
+    let click = |app: &mut TimegrapherApp, at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        bar_frame(
+            app,
+            &ctx,
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        );
+    };
+    let scope = icon_at(&mut app, &ctx, &format!("{}: ", Pane::Scope.title())).expect("Scope");
+    // No servo stand: greyed, with the hover saying why.
+    let off = icon_at(&mut app, &ctx, PANE_OFF).expect("the greyed Stand icon");
+    assert!(off.x > scope.x, "after Scope: {off:?} {scope:?}");
+    click(&mut app, off);
+    assert!(!shown(&app), "a greyed icon opens nothing");
     let stand = MenuCommand::Pane(Pane::Stand);
-    assert!(!app.menu_enabled(stand), "greyed with no stand");
-    app.run_menu_command(&ctx, stand);
-    assert!(!pane_visible(
-        &app.bench.panes_view.panes.tiles,
-        Pane::Stand
-    ));
+    assert!(!app.menu_enabled(stand), "greyed in View too");
+    // A servo stand: the icon shows and hides the pane.
     app.station_mut().stand = Some(sim_stand(1));
-    assert!(app.menu_enabled(stand));
-    app.run_menu_command(&ctx, stand);
-    assert!(pane_visible(&app.bench.panes_view.panes.tiles, Pane::Stand));
+    let tip = format!("{}: {}", Pane::Stand.title(), Pane::Stand.hint());
+    let on = icon_at(&mut app, &ctx, &tip).expect("Stand");
+    // The same icon, in the same place, greyed or not: the bar never
+    // moves (the greyed one alone has no interact radius round it).
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
+    assert!(text.lines().any(|l| l == tip), "{text}");
+    click(&mut app, on);
+    assert!(shown(&app));
     assert!(app.menu_checked(stand));
+    click(&mut app, on);
+    assert!(!shown(&app));
+    app.run_menu_command(&ctx, stand);
+    assert!(shown(&app), "View > Stand opens it too");
+    // Its stand unpaired while it shows: the icon still hides it, and
+    // greys once it is hidden (Hugh 211 on #3345).
+    app.station_mut().stand = None;
+    // Away for a moment first: egui shows no tooltip until the pointer
+    // has moved since the last click.
+    let away = egui::pos2(on.x, 400.0);
+    let look_away = |app: &mut TimegrapherApp| {
+        for _ in 0..5 {
+            bar_frame(app, &ctx, vec![egui::Event::PointerMoved(away)]);
+        }
+    };
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on)]);
+    assert!(text.lines().any(|l| l == tip), "{text}");
+    click(&mut app, on);
+    assert!(!shown(&app), "an icon shown on can turn its pane off");
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
+    assert!(text.lines().any(|l| l == PANE_OFF), "{text}");
 }

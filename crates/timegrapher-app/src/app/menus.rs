@@ -445,7 +445,7 @@ impl TimegrapherApp {
              click; off, the cards are pinned open in the layout",
         );
         // In the icon bar's order: its panes, Analysis, then Tests.
-        for pane in Pane::CORE.into_iter().chain([Pane::Stand]) {
+        for pane in Pane::CORE {
             item(self, ui, MenuCommand::Pane(pane), pane.title(), pane.hint());
         }
         ui.menu_button("Analysis", |ui| {
