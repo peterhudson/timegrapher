@@ -222,11 +222,12 @@ impl TimegrapherApp {
     }
 
     /// The Power Reserve pane's toolbar, with a stand on the station: the
-    /// Positions menu, greyed while a run goes on.
+    /// Positions menu, greyed while a run goes on, showing the positions
+    /// that run turns through, a plan step's too (#3282).
     pub(super) fn reserve_positions_menu(&mut self, ui: &mut egui::Ui, running: bool) {
         let names = self.position_names;
         let current = self.bench.take.position.core();
-        let now = self.bench.test.reserve_positions.clone();
+        let now = self.reserve_positions_shown_now(running);
         let shown = words::run_down_item(&now, current, names);
         let items = [
             RunDownPositions::Current,
@@ -278,6 +279,14 @@ impl TimegrapherApp {
         if choose {
             self.open_choose_positions();
         }
+    }
+
+    /// The positions the menu shows: while a run goes on, those it began
+    /// with; else the menu's own choice.
+    pub(super) fn reserve_positions_shown_now(&self, running: bool) -> RunDownPositions {
+        let run = self.bench.test.reserve.as_ref().filter(|_| running);
+        (run.and_then(|t| t.positions.clone()))
+            .unwrap_or_else(|| self.bench.test.reserve_positions.clone())
     }
 
     /// Choose Positions…: the sheet opens on the positions the menu has
@@ -338,6 +347,9 @@ impl TimegrapherApp {
         self.bench.test.reserve_stand = None;
         let choice = (self.bench.test.reserve_plan_positions.take())
             .unwrap_or_else(|| self.bench.test.reserve_positions.clone());
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.positions = Some(choice.clone());
+        }
         let Some(id) = self.station().stand.clone() else {
             return;
         };

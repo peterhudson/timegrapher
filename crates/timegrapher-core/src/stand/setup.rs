@@ -46,9 +46,13 @@ use super::store::{ServoSettings, StandId, StandSettings, StandStore};
 
 pub use super::geometry::Role;
 
-/// How far a tap of a jog handle turns a servo, degrees (Hugh 189 on
-/// #3219: "A tap nudges 1°").
-pub const TAP_DEG: f64 = 1.0;
+/// The steps a tap of a jog button or an arrow key can turn a servo,
+/// degrees, for the person to pick from, CNC style (#3308).
+pub const JOG_STEPS_DEG: [f64; 3] = [0.1, 1.0, 10.0];
+
+/// The step a tap turns until the person picks another, degrees (Hugh
+/// 189 on #3219: "A tap nudges 1°").
+pub const TAP_DEG: f64 = JOG_STEPS_DEG[1];
 
 /// How fast a held jog handle or arrow key keeps the stand moving,
 /// degrees per second (Hugh 189 on #3219: one speed, no Speed row; Norm
@@ -75,15 +79,26 @@ pub const HOLD_TICK: Duration = Duration::from_millis(100);
 /// never asked for more than its tick and this.
 pub const HOLD_OWED_DEG: f64 = 1.0;
 
+/// Half of one encoder count, degrees: the most below zero a tap's or a
+/// held tick's carry goes, so the overshoot rounding to the count makes is
+/// paid back, and no ask turns negative (Norm 253 on #3319).
+pub const HALF_COUNT_DEG: f64 =
+    super::geometry::DEG_PER_TURN / super::geometry::COUNTS_PER_TURN as f64 / 2.0;
+
 /// How often a held jog looks whether it was let go while it waits.
 const STOP_POLL: Duration = Duration::from_millis(10);
 
 /// The degrees one tick of a held jog turns.
 pub const HOLD_TICK_DEG: f64 = HOLD_DEG_PER_S * HOLD_TICK.as_secs_f64();
 
-// A tap and a held tick each stay inside the most a servo not set up
-// may jog at once.
-const _: () = assert!(TAP_DEG <= super::bench::MAX_UNSET_JOG_DEG);
+// Every tap step and a held tick, each with the most it carries, stay
+// inside the most a servo not set up may jog at once; the steps go
+// smallest first.
+const _: () = assert!(JOG_STEPS_DEG[0] < JOG_STEPS_DEG[1] && JOG_STEPS_DEG[1] < JOG_STEPS_DEG[2]);
+const _: () = assert!(JOG_STEPS_DEG[2] + HOLD_OWED_DEG <= super::bench::MAX_UNSET_JOG_DEG);
+// The smallest step, after the most a carry goes below zero, still asks
+// for a whole count: no tap or tick asks for none.
+const _: () = assert!(super::geometry::counts_of(JOG_STEPS_DEG[0]) - 0.5 >= 0.5);
 const _: () = assert!(HOLD_TICK_DEG <= super::bench::MAX_UNSET_JOG_DEG);
 
 /// What a Which Motor picture shows the servo that just moved do, as
@@ -234,6 +249,22 @@ pub struct SetUp {
     /// The servo Which Motor last turned and the count its wiggles aim
     /// back at ([`Bench::nudge`], #3256).
     shown_home: Option<(u8, u16)>,
+    /// What the last tap asked for and the servo hasn't turned yet: the
+    /// next tap carries it only the same way and size, on the same servo,
+    /// still where that tap left it as the controller takes it
+    /// ([`super::controller::untouched`]); Which Motor's and Match's keeps
+    /// clear it (Norm 253 on #3308 and #3319, Vernon 373 on #3319).
+    tap_owed: Option<TapOwed>,
+}
+
+/// The last tap: its role, its signed step, its servo's bus ID and the
+/// count that servo read after it, and what it didn't turn, degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TapOwed {
+    role: Role,
+    step_deg: f64,
+    at: (u8, u16),
+    deg: f64,
 }
 
 impl SetUp {
@@ -263,6 +294,7 @@ impl SetUp {
             matched: false,
             teaching: false,
             shown_home: None,
+            tap_owed: None,
         }
     }
 
@@ -314,6 +346,7 @@ impl SetUp {
     /// Keep Which Motor's two answers: each servo's role and direction.
     /// Refused when both answers name the same role.
     pub fn keep_motors(&mut self, answers: [Answer; 2]) -> Result<(), String> {
+        self.tap_owed = None;
         let [a, b] = answers;
         let (r, t) = match (a.saw.role(), b.saw.role()) {
             (Role::Rotation, Role::Tilt) => (a, b),
@@ -334,6 +367,8 @@ impl SetUp {
     /// under its bus ID; positions taught by hand swap their counts with
     /// the roles, so each stays with its servo.
     pub fn keep_roles(&mut self, roles: Roles) -> Result<(), String> {
+        // The roles are given again: no tap's carry goes on (Norm 253).
+        self.tap_owed = None;
         let id = self.id.clone();
         let mut ids = [roles.rotation, roles.tilt];
         ids.sort_unstable();
@@ -458,7 +493,32 @@ impl SetUp {
         stop: &AtomicBool,
         mut seen: impl FnMut(&mut SetUp),
     ) -> Result<(), String> {
-        let moved = self.jog(role, step_deg)?;
+        // A tap carries what the last tap the same way and size didn't
+        // turn, at most HOLD_OWED_DEG, as a held tick does (Norm 253 on
+        // #3319).
+        // Only on the same servo, still where that tap left it give or
+        // take a settle: any other move starts the carry again.
+        let last = self.tap_owed.take();
+        let id = self.bus_id(role)?;
+        let here = (id, self.bench.raw(id)?);
+        let owed = match last {
+            Some(t)
+                if t.role == role
+                    && t.step_deg == step_deg
+                    && t.at.0 == here.0
+                    && super::controller::untouched(here.1, t.at.1) =>
+            {
+                t.deg
+            }
+            _ => 0.0,
+        };
+        let (moved, deg) = self.jog_owed(role, step_deg, owed, HOLD_OWED_DEG)?;
+        self.tap_owed = Some(TapOwed {
+            role,
+            step_deg,
+            at: (id, self.bench.raw(id)?),
+            deg,
+        });
         seen(self);
         let pressed = Instant::now();
         while pressed.elapsed() < HOLD_DELAY {
@@ -467,7 +527,6 @@ impl SetUp {
             }
             std::thread::sleep(STOP_POLL);
         }
-        let id = self.bus_id(role)?;
         // What the hold has asked for and the servo hasn't turned yet
         // (#3222): a real servo can stop a count or two short of a small
         // goal, so a tick of 2 counts may turn nothing. The next tick asks
@@ -475,19 +534,41 @@ impl SetUp {
         // the hold keeps its pace (Norm 222).
         let mut owed = 0.0_f64;
         let mut moving = moved;
+        let tick = HOLD_TICK_DEG.copysign(step_deg);
         while moving && !stop.load(Ordering::Relaxed) {
+            // A hold is no tap: the next tap carries nothing.
+            self.tap_owed = None;
             let started = Instant::now();
-            let ask = HOLD_TICK_DEG + owed;
-            let before = self.bench.raw(id)?;
-            moving = self.jog(role, ask.copysign(step_deg))?;
-            let turned = i32::from(self.bench.raw(id)?) - i32::from(before);
-            owed = (ask - check::deg_of_counts(turned.abs())).clamp(0.0, HOLD_OWED_DEG);
+            (moving, owed) = self.jog_owed(role, tick, owed, HOLD_OWED_DEG)?;
             seen(self);
             if let Some(rest) = HOLD_TICK.checked_sub(started.elapsed()) {
                 std::thread::sleep(rest);
             }
         }
         Ok(())
+    }
+
+    /// Jog `role` by `step_deg` and `owed` more the same way: whether it
+    /// moved, and what of that the servo hasn't turned, at most `cap`, and
+    /// below zero by at most [`HALF_COUNT_DEG`] when rounding to the count
+    /// overshot (Norm 222 on #3221, Norm 253 on #3308 and #3319). A tap and a held tick both
+    /// jog through this.
+    fn jog_owed(
+        &mut self,
+        role: Role,
+        step_deg: f64,
+        owed: f64,
+        cap: f64,
+    ) -> Result<(bool, f64), String> {
+        let id = self.bus_id(role)?;
+        let ask = step_deg.abs() + owed;
+        let before = self.bench.raw(id)?;
+        let moved = self.jog(role, ask.copysign(step_deg))?;
+        let turned = i32::from(self.bench.raw(id)?) - i32::from(before);
+        Ok((
+            moved,
+            (ask - check::deg_of_counts(turned.abs())).clamp(-HALF_COUNT_DEG, cap),
+        ))
     }
 
     /// Match: the person sees the stand at the rest pose with its lead
@@ -499,6 +580,9 @@ impl SetUp {
     /// [`Direction::Forward`], the way its jogs were labelled. From here
     /// jogs are free inside the seam (see the module's header).
     pub fn matched(&mut self) -> Result<(), String> {
+        // Match moves both servos to new zeros: no tap's carry goes on
+        // (Norm 253 on #3319).
+        self.tap_owed = None;
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
