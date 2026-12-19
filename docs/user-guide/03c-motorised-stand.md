@@ -160,13 +160,13 @@ Then press **It Looks Like This**.
 | Mark | Part | What it does |
 | --- | --- | --- |
 | 1 | The drawing | Follows the real stand, with what it is doing now. |
-| 2 | **Yes, the Same Way** | Keeps the stand's limits. The stand is set up. |
+| 2 | **Yes, the Same Way** | Keeps the stand's limits and closes Set Up. The stand is set up. |
 | 3 | **No** | Goes back to Which Motor. |
 
 The stand turns to 4:30 down, tilts the clamp toward you, then comes
 back to 6 down, and the drawing moves with it. If your stand moved the
-same way, press **Yes, the Same Way**: Set Up says "This stand is set
-up." and **Done** closes it. **No** turns the motors' torque off and goes
+same way, press **Yes, the Same Way**: Set Up closes, and the station
+card says "Set up." under its Stand row. **No** turns the motors' torque off and goes
 back to Which Motor.
 
 The stand's limits are the farthest each servo may turn, each way, from
@@ -187,7 +187,9 @@ from there.
   Here**. The jog buttons are **−** and **+**, by the angle the rows
   show, since the app can't know which way your stand turns the watch.
 - Each row says **Saved** with both servos' angles, or **Not yet**.
-- **Finish** keeps the positions saved.
+- **Finish** keeps the positions saved and closes Set Up. Under its
+  Stand row, the station card says "Set up." and names each position
+  not taught.
 - **Not yet:** a stand taught this way doesn't yet turn the watch in a
   test. The test stops before it begins and says why. To test the watch
   meanwhile, take it out of the clamp and test it on a station with no

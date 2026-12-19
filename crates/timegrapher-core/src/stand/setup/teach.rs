@@ -106,12 +106,22 @@ fn too_far_words(role: Role, deg: f64) -> String {
     )
 }
 
-/// The words for a position a stand built differently wasn't taught.
-fn untaught_words(p: Position, names: PositionNames) -> String {
-    format!(
-        "{} isn't taught, so the stand can't turn the watch to it.",
-        p.short_in(names)
-    )
+/// The one line for the positions a stand built differently wasn't
+/// taught, in `TAUGHT` order; none when it was taught them all, so a
+/// station card's Stand row stays one line (Hugh 207 on #3310).
+fn untaught_words(left: &[Position], names: PositionNames) -> Option<String> {
+    let named: Vec<String> = left.iter().map(|p| p.short_in(names)).collect();
+    match named.len() {
+        0 => None,
+        1 => Some(format!(
+            "{} isn't taught, so the stand can't turn the watch to it.",
+            named[0]
+        )),
+        _ => Some(format!(
+            "{} aren't taught, so the stand can't turn the watch to them.",
+            crate::session::and_list(&named)
+        )),
+    }
 }
 
 impl SetUp {
@@ -285,7 +295,7 @@ impl SetUp {
     /// whose seam lay inside its limits ends at their middle; one whose
     /// seam already lay in its gap doesn't move. Refused with nothing
     /// taught.
-    /// Gives the words for each position not taught.
+    /// Gives one line naming the positions not taught, or none.
     pub fn finish_taught(&mut self, names: PositionNames) -> Result<Vec<String>, String> {
         let (here, _) = self.taught_here()?;
         let s = self.teaching()?;
@@ -304,10 +314,10 @@ impl SetUp {
         self.bench.centre(s.tilt.bus_id)?;
         self.bench.centre(s.rotation.bus_id)?;
         let kept = self.kept().ok_or("the stand's settings went away")?;
-        Ok((TAUGHT.iter())
-            .filter(|p| kept.taught(**p).is_none())
-            .map(|p| untaught_words(*p, names))
-            .collect())
+        let left: Vec<Position> = (TAUGHT.iter().copied())
+            .filter(|p| kept.taught(*p).is_none())
+            .collect();
+        Ok(untaught_words(&left, names).into_iter().collect())
     }
 }
 
