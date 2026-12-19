@@ -286,14 +286,14 @@ fn told_apart(infos: &[ControllerInfo], info: &ControllerInfo, store: &StandStor
 }
 
 /// Where a servo reads outside its limits.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct OutsideRow {
     past_high_deg: f64,
     short_of_low_deg: f64,
 }
 
 /// One servo as read.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct ServoRow {
     bus_id: u8,
     /// The raw count, 0 to 4095.
@@ -311,6 +311,122 @@ pub struct ServoRow {
     angle_deg: Option<f64>,
     /// How far into the gap it reads; null when not set up or inside.
     outside: Option<OutsideRow>,
+    /// Its limits as Set Up kept them, degrees, low then high; null when
+    /// not set up.
+    limits_deg: Option<[f64; 2]>,
+    /// How fast it turns, degrees a second, either way (Stand pane
+    /// Details, #3342: the rest are the servo's own report too).
+    speed_deg_per_s: f64,
+    /// The duty cycle driving its motor, %, either way: the servo's
+    /// "present load".
+    load_pct: f64,
+    /// Its supply, V.
+    voltage_v: f64,
+    /// Inside it, °C.
+    temperature_c: u8,
+    /// Its motor's phase current, mA.
+    current_ma: f64,
+    /// Whether it is moving toward its goal.
+    moving: bool,
+    /// Its firmware's version, major.minor.
+    firmware: String,
+    /// The servo's version, major.minor.
+    servo_version: String,
+    /// The temperature above which it reports a fault, °C.
+    max_temperature_c: u8,
+    /// The supply, V, outside which it reports a fault: low, high.
+    voltage_range_v: [f64; 2],
+    /// The most torque it gives, % of its own top.
+    max_torque_pct: f64,
+}
+
+impl ServoRow {
+    /// `rotation` or `tilt` when a stand in the store has this servo.
+    pub fn role(&self) -> Option<&'static str> {
+        self.role
+    }
+
+    /// Where it reads, in words: its angle inside its limits ("+12.5°"),
+    /// how far outside them, or that it isn't set up.
+    pub fn reads(&self) -> String {
+        match (self.role, self.angle_deg, self.outside) {
+            (_, Some(a), _) => angle_words(a),
+            (Some(r), _, Some(o)) => {
+                let [low, high] = limit_names_of(r);
+                format!(
+                    "outside its limits: {:.1}° past its {high} limit, {:.1}° short of its {low} \
+                     one",
+                    o.past_high_deg, o.short_of_low_deg
+                )
+            }
+            (Some(_), _, _) => "not set up".into(),
+            (None, _, _) => "in no stand".into(),
+        }
+    }
+
+    /// Its limits in words ("−163.75° to +186.25°"), when set up.
+    pub fn limits(&self) -> Option<String> {
+        let [low, high] = self.limits_deg?;
+        Some(format!("{} to {}", limit_words(low), limit_words(high)))
+    }
+
+    /// Everything read from it, named, in the order the Stand pane's
+    /// Details and Copy Details list them: its bus ID, count, torque and
+    /// faults, then [`ServoRow::reported`].
+    pub fn facts(&self) -> Vec<(&'static str, String)> {
+        let faults = match self.faults.is_empty() {
+            true => "none".to_string(),
+            false => self.faults.join(", "),
+        };
+        let mut v = vec![
+            ("Bus ID", self.bus_id.to_string()),
+            ("Count", self.raw.to_string()),
+            ("Torque", on_off(self.torque_on).into()),
+            ("Faults", faults),
+        ];
+        v.extend(self.reported());
+        v
+    }
+
+    /// What the servo reports of itself beyond its count, torque and
+    /// faults, named, in the units of the ST table's registers.
+    fn reported(&self) -> Vec<(&'static str, String)> {
+        let [low_v, high_v] = self.voltage_range_v;
+        vec![
+            ("Speed", format!("{:.1}°/s", self.speed_deg_per_s)),
+            ("Load", format!("{:.1}%", self.load_pct)),
+            ("Voltage", format!("{:.1} V", self.voltage_v)),
+            ("Temperature", format!("{} °C", self.temperature_c)),
+            ("Current", format!("{:.1} mA", self.current_ma)),
+            ("Moving", if self.moving { "yes" } else { "no" }.into()),
+            ("Firmware", self.firmware.clone()),
+            ("Servo version", self.servo_version.clone()),
+            ("Fault above", format!("{} °C", self.max_temperature_c)),
+            ("Fault outside", format!("{low_v:.1} to {high_v:.1} V")),
+            ("Torque limit", format!("{:.1}%", self.max_torque_pct)),
+        ]
+    }
+}
+
+/// "on" or "off".
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+/// A limit's angle in words: signed, to the hundredth it is kept to
+/// ("+186.25°").
+fn limit_words(deg: f64) -> String {
+    let body = format!("{:.2}", deg.abs());
+    let body = body.trim_end_matches('0').trim_end_matches('.');
+    match deg {
+        d if d > 0.0 => format!("+{body}°"),
+        d if d < 0.0 => format!("−{body}°"),
+        _ => format!("{body}°"),
+    }
 }
 
 impl fmt::Display for ServoRow {
@@ -320,7 +436,7 @@ impl fmt::Display for ServoRow {
             "Bus ID {}: count {}, torque {}",
             self.bus_id,
             self.raw,
-            if self.torque_on { "on" } else { "off" }
+            on_off(self.torque_on)
         )?;
         match (self.role, self.angle_deg, self.outside) {
             (Some(r), Some(a), _) => write!(f, ", {r} servo at {a:.1}°")?,
@@ -339,12 +455,15 @@ impl fmt::Display for ServoRow {
         if !self.faults.is_empty() {
             write!(f, ", faults: {}", self.faults.join(", "))?;
         }
+        for (name, value) in self.reported() {
+            write!(f, ", {} {value}", name.to_lowercase())?;
+        }
         Ok(())
     }
 }
 
 /// `timegrapher stand read`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct Read {
     controller: String,
     servos: Vec<ServoRow>,
@@ -352,6 +471,18 @@ pub struct Read {
     /// when it can.
     #[serde(skip_serializing_if = "Option::is_none")]
     store_error: Option<String>,
+}
+
+impl Read {
+    /// The controller's port.
+    pub fn controller(&self) -> &str {
+        &self.controller
+    }
+
+    /// Each servo as read, in bus ID order.
+    pub fn servos(&self) -> &[ServoRow] {
+        &self.servos
+    }
 }
 
 impl fmt::Display for Read {
@@ -371,6 +502,45 @@ impl fmt::Display for Read {
         }
         Ok(())
     }
+}
+
+/// The Stand pane's Details (#3342): one stand's two servos as read, and
+/// what Set Up kept of it. Moves nothing to make.
+#[derive(Debug, PartialEq)]
+pub struct Details {
+    read: Read,
+    /// The stand's settings as the store keeps them, as JSON; None when
+    /// the store keeps none for it.
+    settings: Option<String>,
+}
+
+impl Details {
+    /// Both servos as read, as `timegrapher stand read` reads them.
+    pub fn read(&self) -> &Read {
+        &self.read
+    }
+
+    /// Copy Details' text, for a bug report: `software`'s line, the read
+    /// as `timegrapher stand read` prints it, and the stand's Set Up
+    /// settings as kept.
+    pub fn text(&self, software: &str) -> String {
+        let settings = match &self.settings {
+            Some(s) => format!("Set Up settings:\n{s}"),
+            None => "Set Up settings: none kept".into(),
+        };
+        format!("{software}\n{}\n{settings}\n", self.read)
+    }
+}
+
+/// [`Details`] of stand `id`, wherever its controller is plugged in now,
+/// when no test or move holds it open (the Stand pane, #3342): opens its
+/// controller, reads both servos, and closes it. Moves nothing.
+pub fn details(id: &store::StandId) -> Result<Details, String> {
+    let infos = port::list().map_err(|e| e.to_string())?;
+    let info = (infos.iter())
+        .find(|i| i.has(&id.controller))
+        .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
+    Bench::open(Some(&info.port))?.details(id.bus_ids)
 }
 
 /// One servo's move as made.
@@ -821,7 +991,7 @@ impl Bench {
     pub fn read(&mut self, ids: &[u8], all: bool) -> Result<Read, String> {
         let mut servos = Vec::new();
         for id in self.found(ids, all)? {
-            let raw = self.read_one(id)?;
+            let (raw, report, _) = self.ctl.report(id).map_err(control)?;
             let (torque_on, status) = self.ctl.torque(id).map_err(control)?;
             let (role, axis) = self.axis(id);
             let (angle_deg, outside) = match axis.map(|a| a.reading(raw)) {
@@ -847,6 +1017,19 @@ impl Bench {
                 set_up: axis.is_some(),
                 angle_deg,
                 outside,
+                limits_deg: axis.map(|a| [a.limits().low_deg(), a.limits().high_deg()]),
+                speed_deg_per_s: report.speed_counts_per_s * 360.0
+                    / f64::from(geometry::COUNTS_PER_TURN),
+                load_pct: report.load_pct,
+                voltage_v: report.voltage_v,
+                temperature_c: report.temperature_c,
+                current_ma: report.current_ma,
+                moving: report.moving,
+                firmware: format!("{}.{}", report.firmware.0, report.firmware.1),
+                servo_version: format!("{}.{}", report.servo.0, report.servo.1),
+                max_temperature_c: report.max_temperature_c,
+                voltage_range_v: [report.voltage_range_v.0, report.voltage_range_v.1],
+                max_torque_pct: report.max_torque_pct,
             });
         }
         Ok(Read {
@@ -854,6 +1037,16 @@ impl Bench {
             servos,
             store_error: self.store_error.clone(),
         })
+    }
+
+    /// [`Details`] of the stand on this controller whose servos are on
+    /// bus IDs `ids`: both read. Moves nothing. Both must answer.
+    pub(crate) fn details(&mut self, ids: [u8; 2]) -> Result<Details, String> {
+        let pair = [ids[0].min(ids[1]), ids[0].max(ids[1])];
+        let kept = self.stands.iter().find(|s| s.id().bus_ids == pair);
+        let settings = kept.map(|k| serde_json::to_string_pretty(k).unwrap_or_default());
+        let read = self.read(&pair, false)?;
+        Ok(Details { read, settings })
     }
 
     /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it

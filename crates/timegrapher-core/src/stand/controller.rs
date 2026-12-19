@@ -288,6 +288,19 @@ impl Controller {
         Ok(raw)
     }
 
+    /// Everything the servo on `id` reports of itself, its count checked
+    /// as [`Controller::read`] checks it, and the fault bits it sent.
+    /// Moves nothing.
+    pub(crate) fn report(&mut self, id: u8) -> Result<(u16, feetech::Report, feetech::Status)> {
+        let a = self.again(|b| b.report(id))?;
+        let value = a.value.position;
+        let raw = u16::try_from(value)
+            .ok()
+            .filter(|v| *v <= MAX_POSITION)
+            .ok_or(ControlError::BadReading { id, value })?;
+        Ok((raw, a.value, a.status))
+    }
+
     /// Whether the servo on `id` has its torque on, and the fault bits it
     /// sent with the answer. Moves nothing.
     pub(crate) fn torque(&mut self, id: u8) -> Result<(bool, feetech::Status)> {
