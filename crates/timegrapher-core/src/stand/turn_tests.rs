@@ -201,8 +201,8 @@ fn two_stations_run_a_positions_test_and_a_dynamic_poise_at_once() {
     });
 }
 
-/// Into dial up the stand rotates to 3 Down first, then tilts; dial up to
-/// dial down at the same rotation is a tilt alone; and with the tilt on
+/// Into dial up the stand rotates to 9 Down first, then tilts (#3338); dial
+/// up to 9 Down at the same rotation is a tilt alone; and with the tilt on
 /// one side, dial down from dial up tilts back to level, rotates to 9 Down,
 /// then tilts (math ruling on #3030). A version that tilts before it
 /// rotates fails the level check in `run`; this checks the moves made.
@@ -211,7 +211,7 @@ fn the_stand_rotates_only_with_the_tilt_level() {
     let (mut t, w, stand) = wide();
     run(&mut t, &w, &stand, &[Position::CH]);
     let before = w.bus.bus().position(ROTATION);
-    run(&mut t, &w, &stand, &[Position::CB]);
+    run(&mut t, &w, &stand, &[Position::H3]);
     assert_eq!(w.bus.bus().position(ROTATION), before, "a tilt alone");
 
     let (mut t, w, stand) = one_sided();
@@ -340,7 +340,7 @@ fn a_position_out_of_reach_moves_nothing() {
     match t.turn_to(Position::CH) {
         Err(TurnError::Stand(StandError::Unreached(u))) => {
             assert_eq!((u.position, u.role), (Position::CH, Role::Tilt));
-            assert_eq!(u.need_deg, 90.0);
+            assert_eq!(u.need_deg, -90.0);
         }
         r => panic!("{r:?}"),
     }
@@ -384,8 +384,9 @@ fn release_switches_both_torques_off_where_the_stand_is() {
 
 /// A servo settles a count or two after its torque goes off (Vernon 232,
 /// Norm 164 on #3034). Settled 2 counts (0.18°) at dial up, measuring
-/// again there drives nothing, and dial down from there is a tilt alone:
-/// not tilt to level, a 0.18° rotation, and back (Vernon 236 on #3038).
+/// again there drives nothing, and 9 Down from there is a tilt alone, not
+/// a 0.18° rotation as well (Vernon 236 on #3038; dial up is laid from
+/// 9 Down since #3338).
 #[test]
 fn a_servo_settled_a_count_or_two_is_already_there() {
     let (mut t, w, _) = wide();
@@ -400,7 +401,7 @@ fn a_servo_settled_a_count_or_two_is_already_there() {
     let after = w.bus.bus().sent()[sent..].to_vec();
     assert!(after.iter().all(|p| p[4] != 0x03), "only reads: {after:?}");
     let rotation = w.bus.bus().position(ROTATION);
-    t.turn_to(Position::CB).unwrap();
+    t.turn_to(Position::H3).unwrap();
     assert_eq!(w.bus.bus().position(ROTATION), rotation, "a tilt alone");
     let turned = w.turned();
     assert!(
@@ -970,8 +971,9 @@ fn a_stall_a_degree_and_a_half_short_fails_the_arrival_check() {
     };
     assert_eq!((role, check), (Role::Tilt, Check::Held));
     assert_eq!(goal_deg, 0.0);
+    // Coming up from dial up's −90° tilt (#3338), it stops below 0°.
     let at = at_deg.unwrap();
-    assert!((at - 17.0 * COUNT_DEG).abs() < 1e-9, "{at}");
+    assert!((at + 17.0 * COUNT_DEG).abs() < 1e-9, "{at}");
     assert!(w.turns().is_empty(), "the rotation turned");
     for id in [TILT, ROTATION] {
         assert_eq!(w.bus.bus().torque_on(id), Some(false));
