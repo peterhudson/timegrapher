@@ -796,6 +796,26 @@ fn a_read_survives_one_lost_reply_to_its_torque_read() {
     assert_eq!((r.servos[0].raw, r.servos[0].torque_on), (1234, true));
 }
 
+/// A lost reply to a block read is asked again (#3059's retry rule): the
+/// read gives the same count and values as with no loss, not a refusal
+/// (Vernon 386 on #3350).
+#[test]
+fn a_read_survives_one_lost_reply_to_a_block_read() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 1234)]);
+    let mut b = bench(&bus, Vec::new(), None);
+    let clean = b.read(&[ROTATION], false).unwrap();
+    for skipped in 0..2 {
+        // The ping answers, then any block reads before the lost one.
+        for _ in 0..=skipped {
+            bus.bus().queue_fault(Fault::Noise(vec![]));
+        }
+        bus.bus().queue_fault(Fault::Drop);
+        let r = b.read(&[ROTATION], false).unwrap();
+        assert_eq!(r, clean, "lost reply to block read {}", skipped + 1);
+        assert_eq!((r.servos[0].raw, r.servos[0].voltage_v), (1234, 7.4));
+    }
+}
+
 /// A move to a position goes at the turn speed, a jog and a wiggle at
 /// the servo's top speed (#3061): Set Up's steps keep their own pace.
 /// 30°/s is 7 steps of 50 counts/s in the simulated servo's unit.

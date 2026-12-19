@@ -346,24 +346,6 @@ impl ServoRow {
         self.role
     }
 
-    /// Where it reads, in words: its angle inside its limits ("+12.5°"),
-    /// how far outside them, or that it isn't set up.
-    pub fn reads(&self) -> String {
-        match (self.role, self.angle_deg, self.outside) {
-            (_, Some(a), _) => angle_words(a),
-            (Some(r), _, Some(o)) => {
-                let [low, high] = limit_names_of(r);
-                format!(
-                    "outside its limits: {:.1}° past its {high} limit, {:.1}° short of its {low} \
-                     one",
-                    o.past_high_deg, o.short_of_low_deg
-                )
-            }
-            (Some(_), _, _) => "not set up".into(),
-            (None, _, _) => "in no stand".into(),
-        }
-    }
-
     /// Its limits in words ("−163.75° to +186.25°"), when set up.
     pub fn limits(&self) -> Option<String> {
         let [low, high] = self.limits_deg?;
@@ -991,7 +973,7 @@ impl Bench {
     pub fn read(&mut self, ids: &[u8], all: bool) -> Result<Read, String> {
         let mut servos = Vec::new();
         for id in self.found(ids, all)? {
-            let (raw, report, _) = self.ctl.report(id).map_err(control)?;
+            let (raw, report) = self.ctl.report(id).map_err(control)?;
             let (torque_on, status) = self.ctl.torque(id).map_err(control)?;
             let (role, axis) = self.axis(id);
             let (angle_deg, outside) = match axis.map(|a| a.reading(raw)) {
