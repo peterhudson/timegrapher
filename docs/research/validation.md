@@ -180,7 +180,7 @@ in flight once the figures are `READ_LAG_CAP_S` (0.5 s) behind, while the
 app's own feed never waits, so a sped-up replay's figures catch up at the
 takeover or on Stop. A stop, and `record`'s done frame, read everything
 heard once more, so the stopped figures are the saved take's. After the takeover, or once 94 s are
-heard, or once the take is paused, restarted, split into a new stretch or its
+heard, or once the take is paused, restarted or its
 rate changed, the figures are live's own as before.
 `live_figures_before_the_template_is_built_again_are_the_saved_takes` checks
 on that take that every reading listening on, and stopped at 10, 20, 30 and
