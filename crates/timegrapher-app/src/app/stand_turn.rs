@@ -960,7 +960,7 @@ impl TimegrapherApp {
     /// turn.
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
         if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
-            test.pause(now);
+            test.reading_refused(now);
         }
         self.stand_failed(why);
     }
@@ -984,9 +984,9 @@ impl TimegrapherApp {
     /// The stand couldn't be opened or failed to turn the watch: its torque
     /// is off, nothing more moves, and the test stops, saying why (Hugh
     /// 179 on #3146): nobody turns a watch held in the stand by hand.
-    /// Before a position is measured it stops before it began and keeps
-    /// nothing; after, it ends as Stop Test ends it, keeping the positions
-    /// measured. Under a plan, the plan stops it, saying why.
+    /// Before a position is measured whole it keeps nothing, and says it
+    /// stopped before it began only where nothing was measured; after, it
+    /// ends as Stop Test ends it, keeping the positions measured. Under a plan, the plan stops it, saying why.
     fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {
@@ -1006,8 +1006,12 @@ impl TimegrapherApp {
         if why == LISTENING_STOPPED {
             return self.stop_test();
         }
+        // Nothing is kept before a position is measured whole; only a test
+        // that measured nothing stopped before it began (Hugh 211 on
+        // #3357).
         if test.stretches().is_empty() {
-            return self.stopped_before_begun(name, &why);
+            let measured = test.measured_any();
+            return self.stopped_before_begun(name, &why, measured);
         }
         self.stop_test();
         self.error(format!(

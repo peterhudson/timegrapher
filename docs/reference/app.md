@@ -1539,10 +1539,11 @@ failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, taught position by position, a stop
 outside its limits, its controller gone, a reading refused because a
 servo isn't at the position), nothing more moves and the test stops (#3146):
-before a position is measured, the status bar says "The Positions Test
-stopped before it began" (or "The Dynamic Poise Test …") over "The stand
-couldn't turn the watch: {why}.", and its take is thrown away with no
-question; after, it ends as Stop Test ends it, the positions measured
+before a position is measured whole, its take is thrown away with no
+question and the status bar says "The Positions Test stopped before it
+began" (or "The Dynamic Poise Test …") over "The stand couldn't turn the
+watch: {why}.", or "The Positions Test stopped" over it where part of a
+position was measured (#3357); after, it ends as Stop Test ends it, the positions measured
 keeping their rows, and says "The Positions Test stopped" over the same
 second line. Listening that stops under the test stops it the same way,
 the input's own error kept on the status bar. Under a plan the plan
@@ -2806,7 +2807,14 @@ words go under the drawing). The view turns with a drag and back on a
 double-click. The column says "Make your stand look like this", with
 three points to look at (silver tube upright; dial toward you, 12 at the
 top; tilt cable not wrapped round anything), the jog pad, and **It Looks
-Like This**. Nothing is drawn on the drawing. The jog pad (#3308), the
+Like This**. Nothing is drawn on the drawing. Reaching Match on a stand
+whose position the app knows (set up, said to match its drawing since the
+app last lost track of it, and nothing kept in this Set Up yet), Set Up
+first turns it to 6 Down by the move a test's turn makes (core
+`SetUp::to_drawing`, #3357): the column says "Turning to 6 Down…" and
+**It Looks Like This** is greyed until it arrives, so a stand a take left
+elsewhere isn't kept as its zeros there. During a take the turn is under
+Set Up's hold, masked. Any other stand is matched by eye as before. The jog pad (#3308), the
 same wherever Set Up jogs (Match, a stand outside its limits, Teach):
 "Turn on its dial" with **Anticlockwise** and **Clockwise**, "Tilt the
 clamp" with **Clamp Away From You** and **Clamp Toward You** (Teach names

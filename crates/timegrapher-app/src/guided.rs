@@ -553,6 +553,10 @@ pub struct Test {
     /// Core's note on each step's reading the stand moved during, by
     /// step (#3030: a reading is flagged when a servo moved more than 1°).
     stand_notes: Vec<(usize, String)>,
+    /// Some of a position has been measured, even if that time was later
+    /// given up (Pause, Measure Again, a Set Up that changed the stand):
+    /// the test has begun ([`Test::measured_any`]).
+    measured: bool,
 }
 
 /// Where a finished test's figures come from (#1958): the take's sound as
@@ -618,6 +622,7 @@ impl Test {
             stand_checking: false,
             stand_fault: None,
             stand_notes: Vec::new(),
+            measured: false,
         }
     }
 
@@ -924,8 +929,11 @@ impl Test {
         }
         let (from, to) = self.window(start);
         if now < to {
-            return Phase::Measuring(now - from - self.held_in(from, now));
+            let measured = now - from - self.held_in(from, now);
+            self.measured |= measured > 0.0;
+            return Phase::Measuring(measured);
         }
+        self.measured = true;
         if self.spans.len() <= self.step {
             self.spans.push((self.position(), from, to));
         }
@@ -943,6 +951,14 @@ impl Test {
         self.forget_stand_notes(self.step);
         self.start = None;
         self.paused = Some(now);
+    }
+
+    /// The stand refused to start this position's reading at `now`: it is
+    /// paused, and the time since it began to be measured was never a
+    /// measurement, as no reading started ([`Test::measured_any`]).
+    pub fn reading_refused(&mut self, now: f64) {
+        self.pause(now);
+        self.measured = !self.spans.is_empty();
     }
 
     /// Whether settling and measuring are paused, until Resume.
@@ -977,6 +993,13 @@ impl Test {
         self.held.retain(|&(a, _)| a < from);
         self.holding = Some(from);
         Some(from)
+    }
+
+    /// Whether any of a position has been measured, even partly, and
+    /// even if that time was given up since: a test whose stand fails
+    /// before then stopped before it began (Hugh 211 on #3357).
+    pub fn measured_any(&self) -> bool {
+        self.measured
     }
 
     /// Whether the E-STOP holds the test.

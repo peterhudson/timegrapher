@@ -69,6 +69,12 @@ const MATCH_ITEMS: [&str; 3] = [
     "Dial toward you, 12 at the top",
     "Tilt cable not wrapped round anything",
 ];
+/// What Match says while the stand turns to the pose it draws (Hugh 211
+/// on #3357): "Turning to 6 Down…".
+pub(super) fn turning_words(names: PositionNames) -> String {
+    format!("Turning to {}…", setup::rest_words(names))
+}
+
 /// Hugh 189's addendum on #3219, from the bench: Match by eye was about
 /// 1° off; with a phone level, spot on.
 const LEVEL_WORDS: &str = "For a perfect match, lay a phone level on the cradle.";
@@ -341,6 +347,10 @@ fn match_keep(
         }
     }
     ui.add_space(12.0);
+    // Until a stand whose position is known reaches 6 Down (#3357).
+    if s.busy == Some(Busy::Turning) {
+        ui.label(RichText::new(turning_words(names)).size(15.0));
+    }
     let idle = s.busy.is_none();
     let b = theme::primary(ui, "It Looks Like This").min_size(Vec2::new(w, 36.0));
     if ui

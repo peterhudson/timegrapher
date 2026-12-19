@@ -46,8 +46,10 @@ fn at_match() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
     shown(&mut s, &answer, 1);
     s.picked(1, Saw::Clockwise);
     done(&mut s, &answer);
-    assert_eq!(s.step, Step::Match);
     asks(&asked);
+    // Core turns a stand whose position is known to 6 Down first (#3357).
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
     (s, asked, answer)
 }
 
@@ -183,6 +185,8 @@ fn a_twin_stand_copies_its_motors_and_starts_at_match() {
         .unwrap();
     s.poll();
     assert_eq!((s.step, s.copied.clone()), (Step::Match, Some(twin)));
+    assert_eq!(asks(&asked), vec![Ask::ToDrawing], "6 Down first (#3357)");
+    done(&mut s, &answer);
     s.ask_again();
     assert_eq!(asks(&asked), vec![Ask::Show(1)]);
     assert_eq!((s.step, s.copied.clone()), (Step::WhichMotor(0), None));
@@ -1000,4 +1004,54 @@ fn each_which_motor_picture_asks_for_its_own_pose() {
     for (saw, tile) in Saw::ALL.into_iter().zip(&s.tiles) {
         assert_eq!(tile.asked(), Some(pose(saw.pose())), "{saw:?}");
     }
+}
+
+/// Hugh 211 on #3357: once Which Motor is kept, Set Up asks core to turn
+/// a stand whose position is known to 6 Down before Match. Until core
+/// answers, Match says so and It Looks Like This waits (Set Up is busy);
+/// a click outside stops the turn first. Once there, Match is as before
+/// and the words go.
+#[test]
+fn match_waits_for_the_turn_to_6_down() {
+    let (mut s, asked, answer) = opened();
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampToward);
+    shown(&mut s, &answer, 1);
+    s.picked(1, Saw::Clockwise);
+    asks(&asked);
+    done(&mut s, &answer);
+    assert_eq!(asks(&asked), vec![Ask::ToDrawing]);
+    assert_eq!((s.step, s.busy), (Step::Match, Some(Busy::Turning)));
+    assert!(s.moving(), "a click outside stops the turn first");
+    let words = turning_words(PositionNames::HourDown);
+    assert_eq!(words, "Turning to 6 Down…");
+    let drawn = |s: StandSetup| {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.position_names = PositionNames::HourDown;
+        app.stands.setup = Some(s);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(2560.0, 1440.0));
+        let mut out = None;
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.stand_setup_dialog(ctx)));
+        }
+        let shown = texts(&out.unwrap())
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>();
+        (shown, app.stands.setup.take().expect("still open"))
+    };
+    let (shown, mut s) = drawn(s);
+    assert!(shown.contains(&words), "{shown:?}");
+    // It Looks Like This presses nothing while the stand turns.
+    assert_eq!(s.busy, Some(Busy::Turning));
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    let (shown, _) = drawn(s);
+    assert!(!shown.contains(&words), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "It Looks Like This"), "{shown:?}");
 }

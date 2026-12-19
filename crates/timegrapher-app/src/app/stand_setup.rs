@@ -47,6 +47,8 @@ use teach::{differently_link, teach_jogs, teach_step, TEACH_STEPS};
 
 #[path = "stand_pictures.rs"]
 mod pictures;
+#[cfg(test)]
+use pictures::turning_words;
 use pictures::{layout, match_step, which_motor};
 
 /// What Set Up asks its thread to do.
@@ -60,6 +62,8 @@ enum Ask {
         role: Role,
         step_deg: f64,
     },
+    /// Before Match: a stand whose position is known turns to 6 Down.
+    ToDrawing,
     Match,
     /// Try It: move to this pose of [`setup::try_poses`].
     Try(usize),
@@ -106,6 +110,8 @@ enum Busy {
     Showing(u8),
     Keeping,
     Jogging,
+    /// Turning to 6 Down before Match.
+    Turning,
     Matching,
     /// Try It moving to its pose `n`.
     Trying(usize),
@@ -255,6 +261,7 @@ fn run(
             Ask::Show(bus_id) => Answer::Shown(s.show(bus_id)),
             Ask::KeepMotors(a) => Answer::Done(s.keep_motors(a)),
             Ask::Hold { role, step_deg } => Answer::Done(s.hold_seen(role, step_deg, &stop, seen)),
+            Ask::ToDrawing => Answer::Done(s.to_drawing(Arc::clone(&stop)).map(|_| ())),
             Ask::Match => Answer::Done(s.matched()),
             Ask::Try(n) => {
                 let pose = setup::try_poses()[n.min(setup::TRY_MOVES - 1)];
@@ -382,6 +389,8 @@ impl StandSetup {
                     // moves; a twin's motors are copied.
                     match (self.step, self.twin.clone()) {
                         (Step::Outside, _) => self.busy = None,
+                        // The person said it doesn't match its drawing:
+                        // where it is isn't known, so nothing turns.
                         _ if self.rematch => self.step = Step::Match,
                         (_, Some(twin)) if !self.differently => {
                             self.ask(Ask::Copy(twin), Busy::Copying)
@@ -409,7 +418,7 @@ impl StandSetup {
                 }
                 Answer::Copied(Ok(_)) => {
                     self.copied = self.twin.clone();
-                    self.step = Step::Match;
+                    self.to_match();
                 }
                 Answer::Shown(Ok(way)) => {
                     if let Step::WhichMotor(n) = self.step {
@@ -464,7 +473,7 @@ impl StandSetup {
             Some(Busy::Keeping) if self.differently => {
                 self.ask(Ask::BuiltDifferently, Busy::Starting)
             }
-            Some(Busy::Keeping) => self.step = Step::Match,
+            Some(Busy::Keeping) => self.to_match(),
             Some(Busy::Starting) => self.step = Step::Teach,
             Some(Busy::Matching) => self.try_it(0),
             // Stopped (Space or the E-STOP), it asks at once.
@@ -479,6 +488,17 @@ impl StandSetup {
             }
             _ => {}
         }
+    }
+
+    /// On to Match. A stand whose position the app knows turns to 6 Down
+    /// first, the pose Match draws, so a stand a take left elsewhere isn't
+    /// kept as its zeros there (Hugh 211 on #3357); It Looks Like This
+    /// waits for it. Core says whether it is known
+    /// ([`SetUp::to_drawing`]): one that isn't is matched by eye.
+    fn to_match(&mut self) {
+        self.step = Step::Match;
+        self.stop.store(false, Ordering::Relaxed);
+        self.ask(Ask::ToDrawing, Busy::Turning);
     }
 
     /// Try It's move to its pose `n`. It is seen from the front, so the
@@ -558,9 +578,13 @@ impl StandSetup {
         self.held = None;
     }
 
-    /// A held jog or a Try It move is running: a click outside stops it first.
+    /// A held jog, the turn to 6 Down or a Try It move is running: a click
+    /// outside stops it first.
     fn moving(&self) -> bool {
-        matches!(self.busy, Some(Busy::Jogging) | Some(Busy::Trying(_)))
+        matches!(
+            self.busy,
+            Some(Busy::Jogging) | Some(Busy::Turning) | Some(Busy::Trying(_))
+        )
     }
 }
 

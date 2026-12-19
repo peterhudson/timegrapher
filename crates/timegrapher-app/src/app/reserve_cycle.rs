@@ -48,10 +48,13 @@ pub(super) fn couldnt_turn(why: &str) -> String {
     format!("The stand couldn't turn the watch: {why}.")
 }
 
-/// Why the test `name` can't begin: its stand failed before anything was
-/// measured. Said once, on the status bar.
-pub(super) fn not_begun(name: &str, why: &str) -> String {
-    format!("The {name} stopped before it began\n{}", couldnt_turn(why))
+/// Why the test `name` stopped with nothing kept: its stand failed
+/// before a position was measured whole. "Before it began" only where
+/// nothing was measured at all (Hugh 211 on #3357). Said once, on the
+/// status bar.
+pub(super) fn not_begun(name: &str, why: &str, measured: bool) -> String {
+    let began = if measured { "" } else { " before it began" };
+    format!("The {name} stopped{began}\n{}", couldnt_turn(why))
 }
 
 /// Why a cycled run stops turning part way: it goes on with the watch
@@ -383,11 +386,12 @@ impl TimegrapherApp {
         });
     }
 
-    /// The test `name`, whose stand failed before anything was measured,
-    /// keeps no take: its seconds are thrown away as Throw Away would,
-    /// with no question, and the stand's reason stays on the status bar
-    /// (Walter 203 on #3114, Hugh 179 on #3146).
-    pub(super) fn stopped_before_begun(&mut self, name: &str, why: &str) {
+    /// The test `name`, whose stand failed before a position was measured
+    /// whole, keeps no take: its seconds are thrown away as Throw Away
+    /// would, with no question, and the stand's reason stays on the status
+    /// bar (Walter 203 on #3114, Hugh 179 on #3146), saying it stopped
+    /// before it began unless part of a position was `measured`.
+    pub(super) fn stopped_before_begun(&mut self, name: &str, why: &str, measured: bool) {
         self.pause();
         self.new_session();
         // A save still busy refuses that: the test ends as a Stop ends it
@@ -395,7 +399,7 @@ impl TimegrapherApp {
         if self.reserve_running() || self.guided_running() {
             self.stop_listening();
         }
-        self.error(not_begun(name, why));
+        self.error(not_begun(name, why, measured));
     }
 
     /// The stand turning this bench's Power Reserve run, if one is.
@@ -474,7 +478,7 @@ impl TimegrapherApp {
             // reason stays on the status bar (Walter 203 on #3114). A plan
             // stops itself, saying why.
             if !self.plan_running() {
-                self.stopped_before_begun("Power Reserve Test", why);
+                self.stopped_before_begun("Power Reserve Test", why, false);
             }
         } else {
             self.error(turns_no_more(why));

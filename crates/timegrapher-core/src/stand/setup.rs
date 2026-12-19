@@ -37,9 +37,10 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::bench::{load_store, Bench};
+use super::bench::{load_store, Bench, Target};
 use super::geometry::{ways, Direction, REST};
 use super::port;
 use super::store::{ServoSettings, StandId, StandSettings, StandStore};
@@ -633,6 +634,34 @@ impl SetUp {
             }
         }
         Ok(())
+    }
+
+    /// Before Match (Hugh 211 on #3357): a stand whose position the app
+    /// knows turns to 6 Down, the pose Match draws, by the move a test's
+    /// turn and the Current Position card make ([`Bench::move_to`]), so
+    /// Match keeps zeros that are the drawing's pose and not wherever a
+    /// take left the stand. Known: matched to the reference design,
+    /// confirmed since the app last lost track of it
+    /// ([`super::turn::Turner::confirmed`]), and nothing kept in this Set
+    /// Up since. Set `stop` and it stops part way, torque off. Whether it
+    /// turned: a stand whose position isn't known isn't turned, and is
+    /// matched by eye as before. A turn that fails loses the app's track
+    /// of the stand, so it asks again before its next turn.
+    pub fn to_drawing(&mut self, stop: Arc<AtomicBool>) -> Result<bool, String> {
+        let kept = self.kept().filter(|k| k.stand().is_some());
+        let known = !self.changed && super::turn::confirmed(&self.id);
+        let Some(kept) = kept.filter(|_| known) else {
+            return Ok(false);
+        };
+        self.tap_owed = None;
+        let rest = REST.code();
+        self.bench.controller().stop_on(Some(stop));
+        let turned = (self.bench).move_to(Target::Position(rest), Some(kept.rotation.bus_id));
+        self.bench.controller().stop_on(None);
+        if turned.is_err() {
+            super::turn::forget(&self.id);
+        }
+        turned.map(|_| true)
     }
 
     /// Recentre both servos of stand `s` where they stand: each seam goes
