@@ -100,7 +100,7 @@ the one inside its limits, and a read-back names the angle it took:
 | **10:30 Down** | −135° | 0° | Dial faces you, 10:30 at the bottom. |
 | **9 Down** | −90° | 0° | Dial faces you, 9 at the bottom, clamp at the top, 12 on your left. |
 | **7:30 Down** | −45° | 0° | Dial faces you, 7:30 at the bottom. |
-| **DU** (Dial Up) | +90° | +90° | Dial faces up. At rotation +90°, tilt +90°: 12 on your right, clamp toward you. Also reached at rotation −90°, tilt −90°: 12 on your left, clamp away from you. |
+| **DU** (Dial Up) | −90° | −90° | Dial faces up. At rotation −90°, tilt −90°: 12 on your left, clamp away from you, the watch furthest from the rotation servo (#3338). Also reached at rotation +90°, tilt +90°: 12 on your right, clamp toward you; the stand takes that way only when its limits miss −90°. |
 | **DD** (Dial Down) | +90° | −90° | Dial faces down. At rotation +90°, tilt −90°: 12 on your right, clamp away from you. Also reached at rotation −90°, tilt +90°: 12 on your left, clamp toward you. |
 
 - The rule for an upright position: rotating clockwise by an angle brings
@@ -113,15 +113,12 @@ the one inside its limits, and a read-back names the angle it took:
   "12 Down at +180°". On the reference stand's limits (−163.75° to +186.25°,
   plan #3198) only +180° is inside. For Dial Up and Dial Down, say which
   way by giving both angles.
-- **Park** is where the stand waits when it is not in use: **DU at
-  rotation +90°, tilt +90°** (#3125). Park is not 6 Down. 6 Down stays both
-  servos' angle 0, the pose where the tilt cable is unwound, and the pose
-  a person unwinds to by eye when the cable wind is not known. From park
-  the stand can also be used by hand: a person turns the manual joints to
-  move the watch through positions and leaves the servos alone. Before
-  the servos move a watch, the manual joints go back so that, at park,
-  the dial faces up with 12 on your right. Every pose the servos reach
-  assumes that.
+- 6 Down stays both servos' angle 0, the pose where the tilt cable is
+  unwound, and the pose a person unwinds to by eye when the cable wind is
+  not known.
+- Before the servos move a watch, the manual joints go back so that, at
+  Dial Up (rotation −90°, tilt −90°), the dial faces up with 12 on your
+  left. Every pose the servos reach assumes that.
 - Every other naming convention names the same positions; JSON keeps its
   stable codes. In the app, 6 Down and every other pose is shown in the
   user's Position Names setting, and an agent speaks to a person in that
@@ -228,8 +225,7 @@ An agent gives a person the name in that person's Position Names setting
 
 | Never | Say instead |
 |---|---|
-| rest, rest pose, home, neutral, origin, start position | **6 Down** (angle 0), or **park** if you mean where the stand waits |
-| default position, idle position, standby, for where the stand waits | **park** |
+| rest, rest pose, home, neutral, origin, start position | **6 Down** (angle 0) |
 | hand pivots, pivots (for the stand's joints) | **manual joints** |
 | looking down, from above, from behind, from the side, top view | **from the front** |
 | CW, CCW, counter-clockwise, counterclockwise | **clockwise / anticlockwise, as seen from the front** |

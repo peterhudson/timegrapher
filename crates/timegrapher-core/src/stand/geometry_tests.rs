@@ -378,7 +378,8 @@ fn stand(rot: (f64, f64), tilt: (f64, f64)) -> Stand {
 }
 
 /// #3030's table: 6 Down at rest, 3 Down 90° clockwise, 12 Down 180°, 9 Down 90°
-/// anticlockwise, dial up and down from 3 Down by tilt ±90°.
+/// anticlockwise, dial up from 9 Down and dial down from 3 Down, both by
+/// tilt −90° (#3338).
 #[test]
 fn the_positions_sit_at_the_specs_angles() {
     let s = stand((-170.0, 180.0), (-100.0, 100.0));
@@ -392,7 +393,7 @@ fn the_positions_sit_at_the_specs_angles() {
     assert_eq!(at(Position::H9), a(0.0, 90.0)); // 3 Down
     assert_eq!(at(Position::H6), a(0.0, 180.0)); // 12 Down
     assert_eq!(at(Position::H3), a(0.0, -90.0)); // 9 Down
-    assert_eq!(at(Position::CH), a(90.0, 90.0));
+    assert_eq!(at(Position::CH), a(-90.0, -90.0));
     assert_eq!(at(Position::CB), a(-90.0, 90.0));
 }
 
@@ -560,7 +561,7 @@ fn the_reach_check_names_what_the_limits_miss() {
             .collect::<Vec<_>>(),
         [(Position::CH, Role::Tilt), (Position::CB, Role::Tilt)]
     );
-    assert_eq!(missed[0].need_deg, 90.0);
+    assert_eq!(missed[0].need_deg, -90.0);
     // The owner's 315° of rotation from 6 Down reaches every stop.
     assert!(stand((-45.0, 270.0), (-90.0, 90.0)).unreached().is_empty());
 }

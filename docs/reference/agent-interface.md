@@ -817,7 +817,15 @@ is counted or kept.
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
   bus). Its raw count, torque, fault bits, and for a servo in a stand its
-  role and angle, or how far into the gap it reads.
+  role, its limits (`limits_deg`, low then high) and angle, or how far
+  into the gap it reads. Then what the servo reports of itself (#3342),
+  in the units of its register table: `speed_deg_per_s` and `load_pct`
+  (the duty cycle driving the motor, %) without their direction,
+  `voltage_v`, `temperature_c` (inside the servo), `current_ma` (the
+  motor's phase current, 6.5 mA steps), `moving`, `firmware` and
+  `servo_version` (major.minor), and the servo's own fault thresholds:
+  `max_temperature_c`, `voltage_range_v` (low, high) and
+  `max_torque_pct`.
   With `--every MS --for S` (1 to 60000 ms; above 0, at most 3600 s) it
   reads again on a fixed schedule from the first read (0, MS, 2 MS, ...
   up to S) and prints each read as it is made: with `--json` one
@@ -899,8 +907,12 @@ stand kept with the servo.
   the gap) and `outside` (`past_high_deg`, `short_of_low_deg`; null
   unless set up and in the gap; high is the clockwise or
   clamp-toward-you limit, low the anticlockwise or clamp-away-from-you
-  one, as the text names them); `store_error` only when the store can't
-  be read.
+  one, as the text names them), `limits_deg` (low, high; null when not
+  set up), and the servo's own report as the `read` command above gives
+  it: `speed_deg_per_s`, `load_pct`, `voltage_v`, `temperature_c`,
+  `current_ma`, `moving`, `firmware`, `servo_version`,
+  `max_temperature_c`, `voltage_range_v`, `max_torque_pct` (#3342);
+  `store_error` only when the store can't be read.
 - `jog`, `move` and `wiggle`: `controller`, `position` (the position's
   code for a `move` to one, else null), `wiggles` (0 but for a wiggle)
   and `moves` in the order made (a jog's one; a move's tilt, rotation

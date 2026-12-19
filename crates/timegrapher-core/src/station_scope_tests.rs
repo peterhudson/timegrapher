@@ -94,6 +94,155 @@ fn a_full_scale_tap_on_a_watch_at_the_gain_target_is_heard() {
     );
 }
 
+/// `x` with 20 ms of a full-scale tap at 5 s, as on the gain target above.
+fn full_scale_tap(x: Vec<f32>) -> Vec<f32> {
+    full_scale_tap_at(x, 5.0)
+}
+
+/// `x` with 20 ms of a full-scale tap at `at` seconds.
+fn full_scale_tap_at(mut x: Vec<f32>, at: f64) -> Vec<f32> {
+    let from = (at * f64::from(FS)) as usize;
+    for (k, v) in x[from..from + 960].iter_mut().enumerate() {
+        *v = if k % 2 == 0 { 1.0 } else { -1.0 };
+    }
+    x
+}
+
+/// The synthetic watch scaled so the median of its [`PEAK_S`] stretches'
+/// peaks is `dbfs`, clipped at full scale.
+fn watch_with_median_peak(seconds: f64, dbfs: f64) -> Vec<f32> {
+    let x = watch(seconds);
+    let stretch = (PEAK_S * f64::from(FS)) as usize;
+    let mut peaks: Vec<f64> = x
+        .chunks_exact(stretch)
+        .map(|c| f64::from(c.iter().fold(0.0f32, |m, v| m.max(v.abs()))))
+        .collect();
+    let gain = 10f64.powf(dbfs / 20.0) / crate::dsp::median(&mut peaks);
+    x.iter()
+        .map(|&v| (f64::from(v) * gain).clamp(-1.0, 1.0) as f32)
+        .collect()
+}
+
+/// A watch whose beats peak near full scale (−2 dBFS, the station on
+/// #3337) still leaves room for a tap's energy, though not its peak.
+#[test]
+fn a_full_scale_tap_on_a_watch_peaking_at_minus_2_dbfs_is_heard() {
+    let heard = heard_by_block(&full_scale_tap(watch_with_median_peak(8.0, -2.0)));
+    assert!(
+        !heard[..block_at(5.0)].iter().any(|&h| h),
+        "heard before it"
+    );
+    assert!(heard[block_at(5.02)], "the tap");
+    assert!(
+        !heard_by_block(&watch_with_median_peak(20.0, -2.0))
+            .iter()
+            .any(|&h| h),
+        "the watch alone"
+    );
+}
+
+/// Whether Heard was on after each block of `x`, pushed `block` samples
+/// at a time, with the sample each block ends at.
+fn heard_in_blocks(x: &[f32], block: usize) -> Vec<(usize, bool)> {
+    let mut w = TapWatch::new(FS);
+    let mut end = 0;
+    x.chunks(block)
+        .map(|b| {
+            w.push(b);
+            end += b.len();
+            (end, w.heard())
+        })
+        .collect()
+}
+
+/// The figure is the same whatever block size the input sends: the
+/// window carries across blocks (a 1-sample block) and the block's figure
+/// is its loudest window, not its last (a 100 ms block). Vernon 382.
+#[test]
+fn a_tap_is_heard_whatever_the_block_size() {
+    let at = (5.003 * f64::from(FS)) as usize;
+    let tapped = full_scale_tap_at(watch_with_median_peak(8.0, -2.0), 5.003);
+    let alone = watch_with_median_peak(20.0, -2.0);
+    for block in [1, 4_800] {
+        let heard = heard_in_blocks(&tapped, block);
+        assert!(
+            !heard.iter().any(|&(end, h)| end <= at && h),
+            "{block}: heard before it"
+        );
+        assert!(
+            heard.iter().any(|&(end, h)| end <= at + 4_800 && h),
+            "{block}: the tap"
+        );
+        assert!(
+            !heard_in_blocks(&alone, block).iter().any(|&(_, h)| h),
+            "{block}: the watch alone"
+        );
+    }
+}
+
+/// The floor reads the block's peak, not its energy: a click peaking near
+/// −26 dBFS, its loudest 50 ms near −33 dB, is Heard. Vernon 382.
+#[test]
+fn the_floor_reads_a_clicks_peak_not_its_energy() {
+    let heard = heard_by_block(&tapped(hush(6.0), 3.0, 0.05));
+    assert!(heard[block_at(3.02)]);
+}
+
+/// The loudest mean square over [`TAP_WINDOW_S`] of `x` at any sample in
+/// `from..to`, dB, read here apart from [`TapWatch`].
+fn energy_db(x: &[f32], from: usize, to: usize) -> f64 {
+    let w = (TAP_WINDOW_S * f64::from(FS)).round() as usize;
+    let mut sum = vec![0.0f64; x.len() + 1];
+    for (i, &v) in x.iter().enumerate() {
+        sum[i + 1] = sum[i] + f64::from(v) * f64::from(v);
+    }
+    let top = (from..to)
+        .map(|i| sum[i + 1] - sum[(i + 1).saturating_sub(w)])
+        .fold(0.0, f64::max);
+    10.0 * (top / w as f64).log10()
+}
+
+/// The synthetic watch with a 20 ms, 3 kHz tap at 5 s whose loudest
+/// [`TAP_WINDOW_S`] stands `over` dB over the median of the four
+/// [`PEAK_S`] stretches before it, each read by [`energy_db`].
+fn watch_tapped_over(over: f64) -> Vec<f32> {
+    let x = watch(8.0);
+    let s = (PEAK_S * f64::from(FS)) as usize;
+    let mut stretches: Vec<f64> = (6..10).map(|k| energy_db(&x, k * s, (k + 1) * s)).collect();
+    let median = crate::dsp::median(&mut stretches);
+    let (from, to) = (10 * s, 10 * s + (0.07 * f64::from(FS)) as usize);
+    let over_at = |level: f32| energy_db(&tapped(x.clone(), 5.0, level), from, to) - median;
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..30 {
+        let mid = 0.5 * (lo + hi);
+        match over_at(mid) < over {
+            true => lo = mid,
+            false => hi = mid,
+        }
+    }
+    assert!((over_at(hi) - over).abs() < 0.05);
+    tapped(x, 5.0, hi)
+}
+
+/// The 6 dB step is on the energy scale (10·log10 of the mean square):
+/// a tap 7.5 dB over is Heard and one 4.5 dB over is not. Vernon 382.
+#[test]
+fn the_step_is_6_db_of_energy() {
+    let heard = heard_by_block(&watch_tapped_over(7.5));
+    assert!(
+        !heard[..block_at(5.0)].iter().any(|&h| h),
+        "heard before it"
+    );
+    assert!(
+        heard[block_at(5.0)..block_at(5.07)].iter().any(|&h| h),
+        "7.5 dB over"
+    );
+    assert!(
+        !heard_by_block(&watch_tapped_over(4.5)).iter().any(|&h| h),
+        "4.5 dB over"
+    );
+}
+
 #[test]
 fn a_steady_ticking_watch_is_never_heard() {
     let heard = heard_by_block(&watch(20.0));
