@@ -458,6 +458,14 @@ impl Session {
         if let Some(r) = self.recorded.as_mut() {
             r.retain(|e| !gone(e));
         }
+        // The settling under way went with it: none is under way now
+        // (Vernon 379 on #3328).
+        if self
+            .settle_to
+            .is_some_and(|t| !self.settles().iter().any(|s| s.1 == t))
+        {
+            self.settle_to = None;
+        }
     }
 
     /// Start the settling at `t`.

@@ -1232,3 +1232,35 @@ fn esc_inside_the_arrivals_settle_then_stop_still_ended_in_settle() {
     assert!(ended.iter().any(|e| e.2 == to), "{ended:?}");
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// Vernon 379 on #3328: Esc, Stop while held, All Clear, then listening
+/// again: the hold's settle went with the hold, and so did its end, so
+/// live reads from the resume, as the strip draws it.
+#[test]
+fn listening_again_after_a_stop_while_held_reads_from_the_resume() {
+    open_reads(None);
+    let (mut app, _gone) = listening("again");
+    hear(&mut app, 28);
+    press_esc(&mut app);
+    hear(&mut app, 5);
+    app.stop();
+    let agree = |app: &TimegrapherApp, t: f64| {
+        let s = &app.bench.session;
+        assert_eq!(
+            s.settle_to().is_some_and(|to| t < to),
+            s.settling_at(t),
+            "at {t}: settle_to {:?}, settles {:?}",
+            s.settle_to(),
+            s.settles()
+        );
+    };
+    agree(&app, heard(&app));
+    app.all_clear();
+    app.bench.session.resume("test").unwrap();
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(2.0);
+    app.bench.session.resumed_at(live.duration_s());
+    hear(&mut app, 5);
+    agree(&app, heard(&app));
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
