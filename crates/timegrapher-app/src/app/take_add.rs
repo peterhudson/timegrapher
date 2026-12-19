@@ -469,6 +469,9 @@ mod tests {
         let busy = "A take is being copied into \"Pepsi\". Wait for it to finish, or press \
                     Cancel there.";
         assert_eq!(app.take_busy(&from, true).as_deref(), Some(busy));
+        // Only the person ends it: a move waiting for the take is dropped
+        // (#3311).
+        assert!(app.take_refusal(&from, false).is_some_and(|r| !r.ends));
         app.start_take_add(from.clone(), id.clone(), true);
         assert_eq!(app.message.clone().unwrap().0, busy);
         // Nor can the Watches folder move under it (Trevor on #2020).

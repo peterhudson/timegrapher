@@ -465,6 +465,8 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
              try again."
         )
     );
+    // It ends by itself: a move asked for meanwhile waits for it (#3311).
+    assert!(app.take_refusal(&kept, false).is_some_and(|b| b.ends));
     let waits = Some(super::super::library_folder::POISE_READING_INSIDE);
     assert_eq!(app.move_wait(&root), waits);
     app.library_action(settings_window::LibraryAction::Move);

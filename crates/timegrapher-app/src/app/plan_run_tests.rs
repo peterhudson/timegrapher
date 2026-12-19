@@ -2091,6 +2091,8 @@ fn run_down_holds(b: &mut Bench) -> (PathBuf, PathBuf) {
         b.app.take_busy(&held, false).as_deref(),
         Some(super::run_down_view::RUN_DOWN_READING)
     );
+    // It ends by itself: a move asked for meanwhile waits for it (#3311).
+    assert!(b.app.take_refusal(&held, false).is_some_and(|r| r.ends));
     let root = b.app.library_root().unwrap();
     assert_eq!(
         b.app.move_wait(&root),
