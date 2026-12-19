@@ -207,6 +207,9 @@ pub(crate) struct StandSetup {
     rematch: bool,
     /// The positions to teach, each saved or not yet.
     taught: Vec<TaughtRow>,
+    /// Set by the thread once core's Set Up has changed the stand's
+    /// set-up ([`SetUp::changed`]); the thread lets go of it as it ends.
+    pub(super) changed: Arc<AtomicBool>,
 }
 
 const CLOSE_HINT: &str = "Stop setting up this stand. What it has kept stays kept.";
@@ -218,6 +221,7 @@ fn run(
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
     stop: Arc<AtomicBool>,
+    changed: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
     let mut s = match SetUp::open(&id) {
@@ -264,6 +268,7 @@ fn run(
             Ask::FinishTaught(names) => Answer::Finished(s.finish_taught(names)),
         };
         at = s.angles();
+        changed.store(s.changed(), Ordering::Relaxed);
         if answers.send(answer).is_err()
             || answers.send(Answer::At(at)).is_err()
             || answers.send(Answer::Taught(s.taught())).is_err()
@@ -290,9 +295,10 @@ impl StandSetup {
             id.detail()
         ));
         let (stop, ctx) = (Arc::clone(&sheet.stop), ctx.clone());
+        let changed = Arc::clone(&sheet.changed);
         std::thread::Builder::new()
             .name("stand set up".into())
-            .spawn(move || run(id, name, asked, answered, stop, ctx))
+            .spawn(move || run(id, name, asked, answered, stop, changed, ctx))
             .ok();
         sheet
     }
@@ -335,6 +341,7 @@ impl StandSetup {
             differently: false,
             rematch: false,
             taught: Vec::new(),
+            changed: Arc::new(AtomicBool::new(false)),
         };
         (sheet, asked, answered)
     }

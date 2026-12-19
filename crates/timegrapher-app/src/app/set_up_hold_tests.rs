@@ -11,20 +11,9 @@ use crate::app::stand_turn::tests::OPENER;
 use crate::app::stand_turn::{Drive, TestStand};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use timegrapher_core::stand::pairing::FoundStand;
+use timegrapher_core::stand::pairing::{FoundStand, StandId};
 use timegrapher_core::stand::setup;
 use timegrapher_core::stop::Stop;
-
-thread_local! {
-    /// The set-up each stand's settings keep, as [`kept_here`] reads it.
-    pub(in crate::app) static KEPT: std::cell::RefCell<Option<String>> =
-        std::cell::RefCell::new(Some("zero 2048".into()));
-}
-
-/// The stand's kept set-up, as this thread's test sets it.
-pub(in crate::app) fn kept_here(_: &StandId) -> Option<String> {
-    KEPT.with(|k| k.borrow().clone())
-}
 
 /// Every kept stand listed as connected and set up.
 fn all_connected(ids: &[StandId]) -> Vec<FoundStand> {
@@ -38,13 +27,19 @@ fn all_connected(ids: &[StandId]) -> Vec<FoundStand> {
         .collect()
 }
 
-/// `app`'s stands connected, set up, their set-up read from [`KEPT`].
+/// `app`'s stands connected and set up.
 pub(in crate::app) fn connected(app: &mut TimegrapherApp) {
     app.stands.lister = all_connected;
     app.stands.connected = None;
     app.list_stands();
-    app.stands.kept = kept_here;
-    KEPT.with(|k| *k.borrow_mut() = Some("zero 2048".into()));
+}
+
+/// Core's Set Up kept something, as Match does (core's
+/// `set_up_changed_the_stand_only_where_it_kept_something`): its thread
+/// sets the sheet's flag after each step.
+pub(in crate::app) fn set_up_kept(app: &TimegrapherApp) {
+    let s = app.stands.setup.as_ref().expect("Set Up open");
+    s.changed.store(true, Ordering::Relaxed);
 }
 
 /// Set Up… pressed on station 0.
@@ -99,6 +94,15 @@ fn set_up_opens_while_the_station_listens() {
         Some("Another stand is being set up")
     );
     app.stands.setup = None;
+    assert_eq!(
+        app.set_up_refused(0).as_deref(),
+        Some("Wait for Set Up to close")
+    );
+    app.stands.hold.as_mut().unwrap().back = Some(false);
+    assert_eq!(
+        app.set_up_refused(0).as_deref(),
+        Some("Wait for Station 1's stand to turn back")
+    );
     app.stands.hold = None;
     app.stands.finding = Some(std::sync::mpsc::channel().1);
     assert_eq!(
@@ -175,8 +179,8 @@ fn set_up_that_changed_the_stand_measures_the_position_again() {
     let ctx = egui::Context::default();
     set_up(&mut app, &ctx);
     hear(&mut app, 20);
-    // Match moved the zero.
-    KEPT.with(|k| *k.borrow_mut() = Some("zero 2059".into()));
+    // Matched again 1° away.
+    set_up_kept(&app);
     let closed = heard(&app);
     close_set_up(&mut app, &ctx);
     let settled = closed + 0.5;
@@ -392,4 +396,132 @@ fn a_quick_listen_s_stand_turns_back_to_the_card() {
         log.lock().unwrap()
     );
     OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Blocks of `samples` sent as the microphone sends them, a second at a
+/// time, each heard and saved as listening takes it, and the test's frame
+/// after each.
+fn send(
+    app: &mut TimegrapherApp,
+    tx: &std::sync::mpsc::Sender<Event>,
+    frames: &mut u64,
+    samples: &[f32],
+) {
+    let ctx = egui::Context::default();
+    for s in samples.chunks(48_000) {
+        *frames += s.len() as u64;
+        let at = std::time::Duration::from_nanos(*frames * 62_500 / 3);
+        tx.send(Event::Audio(timegrapher_core::capture::Block {
+            samples: s.to_vec(),
+            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000) + at,
+        }))
+        .unwrap();
+        let want = *frames as f64 / 48_000.0;
+        let t = std::time::Instant::now();
+        while heard(app) < want - 1e-6 && t.elapsed().as_secs() < 30 {
+            app.poll();
+        }
+        app.guided_tick(&ctx);
+    }
+}
+
+/// `secs` of a watch at `rate` s/d.
+fn watch(secs: f64, rate: f64) -> Vec<f32> {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        duration_s: secs,
+        rate_s_per_day: rate,
+        ..Default::default()
+    };
+    generate(&cfg, |_| 280.0, |_| 0.0).samples
+}
+
+/// Norm 258 test 6 (on #3351): a Positions Test's Dial Down held part way
+/// by a Set Up that changed the stand. Its mask reaches back over sound
+/// the live engine already read, to where Dial Down began to be measured.
+/// The take saved and opened again has the same mask and the same
+/// figures for each position as live had; and Dial Down's figures are
+/// those of the sound after the settle alone: the watch ran 30 s/d fast
+/// before Set Up and on time after, and Dial Down reads on time.
+#[test]
+fn a_take_held_by_a_set_up_that_changed_the_stand_reads_the_same_opened() {
+    open_reads(None);
+    let base = std::env::temp_dir().join(format!("otg-set-up-saved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = crate::app::tests::synthetic(0.0, 0.0);
+    app.bench.take.bph = Some(28_800);
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let tx = crate::app::tests::queued_capture(&mut app, &base);
+    app.bench.test.guided = Some(guided::Test::new().timed(2.0, 20.0));
+    app.bench.test.guided_measure_s = 20.0;
+    app.bench.session.set_settle_s(2.0);
+    app.bench.session.set_state(session::State::Listening);
+    let mut frames = 0u64;
+    // Dial Up: settled to 2 s, measured to 22 s; Next at 25 s.
+    send(&mut app, &tx, &mut frames, &watch(25.0, 30.0));
+    app.apply_guided_action(guided::Action::Next, heard(&app));
+    // Dial Down measured from 27 s; Set Up at 33 s.
+    send(&mut app, &tx, &mut frames, &watch(8.0, 30.0));
+    app.stations[0].stand = Some(sim_stand(1));
+    connected(&mut app);
+    let ctx = egui::Context::default();
+    set_up(&mut app, &ctx);
+    assert!(app.set_up_holds(0), "held for Set Up");
+    set_up_kept(&app);
+    let after = watch(29.0, 0.0);
+    send(&mut app, &tx, &mut frames, &after[..4 * 48_000]);
+    app.stands.setup = None;
+    wait("the stand never turned back", || {
+        app.set_up_hold_follow(&ctx);
+        app.follow_card_turn();
+        app.stands.hold.is_none() && app.bench.test.card_turn.is_none()
+    });
+    send(&mut app, &tx, &mut frames, &after[4 * 48_000..]);
+    app.stop_test();
+    let masked = app.bench.take.masked.clone();
+    assert_eq!(masked.len(), 1, "{masked:?}");
+    assert!(
+        (masked[0].0 - 27.0).abs() < 0.05 && masked[0].1 > 37.0,
+        "from where Dial Down began to be measured: {masked:?}"
+    );
+    let live = app.free_table(&ctx).expect("a live table");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+    again.bench.session.set_settle_s(2.0);
+    again.start_batch(&saved);
+    let t = std::time::Instant::now();
+    while again.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        again.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(again.bench.take.masked, masked, "the mask, opened");
+    let opened = again.free_table(&ctx).expect("an opened table");
+    let row = |t: &guided::FreeTable, label: &str| {
+        let r = t.rows.iter().find(|r| r.0 == label).expect(label);
+        match r.2 {
+            guided::FreeCell::Read(Some(rate), Some(amp), _) => (r.1, rate, amp),
+            ref c => panic!("{label}: {c:?}"),
+        }
+    };
+    for label in ["Dial Up (DU)", "Dial Down (DD)"] {
+        let (l, o) = (row(&live, label), row(&opened, label));
+        // Rate and amplitude read again from the saved sound; the time
+        // in each, which the table counts from the marks, isn't compared.
+        assert!(
+            (l.1 - o.1).abs() < 0.05 && (l.2 - o.2).abs() < 1.0,
+            "{label}: live {l:?}, opened {o:?}"
+        );
+        eprintln!("{label}: live {l:?}, opened {o:?}");
+    }
+    assert!((row(&live, "Dial Up (DU)").1 - 30.0).abs() < 1.0);
+    let dd = row(&live, "Dial Down (DD)");
+    assert!(dd.1.abs() < 1.0, "only the sound after the settle: {dd:?}");
+    drop(tx);
+    OPENER.with(|o| *o.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&base);
 }

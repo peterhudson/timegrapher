@@ -253,7 +253,7 @@ A station is told apart by its **mark**: a kind icon in the station's colour, th
   - An icon is always clickable, and its name is in its hint.
   - Use the standard symbol for a thing.
   - Rabbit, swing and seesaw (Rate, Amplitude, Beat Error) always appear in that order, left to right.
-- **Disabled** controls stay in place, greyed out, with a hint saying why. Where the person is about to use it (a row in Settings or a step in a view), the reason is also said under the row while it lasts, not only on hover (#3216: "Stop Listen first: a stand doesn't move while its station listens.").
+- **Disabled** controls stay in place, greyed out, with a hint saying why. Where the person is about to use it (a row in Settings or a step in a view), the reason is also said under the row while it lasts, not only on hover (#3216; e.g. "Wait for Set Up to close").
 - **Menus** mark the current item with a ✓. The blue highlight is only for the item under the pointer, or the one ↑/↓ moved to in a search menu, as on macOS.
 
 ### Search menus

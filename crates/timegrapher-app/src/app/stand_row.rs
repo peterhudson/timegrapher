@@ -39,9 +39,6 @@ pub(crate) struct Stands {
     pub(super) set_up_again: Option<usize>,
     /// Set Up holding its station's stand while the take goes on (#3348).
     pub(super) hold: Option<super::set_up_hold::SetUpHold>,
-    /// A stand's set-up as kept now ([`super::set_up_hold::kept`]),
-    /// another in tests.
-    pub(super) kept: fn(&StandId) -> Option<String>,
     /// Each station's stand drawn at 6 down on its card in Settings
     /// (#3240), by the station's place; made when first drawn.
     pub(super) card_drawings: Vec<Option<super::stand_drawing::StandDrawing>>,
@@ -77,7 +74,6 @@ impl Default for Stands {
             pairing: Pairing::default(),
             set_up_again: None,
             hold: None,
-            kept: super::set_up_hold::kept,
             card_drawings: Vec::new(),
             pane_drawing: None,
             pane_pose: None,

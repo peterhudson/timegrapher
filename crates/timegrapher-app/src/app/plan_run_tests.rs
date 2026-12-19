@@ -2367,7 +2367,7 @@ fn set_up_closed_at(b: &mut Bench, ctx: &egui::Context, at: f64) -> f64 {
 /// its whole hour again from that settle.
 #[test]
 fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
-    use crate::app::set_up_hold::tests::KEPT;
+    use crate::app::set_up_hold::tests::set_up_kept;
     for changed in [false, true] {
         let tag = format!("set-up-hold-{changed}");
         let mut b = bench(&tag, &[an_hour_held()]);
@@ -2381,7 +2381,7 @@ fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
         b.app.plan_tick_at(T0 + 2.0 * H);
         assert!(b.app.running(), "held, its time doesn't run out");
         if changed {
-            KEPT.with(|k| *k.borrow_mut() = Some("zero 2059".into()));
+            set_up_kept(&b.app);
         }
         let settled = set_up_closed_at(&mut b, &ctx, pressed + 300.0);
         assert!(!b.run().holding());

@@ -508,22 +508,6 @@ impl Turner {
         placed_pose(&stand, stop)
     }
 
-    /// Stand `id`'s set-up as the stands' settings keep it now, read
-    /// without opening its controller: both servos' bus IDs, directions,
-    /// zeros and limits, and any positions taught, as the settings file
-    /// writes them. Set Up opened during a take compares it at its close
-    /// with at its open, plainly, with no tolerance: a change moves where
-    /// a named position is (Norm 258 on #3348). None when nothing is kept
-    /// for it or the settings can't be read.
-    pub fn kept(id: &StandId) -> Option<String> {
-        let (_, store, unreadable) = load_store();
-        if unreadable.is_some() {
-            return None;
-        }
-        let s = store.get(id)?;
-        serde_json::to_string(&(&s.rotation, &s.tilt, &s.taught, s.teaching)).ok()
-    }
-
     /// Why stand `id` can't turn the watch in a test, read from the
     /// stands' settings without opening its controller, by the check
     /// [`Turner::open`] makes: none once Set Up has matched it to the

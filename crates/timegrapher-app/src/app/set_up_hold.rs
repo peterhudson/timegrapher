@@ -16,13 +16,18 @@
 //! first whether it matches its drawing where core lost track); then the
 //! watch settles and the test goes on. With no test's stand open, the
 //! Current Position card's turn takes it back. Where Set Up changed the
-//! stand's kept set-up, the measurement held part way measures its whole
-//! time again (Norm 258, section 2). Esc in Set Up is the E-STOP for every
+//! stand's set-up, as core's Set Up says ([`SetUp::changed`]: it kept
+//! Which Motor's answers, Match's zeros, a taught position or limits),
+//! the measurement held part way measures its whole time again (Norm 258,
+//! section 2, on #3351). Esc in Set Up is the E-STOP for every
 //! stand, as anywhere: All Clear then resumes this one once Set Up has
 //! closed.
+//!
+//! [`SetUp::changed`]: timegrapher_core::stand::setup::SetUp::changed
 
 use super::*;
-use timegrapher_core::stand::pairing::StandId;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// Set Up holding its station's stand while the take goes on.
 pub(crate) struct SetUpHold {
@@ -31,17 +36,12 @@ pub(crate) struct SetUpHold {
     /// until it opens, at Match when the person said the stand doesn't
     /// match its drawing.
     opening: Option<bool>,
-    /// The stand's set-up as kept when Set Up opened ([`kept`]).
-    kept: Option<String>,
+    /// Set Up's word on whether it changed the stand
+    /// ([`super::stand_setup::StandSetup::changed`]), once it opened.
+    changed: Option<Arc<AtomicBool>>,
     /// Set Up has closed: the stand turns back. Whether a turn of its
     /// was held part way, which it finishes instead.
     back: Option<bool>,
-}
-
-/// Stand `id`'s set-up as kept now: core's
-/// [`timegrapher_core::stand::turn::Turner::kept`].
-pub(super) fn kept(id: &StandId) -> Option<String> {
-    timegrapher_core::stand::turn::Turner::kept(id)
 }
 
 impl TimegrapherApp {
@@ -61,10 +61,7 @@ impl TimegrapherApp {
     pub(super) fn set_up_hold_refused(&self) -> Option<String> {
         let h = self.stands.hold.as_ref()?;
         Some(match h.back {
-            Some(_) => format!(
-                "Wait for {}'s stand to turn back",
-                self.station_title(h.station)
-            ),
+            Some(_) => format!("Wait for {} to turn back", self.stand_called(h.station)),
             None => "Wait for Set Up to close".into(),
         })
     }
@@ -80,12 +77,11 @@ impl TimegrapherApp {
     /// E-STOP holds it already: one held stretch, Norm 258), each thread
     /// with it open lends it, and Set Up opens once all have.
     pub(super) fn hold_for_set_up(&mut self, ctx: &egui::Context, i: usize, at_match: bool) {
-        let kept = (self.stations[i].stand.as_ref()).and_then(|id| (self.stands.kept)(id));
         let stopped = self.e_stop_holds(i);
         self.stands.hold = Some(SetUpHold {
             station: i,
             opening: Some(at_match),
-            kept,
+            changed: None,
             back: None,
         });
         applog::info(&format!(
@@ -125,19 +121,24 @@ impl TimegrapherApp {
             if on_bench(self, &mut |a| a.bench_stands().iter().any(|s| !s.lent())) {
                 return ctx.request_repaint_after(repaint);
             }
+            self.open_set_up(ctx, i, at_match);
+            let changed = (self.stands.setup.as_ref()).map(|s| Arc::clone(&s.changed));
             if let Some(h) = self.stands.hold.as_mut() {
-                h.opening = None;
+                (h.opening, h.changed) = (None, changed);
             }
-            return self.open_set_up(ctx, i, at_match);
+            return;
         }
         let turning = match back {
             Some(t) => t,
             None if self.stands.setup.is_some() => return,
-            // Set Up has closed.
+            // Set Up has closed. Its thread lets go of the flag as it
+            // ends, its last keep made and the port closed.
             None => {
-                let id = self.stations[i].stand.clone();
-                let kept = id.as_ref().and_then(|id| (self.stands.kept)(id));
-                let changed = self.stands.hold.as_ref().is_some_and(|h| h.kept != kept);
+                let flag = self.stands.hold.as_ref().and_then(|h| h.changed.as_ref());
+                if flag.is_some_and(|f| Arc::strong_count(f) > 1) {
+                    return ctx.request_repaint_after(repaint);
+                }
+                let changed = flag.is_some_and(|f| f.load(Ordering::Relaxed));
                 on_bench(self, &mut |a| {
                     a.bench.test.set_up_changed |= changed;
                     true
@@ -193,7 +194,7 @@ impl TimegrapherApp {
         self.stands.hold = Some(SetUpHold {
             station: i,
             opening: None,
-            kept: None,
+            changed: None,
             back: turning,
         });
         true

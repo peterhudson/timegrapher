@@ -255,6 +255,9 @@ pub struct SetUp {
     /// ([`super::controller::untouched`]); Which Motor's and Match's keeps
     /// clear it (Norm 253 on #3308 and #3319, Vernon 373 on #3319).
     tap_owed: Option<TapOwed>,
+    /// This Set Up kept something: Which Motor's roles or directions,
+    /// Match's zeros, a taught position or limits ([`SetUp::changed`]).
+    changed: bool,
 }
 
 /// The last tap: its role, its signed step, its servo's bus ID and the
@@ -295,7 +298,18 @@ impl SetUp {
             teaching: false,
             shown_home: None,
             tap_owed: None,
+            changed: false,
         }
+    }
+
+    /// Whether this Set Up changed the stand's set-up: it kept Which
+    /// Motor's roles or directions (or a twin's), Match's zeros, a taught
+    /// position or limits. One that only looked, or only jogged, changed
+    /// nothing; nor does a recentre, which moves a servo's seam and not
+    /// where any position is. A test held part way through Set Up measures
+    /// its position again where this is true (Norm 258 on #3351).
+    pub fn changed(&self) -> bool {
+        self.changed
     }
 
     /// Both servos' counts from their zeros now, rotation then tilt, each
@@ -410,6 +424,7 @@ impl SetUp {
             s.set(new);
             Ok(())
         })?;
+        self.changed = true;
         // The stand matches again before Try It, or is taught
         // again.
         self.matched = false;
@@ -428,6 +443,7 @@ impl SetUp {
             change(kept);
             Ok(())
         })?;
+        self.changed = true;
         Ok(())
     }
 
