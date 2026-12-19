@@ -309,7 +309,8 @@ fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<e
 /// With no servo stand on the station on show it is greyed, its hover
 /// "Only for a station with a servo stand", and a click opens nothing;
 /// with one it shows and hides the pane like the other icons. View >
-/// Stand does the same, greyed alike.
+/// Stand does the same, greyed alike. A pane left showing when its
+/// stand is unpaired can still be hidden from its icon.
 #[test]
 fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
     let core = crate::app::pane_groups()[0].2;
@@ -357,4 +358,23 @@ fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
     assert!(!shown(&app));
     app.run_menu_command(&ctx, stand);
     assert!(shown(&app), "View > Stand opens it too");
+    // Its stand unpaired while it shows: the icon still hides it, and
+    // greys once it is hidden (Hugh 211 on #3345).
+    app.station_mut().stand = None;
+    // Away for a moment first: egui shows no tooltip until the pointer
+    // has moved since the last click.
+    let away = egui::pos2(on.x, 400.0);
+    let mut look_away = |app: &mut TimegrapherApp| {
+        for _ in 0..5 {
+            bar_frame(app, &ctx, vec![egui::Event::PointerMoved(away)]);
+        }
+    };
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on)]);
+    assert!(text.lines().any(|l| l == tip), "{text}");
+    click(&mut app, on);
+    assert!(!shown(&app), "an icon shown on can turn its pane off");
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
+    assert!(text.lines().any(|l| l == PANE_OFF), "{text}");
 }

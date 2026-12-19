@@ -2302,7 +2302,9 @@ impl TimegrapherApp {
         for &pane in panes {
             let on = pane_visible(&self.bench.panes_view.panes.tiles, pane);
             let icon = pane_icon(pane);
-            let greyed = pane == Pane::Stand && self.stand_pane_off();
+            // Greyed only while hidden, so a pane left open when its
+            // stand is unpaired can still be hidden (Hugh 211 on #3345).
+            let greyed = pane == Pane::Stand && self.stand_pane_off() && !on;
             let clicked = ui
                 .add_enabled_ui(!greyed, |ui| {
                     theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
