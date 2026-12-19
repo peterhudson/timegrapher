@@ -364,7 +364,7 @@ fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
     // Away for a moment first: egui shows no tooltip until the pointer
     // has moved since the last click.
     let away = egui::pos2(on.x, 400.0);
-    let mut look_away = |app: &mut TimegrapherApp| {
+    let look_away = |app: &mut TimegrapherApp| {
         for _ in 0..5 {
             bar_frame(app, &ctx, vec![egui::Event::PointerMoved(away)]);
         }
