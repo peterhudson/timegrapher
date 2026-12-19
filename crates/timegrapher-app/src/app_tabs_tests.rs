@@ -789,30 +789,29 @@ fn the_close_question_on_screen_by_whether_it_listens() {
 }
 
 /// The tab row's fit counts each station's icon (#3225): three
-/// stations' names, whole from 1024 wide (measured with the bar's four
-/// core icons, the Stand's among them, #3336), are cut at 1004, where
-/// they would fit without their icons, and the row stays in the window.
+/// stations' names, whole from 1000 wide, are cut at 980, where they
+/// would fit without their icons, and the row stays in the window.
 #[test]
 fn the_tab_row_budgets_each_stations_icon() {
     let mut app = three();
     app.plus_picked(app.plus_pick("coreaudio:b"));
     app.plus_picked(app.plus_pick("coreaudio:c"));
-    let whole = top_row(&mut app, 1024.0);
+    let whole = top_row(&mut app, 1000.0);
     assert_eq!(
         tab_texts(&app, &whole.0),
         ["Station 1", "Station 2", "Station 3"]
     );
-    let row = top_row(&mut app, 1004.0);
-    fits(&row, 1004.0);
+    let row = top_row(&mut app, 980.0);
+    fits(&row, 980.0);
     let texts = tab_texts(&app, &row.0);
     assert_eq!(texts.len(), 3, "{:?}", row.0);
     assert!(texts.iter().all(|t| t.contains('…')), "{texts:?}");
 }
 
-/// The Stand icon leaves the bar at a width where, with it, the longest
-/// tab name couldn't show whole on a tab of its own beside "+ N" (Hugh
-/// 211 on #3345). Decided by the width and every name, never by the
-/// station on show or its stand, so switching never moves the bar.
+/// The Stand icon leaves the bar at a width where, with it, any tab on
+/// show would read less than its whole name (Hugh 211, Vernon 387 on
+/// #3345). Decided by the width and every name, never by the station on
+/// show or its stand, so switching never moves the bar.
 #[test]
 fn the_stand_icon_leaves_the_bar_before_a_tab_name_is_cut() {
     let ctx = themed();
@@ -828,7 +827,14 @@ fn the_stand_icon_leaves_the_bar_before_a_tab_name_is_cut() {
     assert_eq!(tab_texts(&app, &row.0), ["Station 1"]);
     assert!(row.0.iter().any(|(t, _)| t == "+ 2"), "{:?}", row.0);
     assert!(!on(&ctx));
-    for w in [1000.0, 1024.0, 2560.0] {
+    // At 1000 three names are whole only without it, as on main.
+    let row = top_row_in(&ctx, &mut app, 1000.0);
+    assert_eq!(
+        tab_texts(&app, &row.0),
+        ["Station 1", "Station 2", "Station 3"]
+    );
+    assert!(!on(&ctx));
+    for w in [1024.0, 2560.0] {
         top_row_in(&ctx, &mut app, w);
         assert!(on(&ctx), "at {w}");
     }
@@ -848,13 +854,23 @@ fn the_stand_icon_leaves_the_bar_before_a_tab_name_is_cut() {
         (0..3)
             .map(|i| {
                 app.show_bench(i);
-                (800..1100)
+                let w = (800..1100)
                     .step_by(2)
                     .find(|&w| {
                         top_row_in(&ctx, app, w as f32);
                         on(&ctx)
                     })
-                    .expect("on the bar by 1100")
+                    .expect("on the bar by 1100");
+                // There, beside the icon, the tab on show is whole
+                // (Vernon 387 on #3345).
+                let row = top_row_in(&ctx, app, w as f32);
+                let name = app.tab_name(i);
+                assert!(
+                    row.0.iter().any(|(t, _)| *t == name),
+                    "{name} at {w}: {:?}",
+                    row.0
+                );
+                w
             })
             .collect()
     };

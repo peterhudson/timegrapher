@@ -317,59 +317,62 @@ impl TimegrapherApp {
         });
         let plus = w("+") + TAB_PAD * 2.0;
         let more = w(" 9");
-        // The Stand icon stays only where the longest name, whole, still
-        // fits on a tab of its own beside "+ N".
         let room = ui.available_width() - rest - plus - ROW_SLACK;
-        let one = (0..n).map(|i| whole[i] + close(i)).fold(0.0, f32::max)
-            + around
-            + if n > 1 { more } else { 0.0 };
-        let stand = one <= room - stand_w;
+        // The row in `room` with `shown` on show.
+        let fit_in = |room: f32, shown: usize| -> TabFit {
+            let mut last = None;
+            for k in (1..=n).rev() {
+                let mut drawn: Vec<usize> = (0..k).collect();
+                if shown >= k {
+                    drawn[k - 1] = shown;
+                }
+                let folded: Vec<usize> = (0..n).filter(|i| !drawn.contains(i)).collect();
+                let closes: f32 = drawn.iter().map(|&i| close(i)).sum();
+                let left =
+                    room - if folded.is_empty() { 0.0 } else { more } - k as f32 * around - closes;
+                let used = |cap: f32| drawn.iter().map(|&i| whole[i].min(cap)).sum::<f32>();
+                // The widest even share that fits: halve the step towards it.
+                let (mut cap, mut step) = (0.0, whole.iter().copied().fold(0.0, f32::max));
+                while step > SHARE_STEP_W {
+                    if used(cap + step) <= left {
+                        cap += step;
+                    }
+                    step /= 2.0;
+                }
+                if used(f32::INFINITY) <= left {
+                    cap = f32::INFINITY;
+                }
+                let texts: Vec<String> = drawn
+                    .iter()
+                    .map(|&i| cut_name(&names[i], cap, &w))
+                    .collect();
+                let fits = drawn.iter().all(|&i| whole[i] <= cap || floor[i] <= cap);
+                // Names given alike are the user's; cut alike, they fold.
+                let unique = cap == f32::INFINITY
+                    || texts
+                        .iter()
+                        .enumerate()
+                        .all(|(a, t)| !texts[..a].contains(t));
+                let fit = TabFit {
+                    drawn: drawn.into_iter().zip(texts).collect(),
+                    folded,
+                };
+                if fits && unique {
+                    return fit;
+                }
+                last = Some(fit);
+            }
+            last.expect("a bench always shows")
+        };
+        // The Stand icon stays only where, beside it, whichever tab is on
+        // show reads its whole name (Hugh 211, Vernon 387 on #3345): by
+        // every tab's name and the width, never by the one on show.
+        let stand = (0..n).all(|i| {
+            (fit_in(room - stand_w, i).drawn.iter()).any(|(d, t)| *d == i && *t == names[i])
+        });
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new(STAND_ON_ID), stand));
-        let room = room - if stand { stand_w } else { 0.0 };
-        let mut last = None;
-        for k in (1..=n).rev() {
-            let mut drawn: Vec<usize> = (0..k).collect();
-            if self.shown_at >= k {
-                drawn[k - 1] = self.shown_at;
-            }
-            let folded: Vec<usize> = (0..n).filter(|i| !drawn.contains(i)).collect();
-            let closes: f32 = drawn.iter().map(|&i| close(i)).sum();
-            let left =
-                room - if folded.is_empty() { 0.0 } else { more } - k as f32 * around - closes;
-            let used = |cap: f32| drawn.iter().map(|&i| whole[i].min(cap)).sum::<f32>();
-            // The widest even share that fits: halve the step towards it.
-            let (mut cap, mut step) = (0.0, whole.iter().copied().fold(0.0, f32::max));
-            while step > SHARE_STEP_W {
-                if used(cap + step) <= left {
-                    cap += step;
-                }
-                step /= 2.0;
-            }
-            if used(f32::INFINITY) <= left {
-                cap = f32::INFINITY;
-            }
-            let texts: Vec<String> = drawn
-                .iter()
-                .map(|&i| cut_name(&names[i], cap, &w))
-                .collect();
-            let fits = drawn.iter().all(|&i| whole[i] <= cap || floor[i] <= cap);
-            // Names given alike are the user's; cut alike, they fold.
-            let unique = cap == f32::INFINITY
-                || texts
-                    .iter()
-                    .enumerate()
-                    .all(|(a, t)| !texts[..a].contains(t));
-            let fit = TabFit {
-                drawn: drawn.into_iter().zip(texts).collect(),
-                folded,
-            };
-            if fits && unique {
-                return fit;
-            }
-            last = Some(fit);
-        }
-        last.expect("a bench always shows")
+        fit_in(room - if stand { stand_w } else { 0.0 }, self.shown_at)
     }
 
     /// The Watches tab, a segment like the switch it replaces.
