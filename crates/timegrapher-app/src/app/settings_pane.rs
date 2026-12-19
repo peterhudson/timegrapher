@@ -465,11 +465,9 @@ impl TimegrapherApp {
                 ui.add_space(8.0);
                 // The page has the room left and no more: whatever it
                 // draws, the sheet is the same size on every tab (#3335).
-                // Its clip leaves room for a card's outline drawn round it.
                 let page = ui.available_rect_before_wrap();
                 ui.advance_cursor_after_rect(page);
                 let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(page));
-                ui.set_clip_rect(page.expand(OUTLINE_ROOM).intersect(ui.clip_rect()));
                 self.settings_category(&mut ui, tab);
             });
         self.settings_last = tab;
@@ -1009,11 +1007,6 @@ fn settings_page(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui))
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(SETTINGS_FIT), fit));
 }
-
-/// How far past its page a Settings card's outline may be drawn: a
-/// selected card's outline and its Heard ring outside it take 8 pt, and
-/// the header's gap under its separator is 8.
-const OUTLINE_ROOM: f32 = 8.0;
 
 /// Where a Settings page keeps its [`SettingsFit`] in the context.
 pub(super) const SETTINGS_FIT: &str = "settings page fit";
