@@ -23,6 +23,7 @@
 
 use eframe::egui::{self, Color32, Vec2};
 use std::sync::mpsc::{self, Receiver, Sender};
+use timegrapher_core::stand::setup::StandLimits;
 
 pub(crate) type V3 = [f64; 3];
 
@@ -897,15 +898,52 @@ impl Swing {
     }
 }
 
-/// The scene at both ends of `swing`: what a moving picture is framed on
-/// once, so the base stays still as the stand moves (Hugh 198's spec on
-/// #3261). Which Motor's 20° swings bulge past neither end (Vernon 353's
-/// probe on #3274).
-fn swept(model: &Model, swing: Swing) -> Vec<Tri> {
-    [swing.from, swing.to]
-        .into_iter()
-        .flat_map(|p| scene(model, p))
-        .collect()
+/// Points that frame the reference stand over its whole reach: at its
+/// limit corners and poses between (rotation every eighth of its range,
+/// tilt every quarter). Every picture is framed once on them, so the feet
+/// stay on the same pixels whatever the pose and all the motion is the
+/// stand's (owner's note, Hugh 205's ruling on #3309). Each level gives
+/// only its outermost points (see [`outer`]) and the lead its path, so a
+/// fit stays quick as a drag turns the view.
+fn reach(model: &Model) -> Vec<V3> {
+    let outer = model.levels.each_ref().map(|tris| outer(tris));
+    let ([r0, r1], [t0, t1]) = (StandLimits::REFERENCE.rotation, StandLimits::REFERENCE.tilt);
+    let at =
+        |lo: f64, hi: f64, n: usize| (0..=n).map(move |i| lo + (hi - lo) * i as f64 / n as f64);
+    let mut pts = Vec::new();
+    for rotation_deg in at(r0, r1, 8) {
+        for tilt_deg in at(t0, t1, 4) {
+            let pose = Pose {
+                rotation_deg,
+                tilt_deg,
+            };
+            for (lv, level) in outer.iter().enumerate() {
+                pts.extend(level.iter().map(|p| pose.place(*p, lv)));
+            }
+            pts.extend(lead_path(pose));
+        }
+    }
+    pts
+}
+
+/// The points of `tris` furthest out along each of 400 ways spread over
+/// the sphere: a few hundred points that frame the part as all its
+/// thousands do, near enough.
+fn outer(tris: &[Tri]) -> Vec<V3> {
+    let ways = 400;
+    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    let mut out: Vec<V3> = (0..ways)
+        .filter_map(|i| {
+            let z = 1.0 - 2.0 * (i as f64 + 0.5) / f64::from(ways);
+            let (s, c) = (golden * i as f64).sin_cos();
+            let r = (1.0 - z * z).sqrt();
+            let way = [r * c, r * s, z];
+            (tris.iter().flat_map(|t| t.p)).max_by(|a, b| dot(*a, way).total_cmp(&dot(*b, way)))
+        })
+        .collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    out.dedup();
+    out
 }
 
 /// Where the eye is: turned `yaw_deg` round from the front, `pitch_deg`
@@ -986,13 +1024,13 @@ impl Camera {
         }
     }
 
-    /// The camera zoomed and moved across so that `tris` fill [`FILL`] of
+    /// The camera zoomed and moved across so that `pts` fill [`FILL`] of
     /// the image across their narrower way, centred: the eye stays where
     /// the view puts it, so a drag still turns the stand, and the stand
     /// stays framed whichever way it is turned.
-    fn fitted(mut self, tris: &[Tri]) -> Camera {
+    fn fitted(mut self, pts: &[V3]) -> Camera {
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for p in tris.iter().flat_map(|t| t.p) {
+        for &p in pts {
             let d = sub(p, self.eye);
             let z = dot(d, self.fwd);
             if z > 1.0 {
@@ -1144,7 +1182,7 @@ pub(crate) struct Ground {
 /// the parts.
 pub(crate) fn draw(
     tris: &[Tri],
-    frame: &[Tri],
+    frame: &[V3],
     view: View,
     size: [usize; 2],
     ground: Ground,
@@ -1206,18 +1244,26 @@ pub(crate) fn draw(
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Ask {
     pose: Pose,
-    /// The move `pose` is on, if it moves: framed once over all of it.
-    swing: Option<Swing>,
+    /// Framed on the pose alone, for a picture that never moves (a
+    /// station card's, Hugh 209 on #3326), not on the whole reach.
+    still: bool,
     view: View,
     size: [usize; 2],
     ground: Ground,
 }
 
-/// The image `ask` asks for.
-fn image(model: &Model, ask: Ask) -> egui::ColorImage {
+/// The image `ask` asks for, framed on `reach` (see [`reach`]), or on
+/// the pose alone if it is still.
+fn image(model: &Model, reach: &[V3], ask: Ask) -> egui::ColorImage {
     let tris = scene(model, ask.pose);
-    let frame = ask.swing.map(|s| swept(model, s));
-    let frame = frame.as_deref().unwrap_or(&tris);
+    let own: Vec<V3>;
+    let frame = match ask.still {
+        true => {
+            own = tris.iter().flat_map(|t| t.p).collect();
+            &own
+        }
+        false => reach,
+    };
     draw(&tris, frame, ask.view, ask.size, ask.ground)
 }
 
@@ -1251,12 +1297,13 @@ impl StandDrawing {
             .name("stand drawing".into())
             .spawn(move || {
                 let model = Model::reference();
+                let reach = reach(&model);
                 while let Ok(mut ask) = asked.recv() {
                     // Only the latest ask matters: a drag sends many.
                     while let Ok(later) = asked.try_recv() {
                         ask = later;
                     }
-                    let image = image(&model, ask);
+                    let image = image(&model, &reach, ask);
                     if made.send((ask, image)).is_err() {
                         break;
                     }
@@ -1286,10 +1333,16 @@ impl StandDrawing {
         self.view = dragged(self.view, d);
     }
 
-    /// The pose and swing last asked for, for tests.
+    /// The pose last asked for, for tests.
     #[cfg(test)]
-    pub(crate) fn asked(&self) -> Option<(Pose, Option<Swing>)> {
-        self.asked.map(|a| (a.pose, a.swing))
+    pub(crate) fn asked(&self) -> Option<Pose> {
+        self.asked.map(|a| a.pose)
+    }
+
+    /// Whether the last ask was framed on its pose alone, for tests.
+    #[cfg(test)]
+    pub(crate) fn asked_still(&self) -> Option<bool> {
+        self.asked.map(|a| a.still)
     }
 
     /// Turn the view back to where it started, as a double click does.
@@ -1297,29 +1350,28 @@ impl StandDrawing {
         self.view = self.home;
     }
 
-    /// The stand at `pose`, `size` points, in `ui`; dragging turns the
-    /// view, a double click turns it back.
+    /// The stand at `pose`, `size` points, in `ui`, framed on its whole
+    /// reach; dragging turns the view, a double click turns it back.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {
-        self.show_on(ui, pose, None, size)
+        self.show_on(ui, pose, false, size)
     }
 
-    /// [`Self::show`], the stand `k` of the way along `swing` and framed
-    /// once for the whole of it, so its base stays still as it moves.
-    pub(crate) fn show_swing(
+    /// [`Self::show`] for a picture whose pose never changes, framed on
+    /// that pose alone so the stand fills it (Hugh 209 on #3326).
+    pub(crate) fn show_still(
         &mut self,
         ui: &mut egui::Ui,
-        swing: Swing,
-        k: f64,
+        pose: Pose,
         size: Vec2,
     ) -> egui::Response {
-        self.show_on(ui, swing.at(k), Some(swing), size)
+        self.show_on(ui, pose, true, size)
     }
 
     fn show_on(
         &mut self,
         ui: &mut egui::Ui,
         pose: Pose,
-        swing: Option<Swing>,
+        still: bool,
         size: Vec2,
     ) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
@@ -1334,7 +1386,7 @@ impl StandDrawing {
         let pal = crate::theme::pal(ui);
         let ask = Ask {
             pose,
-            swing,
+            still,
             view: self.view,
             size: [px(rect.width()), px(rect.height())],
             // Behind the desk, the desk's own colour: no far edge shows

@@ -498,7 +498,7 @@ impl TimegrapherApp {
         out
     }
 
-    /// Station `i`'s Stand: its stand drawn at rest once one is paired,
+    /// Station `i`'s Stand: its stand drawn at 6 down once one is paired,
     /// then the stand's menu and Set Up… (the pairing screen's Pick by
     /// Hand picks here).
     fn card_stand(&mut self, g: &mut theme::Group<'_>, i: usize, w: f32) {
@@ -524,8 +524,9 @@ impl TimegrapherApp {
                 }
                 let d = drawings[i]
                     .get_or_insert_with(|| super::stand_drawing::StandDrawing::new(ui.ctx()));
-                d.show(ui, pose, Vec2::splat(side))
-                    .on_hover_text("This station's stand at rest. Drag to turn the view.");
+                // Always 6 down, so framed on that pose alone (Hugh 209 on #3326).
+                d.show_still(ui, pose, Vec2::splat(side))
+                    .on_hover_text("This station's stand at 6 down. Drag to turn the view.");
                 ui.vertical(|ui| theme::rows(ui, |g| self.stand_row(g, i)));
             });
         });

@@ -205,7 +205,7 @@ fn tile(
     let pal = theme::pal(ui);
     let mut tapped = false;
     ui.vertical(|ui| {
-        let resp = s.tiles[k].show_swing(ui, path, swing, size);
+        let resp = s.tiles[k].show(ui, path.at(swing), size);
         let resp = resp.interact(egui::Sense::click());
         let hovered = ready && resp.hovered();
         let stroke = match hovered {

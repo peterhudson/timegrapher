@@ -245,7 +245,7 @@ fn the_same_pose_draws_the_same_image_whatever_came_before() {
     };
     let image = |p: Pose| {
         let tris = scene(&m, p);
-        draw(&tris, &tris, FRONT_RIGHT, [96, 72], ground)
+        draw(&tris, &points(&tris), FRONT_RIGHT, [96, 72], ground)
     };
     let target = Pose {
         rotation_deg: 112.5,
@@ -272,7 +272,7 @@ fn a_drawing_is_the_size_asked_with_the_stand_in_it() {
         desk: Color32::from_rgb(4, 5, 6),
     };
     let tris = m.posed(rest());
-    let image = draw(&tris, &tris, FRONT_RIGHT, [160, 120], ground);
+    let image = draw(&tris, &points(&tris), FRONT_RIGHT, [160, 120], ground);
     assert_eq!(image.size, [160, 120]);
     let stand = (image.pixels.iter())
         .filter(|p| **p != ground.bg && **p != ground.desk)
@@ -503,7 +503,7 @@ fn the_stand_fills_the_drawing_at_any_size() {
     let shadow = scale(desk, 0.55);
     for size in [[1530, 1080], [460, 160]] {
         let tris = scene(&m, rest());
-        let image = draw(&tris, &tris, FRONT_RIGHT, size, ground);
+        let image = draw(&tris, &points(&tris), FRONT_RIGHT, size, ground);
         let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
         for (k, p) in image.pixels.iter().enumerate() {
             if *p != desk && *p != shadow {
@@ -605,102 +605,117 @@ fn the_lead_never_folds_back() {
     }
 }
 
-/// Each Which Motor picture is framed once for its whole move (Hugh 198's
-/// spec on #3261): the base, at the bottom of the picture, stays still
-/// pixel for pixel at rest, halfway and swung right out. Only the moving
-/// parts' shadow on the desk may change there (the shadow stays, owner
-/// 17 Dec).
+/// Every picture is framed once on the stand's whole reach (the owner's
+/// note, Hugh 205's ruling on #3309): at one view and size the base, at
+/// the bottom of the picture, stays still pixel for pixel at 6 down, at
+/// each rotation and tilt limit and their corners, at Try It's 4:30 down
+/// tilted and at each Which Motor pose. Only the moving parts' shadow on
+/// the desk may change there (the shadow stays, owner 17 Dec). And no
+/// pose runs off the picture: none of its edge pixels holds a part.
 #[test]
-fn a_which_motor_picture_keeps_its_base_still_as_it_swings() {
-    use timegrapher_core::stand::setup::Saw;
+fn the_base_stays_on_the_same_pixels_at_every_pose() {
+    use timegrapher_core::stand::setup::{try_poses, Saw};
     let m = Model::reference();
+    let reach = reach(&m);
     let desk = Color32::from_rgb(200, 201, 202);
     let ground = Ground { bg: desk, desk };
     let shadow = scale(desk, 0.55);
-    let size = [480, 360];
-    // The parts drawn in the bottom 60 rows, the desk and shadow left out.
-    let base = |image: &egui::ColorImage| -> Vec<Option<Color32>> {
-        (image.pixels[size[0] * (size[1] - 60)..].iter())
+    let [w, h] = [480, 360];
+    // The parts drawn in the bottom 70 rows, the desk and shadow left out.
+    let base = |name: &str, pose: Pose| -> Vec<Option<Color32>> {
+        let ask = Ask {
+            pose,
+            still: false,
+            view: FRONT_RIGHT,
+            size: [w, h],
+            ground,
+        };
+        let parts: Vec<Option<Color32>> = (image(&m, &reach, ask).pixels.iter())
             .map(|p| (*p != desk && *p != shadow).then_some(*p))
-            .collect()
+            .collect();
+        let edge = |i: usize| i < w || i >= w * (h - 1) || i.is_multiple_of(w) || i % w == w - 1;
+        let off = (parts.iter().enumerate()).any(|(i, p)| p.is_some() && edge(i));
+        assert!(!off, "{name}, {pose:?}: the stand runs off the picture");
+        parts[w * (h - 70)..].to_vec()
     };
-    for saw in Saw::ALL {
-        let p = saw.pose();
-        let swing = Swing {
-            from: rest(),
-            to: Pose {
-                rotation_deg: p.rotation_deg,
-                tilt_deg: p.tilt_deg,
-            },
-        };
-        let at = |k: f64| {
-            let ask = Ask {
-                pose: swing.at(k),
-                swing: Some(swing),
-                view: FRONT_RIGHT,
-                size,
-                ground,
-            };
-            base(&image(&m, ask))
-        };
-        let still = at(0.0);
-        let parts = still.iter().flatten().count();
-        assert!(parts > 400, "{saw:?}: only {parts} pixels of base");
-        for k in [0.5, 1.0] {
-            assert!(at(k) == still, "{saw:?}: the base moved at {k}");
-        }
+    let at = |rotation_deg: f64, tilt_deg: f64| Pose {
+        rotation_deg,
+        tilt_deg,
+    };
+    let core = |p: timegrapher_core::stand::setup::Pose| at(p.rotation_deg, p.tilt_deg);
+    let ([r0, r1], [t0, t1]) = (StandLimits::REFERENCE.rotation, StandLimits::REFERENCE.tilt);
+    let mut poses = vec![
+        ("a rotation limit", at(r0, 0.0)),
+        ("the other rotation limit", at(r1, 0.0)),
+        ("a tilt limit", at(0.0, t0)),
+        ("the other tilt limit", at(0.0, t1)),
+        ("a corner", at(r0, t0)),
+        ("another corner", at(r1, t1)),
+        ("4:30 down tilted", core(try_poses()[1])),
+    ];
+    poses.extend(Saw::ALL.map(|saw| ("a Which Motor pose", core(saw.pose()))));
+    let still = base("6 down", rest());
+    let parts = still.iter().flatten().count();
+    assert!(parts > 400, "only {parts} pixels of base");
+    for (name, p) in poses {
+        assert!(base(name, p) == still, "the base moved at {name}, {p:?}");
     }
 }
 
-/// A Which Motor picture stays centred over its whole swing (Vernon 353
-/// on #3274): framed on both ends, not on rest alone, the stand's parts
-/// at rest, halfway and swung right out together leave the same margin
-/// left and right, and above and below.
+/// Every corner of `tris`, to frame a picture on them.
+fn points(tris: &[Tri]) -> Vec<V3> {
+    tris.iter().flat_map(|t| t.p).collect()
+}
+
+/// The reach frame holds the stand at every pose within the limits and
+/// from views a drag gives, not only the first (Vernon 378 on #3326): on
+/// a grid over the reference limits, at the front-right view, from above
+/// and from the left, no part reaches the picture's edge.
 #[test]
-fn a_which_motor_picture_stays_centred_over_its_swing() {
-    use timegrapher_core::stand::setup::Saw;
+fn no_pose_in_reach_runs_off_the_picture_from_any_view() {
     let m = Model::reference();
+    let reach = reach(&m);
     let desk = Color32::from_rgb(200, 201, 202);
     let ground = Ground { bg: desk, desk };
     let shadow = scale(desk, 0.55);
-    let size = [480, 360];
-    for saw in Saw::ALL {
-        let p = saw.pose();
-        let swing = Swing {
-            from: rest(),
-            to: Pose {
-                rotation_deg: p.rotation_deg,
-                tilt_deg: p.tilt_deg,
-            },
-        };
-        let (mut lo, mut hi) = ([usize::MAX; 2], [0; 2]);
-        for k in [0.0, 0.5, 1.0] {
-            let ask = Ask {
-                pose: swing.at(k),
-                swing: Some(swing),
-                view: FRONT_RIGHT,
-                size,
-                ground,
-            };
-            for (i, px) in image(&m, ask).pixels.iter().enumerate() {
-                if *px != desk && *px != shadow {
-                    let xy = [i % size[0], i / size[0]];
-                    for j in 0..2 {
-                        lo[j] = lo[j].min(xy[j]);
-                        hi[j] = hi[j].max(xy[j]);
-                    }
-                }
+    let [w, h] = [184, 184];
+    let ([r0, r1], [t0, t1]) = (StandLimits::REFERENCE.rotation, StandLimits::REFERENCE.tilt);
+    let steps = |lo: f64, hi: f64, by: f64| {
+        let n = ((hi - lo) / by).ceil() as usize;
+        (0..=n).map(move |i| (lo + by * i as f64).min(hi))
+    };
+    let views = [
+        FRONT_RIGHT,
+        View {
+            yaw_deg: 30.0,
+            pitch_deg: 80.0,
+        },
+        View {
+            yaw_deg: -60.0,
+            pitch_deg: 40.0,
+        },
+    ];
+    for view in views {
+        for rotation_deg in steps(r0, r1, 15.0) {
+            for tilt_deg in steps(t0, t1, 20.0) {
+                let pose = Pose {
+                    rotation_deg,
+                    tilt_deg,
+                };
+                let ask = Ask {
+                    pose,
+                    still: false,
+                    view,
+                    size: [w, h],
+                    ground,
+                };
+                let image = image(&m, &reach, ask);
+                let off = (image.pixels.iter().enumerate()).any(|(i, p)| {
+                    let edge = i < w || i >= w * (h - 1) || i.is_multiple_of(w) || i % w == w - 1;
+                    edge && *p != desk && *p != shadow
+                });
+                assert!(!off, "{view:?}, {pose:?}: the stand runs off the picture");
             }
         }
-        let (left, right) = (lo[0] as f64, (size[0] - 1 - hi[0]) as f64);
-        let (top, bottom) = (lo[1] as f64, (size[1] - 1 - hi[1]) as f64);
-        assert!(
-            (left - right).abs() <= 2.0,
-            "{saw:?}: {left} left, {right} right"
-        );
-        assert!(
-            (top - bottom).abs() <= 2.0,
-            "{saw:?}: {top} above, {bottom} below"
-        );
     }
 }

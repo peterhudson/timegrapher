@@ -359,3 +359,19 @@ fn an_unreadable_stand_costs_nothing_else() {
     assert_eq!(kept.stations[1].stand, None);
     assert!(!kept.keep_awake);
 }
+
+/// A station card's stand never moves (always 6 down), so its picture is
+/// framed on that pose alone and fills the card, not on the stand's whole
+/// reach as moving pictures are (Hugh 209 on #3326).
+#[test]
+fn a_cards_stand_is_framed_on_its_own_pose() {
+    let ctx = themed();
+    let mut app = two_stations();
+    app.settings_tab = Some(Tab::Stations);
+    app.stations[0].stand = Some(sim_stand(2));
+    let _ = draw(&ctx, &mut app);
+    let d = (app.stands.card_drawings.first())
+        .and_then(Option::as_ref)
+        .expect("the card draws its stand");
+    assert_eq!(d.asked_still(), Some(true));
+}

@@ -345,7 +345,7 @@ In this mock-up the Appearance tiles are shrunk screenshots, as a stand-in. The 
 
 ![Do: a card per station on Settings › Stations, marks 56 to 60](do-station-cards.png)
 
-The picture is the built app at 2560 (#3248), with each microphone playing a recording. Bench Left has no microphone, so it has no beat view. Where a card has a servo stand, its Stand part draws the stand at rest with the app's own stand drawing, 92 pt, or 150 pt on a card 700 pt or wider.
+The picture is the built app at 2560 (#3248), with each microphone playing a recording. Bench Left has no microphone, so it has no beat view. Where a card has a servo stand, its Stand part draws the stand at 6 down with the app's own stand drawing, 92 pt, or 150 pt on a card 700 pt or wider.
 
 Each station is a card, and every setting of that station is on it, so it can be changed without leaving Settings or changing tab (#3240). The cards sit in a grid: as many 440 pt columns as fit, at most three.
 

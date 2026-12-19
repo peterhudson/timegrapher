@@ -971,11 +971,10 @@ fn the_header_marks_the_station_in_its_colour() {
     assert_eq!(name, text, "the name is in the text colour");
 }
 
-/// Which Motor asks each picture for its own move, framed once over it
-/// (Vernon 353 on #3274): swung right out, each tile shows its picture's
-/// pose, on the swing from 6 down to that pose.
+/// Which Motor asks each picture for its own move (Vernon 353 on #3274):
+/// swung right out, each tile shows its picture's pose.
 #[test]
-fn each_which_motor_picture_asks_for_its_own_swing_framed_once() {
+fn each_which_motor_picture_asks_for_its_own_pose() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let (mut s, _asked, _answer) = opened();
@@ -999,14 +998,6 @@ fn each_which_motor_picture_asks_for_its_own_swing_framed_once() {
         tilt_deg: p.tilt_deg,
     };
     for (saw, tile) in Saw::ALL.into_iter().zip(&s.tiles) {
-        let swing = Swing {
-            from: pose(setup::rest_pose()),
-            to: pose(saw.pose()),
-        };
-        assert_eq!(
-            tile.asked(),
-            Some((pose(saw.pose()), Some(swing))),
-            "{saw:?}"
-        );
+        assert_eq!(tile.asked(), Some(pose(saw.pose())), "{saw:?}");
     }
 }
