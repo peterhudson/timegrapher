@@ -243,8 +243,23 @@ impl TimegrapherApp {
             };
             (at, live.reading_at(at, average))
         });
-        // Still finding the beat, a wait the stopped take can't end: as
-        // the saved read of its own span gives it (Norm on #2311).
+        self.found_as_saved(r, at, average)
+    }
+
+    /// A stopped take's reading `r` at `at`, the saved sound's time: still
+    /// finding the beat, a wait the stopped take can't end, as the saved
+    /// read of its own span gives it (Norm on #2311); else as it is.
+    /// Under 10 s heard there are no figures to read, and that read fits
+    /// no beat, so it keeps the beats it heard: "Under 10 s Heard" from
+    /// the first beat after a break, never "No Beats Heard" over beats
+    /// (Walter 274, Hugh 210 on #3332).
+    pub(super) fn found_as_saved(&self, r: LiveReading, at: f64, average: f64) -> LiveReading {
+        if r.finding_beat && r.listening.is_some() {
+            return LiveReading {
+                finding_beat: false,
+                ..r
+            };
+        }
         match r.finding_beat.then(|| self.own_span_read(at - average, at)) {
             Some(Some(own)) => r.read_as_saved(&own, average),
             _ => r,
