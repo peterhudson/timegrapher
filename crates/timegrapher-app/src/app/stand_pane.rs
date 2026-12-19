@@ -1,9 +1,11 @@
 //! The Stand pane (Hugh 200's spec on #3286): the servo stand of the
 //! station on show, drawn as the app believes it is, at the position
 //! the Current Position card shows, by Set Up's settings (core's
-//! [`Turner::pose_at`]); where it is in words, Set Up…, and what to do
-//! when the real stand looks different. Status only: the card moves the
-//! stand. A station with no servo stand has the pane greyed.
+//! [`Turner::pose_at`]), as large as the pane allows (#3347); where it
+//! is in words, Set Up…, and what to do when the real stand looks
+//! different. Status only: the card moves the stand, and Esc or the
+//! card's red button is the E-STOP. A station with no servo stand has
+//! the pane greyed.
 
 use super::*;
 use timegrapher_core::stand::setup::{angle_words, Pose as StandPose};
@@ -12,8 +14,9 @@ use timegrapher_core::stop::Stop;
 
 /// Why the pane is greyed in the pane menus and the icon bar.
 pub(super) const PANE_OFF: &str = "Only for a station with a servo stand";
-/// The pane's last line.
-pub(super) const LOOKS_DIFFERENT: &str = "Real stand looks different? Stop, then Set Up again.";
+/// The line under Set Up… (Hugh 211 on #3347).
+pub(super) const LOOKS_DIFFERENT: &str =
+    "If the real stand doesn't look like this drawing, click Set Up.";
 /// The stand still, before its angles.
 const STILL: &str = "Still";
 /// Where Set Up hasn't matched the stand yet, or it can't reach the
@@ -41,14 +44,38 @@ pub(crate) const HELP: &[&str] = &[
     "- Where it is in words, and its two angles while it is still.",
     "## Controls",
     "- The pane only shows the stand. The Current Position card moves it.",
-    "- Stop Esc is the E-STOP, as Esc: every stand stops where it is. Held, it opens All \
-     Clear.",
+    "- Esc stops every stand (E-STOP).",
     "- Set Up… opens the stand's Set Up, as on its station's card.",
     "- Only for a station with a servo stand: otherwise the pane is greyed.",
 ];
 
-/// The drawing's side at most, points.
-const DRAWING_MAX: f32 = 360.0;
+/// The words' column, points (Hugh 211 on #3347).
+const WORDS_W: f32 = 300.0;
+/// Between the drawing and the words beside it, points.
+const GAP: f32 = 24.0;
+/// The drawing's side at least, under the words: the pane scrolls below
+/// it.
+const DRAWING_MIN: f32 = 120.0;
+
+/// Where the words go, and the drawing's side: beside the drawing or
+/// under it, whichever gives the larger drawing (beside on a tie), in a
+/// pane `room` across whose words stand `words_h` tall. Under, the
+/// drawing is never less than [`DRAWING_MIN`], the pane scrolling.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Layout {
+    Beside(f32),
+    Under(f32),
+}
+
+pub(super) fn layout(room: Vec2, words_h: f32) -> Layout {
+    let beside = room.y.min(room.x - WORDS_W - GAP);
+    let under = room.x.min(room.y - words_h);
+    if beside >= under && beside >= DRAWING_MIN {
+        Layout::Beside(beside)
+    } else {
+        Layout::Under(under.max(DRAWING_MIN))
+    }
+}
 
 impl TimegrapherApp {
     /// Whether the Stand pane is greyed: the station on show has no
@@ -73,9 +100,9 @@ impl TimegrapherApp {
         pose
     }
 
-    /// The Stand pane: the drawing at the left, and beside it the
-    /// station's stand, where it is, how it holds, Set Up… and the last
-    /// line, which goes first where the pane is narrow.
+    /// The Stand pane: the drawing, as large as the pane allows, and
+    /// beside it or under it the station's stand, where it is, how it
+    /// holds, Set Up… and the line under it (#3347).
     pub(super) fn stand_pane(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         if self.stand_pane_off() {
@@ -110,14 +137,41 @@ impl TimegrapherApp {
                 }
             }
         };
-        let side = (ui.available_height().min(ui.available_width() / 2.0)).clamp(1.0, DRAWING_MAX);
         let title = format!("{}'s stand", self.station_title(i));
-        let (mut set_up, mut stop) = (false, false);
-        ui.horizontal_top(|ui| {
+        let off = self.set_up_refused(i);
+        let mut set_up = false;
+        let room = ui.available_size();
+        // The words' height as last drawn: it settles where they go.
+        let words_id = ui.id().with("stand pane words");
+        let words_h: f32 = ui.data(|d| d.get_temp(words_id)).unwrap_or(0.0);
+        let words = |ui: &mut egui::Ui, set_up: &mut bool| {
+            ui.set_width(WORDS_W.min(room.x));
+            let top = ui.cursor().top();
+            ui.label(RichText::new(&title).color(pal.text_secondary));
+            ui.label(
+                RichText::new(here.name_in(self.position_names))
+                    .font(theme::semibold(24.0))
+                    .color(pal.text),
+            );
+            ui.label(RichText::new(&status).color(pal.text_secondary));
+            let r = ui
+                .add_enabled(off.is_none(), egui::Button::new("Set Up…"))
+                .on_disabled_hover_text(off.as_deref().unwrap_or_default());
+            *set_up = r.clicked();
+            ui.add(
+                egui::Label::new(RichText::new(LOOKS_DIFFERENT).color(pal.text_secondary)).wrap(),
+            );
+            let h = ui.cursor().top() - top;
+            if h != words_h {
+                // Laid out on a stale height: draw again before showing it.
+                ui.data_mut(|d| d.insert_temp(words_id, h));
+                ui.ctx().request_discard("the Stand pane's words changed height");
+            }
+        };
+        let drawing = &mut self.stands.pane_drawing;
+        let mut draw = |ui: &mut egui::Ui, side: f32| {
             if let Some(p) = pose {
-                let d = self
-                    .stands
-                    .pane_drawing
+                let d = drawing
                     .get_or_insert_with(|| super::stand_drawing::StandDrawing::new(ui.ctx()));
                 let at = super::stand_drawing::Pose {
                     rotation_deg: p.rotation_deg,
@@ -125,54 +179,26 @@ impl TimegrapherApp {
                 };
                 d.show(ui, at, Vec2::splat(side));
             }
-            ui.vertical(|ui| {
-                ui.label(RichText::new(title).color(pal.text_secondary));
-                ui.label(
-                    RichText::new(here.name_in(self.position_names))
-                        .font(theme::semibold(20.0))
-                        .color(pal.text),
-                );
-                ui.label(RichText::new(status).color(pal.text_secondary));
-                ui.horizontal(|ui| {
-                    // The E-STOP, or All Clear while it holds (#3285).
-                    let held = doing == Some(StandDoing::EStopped);
-                    let words = match held {
-                        true => e_stop::HELD_BUTTON,
-                        false => position_card::STOP_BUTTON,
-                    };
-                    let red = egui::Button::new(RichText::new(words).color(egui::Color32::WHITE))
-                        .fill(pal.bad)
-                        .corner_radius(theme::CONTROL_RADIUS);
-                    if ui.add(red).clicked() {
-                        match held {
-                            true => ui.data_mut(|d| d.insert_temp(e_stop::open_id(), true)),
-                            false => stop = true,
-                        }
-                    }
-                    let off = self.set_up_refused(i);
-                    let r = ui
-                        .add_enabled(off.is_none(), egui::Button::new("Set Up…"))
-                        .on_disabled_hover_text(off.as_deref().unwrap_or_default());
-                    set_up = r.clicked();
-                });
-                // The last line goes first where it doesn't fit whole.
-                let wide = ui.fonts_mut(|f| {
-                    f.layout_no_wrap(
-                        LOOKS_DIFFERENT.into(),
-                        egui::TextStyle::Body.resolve(ui.style()),
-                        pal.text,
-                    )
-                    .size()
-                    .x
-                });
-                if wide <= ui.available_width() {
-                    ui.label(RichText::new(LOOKS_DIFFERENT).color(pal.text_secondary));
+        };
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| match (pose, layout(room, words_h)) {
+                (None, _) => words(ui, &mut set_up),
+                (Some(_), Layout::Beside(side)) => {
+                    ui.horizontal_top(|ui| {
+                        draw(ui, side);
+                        ui.add_space(GAP - ui.spacing().item_spacing.x);
+                        ui.vertical(|ui| words(ui, &mut set_up));
+                    });
+                }
+                (Some(_), Layout::Under(side)) => {
+                    ui.horizontal(|ui| {
+                        ui.add_space(((room.x - side) / 2.0).max(0.0));
+                        draw(ui, side);
+                    });
+                    words(ui, &mut set_up);
                 }
             });
-        });
-        if stop {
-            self.stop_pressed();
-        }
         if set_up {
             // Set Up shows over Settings (Walter 254 on #3290).
             let ctx = ui.ctx().clone();

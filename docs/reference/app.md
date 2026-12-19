@@ -184,6 +184,14 @@ stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
+The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
+servo stand as the app believes it is, as large as the pane allows: its
+words (the station's stand, the position, its state, **Set Up…** and "If
+the real stand doesn't look like this drawing, click Set Up.") go in a
+300 pt column beside the drawing or under it, whichever gives the larger
+drawing; under it, the drawing is never less than 120 pt and the pane
+scrolls (#3347). It has no stop button: Esc and the card's red button
+are the E-STOP.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. Each held stand

@@ -47,28 +47,76 @@ fn the_stand_pane_is_greyed_with_no_stand() {
 
 /// A stand Set Up hasn't matched yet: the pane names its station's stand
 /// and where the card says the watch is, says it isn't known, offers Set
-/// Up…, and has the last line where there is room, which goes first
-/// where there isn't.
+/// Up…, and has the line under it whole, wrapped where the pane is
+/// narrow (#3347).
 #[test]
 fn the_stand_pane_names_its_stand_and_position() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.station_mut().stand = Some(sim_stand(1));
     app.set_position(super::position::Position::CrownUp);
-    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    let station = app.station_title(app.bench.station);
-    for want in [
-        format!("{station}'s stand"),
-        "Crown Up".to_string(),
-        "Not known until Set Up".to_string(),
-        "Set Up…".to_string(),
-        LOOKS_DIFFERENT.to_string(),
-    ] {
-        assert!(texts.contains(&want), "{want}: {texts:?}");
+    for w in [1000.0, 200.0] {
+        let texts = pane_texts(&mut app, &ctx, w, 400.0);
+        let station = app.station_title(app.bench.station);
+        for want in [
+            format!("{station}'s stand"),
+            "Crown Up".to_string(),
+            "Not known until Set Up".to_string(),
+            "Set Up…".to_string(),
+            "If the real stand doesn't look like this drawing, click Set Up.".to_string(),
+        ] {
+            assert!(texts.contains(&want), "{want} at {w}: {texts:?}");
+        }
+        // Not until Set Up works during a take (Hugh 211 on #3347).
+        assert!(
+            !texts.iter().any(|t| t.contains("keeps recording")),
+            "{texts:?}"
+        );
     }
-    let narrow = pane_texts(&mut app, &ctx, 200.0, 400.0);
-    assert!(!narrow.iter().any(|t| t == LOOKS_DIFFERENT), "{narrow:?}");
-    assert!(narrow.iter().any(|t| t == "Crown Up"), "{narrow:?}");
+}
+
+/// The words go beside the drawing or under it, whichever gives the
+/// larger drawing, with no cap on its size; under, never less than 120
+/// pt, the pane scrolling (Hugh 211 on #3347).
+#[test]
+fn the_drawing_fills_the_pane_beside_or_under_its_words() {
+    let words = 200.0;
+    // Wide: beside, as tall as the pane.
+    assert_eq!(
+        layout(Vec2::new(2000.0, 600.0), words),
+        Layout::Beside(600.0)
+    );
+    // Square: under gives 600 where beside gives 476.
+    assert_eq!(layout(Vec2::new(800.0, 800.0), words), Layout::Under(600.0));
+    // Tall: under, as wide as the pane.
+    assert_eq!(
+        layout(Vec2::new(500.0, 1200.0), words),
+        Layout::Under(500.0)
+    );
+    // A tie goes beside.
+    assert_eq!(
+        layout(Vec2::new(1124.0, 1000.0), 200.0),
+        Layout::Beside(800.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(800.0, 1000.0), 200.0),
+        Layout::Under(800.0)
+    );
+    // No cap: well past the old 360 pt in a 1200 pt pane.
+    assert_eq!(
+        layout(Vec2::new(1200.0, 1200.0), words),
+        Layout::Under(1000.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(1800.0, 1200.0), words),
+        Layout::Beside(1200.0)
+    );
+    // Too small for either: under at 120, the pane scrolling.
+    assert_eq!(
+        layout(Vec2::new(2000.0, 100.0), words),
+        Layout::Under(120.0)
+    );
+    assert_eq!(layout(Vec2::new(300.0, 200.0), words), Layout::Under(120.0));
 }
 
 /// Set Up… in the pane opens Set Up over Settings at Stations, where Set
@@ -201,16 +249,24 @@ fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
     assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
 }
 
-/// Held by the E-STOP: the card's line and the pane's state say so, and
-/// the pane offers All Clear in place of Stop Esc (#3285, Hugh 200's
-/// card B on #3290); otherwise the pane's red button is Stop Esc.
+/// Held by the E-STOP: the card's line and the pane's state say so
+/// (#3285). The pane has no red button, held or not: Esc and the card's
+/// button are the E-STOP (Hugh 211 on #3347).
 #[test]
 fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.station_mut().stand = Some(sim_stand(1));
+    let red = [
+        super::position_card::STOP_BUTTON,
+        super::e_stop::HELD_BUTTON,
+    ];
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    assert!(texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Set Up…"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| red.contains(&t.as_str())),
+        "{texts:?}"
+    );
     app.e_stop();
     assert_eq!(
         app.stand_doing(),
@@ -218,10 +274,11 @@ fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     );
     assert_eq!(app.position_sub_line().as_deref(), Some("Held by E-STOP"));
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    for want in ["Held by E-STOP", "Held · All Clear…"] {
-        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
-    }
-    assert!(!texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Held by E-STOP"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| red.contains(&t.as_str())),
+        "{texts:?}"
+    );
 }
 
 /// A stand the E-STOP holds isn't moved by Set Up, or any other stand
