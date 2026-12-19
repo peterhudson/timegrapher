@@ -983,3 +983,28 @@ fn the_level_slider_ends_in_one_place_for_short_values() {
     let long = placed(&out, "7/16 (+10.4 dB)")[0];
     assert!(long.left() < lefts[0], "{long:?} {lefts:?}");
 }
+
+/// The tab bar and its names keep still whichever tab is picked
+/// (#3349): the picked name is bold, and its tab was sized for the
+/// plain one, so picking Stations widened the bar by 2 px.
+#[test]
+fn the_tab_names_keep_still_as_the_pick_moves() {
+    let ctx = themed();
+    let mut app = three();
+    let names = ["General", "Stations", "Calibres", "Test Plans"];
+    let mut seen = Vec::new();
+    for tab in [Tab::General, Tab::Stations, Tab::Calibres, Tab::TestPlans] {
+        app.settings_tab = Some(tab);
+        let out = settled(&mut app, &ctx, 1920.0, 1080.0);
+        let lefts: Vec<f32> = (names.iter())
+            .map(|n| {
+                placed(&out, n)
+                    .iter()
+                    .map(|r| r.left())
+                    .fold(f32::INFINITY, f32::min)
+            })
+            .collect();
+        seen.push((tab, lefts));
+    }
+    assert!(seen.iter().all(|(_, l)| *l == seen[0].1), "{seen:?}");
+}
