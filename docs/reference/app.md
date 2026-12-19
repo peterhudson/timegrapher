@@ -57,9 +57,9 @@ tab of its own.") lists three groups, a separator between each:
 3. **Open a Take From a Folder…**: the same dialog as before, starting in
    the Watches folder.
 
-In a narrow window the tab names are cut, keeping their last word ("Sta…
-2"; the hover names the station in full), and tabs past the room are
-listed first in **+**, which then shows how many ("+ 2"); the tab on
+In a narrow window the tab names are cut, keeping their last word and
+at least four letters before it ("Stat… 2"; the hover names the station
+in full), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
 show always stays on the row.
 
 A take picked in **+**, or with **Open in a New Tab** in Watches, opens

@@ -269,9 +269,10 @@ impl TimegrapherApp {
     /// Which bench tabs fit on the row and what each reads, leaving the
     /// room the rest of the top row takes with its icons folded. Names are whole while
     /// they fit; else each is cut to an even share, keeping its last word
-    /// ([`cut_name`]). Where a name would be cut past "… {last word}", or
-    /// two tabs would read the same, the last tabs fold into "+", never
-    /// the one on show. A cut name's hover names it whole.
+    /// ([`cut_name`]). Where a name would be cut past its shortest form
+    /// ([`least_name`], "Stat… 1"), or two tabs would read the same, the
+    /// last tabs fold into "+", never the one on show. A cut name's hover
+    /// names it whole.
     fn tab_fit(&self, ui: &egui::Ui) -> TabFit {
         let n = self.bench_count();
         let font = theme::semibold(12.5);
@@ -283,7 +284,7 @@ impl TimegrapherApp {
         };
         let names: Vec<String> = (0..n).map(|i| self.tab_name(i)).collect();
         let whole: Vec<f32> = names.iter().map(|t| w(t)).collect();
-        let floor: Vec<f32> = names.iter().map(|t| w(&cut_name(t, 0.0, &w))).collect();
+        let floor: Vec<f32> = names.iter().map(|t| w(&least_name(t))).collect();
         let close = |i: usize| if self.closable(i) { CLOSE_W } else { 0.0 };
         let around = TAB_PAD * 2.0 + DOT_W + ICON_W + ui.spacing().item_spacing.x;
         let rest = ui
@@ -800,6 +801,20 @@ pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String 
         }
     }
     format!("… {tail}")
+}
+
+/// A bench tab's shortest form (#3354): the first four letters of the
+/// text before its last word, "…" and its last word ("Stat… 1"); the
+/// name whole where that text is four letters or fewer, or the name is
+/// one word.
+fn least_name(name: &str) -> String {
+    match name.rsplit_once(' ') {
+        Some((head, tail)) if head.chars().nth(4).is_some() => {
+            let head: String = head.chars().take(4).collect();
+            format!("{head}… {tail}")
+        }
+        _ => name.to_string(),
+    }
 }
 
 /// A tab's height, as the switch's segments were.

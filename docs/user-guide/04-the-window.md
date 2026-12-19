@@ -86,8 +86,8 @@ can be timed at once, each in its own tab.
   tests and Quick Listen wait for a station's tab. Rest the pointer on it
   to see **×**, which closes it. It is not opened again at the next
   start.
-- **A narrow window** cuts the tab names, keeping their last word
-  ("Sta… 2"); tabs that don't fit are listed first in **+**, which then
+- **A narrow window** cuts the tab names, keeping their last word and
+  at least four letters before it ("Stat… 2"); tabs that don't fit are listed first in **+**, which then
   says how many ("+ 2"). The tab on show always stays in the row.
 
 ## Panes
