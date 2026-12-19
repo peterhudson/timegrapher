@@ -666,3 +666,56 @@ fn the_base_stays_on_the_same_pixels_at_every_pose() {
 fn points(tris: &[Tri]) -> Vec<V3> {
     tris.iter().flat_map(|t| t.p).collect()
 }
+
+/// The reach frame holds the stand at every pose within the limits and
+/// from views a drag gives, not only the first (Vernon 378 on #3326): on
+/// a grid over the reference limits, at the front-right view, from above
+/// and from the left, no part reaches the picture's edge.
+#[test]
+fn no_pose_in_reach_runs_off_the_picture_from_any_view() {
+    let m = Model::reference();
+    let reach = reach(&m);
+    let desk = Color32::from_rgb(200, 201, 202);
+    let ground = Ground { bg: desk, desk };
+    let shadow = scale(desk, 0.55);
+    let [w, h] = [184, 184];
+    let ([r0, r1], [t0, t1]) = (StandLimits::REFERENCE.rotation, StandLimits::REFERENCE.tilt);
+    let steps = |lo: f64, hi: f64, by: f64| {
+        let n = ((hi - lo) / by).ceil() as usize;
+        (0..=n).map(move |i| (lo + by * i as f64).min(hi))
+    };
+    let views = [
+        FRONT_RIGHT,
+        View {
+            yaw_deg: 30.0,
+            pitch_deg: 80.0,
+        },
+        View {
+            yaw_deg: -60.0,
+            pitch_deg: 40.0,
+        },
+    ];
+    for view in views {
+        for rotation_deg in steps(r0, r1, 15.0) {
+            for tilt_deg in steps(t0, t1, 20.0) {
+                let pose = Pose {
+                    rotation_deg,
+                    tilt_deg,
+                };
+                let ask = Ask {
+                    pose,
+                    still: false,
+                    view,
+                    size: [w, h],
+                    ground,
+                };
+                let image = image(&m, &reach, ask);
+                let off = (image.pixels.iter().enumerate()).any(|(i, p)| {
+                    let edge = i < w || i >= w * (h - 1) || i.is_multiple_of(w) || i % w == w - 1;
+                    edge && *p != desk && *p != shadow
+                });
+                assert!(!off, "{view:?}, {pose:?}: the stand runs off the picture");
+            }
+        }
+    }
+}
