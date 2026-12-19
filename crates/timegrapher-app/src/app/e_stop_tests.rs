@@ -1128,3 +1128,21 @@ fn each_all_clear_row_marks_its_station() {
     assert!(crate::app::stations::marked(&out, &name, violet));
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// #3303 (Walter 260): stopped while held, the status bar has no chip
+/// saying the beats span too little: the moment is masked, not short.
+#[test]
+fn stopped_while_held_no_short_span_chip() {
+    open_reads(None);
+    let (mut app, _gone) = listening("nochip");
+    hear(&mut app, 28);
+    press_esc(&mut app);
+    hear(&mut app, 30);
+    app.stop();
+    let limits = app.status_limits();
+    assert!(
+        !limits.iter().any(|(w, _)| w.contains("of beats")),
+        "{limits:?}"
+    );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
