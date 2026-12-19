@@ -666,13 +666,22 @@ impl TimegrapherApp {
         use measure::Wait;
         // No beat in the stretch: a wait while listening, a fact once
         // stopped or opened (Hugh on #2036).
-        let quiet = if self.running() {
+        let quiet = if self.cards_masked() {
+            Wait::Masked
+        } else if self.running() {
             Wait::NoBeats
         } else {
             Wait::NoBeatsHeard
         };
         if let Some(r) = r {
             return no_beat(r).then(|| wait_words(quiet));
+        }
+        // A masked moment on a stopped take or the strip moved back says
+        // so, not a settle counted inside it; live, still held, the
+        // settle counts on (Walter 260 on #3302).
+        let looked_back = !self.running() || self.bench.panes_view.strip_end.is_some();
+        if looked_back && self.cards_masked() {
+            return Some(wait_words(Wait::Masked));
         }
         // At the moment the cards show: the strip's newest edge when it
         // is moved back, as `card_reading` reads it.
@@ -693,6 +702,14 @@ impl TimegrapherApp {
             return Some(wait_words(w));
         };
         Some(self.settle_words(left_s))
+    }
+
+    /// Whether the moment the cards show is masked: the strip's newest
+    /// edge, moved back or not, in a masked stretch, the E-STOP's hold
+    /// and a turn under way included. The cards then say "Masked", as the
+    /// Tick Tock Profile does, not that no beats were heard (#3300).
+    fn cards_masked(&self) -> bool {
+        timegrapher_core::session::in_mask(&self.masked_drawn(), self.strip_end_s())
     }
 
     /// That the Rate figure `rate` is on the sound card's clock until the
