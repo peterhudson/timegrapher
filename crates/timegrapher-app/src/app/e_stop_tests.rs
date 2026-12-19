@@ -1146,3 +1146,52 @@ fn stopped_while_held_no_short_span_chip() {
     );
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// #3305 (Walter 260): Esc after a turn has settled, then Stop while
+/// held: the stretch read before the press stays the position's, not
+/// Settling, and its readings stay.
+#[test]
+fn stopped_while_held_the_time_read_before_stays_the_positions() {
+    let log = Log::default();
+    open_logging(&log);
+    let (mut app, _gone) = listening("before");
+    app.stands.lister = |ids| {
+        (ids.iter())
+            .map(|id| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand A".into(),
+                detail: String::new(),
+                set_up: true,
+            })
+            .collect()
+    };
+    hear(&mut app, 25);
+    let was = app.shown_position();
+    let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
+    app.pick_position(to);
+    hear(&mut app, 6);
+    wait("never arrived", || {
+        app.follow_card_turn();
+        app.bench.test.card_turn.is_none()
+    });
+    let arrived = heard(&app);
+    hear(&mut app, 60);
+    let pressed = heard(&app);
+    press_esc(&mut app);
+    hear(&mut app, 10);
+    app.stop();
+    let settle = app.bench.session.settle_len();
+    assert!(
+        app.ended_in_settle().is_empty(),
+        "{:?}",
+        app.ended_in_settle()
+    );
+    let settles = app.strip_settles();
+    assert!(
+        settles
+            .iter()
+            .all(|s| s.1 <= arrived + settle + 1e-6 || s.0 >= pressed),
+        "{settles:?}"
+    );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}

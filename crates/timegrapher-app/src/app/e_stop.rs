@@ -229,6 +229,12 @@ impl TimegrapherApp {
         let from = self.bench.test.e_stop_from.take();
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         self.mask_turn(from, now);
+        // The hold's own settle goes with it: masked, it settles nothing,
+        // and the time read before it stays the position's (#3305).
+        if let (Some(from), Some(now)) = (from, now) {
+            self.bench.session.unsettle(from, now);
+            self.bench.take.rev.breaks += 1;
+        }
         self.mask_engine();
     }
 
