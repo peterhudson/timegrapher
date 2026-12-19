@@ -2068,7 +2068,17 @@ impl TimegrapherApp {
         if self.settle_left_at(t).is_some() {
             return None;
         }
-        let reading = live.reading_at(t, self.bench.take.average_s);
+        let average = self.bench.take.average_s;
+        let reading = live.reading_at(t, average);
+        // On a stopped take, still finding the beat is a wait that can't
+        // end: as the saved read of its own span gives it, as at the
+        // take's end (Norm on #2311, #3330).
+        let reading = match (reading.finding_beat && !self.running())
+            .then(|| self.own_span_read(t - average, t))
+        {
+            Some(Some(own)) => reading.read_as_saved(&own, average),
+            _ => reading,
+        };
         self.bench
             .session
             .replay_reading_allowed(reading.time_s)

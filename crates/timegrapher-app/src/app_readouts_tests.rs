@@ -3211,3 +3211,32 @@ fn quick_listens_card_keeps_its_width_through_stop() {
         app.bench.session.listen();
     }
 }
+
+/// #3330 (Walter 272): a take whose beat jumps (the input looped, the
+/// watch knocked), stopped, the strip moved back to just after a jump:
+/// a stopped take can't wait for more beats, so the cards read as the
+/// saved read of their own span gives it, never Finding the Beat (Norm
+/// 136 on #2330, Norm on #2311).
+#[test]
+fn a_stopped_take_moved_back_after_a_jump_is_not_finding_the_beat() {
+    let base = std::env::temp_dir().join(format!("tg-jump-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut audio = once.clone();
+    for _ in 0..2 {
+        audio.samples.extend_from_slice(&once.samples);
+    }
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    for end in [62.0, 65.0, 70.0, 125.0] {
+        app.bench.panes_view.strip_end = Some(end);
+        let _ = app.whole_take();
+        let r = app.card_reading().expect("a reading");
+        assert!(!r.finding_beat, "{end} s: {r:?}");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
