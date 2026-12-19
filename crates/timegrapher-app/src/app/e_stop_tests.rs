@@ -77,7 +77,7 @@ fn esc(pressed: bool) -> egui::Event {
     }
 }
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
+pub(in crate::app) fn wait(what: &str, mut done: impl FnMut() -> bool) {
     let began = Instant::now();
     while !done() {
         assert!(began.elapsed() < Duration::from_secs(5), "{what}");
@@ -87,7 +87,7 @@ fn wait(what: &str, mut done: impl FnMut() -> bool) {
 
 /// Stands opened on this thread, the E-STOP's read-backs among them,
 /// read back as `unread` says.
-fn open_reads(unread: Option<&str>) {
+pub(in crate::app) fn open_reads(unread: Option<&str>) {
     let unread = unread.map(str::to_string);
     OPENER.with(|o| {
         *o.borrow_mut() = Some(Arc::new(move || {
@@ -372,7 +372,7 @@ fn all_clear_masks_the_held_stretch() {
 
 /// A bench listening, 20 s heard, a stand paired to its station; the
 /// input held open and its folder gone at the end of a test.
-fn listening(base: &str) -> (TimegrapherApp, impl Drop) {
+pub(in crate::app) fn listening(base: &str) -> (TimegrapherApp, impl Drop) {
     let dir = std::env::temp_dir().join(format!("otg-e-stop-{base}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = synthetic(20.0, 0.0);
@@ -382,7 +382,7 @@ fn listening(base: &str) -> (TimegrapherApp, impl Drop) {
     (app, Gone(tx, dir))
 }
 
-struct Gone<T>(T, std::path::PathBuf);
+pub(in crate::app) struct Gone<T>(T, std::path::PathBuf);
 
 impl<T> Drop for Gone<T> {
     fn drop(&mut self) {
@@ -390,12 +390,12 @@ impl<T> Drop for Gone<T> {
     }
 }
 
-fn heard(app: &TimegrapherApp) -> f64 {
+pub(in crate::app) fn heard(app: &TimegrapherApp) -> f64 {
     app.bench.recording.live.as_ref().unwrap().duration_s()
 }
 
 /// `s` seconds more of the watch heard, then a frame's start.
-fn hear(app: &mut TimegrapherApp, s: usize) {
+pub(in crate::app) fn hear(app: &mut TimegrapherApp, s: usize) {
     use timegrapher_core::synth::{generate, SynthConfig};
     if s > 0 {
         let cfg = SynthConfig {
@@ -412,7 +412,7 @@ fn hear(app: &mut TimegrapherApp, s: usize) {
 }
 
 /// Esc pressed as a frame takes it in.
-fn press_esc(app: &mut TimegrapherApp) {
+pub(in crate::app) fn press_esc(app: &mut TimegrapherApp) {
     let mut raw = egui::RawInput {
         events: vec![esc(true), esc(false)],
         ..Default::default()

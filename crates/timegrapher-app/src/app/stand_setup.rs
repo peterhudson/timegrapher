@@ -641,12 +641,16 @@ fn jogs(names: PositionNames) -> Jogs {
 
 impl TimegrapherApp {
     /// Why station `i`'s stand can't be set up now, if it can't: as for a
-    /// wiggle, and one Set Up at a time.
+    /// wiggle, and one Set Up at a time. Not for listening: Set Up holds
+    /// the stand while the take goes on (#3348).
     pub(super) fn set_up_refused(&self, i: usize) -> stand_row::Refusal {
-        match &self.stands.setup {
-            Some(_) => Some("Another stand is being set up".into()),
-            None => self.stand_move_refused(i),
+        if self.stands.setup.is_some() {
+            return Some("Another stand is being set up".into());
         }
+        if let Some(why) = self.set_up_hold_refused() {
+            return Some(why.into());
+        }
+        self.stand_move_refused(i)
     }
 
     /// Open Set Up for station `i`'s stand, unless refused.
@@ -654,7 +658,7 @@ impl TimegrapherApp {
         if self.set_up_refused(i).is_some() {
             return;
         }
-        self.open_set_up(ctx, i);
+        self.set_up_on(ctx, i, false);
     }
 
     /// All Clear's Set Up… on a row whose stand isn't known: the one way
@@ -663,16 +667,36 @@ impl TimegrapherApp {
     pub(super) fn set_up_held_stand(&mut self, ctx: &egui::Context, i: usize) {
         let refused = self.set_up_refused(i);
         if refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
-            self.open_set_up(ctx, i);
+            self.set_up_on(ctx, i, false);
         }
     }
 
-    fn open_set_up(&mut self, ctx: &egui::Context, i: usize) {
+    /// Set Up on station `i`, at Match if `at_match`: while its take goes
+    /// on, or a test may hold its stand open, Set Up holds the stand first
+    /// (#3348, `set_up_hold.rs`).
+    fn set_up_on(&mut self, ctx: &egui::Context, i: usize, at_match: bool) {
+        match self.set_up_must_hold(i) {
+            true => self.hold_for_set_up(ctx, i, at_match),
+            false => self.open_set_up(ctx, i, at_match),
+        }
+    }
+
+    /// Set Up opens on station `i`'s stand, at Match if `at_match`.
+    pub(super) fn open_set_up(&mut self, ctx: &egui::Context, i: usize, at_match: bool) {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
+        // A test's own stands: Set Up opens no controller of its own.
+        #[cfg(test)]
+        if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
+            let mut s = StandSetup::opening(&self.station_title(i));
+            (s.id, s.rematch) = (Some(id), at_match);
+            self.stands.setup = Some(s);
+            return;
+        }
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
         s.mark = Some(self.station_mark(i));
+        s.rematch = at_match;
         self.stands.setup = Some(s);
     }
 
@@ -680,9 +704,8 @@ impl TimegrapherApp {
     /// person said the stand doesn't match its drawing (plan #3198 step
     /// 3). Which Motor's answers are kept already.
     pub(super) fn set_up_stand_at_match(&mut self, ctx: &egui::Context, i: usize) {
-        self.set_up_stand(ctx, i);
-        if let Some(s) = self.stands.setup.as_mut() {
-            s.rematch = true;
+        if self.set_up_refused(i).is_none() {
+            self.set_up_on(ctx, i, true);
         }
     }
 

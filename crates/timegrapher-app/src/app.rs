@@ -108,6 +108,7 @@ use readouts::caveat_facts;
 mod redraw;
 mod scope_panes;
 mod session_marks;
+mod set_up_hold;
 mod settings_general;
 mod settings_pane;
 mod settings_previews;
@@ -3162,6 +3163,7 @@ impl eframe::App for TimegrapherApp {
         self.watch_form_dialog(ctx);
         self.test_keep_dialog(ctx);
         self.stop_test_dialog(ctx);
+        self.set_up_hold_follow(ctx);
         self.stand_confirm_dialog(ctx);
         self.all_clear_dialog(ctx);
         self.stop_plan_dialog(ctx);

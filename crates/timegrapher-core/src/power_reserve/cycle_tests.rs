@@ -356,6 +356,35 @@ fn a_visit_held_by_the_e_stop_gets_its_time_back() {
     assert!(left_out(c.visits(), 100.0).contains(&(30.0, 60.0)));
 }
 
+/// Norm 258 section 2 on #3348: held while Set Up changed the stand's
+/// set-up, the visit measures its whole Each Position again from the end
+/// of the settle, and nothing of it before the hold is measured or named.
+#[test]
+fn a_visit_held_while_set_up_changed_the_stand_measures_it_all_again() {
+    let (du, dd) = (Position::CH, Position::CB);
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    let heard = |now: f64| Heard {
+        first_s: Some(0.0),
+        last_s: Some(now),
+        pauses: Vec::new(),
+    };
+    c.hold(30.0);
+    assert_eq!(c.hold_whole(), Some(10.0));
+    c.unhold(60.0);
+    // 60 s counted from the settle's end: the turn is due at 120 s.
+    assert_eq!(c.next(&heard(119.9), 119.9, 0.2), Next::Stay);
+    assert_eq!(c.next(&heard(120.1), 120.1, 0.2), Next::Turn(dd));
+    assert_eq!(measured(c.visits(), 120.0), [(60.0, 120.0)]);
+    assert_eq!(c.position_at(20.0), None, "nothing before the hold named");
+    // Held in its settle, nothing was measured: nothing changes.
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    c.hold(5.0);
+    assert_eq!(c.hold_whole(), None);
+    // Not held: nothing.
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    assert_eq!(c.hold_whole(), None);
+}
+
 /// Vernon 362 on #3292: an E-STOP during a turn lands on the visit left,
 /// which ends at the turn's start: the turn isn't measured.
 #[test]

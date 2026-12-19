@@ -100,8 +100,12 @@ enum Ask {
     Confirm(bool),
     /// The E-STOP (#3285): read both servos back where the stand stopped.
     Held,
-    /// All Clear (#3285): wakes a thread waiting while held.
+    /// All Clear (#3285): wakes a thread waiting while held. A stand
+    /// lent to Set Up is taken back, opened afresh.
     Release,
+    /// Set Up opens on the held stand while its take goes on (#3348): its
+    /// port closes, so Set Up can open it, until the next release.
+    Lend,
 }
 
 /// What the stand's thread answers.
@@ -142,12 +146,117 @@ pub(crate) struct HeldAt {
 /// A stand thread's flags (#3285): `stop` stops a move part way, torque
 /// off (core's); `held` is set from the E-STOP until All Clear, and no
 /// move starts while it is; `gone` once the test lets the stand go, so a
-/// release never clears a stop the test asked for.
+/// release never clears a stop the test asked for; `lent` once the
+/// thread has closed the stand's port for Set Up, or ended (#3348).
 #[derive(Clone, Default)]
 pub(crate) struct Flags {
     stop: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
     gone: Arc<AtomicBool>,
+    lent: Arc<AtomicBool>,
+}
+
+/// Why a lent stand does nothing until it is taken back.
+const LENT: &str = "Set Up has it";
+
+/// What opens a stand: core's [`Turner::open`], or one in a test.
+type Opener = Box<dyn FnMut() -> Result<Box<dyn Drive>, String> + Send>;
+
+/// The stand a thread holds, which Set Up can borrow while the take goes
+/// on (#3348): lent, its port is closed, so Set Up opens it; taken back,
+/// it is opened afresh by the one opener, so it reads the set-up Set Up
+/// kept. A port, serial or COM, opens for one at a time.
+struct Port {
+    open: Opener,
+    stand: Option<Box<dyn Drive>>,
+    /// Lent to Set Up and not yet taken back.
+    lent: bool,
+    /// Why it couldn't be opened again when taken back.
+    fault: Option<String>,
+}
+
+impl Port {
+    /// The stand opened by `open`, or why it couldn't be.
+    fn open(mut open: Opener) -> Result<Port, String> {
+        let stand = open()?;
+        Ok(Port {
+            open,
+            stand: Some(stand),
+            lent: false,
+            fault: None,
+        })
+    }
+
+    /// A stand not yet opened: lent from the start, opened when taken
+    /// back.
+    fn lent(open: Opener) -> Port {
+        Port {
+            open,
+            stand: None,
+            lent: true,
+            fault: None,
+        }
+    }
+
+    /// Close the port for Set Up, the torque off where the stand is.
+    fn lend(&mut self, flags: &Flags) {
+        self.stand = None;
+        self.lent = true;
+        flags.lent.store(true, Ordering::SeqCst);
+    }
+
+    /// Open it again after Set Up, unless it is open: true when it was
+    /// lent. One that can't be opened says why on its next turn or read.
+    fn take_back(&mut self, flags: &Flags) -> bool {
+        if !std::mem::take(&mut self.lent) {
+            return false;
+        }
+        flags.lent.store(false, Ordering::SeqCst);
+        match (self.open)() {
+            Ok(s) => self.stand = Some(s),
+            Err(e) => self.fault = Some(e),
+        }
+        true
+    }
+
+    fn why(&self) -> String {
+        match (&self.fault, self.lent) {
+            (Some(e), _) => e.clone(),
+            (None, _) => LENT.into(),
+        }
+    }
+}
+
+impl Drive for Port {
+    fn turn(&mut self, stop: Stop) -> Result<(), String> {
+        match &mut self.stand {
+            Some(s) => s.turn(stop),
+            None => Err(self.why()),
+        }
+    }
+    fn reading_starts(&mut self) -> Result<(), String> {
+        match &mut self.stand {
+            Some(s) => s.reading_starts(),
+            None => Err(self.why()),
+        }
+    }
+    fn reading_ends(&mut self, label: &str) -> Option<String> {
+        self.stand.as_mut().and_then(|s| s.reading_ends(label))
+    }
+    fn confirmed(&self) -> bool {
+        self.stand.as_ref().is_some_and(|s| s.confirmed())
+    }
+    fn pose(&mut self) -> Result<setup::Pose, String> {
+        match &mut self.stand {
+            Some(s) => s.pose(),
+            None => Err(self.why()),
+        }
+    }
+    fn confirm(&mut self) {
+        if let Some(s) = &mut self.stand {
+            s.confirm();
+        }
+    }
 }
 
 /// What a held stand's thread is about: the turn it waits to finish, and
@@ -164,7 +273,7 @@ impl Flags {
     /// start. False once the test has let the stand go.
     fn wait_release(
         &self,
-        stand: &mut dyn Drive,
+        stand: &mut Port,
         course: &Course,
         asks: &Receiver<Ask>,
         answers: &Sender<Answer>,
@@ -178,6 +287,7 @@ impl Flags {
                 Ask::Held => {
                     let _ = answers.send(Answer::Held(held_at(stand, course)));
                 }
+                Ask::Lend => stand.lend(self),
                 Ask::Release => {}
                 ask => waiting.push_back(ask),
             }
@@ -188,6 +298,7 @@ impl Flags {
                     Ok(Ask::Held) => {
                         let _ = answers.send(Answer::Held(held_at(stand, course)));
                     }
+                    Ok(Ask::Lend) => stand.lend(self),
                     Ok(Ask::Release) => {}
                     Ok(ask) => waiting.push_back(ask),
                     Err(_) => return false,
@@ -202,6 +313,8 @@ impl Flags {
                 return false;
             }
             if !self.held.load(Ordering::SeqCst) {
+                // Lent to Set Up: opened afresh before it moves.
+                stand.take_back(self);
                 return true;
             }
             self.stop.store(true, Ordering::SeqCst);
@@ -209,10 +322,14 @@ impl Flags {
     }
 }
 
-/// Both servos read back where the stand is, for [`Answer::Held`].
-fn held_at(stand: &mut dyn Drive, course: &Course) -> HeldAt {
+/// Both servos read back where the stand is, for [`Answer::Held`]. Lent,
+/// Set Up has it: it is read again as it is taken back and turns.
+fn held_at(stand: &mut Port, course: &Course) -> HeldAt {
     HeldAt {
-        read: stand.pose().map(|_| ()),
+        read: match stand.lent {
+            true => Ok(()),
+            false => stand.pose().map(|_| ()),
+        },
         to: course.to.clone(),
         from: course.from.clone(),
     }
@@ -263,7 +380,7 @@ fn confirm_first(
 /// drawing where core lost track of it. None once the test has let the
 /// stand go, or the person said it doesn't match (that answer sent).
 fn turn_held(
-    stand: &mut dyn Drive,
+    stand: &mut Port,
     stop: Stop,
     flags: &Flags,
     course: &mut Course,
@@ -296,7 +413,26 @@ fn turn_held(
 /// test lets the stand go, or once a turn fails; dropping the stand
 /// switches its torque off where it is.
 fn run(
-    open: impl FnOnce() -> Result<Box<dyn Drive>, String>,
+    open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static,
+    flags: &Flags,
+    asks: Receiver<Ask>,
+    answers: Sender<Answer>,
+    motion: &Motion,
+) {
+    run_port(once(open), flags, asks, answers, motion);
+}
+
+/// `open` as an [`Opener`] that opens once: lent to Set Up, it can't be
+/// opened again, and says so.
+fn once(open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static) -> Opener {
+    let mut open = Some(open);
+    Box::new(move || open.take().map_or_else(|| Err(LENT.into()), |o| o()))
+}
+
+/// [`run`] with an [`Opener`] that opens the stand again each time it is
+/// taken back from Set Up (#3348).
+fn run_port(
+    open: Opener,
     flags: &Flags,
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
@@ -304,37 +440,54 @@ fn run(
 ) {
     // However the thread ends, nothing it was asked still turns; a turn
     // it never ended leaves the stand not known (Vernon 360 on #3290).
-    struct Ends<'a>(&'a Motion);
+    // Its port is closed once it ends, so Set Up may open it (#3348).
+    struct Ends<'a>(&'a Motion, &'a Flags);
     impl Drop for Ends<'_> {
         fn drop(&mut self) {
             if self.0.moving() {
                 self.0.ended(false);
             }
+            self.1.lent.store(true, Ordering::SeqCst);
         }
     }
-    let _ends = Ends(motion);
-    let mut stand = match open() {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = answers.send(Answer::Failed(e));
-            return;
-        }
-    };
-    // Asked before the person answered, kept for after.
-    let mut waiting = VecDeque::new();
-    if !confirm_first(&mut *stand, &asks, &answers, &mut waiting) {
-        return;
-    }
+    let _ends = Ends(motion, flags);
     let mut course = Course {
         to: None,
         from: None,
     };
+    // Asked before the person answered, kept for after.
+    let mut waiting = VecDeque::new();
+    // Opened while Set Up holds its station: opened once Set Up closes.
+    let mut stand = match flags.lent.load(Ordering::SeqCst) {
+        true => {
+            let mut port = Port::lent(open);
+            let io = (&asks, &answers);
+            if !flags.wait_release(&mut port, &course, io.0, io.1, &mut waiting) {
+                return;
+            }
+            port
+        }
+        false => match Port::open(open) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = answers.send(Answer::Failed(e));
+                return;
+            }
+        },
+    };
+    if let Some(e) = stand.fault.take() {
+        let _ = answers.send(Answer::Failed(e));
+        return;
+    }
+    if !confirm_first(&mut stand, &asks, &answers, &mut waiting) {
+        return;
+    }
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let answer = match ask {
             Ask::Turn(stop) => {
                 motion.moving.store(true, Ordering::Relaxed);
                 let io = (&asks, &answers);
-                match turn_held(&mut *stand, stop, flags, &mut course, io, &mut waiting) {
+                match turn_held(&mut stand, stop, flags, &mut course, io, &mut waiting) {
                     Some(a) => {
                         motion.ended(a == Answer::Arrived);
                         a
@@ -342,7 +495,34 @@ fn run(
                     None => return,
                 }
             }
-            Ask::Held => Answer::Held(held_at(&mut *stand, &course)),
+            Ask::Held => Answer::Held(held_at(&mut stand, &course)),
+            Ask::Lend => {
+                stand.lend(flags);
+                continue;
+            }
+            // Back from Set Up (#3348): opened afresh, it turns back to
+            // the last stop it got to, which the take is held at, asking
+            // first whether it matches its drawing where core lost track.
+            // Its arrival is the app's to see ([`Motion`]), not an answer.
+            Ask::Release if stand.take_back(flags) => {
+                let Some(back) = course.from.clone() else {
+                    motion.moving.store(false, Ordering::Relaxed);
+                    continue;
+                };
+                motion.moving.store(true, Ordering::Relaxed);
+                let io = (&asks, &answers);
+                match turn_held(&mut stand, back, flags, &mut course, io, &mut waiting) {
+                    Some(Answer::Arrived) => {
+                        motion.ended(true);
+                        continue;
+                    }
+                    Some(a) => {
+                        motion.ended(false);
+                        a
+                    }
+                    None => return,
+                }
+            }
             // One that fails to start ends the stand's part in the test:
             // no reading is kept against a position not reached (Norm 200
             // on #3182, Norm 212 on #3185).
@@ -450,34 +630,59 @@ impl TestStand {
     /// A refusal names positions in `names`, the user's Position Names.
     /// `motion` is the app's for the stand ([`TimegrapherApp::stand_motion`]).
     pub(super) fn open(id: StandId, names: PositionNames, motion: Arc<Motion>) -> TestStand {
+        TestStand::open_as(id, names, motion, false)
+    }
+
+    /// [`Self::open`]; `lent` while Set Up holds its station's stand
+    /// (#3348): opened only once Set Up closes, held until then.
+    pub(super) fn open_as(
+        id: StandId,
+        names: PositionNames,
+        motion: Arc<Motion>,
+        lent: bool,
+    ) -> TestStand {
         let stop = Arc::new(AtomicBool::new(false));
         #[cfg(test)]
         if let Some(open) = tests::OPENER.with(|o| o.borrow().clone()) {
-            return TestStand::with(stop, motion, move || open());
+            return TestStand::spawn(stop, motion, lent, Box::new(move || open()));
         }
         let flag = Arc::clone(&stop);
-        TestStand::with(stop, motion, move || {
-            Turner::open(&id, flag, names).map(|t| Box::new(t) as Box<dyn Drive>)
-        })
+        // The one opener, again for each time it is taken back from Set
+        // Up: core's, which reads the set-up as kept then.
+        let open = move || {
+            Turner::open(&id, Arc::clone(&flag), names).map(|t| Box::new(t) as Box<dyn Drive>)
+        };
+        TestStand::spawn(stop, motion, lent, Box::new(open))
     }
 
     /// A stand opened by `open` on a thread of its own, stopped by `stop`.
+    /// Lent to Set Up, it can't be opened again: it then says so.
     pub(crate) fn with(
         stop: Arc<AtomicBool>,
         motion: Arc<Motion>,
         open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static,
     ) -> TestStand {
+        TestStand::spawn(stop, motion, false, once(open))
+    }
+
+    /// A stand opened by `open` on a thread of its own, stopped by `stop`;
+    /// lent from the start when `lent`.
+    fn spawn(stop: Arc<AtomicBool>, motion: Arc<Motion>, lent: bool, open: Opener) -> TestStand {
         let (asks, asked) = mpsc::channel();
         let (answered, answers) = mpsc::channel();
         let flags = Flags {
             stop,
             ..Flags::default()
         };
+        // Lent from the start: held, so nothing moves before Set Up
+        // closes; the thread opens nothing until then.
+        flags.held.store(lent, Ordering::SeqCst);
+        flags.lent.store(lent, Ordering::SeqCst);
         let theirs = flags.clone();
         let told = Arc::clone(&motion);
         let thread = std::thread::Builder::new()
             .name("stand test".into())
-            .spawn(move || run(open, &theirs, asked, answered, &told))
+            .spawn(move || run_port(open, &theirs, asked, answered, &told))
             .ok();
         TestStand {
             asks: Some(asks),
@@ -502,11 +707,40 @@ impl TestStand {
     }
 
     /// All Clear (#3285): a turn the E-STOP stopped finishes, and the
-    /// moves asked since start.
+    /// moves asked since start. Lent to Set Up, the stand is opened
+    /// afresh and turns back to where the take is held ([`Self::returning`]).
     pub(super) fn release(&mut self) {
         self.held_at = None;
+        // Its return turn is under way from now, before its thread takes
+        // the ask up.
+        if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
+            self.motion.moving.store(true, Ordering::Relaxed);
+        }
         self.flags.held.store(false, Ordering::SeqCst);
         self.ask(Ask::Release);
+    }
+
+    /// Set Up opens on the held stand while the take goes on (#3348): its
+    /// thread closes the port ([`Self::lent`]). Held first.
+    pub(super) fn lend(&mut self) {
+        self.ask(Ask::Lend);
+    }
+
+    /// Whether the stand's port is closed for Set Up: lent, or its thread
+    /// has ended.
+    pub(super) fn lent(&self) -> bool {
+        self.flags.lent.load(Ordering::SeqCst) || self.ended()
+    }
+
+    /// Whether the stand still turns back after Set Up, or waits to be
+    /// told it matches its drawing first.
+    pub(super) fn returning(&self) -> bool {
+        !self.ended() && (self.motion.moving() || self.asking())
+    }
+
+    /// Whether its thread has ended.
+    fn ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     /// Keep `a` if it is where the E-STOP left the stand: true when it
@@ -605,7 +839,7 @@ impl TimegrapherApp {
         applog::info(&format!("stand turns the test's watch: {}", id.detail()));
         self.card_turn_stops();
         let motion = self.stand_motion(&id);
-        let stand = self.held_if_stopped(TestStand::open(id, self.position_names, motion));
+        let stand = self.open_test_stand(id, motion);
         self.test_stand_turns(stand);
     }
 
@@ -819,14 +1053,14 @@ impl TimegrapherApp {
     /// (plan #3198 step 3). Yes turns it; No stops what was to turn it,
     /// its torque off, and opens Set Up at Match.
     pub(super) fn stand_confirm_dialog(&mut self, ctx: &egui::Context) {
-        // It waits only for the test's station to stop listening, or for
-        // the card's stand that said No to be let go at its next answer
-        // (Vernon 339 on #3237); any other refusal drops it, so Set Up
-        // never opens long after (Vernon 333).
+        // It waits only for the card's stand that said No to be let go at
+        // its next answer (Vernon 339 on #3237); any other refusal drops
+        // it, so Set Up never opens long after (Vernon 333). On a station
+        // that listens, it holds the stand while the take goes on (#3348).
         if let Some(i) = self.stands.set_up_again {
             let turning = self.card_turning_words();
             match self.set_up_refused(i) {
-                Some(r) if r == stand_row::LISTENING || turning.as_deref() == Some(&*r) => {}
+                Some(r) if turning.as_deref() == Some(&*r) => {}
                 refused => {
                     self.stands.set_up_again = None;
                     if refused.is_none() {

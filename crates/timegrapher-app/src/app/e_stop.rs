@@ -196,7 +196,7 @@ impl TimegrapherApp {
         if std::mem::take(&mut self.esc_pressed) {
             self.e_stop();
         }
-        if self.e_stop.is_some() {
+        if self.e_stop.is_some() || self.stands.hold.is_some() {
             for b in 0..self.bench_count() {
                 self.with_bench(b, |a| a.held_span());
             }
@@ -207,7 +207,7 @@ impl TimegrapherApp {
     /// open, from the press or from when listening began, and the
     /// watch's settling goes on through it: nothing heard counts until
     /// All Clear (Norm 247 on #3289).
-    fn held_span(&mut self) {
+    pub(super) fn held_span(&mut self) {
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let Some(now) = now.filter(|_| self.held_here() && self.running()) else {
             return;
@@ -322,13 +322,15 @@ impl TimegrapherApp {
         (self.e_stop.iter()).any(|e| e.rows.iter().any(|r| r.station == i))
     }
 
-    /// Whether the E-STOP holds this bench's station's stand.
+    /// Whether the E-STOP, or Set Up opened during its take (#3348),
+    /// holds this bench's station's stand.
     pub(super) fn held_here(&self) -> bool {
-        !self.bench.take_only && self.e_stop_holds(self.bench.station)
+        let i = self.bench.station;
+        !self.bench.take_only && (self.e_stop_holds(i) || self.set_up_holds(i))
     }
 
     /// Every stand this bench's tests, run, plan or card hold open.
-    fn bench_stands(&mut self) -> Vec<&mut TestStand> {
+    pub(super) fn bench_stands(&mut self) -> Vec<&mut TestStand> {
         let test = &mut self.bench.test;
         let mut v: Vec<&mut TestStand> = Vec::new();
         v.extend(test.stand.as_mut());
@@ -344,8 +346,21 @@ impl TimegrapherApp {
         !self.bench_stands().is_empty()
     }
 
+    /// A stand opened for this bench's test, run or plan: while Set Up
+    /// holds its station, opened only once Set Up closes (#3348); and
+    /// [`Self::held_if_stopped`].
+    pub(super) fn open_test_stand(
+        &self,
+        id: StandId,
+        motion: std::sync::Arc<super::stand_turn::Motion>,
+    ) -> TestStand {
+        let lent = !self.bench.take_only && self.set_up_holds(self.bench.station);
+        self.held_if_stopped(TestStand::open_as(id, self.position_names, motion, lent))
+    }
+
     /// A stand just opened for this bench: held at once while the E-STOP
-    /// holds its station, so it turns nothing before All Clear.
+    /// or Set Up holds its station, so it turns nothing before All Clear
+    /// or Set Up closes.
     pub(super) fn held_if_stopped(&self, mut s: TestStand) -> TestStand {
         if self.held_here() {
             s.hold();
@@ -356,7 +371,7 @@ impl TimegrapherApp {
     /// The E-STOP on this bench: each stand it holds open stops and is
     /// held; a test measuring pauses. The held span opens the same frame
     /// ([`Self::held_span`]).
-    fn hold_bench(&mut self) {
+    pub(super) fn hold_bench(&mut self) {
         if self.bench.take_only || self.stations[self.bench.station].stand.is_none() {
             return;
         }
@@ -393,10 +408,31 @@ impl TimegrapherApp {
     /// still to finish settles the watch at its arrival; otherwise it
     /// settles from now, with a break (Norm 247 on #3289).
     fn clear_bench(&mut self) {
-        let turning = self.bench_held_at().is_some_and(|h| h.to.is_some());
+        let turning = self.bench_turning();
+        self.release_bench();
+        self.resume_bench(turning);
+    }
+
+    /// Whether a held stand of this bench's was stopped part way through
+    /// a turn, which it finishes as it resumes.
+    pub(super) fn bench_turning(&mut self) -> bool {
+        self.bench_held_at().is_some_and(|h| h.to.is_some())
+    }
+
+    /// Let this bench's held stands go on: a turn stopped part way
+    /// finishes; one lent to Set Up is opened afresh and turns back.
+    pub(super) fn release_bench(&mut self) {
         for s in self.bench_stands() {
             s.release();
         }
+    }
+
+    /// [`Self::clear_bench`] once its stands are released, `turning` if
+    /// one was held part way through a turn. Where Set Up changed the
+    /// stand's set-up while held, the measurement held part way measures
+    /// its whole time again: the held stretch, masked, starts back where
+    /// it began (Norm 258 on #3348).
+    pub(super) fn resume_bench(&mut self, turning: bool) {
         // The card's turn goes on, and the status bar says so again.
         let going = (self.bench.test.card_turn.as_ref()).and_then(|t| t.going_to());
         let held = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
@@ -404,7 +440,12 @@ impl TimegrapherApp {
             self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
         }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
-        let from = self.bench.test.e_stop_from.take();
+        let mut from = self.bench.test.e_stop_from.take();
+        if std::mem::take(&mut self.bench.test.set_up_changed) {
+            if let (Some(n), Some(f)) = (now, from) {
+                from = Some(self.hold_whole(n).map_or(f, |w| w.min(f)));
+            }
+        }
         let mut settle = now.map_or(0.0, |n| self.owed_settle(n));
         self.mask_turn(from, now.map(|n| n + settle));
         if let (Some(from), Some(now)) = (from, now) {
@@ -418,6 +459,19 @@ impl TimegrapherApp {
         self.plan_unhold(plan_run::plan_clock(), settle);
         // The hold's open mask goes, the hold itself now masked (#3298).
         self.mask_engine();
+    }
+
+    /// Set Up changed the held stand's set-up (Norm 258 on #3348): the
+    /// test, cycled visit or timed plan step held part way measures its
+    /// whole time again. Where it began to be measured, in the take's
+    /// sound, `now` heard; none when nothing was being measured.
+    fn hold_whole(&mut self, now: f64) -> Option<f64> {
+        let test = &mut self.bench.test;
+        let guided = test.guided.as_mut().and_then(guided::Test::hold_whole);
+        let cycle = (test.reserve.as_mut()).and_then(|t| t.cycle.as_mut());
+        let cycle = cycle.and_then(|c| c.hold_whole());
+        let plan = self.plan_hold_whole(now);
+        [guided, cycle, plan].into_iter().flatten().reduce(f64::min)
     }
 
     /// At All Clear at `now`: the settle a test or cycled visit held part
@@ -600,9 +654,15 @@ impl TimegrapherApp {
             e.open = false;
         }
         applog::info(&format!("All Clear: {} stands resume", go.len()));
+        // One lent to Set Up under the hold turns back first (#3348).
+        let go: Vec<usize> = (go.into_iter())
+            .filter(|&i| !self.all_clear_after_set_up(i))
+            .collect();
         for b in 0..self.bench_count() {
             self.with_bench(b, |a| {
-                if !a.bench.take_only && go.contains(&a.bench.station) {
+                let i = a.bench.station;
+                // Set Up still holds it: it resumes as Set Up closes.
+                if !a.bench.take_only && go.contains(&i) && !a.set_up_holds(i) {
                     a.clear_bench();
                 }
             });

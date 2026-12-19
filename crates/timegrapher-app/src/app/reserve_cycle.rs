@@ -371,8 +371,7 @@ impl TimegrapherApp {
         ));
         self.card_turn_stops();
         let motion = self.stand_motion(&id);
-        let mut stand =
-            self.held_if_stopped(stand_turn::TestStand::open(id, self.position_names, motion));
+        let mut stand = self.open_test_stand(id, motion);
         stand.turn(first.into());
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.first_turn = Position::of_core(first);

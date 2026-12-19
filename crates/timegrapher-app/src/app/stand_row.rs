@@ -6,7 +6,8 @@
 //! a look takes a moment, so it runs on a thread of its own.
 //!
 //! Until a look, the page only lists the ports, to say whether the stands
-//! the stations keep are connected. A station listening isn't moved.
+//! the stations keep are connected. Set Up on a station that listens
+//! holds its stand while the take goes on (#3348, `set_up_hold.rs`).
 
 use super::stand_find::Finds;
 use super::stand_pairing::Pairing;
@@ -36,6 +37,11 @@ pub(crate) struct Stands {
     /// The station whose stand the person said doesn't match its
     /// drawing: Set Up opens on it at Match once it stops listening.
     pub(super) set_up_again: Option<usize>,
+    /// Set Up holding its station's stand while the take goes on (#3348).
+    pub(super) hold: Option<super::set_up_hold::SetUpHold>,
+    /// A stand's set-up as kept now ([`super::set_up_hold::kept`]),
+    /// another in tests.
+    pub(super) kept: fn(&StandId) -> Option<String>,
     /// Each station's stand drawn at 6 down on its card in Settings
     /// (#3240), by the station's place; made when first drawn.
     pub(super) card_drawings: Vec<Option<super::stand_drawing::StandDrawing>>,
@@ -70,6 +76,8 @@ impl Default for Stands {
             find: Finds::default(),
             pairing: Pairing::default(),
             set_up_again: None,
+            hold: None,
+            kept: super::set_up_hold::kept,
             card_drawings: Vec::new(),
             pane_drawing: None,
             pane_pose: None,
@@ -88,11 +96,6 @@ const STAND_MENU_W: f32 = 200.0;
 const STAND_HINT: &str =
     "The motorised stand this station's watch sits on, if it has one. A stand another station \
      has is greyed out. Find Stands, below, pairs them for you.";
-
-/// Why a stand isn't moved while its station listens: said under the row
-/// and on the greyed buttons.
-pub(super) const LISTENING: &str =
-    "Stop Listen first: a stand doesn't move while its station listens";
 
 /// Set Up's hint; `zero` is 6 Down as the user names positions.
 fn set_up_hint(zero: &str) -> String {
@@ -204,7 +207,8 @@ impl TimegrapherApp {
     }
 
     /// Why station `i`'s stand can't be moved now, if it can't: one stand
-    /// moves at a time, and a station listening isn't moved (#3030).
+    /// moves at a time. Set Up on a station that listens holds its stand
+    /// while the take goes on (#3348).
     pub(super) fn stand_move_refused(&self, i: usize) -> Refusal {
         let found =
             (self.stations[i].stand.as_ref()).is_some_and(|id| self.found_stand(id).is_some());
@@ -213,8 +217,6 @@ impl TimegrapherApp {
         } else if self.e_stop_holds(i) {
             // Nothing moves a held stand until All Clear (#3293).
             Some(HELD_FIRST.into())
-        } else if self.station_listening(i) {
-            Some(LISTENING.into())
         } else if let Some(w) = self.card_turning_words() {
             Some(w.into())
         } else if self.stands.setup.is_some() {
@@ -257,21 +259,15 @@ impl TimegrapherApp {
         if self.stands.finding.is_some() {
             return ("Looking for stands…".into(), false);
         }
-        let set_up = match self.found_stand(id) {
-            Some(s) if !s.set_up => "Not set up yet.".to_string(),
+        match self.found_stand(id) {
+            Some(s) if !s.set_up => ("Not set up yet.".to_string(), false),
             // What its Finish left out, said here, not on a screen of
             // its own (#3310).
             Some(_) => match self.stands.missed.get(id) {
-                Some(missed) => format!("Set up. {}", missed.join(" ")),
-                None => "Set up.".into(),
+                Some(missed) => (format!("Set up. {}", missed.join(" ")), false),
+                None => ("Set up.".into(), false),
             },
-            None => return (format!("Not connected: {}.", id.detail()), true),
-        };
-        // While the station listens, Set Up… is greyed: why is said here,
-        // not only on a hover (#3216).
-        match self.station_listening(i) {
-            true => (format!("{set_up} {LISTENING}."), false),
-            false => (set_up, false),
+            None => (format!("Not connected: {}.", id.detail()), true),
         }
     }
 

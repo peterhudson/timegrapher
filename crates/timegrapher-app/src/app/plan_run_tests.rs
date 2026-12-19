@@ -2329,6 +2329,102 @@ fn a_plan_on_an_unticked_stand_waits_until_it_is_resumed() {
     b.until(end, "the hold ended", step_kept);
 }
 
+/// Set Up… pressed at `at` on the plan's station while it listens
+/// (#3348): the stand is lent, Set Up opens, and the frame's start opens
+/// the held span.
+fn set_up_at(b: &mut Bench, at: f64) -> egui::Context {
+    CLOCK.with(|c| c.set(Some(at)));
+    crate::app::set_up_hold::tests::connected(&mut b.app);
+    let ctx = egui::Context::default();
+    b.app.set_up_stand(&ctx, 0);
+    let began = std::time::Instant::now();
+    while b.app.stands.setup.is_none() {
+        assert!(began.elapsed().as_secs() < 5, "Set Up never opened");
+        b.app.set_up_hold_follow(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    b.app.e_stop_if_pressed();
+    ctx
+}
+
+/// Set Up closed at `at`: once the stand has turned back, when the settle
+/// after it is over.
+fn set_up_closed_at(b: &mut Bench, ctx: &egui::Context, at: f64) -> f64 {
+    CLOCK.with(|c| c.set(Some(at)));
+    b.app.stands.setup = None;
+    let began = std::time::Instant::now();
+    while b.app.stands.hold.is_some() {
+        assert!(began.elapsed().as_secs() < 5, "never turned back");
+        b.app.set_up_hold_follow(ctx);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    at + b.app.bench.session.settle_len()
+}
+
+/// Norm 258's test 3 on #3348: a Hold for an hour that Set Up held 5 min
+/// with the stand's set-up unchanged gets that time and the settle after
+/// back, as for the E-STOP (Norm 245's test 1). Changed, the step measures
+/// its whole hour again from that settle.
+#[test]
+fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
+    use crate::app::set_up_hold::tests::KEPT;
+    for changed in [false, true] {
+        let tag = format!("set-up-hold-{changed}");
+        let mut b = bench(&tag, &[an_hour_held()]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "listening in CL", |a| a.running());
+        let pressed = T0 + 0.25 * H;
+        let before = row_words(&b, pressed);
+        let ctx = set_up_at(&mut b, pressed);
+        assert!(b.run().holding(), "noted in the run");
+        assert!(b.app.e_stop.is_none(), "no E-STOP chip");
+        b.app.plan_tick_at(T0 + 2.0 * H);
+        assert!(b.app.running(), "held, its time doesn't run out");
+        if changed {
+            KEPT.with(|k| *k.borrow_mut() = Some("zero 2059".into()));
+        }
+        let settled = set_up_closed_at(&mut b, &ctx, pressed + 300.0);
+        assert!(!b.run().holding());
+        let end = match changed {
+            false => {
+                assert_eq!(row_words(&b, settled), before);
+                T0 + H + (settled - pressed)
+            }
+            true => settled + H,
+        };
+        b.app.plan_tick_at(end - 1.0);
+        assert!(b.app.running(), "still owed");
+        b.until(end, "the hold ended", step_kept);
+    }
+}
+
+/// Norm 258's test 5 on #3348: the watch stops while Set Up holds the
+/// stand. The run-down ends at the stop heard, and the plan ends.
+#[test]
+fn a_run_down_ends_when_the_watch_stops_during_set_up() {
+    let mut b = bench("set-up-run-down", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    let _ctx = set_up_at(&mut b, T0 + 40.0);
+    let turns = b.turns().len();
+    hear_run(&mut b, 1, 700, T0 + 40.0);
+    b.until_within(T0 + 800.0, "the run-down kept its take", 120, step_kept);
+    let step = &b.run().steps[0];
+    assert!(step.watch_stopped);
+    let unix = |s: &Option<String>| {
+        timegrapher_core::full_wind::unix_of_utc(s.as_deref().unwrap()).unwrap()
+    };
+    let waited = unix(&step.ended) - unix(&step.last_beat);
+    assert!(
+        (waited - core_reserve::STOP_AFTER_S).abs() < 5.0,
+        "the last beat {waited} s before the end"
+    );
+    assert!(!b.app.plan_running_at(T0 + 800.0), "the plan ended");
+    assert_eq!(b.turns().len(), turns, "no turn during Set Up");
+}
+
 /// Norm 245's test 3 on #3285: the watch stops while the stand is held.
 /// The run-down ends at the stop heard, the plan ends, and the stand
 /// stays held, turned no more.
