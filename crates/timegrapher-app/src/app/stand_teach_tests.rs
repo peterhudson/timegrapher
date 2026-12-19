@@ -132,8 +132,44 @@ fn finish_keeps_them_and_names_what_isnt_taught() {
     let missed = vec!["CH isn't taught, so the stand can't turn the watch to it.".to_string()];
     answer.send(Answer::Finished(Ok(missed.clone()))).unwrap();
     s.poll();
-    assert_eq!(s.step, Step::Finished);
-    assert_eq!(s.missed, missed);
+    assert_eq!(s.finished, Some(missed));
+}
+
+/// A taught stand's Finish closes Set Up, the stand kept set up, and the
+/// positions it left out are said once, under the station card's Stand
+/// row (Hugh 205 on #3310); finished again with none left out, the row
+/// says "Set up." alone.
+#[test]
+fn a_taught_finish_closes_and_the_card_names_what_isnt_taught() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id: StandId = serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(id.clone());
+    app.stands.found = Some(Found {
+        stands: vec![FoundStand {
+            id: id.clone(),
+            name: "Stand 1".into(),
+            detail: String::new(),
+            set_up: false,
+        }],
+        ..Default::default()
+    });
+    let missed = "CH isn't taught, so the stand can't turn the watch to it.";
+    for (left_out, caption) in [
+        (vec![missed.to_string()], format!("Set up. {missed}")),
+        (Vec::new(), "Set up.".to_string()),
+    ] {
+        let (mut s, _asked, answer) = at_teach();
+        s.id = Some(id.clone());
+        s.ask(Ask::FinishTaught(PositionNames::HourUp), Busy::Finishing);
+        answer.send(Answer::Finished(Ok(left_out))).unwrap();
+        app.stands.setup = Some(s);
+        let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+        assert!(app.stands.setup.is_none(), "Finish closes Set Up");
+        let row = &app.stands.found.as_ref().unwrap().stands[0];
+        assert!(row.set_up, "set up, not left as being taught");
+        assert_eq!(app.stand_caption(0), (caption, false));
+    }
 }
 
 /// The texts one frame of the sheet draws, in a window `size` big.

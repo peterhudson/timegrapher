@@ -1,7 +1,8 @@
 //! Set Up's Try It step and after, the test standing in for its stand's
 //! thread: Try It's drawing starts from its own view and its words name
 //! where it turns in the user's names; a stand outside its limits is
-//! jogged back before Which Motor; Finish marks the stand set up.
+//! jogged back before Which Motor; Finish marks the stand set up and
+//! closes Set Up.
 
 use super::*;
 use crate::app::tests::themed;
@@ -106,23 +107,14 @@ fn sim_stand(n: usize) -> StandId {
     .unwrap()
 }
 
-/// Where `words` are drawn in `out`.
-fn spot(out: &egui::FullOutput, words: &str) -> egui::Pos2 {
-    out.shapes
-        .iter()
-        .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == words => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("{words} is drawn"))
-}
-
+/// Yes, the Same Way finishes and closes Set Up: no screen of its own;
+/// the station card says the stand is set up, and what its limits miss
+/// under the Stand row (Hugh 205 on #3310).
 #[test]
-fn finish_marks_the_stand_set_up_and_says_what_its_limits_miss() {
+fn yes_closes_set_up_and_the_card_says_set_up_and_what_its_limits_miss() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
     let stand = |n| FoundStand {
         id: sim_stand(n),
         name: format!("Stand {n}"),
@@ -142,14 +134,8 @@ fn finish_marks_the_stand_set_up_and_says_what_its_limits_miss() {
         .unwrap();
     app.stands.setup = Some(s);
     let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
-    let out = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
-    spot(&out, "This stand is set up.");
-    spot(&out, missed);
-    let s = app.stands.setup.as_ref().expect("still open");
-    assert_eq!(
-        (s.step, s.missed.clone()),
-        (Step::Finished, vec![missed.to_string()])
-    );
+    assert!(app.stands.setup.is_none(), "Set Up closes at once");
+    assert_eq!(app.stand_caption(0), (format!("Set up. {missed}"), false));
     let set_up: Vec<bool> = app
         .stands
         .found
@@ -177,10 +163,6 @@ fn finishing_set_up_makes_the_stand_pane_read_its_pose_again() {
     answer.send(Answer::Finished(Ok(Vec::new()))).unwrap();
     app.stands.setup = Some(s);
     let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
-    let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
-    assert_eq!(
-        app.stands.setup.as_ref().map(|s| s.step),
-        Some(Step::Finished)
-    );
+    assert!(app.stands.setup.is_none());
     assert!(app.stands.pane_pose.is_none(), "{:?}", app.stands.pane_pose);
 }
