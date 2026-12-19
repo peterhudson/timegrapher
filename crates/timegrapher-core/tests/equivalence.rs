@@ -536,10 +536,11 @@ fn nh35_reads_alike(
 /// the pick to the end, every second, live's 10 s amplitude reads 250° to
 /// 290° and is the opened take's with the same break and mask, within the
 /// regress margin; and once the template is built again live's breaks
-/// hold the pick. Just after the takeover live's own newest windows can
+/// hold the pick. A 10 s window reaching back across the takeover can
 /// part from the opened take's by more, with no pick too (1.8° at 65.25 s
-/// at main e25774a): there the pick changes nothing, so the reading is
-/// live's without a pick. Runs where `TIMEGRAPHER_CORPUS` is set.
+/// at main e25774a: the copy's windows are on its own grid): there only,
+/// the pick changes nothing, so the reading is live's without a pick
+/// (Norm 253 on #3325). Runs where `TIMEGRAPHER_CORPUS` is set.
 #[test]
 fn a_pick_before_the_template_is_built_again_reads_as_the_opened_take() {
     for path in corpus_takes(&["nh35_DU_34s"]) {
@@ -549,7 +550,8 @@ fn a_pick_before_the_template_is_built_again_reads_as_the_opened_take() {
         let mut scfg = StreamConfig::default();
         scfg.analysis.amplitude.lift_deg = 53.0;
         let log = analyze_samples(&samples, rate, &scfg);
-        let unpicked = picked_live(&samples, rate, None).1;
+        let (bare_live, unpicked) = picked_live(&samples, rate, None);
+        let bare_switch = bare_live.template_switch_s().expect("taken over unpicked");
         for pick_s in [20.0, 55.0] {
             let what = format!("{} picked at {pick_s} s", path.display());
             let (live, shown) = picked_live(&samples, rate, Some(pick_s));
@@ -565,12 +567,19 @@ fn a_pick_before_the_template_is_built_again_reads_as_the_opened_take() {
             opened.set_masked(&[(p, p + 2.0)]);
             let shown: Vec<_> = shown.into_iter().filter(|s| s.0 >= p + 12.0).collect();
             assert!(shown.len() > 30, "{what}: {} readings", shown.len());
+            let mut fallbacks = Vec::new();
             for (end, amp) in shown {
                 let what = format!("{what}, to {end:.2} s");
                 let o = opened.reading_at(end, 10.0).amplitude_deg;
+                // Only a 10 s window reaching back across the takeover may
+                // fall back to live's reading without a pick (Norm 253).
+                let across = end >= bare_switch && end - 10.0 < bare_switch;
                 let bare = unpicked.iter().find(|u| u.0 == end).and_then(|u| u.1);
                 let want = match close("amplitude", bare, o, AMPLITUDE) {
-                    Err(_) if bare.is_some() => bare,
+                    Err(_) if across && bare.is_some() => {
+                        fallbacks.push(end);
+                        bare
+                    }
                     _ => o,
                 };
                 assert_none(
@@ -584,6 +593,13 @@ fn a_pick_before_the_template_is_built_again_reads_as_the_opened_take() {
                     assert!((250.0..290.0).contains(&amp), "{what}: {amp}°");
                 }
             }
+            assert!(
+                fallbacks
+                    .iter()
+                    .all(|&e| e >= bare_switch && e - 10.0 < bare_switch),
+                "{what}: fell back at {fallbacks:?}, taken over at {bare_switch}"
+            );
+            eprintln!("{what}: fell back to live unpicked at {fallbacks:?}");
             let switch = live.template_switch_s();
             assert!(
                 switch.is_some_and(|s| s > p),
