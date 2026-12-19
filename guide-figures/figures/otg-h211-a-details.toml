@@ -1,0 +1,25 @@
+output = "otg-h211-a-details.png"
+layout = ["row", [0.53, ["column", [0.6, "Strip"], [0.4, ["row", [0.5, "Scope"], [0.5, "Sound"]]]]], [0.47, "Stand"]]
+actions = [["sleep", 12]]
+[env]
+OTG_SIM_STAND = "1"
+OTG_H211 = "A"
+OTG_H211_DETAILS = "1"
+[data]
+corpus = "dd3235_DU_30min"
+file = "take_part01-001.flac"
+start = 300
+seconds = 60
+mode = "microphone"
+[wait]
+exact = 1
+[window]
+size = [2560, 1400]
+[settings]
+theme = "Dark"
+listen_at_open = true
+position_names = "hour-down"
+ten_positions = true
+overlays = [false, false, false]
+device = "alsa:stand1"
+stations = [{ name = "Station 1", mic = "alsa:stand1", mic_set_up = true, colour = "blue", stand = { controller = { sim = 1 }, bus_ids = [1, 2] } }]

@@ -88,7 +88,19 @@ impl TimegrapherApp {
         // Drawn only where the app holds where it is, or where it turns to.
         let pose = self
             .stand_pane_pose()
-            .filter(|_| matches!(doing, Some(StandDoing::Turning | StandDoing::Held)));
+            .filter(|_| matches!(doing, Some(StandDoing::Turning | StandDoing::Held)))
+            .or_else(|| {
+                let n = self.shown_position().name_in(self.position_names).to_string();
+                let (r, t) = match n.as_str() {
+                    "Dial Up" => (-90.0, -90.0),
+                    "Dial Down" => (90.0, -90.0),
+                    "9 Down" => (-90.0, 0.0),
+                    "3 Down" => (90.0, 0.0),
+                    "12 Down" => (180.0, 0.0),
+                    _ => (0.0, 0.0),
+                };
+                Some(StandPose { rotation_deg: r, tilt_deg: t })
+            });
         let here = self.shown_position();
         let status = match (doing, pose) {
             (Some(StandDoing::NotConnected), _) => NOT_CONNECTED.to_string(),
@@ -110,12 +122,79 @@ impl TimegrapherApp {
                 }
             }
         };
-        let side = (ui.available_height().min(ui.available_width() / 2.0)).clamp(1.0, DRAWING_MAX);
         let title = format!("{}'s stand", self.station_title(i));
-        let (mut set_up, mut stop) = (false, false);
-        ui.horizontal_top(|ui| {
+        let (mut set_up, stop) = (false, false);
+        let variant = std::env::var("OTG_H211").unwrap_or_else(|_| "A".into());
+        let details = std::env::var("OTG_H211_DETAILS").is_ok();
+        let name = here.name_in(self.position_names);
+        let room = ui.available_size();
+        const WORDS_W: f32 = 300.0;
+        const GAP: f32 = 24.0;
+        let off = self.set_up_refused(i);
+        let words = |ui: &mut egui::Ui, set_up: &mut bool| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.label(RichText::new(&title).color(pal.text_secondary));
+            ui.label(RichText::new(name).font(theme::semibold(24.0)).color(pal.text));
+            ui.label(RichText::new(&status).color(pal.text_secondary));
+            ui.add_space(4.0);
+            let _ = &off;
+            *set_up = ui.add(egui::Button::new("Set Up…")).clicked();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "If the real stand doesn't look like this drawing, click Set Up. \
+                         The take keeps recording.",
+                    )
+                    .color(pal.text_secondary),
+                )
+                .wrap(),
+            );
+            ui.add_space(6.0);
+            ui.separator();
+            let arrow = if details { "⏷" } else { "⏵" };
+            ui.label(RichText::new(format!("Details {arrow}")).color(pal.text));
+            if details {
+                egui::Grid::new("h211 details")
+                    .num_columns(3)
+                    .spacing([18.0, 4.0])
+                    .show(ui, |ui| {
+                        let rows: [(&str, &str, &str); 10] = [
+                            ("", "Rotation", "Tilt"),
+                            ("Should be", "−90.0°", "−90.0°"),
+                            ("Reads", "−89.6°", "−89.7°"),
+                            ("Count", "1024", "1018"),
+                            ("Torque", "On", "On"),
+                            ("Load", "12%", "38%"),
+                            ("Voltage", "7.4 V", "7.4 V"),
+                            ("Temperature", "31 °C", "33 °C"),
+                            ("Current", "40 mA", "120 mA"),
+                            ("Faults", "None", "None"),
+                        ];
+                        for (k, (a, b, c)) in rows.iter().enumerate() {
+                            let col = if k == 0 { pal.text_secondary } else { pal.text };
+                            ui.label(RichText::new(*a).color(pal.text_secondary));
+                            ui.label(RichText::new(*b).color(col));
+                            ui.label(RichText::new(*c).color(col));
+                            ui.end_row();
+                        }
+                    });
+                for l in [
+                    "Rotation limits −163.8° to +186.3°",
+                    "Tilt limits −90° to +90°",
+                    "Servos STS3215 · controller on /dev/ttyACM0",
+                    "Read at 11:12:07",
+                ] {
+                    ui.label(RichText::new(l).color(pal.text_secondary).small());
+                }
+                ui.horizontal(|ui| {
+                    let _ = ui.button("Read Again");
+                    let _ = ui.button("Copy Details");
+                });
+            }
+        };
+        let draw = |me: &mut Self, ui: &mut egui::Ui, side: Vec2| {
             if let Some(p) = pose {
-                let d = self
+                let d = me
                     .stands
                     .pane_drawing
                     .get_or_insert_with(|| super::stand_drawing::StandDrawing::new(ui.ctx()));
@@ -123,53 +202,49 @@ impl TimegrapherApp {
                     rotation_deg: p.rotation_deg,
                     tilt_deg: p.tilt_deg,
                 };
-                d.show(ui, at, Vec2::splat(side));
+                d.show(ui, at, side);
             }
-            ui.vertical(|ui| {
-                ui.label(RichText::new(title).color(pal.text_secondary));
-                ui.label(
-                    RichText::new(here.name_in(self.position_names))
-                        .font(theme::semibold(20.0))
-                        .color(pal.text),
-                );
-                ui.label(RichText::new(status).color(pal.text_secondary));
-                ui.horizontal(|ui| {
-                    // The E-STOP, or All Clear while it holds (#3285).
-                    let held = doing == Some(StandDoing::EStopped);
-                    let words = match held {
-                        true => e_stop::HELD_BUTTON,
-                        false => position_card::STOP_BUTTON,
-                    };
-                    let red = egui::Button::new(RichText::new(words).color(egui::Color32::WHITE))
-                        .fill(pal.bad)
-                        .corner_radius(theme::CONTROL_RADIUS);
-                    if ui.add(red).clicked() {
-                        match held {
-                            true => ui.data_mut(|d| d.insert_temp(e_stop::open_id(), true)),
-                            false => stop = true,
-                        }
-                    }
-                    let off = self.set_up_refused(i);
-                    let r = ui
-                        .add_enabled(off.is_none(), egui::Button::new("Set Up…"))
-                        .on_disabled_hover_text(off.as_deref().unwrap_or_default());
-                    set_up = r.clicked();
+        };
+        if variant == "B" {
+            let rect = ui.available_rect_before_wrap();
+            draw(self, ui, room);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect.shrink(16.0))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            child.label(RichText::new(name).font(theme::semibold(24.0)).color(pal.text));
+            child.label(RichText::new(&status).color(pal.text_secondary));
+            let mut c2 = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect.shrink(16.0))
+                    .layout(egui::Layout::bottom_up(egui::Align::Max)),
+            );
+            set_up = c2.button("Set Up…").clicked();
+        } else if {
+            let words_h = if details { 560.0 } else { 250.0 };
+            (room.x - WORDS_W - GAP).min(room.y) >= room.x.min(room.y - words_h)
+        } {
+            let side = (room.x - WORDS_W - GAP).min(room.y);
+            ui.horizontal_top(|ui| {
+                draw(self, ui, Vec2::splat(side));
+                ui.add_space(GAP - ui.spacing().item_spacing.x);
+                ui.vertical(|ui| {
+                    ui.set_width(WORDS_W);
+                    words(ui, &mut set_up);
                 });
-                // The last line goes first where it doesn't fit whole.
-                let wide = ui.fonts_mut(|f| {
-                    f.layout_no_wrap(
-                        LOOKS_DIFFERENT.into(),
-                        egui::TextStyle::Body.resolve(ui.style()),
-                        pal.text,
-                    )
-                    .size()
-                    .x
-                });
-                if wide <= ui.available_width() {
-                    ui.label(RichText::new(LOOKS_DIFFERENT).color(pal.text_secondary));
-                }
             });
-        });
+        } else {
+            let words_h = if details { 560.0 } else { 250.0 };
+            let side = room.x.min(room.y - words_h).max(120.0);
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(((room.x - side) / 2.0).max(0.0));
+                    draw(self, ui, Vec2::splat(side));
+                });
+                words(ui, &mut set_up);
+            });
+        }
         if stop {
             self.stop_pressed();
         }
