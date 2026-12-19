@@ -376,6 +376,18 @@ fn a_visit_held_while_set_up_changed_the_stand_measures_it_all_again() {
     assert_eq!(c.next(&heard(120.1), 120.1, 0.2), Next::Turn(dd));
     assert_eq!(measured(c.visits(), 120.0), [(60.0, 120.0)]);
     assert_eq!(c.position_at(20.0), None, "nothing before the hold named");
+    // An E-STOP in the visit first (20 s, settled to 30 s), then a Set Up
+    // at 40 s that changed the stand, settled to 70 s: the earlier hold
+    // folds in, and the visit measures 60 s from 70 s (Vernon 388).
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    c.hold(20.0);
+    c.unhold(30.0);
+    c.hold(40.0);
+    assert_eq!(c.hold_whole(), Some(10.0));
+    c.unhold(70.0);
+    assert_eq!(measured(c.visits(), 100.0), [(70.0, 100.0)]);
+    assert_eq!(c.next(&heard(125.0), 125.0, 0.2), Next::Stay);
+    assert_eq!(c.next(&heard(130.1), 130.1, 0.2), Next::Turn(dd));
     // Held in its settle, nothing was measured: nothing changes.
     let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
     c.hold(5.0);

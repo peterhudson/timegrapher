@@ -168,8 +168,11 @@ impl Cycle {
     /// position. That second, if the visit had begun to be measured.
     pub fn hold_whole(&mut self) -> Option<f64> {
         let held = self.holding?;
-        let from = self.visits.last()?.measure_from_s;
+        let v = self.visits.last_mut()?;
+        let from = v.measure_from_s;
         (from < held).then(|| {
+            // Earlier holds in the visit fold into this one (Vernon 388).
+            v.held.retain(|&(a, _)| a < from);
             self.holding = Some(from);
             from
         })
