@@ -36,6 +36,9 @@ pub const HEARD_HOLD_S: f64 = 1.5;
 /// beat (one at 14,400 bph and up) and the median is its beats' level,
 /// not the quiet between.
 pub const PEAK_S: f64 = 0.5;
+/// A card whose microphone failed to open tries it again after this
+/// long, seconds, while its page is open (#3306).
+pub const RETRY_S: f64 = 2.0;
 
 /// The sound kept to read the beat again at once when the filter is
 /// turned off, seconds: the live engine's first window of beats and the

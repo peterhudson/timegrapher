@@ -60,13 +60,14 @@ impl CardScopes {
 }
 
 /// One card's live view: its microphone, what it read, and the input it
-/// opened itself, or why that failed.
+/// opened itself, or why that last failed and when.
 pub(super) struct CardScope {
     mic: String,
     scope: Option<Scope>,
     own: Option<Capture>,
     opening: Option<recording::inputs::OpenAway>,
     fault: Option<String>,
+    failed_at: Option<std::time::Instant>,
 }
 
 impl CardScope {
@@ -77,7 +78,22 @@ impl CardScope {
             own: None,
             opening: None,
             fault: None,
+            failed_at: None,
         }
+    }
+
+    /// Station `i`'s card failed to listen with `e`: kept to show and to
+    /// try again after [`station_scope::RETRY_S`], logged once while the
+    /// same error repeats.
+    fn failed(&mut self, i: usize, e: String) {
+        if self.fault.as_ref() != Some(&e) {
+            applog::warn(&format!(
+                "Station {}'s card couldn't listen on {}: {e}",
+                i + 1,
+                self.mic
+            ));
+        }
+        (self.fault, self.failed_at) = (Some(e), Some(std::time::Instant::now()));
     }
 
     /// Take in `x` at `rate`: a scope made afresh at a new rate.
@@ -155,17 +171,23 @@ impl TimegrapherApp {
             s.set_whine(whine_on);
         }
         if by_bench {
-            (card.own, card.opening) = (None, None);
+            // Its bench's listen is the newer fact (Vernon 370 on #3313).
+            (card.own, card.opening, card.fault, card.failed_at) = (None, None, None, None);
             return;
         }
-        if card.own.is_none() && card.opening.is_none() && card.fault.is_none() {
+        // A failed open is tried again every RETRY_S while the page is
+        // open: what held the input may have let it go (#3306).
+        let due = card
+            .failed_at
+            .is_none_or(|t| t.elapsed().as_secs_f64() >= station_scope::RETRY_S);
+        if card.own.is_none() && card.opening.is_none() && due {
             card.opening = Some(opener(&mic));
         }
         if let Some(done) = card.opening.as_ref().and_then(Away::answer) {
             card.opening = None;
             match done.and_then(|r| r) {
-                Ok(c) => card.own = Some(c),
-                Err(e) => card.fault = Some(e),
+                Ok(c) => (card.own, card.fault, card.failed_at) = (Some(c), None, None),
+                Err(e) => card.failed(i, e),
             }
         }
         let mut heard = Vec::new();
@@ -173,7 +195,8 @@ impl TimegrapherApp {
             match c.rx.try_recv() {
                 Ok(capture::Event::Audio(b)) => heard.push((c.sample_rate, b.samples)),
                 Ok(capture::Event::Error(e)) => {
-                    (card.own, card.fault) = (None, Some(e));
+                    card.own = None;
+                    card.failed(i, e);
                 }
                 Ok(capture::Event::End) | Err(TryRecvError::Disconnected) => card.own = None,
                 Ok(_) => {}
