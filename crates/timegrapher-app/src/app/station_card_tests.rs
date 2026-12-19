@@ -892,3 +892,52 @@ fn a_card_header_paints_its_icon_in_the_text_colour() {
         "{drawn:?}"
     );
 }
+
+/// The Settings sheet's outer rect, the last frame drawn.
+fn sheet_rect(ctx: &egui::Context) -> egui::Rect {
+    ctx.memory(|m| m.area_rect(egui::Id::new("settings")))
+        .expect("the Settings sheet is drawn")
+}
+
+/// The sheet is the same size on every tab (#3335): one station, three,
+/// a paired stand, and an Input Level whose value is long ("7/16 (+10.4
+/// dB)", as ALSA words it), at 2560, 1000 and 800 wide. That value stays
+/// inside the sheet's room: it pushed its card, and the sheet, wider.
+#[test]
+fn the_sheet_is_the_same_size_on_every_tab() {
+    use crate::app::stand_row::tests::sim_stand;
+    const LONG: &str = "7/16 (+10.4 dB)";
+    for (n, stand) in [(1, false), (3, false), (3, true)] {
+        let ctx = themed();
+        let mut app = three();
+        for _ in 1..n {
+            app.add_station();
+        }
+        if stand {
+            app.stations[0].stand = Some(sim_stand(1));
+        }
+        level_read(&mut app.bench.recording.meter, "coreaudio:a", 44.0);
+        app.bench.recording.meter.gain_state.as_mut().unwrap().text = LONG.into();
+        for (w, h) in [(2560.0, 1383.0), (1000.0, 700.0), (800.0, 600.0)] {
+            let mut sheets = Vec::new();
+            for tab in [Tab::General, Tab::Stations, Tab::Calibres, Tab::TestPlans] {
+                app.settings_tab = Some(tab);
+                let out = settled(&mut app, &ctx, w, h);
+                let sheet = sheet_rect(&ctx);
+                sheets.push((tab, sheet));
+                if tab == Tab::Stations {
+                    let room = sheet.shrink(20.0);
+                    let value = placed(&out, LONG);
+                    assert!(
+                        value.len() == 1 && room.contains_rect(value[0]),
+                        "{n} stations, stand {stand}, {w} wide: {value:?} out of {room:?}"
+                    );
+                }
+            }
+            assert!(
+                sheets.iter().all(|(_, r)| *r == sheets[0].1),
+                "{n} stations, stand {stand}, {w} wide: {sheets:?}"
+            );
+        }
+    }
+}
