@@ -443,13 +443,29 @@ impl Session {
     /// the settling marked since `from` goes, the turn being masked
     /// instead, and the watch settles from `at` (#3265).
     pub fn settle_after_turn(&mut self, from: f64, at: f64) {
-        let turn =
-            |e: &Event| matches!(e, Event::Settle { from_s, .. } if (from..at).contains(from_s));
-        self.events.retain(|e| !turn(e));
-        if let Some(r) = self.recorded.as_mut() {
-            r.retain(|e| !turn(e));
-        }
+        self.unsettle(from, at);
         self.start_settle(at);
+    }
+
+    /// The settling marked from `from` up to `at` goes: a stretch masked
+    /// instead, a turn's or an E-STOP's hold, needs none of its own, and
+    /// one left after a hold the take stopped in would make the time read
+    /// before it the position's settling (#3305).
+    pub fn unsettle(&mut self, from: f64, at: f64) {
+        let gone =
+            |e: &Event| matches!(e, Event::Settle { from_s, .. } if (from..at).contains(from_s));
+        self.events.retain(|e| !gone(e));
+        if let Some(r) = self.recorded.as_mut() {
+            r.retain(|e| !gone(e));
+        }
+        // The settling under way went with it: none is under way now
+        // (Vernon 379 on #3328).
+        if self
+            .settle_to
+            .is_some_and(|t| !self.settles().iter().any(|s| s.1 == t))
+        {
+            self.settle_to = None;
+        }
     }
 
     /// Start the settling at `t`.
