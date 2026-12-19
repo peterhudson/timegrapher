@@ -261,7 +261,7 @@ fn run(
             Ask::Show(bus_id) => Answer::Shown(s.show(bus_id)),
             Ask::KeepMotors(a) => Answer::Done(s.keep_motors(a)),
             Ask::Hold { role, step_deg } => Answer::Done(s.hold_seen(role, step_deg, &stop, seen)),
-            Ask::ToDrawing => Answer::Done(s.to_drawing(Arc::clone(&stop)).map(|_| ())),
+            Ask::ToDrawing => Answer::Done(s.turn_to_drawing(Arc::clone(&stop)).map(|_| ())),
             Ask::Match => Answer::Done(s.matched()),
             Ask::Try(n) => {
                 let pose = setup::try_poses()[n.min(setup::TRY_MOVES - 1)];
@@ -418,7 +418,7 @@ impl StandSetup {
                 }
                 Answer::Copied(Ok(_)) => {
                     self.copied = self.twin.clone();
-                    self.to_match();
+                    self.on_to_match();
                 }
                 Answer::Shown(Ok(way)) => {
                     if let Step::WhichMotor(n) = self.step {
@@ -473,7 +473,7 @@ impl StandSetup {
             Some(Busy::Keeping) if self.differently => {
                 self.ask(Ask::BuiltDifferently, Busy::Starting)
             }
-            Some(Busy::Keeping) => self.to_match(),
+            Some(Busy::Keeping) => self.on_to_match(),
             Some(Busy::Starting) => self.step = Step::Teach,
             Some(Busy::Matching) => self.try_it(0),
             // Stopped (Space or the E-STOP), it asks at once.
@@ -494,8 +494,8 @@ impl StandSetup {
     /// first, the pose Match draws, so a stand a take left elsewhere isn't
     /// kept as its zeros there (Hugh 211 on #3357); It Looks Like This
     /// waits for it. Core says whether it is known
-    /// ([`SetUp::to_drawing`]): one that isn't is matched by eye.
-    fn to_match(&mut self) {
+    /// ([`SetUp::turn_to_drawing`]): one that isn't is matched by eye.
+    fn on_to_match(&mut self) {
         self.step = Step::Match;
         self.stop.store(false, Ordering::Relaxed);
         self.ask(Ask::ToDrawing, Busy::Turning);

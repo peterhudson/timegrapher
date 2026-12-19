@@ -647,7 +647,7 @@ impl SetUp {
     /// turned: a stand whose position isn't known isn't turned, and is
     /// matched by eye as before. A turn that fails loses the app's track
     /// of the stand, so it asks again before its next turn.
-    pub fn to_drawing(&mut self, stop: Arc<AtomicBool>) -> Result<bool, String> {
+    pub fn turn_to_drawing(&mut self, stop: Arc<AtomicBool>) -> Result<bool, String> {
         let kept = self.kept().filter(|k| k.stand().is_some());
         let known = !self.changed && super::turn::confirmed(&self.id);
         let Some(kept) = kept.filter(|_| known) else {

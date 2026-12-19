@@ -1023,7 +1023,7 @@ fn match_turns_a_known_stand_to_6_down_first() {
     let (bus, mut s, _) = set_up_at(41, &p);
     let before = at(&bus, &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    assert_eq!(s.to_drawing(stop()), Ok(false));
+    assert_eq!(s.turn_to_drawing(stop()), Ok(false));
     assert_eq!(at(&bus, &p), before, "not turned");
     assert!((before[0] - 90.0).abs() < 0.1, "at 3 Down: {before:?}");
 
@@ -1038,7 +1038,7 @@ fn match_turns_a_known_stand_to_6_down_first() {
     };
     let kept_zeros = zeros(&p);
     s.keep_roles(PROTOTYPE).unwrap();
-    assert_eq!(s.to_drawing(stop()), Ok(true));
+    assert_eq!(s.turn_to_drawing(stop()), Ok(true));
     for deg in at(&bus, &p) {
         assert!(deg.abs() < 0.1, "at 6 Down: {deg}");
     }
@@ -1052,6 +1052,6 @@ fn match_turns_a_known_stand_to_6_down_first() {
     s.matched().unwrap();
     assert!(s.changed());
     let before = position(&bus, HIGH);
-    assert_eq!(s.to_drawing(stop()), Ok(false));
+    assert_eq!(s.turn_to_drawing(stop()), Ok(false));
     assert_eq!(position(&bus, HIGH), before);
 }

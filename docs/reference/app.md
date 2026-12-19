@@ -2811,7 +2811,7 @@ Like This**. Nothing is drawn on the drawing. Reaching Match on a stand
 whose position the app knows (set up, said to match its drawing since the
 app last lost track of it, and nothing kept in this Set Up yet), Set Up
 first turns it to 6 Down by the move a test's turn makes (core
-`SetUp::to_drawing`, #3357): the column says "Turning to 6 Down…" and
+`SetUp::turn_to_drawing`, #3357): the column says "Turning to 6 Down…" and
 **It Looks Like This** is greyed until it arrives, so a stand a take left
 elsewhere isn't kept as its zeros there. During a take the turn is under
 Set Up's hold, masked. Any other stand is matched by eye as before. The jog pad (#3308), the
