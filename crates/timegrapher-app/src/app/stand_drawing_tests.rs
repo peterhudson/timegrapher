@@ -625,6 +625,7 @@ fn the_base_stays_on_the_same_pixels_at_every_pose() {
     let base = |name: &str, pose: Pose| -> Vec<Option<Color32>> {
         let ask = Ask {
             pose,
+            still: false,
             view: FRONT_RIGHT,
             size: [w, h],
             ground,

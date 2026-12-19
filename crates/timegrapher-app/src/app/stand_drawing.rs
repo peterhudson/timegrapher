@@ -1244,15 +1244,27 @@ pub(crate) fn draw(
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Ask {
     pose: Pose,
+    /// Framed on the pose alone, for a picture that never moves (a
+    /// station card's, Hugh 209 on #3326), not on the whole reach.
+    still: bool,
     view: View,
     size: [usize; 2],
     ground: Ground,
 }
 
-/// The image `ask` asks for, framed on `reach` (see [`reach`]).
+/// The image `ask` asks for, framed on `reach` (see [`reach`]), or on
+/// the pose alone if it is still.
 fn image(model: &Model, reach: &[V3], ask: Ask) -> egui::ColorImage {
     let tris = scene(model, ask.pose);
-    draw(&tris, reach, ask.view, ask.size, ask.ground)
+    let own: Vec<V3>;
+    let frame = match ask.still {
+        true => {
+            own = tris.iter().flat_map(|t| t.p).collect();
+            &own
+        }
+        false => reach,
+    };
+    draw(&tris, frame, ask.view, ask.size, ask.ground)
 }
 
 /// The stand drawn on its own thread: the sheet asks for a pose, a view
@@ -1327,14 +1339,41 @@ impl StandDrawing {
         self.asked.map(|a| a.pose)
     }
 
+    /// Whether the last ask was framed on its pose alone, for tests.
+    #[cfg(test)]
+    pub(crate) fn asked_still(&self) -> Option<bool> {
+        self.asked.map(|a| a.still)
+    }
+
     /// Turn the view back to where it started, as a double click does.
     pub(crate) fn turn_home(&mut self) {
         self.view = self.home;
     }
 
-    /// The stand at `pose`, `size` points, in `ui`; dragging turns the
-    /// view, a double click turns it back.
+    /// The stand at `pose`, `size` points, in `ui`, framed on its whole
+    /// reach; dragging turns the view, a double click turns it back.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {
+        self.show_on(ui, pose, false, size)
+    }
+
+    /// [`Self::show`] for a picture whose pose never changes, framed on
+    /// that pose alone so the stand fills it (Hugh 209 on #3326).
+    pub(crate) fn show_still(
+        &mut self,
+        ui: &mut egui::Ui,
+        pose: Pose,
+        size: Vec2,
+    ) -> egui::Response {
+        self.show_on(ui, pose, true, size)
+    }
+
+    fn show_on(
+        &mut self,
+        ui: &mut egui::Ui,
+        pose: Pose,
+        still: bool,
+        size: Vec2,
+    ) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         if resp.dragged() {
             self.view = dragged(self.view, resp.drag_delta());
@@ -1347,6 +1386,7 @@ impl StandDrawing {
         let pal = crate::theme::pal(ui);
         let ask = Ask {
             pose,
+            still,
             view: self.view,
             size: [px(rect.width()), px(rect.height())],
             // Behind the desk, the desk's own colour: no far edge shows
