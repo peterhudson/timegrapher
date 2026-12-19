@@ -412,6 +412,7 @@ fn turn_held(
 /// The thread that holds the stand while its test runs. It ends when the
 /// test lets the stand go, or once a turn fails; dropping the stand
 /// switches its torque off where it is.
+#[cfg(test)]
 fn run(
     open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static,
     flags: &Flags,
@@ -424,6 +425,7 @@ fn run(
 
 /// `open` as an [`Opener`] that opens once: lent to Set Up, it can't be
 /// opened again, and says so.
+#[cfg(test)]
 fn once(open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static) -> Opener {
     let mut open = Some(open);
     Box::new(move || open.take().map_or_else(|| Err(LENT.into()), |o| o()))
@@ -657,6 +659,7 @@ impl TestStand {
 
     /// A stand opened by `open` on a thread of its own, stopped by `stop`.
     /// Lent to Set Up, it can't be opened again: it then says so.
+    #[cfg(test)]
     pub(crate) fn with(
         stop: Arc<AtomicBool>,
         motion: Arc<Motion>,
