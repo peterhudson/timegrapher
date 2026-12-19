@@ -932,6 +932,22 @@ fn the_sheet_is_the_same_size_on_every_tab() {
                         value.len() == 1 && room.contains_rect(value[0]),
                         "{n} stations, stand {stand}, {w} wide: {value:?} out of {room:?}"
                     );
+                    // The selected card's outline, round the outside of
+                    // the card, is drawn whole across: the page's clip
+                    // leaves it room either side.
+                    let (line, clip) = (out.shapes.iter())
+                        .find_map(|c| match &c.shape {
+                            egui::Shape::Rect(r) if r.stroke.width == 2.0 => {
+                                Some((r.rect.expand(2.0), c.clip_rect))
+                            }
+                            _ => None,
+                        })
+                        .expect("the selected card's outline");
+                    assert!(
+                        clip.x_range().contains(line.left())
+                            && clip.x_range().contains(line.right()),
+                        "{line:?} clipped by {clip:?}"
+                    );
                 }
             }
             assert!(
@@ -940,4 +956,30 @@ fn the_sheet_is_the_same_size_on_every_tab() {
             );
         }
     }
+}
+
+/// Input Level's slider is one length for every value that fits after it
+/// (Vernon 383 on #3343): where its value is painted, so where the slider
+/// ends, is the same for 9%, 10% and 100%. Only a longer value, such as
+/// "7/16 (+10.4 dB)", shortens it.
+#[test]
+fn the_level_slider_ends_in_one_place_for_short_values() {
+    let ctx = themed();
+    let mut app = three();
+    let mut lefts = Vec::new();
+    for pct in [9.0, 10.0, 100.0] {
+        level_read(&mut app.bench.recording.meter, "coreaudio:a", pct);
+        let out = settled(&mut app, &ctx, 2560.0, 1383.0);
+        let at = placed(&out, &format!("{pct:.0}%"));
+        assert_eq!(at.len(), 1, "{pct}%: {}", painted_text(&out));
+        lefts.push(at[0].left());
+    }
+    assert!(
+        lefts.iter().all(|x| (x - lefts[0]).abs() < 0.01),
+        "{lefts:?}"
+    );
+    app.bench.recording.meter.gain_state.as_mut().unwrap().text = "7/16 (+10.4 dB)".into();
+    let out = settled(&mut app, &ctx, 2560.0, 1383.0);
+    let long = placed(&out, "7/16 (+10.4 dB)")[0];
+    assert!(long.left() < lefts[0], "{long:?} {lefts:?}");
 }
