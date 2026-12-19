@@ -335,9 +335,10 @@ fn match_keeps_where_each_servo_reads_as_its_zero() {
 }
 
 /// Norm 258 on #3351: Set Up says whether it changed the stand from what
-/// it kept, not from the settings file, whose zero a Match recentres: a
-/// Match 1° from the last changed it, and a Set Up that only jogs and
-/// jogs back kept nothing.
+/// kept differing from what was kept before (Norm 258's ruling): the same
+/// roles kept again, or a Match again at the pose just matched, changed
+/// nothing, nor did a Set Up that only jogs and jogs back; a Match 1° from
+/// the last changed it.
 #[test]
 fn set_up_changed_the_stand_only_where_it_kept_something() {
     let p = scratch("changed");
@@ -347,24 +348,36 @@ fn set_up_changed_the_stand_only_where_it_kept_something() {
     assert!(s.changed(), "Which Motor kept the roles");
     s.matched().unwrap();
     let first = StandStore::load_from(&p).unwrap().stands[0].clone();
-    // Set Up opened again on the same stand: it jogs and jogs back.
-    let bench = Bench::over(
-        ControllerInfo {
-            port: "sim:1".into(),
-            key: key(),
-            product: None,
-            usb_ids: None,
-        },
-        Controller::new(Box::new(bus.clone())),
-        &p,
-    );
+    let reopened = |bus: &SharedSim| {
+        let bench = Bench::over(
+            ControllerInfo {
+                port: "sim:1".into(),
+                key: key(),
+                product: None,
+                usb_ids: None,
+            },
+            Controller::new(Box::new(bus.clone())),
+            &p,
+        );
+        SetUp::on(bench, id(), p.clone())
+    };
+    // (a) Which Motor's roles kept again the same: nothing changed.
     drop(s);
-    let mut s = SetUp::on(bench, id(), p.clone());
+    let mut s = reopened(&bus);
+    s.keep_roles(PROTOTYPE).unwrap();
+    assert!(!s.changed(), "the same roles");
+    // (b) Matched again where it was just matched, no jog: nothing changed.
+    s.matched().unwrap();
+    assert!(!s.changed(), "Match at the same pose");
+    assert_eq!(StandStore::load_from(&p).unwrap().stands[0], first);
+    // Set Up opened again on the same stand: it jogs and jogs back.
+    drop(s);
+    let mut s = reopened(&bus);
     s.jog(Role::Rotation, 1.0).unwrap();
     s.jog(Role::Rotation, -1.0).unwrap();
     assert!(!s.changed(), "a jog keeps nothing");
     assert_eq!(StandStore::load_from(&p).unwrap().stands[0], first);
-    // Matched 1° (11 counts) from the first Match.
+    // (c) Matched 1° (11 counts) from the first Match.
     s.jog(Role::Rotation, 1.0).unwrap();
     s.matched().unwrap();
     assert!(s.changed(), "Match kept new zeros");

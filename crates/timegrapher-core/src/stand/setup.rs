@@ -302,12 +302,15 @@ impl SetUp {
         }
     }
 
-    /// Whether this Set Up changed the stand's set-up: it kept Which
-    /// Motor's roles or directions (or a twin's), Match's zeros, a taught
-    /// position or limits. One that only looked, or only jogged, changed
-    /// nothing; nor does a recentre, which moves a servo's seam and not
-    /// where any position is. A test held part way through Set Up measures
-    /// its position again where this is true (Norm 258 on #3351).
+    /// Whether this Set Up changed the stand's set-up: Which Motor's
+    /// roles or directions (or a twin's), Match's zeros, a taught position
+    /// or limits kept differ from what was kept before, by plain equality
+    /// under the store's lock; Match's zero is compared as the raw count
+    /// it keeps, before the seam is centred. One that only looked or
+    /// jogged, or kept the same again, changed nothing; nor does a
+    /// recentre, which moves a servo's seam and not where any position
+    /// is. A test held part way through Set Up measures its position
+    /// again where this is true (Norm 258 on #3351).
     pub fn changed(&self) -> bool {
         self.changed
     }
@@ -389,8 +392,9 @@ impl SetUp {
         if ids != id.bus_ids {
             return Err("those aren't this stand's servos".into());
         }
-        self.bench.write_store(&self.store, |s| {
+        let changed = self.bench.write_store(&self.store, |s| {
             let old = s.get(&id).cloned();
+            let before = old.clone();
             let servo = |bus_id: u8| {
                 (old.iter())
                     .flat_map(|o| [&o.rotation, &o.tilt])
@@ -421,10 +425,11 @@ impl SetUp {
                     }
                 }
             }
+            let changed = before.as_ref() != Some(&new);
             s.set(new);
-            Ok(())
+            Ok(changed)
         })?;
-        self.changed = true;
+        self.changed |= changed;
         // The stand matches again before Try It, or is taught
         // again.
         self.matched = false;
@@ -436,14 +441,15 @@ impl SetUp {
     /// lock, and drive the stand by them from here.
     fn keep(&mut self, change: impl FnOnce(&mut StandSettings) + Send) -> Result<(), String> {
         let id = self.id.clone();
-        self.bench.write_store(&self.store, |st| {
+        let changed = self.bench.write_store(&self.store, |st| {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
+            let before = kept.clone();
             change(kept);
-            Ok(())
+            Ok(*kept != before)
         })?;
-        self.changed = true;
+        self.changed |= changed;
         Ok(())
     }
 
