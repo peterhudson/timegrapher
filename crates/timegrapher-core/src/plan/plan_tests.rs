@@ -519,6 +519,14 @@ fn a_run_needs_one_record_per_step_and_readable_times() {
     assert!(Run::new(RUN_ID.into(), "w", &plan, &utc(0.0), Some(&utc(0.1))).is_err());
     assert!(Run::new(RUN_ID.into(), "w", &plan, &utc(0.0), Some(&utc(0.0))).is_ok());
     assert_eq!(day_after_unix(at(-1.5)), at(22.5));
+    // A held stretch's times too (Vernon 376 on #3324).
+    let mut run = run_of(&plan, None);
+    run.hold("yesterday");
+    assert!(run.check().is_err());
+    let mut run = run_of(&plan, None);
+    run.hold(&utc(1.0));
+    run.unhold("later");
+    assert!(run.check().is_err());
 }
 
 #[test]
