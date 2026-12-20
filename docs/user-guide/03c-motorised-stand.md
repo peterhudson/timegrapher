@@ -80,9 +80,15 @@ one when there is none to hand.
 
 - **Nothing moves on its own.** A stand moves only for Wiggle, Set Up
   and a test you start. Wiggle and Set Up move one stand at a time.
-- **A station that is listening isn't moved:** Wiggle and Set Up… are
-  greyed until you stop Listen, and the words under the Stand row say
-  so.
+- **Set Up during a take:** Set Up… on a station that is listening
+  holds that stand, as the E-STOP holds it, and the take goes on.
+  Nothing heard from the click until the watch has settled again
+  counts, and a test measuring on it waits. When Set Up closes, the
+  stand turns back to the position the test or the Current Position
+  card had (asking first whether it matches its drawing, if the app
+  lost track of it), the watch settles, and the test goes on. If Set Up
+  changed the stand's zero, direction or limits, the position it was
+  measuring is measured again in full. Other stations aren't touched.
 - **A station keeps its stand** by the controller's USB serial number,
   so it stays paired when the controller goes into another USB port. A
   controller that reports no serial number is kept by its port.
@@ -217,7 +223,8 @@ Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
 E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
-line "If the real stand doesn't look like this drawing, click Set Up."
+line "If the real stand doesn't look like this drawing, click Set Up.",
+and while the station listens, "The take keeps recording."
 Drag the drawing to turn the view; double-click for the front.
 
 **Details**, at the foot of the words, shows what the stand's two servos

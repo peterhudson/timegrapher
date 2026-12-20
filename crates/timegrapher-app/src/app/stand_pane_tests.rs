@@ -119,7 +119,7 @@ fn the_stand_pane_names_its_stand_and_position() {
         if w == 200.0 {
             assert!(*rows > 1, "wrapped at 200: {rows} rows");
         }
-        // Not until Set Up works during a take (Hugh 211 on #3347).
+        // Only while the station listens (Hugh 211 on #3347).
         assert!(
             !texts.iter().any(|t| t.contains("keeps recording")),
             "{texts:?}"
@@ -1016,4 +1016,21 @@ fn details_of_a_stand_waiting_to_be_confirmed_are_read() {
     assert_eq!(reads(), before, "read by its thread while it waits");
     app.bench.test.stand = None;
     DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// While the station listens, the line says the take goes on: Set Up
+/// holds only the stand (#3348; Hugh 211's spec on #3347, item 3).
+#[test]
+fn the_line_says_the_take_keeps_recording_while_listening() {
+    let ctx = themed();
+    let (mut app, _gone) = crate::app::e_stop::tests::listening("stand-pane-recording");
+    still_stand(&mut app);
+    assert!(app.station_listening(app.bench.station));
+    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
+    let whole = format!("{LOOKS_DIFFERENT} {KEEPS_RECORDING}");
+    assert_eq!(
+        whole,
+        "If the real stand doesn't look like this drawing, click Set Up. The take keeps recording."
+    );
+    assert!(texts.contains(&whole), "{texts:?}");
 }

@@ -1086,6 +1086,37 @@ fn a_hold_for_a_time_gets_the_held_stretch_back() {
 }
 
 #[test]
+fn set_up_that_changed_the_stand_measures_a_timed_hold_again_from_the_settle() {
+    // Norm 258's test 3 on #3348: Hold 8 h, Set Up at 1 h for 5 min, the
+    // stand's set-up changed: the step measures 8 h from the settle.
+    let mut run = begun(Step::hold("CL", Some(8.0 * H)));
+    run.hold(&utc(1.0));
+    assert_eq!(run.hold_whole(0), Some(at(0.0)));
+    run.unhold(&utc(1.0 + s(330.0)));
+    assert_eq!(run.held.len(), 1);
+    let end = 1.0 + s(330.0) + 8.0;
+    assert_eq!(next(&run, at(end - s(0.02)), &[]), Next::Running(0));
+    assert_eq!(next(&run, at(end), &[]), Next::End(0));
+    // An earlier hold in the step is in this one: owed once.
+    let mut run = begun(Step::hold("CL", Some(8.0 * H)));
+    run.hold(&utc(0.5));
+    run.unhold(&utc(0.5 + s(60.0)));
+    run.hold(&utc(1.0));
+    assert_eq!(run.hold_whole(0), Some(at(0.0)));
+    run.unhold(&utc(1.0 + s(330.0)));
+    assert_eq!(run.held.len(), 1);
+    assert_eq!(next(&run, at(end - s(0.02)), &[]), Next::Running(0));
+    assert_eq!(next(&run, at(end), &[]), Next::End(0));
+    // "Until the watch" steps keep their clock, and nothing held, nothing
+    // moves.
+    let mut run = begun(Step::hold("CL", None));
+    run.hold(&utc(10.0));
+    assert_eq!(run.hold_whole(0), None);
+    let mut run = begun(Step::hold("CL", Some(8.0 * H)));
+    assert_eq!(run.hold_whole(0), None);
+}
+
+#[test]
 fn a_hold_until_24_h_after_the_wind_keeps_its_time() {
     // Norm 245's test 2: held 5 min, the end doesn't move.
     let mut run = begun(Step::hold("CL", None));

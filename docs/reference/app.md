@@ -190,7 +190,7 @@ The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
 servo stand as the app believes it is, as large as the pane allows: its
 words (the station's stand, the position, its state, **Set Up…** and,
 with a drawing, "If the real stand doesn't look like this drawing, click
-Set Up.") go in a
+Set Up.", and while the station listens, "The take keeps recording.") go in a
 300 pt column beside the drawing or under it, whichever gives the larger
 drawing. The drawing is never less than 120 pt, the pane scrolling; a
 pane too short for that keeps the words beside it where it is wide
@@ -2690,10 +2690,14 @@ back so you see which it is, only for a stand connected, one stand at
 a time, never while that station listens or a look runs; and **Set
 Up…**, which opens the Set Up sheet for the station's stand (Set Up a
 stand, below), refused as Wiggle is and while another stand is being
-set up, its hover saying why. The caption
-says "Not set up yet.", "Set up." (either followed, while the station
-listens, by "Stop Listen first: a stand doesn't move while its station
-listens.", so why both buttons are greyed shows without a hover, #3216), "Wiggling…", "Not connected:" and
+set up, its hover saying why. Set Up… on a station that listens holds its stand as the E-STOP does
+while the take goes on (#3348): the threads with its port open lend it
+first; nothing heard from the click to the end of the settle after the
+resume counts; as Set Up closes, the stand is opened afresh, turns back
+to where the take is held, settles, and its test goes on, measuring the
+position held part way again in full if Set Up changed the stand's
+kept set-up (Norm 258). The caption
+says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps
 its stand by its controller's USB serial number, or its port where the

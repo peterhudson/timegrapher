@@ -63,11 +63,32 @@ impl TimegrapherApp {
         if self.held_here() {
             return self.info_msg(e_stop::HELD_LINE.into());
         }
-        let stand = (self.station().stand.clone()).filter(|_| !self.stand_taken());
+        let free = !self.stand_taken();
         let was = self.shown_position();
         self.card_takes(p);
         // Refused (a recording fault): nothing turns either.
-        let Some(id) = stand.filter(|_| self.shown_position() == p) else {
+        if free && self.shown_position() == p {
+            self.card_turn_to(p, was);
+        }
+    }
+
+    /// Set Up closed on this bench's station while it listened, with no
+    /// test's, run's or plan's stand open to take it back (#3348): the
+    /// stand turns back to where the card says the watch is, as a pick
+    /// there would, its turn masked and the watch settled from its
+    /// arrival.
+    pub(super) fn card_turns_back(&mut self) {
+        if !self.bench.take_only && self.running() && !self.stand_taken() {
+            let p = self.shown_position();
+            self.card_turn_to(p, p);
+        }
+    }
+
+    /// The station's stand turns the watch to `p`, the card at `p` now and
+    /// at `was` before, when it is set up and connected; a stand not set
+    /// up or not connected says why on the status bar.
+    fn card_turn_to(&mut self, p: Position, was: Position) {
+        let Some(id) = self.station().stand.clone() else {
             return;
         };
         // Listed afresh (it opens no port): plugged in or out since.

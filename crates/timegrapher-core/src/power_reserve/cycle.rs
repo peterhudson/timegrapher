@@ -161,6 +161,23 @@ impl Cycle {
         self.holding.get_or_insert(at_s);
     }
 
+    /// Held while Set Up changed the stand's set-up (Norm 258 on #3348):
+    /// the held stretch starts back where the visit held began to be
+    /// measured, so the visit measures its whole time again after the
+    /// settle, and nothing of it before the hold counts or names a
+    /// position. That second, if the visit had begun to be measured.
+    pub fn hold_whole(&mut self) -> Option<f64> {
+        let held = self.holding?;
+        let v = self.visits.last_mut()?;
+        let from = v.measure_from_s;
+        (from < held).then(|| {
+            // Earlier holds in the visit fold into this one (Vernon 388).
+            v.held.retain(|&(a, _)| a < from);
+            self.holding = Some(from);
+            from
+        })
+    }
+
     /// Whether the E-STOP holds the cycle.
     pub fn is_held(&self) -> bool {
         self.holding.is_some()
