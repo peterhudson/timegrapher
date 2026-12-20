@@ -205,7 +205,7 @@ cycled Power Reserve Test's visit, is held: its step says **Held by
 E-STOP**.
 The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
 and a held station's card says **Held by E-STOP**, its buttons replaced
-by a red **Held · All Clear…**; either opens **All Clear**: a row per held
+by a red **All Clear…**; either opens **All Clear**: a row per held
 station, ticked, with where its stand is and what resumes. A stand that
 couldn't be read back is **Not known**, can't be ticked, and offers
 **Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's
