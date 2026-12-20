@@ -1003,6 +1003,63 @@ mod tests {
         );
     }
 
+    /// Norm 261 on #3383: a profile's guide comes only from a window that
+    /// read that side's amplitude. In the guide clip, opened, the windows
+    /// at 36 to 38 s (tock) and 68 to 70 s (tick) read their unlock on an
+    /// early bump at about -13 ms and withheld the side; over the next
+    /// 2 s the guide is the neighbours' (about -8.7 ms), and the profile
+    /// cut as the app cuts it has an Unlock and, but for one end, a
+    /// sound 1.
+    #[test]
+    fn a_guide_comes_only_from_a_window_that_read_the_side() {
+        use crate::live::{LiveAnalyzer, LiveConfig};
+        let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+        let audio = crate::audio::load(&clip).expect("the guide clip");
+        let fs = audio.sample_rate as f64;
+        let log = crate::stream::analyze_samples(
+            &audio.samples,
+            audio.sample_rate,
+            &crate::stream::StreamConfig::default(),
+        );
+        let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+        let period = 7200.0 / live.bph().expect("a rate") as f64;
+        // (first strip end, side index: 0 tick, 1 tock)
+        for (start, k) in [(38.0, 1), (70.0, 0)] {
+            for i in 0..8 {
+                let end: f64 = start + 0.25 * f64::from(i);
+                let guides = live.profile_guides_at(end);
+                let g = guides[k].expect("a guide");
+                assert!((-9.7..=-7.7).contains(&g), "guide {g} ms at {end} s");
+                let from = end - live.config().profile_s;
+                let (a0, a1) = (from - 0.05, end + 0.05);
+                let beats: Vec<Beat> = (live.beats().iter())
+                    .filter(|b| b.time >= from && b.time < end)
+                    .map(|b| Beat {
+                        time: b.time - a0,
+                        ..*b
+                    })
+                    .collect();
+                let x = &audio.samples[(a0 * fs) as usize..(a1 * fs) as usize];
+                let win = live.profile_window_at(end, period / 2.0);
+                let cfg = &live.config().analysis;
+                let ps = profiles_from_audio(x, fs, &beats, period, cfg, (guides, win));
+                let side = [Side::A, Side::B][k];
+                let p = (ps.iter().flatten())
+                    .find(|p| p.side == side)
+                    .expect("a profile");
+                let at = format!("{end} s {side:?}: unlock {:?}", p.unlock_ms);
+                assert!(p.unlock_ms.is_some(), "{at}");
+                // At 71.0 s the tick's own edge, guided right, still lands
+                // on the bump (about -12 ms): an Unlock, but no sound 1
+                // found from it (#3379). Every other end has both.
+                if (end, k) != (71.0, 0) {
+                    assert!(p.sound1_ms.is_some(), "{at}");
+                }
+            }
+        }
+    }
+
     /// A profile's amplitude passes the gate a window's side does
     /// ([`side_deg`]): read at a lift that puts the beat outside the
     /// gate at that lift, it is withheld, though its edges stay.
