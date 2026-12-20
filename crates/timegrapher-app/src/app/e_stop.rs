@@ -328,7 +328,7 @@ impl TimegrapherApp {
     }
 
     /// Every stand this bench's tests, run, plan or card hold open.
-    fn bench_stands(&mut self) -> Vec<&mut TestStand> {
+    pub(super) fn bench_stands(&mut self) -> Vec<&mut TestStand> {
         let test = &mut self.bench.test;
         let mut v: Vec<&mut TestStand> = Vec::new();
         v.extend(test.stand.as_mut());

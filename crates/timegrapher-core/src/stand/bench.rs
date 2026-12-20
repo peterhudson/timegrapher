@@ -346,6 +346,18 @@ impl ServoRow {
         self.role
     }
 
+    /// Its angle as read, in words: the angle inside its limits, how far
+    /// outside them, "not set up" or "in no stand" (the Stand pane's
+    /// Details, #3342).
+    pub fn reads(&self) -> String {
+        match (self.role, self.angle_deg, self.outside) {
+            (_, Some(a), _) => angle_words(a),
+            (Some(r), _, Some(o)) => outside_words(r, o),
+            (Some(_), _, _) => "not set up".into(),
+            (None, _, _) => "in no stand".into(),
+        }
+    }
+
     /// Its limits in words ("−163.75° to +186.25°"), when set up.
     pub fn limits(&self) -> Option<String> {
         let [low, high] = self.limits_deg?;
@@ -390,6 +402,15 @@ impl ServoRow {
     }
 }
 
+/// How far a `role` servo reads outside its limits, in words.
+fn outside_words(role: &str, o: OutsideRow) -> String {
+    let [low, high] = limit_names_of(role);
+    format!(
+        "outside its limits: {:.1}° past its {high} limit, {:.1}° short of its {low} one",
+        o.past_high_deg, o.short_of_low_deg
+    )
+}
+
 /// "on" or "off".
 fn on_off(on: bool) -> &'static str {
     if on {
@@ -422,15 +443,7 @@ impl fmt::Display for ServoRow {
         )?;
         match (self.role, self.angle_deg, self.outside) {
             (Some(r), Some(a), _) => write!(f, ", {r} servo at {a:.1}°")?,
-            (Some(r), _, Some(o)) => {
-                let [low, high] = limit_names_of(r);
-                write!(
-                    f,
-                    ", {r} servo outside its limits: {:.1}° past its {high} limit, {:.1}° short \
-                     of its {low} one",
-                    o.past_high_deg, o.short_of_low_deg
-                )?
-            }
+            (Some(r), _, Some(o)) => write!(f, ", {r} servo {}", outside_words(r, o))?,
             (Some(r), _, _) => write!(f, ", {r} servo, not set up")?,
             (None, _, _) => write!(f, ", in no stand")?,
         }
@@ -523,6 +536,30 @@ pub fn details(id: &store::StandId) -> Result<Details, String> {
         .find(|i| i.has(&id.controller))
         .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
     Bench::open(Some(&info.port))?.details(id.bus_ids)
+}
+
+/// [`Details`] of a stand on a simulated bus of its own, its two servos
+/// at count 2048 and kept by no store: for the app's tests, which leave
+/// the process's simulated controllers alone. Moves nothing.
+#[cfg(feature = "sim")]
+pub fn sim_details() -> Details {
+    use super::feetech::sim::{SimBus, SimServo};
+    use super::feetech::MID_POSITION;
+    let ids = [port::SIM_TILT_ID, port::SIM_ROTATION_ID];
+    let bus = SimBus::new(ids.map(|id| SimServo::new(id, MID_POSITION)).to_vec());
+    let mut b = Bench {
+        info: ControllerInfo {
+            port: "sim:1".into(),
+            key: ControllerKey::Sim(1),
+            product: None,
+            usb_ids: None,
+        },
+        ctl: Controller::new(Box::new(port::SharedSim::new(bus))),
+        stands: Vec::new(),
+        store: None,
+        store_error: None,
+    };
+    b.details(ids).expect("a simulated bus answers")
 }
 
 /// One servo's move as made.

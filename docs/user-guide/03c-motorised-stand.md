@@ -220,6 +220,14 @@ E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
 line "If the real stand doesn't look like this drawing, click Set Up."
 Drag the drawing to turn the view; double-click for the front.
 
+**Details**, at the foot of the words, shows what the stand's two servos
+report: where the app believes each should be, where each reads, its
+limits, and every value the servo gives (count, torque, faults, speed,
+load, voltage, temperature, current, versions and its own fault limits),
+with the controller and when it was read. It reads when you open it,
+after each turn, and on **Read Again**. **Copy Details** copies it all,
+with the stand's Set Up settings and the app's version, for a bug report.
+
 The pane only shows the stand: the Current Position card moves it.
 Esc, or the card's red button, stops every stand (E-STOP). For a
 station with no servo stand its icon and its View menu item are greyed
