@@ -102,7 +102,8 @@ The icons come in groups: the core panes first (the Paper
 Strip, the Tick Tock Profile, the Scope and the Stand, its icon greyed
 with "Only for a station with a servo stand" on a station with none,
 #3336; left off the bar at a window width where, with it there, any
-tab on show would read less than its whole name, decided the same
+tab on show would read less than its whole name or a tab would move
+into **+** (#3354), decided the same
 whichever tab is on show, and then reached from View),
 which never fold, then **Analysis** (Charts,
 Distributions, the Steadiness views and Isochronism) and **Tests** (the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test), each

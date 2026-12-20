@@ -267,8 +267,8 @@ impl TimegrapherApp {
     }
 
     /// Whether the Stand icon is on the bar this frame (#3336): only where
-    /// the longest tab name can still show whole beside it, with the rest
-    /// in "+", as it does without it (Hugh 211 on #3345). Set by the tab
+    /// the tab on show reads its whole name beside it and the tab row is
+    /// as it is without it (Hugh 211 on #3345; #3354). Set by the tab
     /// row, by the window's width and every tab's name, never by which is
     /// on show, so switching tabs never adds or takes it away.
     pub(super) fn stand_on_bar(ctx: &egui::Context) -> bool {
@@ -366,10 +366,13 @@ impl TimegrapherApp {
             last.expect("a bench always shows")
         };
         // The Stand icon stays only where, beside it, whichever tab is on
-        // show reads its whole name (Hugh 211, Vernon 387 on #3345): by
-        // every tab's name and the width, never by the one on show.
+        // show reads its whole name (Hugh 211, Vernon 387 on #3345) and
+        // the row is as it is without it, so it never folds a tab into
+        // "+" (#3354): by every tab's name and the width, never by the one
+        // on show.
         let stand = (0..n).all(|i| {
-            (fit_in(room - stand_w, i).drawn.iter()).any(|(d, t)| *d == i && *t == names[i])
+            let beside = fit_in(room - stand_w, i).drawn;
+            beside == fit_in(room, i).drawn && beside.iter().any(|(d, t)| *d == i && *t == names[i])
         });
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new(STAND_ON_ID), stand));
