@@ -658,7 +658,14 @@ impl TimegrapherApp {
         if self.bench.results.sound_job.is_some() {
             return true;
         }
-        let Some((files, live, end)) = self.sound_source(shown_at) else {
+        if self.bench.session.mic() {
+            // What has come in is written out, so it can be read.
+            let flushed = self.bench.session.recorder.as_mut().map(|r| r.flush());
+            if flushed.is_some_and(|f| f.is_err()) {
+                return false;
+            }
+        }
+        let Some((files, live, end, shift)) = self.sound_source(shown_at) else {
             return false;
         };
         let Some(bph) = live.bph() else { return false };
@@ -666,6 +673,9 @@ impl TimegrapherApp {
         let from = (end - span).max(0.0);
         // A little audio either side of the beats for the template windows.
         let (a0, a1) = (from - 0.05, end + 0.05);
+        let Some(shift) = shift.or_else(|| self.bench.session.sound_shift(a0, a1)) else {
+            return false;
+        };
         let beats: Vec<timegrapher_core::beats::Beat> = live
             .beats()
             .iter()
@@ -684,7 +694,12 @@ impl TimegrapherApp {
             // Only this stretch is read, however long the recording; when
             // it can't be, the answer is no profile, not another try.
             let a0 = a0.max(0.0);
-            let p = match crate::span::read(&files, a0, a1 - a0) {
+            // Read in the sound's own seconds, kept in the engine's.
+            let read = crate::span::read(&files, a0 - shift, a1 - a0);
+            let p = match read.map(|mut sp| {
+                sp.t0 += shift;
+                sp
+            }) {
                 Ok(sp) => {
                     let beats: Vec<_> = beats
                         .iter()
@@ -711,23 +726,29 @@ impl TimegrapherApp {
     }
 
     /// What the sound at `end` is worked out from: the recording's files,
-    /// the engine whose beats it is cut at, and `end` in that engine's
-    /// time. An opened file's own; a stopped take's sound kept so far and
-    /// its Stop read, as its file opens (#2151, #3370). None with neither.
-    fn sound_source(&self, end: f64) -> Option<(Vec<PathBuf>, &LiveAnalyzer, f64)> {
+    /// the engine whose beats it is cut at, `end` in that engine's time,
+    /// and how far that time runs ahead of the files' (none: the
+    /// session's [`crate::session::Session::sound_shift`]). A stopped
+    /// take's sound kept so far and its Stop read, as its file opens
+    /// (#2151, #3370); with no Stop read (one carried on after its save,
+    /// #3012) or while listening, the sound kept and the live engine, as
+    /// the Scope reads it, none across a pause; an opened file's own.
+    fn sound_source(&self, end: f64) -> Option<(Vec<PathBuf>, &LiveAnalyzer, f64, Option<f64>)> {
         if let Some(s) = self.stopped_take() {
             let r = self.bench.session.recorder.as_ref()?;
-            return Some((
-                r.segment_paths(),
-                &s.live,
-                self.bench.session.audio_of(end)?,
-            ));
+            let at = self.bench.session.audio_of(end)?;
+            return Some((r.segment_paths(), &s.live, at, Some(0.0)));
         }
-        if self.bench.recording.input != Input::File || self.bench.session.mic() {
+        let live = self.bench.recording.live.as_ref()?;
+        if self.bench.session.mic() {
+            let r = self.bench.session.recorder.as_ref()?;
+            return Some((r.segment_paths(), live, end, None));
+        }
+        if self.bench.recording.input != Input::File {
             return None;
         }
         let files = recordings_in(&PathBuf::from(self.bench.recording.file_path.trim())).ok()?;
-        Some((files, self.bench.recording.live.as_ref()?, end))
+        Some((files, live, end, Some(0.0)))
     }
 
     fn poll_sound_job(&mut self) {

@@ -1491,6 +1491,7 @@ fn profile_shown_at(app: &mut TimegrapherApp, end: f64) -> Result<String, String
         match s.line {
             Some(l) if l.starts_with("Working it out") => {}
             Some(l) => return Err(l),
+            None if s.wait.is_some() => return Err(format!("wait: {:?}", s.wait)),
             None => {
                 assert!(s.profiles.iter().all(Option::is_some), "at {end}");
                 return Ok(format!("{:?}", s.profiles));
@@ -1537,8 +1538,7 @@ fn opened_masked(dir: &Path, mask: (f64, f64)) -> TimegrapherApp {
 /// listening (#3370, Norm 261): from the mask's end to 2 s past that
 /// sound, every 0.5 s, its Tick Tock Profile is the one its file opened
 /// with the same mask works out, never Masked (each moment's nearest
-/// sound kept is culled there). Let go of its Stop read, it says no sound
-/// is kept there, never Masked either.
+/// sound kept is culled there). Let go of its Stop read, the moment, never Masked either.
 #[test]
 fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
     use timegrapher_core::synth::{generate, SynthConfig};
@@ -1561,12 +1561,12 @@ fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
         assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
         end += 0.5;
     }
-    // No Stop read (it failed, or the take still listens): nothing to
-    // work the moment out from.
+    // No Stop read (it failed): worked out from the sound kept, with the
+    // live engine's beats, never Masked.
     app.bench.results.bg.stop_read = None;
     app.bench.panes_view.strip_end = Some(k);
     let line = profile_shown_at(&mut app, k);
-    assert_eq!(line, Err(format!("No sound kept from {}", length_text(k))));
+    assert!(line.is_ok(), "{line:?}");
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1641,5 +1641,98 @@ fn a_stopped_take_masked_after_a_pause_reads_its_sound_time() {
         end += 0.5;
     }
     drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take kept, then carried on and stopped again, as Restart carries on
+/// a Positions Test that ended whole (#3012), has no Stop read: masked
+/// just before a sound kept after it carried on, from the mask's end to
+/// 8 s past that sound its Tick Tock Profile is drawn, worked out from
+/// the sound kept, wherever the cards don't wait: never "Masked" nor "No
+/// sound kept" (Walter 289 on #3372).
+#[test]
+fn a_take_carried_on_after_its_save_then_masked_draws_its_profile() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("otg-carried-mask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 70.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_average(10.0);
+    app.reset_session(48000, "carried".into());
+    app.bench.session.listen();
+    let info = app.info("carried", 48000, 16);
+    let mut r = Recorder::start(&base.join("live"), info).unwrap();
+    r.keep_saved_hours_in_copy();
+    app.bench.session.recorder = Some(r);
+    let send = |tx: &std::sync::mpsc::Sender<Event>, from_s: f64, to_s: f64, at_s: f64| {
+        let (a, b) = ((from_s * 48_000.0) as usize, (to_s * 48_000.0) as usize);
+        for (k, samples) in audio.samples[a..b].chunks(960).enumerate() {
+            let us = (at_s + (k * 960) as f64 / 48_000.0) * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            let samples = samples.to_vec();
+            tx.send(Event::Audio(Block { samples, at })).unwrap();
+        }
+    };
+    let tx = super::tests::queued_capture(&mut app, &base);
+    send(&tx, 0.0, 40.0, 3.0);
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    app.stop();
+    app.save_again();
+    app.wait_for_save();
+    let t = std::time::Instant::now();
+    let wait_read = |app: &mut TimegrapherApp| {
+        while app.stop_read_waits().is_some() {
+            app.poll_stop_read();
+            assert!(t.elapsed().as_secs() < 120, "the Stop read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_stop_read();
+    };
+    wait_read(&mut app);
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
+        assert!(t.elapsed().as_secs() < 120, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let answer = app.resume_opening();
+    let (c, tx2) = super::tests::quiet_input(&base.join("again"));
+    answer.send(Ok(c)).unwrap();
+    app.poll();
+    assert!(app.running(), "{:?}", app.message);
+    // A minute's wait before it carried on: the take's time runs on over
+    // it, its sound doesn't.
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(60.0);
+    app.bench.session.resumed_at(live.duration_s());
+    send(&tx2, 40.0, 70.0, 63.0);
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    app.stop();
+    wait_read(&mut app);
+    assert!(app.stopped_take().is_none(), "read whole after all");
+    let from = app.latest_s() - 16.0;
+    let (k, mask) = mask_before_kept(&mut app, from);
+    // Up to 8 s past that sound, each moment's nearest kept is culled.
+    let (mut end, mut drawn) = (mask.1 + 0.5, 0);
+    while end <= (k + 8.0).min(app.latest_s()) {
+        app.bench.panes_view.strip_end = Some(end);
+        match profile_shown_at(&mut app, end) {
+            Ok(_) => drawn += 1,
+            // The cards' own wait, as they show it.
+            Err(l) if l.starts_with("wait:") => {}
+            Err(l) => panic!("at {end}: {l}"),
+        }
+        end += 0.5;
+    }
+    assert!(drawn > 4, "{drawn} drawn");
+    drop((tx, tx2));
     let _ = std::fs::remove_dir_all(&base);
 }
