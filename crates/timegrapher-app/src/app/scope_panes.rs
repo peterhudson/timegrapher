@@ -5,7 +5,7 @@ use super::*;
 // The kept-sound rule is core's (#483).
 #[cfg(test)]
 pub(super) use timegrapher_core::profile::kept_sound;
-pub(super) use timegrapher_core::profile::{sound_at, thin_sound, SoundAt};
+pub(super) use timegrapher_core::profile::{kept_culled, sound_at, thin_sound, SoundAt};
 
 /// The Tick Tock profiles kept for a moment, and the seconds of beats
 /// before it they were made over.
@@ -300,13 +300,17 @@ impl TimegrapherApp {
             .as_ref()
             .map_or(&[][..], |l| l.beats());
         let window = (end, self.bench.take.average_s);
-        match sound_at(
-            &self.bench.results.sound_history,
-            window,
-            &self.bench.take.masked,
-            beats,
-            |k| k.span_s,
-        ) {
+        let masked = &self.bench.take.masked;
+        // A stopped take reads its sound as its file does (#2151, #3370):
+        // a sound kept while listening whose window reaches into a mask
+        // is none of its file's, so that moment is worked out from the
+        // sound kept, as the file's is.
+        let stopped = self.stopped_take().is_some();
+        let kept: Vec<(f64, &Kept)> = (self.bench.results.sound_history.iter())
+            .filter(|(at, k)| !(stopped && kept_culled(*at, k.span_s, masked)))
+            .map(|(at, k)| (*at, k))
+            .collect();
+        match sound_at(&kept, window, masked, beats, |k| k.span_s) {
             SoundAt::Kept { coarse, sound, .. } => {
                 let mut hover = Vec::new();
                 if coarse {
@@ -646,25 +650,19 @@ impl TimegrapherApp {
         Some((r.segment_paths(), shift))
     }
 
-    /// Start working out the sound at `end` from the file, unless one is
-    /// already under way. False when there is no file to read.
-    fn start_sound_job(&mut self, end: f64) -> bool {
+    /// Start working out the sound at `shown_at` from its recording
+    /// ([`Self::sound_source`]), unless one is already under way. False
+    /// when there is none to read.
+    fn start_sound_job(&mut self, shown_at: f64) -> bool {
         // One at a time: while the strip is dragged, the next starts when
         // this one is done.
         if self.bench.results.sound_job.is_some() {
             return true;
         }
-        let path = PathBuf::from(self.bench.recording.file_path.trim());
-        let Some(live) = &self.bench.recording.live else {
+        let Some((files, live, end)) = self.sound_source(shown_at) else {
             return false;
         };
         let Some(bph) = live.bph() else { return false };
-        if self.bench.recording.input != Input::File || self.bench.session.mic() {
-            return false;
-        }
-        let Ok(files) = recordings_in(&path) else {
-            return false;
-        };
         let span = live.config().profile_s.max(0.5);
         let from = (end - span).max(0.0);
         // A little audio either side of the beats for the template windows.
@@ -709,8 +707,28 @@ impl TimegrapherApp {
             };
             let _ = tx.send(p);
         });
-        self.bench.results.sound_job = Some((SoundKey::now(end, self.bench.take.rev), rx));
+        self.bench.results.sound_job = Some((SoundKey::now(shown_at, self.bench.take.rev), rx));
         true
+    }
+
+    /// What the sound at `end` is worked out from: the recording's files,
+    /// the engine whose beats it is cut at, and `end` in that engine's
+    /// time. An opened file's own; a stopped take's sound kept so far and
+    /// its Stop read, as its file opens (#2151, #3370). None with neither.
+    fn sound_source(&self, end: f64) -> Option<(Vec<PathBuf>, &LiveAnalyzer, f64)> {
+        if let Some(s) = self.stopped_take() {
+            let r = self.bench.session.recorder.as_ref()?;
+            return Some((
+                r.segment_paths(),
+                &s.live,
+                self.bench.session.audio_of(end)?,
+            ));
+        }
+        if self.bench.recording.input != Input::File || self.bench.session.mic() {
+            return None;
+        }
+        let files = recordings_in(&PathBuf::from(self.bench.recording.file_path.trim())).ok()?;
+        Some((files, self.bench.recording.live.as_ref()?, end))
     }
 
     fn poll_sound_job(&mut self) {

@@ -429,10 +429,7 @@ pub fn sound_at<'a, T>(
         return SoundAt::Masked;
     }
     if let Some(((at, sound), coarse)) = kept_nearest(history, end) {
-        let made_from = at - kept_s(sound).max(0.0);
-        if crate::session::in_mask(masked, *at)
-            || crate::session::masked_within(masked, made_from, *at) > 0.0
-        {
+        if kept_culled(*at, kept_s(sound), masked) {
             return SoundAt::Masked;
         }
         return SoundAt::Kept {
@@ -450,6 +447,14 @@ pub fn sound_at<'a, T>(
     } else {
         SoundAt::NotKept
     }
+}
+
+/// Whether a sound kept at `at`, made over the `kept_s` seconds before
+/// it, is culled by `masked` ([`sound_at`]'s rule): `at` itself masked,
+/// or its window reaching into a mask.
+pub fn kept_culled(at: f64, kept_s: f64, masked: &[(f64, f64)]) -> bool {
+    crate::session::in_mask(masked, at)
+        || crate::session::masked_within(masked, at - kept_s.max(0.0), at) > 0.0
 }
 
 /// One side of [`ProfileAt::Averaged`]: its curve the beat-weighted

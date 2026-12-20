@@ -1481,3 +1481,66 @@ fn a_kept_take_listened_to_again_after_its_hour_went_reads_whole() {
     let card = card.expect("a reading");
     assert!(card.rate_s_per_day.is_some(), "{card:?}");
 }
+
+/// What the Tick Tock Profile shows at `end` once worked out: its line,
+/// or its two sides.
+fn profile_shown_at(app: &mut TimegrapherApp, end: f64) -> Result<String, String> {
+    let t = std::time::Instant::now();
+    loop {
+        let s = app.profiles_at(end);
+        match s.line {
+            Some(l) if l.starts_with("Working it out") => {}
+            Some(l) => return Err(l),
+            None => {
+                assert!(s.profiles.iter().all(Option::is_some), "at {end}");
+                return Ok(format!("{:?}", s.profiles));
+            }
+        }
+        assert!(t.elapsed().as_secs() < 60, "still working out {end}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A take stopped, then masked (#3370, Norm 261): its Tick Tock Profile
+/// reads what its file opened with the same mask reads, at every moment
+/// past the mask, and a moment outside every mask never reads Masked,
+/// though the sound kept while listening was made across it.
+#[test]
+fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stopped-mask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 50.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = stopped_listened(&base, &audio, |a| a.set_average(10.0));
+    assert!(!app.bench.results.sound_history.is_empty(), "sound kept");
+    app.mask(25.0, 30.0);
+    let mut file = TimegrapherApp::with_devices(Vec::new(), None);
+    file.set_average(10.0);
+    // As File > Open Recording opens it.
+    file.bench.recording.input = Input::File;
+    file.start_batch(&base.join("live"));
+    let t = std::time::Instant::now();
+    while file.bench.recording.batch.is_some() {
+        assert!(t.elapsed().as_secs() < 120, "still opening");
+        file.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    file.set_masked(vec![(25.0, 30.0)]);
+    let mut end = 30.5;
+    while end <= 49.0 {
+        let stopped = profile_shown_at(&mut app, end);
+        assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
+        assert!(
+            !matches!(&stopped, Err(l) if l.starts_with("Masked")),
+            "at {end}: {stopped:?}"
+        );
+        end += 0.5;
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
