@@ -55,6 +55,15 @@ pub(super) fn hid_note(pane: Pane) -> String {
     format!("Hid {}. {} brings it back.", pane.title(), view_path(pane))
 }
 
+/// A pane's tab, hovered: what the × does and where View brings it back.
+fn tab_hover(pane: Pane) -> String {
+    format!(
+        "Drag a tab to move the pane, or beside another to show both. The × hides it; \
+         {} brings it back.",
+        view_path(pane)
+    )
+}
+
 /// Where the View menu lists a pane, as the menu nests it: the Analysis
 /// panes under their own submenu.
 fn view_path(pane: Pane) -> String {
@@ -456,11 +465,7 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         let Some(egui_tiles::Tile::Pane(p)) = tiles.get(tile_id) else {
             return button_response;
         };
-        button_response.on_hover_text(format!(
-            "Drag a tab to move the pane, or beside another to show both. The × hides it; \
-             {} brings it back.",
-            view_path(*p)
-        ))
+        button_response.on_hover_text(tab_hover(*p))
     }
 
     /// Where a dragged pane will land. egui_tiles draws it in the selection
@@ -857,6 +862,21 @@ mod hid_note_tests {
         assert_eq!(
             note(&app),
             Some("Hid Isochronism. View › Analysis › Isochronism brings it back.")
+        );
+    }
+
+    /// A tab's hover names the same place as the note, Analysis panes in
+    /// their submenu.
+    #[test]
+    fn a_tabs_hover_names_where_view_lists_its_pane() {
+        let drag = "Drag a tab to move the pane, or beside another to show both. The × hides it; ";
+        assert_eq!(
+            tab_hover(Pane::Isochronism),
+            format!("{drag}View › Analysis › Isochronism brings it back.")
+        );
+        assert_eq!(
+            tab_hover(Pane::Strip),
+            format!("{drag}View › Paper Strip brings it back.")
         );
     }
 
