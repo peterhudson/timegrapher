@@ -894,3 +894,126 @@ fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
     assert_eq!(reads(), before + 1, "read alone once");
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
+
+/// While Set Up holds the stand's controller, Details start no read, and
+/// Read Again is greyed: a read would open its port twice (#3342, Vernon
+/// 395 on #3364).
+#[test]
+fn details_read_nothing_while_set_up_holds_the_controller() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let mut texts = Vec::new();
+    for _ in 0..3 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    app.stands.setup = Some(crate::app::stand_setup::StandSetup::opening("Set Up"));
+    let before = reads();
+    // Read Again, then a turn's end.
+    frame(&mut app, &ctx, click(&texts, READ_AGAIN));
+    let motion = app.stand_motion(&id);
+    motion
+        .moving
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    frame(&mut app, &ctx, Vec::new());
+    motion
+        .moving
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before, "nothing read while Set Up holds it");
+    assert!(app.stands.details.reading.is_none(), "nor asked");
+    // Read Again is greyed: drawn in another colour than Copy Details.
+    let out = frame(&mut app, &ctx, Vec::new()).1;
+    let colour = |what: &str| {
+        (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == what => Some(t.fallback_color),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{what} drawn"))
+    };
+    assert_ne!(
+        colour(READ_AGAIN),
+        colour(COPY_DETAILS),
+        "Read Again greyed"
+    );
+    app.stands.setup = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// The Details fold opens at launch as it was left (#3342, Vernon 395 on
+/// #3364).
+#[test]
+fn the_details_fold_is_restored_at_launch() {
+    for open in [true, false] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.stands.details_open = open;
+        let json = serde_json::to_string(&app.settings()).unwrap();
+        let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+        back.stands.details_open = !open;
+        back.apply_settings(serde_json::from_str(&json).unwrap());
+        assert_eq!(back.stands.details_open, open);
+    }
+}
+
+/// A stand whose holder waits for the person to say it matches its
+/// drawing still reads its Details (#3342, Vernon 395 on #3364).
+#[test]
+fn details_of_a_stand_waiting_to_be_confirmed_are_read() {
+    struct Waiting;
+    impl stand_turn::Drive for Waiting {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            false
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            // It asks the person about this pose, and waits.
+            Ok(StandPose {
+                rotation_deg: 0.0,
+                tilt_deg: 0.0,
+            })
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Waiting)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    let mut texts = Vec::new();
+    for _ in 0..200 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+        if has(&texts, "Voltage") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert_eq!(reads(), before, "read by its thread while it waits");
+    app.bench.test.stand = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
