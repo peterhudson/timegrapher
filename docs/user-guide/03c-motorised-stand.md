@@ -223,7 +223,8 @@ Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
 E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
-line "If the real stand doesn't look like this drawing, click Set Up."
+line "If the real stand doesn't look like this drawing, click Set Up.",
+and while the station listens, "The take keeps recording."
 Drag the drawing to turn the view; double-click for the front.
 
 The pane only shows the stand: the Current Position card moves it.
