@@ -44,7 +44,7 @@ in the default names, 6 Down is Crown Right (CR).
 | **3 Down** | +90° | 0° | 3 at the bottom, clamp at the bottom. |
 | **12 Down** | +180° or −180° | 0° | 12 at the bottom, clamp on your left. |
 | **9 Down** | −90° | 0° | 9 at the bottom, clamp at the top. |
-| **Dial Up** | +90° | +90° | The dial faces the ceiling. |
+| **Dial Up** | −90° | −90° | The dial faces the ceiling, 12 on your left, the watch held away from the servos. |
 | **Dial Down** | +90° | −90° | The dial faces the desk. |
 
 12 Down is reached clockwise, at +180°. The rotation turns from −163.75°
@@ -204,7 +204,9 @@ Which Motor** sets the stand up again from the start.
 
 ## The Stand Pane
 
-**View > Stand** shows the servo stand of the station on show, drawn as
+The Stand icon in the icon bar, after the Scope's (left off a narrow
+window, so a station's name stays whole), or **View > Stand**,
+shows the servo stand of the station on show, drawn as
 the app believes it is: at the position on the Current Position card,
 by its Set Up. Check it against the real stand at a glance. Beside the
 drawing are the station's stand, where it is in words, and its two
@@ -219,9 +221,8 @@ looks different? Stop, then Set Up again." Drag the drawing to turn the
 view; double-click for the front.
 
 The pane only shows the stand: the Current Position card moves it. For a
-station with no servo stand it is greyed in the View menu ("Only for a
-station with a servo stand"). It has no icon in the icon bar: once
-open, it keeps its tab like any other pane.
+station with no servo stand its icon and its View menu item are greyed
+("Only for a station with a servo stand").
 
 ## E-STOP and All Clear
 

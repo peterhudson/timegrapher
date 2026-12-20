@@ -81,7 +81,7 @@ Cmd+O on a Mac), Open Folder…, Save… or Save Again (Ctrl+S), Save As…
 (Ctrl+Shift+S), Save Analysis Only…, New Session and Quit (Ctrl+Q).
 **Edit**: Remove All Masks… (asks first), Settings… (Ctrl+, or Cmd+, on a Mac). **View**: **Bench** (Ctrl+1)
 and **Watches** (Ctrl+2); then ticks for **Readings**, **Compact
-Readings** (below), the Paper Strip, the Tick Tock Profile and the Scope,
+Readings** (below), the Paper Strip, the Tick Tock Profile, the Scope and the Stand,
 an **Analysis** submenu with a tick for each Analysis pane, ticks for
 **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**, and Reset Panes. All but
 Bench and Watches are dimmed in Watches, as the panes are the Bench's.
@@ -99,7 +99,12 @@ on an icon names its pane), and a gear at the end that opens Settings.
 In Watches the pane icons hide and leave their room, so the gear stays
 exactly where it is on the Bench.
 The icons come in groups: the core panes first (the Paper
-Strip, the Tick Tock Profile and the Scope), then **Analysis** (Charts,
+Strip, the Tick Tock Profile, the Scope and the Stand, its icon greyed
+with "Only for a station with a servo stand" on a station with none,
+#3336; left off the bar at a window width where, with it there, any
+tab on show would read less than its whole name, decided the same
+whichever tab is on show, and then reached from View),
+which never fold, then **Analysis** (Charts,
 Distributions, the Steadiness views and Isochronism) and **Tests** (the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test), each
 under its name. The window is never smaller than 800 by 600 points, so
 the panes' toolbars and Settings always have room. Where the window is too narrow for every icon, the
@@ -2612,18 +2617,19 @@ name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
 whole name to type over and hides while the name is edited, "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
-(the reason its microphone didn't open in the hover), and its seven colour dots (under the name on a card
+(the reason its microphone didn't open in the hover), a **headphones
+button** at the right of the name's row (#3341), and its seven colour dots (under the name on a card
 below 540 points wide). One card is **selected** (#3258): opening
 Stations selects the card of the station whose tab is on show (on a
 take's own tab, the first station's), and a click anywhere on a card,
-its controls too, selects it. The selected card has a 2-point outline in
-the accent colour 3 points outside it (the Heard ring, when it shows,
-goes outside that), and a headphones mark after its state words: accent
-while the headphones are on, grey while off, a click switching them as
-the Listen card's headphones button does ("You hear this station's
-microphone. Click to stop." / "Click to hear this station's microphone
-in the headphones."; greyed, "Choose this station's microphone first",
-on a station with none). While Stations is open the headphones play the
+its controls too, selects it. No card has an outline for it: the
+selected card's headphones button is lit, white on the accent, while the
+headphones are on ("You hear this station's microphone. Click to
+stop.", a click stopping them, as the Listen card's headphones button
+does); every other is dim ("Click to hear this station's microphone in
+the headphones.", a click selecting that card and turning the
+headphones on); greyed, "Choose this station's microphone first", on a
+station with none. While Stations is open the headphones play the
 selected card's microphone: its bench's sound while its station listens,
 else its card's own listen. Nothing is recorded or kept. Done, or
 another page, gives them back to the tab on show's microphone. Then its
@@ -2696,7 +2702,7 @@ Find listening lets them go. **Heard**: when a station's microphone is
 tapped (a block's peak 6 dB or more over the median of the last 2 s of
 peaks, each the loudest of half a second, and −30 dBFS or louder; core
 `station_scope::TapWatch`), its card gets a 3 point ring in the
-station's colour and a "Heard" tag beside its name, white on that
+station's colour, inside its edge (the only outline a card has) and a "Heard" tag beside its name, white on that
 colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,

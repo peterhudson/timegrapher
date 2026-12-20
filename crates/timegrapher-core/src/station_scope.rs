@@ -19,22 +19,31 @@ use crate::profile::TickProfile;
 use crate::whine::{self, UsbWhine};
 use std::collections::VecDeque;
 
-/// A block's peak this far over the median of the last
-/// [`HEARD_MEDIAN_S`] of peaks is a tap, dB. A watch set to
-/// [`crate::diagnose::TARGET_PEAK_DBFS`] leaves a tap 10 dB of room
-/// under full scale; at 6 dB Norm 235 found every tap on five real takes
-/// Heard and nothing else (12 caught 8 of 182, #3248).
+/// A block's loudest [`TAP_WINDOW_S`] of sound energy this far over the
+/// median of the last [`HEARD_MEDIAN_S`] of stretches' loudest is a tap,
+/// dB. At 6 dB Norm 235 found every tap on five real takes Heard and
+/// nothing else (12 caught 8 of 182, #3248); on energy Norm 259 found
+/// every 20 ms tap Heard with the watch's peaks from −20 dBFS to full
+/// scale, and a watch alone at most 3.9 dB over (#3337).
 pub const HEARD_OVER_DB: f64 = 6.0;
-/// ... and at least this loud, dBFS, so a click in silence isn't one.
+/// ... and its peak at least this loud, dBFS, so a click in silence
+/// isn't one.
 pub const HEARD_FLOOR_DBFS: f64 = -30.0;
-/// The peaks a tap is judged against, seconds of sound before it.
+/// The stretches a tap is judged against, seconds of sound before it.
 pub const HEARD_MEDIAN_S: f64 = 2.0;
 /// A card shows Heard this long after the tap, seconds.
 pub const HEARD_HOLD_S: f64 = 1.5;
-/// The peaks are the loudest sample of each stretch this long, seconds:
-/// the level meter's hold, so every stretch of a ticking watch holds a
-/// beat (one at 14,400 bph and up) and the median is its beats' level,
-/// not the quiet between.
+/// The sound energy a tap is judged by is the mean square over this
+/// long, seconds of sound (Norm 259, #3337). A sample can't go over full
+/// scale, so a tap's peak can't stand far over beats near it; its energy
+/// can, as a tap fills more of the window than a tick. Longer than a tap
+/// or a tick, and shorter than the closest beats (83 ms at 43,200 bph),
+/// so one window never holds two beats.
+pub const TAP_WINDOW_S: f64 = 0.05;
+/// The stretches are this long, seconds, each holding its loudest
+/// [`TAP_WINDOW_S`] of energy: the level meter's hold, so every stretch
+/// of a ticking watch holds a beat (one at 14,400 bph and up) and the
+/// median is its beats' level, not the quiet between.
 pub const PEAK_S: f64 = 0.5;
 /// A card whose microphone failed to open tries it again after this
 /// long, seconds, while its page is open (#3306).
@@ -48,7 +57,7 @@ const KEPT_S: f64 = 8.0;
 /// The foot of the beat picture, dB from the profile's peak.
 pub const FLOOR_DB: f32 = -60.0;
 
-/// Whether a microphone was just tapped: the Heard rule (#3247).
+/// Whether a microphone was just tapped: the Heard rule (#3247, #3337).
 #[derive(Debug, Clone)]
 pub struct TapWatch {
     fs: f64,
@@ -56,52 +65,83 @@ pub struct TapWatch {
     n: u64,
     /// Sound time pushed, seconds: `n` over the rate, so it never drifts.
     t: f64,
-    /// The stretch being gathered: where it ends and its loudest peak.
+    /// The squares of the last [`TAP_WINDOW_S`] of samples, a ring, the
+    /// next to go at `at`, and their sum.
+    squares: Vec<f64>,
+    at: usize,
+    sum: f64,
+    /// The stretch being gathered: where it ends and its loudest energy.
     ends: f64,
     loudest: f64,
-    /// The last [`HEARD_MEDIAN_S`] of finished stretches' peaks, dBFS.
-    peaks: VecDeque<f64>,
+    /// The last [`HEARD_MEDIAN_S`] of finished stretches' loudest
+    /// energies, dB.
+    stretches: VecDeque<f64>,
     /// Heard until this sound time.
     until: f64,
 }
 
 impl TapWatch {
     pub fn new(sample_rate: u32) -> TapWatch {
+        let fs = f64::from(sample_rate);
         TapWatch {
-            fs: f64::from(sample_rate),
+            fs,
             n: 0,
             t: 0.0,
+            squares: vec![0.0; ((TAP_WINDOW_S * fs).round() as usize).max(1)],
+            at: 0,
+            sum: 0.0,
             ends: PEAK_S,
             loudest: f64::NEG_INFINITY,
-            peaks: VecDeque::new(),
+            stretches: VecDeque::new(),
             until: f64::NEG_INFINITY,
         }
     }
 
-    /// Take in a block of sound. Its peak is a tap when it stands
-    /// [`HEARD_OVER_DB`] over the median of the stretches' peaks before
-    /// it, once [`HEARD_MEDIAN_S`] of them are in, and is at least
-    /// [`HEARD_FLOOR_DBFS`].
+    /// Take in a block of sound. It is a tap when its loudest
+    /// [`TAP_WINDOW_S`] of energy stands [`HEARD_OVER_DB`] over the
+    /// median of the stretches' before it, once [`HEARD_MEDIAN_S`] of
+    /// them are in, and its peak is at least [`HEARD_FLOOR_DBFS`].
     pub fn push(&mut self, x: &[f32]) {
         let peak = crate::capture::Level::of(x).peak_dbfs;
+        let energy = self.loudest_energy_db(x);
         self.n += x.len() as u64;
         self.t = self.n as f64 / self.fs;
         let full = (HEARD_MEDIAN_S / PEAK_S).round() as usize;
-        if self.peaks.len() == full {
-            let median = crate::dsp::median(&mut self.peaks.iter().copied().collect::<Vec<_>>());
-            if peak >= median + HEARD_OVER_DB && peak >= HEARD_FLOOR_DBFS {
+        if self.stretches.len() == full {
+            let mut v: Vec<f64> = self.stretches.iter().copied().collect();
+            let median = crate::dsp::median(&mut v);
+            if energy >= median + HEARD_OVER_DB && peak >= HEARD_FLOOR_DBFS {
                 self.until = self.t + HEARD_HOLD_S;
             }
         }
-        self.loudest = self.loudest.max(peak);
+        self.loudest = self.loudest.max(energy);
         while self.t >= self.ends {
-            self.peaks.push_back(self.loudest);
-            if self.peaks.len() > full {
-                self.peaks.pop_front();
+            self.stretches.push_back(self.loudest);
+            if self.stretches.len() > full {
+                self.stretches.pop_front();
             }
             self.loudest = f64::NEG_INFINITY;
             self.ends += PEAK_S;
         }
+    }
+
+    /// The highest mean square of the last [`TAP_WINDOW_S`] of sound at
+    /// any sample of `x`, dB; samples before the first count as silence.
+    fn loudest_energy_db(&mut self, x: &[f32]) -> f64 {
+        let mut top = 0.0f64;
+        for &v in x {
+            let sq = f64::from(v) * f64::from(v);
+            self.sum += sq - self.squares[self.at];
+            self.squares[self.at] = sq;
+            self.at += 1;
+            if self.at == self.squares.len() {
+                // Summed afresh once a window, so rounding never builds up.
+                self.at = 0;
+                self.sum = self.squares.iter().sum();
+            }
+            top = top.max(self.sum);
+        }
+        10.0 * (top / self.squares.len() as f64).log10()
     }
 
     /// Whether a tap was heard in the last [`HEARD_HOLD_S`].
