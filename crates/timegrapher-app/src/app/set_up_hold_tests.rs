@@ -373,6 +373,10 @@ impl Drive for Exclusive {
         })
     }
     fn confirm(&mut self) {}
+    fn details(&mut self) -> Result<timegrapher_core::stand::bench::Details, String> {
+        self.log.push("details");
+        Ok(timegrapher_core::stand::bench::sim_details())
+    }
 }
 
 /// Michael 27 on #3348: a test holding its stand's port open lends it
@@ -777,4 +781,35 @@ fn a_take_held_by_a_set_up_that_changed_the_stand_reads_the_same_opened() {
     drop(tx);
     OPENER.with(|o| *o.borrow_mut() = None);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The Stand pane's Details (#3342) of a stand still lent after Set Up
+/// closed under the E-STOP: its port is free, so the read opens it just
+/// for that and closes it, never "Set Up has it".
+#[test]
+fn details_of_a_stand_lent_under_the_e_stop_open_it_for_the_read() {
+    let log = Arc::new(Bus::default());
+    exclusive_opener(&log, Vec::new());
+    let (mut app, _gone) = listening("set-up-lent-details");
+    connected(&mut app);
+    test_stand_turning(&mut app);
+    arrived(&mut app, "the first turn never arrived");
+    let ctx = egui::Context::default();
+    set_up_opened(&mut app, &ctx);
+    press_esc(&mut app);
+    app.stands.setup = None;
+    app.set_up_hold_follow(&ctx);
+    let stand = app.bench.test.stand.as_mut().unwrap();
+    assert!(stand.lent(), "still lent until All Clear");
+    assert!(stand.ask_details());
+    let mut got = None;
+    wait("no Details came", || {
+        got = app.bench.test.stand.as_mut().unwrap().take_details();
+        got.is_some()
+    });
+    assert!(got.unwrap().is_ok());
+    assert_eq!(log.open_now(), 0, "closed again after the read");
+    assert_eq!(&port_log(&log)[2..], ["close", "open", "close"]);
+    app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
 }

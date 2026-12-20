@@ -1767,6 +1767,7 @@ impl TimegrapherApp {
             no_beat_stop: self.no_beat_stop,
             no_beat_stop_min: self.no_beat_stop_min,
             listen_at_open: self.listen_at_open,
+            stand_details_open: self.stands.details_open,
             mic_set_up: first.mic_set_up,
             setup_declined: first.setup_declined,
             stations,
@@ -1807,6 +1808,7 @@ impl TimegrapherApp {
             no_beat_stop,
             no_beat_stop_min,
             listen_at_open,
+            stand_details_open,
             mic_set_up,
             setup_declined,
             library,
@@ -1822,6 +1824,7 @@ impl TimegrapherApp {
         self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
+        self.stands.details_open = stand_details_open;
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
         self.my_list = my_list::MyList::of_kept(my_list);
