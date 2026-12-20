@@ -926,3 +926,30 @@ fn the_stand_icon_leaves_the_bar_before_a_tab_name_is_cut() {
     assert!(long.iter().all(|&w| w == long[0]), "{long:?}");
     assert!(long[0] > short[0], "{short:?} {long:?}");
 }
+
+/// Opening a test pane never moves the bar (Hugh 211 on #3362): at 800
+/// with two default stations, the tab row and the gear read the same with
+/// no test pane open and with one, "Tests ⏷" with no count, "Station 1"
+/// whole. Before, "Tests (1)" cut the tab on show to "S… 1".
+#[test]
+fn opening_a_test_pane_never_moves_the_bar() {
+    let ctx = themed();
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.show_bench(0);
+    for p in Pane::TESTS {
+        app.show_pane(p, false);
+    }
+    let closed = top_row_in(&ctx, &mut app, 800.0);
+    app.show_pane(Pane::PowerReserve, true);
+    assert!(pane_visible(
+        &app.bench.panes_view.panes.tiles,
+        Pane::PowerReserve
+    ));
+    let open = top_row_in(&ctx, &mut app, 800.0);
+    fits(&open, 800.0);
+    assert_eq!(tab_texts(&app, &open.0), ["Station 1"], "{:?}", open.0);
+    assert!(open.0.iter().any(|(t, _)| t == "Tests ⏷"), "{:?}", open.0);
+    assert_eq!(closed.0, open.0);
+    assert_eq!(closed.1, open.1, "the gear moved");
+}

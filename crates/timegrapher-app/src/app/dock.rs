@@ -36,6 +36,42 @@ impl TimegrapherApp {
         mend_tabs(&mut panes, dragged);
         self.bench.panes_view.panes = panes;
     }
+
+    /// A "Hid …" note goes once its pane shows again (#3367).
+    pub(super) fn drop_hid_note(&mut self) {
+        let tiles = &self.bench.panes_view.panes.tiles;
+        let shown = |(m, error): &(String, bool)| {
+            !error && (Pane::ALL.iter()).any(|&p| *m == hid_note(p) && pane_visible(tiles, p))
+        };
+        if self.message.as_ref().is_some_and(shown) {
+            self.message = None;
+        }
+    }
+}
+
+/// What the status line says when a tab's × hides its pane: the View menu
+/// is on the bar at every width, its icon not always (#3367).
+pub(super) fn hid_note(pane: Pane) -> String {
+    format!("Hid {}. {} brings it back.", pane.title(), view_path(pane))
+}
+
+/// A pane's tab, hovered: what the × does and where View brings it back.
+fn tab_hover(pane: Pane) -> String {
+    format!(
+        "Drag a tab to move the pane, or beside another to show both. The × hides it; \
+         {} brings it back.",
+        view_path(pane)
+    )
+}
+
+/// Where the View menu lists a pane, as the menu nests it: the Analysis
+/// panes under their own submenu.
+fn view_path(pane: Pane) -> String {
+    if Pane::ANALYSIS.contains(&pane) {
+        format!("View › Analysis › {}", pane.title())
+    } else {
+        format!("View › {}", pane.title())
+    }
 }
 
 /// A tab row holding a row of panes, or tabs of its own, mended to the
@@ -373,10 +409,7 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         if let Some(egui_tiles::Tile::Pane(p)) = tiles.get(tile_id) {
             let p = *p;
             set_pane_visible(tiles, p, false);
-            self.app.info_msg(format!(
-                "Hid {}. Its icon at the top, or the View menu, brings it back.",
-                p.title()
-            ));
+            self.app.info_msg(hid_note(p));
         }
         false
     }
@@ -419,7 +452,7 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
 
     fn on_tab_button(
         &mut self,
-        _tiles: &Tiles<Pane>,
+        tiles: &Tiles<Pane>,
         tile_id: TileId,
         button_response: egui::Response,
     ) -> egui::Response {
@@ -429,10 +462,10 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         button_response
             .ctx
             .data_mut(|d| d.insert_temp(egui::Id::new(("tab rect", tile_id)), rect));
-        button_response.on_hover_text(
-            "Drag a tab to move the pane, or beside another to show both. The × hides it; \
-             its icon at the top, or the View menu, brings it back.",
-        )
+        let Some(egui_tiles::Tile::Pane(p)) = tiles.get(tile_id) else {
+            return button_response;
+        };
+        button_response.on_hover_text(tab_hover(*p))
     }
 
     /// Where a dragged pane will land. egui_tiles draws it in the selection
@@ -763,5 +796,97 @@ mod drop_preview_tests {
         let (stroke, fill, v) = drawn(true);
         assert_eq!(stroke, v.selection.stroke);
         assert_eq!(fill, v.selection.stroke.color.gamma_multiply(0.5));
+    }
+}
+
+#[cfg(test)]
+mod hid_note_tests {
+    use super::*;
+    use egui_tiles::Behavior as _;
+
+    const NOTE: &str = "Hid Power Reserve. View › Power Reserve brings it back.";
+
+    /// The bench on show with `pane` showing, then hidden by its tab's ×.
+    fn closed(app: &mut TimegrapherApp, pane: Pane) {
+        app.show_pane(pane, true);
+        let mut tree = std::mem::replace(&mut app.bench.panes_view.panes, Tree::empty("t"));
+        let id = tree.tiles.find_pane(&pane).unwrap();
+        let mut b = PaneBehavior { app, row: None };
+        assert!(!b.on_tab_close(&mut tree.tiles, id));
+        app.bench.panes_view.panes = tree;
+        assert!(!pane_visible(&app.bench.panes_view.panes.tiles, pane));
+    }
+
+    fn note(app: &TimegrapherApp) -> Option<&str> {
+        app.message.as_ref().map(|(m, _)| m.as_str())
+    }
+
+    /// The note names the View menu item, the one place on the bar at
+    /// every width, and goes once the pane shows again.
+    #[test]
+    fn a_hid_note_names_view_and_goes_when_its_pane_shows_again() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        closed(&mut app, Pane::PowerReserve);
+        assert_eq!(note(&app), Some(NOTE));
+        app.show_pane(Pane::PowerReserve, true);
+        assert_eq!(note(&app), None);
+    }
+
+    /// Showing the pane on another station clears it too: the note is the
+    /// window's, not a bench's.
+    #[test]
+    fn a_hid_note_goes_when_its_pane_shows_on_another_station() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.add_station();
+        assert_eq!(app.add_bench(1), Some(1));
+        closed(&mut app, Pane::PowerReserve);
+        app.with_bench(1, |a| a.show_pane(Pane::PowerReserve, true));
+        assert_eq!(note(&app), None);
+    }
+
+    /// Another pane showing, or Reset Panes leaving it hidden, keeps it.
+    #[test]
+    fn a_hid_note_stays_while_its_pane_is_hidden() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        closed(&mut app, Pane::PowerReserve);
+        app.show_pane(Pane::Isochronism, true);
+        app.run_menu_command(&egui::Context::default(), menus::MenuCommand::ResetPanes);
+        assert_eq!(note(&app), Some(NOTE));
+    }
+
+    /// An Analysis pane's note follows the View menu into its submenu.
+    #[test]
+    fn an_analysis_panes_note_names_the_analysis_submenu() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        closed(&mut app, Pane::Isochronism);
+        assert_eq!(
+            note(&app),
+            Some("Hid Isochronism. View › Analysis › Isochronism brings it back.")
+        );
+    }
+
+    /// A tab's hover names the same place as the note, Analysis panes in
+    /// their submenu.
+    #[test]
+    fn a_tabs_hover_names_where_view_lists_its_pane() {
+        let drag = "Drag a tab to move the pane, or beside another to show both. The × hides it; ";
+        assert_eq!(
+            tab_hover(Pane::Isochronism),
+            format!("{drag}View › Analysis › Isochronism brings it back.")
+        );
+        assert_eq!(
+            tab_hover(Pane::Strip),
+            format!("{drag}View › Paper Strip brings it back.")
+        );
+    }
+
+    /// Reset Panes shows a pane hidden by its ×, and its note goes.
+    #[test]
+    fn reset_panes_clears_the_note_of_a_pane_it_shows() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        closed(&mut app, Pane::Strip);
+        assert!(note(&app).is_some());
+        app.run_menu_command(&egui::Context::default(), menus::MenuCommand::ResetPanes);
+        assert_eq!(note(&app), None);
     }
 }
