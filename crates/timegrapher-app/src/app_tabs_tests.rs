@@ -636,6 +636,51 @@ fn two_tabs_never_read_the_same() {
     }
 }
 
+/// The tab row folds in one direction as the window widens (#3354):
+/// three stations, each on show in turn, 800 to 1000 wide in 2 pt
+/// steps. No tab reads less than "Stat… 1" (no "… 1"), no fewer tabs
+/// are drawn at a wider window, and while the same number are drawn
+/// the tab on show never reads fewer letters of its name. Where three
+/// tabs would only fit as "… 1", one folds into "+".
+#[test]
+fn a_tab_keeps_four_letters_and_more_as_the_window_widens() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    // The letters of a tab's name before its number: "Stat… 1" has 4.
+    let letters = |t: &str| {
+        t.rsplit_once(' ')
+            .map_or(0, |(h, _)| h.trim_end_matches('…').chars().count())
+    };
+    for shown in 0..3 {
+        app.tab_pressed(tabs::TabPress::Bench(shown));
+        let on_show = format!(" {}", shown + 1);
+        let mut was: Option<(usize, usize, f32)> = None;
+        for step in 0..=100 {
+            let wide = 800.0 + 2.0 * step as f32;
+            let (row, _) = top_row(&mut app, wide);
+            let texts = tab_texts(&app, &row);
+            for t in &texts {
+                assert!(!t.starts_with('…'), "{t} at {wide}: {texts:?}");
+                assert!(letters(t) >= 4, "{t} at {wide}: {texts:?}");
+            }
+            let t = texts
+                .iter()
+                .find(|t| t.ends_with(&on_show))
+                .unwrap_or_else(|| panic!("the tab on show at {wide}: {texts:?}"));
+            let now = (texts.len(), letters(t), wide);
+            if let Some((tabs, read, at)) = was {
+                assert!(now.0 >= tabs, "{texts:?} at {wide}: {tabs} tabs at {at}");
+                assert!(
+                    now.0 > tabs || now.1 >= read,
+                    "{t} at {wide} reads less than {read} letters at {at}"
+                );
+            }
+            was = Some(now);
+        }
+    }
+}
+
 /// A name is cut keeping its last word whole, down to "… {last word}";
 /// one of one word is not cut.
 #[test]
