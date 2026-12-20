@@ -51,6 +51,11 @@ pub(crate) struct Stands {
         super::position::Position,
         Option<timegrapher_core::stand::setup::Pose>,
     )>,
+    /// The Stand pane's Details fold is open (#3342), kept in the
+    /// settings.
+    pub(super) details_open: bool,
+    /// The Stand pane's Details: what was read last, and a read under way.
+    pub(super) details: super::stand_pane::PaneDetails,
     /// What each stand is doing, by its id ([`super::stand_turn::Motion`]).
     pub(super) motions: std::collections::HashMap<
         timegrapher_core::stand::pairing::StandId,
@@ -77,6 +82,8 @@ impl Default for Stands {
             card_drawings: Vec::new(),
             pane_drawing: None,
             pane_pose: None,
+            details_open: false,
+            details: Default::default(),
             motions: Default::default(),
             missed: Default::default(),
         }

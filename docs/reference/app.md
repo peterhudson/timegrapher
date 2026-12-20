@@ -57,9 +57,9 @@ tab of its own.") lists three groups, a separator between each:
 3. **Open a Take From a Folder…**: the same dialog as before, starting in
    the Watches folder.
 
-In a narrow window the tab names are cut, keeping their last word ("Sta…
-2"; the hover names the station in full), and tabs past the room are
-listed first in **+**, which then shows how many ("+ 2"); the tab on
+In a narrow window the tab names are cut, keeping their last word and
+at least four letters before it ("Stat… 2"; the hover names the station
+in full), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
 show always stays on the row.
 
 A take picked in **+**, or with **Open in a New Tab** in Watches, opens
@@ -81,7 +81,7 @@ Cmd+O on a Mac), Open Folder…, Save… or Save Again (Ctrl+S), Save As…
 (Ctrl+Shift+S), Save Analysis Only…, New Session and Quit (Ctrl+Q).
 **Edit**: Remove All Masks… (asks first), Settings… (Ctrl+, or Cmd+, on a Mac). **View**: **Bench** (Ctrl+1)
 and **Watches** (Ctrl+2); then ticks for **Readings**, **Compact
-Readings** (below), the Paper Strip, the Tick Tock Profile and the Scope,
+Readings** (below), the Paper Strip, the Tick Tock Profile, the Scope and the Stand,
 an **Analysis** submenu with a tick for each Analysis pane, ticks for
 **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**, and Reset Panes. All but
 Bench and Watches are dimmed in Watches, as the panes are the Bench's.
@@ -99,12 +99,19 @@ on an icon names its pane), and a gear at the end that opens Settings.
 In Watches the pane icons hide and leave their room, so the gear stays
 exactly where it is on the Bench.
 The icons come in groups: the core panes first (the Paper
-Strip, the Tick Tock Profile and the Scope), then **Analysis** (Charts,
+Strip, the Tick Tock Profile, the Scope and the Stand, its icon greyed
+with "Only for a station with a servo stand" on a station with none,
+#3336; left off the bar at a window width where, with it there, any
+tab on show would read less than its whole name or a tab would move
+into **+** (#3354), decided the same
+whichever tab is on show, and then reached from View),
+which never fold, then **Analysis** (Charts,
 Distributions, the Steadiness views and Isochronism) and **Tests** (the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test), each
 under its name. The window is never smaller than 800 by 600 points, so
 the panes' toolbars and Settings always have room. Where the window is too narrow for every icon, the
-largest groups fold into a menu under their name, with the number of
-their panes showing, until the rest fit.
+largest groups fold into a menu under their name, until the rest fit.
+A folded group's name shows no count, so opening a pane never shifts the
+bar; its menu ticks the panes that show (#3362).
 Each icon is a small picture with a pun on
 its pane: a pole dancer for the Paper Strip, a stethoscope for the Tick
 Tock Profile, a die showing six for the Positions Test, a Ferris wheel
@@ -179,6 +186,30 @@ stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
+The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
+servo stand as the app believes it is, as large as the pane allows: its
+words (the station's stand, the position, its state, **Set Up…** and,
+with a drawing, "If the real stand doesn't look like this drawing, click
+Set Up.", and while the station listens, "The take keeps recording.") go in a
+300 pt column beside the drawing or under it, whichever gives the larger
+drawing. The drawing is never less than 120 pt, the pane scrolling; a
+pane too short for that keeps the words beside it where it is wide
+enough (#3347). It has no stop button: Esc and the card's red button
+are the E-STOP.
+At the foot of the words, **Details** (#3342), closed by default and
+remembered (`stand_details_open`), shows both servos side by side: what
+the app believes each should read, what it reads, its limits, then every
+fact core's `stand::bench::ServoRow::facts` reads (the same values as
+`timegrapher stand read`), the controller's port and when it was read.
+It reads as it opens, after each turn ends, and on **Read Again**; never
+while closed or on a timer. A stand a test, a plan or the card holds open
+is read by that thread (`TestStand::ask_details`), so its port is never
+opened twice; one nobody holds is opened, read and closed on a thread of
+its own; while Set Up holds it, nothing reads it. **Copy Details**
+copies core's `Details::text` (the software line, the read as
+`stand read` prints it, the stand's Set Up settings) for a bug report,
+and reads **Copied** for 1.5 s. An open Details wider than the 300 pt
+column widens it, and the drawing beside it gives way.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. Each held stand
@@ -188,7 +219,7 @@ cycled Power Reserve Test's visit, is held: its step says **Held by
 E-STOP**.
 The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
 and a held station's card says **Held by E-STOP**, its buttons replaced
-by a red **Held · All Clear…**; either opens **All Clear**: a row per held
+by a red **All Clear…**; either opens **All Clear**: a row per held
 station, ticked, with where its stand is and what resumes. A stand that
 couldn't be read back is **Not known**, can't be ticked, and offers
 **Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's
@@ -1896,8 +1927,8 @@ them; drag the gaps between panes to resize them; sizes set by a drag stand
 with the layout, until a pane in that row or column is
 shown or hidden. The selected tab takes
 the card's colour, joined to the card below it. The × on a tab hides
-that pane (the status line says it comes back from its icon at the top or
-the View menu), and the icons and the View menu hide or show each pane
+that pane (the status line names where the View menu lists it, under
+Analysis for an analysis pane, until it shows again on any station), and the icons and the View menu hide or show each pane
 and the readings across the top; a hidden pane comes back where it was,
 and changing the strip's direction keeps the choice. **Reset Panes**
 (in the View menu) puts the panes back as they start, with the readings
@@ -2613,18 +2644,19 @@ name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
 whole name to type over and hides while the name is edited, "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
-(the reason its microphone didn't open in the hover), and its seven colour dots (under the name on a card
+(the reason its microphone didn't open in the hover), a **headphones
+button** at the right of the name's row (#3341), and its seven colour dots (under the name on a card
 below 540 points wide). One card is **selected** (#3258): opening
 Stations selects the card of the station whose tab is on show (on a
 take's own tab, the first station's), and a click anywhere on a card,
-its controls too, selects it. The selected card has a 2-point outline in
-the accent colour 3 points outside it (the Heard ring, when it shows,
-goes outside that), and a headphones mark after its state words: accent
-while the headphones are on, grey while off, a click switching them as
-the Listen card's headphones button does ("You hear this station's
-microphone. Click to stop." / "Click to hear this station's microphone
-in the headphones."; greyed, "Choose this station's microphone first",
-on a station with none). While Stations is open the headphones play the
+its controls too, selects it. No card has an outline for it: the
+selected card's headphones button is lit, white on the accent, while the
+headphones are on ("You hear this station's microphone. Click to
+stop.", a click stopping them, as the Listen card's headphones button
+does); every other is dim ("Click to hear this station's microphone in
+the headphones.", a click selecting that card and turning the
+headphones on); greyed, "Choose this station's microphone first", on a
+station with none. While Stations is open the headphones play the
 selected card's microphone: its bench's sound while its station listens,
 else its card's own listen. Nothing is recorded or kept. Done, or
 another page, gives them back to the tab on show's microphone. Then its
@@ -2701,7 +2733,7 @@ Find listening lets them go. **Heard**: when a station's microphone is
 tapped (a block's peak 6 dB or more over the median of the last 2 s of
 peaks, each the loudest of half a second, and −30 dBFS or louder; core
 `station_scope::TapWatch`), its card gets a 3 point ring in the
-station's colour and a "Heard" tag beside its name, white on that
+station's colour, inside its edge (the only outline a card has) and a "Heard" tag beside its name, white on that
 colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,

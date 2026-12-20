@@ -71,6 +71,24 @@ mod instruction {
 /// Register addresses (the ST table). Two-byte values are low byte first
 /// (the ST table, and the manual's section 1.3.2 example).
 pub(crate) mod register {
+    /// Firmware major version, EPROM, read only (the ST table, address
+    /// 0); the minor version follows at 1. The first of the block
+    /// [`super::Bus::report`] reads through [`PHASE`].
+    pub(crate) const FIRMWARE_MAJOR: u8 = 0;
+    /// Servo major version, EPROM, read only (the ST table, address 3);
+    /// the minor version follows at 4.
+    pub(crate) const SERVO_MAJOR: u8 = 3;
+    /// Highest temperature, EPROM, °C (the ST table, address 13, initial
+    /// 70): above it the servo sets its temperature fault bit.
+    pub(crate) const MAX_TEMPERATURE: u8 = 13;
+    /// Highest input voltage, EPROM, 0.1 V (the ST table, address 14).
+    pub(crate) const MAX_VOLTAGE: u8 = 14;
+    /// Lowest input voltage, EPROM, 0.1 V (the ST table, address 15,
+    /// initial 40).
+    pub(crate) const MIN_VOLTAGE: u8 = 15;
+    /// Most torque, EPROM, 2 bytes, 0.1 % (the ST table, address 16,
+    /// 0 to 1000, initial 1000; copied to the torque limit at power on).
+    pub(crate) const MAX_TORQUE: u8 = 16;
     /// Servo ID, EPROM, 0 to 253. The manual (section 1.3.3) also gives 5.
     pub(crate) const ID: u8 = 5;
     /// Phase, EPROM, one byte of flags (the ST table, address 18, and its
@@ -105,8 +123,98 @@ pub(crate) mod register {
     /// Current position, 2 bytes, read only. The manual (section 1.3.2)
     /// reads it at 0x38 too.
     pub(crate) const PRESENT_POSITION: u8 = 56;
+    /// Present speed, 2 bytes, read only, in the unit [`PHASE`] sets,
+    /// bit 15 its direction (the ST table, address 58).
+    pub(crate) const PRESENT_SPEED: u8 = 58;
+    /// Present load, 2 bytes, read only: the duty cycle driving the
+    /// motor, 0.1 %, bit 10 its direction (the ST table, address 60).
+    pub(crate) const PRESENT_LOAD: u8 = 60;
+    /// Present voltage, read only, 0.1 V (the ST table, address 62).
+    pub(crate) const PRESENT_VOLTAGE: u8 = 62;
+    /// Present temperature inside the servo, read only, °C (the ST
+    /// table, address 63).
+    pub(crate) const PRESENT_TEMPERATURE: u8 = 63;
     /// Moving flag, read only: 1 while moving to the target, 0 once there.
     pub(crate) const MOVING: u8 = 66;
+    /// Present motor phase current, 2 bytes, read only, 6.5 mA (the ST
+    /// table, address 69; no direction bit given). The last of the block
+    /// [`super::Bus::report`] reads from [`PRESENT_POSITION`].
+    pub(crate) const PRESENT_CURRENT: u8 = 69;
+}
+
+/// The ST table's unit of present current, mA (address 69).
+const CURRENT_MA_PER_STEP: f64 = 6.5;
+
+/// Everything a servo reports of itself that the driver reads, raw from
+/// its registers save for the units (the ST table): two block reads,
+/// [`register::FIRMWARE_MAJOR`] through [`register::PHASE`] and
+/// [`register::PRESENT_POSITION`] through [`register::PRESENT_CURRENT`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Report {
+    /// Firmware version, major and minor.
+    pub(crate) firmware: (u8, u8),
+    /// Servo version, major and minor.
+    pub(crate) servo: (u8, u8),
+    /// The temperature above which it reports a fault, °C.
+    pub(crate) max_temperature_c: u8,
+    /// The input voltages outside which it reports a fault, V.
+    pub(crate) voltage_range_v: (f64, f64),
+    /// The most torque it gives, % of its own top.
+    pub(crate) max_torque_pct: f64,
+    /// The raw count, bit 15 a direction ([`signed_word`]).
+    pub(crate) position: i16,
+    /// How fast it turns, counts a second, without its direction.
+    pub(crate) speed_counts_per_s: f64,
+    /// The duty cycle driving the motor, %, without its direction.
+    pub(crate) load_pct: f64,
+    /// Its supply voltage, V.
+    pub(crate) voltage_v: f64,
+    /// Inside it, °C.
+    pub(crate) temperature_c: u8,
+    /// Whether it is moving toward its goal.
+    pub(crate) moving: bool,
+    /// The motor's phase current, mA.
+    pub(crate) current_ma: f64,
+}
+
+impl Report {
+    /// The report in `eprom` (the bytes from [`register::FIRMWARE_MAJOR`]
+    /// through [`register::PHASE`]) and `present` (from
+    /// [`register::PRESENT_POSITION`] through [`register::PRESENT_CURRENT`]).
+    fn of(eprom: &[u8], present: &[u8]) -> Report {
+        let e = |r: u8| eprom[usize::from(r - register::FIRMWARE_MAJOR)];
+        let p = |r: u8| present[usize::from(r - register::PRESENT_POSITION)];
+        let word = |lo: u8, hi: u8| u16::from_le_bytes([lo, hi]);
+        let speed = signed_word(p(register::PRESENT_SPEED), p(register::PRESENT_SPEED + 1));
+        let unit = SpeedUnit::of_phase(e(register::PHASE));
+        // Bit 10 is the load's direction: the size is the 10 bits below.
+        let load = word(p(register::PRESENT_LOAD), p(register::PRESENT_LOAD + 1)) & 0x03FF;
+        let tenths = |v: u8| f64::from(v) / 10.0;
+        Report {
+            firmware: (e(register::FIRMWARE_MAJOR), e(register::FIRMWARE_MAJOR + 1)),
+            servo: (e(register::SERVO_MAJOR), e(register::SERVO_MAJOR + 1)),
+            max_temperature_c: e(register::MAX_TEMPERATURE),
+            voltage_range_v: (
+                tenths(e(register::MIN_VOLTAGE)),
+                tenths(e(register::MAX_VOLTAGE)),
+            ),
+            max_torque_pct: f64::from(word(e(register::MAX_TORQUE), e(register::MAX_TORQUE + 1)))
+                / 10.0,
+            position: signed_word(
+                p(register::PRESENT_POSITION),
+                p(register::PRESENT_POSITION + 1),
+            ),
+            speed_counts_per_s: f64::from(speed.unsigned_abs()) * f64::from(unit.counts_per_s),
+            load_pct: f64::from(load) / 10.0,
+            voltage_v: tenths(p(register::PRESENT_VOLTAGE)),
+            temperature_c: p(register::PRESENT_TEMPERATURE),
+            moving: p(register::MOVING) != 0,
+            current_ma: f64::from(word(
+                p(register::PRESENT_CURRENT),
+                p(register::PRESENT_CURRENT + 1),
+            )) * CURRENT_MA_PER_STEP,
+        }
+    }
 }
 
 /// The status byte a servo sends in every reply (the ST table, address 65,
@@ -464,6 +572,18 @@ impl<S: ByteStream> Bus<S> {
         Ok(Answer {
             value: signed_word(a.value[0], a.value[1]),
             status: a.status,
+        })
+    }
+
+    /// Everything the servo reports of itself ([`Report`]), in two block
+    /// reads; the status is the second reply's. Moves nothing.
+    pub(crate) fn report(&mut self, id: u8) -> Result<Answer<Report>> {
+        let eprom = self.read(id, register::FIRMWARE_MAJOR, register::PHASE + 1)?;
+        let len = register::PRESENT_CURRENT + 2 - register::PRESENT_POSITION;
+        let present = self.read(id, register::PRESENT_POSITION, len)?;
+        Ok(Answer {
+            value: Report::of(&eprom.value, &present.value),
+            status: present.status,
         })
     }
 

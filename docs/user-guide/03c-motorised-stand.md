@@ -44,7 +44,7 @@ in the default names, 6 Down is Crown Right (CR).
 | **3 Down** | +90° | 0° | 3 at the bottom, clamp at the bottom. |
 | **12 Down** | +180° or −180° | 0° | 12 at the bottom, clamp on your left. |
 | **9 Down** | −90° | 0° | 9 at the bottom, clamp at the top. |
-| **Dial Up** | +90° | +90° | The dial faces the ceiling. |
+| **Dial Up** | −90° | −90° | The dial faces the ceiling, 12 on your left, the watch held away from the servos. |
 | **Dial Down** | +90° | −90° | The dial faces the desk. |
 
 12 Down is reached clockwise, at +180°. The rotation turns from −163.75°
@@ -214,31 +214,42 @@ Which Motor** sets the stand up again from the start.
 
 ## The Stand Pane
 
-**View > Stand** shows the servo stand of the station on show, drawn as
+The Stand icon in the icon bar, after the Scope's (left off a narrow
+window, so the station tabs stay as they are), or **View > Stand**,
+shows the servo stand of the station on show, drawn as
 the app believes it is: at the position on the Current Position card,
-by its Set Up. Check it against the real stand at a glance. Beside the
-drawing are the station's stand, where it is in words, and its two
+by its Set Up, as large as the pane allows. Check it against the real
+stand at a glance. Beside the drawing, or under it where that makes the
+drawing larger, are the station's stand, where it is in words, and its two
 angles while it is still ("Still · rotation +90°, tilt 0°"),
 or **Turning** while it moves; **Not known until Set Up** before its Set
 Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
-E-STOP**. Under it, the red **Stop  Esc** (the E-STOP, as Esc; while
-held, **Held · All Clear…**) and **Set Up…**, then the line "Real stand
-looks different? Stop, then Set Up again." Drag the drawing to turn the
-view; double-click for the front.
+E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
+line "If the real stand doesn't look like this drawing, click Set Up.",
+and while the station listens, "The take keeps recording."
+Drag the drawing to turn the view; double-click for the front.
 
-The pane only shows the stand: the Current Position card moves it. For a
-station with no servo stand it is greyed in the View menu ("Only for a
-station with a servo stand"). It has no icon in the icon bar: once
-open, it keeps its tab like any other pane.
+**Details**, at the foot of the words, shows what the stand's two servos
+report: where the app believes each should be, where each reads, its
+limits, and every value the servo gives (count, torque, faults, speed,
+load, voltage, temperature, current, versions and its own fault limits),
+with the controller and when it was read. It reads when you open it,
+after each turn, and on **Read Again**. **Copy Details** copies it all,
+with the stand's Set Up settings and the app's version, for a bug report.
+
+The pane only shows the stand: the Current Position card moves it.
+Esc, or the card's red button, stops every stand (E-STOP). For a
+station with no servo stand its icon and its View menu item are greyed
+("Only for a station with a servo stand").
 
 ## E-STOP and All Clear
 
 **Esc**, anywhere in the app, is the E-STOP: every stand on every
 station stops where it is and stays held. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
-red **Held · All Clear…** button, for **All Clear**. Untick any stand to
+red **All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
 its test goes on. A position held part way through measuring settles,
 then measures the time it had left, so it still gets its whole time.

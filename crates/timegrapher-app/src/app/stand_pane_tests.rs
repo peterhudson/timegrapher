@@ -3,8 +3,14 @@ use crate::app::menus::MenuCommand;
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::tests::themed;
 
-/// The texts drawn by one frame of the Stand pane, `w` by `h`.
-fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> Vec<String> {
+/// The texts drawn by one frame of the Stand pane, `w` by `h`, each with
+/// its rect on screen and how many rows it wraps to.
+fn pane_galleys(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    w: f32,
+    h: f32,
+) -> Vec<(String, egui::Rect, usize)> {
     let mut texts = Vec::new();
     for _ in 0..2 {
         let input = egui::RawInput {
@@ -16,12 +22,39 @@ fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> 
         });
         texts = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                    t.galley.rows.len(),
+                )),
                 _ => None,
             })
             .collect();
     }
     texts
+}
+
+/// The texts drawn by one frame of the Stand pane, `w` by `h`.
+fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> Vec<String> {
+    let galleys = pane_galleys(app, ctx, w, h);
+    galleys.into_iter().map(|(t, _, _)| t).collect()
+}
+
+/// A set-up stand, still where the card says, on the station on show:
+/// the pane draws it (its pose kept as Set Up would give it).
+fn still_stand(app: &mut TimegrapherApp) {
+    use crate::app::stand_row::tests::two_found;
+    app.stands_found(two_found());
+    let id = sim_stand(2);
+    app.station_mut().stand = Some(id.clone());
+    app.stand_motion(&id).set_lost(false);
+    let here = super::position::Position::DialDown;
+    app.set_position(here);
+    let pose = StandPose {
+        tilt_deg: -90.0,
+        rotation_deg: 90.0,
+    };
+    app.stands.pane_pose = Some((id, here, Some(pose)));
 }
 
 /// With no servo stand on the station on show, the Stand pane is greyed
@@ -46,29 +79,141 @@ fn the_stand_pane_is_greyed_with_no_stand() {
 }
 
 /// A stand Set Up hasn't matched yet: the pane names its station's stand
-/// and where the card says the watch is, says it isn't known, offers Set
-/// Up…, and has the last line where there is room, which goes first
-/// where there isn't.
+/// and where the card says the watch is, says it isn't known and offers
+/// Set Up…, with no drawing, so no line about one (Hugh 211 on #3358).
+/// A set-up, still stand is drawn, and the line under it reads whole,
+/// wrapped to the pane where it is narrow (#3347).
 #[test]
 fn the_stand_pane_names_its_stand_and_position() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.station_mut().stand = Some(sim_stand(1));
     app.set_position(super::position::Position::CrownUp);
-    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    let station = app.station_title(app.bench.station);
-    for want in [
-        format!("{station}'s stand"),
-        "Crown Up".to_string(),
-        "Not known until Set Up".to_string(),
-        "Set Up…".to_string(),
-        LOOKS_DIFFERENT.to_string(),
-    ] {
-        assert!(texts.contains(&want), "{want}: {texts:?}");
+    for w in [1000.0, 200.0] {
+        let texts = pane_texts(&mut app, &ctx, w, 400.0);
+        let station = app.station_title(app.bench.station);
+        for want in [
+            format!("{station}'s stand"),
+            "Crown Up".to_string(),
+            "Not known until Set Up".to_string(),
+            "Set Up…".to_string(),
+        ] {
+            assert!(texts.contains(&want), "{want} at {w}: {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t == LOOKS_DIFFERENT), "{texts:?}");
     }
-    let narrow = pane_texts(&mut app, &ctx, 200.0, 400.0);
-    assert!(!narrow.iter().any(|t| t == LOOKS_DIFFERENT), "{narrow:?}");
-    assert!(narrow.iter().any(|t| t == "Crown Up"), "{narrow:?}");
+    still_stand(&mut app);
+    for w in [1000.0, 200.0] {
+        let galleys = pane_galleys(&mut app, &ctx, w, 400.0);
+        let texts: Vec<_> = galleys.iter().map(|(t, _, _)| t.as_str()).collect();
+        assert!(
+            texts.iter().any(|t| t.starts_with("Still · rotation")),
+            "{texts:?}"
+        );
+        let (_, rect, rows) = (galleys.iter())
+            .find(|(t, _, _)| {
+                t == "If the real stand doesn't look like this drawing, click Set Up."
+            })
+            .unwrap_or_else(|| panic!("the line whole at {w}: {texts:?}"));
+        assert!(rect.width() <= w, "{rect:?} at {w}");
+        if w == 200.0 {
+            assert!(*rows > 1, "wrapped at 200: {rows} rows");
+        }
+        // Only while the station listens (Hugh 211 on #3347).
+        assert!(
+            !texts.iter().any(|t| t.contains("keeps recording")),
+            "{texts:?}"
+        );
+    }
+}
+
+/// Under, the drawing leaves room for the words as last measured: in an
+/// 800 × 800 pane the words sit under the drawing, the line's foot inside
+/// the pane, so nothing scrolls (Vernon 391 on #3358).
+#[test]
+fn the_words_under_the_drawing_fit_in_the_pane() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    let galleys = pane_galleys(&mut app, &ctx, 800.0, 800.0);
+    let at = |want: &str| {
+        (galleys.iter())
+            .find(|(t, _, _)| t.starts_with(want))
+            .map(|(_, r, _)| *r)
+            .unwrap_or_else(|| panic!("{want}: {galleys:?}"))
+    };
+    let line = at(LOOKS_DIFFERENT);
+    let name = at("Dial Down");
+    // Under: the words start at the pane's left, well down it.
+    assert!(name.top() > 400.0, "{name:?}");
+    assert!(line.bottom() <= 800.0, "{line:?}");
+}
+
+/// The words go beside the drawing or under it, whichever gives the
+/// larger drawing, with no cap on its size; under, never less than 120
+/// pt, the pane scrolling (Hugh 211 on #3347).
+#[test]
+fn the_drawing_fills_the_pane_beside_or_under_its_words() {
+    let words = 200.0;
+    // Wide: beside, as tall as the pane.
+    assert_eq!(
+        layout(Vec2::new(2000.0, 600.0), WORDS_W, words),
+        Layout::Beside(600.0)
+    );
+    // Square: under gives 600 where beside gives 476.
+    assert_eq!(
+        layout(Vec2::new(800.0, 800.0), WORDS_W, words),
+        Layout::Under(600.0)
+    );
+    // Tall: under, as wide as the pane.
+    assert_eq!(
+        layout(Vec2::new(500.0, 1200.0), WORDS_W, words),
+        Layout::Under(500.0)
+    );
+    // A tie goes beside.
+    assert_eq!(
+        layout(Vec2::new(1124.0, 1000.0), WORDS_W, 200.0),
+        Layout::Beside(800.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(800.0, 1000.0), WORDS_W, 200.0),
+        Layout::Under(800.0)
+    );
+    // No cap: well past the old 360 pt in a 1200 pt pane.
+    assert_eq!(
+        layout(Vec2::new(1200.0, 1200.0), WORDS_W, words),
+        Layout::Under(1000.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(1800.0, 1200.0), WORDS_W, words),
+        Layout::Beside(1200.0)
+    );
+    // Too small for either, the pane scrolling: a short, wide pane keeps
+    // its words in view beside a 120 pt drawing (Walter 281 on #3358);
+    // a narrow one puts them under it.
+    assert_eq!(
+        layout(Vec2::new(2000.0, 100.0), WORDS_W, words),
+        Layout::Beside(120.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(300.0, 200.0), WORDS_W, words),
+        Layout::Under(120.0)
+    );
+    // An open Details wider than the words column (#3342): the drawing
+    // beside it gives way, so the column stays in the pane; a narrower
+    // one still takes the words' column.
+    assert_eq!(
+        layout(Vec2::new(800.0, 500.0), WORDS_W, words),
+        Layout::Beside(476.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(800.0, 500.0), 450.0, words),
+        Layout::Beside(326.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(800.0, 500.0), 100.0, words),
+        Layout::Beside(476.0)
+    );
 }
 
 /// Set Up… in the pane opens Set Up over Settings at Stations, where Set
@@ -201,16 +346,24 @@ fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
     assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
 }
 
-/// Held by the E-STOP: the card's line and the pane's state say so, and
-/// the pane offers All Clear in place of Stop Esc (#3285, Hugh 200's
-/// card B on #3290); otherwise the pane's red button is Stop Esc.
+/// Held by the E-STOP: the card's line and the pane's state say so
+/// (#3285). The pane has no red button, held or not: Esc and the card's
+/// button are the E-STOP (Hugh 211 on #3347).
 #[test]
 fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.station_mut().stand = Some(sim_stand(1));
+    let red = [
+        super::position_card::STOP_BUTTON,
+        super::e_stop::HELD_BUTTON,
+    ];
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    assert!(texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Set Up…"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| red.contains(&t.as_str())),
+        "{texts:?}"
+    );
     app.e_stop();
     assert_eq!(
         app.stand_doing(),
@@ -218,10 +371,11 @@ fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     );
     assert_eq!(app.position_sub_line().as_deref(), Some("Held by E-STOP"));
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    for want in ["Held by E-STOP", "Held · All Clear…"] {
-        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
-    }
-    assert!(!texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Held by E-STOP"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| red.contains(&t.as_str())),
+        "{texts:?}"
+    );
 }
 
 /// A stand the E-STOP holds isn't moved by Set Up, or any other stand
@@ -267,27 +421,616 @@ fn the_panes_pose_follows_the_stand_on_show() {
     assert_eq!(app.stand_pane_pose(), None);
 }
 
-/// The Stand pane has no icon, on the bar or in its folded menus, ever:
-/// View > Stand opens it, greyed with no servo stand, and once open it
-/// keeps its tab (Hugh 200 on #3290, so three stations' names still fit
-/// the tab row at 1000).
-#[test]
-fn the_stand_pane_has_no_icon_and_opens_from_the_view_menu() {
-    for (name, _, panes) in crate::app::pane_groups() {
-        assert!(!panes.contains(&Pane::Stand), "in {name:?}");
+/// The bar's frame with the pointer `at`, tooltips at once: what it
+/// painted, and where the Analysis group's name is.
+fn bar_frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> (String, Option<egui::Rect>) {
+    let mut out = None;
+    for e in [events, Vec::new()] {
+        let input = egui::RawInput {
+            events: e,
+            ..crate::app::tests::screen()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
     }
+    let out = out.unwrap();
+    let analysis = out.shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text() == "Analysis" => {
+            Some(t.galley.rect.translate(t.pos.to_vec2()))
+        }
+        _ => None,
+    });
+    (crate::app::tests::painted_text(&out), analysis)
+}
+
+/// Where the icon whose hover starts `tip` sits on the bar, found by
+/// resting the pointer along the core group, left of Analysis.
+fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<egui::Pos2> {
+    let (_, analysis) = bar_frame(app, ctx, Vec::new());
+    let analysis = analysis.expect("the Analysis group's name");
+    let y = analysis.center().y;
+    (0..200).step_by(2).find_map(|dx| {
+        let at = egui::pos2(analysis.left() - dx as f32, y);
+        let (text, _) = bar_frame(app, ctx, vec![egui::Event::PointerMoved(at)]);
+        text.lines().any(|l| l.starts_with(tip)).then_some(at)
+    })
+}
+
+/// The Stand icon sits after Scope in the bar's first group (#3336).
+/// With no servo stand on the station on show it is greyed, its hover
+/// "Only for a station with a servo stand", and a click opens nothing;
+/// with one it shows and hides the pane like the other icons. View >
+/// Stand does the same, greyed alike. A pane left showing when its
+/// stand is unpaired can still be hidden from its icon.
+#[test]
+fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
+    let core = crate::app::pane_groups()[0].2;
+    assert_eq!(core, [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand]);
+    let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let shown = |app: &TimegrapherApp| pane_visible(&app.bench.panes_view.panes.tiles, Pane::Stand);
+    let click = |app: &mut TimegrapherApp, at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        bar_frame(
+            app,
+            &ctx,
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        );
+    };
+    let scope = icon_at(&mut app, &ctx, &format!("{}: ", Pane::Scope.title())).expect("Scope");
+    // No servo stand: greyed, with the hover saying why.
+    let off = icon_at(&mut app, &ctx, PANE_OFF).expect("the greyed Stand icon");
+    assert!(off.x > scope.x, "after Scope: {off:?} {scope:?}");
+    click(&mut app, off);
+    assert!(!shown(&app), "a greyed icon opens nothing");
+    let stand = MenuCommand::Pane(Pane::Stand);
+    assert!(!app.menu_enabled(stand), "greyed in View too");
+    // A servo stand: the icon shows and hides the pane.
+    app.station_mut().stand = Some(sim_stand(1));
+    let tip = format!("{}: {}", Pane::Stand.title(), Pane::Stand.hint());
+    let on = icon_at(&mut app, &ctx, &tip).expect("Stand");
+    // The same icon, in the same place, greyed or not: the bar never
+    // moves (the greyed one alone has no interact radius round it).
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
+    assert!(text.lines().any(|l| l == tip), "{text}");
+    click(&mut app, on);
+    assert!(shown(&app));
+    assert!(app.menu_checked(stand));
+    click(&mut app, on);
+    assert!(!shown(&app));
+    app.run_menu_command(&ctx, stand);
+    assert!(shown(&app), "View > Stand opens it too");
+    // Its stand unpaired while it shows: the icon still hides it, and
+    // greys once it is hidden (Hugh 211 on #3345).
+    app.station_mut().stand = None;
+    // Away for a moment first: egui shows no tooltip until the pointer
+    // has moved since the last click.
+    let away = egui::pos2(on.x, 400.0);
+    let look_away = |app: &mut TimegrapherApp| {
+        for _ in 0..5 {
+            bar_frame(app, &ctx, vec![egui::Event::PointerMoved(away)]);
+        }
+    };
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on)]);
+    assert!(text.lines().any(|l| l == tip), "{text}");
+    // View > Stand alike: live and ticked while the pane shows.
+    assert!(app.menu_enabled(stand) && app.menu_checked(stand));
+    click(&mut app, on);
+    assert!(!shown(&app), "an icon shown on can turn its pane off");
+    assert!(!app.menu_enabled(stand), "greyed once hidden");
+    // And View > Stand can hide it the same way.
+    app.station_mut().stand = Some(sim_stand(1));
+    app.run_menu_command(&ctx, stand);
+    app.station_mut().stand = None;
+    assert!(shown(&app) && app.menu_enabled(stand));
+    app.run_menu_command(&ctx, stand);
+    assert!(!shown(&app), "View > Stand hides it too");
+    assert!(!app.menu_enabled(stand));
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
+    assert!(text.lines().any(|l| l == PANE_OFF), "{text}");
+}
+
+/// A Details read in place of opening a controller.
+pub(super) type ReadDetails = fn(&StandId) -> Result<Details, String>;
+
+thread_local! {
+    /// How a Details read with no stand held open answers in these
+    /// tests, in place of opening a controller; None opens one.
+    pub(super) static DETAILS: std::cell::RefCell<Option<ReadDetails>> =
+        const { std::cell::RefCell::new(None) };
+    /// How many such reads were made.
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn sim_read(_: &StandId) -> Result<Details, String> {
+    READS.with(|r| r.set(r.get() + 1));
+    Ok(timegrapher_core::stand::bench::sim_details())
+}
+
+fn reads() -> usize {
+    READS.with(std::cell::Cell::get)
+}
+
+/// One frame of the pane, 1000 by 700, with `events`: its texts and its
+/// output.
+fn frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> (Vec<(String, egui::Pos2)>, egui::FullOutput) {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1000.0, 700.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.stand_pane(ui));
+    });
+    let texts = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.visual_bounding_rect().center(),
+            )),
+            _ => None,
+        })
+        .collect();
+    (texts, out)
+}
+
+/// A click on the text `what` drawn last frame.
+fn click(texts: &[(String, egui::Pos2)], what: &str) -> Vec<egui::Event> {
+    let at = (texts.iter().find(|t| t.0 == what))
+        .unwrap_or_else(|| panic!("{what} drawn: {texts:?}"))
+        .1;
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(at), button(true), button(false)]
+}
+
+fn has(texts: &[(String, egui::Pos2)], what: &str) -> bool {
+    texts.iter().any(|t| t.0 == what)
+}
+
+/// Details (#3342): closed by default, it reads nothing; opened, it
+/// reads once, shows both servos side by side with every value core
+/// reads, and is kept open in the settings; frames after read nothing
+/// more (no polling); closed again, nothing is read.
+#[test]
+fn details_read_only_when_opened_and_stay_open() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let stand = MenuCommand::Pane(Pane::Stand);
-    assert!(!app.menu_enabled(stand), "greyed with no stand");
-    app.run_menu_command(&ctx, stand);
-    assert!(!pane_visible(
-        &app.bench.panes_view.panes.tiles,
-        Pane::Stand
-    ));
     app.station_mut().stand = Some(sim_stand(1));
-    assert!(app.menu_enabled(stand));
-    app.run_menu_command(&ctx, stand);
-    assert!(pane_visible(&app.bench.panes_view.panes.tiles, Pane::Stand));
-    assert!(app.menu_checked(stand));
+    let before = reads();
+    let (texts, _) = frame(&mut app, &ctx, Vec::new());
+    assert!(
+        has(&texts, DETAILS_HEADING) && !has(&texts, READ_AGAIN),
+        "{texts:?}"
+    );
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before, "nothing read while closed");
+    let (texts, _) = frame(&mut app, &ctx, click(&texts, DETAILS_HEADING));
+    assert!(app.stands.details_open);
+    assert!(app.settings().stand_details_open, "kept in the settings");
+    let mut texts = texts;
+    for _ in 0..3 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert_eq!(reads(), before + 1, "read once as it opened");
+    let read = timegrapher_core::stand::bench::sim_details();
+    let servo = &read.read().servos()[0];
+    for want in [
+        "Should be",
+        "Reads",
+        "Limits",
+        "Voltage",
+        "Temperature",
+        "Load",
+        "Current",
+        READ_AGAIN,
+        COPY_DETAILS,
+    ] {
+        assert!(has(&texts, want), "{want}: {texts:?}");
+    }
+    for (_, value) in servo.facts() {
+        assert!(has(&texts, &value), "{value}: {texts:?}");
+    }
+    // Each servo in its role's column, Rotation first: its angle as read
+    // and its limits (Vernon 395 on #3364).
+    let x = |what: &str| {
+        (texts.iter().find(|t| t.0 == what))
+            .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+            .1
+            .x
+    };
+    assert!(x("Rotation") < x("Tilt"), "{texts:?}");
+    for s in read.read().servos() {
+        let head = match s.role() {
+            Some("rotation") => "Rotation",
+            Some("tilt") => "Tilt",
+            other => panic!("a simulated servo in no role: {other:?}"),
+        };
+        for want in [s.reads(), s.limits().expect("set up")] {
+            let at = (texts.iter().filter(|t| t.0 == want)).any(|t| (t.1.x - x(head)).abs() < 80.0);
+            assert!(at, "{want} under {head}: {texts:?}");
+        }
+    }
+    assert!(has(&texts, "−90°") && has(&texts, "−163.75° to +186.25°"));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.0.starts_with("Controller sim:1 · read at ")),
+        "{texts:?}"
+    );
+    frame(&mut app, &ctx, click(&texts, DETAILS_HEADING));
+    assert!(!app.stands.details_open);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 1, "nothing read once closed");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Read Again reads again; a turn's end reads again while open; Copy
+/// Details copies core's text, the software line first, and reads Copied
+/// (#3342).
+#[test]
+fn details_read_again_after_a_turn_and_copy_cores_text() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let before = reads();
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert_eq!(reads(), before + 1, "read as the pane opened with it open");
+    frame(&mut app, &ctx, click(&texts, READ_AGAIN));
+    frame(&mut app, &ctx, Vec::new());
+    assert_eq!(reads(), before + 2, "Read Again");
+    let motion = app.stand_motion(&id);
+    motion
+        .moving
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    frame(&mut app, &ctx, Vec::new());
+    assert_eq!(reads(), before + 2, "nothing read while it turns");
+    motion
+        .moving
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..2 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert_eq!(reads(), before + 3, "read as the turn ended");
+    let (texts, out) = frame(&mut app, &ctx, click(&texts, COPY_DETAILS));
+    let copied: Vec<String> = (out.platform_output.commands.iter())
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    let want = (timegrapher_core::stand::bench::sim_details())
+        .text(&timegrapher_core::text_report::software());
+    assert_eq!(copied, vec![want]);
+    let texts = if has(&texts, COPIED) {
+        texts
+    } else {
+        frame(&mut app, &ctx, Vec::new()).0
+    };
+    assert!(has(&texts, COPIED), "{texts:?}");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// A stand a test holds open is read by the test's own thread, never
+/// opened twice (#3342).
+#[test]
+fn details_of_a_held_stand_come_from_its_thread() {
+    struct Held;
+    impl stand_turn::Drive for Held {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            true
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            Err("no pose".into())
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Held)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    let mut texts = Vec::new();
+    for _ in 0..200 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+        if has(&texts, "Voltage") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert_eq!(reads(), before, "not opened again");
+    app.bench.test.stand = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Should be is the app's pose for each servo's own role, in that role's
+/// column (#3342, Vernon 395 on #3364).
+#[test]
+fn details_say_what_each_servo_should_be_at_the_pose() {
+    let read = timegrapher_core::stand::bench::sim_details();
+    let mut cols: Vec<_> = read.read().servos().iter().collect();
+    cols.sort_by_key(|s| s.role() != Some("rotation"));
+    let pose = StandPose {
+        rotation_deg: -45.0,
+        tilt_deg: 30.0,
+    };
+    let ctx = themed();
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| details_grid(ui, &cols, Some(pose)));
+    });
+    let texts: Vec<(String, egui::Pos2)> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.visual_bounding_rect().center(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let at = |what: &str| {
+        (texts.iter().find(|t| t.0 == what))
+            .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+            .1
+    };
+    let (rotation, tilt) = (at("Rotation"), at("Tilt"));
+    assert!(rotation.x < tilt.x, "{texts:?}");
+    let should = at(SHOULD_BE).y;
+    for (want, head) in [("−45°", rotation), ("+30°", tilt)] {
+        let p = at(want);
+        assert!((p.x - head.x).abs() < 80.0, "{want}: {texts:?}");
+        assert!((p.y - should).abs() < 2.0, "{want} on Should be: {texts:?}");
+    }
+}
+
+/// A read asked of a stand's holder that lets it go before the pane takes
+/// the answer (a card turn ends, a test ends) is made alone instead, never
+/// shown as a failure (Vernon 395's probe on #3364).
+#[test]
+fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
+    struct Slow;
+    impl stand_turn::Drive for Slow {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            true
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            Err("no pose".into())
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            // A serial read takes time.
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Slow)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    frame(&mut app, &ctx, Vec::new());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    app.bench.test.stand = None;
+    let mut texts = Vec::new();
+    for _ in 0..50 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.0.starts_with("Couldn't read")),
+        "{texts:?}"
+    );
+    assert_eq!(reads(), before + 1, "read alone once");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// While Set Up holds the stand's controller, Details start no read, and
+/// Read Again is greyed: a read would open its port twice (#3342, Vernon
+/// 395 on #3364).
+#[test]
+fn details_read_nothing_while_set_up_holds_the_controller() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let mut texts = Vec::new();
+    for _ in 0..3 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    app.stands.setup = Some(crate::app::stand_setup::StandSetup::opening("Set Up"));
+    let before = reads();
+    // Read Again, then a turn's end.
+    frame(&mut app, &ctx, click(&texts, READ_AGAIN));
+    let motion = app.stand_motion(&id);
+    motion
+        .moving
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    frame(&mut app, &ctx, Vec::new());
+    motion
+        .moving
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before, "nothing read while Set Up holds it");
+    assert!(app.stands.details.reading.is_none(), "nor asked");
+    // Read Again is greyed: drawn in another colour than Copy Details.
+    let out = frame(&mut app, &ctx, Vec::new()).1;
+    let colour = |what: &str| {
+        (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == what => Some(t.fallback_color),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{what} drawn"))
+    };
+    assert_ne!(
+        colour(READ_AGAIN),
+        colour(COPY_DETAILS),
+        "Read Again greyed"
+    );
+    app.stands.setup = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// The Details fold opens at launch as it was left (#3342, Vernon 395 on
+/// #3364).
+#[test]
+fn the_details_fold_is_restored_at_launch() {
+    for open in [true, false] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.stands.details_open = open;
+        let json = serde_json::to_string(&app.settings()).unwrap();
+        let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+        back.stands.details_open = !open;
+        back.apply_settings(serde_json::from_str(&json).unwrap());
+        assert_eq!(back.stands.details_open, open);
+    }
+}
+
+/// A stand whose holder waits for the person to say it matches its
+/// drawing still reads its Details (#3342, Vernon 395 on #3364).
+#[test]
+fn details_of_a_stand_waiting_to_be_confirmed_are_read() {
+    struct Waiting;
+    impl stand_turn::Drive for Waiting {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            false
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            // It asks the person about this pose, and waits.
+            Ok(StandPose {
+                rotation_deg: 0.0,
+                tilt_deg: 0.0,
+            })
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Waiting)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    let mut texts = Vec::new();
+    for _ in 0..200 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+        if has(&texts, "Voltage") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert_eq!(reads(), before, "read by its thread while it waits");
+    app.bench.test.stand = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// While the station listens, the line says the take goes on: Set Up
+/// holds only the stand (#3348; Hugh 211's spec on #3347, item 3).
+#[test]
+fn the_line_says_the_take_keeps_recording_while_listening() {
+    let ctx = themed();
+    let (mut app, _gone) = crate::app::e_stop::tests::listening("stand-pane-recording");
+    still_stand(&mut app);
+    assert!(app.station_listening(app.bench.station));
+    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
+    let whole = format!("{LOOKS_DIFFERENT} {KEEPS_RECORDING}");
+    assert_eq!(
+        whole,
+        "If the real stand doesn't look like this drawing, click Set Up. The take keeps recording."
+    );
+    assert!(texts.contains(&whole), "{texts:?}");
 }

@@ -545,7 +545,7 @@ the watch about its dial axis) and a tilt servo. Full contract in
 
 ```
 timegrapher stand list                       controllers on this computer; serial_number null = the board reports none (known by its USB port path on Linux, its port elsewhere); told_apart false = check which stand it is
-timegrapher stand read                       each servo's raw count, torque, faults, role and angle; moves nothing
+timegrapher stand read                       each servo's raw count, torque, faults, role, limits and angle, then its speed, load, voltage, temperature, current and versions; moves nothing
 timegrapher stand read --every 20 --for 10   the same, every 20 ms for 10 s; with --json one document per line, each with elapsed_ms
 timegrapher stand jog --id 2 5               one servo 5° (negative the other way), then torque off
 timegrapher stand move "3 down"              a stand set up, to a position, in words ("3 down"); or --tilt DEG --rotation DEG

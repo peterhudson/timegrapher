@@ -2398,6 +2398,30 @@ fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
     }
 }
 
+/// Vernon 388 on #3351: Set Up that changed the stand masks a timed Hold
+/// back to where its step began, in the take's seconds: `now` heard less
+/// the time since the step began, not where Set Up was clicked.
+#[test]
+fn a_changed_set_up_masks_a_timed_hold_back_to_where_its_step_began() {
+    let mut b = bench("set-up-hold-mask", &[an_hour_held()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening in CL", |a| a.running());
+    let i = b.app.plan_step().expect("a step");
+    let began = b.run().steps[i].began.clone().expect("begun");
+    let began = timegrapher_core::full_wind::unix_of_utc(&began).unwrap();
+    let pressed = T0 + 0.25 * H;
+    let _ctx = set_up_at(&mut b, pressed);
+    let closed = pressed + 300.0;
+    CLOCK.with(|c| c.set(Some(closed)));
+    let heard = 4000.0;
+    let from = b.app.plan_hold_whole(heard).expect("held part way");
+    assert!(
+        (from - (heard - (closed - began))).abs() < 1e-6,
+        "{from}: the step began {} s before the close",
+        closed - began
+    );
+}
+
 /// Norm 258's test 5 on #3348: the watch stops while Set Up holds the
 /// stand. The run-down ends at the stop heard, and the plan ends.
 #[test]

@@ -282,11 +282,14 @@ impl Controller {
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
         let value = self.again(|b| b.present_position(id))?.value;
-        let raw = u16::try_from(value)
-            .ok()
-            .filter(|v| *v <= MAX_POSITION)
-            .ok_or(ControlError::BadReading { id, value })?;
-        Ok(raw)
+        one_turn(id, value)
+    }
+
+    /// Everything the servo on `id` reports of itself, and its count,
+    /// checked as [`Controller::read`] checks it. Moves nothing.
+    pub(crate) fn report(&mut self, id: u8) -> Result<(u16, feetech::Report)> {
+        let report = self.again(|b| b.report(id))?.value;
+        Ok((one_turn(id, report.position)?, report))
     }
 
     /// Whether the servo on `id` has its torque on, and the fault bits it
@@ -572,17 +575,20 @@ impl Controller {
         }
         let raw = self.read(id)?;
         let centred = self.bus.centre_here(id).map_err(ControlError::from);
-        let mid = centred.and_then(|a| {
-            u16::try_from(a.value)
-                .ok()
-                .filter(|v| *v <= MAX_POSITION)
-                .ok_or(ControlError::BadReading { id, value: a.value })
-        });
-        let mid = mid?;
+        let mid = centred.and_then(|a| one_turn(id, a.value))?;
         // A recentre clears the servo's turn count too (#3056).
         self.leave(id, mid);
         Ok((raw, mid))
     }
+}
+
+/// The count `value` the servo on `id` read, as a raw count in one turn,
+/// 0 to [`MAX_POSITION`]; any other is [`ControlError::BadReading`].
+fn one_turn(id: u8, value: i16) -> Result<u16> {
+    u16::try_from(value)
+        .ok()
+        .filter(|v| *v <= MAX_POSITION)
+        .ok_or(ControlError::BadReading { id, value })
 }
 
 /// How far raw count `at` is from `goal`, degrees, the short way round

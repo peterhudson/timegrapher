@@ -9,7 +9,7 @@ use crate::app::e_stop::tests::{hear, heard, listening, open_reads, press_esc, w
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::stand_turn::tests::OPENER;
 use crate::app::stand_turn::{Drive, TestStand};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use timegrapher_core::stand::pairing::{FoundStand, StandId};
 use timegrapher_core::stand::setup;
@@ -264,39 +264,97 @@ fn set_up_on_one_station_leaves_the_other_alone() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Ports open now, across this test's stands.
-static OPEN: AtomicUsize = AtomicUsize::new(0);
+/// One test's stand port: what was done to it, and how many have it
+/// open now.
+#[derive(Default)]
+struct Bus {
+    log: Mutex<Vec<String>>,
+    open: AtomicUsize,
+}
+
+impl Bus {
+    fn push(&self, what: impl Into<String>) {
+        self.log.lock().unwrap().push(what.into());
+    }
+
+    fn open_now(&self) -> usize {
+        self.open.load(Ordering::SeqCst)
+    }
+}
 
 /// A stand whose port opens for one at a time, as a TTY or COM port
 /// does (Michael 27 on #3348): a second open is refused while one is.
 struct Exclusive {
-    log: Arc<Mutex<Vec<String>>>,
+    log: Arc<Bus>,
+    /// A first turn that runs until this is set: then it stops part way
+    /// (`true`, as an E-STOP stops core's move) or arrives.
+    slow: Option<Slowly>,
 }
 
+/// A turn that runs until its flag is set, then stops part way or
+/// arrives.
+type Slowly = (Arc<AtomicBool>, bool);
+
 impl Exclusive {
-    fn open(log: &Arc<Mutex<Vec<String>>>) -> Result<Box<dyn Drive>, String> {
-        if OPEN.fetch_add(1, Ordering::SeqCst) > 0 {
-            OPEN.fetch_sub(1, Ordering::SeqCst);
+    fn open(log: &Arc<Bus>) -> Result<Box<dyn Drive>, String> {
+        Exclusive::open_slow(log, None)
+    }
+
+    fn open_slow(log: &Arc<Bus>, slow: Option<Slowly>) -> Result<Box<dyn Drive>, String> {
+        if log.open.fetch_add(1, Ordering::SeqCst) > 0 {
+            log.open.fetch_sub(1, Ordering::SeqCst);
             return Err("the port is busy".into());
         }
-        log.lock().unwrap().push("open".into());
+        log.push("open");
         Ok(Box::new(Exclusive {
             log: Arc::clone(log),
+            slow,
         }))
     }
 }
 
+/// Stands opened by this test's opener, each open taking the next of
+/// `slow` (none once they run out), logged to `log`.
+fn exclusive_opener(log: &Arc<Bus>, slow: Vec<Option<Slowly>>) {
+    let log = Arc::clone(log);
+    let slow = Arc::new(Mutex::new(std::collections::VecDeque::from(slow)));
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let next = slow.lock().unwrap().pop_front().flatten();
+            Exclusive::open_slow(&log, next)
+        }))
+    });
+}
+
+/// The opens, closes and turns logged, in order.
+fn port_log(log: &Arc<Bus>) -> Vec<String> {
+    (log.log.lock().unwrap().iter())
+        .filter(|l| l.starts_with("turn") || *l == "open" || *l == "close" || *l == "stopped")
+        .cloned()
+        .collect()
+}
+
 impl Drop for Exclusive {
     fn drop(&mut self) {
-        self.log.lock().unwrap().push("close".into());
-        OPEN.fetch_sub(1, Ordering::SeqCst);
+        self.log.push("close");
+        self.log.open.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 impl Drive for Exclusive {
     fn turn(&mut self, to: Stop) -> Result<(), String> {
         let name = to.short_in(Default::default());
-        self.log.lock().unwrap().push(format!("turn {name}"));
+        self.log.push(format!("turn {name}"));
+        if let Some((go, stops)) = self.slow.take() {
+            let began = std::time::Instant::now();
+            while !go.load(Ordering::SeqCst) && began.elapsed().as_secs() < 20 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            if stops {
+                self.log.push("stopped");
+                return Err("stopped".into());
+            }
+        }
         Ok(())
     }
     fn reading_starts(&mut self) -> Result<(), String> {
@@ -315,6 +373,10 @@ impl Drive for Exclusive {
         })
     }
     fn confirm(&mut self) {}
+    fn details(&mut self) -> Result<timegrapher_core::stand::bench::Details, String> {
+        self.log.push("details");
+        Ok(timegrapher_core::stand::bench::sim_details())
+    }
 }
 
 /// Michael 27 on #3348: a test holding its stand's port open lends it
@@ -323,7 +385,7 @@ impl Drive for Exclusive {
 /// back to where the test had it, and only then does the test resume.
 #[test]
 fn a_tests_stand_lends_its_port_to_set_up_and_turns_back_after() {
-    let log = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::new(Bus::default());
     let opener = Arc::clone(&log);
     OPENER.with(|o| *o.borrow_mut() = Some(Arc::new(move || Exclusive::open(&opener))));
     let (mut app, _gone) = listening("set-up-lends");
@@ -338,24 +400,21 @@ fn a_tests_stand_lends_its_port_to_set_up_and_turns_back_after() {
         app.follow_stand();
         !app.bench.test.guided.as_ref().unwrap().stand_moving
     });
-    assert_eq!(OPEN.load(Ordering::SeqCst), 1);
+    assert_eq!(log.open_now(), 1);
     let ctx = egui::Context::default();
     set_up(&mut app, &ctx);
     wait("Set Up never opened", || {
         app.set_up_hold_follow(&ctx);
         app.stands.setup.is_some()
     });
-    assert_eq!(OPEN.load(Ordering::SeqCst), 0, "the port was lent first");
+    assert_eq!(log.open_now(), 0, "the port was lent first");
     // Set Up opens the port itself now.
     let set_ups = Exclusive::open(&log).expect("Set Up's open refused busy");
     drop(set_ups);
     hear(&mut app, 3);
     close_set_up(&mut app, &ctx);
-    assert_eq!(OPEN.load(Ordering::SeqCst), 1, "opened afresh");
-    let turns: Vec<String> = (log.lock().unwrap().iter())
-        .filter(|l| l.starts_with("turn") || *l == "open" || *l == "close")
-        .cloned()
-        .collect();
+    assert_eq!(log.open_now(), 1, "opened afresh");
+    let turns: Vec<String> = port_log(&log);
     let f = first.as_str();
     assert_eq!(
         turns,
@@ -364,7 +423,7 @@ fn a_tests_stand_lends_its_port_to_set_up_and_turns_back_after() {
     );
     assert!(!app.held_here());
     app.bench.test.stand = None;
-    assert_eq!(OPEN.load(Ordering::SeqCst), 0);
+    assert_eq!(log.open_now(), 0);
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
@@ -373,7 +432,7 @@ fn a_tests_stand_lends_its_port_to_set_up_and_turns_back_after() {
 /// once Set Up closes, masked, settled from its arrival.
 #[test]
 fn a_quick_listen_s_stand_turns_back_to_the_card() {
-    let log = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::new(Bus::default());
     let opener = Arc::clone(&log);
     OPENER.with(|o| *o.borrow_mut() = Some(Arc::new(move || Exclusive::open(&opener))));
     let (mut app, _gone) = listening("set-up-card");
@@ -391,10 +450,208 @@ fn a_quick_listen_s_stand_turns_back_to_the_card() {
     });
     let name = Stop::from(to.core()).short_in(Default::default());
     assert!(
-        log.lock().unwrap().contains(&format!("turn {name}")),
+        log.log.lock().unwrap().contains(&format!("turn {name}")),
         "{:?}",
-        log.lock().unwrap()
+        log.log.lock().unwrap()
     );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// A Positions Test (Settle 0.5 s, 60 s each position) whose stand turns
+/// to its first position: that turn's log line.
+fn test_stand_turning(app: &mut TimegrapherApp) -> String {
+    let t = guided::Test::new().timed(0.5, 60.0);
+    let first = format!("turn {}", t.this_stop().short_in(Default::default()));
+    app.bench.test.guided = Some(t);
+    let stand = app.open_test_stand(sim_stand(1), Default::default());
+    app.test_stand_turns(stand);
+    first
+}
+
+/// Until the test's stand has arrived where it was sent.
+fn arrived(app: &mut TimegrapherApp, what: &str) {
+    wait(what, || {
+        app.follow_stand();
+        !app.bench.test.guided.as_ref().unwrap().stand_moving
+    });
+}
+
+/// Set Up… pressed on station 0, and the frames until it opens.
+fn set_up_opened(app: &mut TimegrapherApp, ctx: &egui::Context) {
+    set_up(app, ctx);
+    wait("Set Up never opened", || {
+        app.set_up_hold_follow(ctx);
+        app.stands.setup.is_some()
+    });
+}
+
+/// Vernon 388 on #3351: Esc inside Set Up, then All Clear while Set Up is
+/// still open. Set Up still holds the stand: no mask ends, nothing
+/// resumes, until Set Up closes; then one span, from Set Up's click.
+#[test]
+fn all_clear_with_set_up_still_open_waits_for_it_to_close() {
+    open_reads(None);
+    let (mut app, _gone) = listening("set-up-all-clear-open");
+    connected(&mut app);
+    let ctx = egui::Context::default();
+    let pressed = heard(&app);
+    set_up(&mut app, &ctx);
+    hear(&mut app, 5);
+    press_esc(&mut app);
+    hear(&mut app, 5);
+    app.all_clear();
+    assert!(app.e_stop.is_none(), "the E-STOP is cleared");
+    assert!(
+        app.set_up_holds(0) && app.held_here(),
+        "Set Up still holds it"
+    );
+    assert_eq!(app.bench.test.e_stop_from, Some(pressed), "the span open");
+    assert_eq!(app.bench.take.masked, []);
+    hear(&mut app, 5);
+    let closed = heard(&app);
+    close_set_up(&mut app, &ctx);
+    assert!(!app.held_here());
+    let masked = &app.bench.take.masked;
+    assert!(
+        masked.len() == 1 && masked[0].0 == pressed && masked[0].1 >= closed,
+        "one span, from the click to the resume: {masked:?}"
+    );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 388 on #3351: Set Up opened while the test's stand is part way
+/// through a turn. The turn stops, the port is lent; as Set Up closes the
+/// stand is opened afresh and finishes the turn, and arrives.
+#[test]
+fn a_stand_lent_part_way_through_a_turn_finishes_it_after_set_up() {
+    let log = Arc::new(Bus::default());
+    let go = Arc::new(AtomicBool::new(false));
+    exclusive_opener(&log, vec![Some((Arc::clone(&go), true))]);
+    let (mut app, _gone) = listening("set-up-mid-turn");
+    connected(&mut app);
+    let first = test_stand_turning(&mut app);
+    wait("the first turn never started", || {
+        port_log(&log).contains(&first)
+    });
+    let ctx = egui::Context::default();
+    set_up(&mut app, &ctx);
+    // The hold stops core's move part way.
+    go.store(true, Ordering::SeqCst);
+    wait("Set Up never opened", || {
+        app.set_up_hold_follow(&ctx);
+        app.stands.setup.is_some()
+    });
+    assert_eq!(log.open_now(), 0, "lent");
+    close_set_up(&mut app, &ctx);
+    arrived(&mut app, "the turn never finished");
+    let f = first.as_str();
+    assert_eq!(
+        port_log(&log),
+        ["open", f, "stopped", "close", "open", f],
+        "opened afresh, then the turn finished"
+    );
+    let t = app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(t.stand_fault, None);
+    app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 388 on #3351: a test's stand opened while Set Up holds its
+/// station (a plan's next step, say) opens no port until Set Up closes:
+/// Set Up's own open isn't refused, and the turn comes after the close.
+#[test]
+fn a_stand_opened_while_set_up_holds_waits_for_it_to_close() {
+    let log = Arc::new(Bus::default());
+    exclusive_opener(&log, Vec::new());
+    let (mut app, _gone) = listening("set-up-opened-meanwhile");
+    connected(&mut app);
+    let ctx = egui::Context::default();
+    set_up_opened(&mut app, &ctx);
+    let set_ups = Exclusive::open(&log).expect("Set Up's open");
+    let first = test_stand_turning(&mut app);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(log.open_now(), 1, "only Set Up has the port");
+    assert_eq!(port_log(&log), ["open"]);
+    drop(set_ups);
+    close_set_up(&mut app, &ctx);
+    arrived(&mut app, "the turn never came");
+    assert_eq!(port_log(&log), ["open", "close", "open", first.as_str()]);
+    app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 388 on #3351: Esc inside Set Up with a test's stand lent, Set
+/// Up closed, then All Clear. The stand is opened afresh and turns back
+/// first; the mask ends at the settle after it arrives, not at the press.
+#[test]
+fn all_clear_after_esc_in_set_up_turns_the_lent_stand_back_first() {
+    let log = Arc::new(Bus::default());
+    let back = Arc::new(AtomicBool::new(false));
+    exclusive_opener(&log, vec![None, Some((Arc::clone(&back), false))]);
+    let (mut app, _gone) = listening("set-up-esc-all-clear");
+    connected(&mut app);
+    let first = test_stand_turning(&mut app);
+    arrived(&mut app, "the first turn never arrived");
+    let ctx = egui::Context::default();
+    let pressed = heard(&app);
+    set_up_opened(&mut app, &ctx);
+    press_esc(&mut app);
+    hear(&mut app, 3);
+    app.stands.setup = None;
+    app.set_up_hold_follow(&ctx);
+    assert!(
+        app.stands.hold.is_none() && app.held_here(),
+        "held to All Clear"
+    );
+    assert_eq!(log.open_now(), 0, "still lent");
+    app.all_clear();
+    assert!(app.held_here(), "held while it turns back");
+    hear(&mut app, 4);
+    app.set_up_hold_follow(&ctx);
+    assert!(app.stands.hold.is_some(), "still turning back");
+    let returned = heard(&app);
+    back.store(true, Ordering::SeqCst);
+    wait("the stand never turned back", || {
+        app.set_up_hold_follow(&ctx);
+        app.stands.hold.is_none()
+    });
+    assert!(!app.held_here());
+    let f = first.as_str();
+    assert_eq!(port_log(&log), ["open", f, "close", "open", f]);
+    assert_eq!(app.bench.take.masked, [(pressed, returned + 0.5)]);
+    app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 388 on #3351: Set Up closed while its thread still has its end
+/// of the changed flag (finishing its last move, its port still open):
+/// the stand isn't released or opened again until that thread has ended.
+#[test]
+fn the_stand_reopens_only_once_set_up_s_thread_has_ended() {
+    let log = Arc::new(Bus::default());
+    exclusive_opener(&log, Vec::new());
+    let (mut app, _gone) = listening("set-up-thread-ends");
+    connected(&mut app);
+    test_stand_turning(&mut app);
+    arrived(&mut app, "the first turn never arrived");
+    let ctx = egui::Context::default();
+    set_up_opened(&mut app, &ctx);
+    let thread = Arc::clone(&app.stands.setup.as_ref().unwrap().changed);
+    let set_ups = Exclusive::open(&log).expect("Set Up's open");
+    app.stands.setup = None;
+    for _ in 0..20 {
+        app.set_up_hold_follow(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(app.stands.hold.is_some() && app.held_here(), "still held");
+    assert_eq!(log.open_now(), 1, "only Set Up's port");
+    assert!(app.bench.test.stand.as_ref().unwrap().lent(), "still lent");
+    drop(set_ups);
+    drop(thread);
+    close_set_up(&mut app, &ctx);
+    assert_eq!(log.open_now(), 1, "opened afresh");
+    assert!(!app.held_here());
+    app.bench.test.stand = None;
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
@@ -609,5 +866,36 @@ fn a_test_whose_stand_set_up_left_not_set_up_stopped() {
         opens.load(Ordering::SeqCst) >= 2,
         "opened afresh at the close"
     );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// The Stand pane's Details (#3342) of a stand still lent after Set Up
+/// closed under the E-STOP: its port is free, so the read opens it just
+/// for that and closes it, never "Set Up has it".
+#[test]
+fn details_of_a_stand_lent_under_the_e_stop_open_it_for_the_read() {
+    let log = Arc::new(Bus::default());
+    exclusive_opener(&log, Vec::new());
+    let (mut app, _gone) = listening("set-up-lent-details");
+    connected(&mut app);
+    test_stand_turning(&mut app);
+    arrived(&mut app, "the first turn never arrived");
+    let ctx = egui::Context::default();
+    set_up_opened(&mut app, &ctx);
+    press_esc(&mut app);
+    app.stands.setup = None;
+    app.set_up_hold_follow(&ctx);
+    let stand = app.bench.test.stand.as_mut().unwrap();
+    assert!(stand.lent(), "still lent until All Clear");
+    assert!(stand.ask_details());
+    let mut got = None;
+    wait("no Details came", || {
+        got = app.bench.test.stand.as_mut().unwrap().take_details();
+        got.is_some()
+    });
+    assert!(got.unwrap().is_ok());
+    assert_eq!(log.open_now(), 0, "closed again after the read");
+    assert_eq!(&port_log(&log)[2..], ["close", "open", "close"]);
+    app.bench.test.stand = None;
     OPENER.with(|o| *o.borrow_mut() = None);
 }

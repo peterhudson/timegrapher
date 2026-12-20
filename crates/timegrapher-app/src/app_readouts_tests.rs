@@ -1782,13 +1782,13 @@ fn the_reading_figures_share_one_size() {
     }
 }
 
-/// With under 10 s of sound behind the reading, the cards show no figure,
-/// and say "Listening" with what they wait for in its place: not empty,
-/// and never a rate read from the stand's noise (#2014, Hugh). From 10 s
-/// the figures are back.
+/// An opened take moved back into its first 10 s: no figure, and "Under
+/// 10 s Heard" in its place, never "Listening", a wait an opened take
+/// can't end (Hugh 210 on #3332); never a rate read from the stand's
+/// noise (#2014, Hugh). From 10 s the figures are back.
 #[test]
-fn the_cards_say_listening_until_ten_seconds_are_heard() {
-    use timegrapher_core::measure::{listening_text, HeardSince, LISTENING_TITLE};
+fn an_opened_take_moved_back_into_its_first_ten_seconds_says_under_ten_seconds_heard() {
+    use timegrapher_core::measure::{HeardSince, LISTENING_TITLE};
     let ctx = themed();
     // A watch's beats opened with no snippets: their sound can't be
     // judged, so under 10 s of sound there is no verdict yet.
@@ -1828,13 +1828,12 @@ fn the_cards_say_listening_until_ten_seconds_are_heard() {
     assert_eq!(r.listening, Some(HeardSince::Start), "{r:?}");
     assert_eq!(r.rate_s_per_day, None);
     let early = cards(&app);
-    assert!(early.contains(LISTENING_TITLE), "{early}");
+    let title = "Under 10 s Heard";
+    let (head, tail) = title.rsplit_once(' ').expect("words");
+    assert_eq!(painted(&early, head), 3, "{early}");
+    assert_eq!(painted(&early, tail), 3, "{early}");
+    assert!(!early.contains(LISTENING_TITLE), "{early}");
     assert!(!early.contains("s/d"), "{early}");
-    assert!(
-        listening_text(HeardSince::Start).contains("since Listen started"),
-        "{}",
-        listening_text(HeardSince::Start)
-    );
     app.bench.panes_view.strip_end = Some(25.0);
     let r = app.card_reading().expect("a reading");
     assert_eq!(r.listening, None);
@@ -2684,9 +2683,13 @@ fn under_ten_seconds_heard_and_over_says_so_on_every_card() {
             "The figures need 10 s of sound: less than 10 s was heard since the break.".to_string()
         )
     );
-    // Moved back into it, the take goes on past there: still Listening.
+    // Moved back into it, a take that is over still never waits (Hugh
+    // 210 on #3332).
     app.bench.panes_view.strip_end = Some(5.0);
-    assert!(cards_text(&app, &ctx).contains("Listening"));
+    let text = cards_text(&app, &ctx);
+    assert_eq!(painted(&text, head), 3, "{text}");
+    assert_eq!(painted(&text, tail), 3, "{text}");
+    assert!(!text.contains("Listening"), "{text}");
 }
 
 /// A watch heard past its first seconds while the figures are read as a
@@ -3210,4 +3213,375 @@ fn quick_listens_card_keeps_its_width_through_stop() {
         assert_eq!((l0, r0), (l1, r1), "at {w}");
         app.bench.session.listen();
     }
+}
+
+/// #3330 (Walter 272): a take whose beat jumps (the input looped, the
+/// watch knocked), stopped, the strip moved back to just after a jump:
+/// a stopped take can't wait for more beats, so the cards read as the
+/// saved read of their own span gives it, never Finding the Beat (Norm
+/// 136 on #2330, Norm on #2311).
+#[test]
+fn a_stopped_take_moved_back_after_a_jump_is_not_finding_the_beat() {
+    let base = std::env::temp_dir().join(format!("tg-jump-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut audio = once.clone();
+    for _ in 0..2 {
+        audio.samples.extend_from_slice(&once.samples);
+    }
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    // Stopped, then the same take saved and opened (Vernon 381).
+    let opened = super::whole_tests::opened_take(&base.join("live"));
+    for end in [62.0, 65.0, 70.0, 125.0] {
+        app.bench.panes_view.strip_end = Some(end);
+        let _ = app.whole_take();
+        let r = app.card_reading().expect("a reading");
+        assert!(!r.finding_beat, "{end} s: {r:?}");
+        let reason = timegrapher_core::measure::no_watch_reason_in(&r.caveats);
+        assert!(
+            r.rate_s_per_day.is_some() || reason.is_some(),
+            "{end} s: {r:?}"
+        );
+    }
+    // The same take saved and opened reads as a file, never still
+    // finding the beat there (Vernon 381).
+    let average = opened.bench.take.average_s;
+    let live = opened.bench.recording.live.as_ref().unwrap();
+    for end in [62.0, 65.0, 70.0, 125.0] {
+        assert!(
+            !live.reading_at(end, average).finding_beat,
+            "opened, {end} s"
+        );
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Norm 257 on #3332: 60 s of watch, a Pause of 60 s, then 120 s of the
+/// watch again, its beat's phase jumping 60 s after the Resume, stopped.
+/// Moved back to just after the jump, where live is still finding the
+/// beat, the card reads the saved read of that moment's own sound, in the
+/// sound's time, which leaves the pause out: the same figures, or reason,
+/// as that span's read.
+#[test]
+fn a_stopped_take_moved_back_after_a_pause_reads_its_own_sound() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::measure::no_watch_reason_in;
+    let base = std::env::temp_dir().join(format!("tg-pause-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "paused".into());
+    app.bench.session.listen();
+    let info = app.info("paused", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let send = |app: &mut TimegrapherApp, from_us: f64| {
+        for (k, samples) in once.samples.chunks(960).enumerate() {
+            let us = from_us + (k * 960) as f64 / 48_000.0 * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            tx.send(Event::Audio(Block {
+                samples: samples.to_vec(),
+                at,
+            }))
+            .unwrap();
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    send(&mut app, 3e6);
+    let paused_at = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.bench.session.pause(paused_at).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(60.0);
+    let resumed = live.duration_s();
+    app.bench.session.resumed_at(resumed);
+    send(&mut app, 63e6);
+    send(&mut app, 123e6);
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(app.stopped_take().is_some());
+    let average = app.bench.take.average_s;
+    let mut finding = 0;
+    for after in [62.0, 65.0, 70.0] {
+        let end = resumed + after;
+        let live = app.bench.recording.live.as_ref().unwrap();
+        if !live.reading_at(end, average).finding_beat {
+            continue;
+        }
+        finding += 1;
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert!(!r.finding_beat, "{after} s after the Resume: {r:?}");
+        assert_eq!(r.time_s, end);
+        let at = app.bench.session.audio_of(end).unwrap();
+        assert!((at - (paused_at + after)).abs() < 0.1, "{at}");
+        // The stopped take's own reading of that sound, read as saved
+        // where it too is still finding the beat.
+        let saved = app.stopped_take().unwrap().live.reading_at(at, average);
+        let rate = match saved.finding_beat {
+            true => app.own_span_read(at - average, at).unwrap().rate_s_per_day,
+            false => saved.rate_s_per_day,
+        };
+        let reason = no_watch_reason_in(&r.caveats);
+        assert!(
+            r.rate_s_per_day.is_some() || reason.is_some(),
+            "{after} s: {r:?}"
+        );
+        assert_eq!(r.rate_s_per_day, rate, "{after} s");
+    }
+    assert!(finding > 0, "live finds the beat after the jump");
+    // Just after the Resume, under 10 s heard since that break: a stopped
+    // take never waits, so Under 10 s Heard, since the break (Walter 274,
+    // Hugh 210).
+    let since = "The figures need 10 s of sound: less than 10 s was heard since the break.";
+    for after in [2.0, 5.0, 8.0] {
+        app.bench.panes_view.strip_end = Some(resumed + after);
+        let r = app.card_reading().expect("a reading");
+        assert!(!r.finding_beat, "{after} s after the Resume: {r:?}");
+        let words = app.cards_state(Some(r)).2;
+        assert_eq!(
+            words,
+            Some(("Under 10 s Heard".to_string(), since.to_string())),
+            "{after} s after the Resume"
+        );
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Listening, under 10 s heard, at the newest moment: the cards say
+/// "Listening" with what they wait for, whole, and no figure (#2014,
+/// Hugh; kept covered by Hugh 210 on #3332).
+#[test]
+fn the_cards_say_listening_while_under_ten_seconds_are_heard() {
+    use timegrapher_core::measure::{listening_text, HeardSince, LISTENING_TITLE};
+    let ctx = themed();
+    let dir = std::env::temp_dir().join(format!("tg-listening-{}", std::process::id()));
+    let mut app = synthetic(6.0, 0.0);
+    app.bench.session.listen();
+    let _input = super::tests::queued_capture(&mut app, &dir);
+    assert!(app.running());
+    let r = app.card_reading().expect("a reading");
+    assert_eq!(r.listening, Some(HeardSince::Start), "{r:?}");
+    assert_eq!(r.rate_s_per_day, None);
+    let text = cards_text(&app, &ctx);
+    assert_eq!(painted(&text, LISTENING_TITLE), 3, "{text}");
+    assert!(!text.contains("s/d"), "{text}");
+    let r = app.card_reading();
+    let (title, hover) = app.cards_state(r).2.expect("a word");
+    assert_eq!(
+        (title.as_str(), hover),
+        (LISTENING_TITLE, listening_text(HeardSince::Start))
+    );
+    assert!(listening_text(HeardSince::Start).contains("since Listen started"));
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Walter 274 on #3332: 60 s of watch, the input stalled 30 s (a break),
+/// then 60 s more, stopped. Moved back to the first seconds after the
+/// break, the cards say "Under 10 s Heard", since the break, never "No
+/// Beats Heard" over beats, also where the stopped take is still finding
+/// the beat there (Hugh 210).
+#[test]
+fn a_stopped_take_moved_back_after_a_stall_says_under_ten_seconds_heard() {
+    use timegrapher_core::capture::{Block, Event};
+    let base = std::env::temp_dir().join(format!("tg-stall-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "paused".into());
+    app.bench.session.listen();
+    let info = app.info("paused", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let send = |app: &mut TimegrapherApp, from_us: f64| {
+        for (k, samples) in once.samples.chunks(960).enumerate() {
+            let us = from_us + (k * 960) as f64 / 48_000.0 * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            tx.send(Event::Audio(Block {
+                samples: samples.to_vec(),
+                at,
+            }))
+            .unwrap();
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    send(&mut app, 3e6);
+    // The input stalls 30 s: the jump is left out as a break.
+    send(&mut app, 93e6);
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(app.stopped_take().is_some());
+    let average = app.bench.take.average_s;
+    let since = "The figures need 10 s of sound: less than 10 s was heard since the break.";
+    let under = Some(("Under 10 s Heard".to_string(), since.to_string()));
+    for after in [1.0, 2.0, 3.0, 4.0] {
+        let end = 90.0 + after;
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert_eq!(
+            app.cards_state(Some(r)).2,
+            under,
+            "{after} s after the break"
+        );
+        // Where the stopped take is still finding the beat there, as on a
+        // real watch's first seconds, it keeps the beats it heard.
+        let at = app.bench.session.audio_of(end).unwrap();
+        let s = app.stopped_take().unwrap().live.reading_at(at, average);
+        assert!(s.beats_used > 0, "{after} s: {s:?}");
+        let finding = LiveReading {
+            finding_beat: true,
+            ..s
+        };
+        let r = app.found_as_saved(finding, at, average);
+        assert!(!r.finding_beat && r.beats_used > 0, "{after} s: {r:?}");
+        assert_eq!(app.cards_state(Some(r)).2, under, "{after} s, finding");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Walter 274's #3334: the quick-listen guide clip heard live, stopped.
+/// Live cut its beats at jumps its saved read doesn't find, so just after
+/// one it held under a second of beats. Moved back anywhere over the
+/// clip's regular beats, the cards give figures, as its saved take does,
+/// never "No Beats Heard" over beats the strip draws, nor one card
+/// "Waiting for More Beats" just after such a cut (#3355).
+#[test]
+fn a_stopped_take_moved_back_over_regular_beats_never_says_no_beats_heard() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let base = std::env::temp_dir().join(format!("tg-no-beats-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let cut = |l: &timegrapher_core::live::LiveAnalyzer| l.breaks().to_vec();
+    // The case: live cut where the saved read doesn't.
+    let live = cut(app.bench.recording.live.as_ref().unwrap());
+    assert!(!live.is_empty(), "live cut nowhere");
+    assert!(cut(&app.stopped_take().unwrap().live).is_empty());
+    for k in 0..90 {
+        let end = 62.0 + 0.2 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert!(r.rate_s_per_day.is_some(), "{end:.1} s: {r:?}");
+        // Every card's figure, over the whole Average Over: no one card
+        // waits for more beats (#3355).
+        assert!(r.span_s > 9.5, "{end:.1} s: {r:?}");
+        assert!(r.amplitude_deg.is_some(), "{end:.1} s: {r:?}");
+        assert_eq!(app.beat_error_words(None, Some(&r)), None, "{end:.1} s");
+        assert_eq!(app.cards_state(Some(r)).2, None, "{end:.1} s");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Walter 279's #3355: the guide clip heard live, stopped, live's beats
+/// cut where its saved read has no cut (here at 66 s, as live's own jumps
+/// cut them in the built app). Looked back over the clip's regular beats
+/// just after it, live holds a few seconds of beats and one card waits
+/// for more that can't come. A stopped take reads as its saved take
+/// opens: every card's figure, over the whole Average Over.
+#[test]
+fn a_stopped_take_moved_back_after_a_live_cut_reads_every_card() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let base = std::env::temp_dir().join(format!("tg-live-cut-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.set_breaks(vec![66.0]);
+    assert!(live.breaks().contains(&66.0));
+    assert!(!app.stopped_take().unwrap().live.breaks().contains(&66.0));
+    for k in 0..60 {
+        let end = 66.0 + 0.2 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert!(r.span_s > 9.5, "{end:.1} s: {r:?}");
+        assert!(r.rate_s_per_day.is_some(), "{end:.1} s: {r:?}");
+        assert!(r.amplitude_deg.is_some(), "{end:.1} s: {r:?}");
+        assert_eq!(app.beat_error_words(None, Some(&r)), None, "{end:.1} s");
+        assert_eq!(app.cards_state(Some(r)).2, None, "{end:.1} s");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Walter 283 and Norm 260 on #3361: the guide clip with 6 s of silence
+/// at 40 s, stopped. Moved back to where the stopped take is still finding
+/// the beat after the silence, a wait that ends later in the take, the
+/// card shows it as the file does, never a verdict read through the
+/// silence ("No Beats Heard", "No Regular Beat"); from 55 s, the stopped
+/// take's own figures.
+#[test]
+fn a_stopped_take_moved_back_after_a_silence_shows_its_file() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let at = 40 * 48_000;
+    audio
+        .samples
+        .splice(at..at, std::iter::repeat_n(0.0f32, 6 * 48_000));
+    audio.samples.truncate(90 * 48_000);
+    let base = std::env::temp_dir().join(format!("tg-silence-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let average = app.bench.take.average_s;
+    let mut finding = 0;
+    for k in 0..25 {
+        let end = 44.0 + 0.5 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        let at = app.bench.session.audio_of(end).unwrap();
+        let own = app.stopped_take().unwrap().live.reading_at(at, average);
+        let words = app.cards_state(Some(r.clone())).2.map(|w| w.0);
+        if own.finding_beat {
+            finding += 1;
+            for verdict in ["No Beats Heard", "No Regular Beat"] {
+                assert_ne!(words.as_deref(), Some(verdict), "{end} s: {r:?}");
+            }
+        }
+        if end >= 55.0 {
+            assert!(!own.finding_beat, "{end} s");
+            assert_eq!(r.rate_s_per_day, own.rate_s_per_day, "{end} s");
+            assert_eq!(r.amplitude_deg, own.amplitude_deg, "{end} s");
+            assert_eq!(r.beat_error_ms, own.beat_error_ms, "{end} s");
+        }
+    }
+    assert!(
+        finding > 0,
+        "the stopped take finds the beat after the silence"
+    );
+    let _ = std::fs::remove_dir_all(base);
 }

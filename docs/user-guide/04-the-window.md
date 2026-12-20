@@ -21,7 +21,7 @@ covers timing several watches at once.
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
 | 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
-| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile and the Scope. | The panes you use on every take. |
+| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope and the Stand (greyed for a station with no servo stand; left off a window too narrow for it beside the station tabs as they are without it, and then in the View menu only). | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Test Plan, the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or a test plan, or read its results. |
 | 6 | Settings gear | Opens Settings. | For the appearance, the stations and their microphones, the Watches folder and the calibres. |
@@ -32,9 +32,8 @@ covers timing several watches at once.
   the Paper Strip, a stethoscope for the Tick Tock Profile, a camel for
   Charts, an Allen key for Allan Deviation.
 - **A narrow window:** the largest icon groups fold into a menu under
-  their name, until the rest fit. The number beside a folded group's
-  name, such as **Analysis (2)**, is how many of its panes are shown; with
-  none shown there is no number.
+  their name, until the rest fit. Open the menu to see which of its panes
+  are shown: each has a tick.
 - In Watches the pane icons hide, since the panes belong to a bench.
 
 ## The Readings Cards
@@ -86,8 +85,8 @@ can be timed at once, each in its own tab.
   tests and Quick Listen wait for a station's tab. Rest the pointer on it
   to see **×**, which closes it. It is not opened again at the next
   start.
-- **A narrow window** cuts the tab names, keeping their last word
-  ("Sta… 2"); tabs that don't fit are listed first in **+**, which then
+- **A narrow window** cuts the tab names, keeping their last word and
+  at least four letters before it ("Stat… 2"); tabs that don't fit are listed first in **+**, which then
   says how many ("+ 2"). The tab on show always stays in the row.
 
 ## Panes

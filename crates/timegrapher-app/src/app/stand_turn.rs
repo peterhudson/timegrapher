@@ -32,8 +32,10 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 use timegrapher_core::position_names::PositionNames;
+use timegrapher_core::stand::bench::Details;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup;
 use timegrapher_core::stand::turn::{Turner, Unready};
@@ -43,6 +45,8 @@ use timegrapher_core::stop::Stop;
 const LISTENING_STOPPED: &str = "listening stopped";
 /// Why a turn failed when the stand's thread ended with no answer.
 const STOPPED_ANSWERING: &str = "it stopped answering";
+/// Why a stand in a test has no Details to give.
+const NO_DETAILS: &str = "this stand can't read its servos";
 /// Why the stand turns nothing after the person said it doesn't match
 /// its drawing.
 const NOT_MATCHED: &str = "you said it doesn't match its drawing";
@@ -64,6 +68,11 @@ pub(crate) trait Drive: Send {
     fn pose(&mut self) -> Result<setup::Pose, String>;
     /// The person said the stand matches its drawing.
     fn confirm(&mut self);
+    /// The Stand pane's Details (#3342): both servos read, as core reads
+    /// them. Moves nothing.
+    fn details(&mut self) -> Result<Details, String> {
+        Err(NO_DETAILS.into())
+    }
 }
 
 impl Drive for Turner {
@@ -84,6 +93,9 @@ impl Drive for Turner {
     }
     fn confirm(&mut self) {
         Turner::confirm(self)
+    }
+    fn details(&mut self) -> Result<Details, String> {
+        Turner::details(self)
     }
 }
 
@@ -106,6 +118,11 @@ enum Ask {
     /// Set Up opens on the held stand while its take goes on (#3348): its
     /// port closes, so Set Up can open it, until the next release.
     Lend,
+    /// The Stand pane's Details (#3342): read both servos, moving nothing,
+    /// on the thread that holds the controller, so its port is never
+    /// opened twice. Answered whenever the thread isn't turning, into
+    /// [`Flags`]' `details`.
+    Details,
 }
 
 /// What the stand's thread answers.
@@ -154,6 +171,10 @@ pub(crate) struct Flags {
     held: Arc<AtomicBool>,
     gone: Arc<AtomicBool>,
     lent: Arc<AtomicBool>,
+    /// The Details last read for the Stand pane ([`Ask::Details`]), until
+    /// the pane takes them: kept apart from the answers, which only the
+    /// test, plan or card that opened the stand takes in.
+    details: Arc<Mutex<Option<Result<Details, String>>>>,
 }
 
 /// Why a lent stand does nothing until it is taken back.
@@ -257,6 +278,15 @@ impl Drive for Port {
             s.confirm();
         }
     }
+    // Lent, its port is free once Set Up has closed (the pane reads
+    // nothing while Set Up is open): opened just for the read.
+    fn details(&mut self) -> Result<Details, String> {
+        match &mut self.stand {
+            Some(s) => s.details(),
+            None if self.lent => (self.open)()?.details(),
+            None => Err(self.why()),
+        }
+    }
 }
 
 /// What a held stand's thread is about: the turn it waits to finish, and
@@ -267,6 +297,12 @@ struct Course {
 }
 
 impl Flags {
+    /// Read both servos for the Stand pane's Details, and keep them.
+    fn read_details(&self, stand: &mut dyn Drive) {
+        let d = stand.details();
+        *self.details.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
+    }
+
     /// Wait while the E-STOP holds the stand, answering each [`Ask::Held`]
     /// with where it is and keeping any other ask for after. Then clear
     /// the stop (unless the test let the stand go), so the next move can
@@ -288,6 +324,7 @@ impl Flags {
                     let _ = answers.send(Answer::Held(held_at(stand, course)));
                 }
                 Ask::Lend => stand.lend(self),
+                Ask::Details => self.read_details(stand),
                 Ask::Release => {}
                 ask => waiting.push_back(ask),
             }
@@ -299,6 +336,7 @@ impl Flags {
                         let _ = answers.send(Answer::Held(held_at(stand, course)));
                     }
                     Ok(Ask::Lend) => stand.lend(self),
+                    Ok(Ask::Details) => self.read_details(stand),
                     Ok(Ask::Release) => {}
                     Ok(ask) => waiting.push_back(ask),
                     Err(_) => return false,
@@ -342,6 +380,7 @@ fn held_at(stand: &mut Port, course: &Course) -> HeldAt {
 /// then sent.
 fn confirm_first(
     stand: &mut dyn Drive,
+    flags: &Flags,
     asks: &Receiver<Ask>,
     answers: &Sender<Answer>,
     waiting: &mut VecDeque<Ask>,
@@ -369,6 +408,8 @@ fn confirm_first(
                 let _ = answers.send(Answer::Failed(NOT_MATCHED.into()));
                 return false;
             }
+            // Read while the person looks: nothing turns.
+            Ok(Ask::Details) => flags.read_details(stand),
             Ok(ask) => waiting.push_back(ask),
         }
     }
@@ -393,7 +434,7 @@ fn turn_held(
         if !flags.wait_release(stand, course, asks, answers, waiting) {
             return None;
         }
-        if !confirm_first(stand, asks, answers, waiting) {
+        if !confirm_first(stand, flags, asks, answers, waiting) {
             return None;
         }
         match stand.turn(stop.clone()) {
@@ -433,6 +474,40 @@ fn once(open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static) 
 
 /// [`run`] with an [`Opener`] that opens the stand again each time it is
 /// taken back from Set Up (#3348).
+/// The thread's stand opened, and said to match its drawing where it
+/// asks: none when it couldn't be, its failure answered, or the test let
+/// it go. One opened while Set Up holds its station opens once Set Up
+/// closes (#3348).
+fn first_open(
+    open: Opener,
+    flags: &Flags,
+    course: &Course,
+    (asks, answers): (&Receiver<Ask>, &Sender<Answer>),
+    waiting: &mut VecDeque<Ask>,
+) -> Option<Port> {
+    let mut stand = match flags.lent.load(Ordering::SeqCst) {
+        true => {
+            let mut port = Port::lent(open);
+            if !flags.wait_release(&mut port, course, asks, answers, waiting) {
+                return None;
+            }
+            port
+        }
+        false => match Port::open(open) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = answers.send(Answer::Failed(e));
+                return None;
+            }
+        },
+    };
+    if let Some(e) = stand.fault.take() {
+        let _ = answers.send(Answer::Failed(e));
+        return None;
+    }
+    confirm_first(&mut stand, flags, asks, answers, waiting).then_some(stand)
+}
+
 fn run_port(
     open: Opener,
     flags: &Flags,
@@ -459,31 +534,10 @@ fn run_port(
     };
     // Asked before the person answered, kept for after.
     let mut waiting = VecDeque::new();
-    // Opened while Set Up holds its station: opened once Set Up closes.
-    let mut stand = match flags.lent.load(Ordering::SeqCst) {
-        true => {
-            let mut port = Port::lent(open);
-            let io = (&asks, &answers);
-            if !flags.wait_release(&mut port, &course, io.0, io.1, &mut waiting) {
-                return;
-            }
-            port
-        }
-        false => match Port::open(open) {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = answers.send(Answer::Failed(e));
-                return;
-            }
-        },
+    let io = (&asks, &answers);
+    let Some(mut stand) = first_open(open, flags, &course, io, &mut waiting) else {
+        return;
     };
-    if let Some(e) = stand.fault.take() {
-        let _ = answers.send(Answer::Failed(e));
-        return;
-    }
-    if !confirm_first(&mut stand, &asks, &answers, &mut waiting) {
-        return;
-    }
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let answer = match ask {
             Ask::Turn(stop) => {
@@ -498,6 +552,10 @@ fn run_port(
                 }
             }
             Ask::Held => Answer::Held(held_at(&mut stand, &course)),
+            Ask::Details => {
+                flags.read_details(&mut stand);
+                continue;
+            }
             Ask::Lend => {
                 stand.lend(flags);
                 continue;
@@ -753,6 +811,22 @@ impl TestStand {
             self.held_at = Some(Box::new(at.clone()));
         }
         matches!(a, Answer::Held(_))
+    }
+
+    /// Ask its thread to read both servos for the Stand pane's Details
+    /// (#3342), which [`Self::take_details`] gives once read. False when
+    /// the test has let the stand go, so nothing would read them.
+    pub(super) fn ask_details(&mut self) -> bool {
+        if self.asks.is_none() {
+            return false;
+        }
+        self.ask(Ask::Details);
+        true
+    }
+
+    /// The Details its thread read since [`Self::ask_details`], once come.
+    pub(super) fn take_details(&mut self) -> Option<Result<Details, String>> {
+        (self.flags.details.lock().unwrap_or_else(|e| e.into_inner())).take()
     }
 
     fn ask(&self, ask: Ask) {

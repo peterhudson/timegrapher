@@ -122,8 +122,15 @@ fn tab_segment(ui: &mut egui::Ui, (icon, name, hint): (Icon, &str, &str), picked
     };
     let ink = if picked { pal.text } else { pal.text_secondary };
     let galley = ui.painter().layout_no_wrap(name.to_string(), font, ink);
+    // As wide as its name in the picked face, picked or not, so the bar
+    // and its names keep still as the pick moves (#3349).
+    let bold_w = ui.fonts_mut(|f| {
+        f.layout_no_wrap(name.to_string(), theme::semibold(TAB_NAME_PT), ink)
+            .size()
+            .x
+    });
     let icon_w = 18.0;
-    let w = 14.0 + icon_w + 6.0 + galley.size().x + 16.0;
+    let w = 14.0 + icon_w + 6.0 + bold_w + 16.0;
     let (rect, r) = ui.allocate_exact_size(Vec2::new(w, TAB_H), egui::Sense::click());
     r.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, picked, name)

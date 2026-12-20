@@ -7,7 +7,7 @@
 //! [`crate::amplitude`], so the marks are exactly the ones behind the
 //! numbers on screen.
 
-use crate::amplitude::{edges_guided, side_deg, AmplitudeConfig, UnlockWindow};
+use crate::amplitude::{edges_guided, later_sound, side_deg, AmplitudeConfig, UnlockWindow};
 use crate::beats::{Beat, POST_S, TEMPLATE_TRIM};
 use crate::dsp::envelope;
 use crate::shape::{self, ShapeConfig};
@@ -301,8 +301,10 @@ pub fn from_snippets(
 /// sample `origin`): the unlock and drop edges amplitude reads
 /// ([`edges_guided`], from `guide` when given), the drop's peak, the
 /// amplitude when it is plausible, sounds 1 to 3 ([`shape::measure`]),
-/// and the noise floor (the median of the first 3 ms). The one way every
-/// profile is marked.
+/// and the noise floor (the median of the first 3 ms). A sound 1 later
+/// than the guide by the amplitude windows' margin is a later sound
+/// ([`later_sound`]): no unlock, so no amplitude, as a window withholds
+/// that side (#3376). The one way every profile is marked.
 fn mark(
     p: &mut TickProfile,
     (curve, fs, origin): (&[f32], f64, usize),
@@ -316,7 +318,8 @@ fn mark(
     let e = edges_guided(curve, fs, origin, cfg.onset_fraction, guide);
     let sh = shape::measure(curve, fs, origin, &ShapeConfig::default());
     let from_unlock = |t: Option<f64>| -> Option<f64> { Some(sh.as_ref()?.unlock_at_ms + t?) };
-    p.unlock_ms = e.map(|e| to_ms(e.unlock));
+    let late = |u: f64| guide.is_some_and(|g| later_sound(u / fs, g / fs));
+    p.unlock_ms = e.map(|e| e.unlock).filter(|&u| !late(u)).map(to_ms);
     p.drop_ms = e.map(|e| to_ms(e.drop));
     p.peak_ms = e.map(|e| to_ms(e.peak as f64));
     p.drop_not_apart = e.is_some_and(|e| e.not_apart);
@@ -819,6 +822,74 @@ mod tests {
         // Guided by where the reading put the unlock, sound 1.
         let u = unlock(Some(-8.3));
         assert!((-8.8..-7.8).contains(&u), "guided: {u}");
+    }
+
+    /// Norm 261 on #3376: the quick-listen guide clip, opened, with the
+    /// profile cut as the app cuts it at each strip end ([`profiles_from_audio`]
+    /// on the last `profile_s` of beats, by the amplitude windows' guides
+    /// and template). Over 45 to 53 s the tick's unlock is too faint on a
+    /// few beats to cross, and a later sound, about 3 ms after its guide,
+    /// was taken for it: a 5.1 ms Unlock to Drop. As the amplitude windows
+    /// do ([`crate::amplitude::later_sound`]), a sound 1 later than the
+    /// guide by more than the late margin is not the unlock: that side
+    /// has no Unlock, and keeps its drop and its curve.
+    #[test]
+    fn a_later_sound_is_not_the_profiles_unlock() {
+        use crate::live::{LiveAnalyzer, LiveConfig};
+        let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+        let audio = crate::audio::load(&clip).expect("the guide clip");
+        let fs = audio.sample_rate as f64;
+        let log = crate::stream::analyze_samples(
+            &audio.samples,
+            audio.sample_rate,
+            &crate::stream::StreamConfig::default(),
+        );
+        let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+        let bph = live.bph().expect("a rate");
+        let period = 7200.0 / bph as f64;
+        let late_ms = 2.0;
+        let (mut tick_withheld_at_46, mut steps) = (false, 0);
+        for k in 0..=32 {
+            let end = 45.0 + 0.25 * f64::from(k);
+            let from = end - live.config().profile_s;
+            let (a0, a1) = (from - 0.05, end + 0.05);
+            let beats: Vec<Beat> = (live.beats().iter())
+                .filter(|b| b.time >= from && b.time < end)
+                .map(|b| Beat {
+                    time: b.time - a0,
+                    ..*b
+                })
+                .collect();
+            let x = &audio.samples[(a0 * fs) as usize..(a1 * fs) as usize];
+            let guides = live.profile_guides_at(end);
+            let win = live.profile_window_at(end, period / 2.0);
+            let cfg = &live.config().analysis;
+            let ps = profiles_from_audio(x, fs, &beats, period, cfg, (guides, win));
+            for (p, g) in ps.iter().zip(guides) {
+                let (Some(p), Some(g)) = (p, g) else { continue };
+                assert!(!p.median.is_empty() && p.drop_ms.is_some(), "{end}");
+                if let Some(u) = p.unlock_ms {
+                    assert!(
+                        u <= g + late_ms,
+                        "{end} s {:?}: unlock {u} guide {g}",
+                        p.side
+                    );
+                }
+            }
+            // The tock's unlock is found at every step.
+            let tock = ps[1].as_ref().and_then(|p| p.unlock_ms);
+            assert!(tock.is_some(), "{end} s: no tock unlock");
+            if k == 4 {
+                tick_withheld_at_46 = ps[0].as_ref().is_some_and(|p| p.unlock_ms.is_none());
+            }
+            steps += 1;
+        }
+        assert_eq!(steps, 33);
+        assert!(
+            tick_withheld_at_46,
+            "46.0 s: the tick's unlock is a later sound"
+        );
     }
 
     /// A profile's amplitude passes the gate a window's side does

@@ -461,6 +461,13 @@ impl Turner {
         })
     }
 
+    /// The Stand pane's Details of this stand ([`super::bench::Details`]),
+    /// asked of the thread that holds it open, so its port is never
+    /// opened twice (#3342). Moves nothing.
+    pub fn details(&mut self) -> Result<super::bench::Details, String> {
+        self.bench.details([self.tilt_id, self.rotation_id])
+    }
+
     /// Whether the person has said this stand matches its drawing since
     /// the app last lost track of it: until then it turns nothing, and
     /// the app shows [`Turner::pose`] drawn and asks.

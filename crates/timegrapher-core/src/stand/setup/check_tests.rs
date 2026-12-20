@@ -403,7 +403,7 @@ fn the_reach_check_names_what_the_limits_miss() {
     assert_eq!(
         words,
         [
-            "Tilt needs to reach DU (+90°). Your limits stop at +30°.",
+            "Tilt needs to reach DU (−90°). Your limits stop at −30°.",
             "Tilt needs to reach DD (−90°). Your limits stop at −30°."
         ]
     );

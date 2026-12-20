@@ -34,8 +34,10 @@ use timegrapher_core::stand::pairing::StandId;
 /// The held station's Current Position card, under its name, and the
 /// Stand pane's state line.
 pub(crate) const HELD_LINE: &str = "Held by E-STOP";
-/// The held station's Current Position card, in place of its buttons.
-pub(crate) const HELD_BUTTON: &str = "Held · All Clear…";
+/// The held station's Current Position card, in place of its buttons:
+/// short enough to sit whole on one line in the rect Stop Esc fills.
+/// The hatch, the red chip and its hover already say it is held (#3359).
+pub(crate) const HELD_BUTTON: &str = "All Clear…";
 /// The sheet's title.
 pub(crate) const TITLE: &str = "All Clear";
 /// The sheet's foot line.
@@ -671,11 +673,8 @@ impl TimegrapherApp {
 
     /// The card's Held button, pressed: the All Clear sheet opens.
     pub(super) fn held_button(&self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let pal = theme::pal(ui);
-        let button = egui::Button::new(RichText::new(HELD_BUTTON).color(Color32::WHITE))
-            .fill(pal.bad)
-            .corner_radius(theme::CONTROL_RADIUS);
-        if ui.put(rect, button).on_hover_text(HELD_LINE).clicked() {
+        let pressed = position_card::red_button(ui, rect, HELD_BUTTON);
+        if pressed.on_hover_text(HELD_LINE).clicked() {
             ui.data_mut(|d| d.insert_temp(open_id(), true));
         }
     }

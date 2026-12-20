@@ -787,12 +787,33 @@ fn a_read_survives_one_lost_reply_to_its_torque_read() {
     let mut other = Bus::new(bus.clone());
     other.set_torque(ROTATION, Torque::On).unwrap();
     let mut b = bench(&bus, Vec::new(), None);
-    // The ping and the position read answer; the torque read's is lost.
+    // The ping and the two block reads answer; the torque read's is lost.
+    bus.bus().queue_fault(Fault::Noise(vec![]));
     bus.bus().queue_fault(Fault::Noise(vec![]));
     bus.bus().queue_fault(Fault::Noise(vec![]));
     bus.bus().queue_fault(Fault::Drop);
     let r = b.read(&[ROTATION], false).unwrap();
     assert_eq!((r.servos[0].raw, r.servos[0].torque_on), (1234, true));
+}
+
+/// A lost reply to a block read is asked again (#3059's retry rule): the
+/// read gives the same count and values as with no loss, not a refusal
+/// (Vernon 386 on #3350).
+#[test]
+fn a_read_survives_one_lost_reply_to_a_block_read() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 1234)]);
+    let mut b = bench(&bus, Vec::new(), None);
+    let clean = b.read(&[ROTATION], false).unwrap();
+    for skipped in 0..2 {
+        // The ping answers, then any block reads before the lost one.
+        for _ in 0..=skipped {
+            bus.bus().queue_fault(Fault::Noise(vec![]));
+        }
+        bus.bus().queue_fault(Fault::Drop);
+        let r = b.read(&[ROTATION], false).unwrap();
+        assert_eq!(r, clean, "lost reply to block read {}", skipped + 1);
+        assert_eq!((r.servos[0].raw, r.servos[0].voltage_v), (1234, 7.4));
+    }
 }
 
 /// A move to a position goes at the turn speed, a jog and a wiggle at
@@ -932,4 +953,109 @@ fn list_says_when_a_board_kept_by_port_name_is_in_doubt() {
     // so the board is, though its new key is sure (Vernon 324).
     let both_and_other = store_of(&[old, board.key.clone(), other]);
     assert_eq!(told_apart(&infos, &board, &both_and_other), !linux);
+}
+
+/// A read gives everything the servo reports of itself (#3342), in the
+/// ST table's units: speed by the phase's unit, load and speed without
+/// their direction bits, current at 6.5 mA a step; and moves nothing.
+#[test]
+fn a_read_gives_every_value_the_servo_reports_in_its_units() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, count(30.0))]);
+    {
+        let mut sim = bus.bus();
+        // The fine unit: one count a second a step.
+        sim.set_phase(ROTATION, 0x0C);
+        // Speed 410 counts/s the − way (bit 15), load 25.0 % the − way
+        // (bit 10), 7.9 V, 41 °C, moving, 20 steps of current.
+        sim.set_registers(
+            ROTATION,
+            register::PRESENT_SPEED,
+            &(0x8000u16 | 410).to_le_bytes(),
+        );
+        sim.set_registers(
+            ROTATION,
+            register::PRESENT_LOAD,
+            &(0x0400u16 | 250).to_le_bytes(),
+        );
+        sim.set_registers(ROTATION, register::PRESENT_VOLTAGE, &[79, 41]);
+        sim.set_registers(ROTATION, register::MOVING, &[1]);
+        sim.set_registers(ROTATION, register::PRESENT_CURRENT, &20u16.to_le_bytes());
+    }
+    let mut b = bench(&bus, vec![stand()], None);
+    let r = b.read(&[ROTATION], false).unwrap();
+    let s = &r.servos[0];
+    assert!(
+        (s.speed_deg_per_s - 410.0 * 360.0 / 4096.0).abs() < 1e-9,
+        "{s:?}"
+    );
+    assert_eq!((s.load_pct, s.voltage_v, s.temperature_c), (25.0, 7.9, 41));
+    assert_eq!((s.current_ma, s.moving), (130.0, true));
+    assert_eq!(
+        (s.firmware.as_str(), s.servo_version.as_str()),
+        ("3.10", "9.3")
+    );
+    assert_eq!(
+        (s.max_temperature_c, s.voltage_range_v, s.max_torque_pct),
+        (70, [4.0, 8.0], 100.0)
+    );
+    assert_eq!(s.limits().as_deref(), Some("−150° to +150°"));
+    let facts = s.facts();
+    let names: Vec<&str> = facts.iter().map(|f| f.0).collect();
+    assert_eq!(
+        names,
+        [
+            "Bus ID",
+            "Count",
+            "Torque",
+            "Faults",
+            "Speed",
+            "Load",
+            "Voltage",
+            "Temperature",
+            "Current",
+            "Moving",
+            "Firmware",
+            "Servo version",
+            "Fault above",
+            "Fault outside",
+            "Torque limit"
+        ]
+    );
+    let text = r.to_string();
+    for want in [
+        "speed 36.0°/s",
+        "load 25.0%",
+        "voltage 7.9 V",
+        "temperature 41 °C",
+        "current 130.0 mA",
+        "moving yes",
+        "firmware 3.10",
+        "fault outside 4.0 to 8.0 V",
+    ] {
+        assert!(text.contains(want), "{want} in {text}");
+    }
+    assert!(writes(&bus).is_empty(), "reading moves nothing");
+}
+
+/// The Stand pane's Details (#3342): the stand's two servos read, and
+/// Copy Details' text holds the software line, the read as the CLI prints
+/// it and the stand's settings as kept; a pair the store keeps no stand
+/// for says so. Both must answer.
+#[test]
+fn details_reads_the_stands_two_servos_and_its_settings() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048), (7, 100)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let d = b.details([ROTATION, TILT]).unwrap();
+    let ids: Vec<u8> = d.read().servos().iter().map(|s| s.bus_id).collect();
+    assert_eq!(ids, vec![TILT, ROTATION], "only the stand's two");
+    let text = d.text("Open Timegrapher 9.9.9");
+    assert!(text.starts_with("Open Timegrapher 9.9.9\n"), "{text}");
+    assert!(text.contains(&d.read().to_string()), "{text}");
+    assert!(text.contains("Set Up settings:\n{"), "{text}");
+    assert!(text.contains("\"limits_deg\""), "{text}");
+    let none = b.details([TILT, 7]).unwrap().text("x");
+    assert!(none.contains("Set Up settings: none kept"), "{none}");
+    let e = b.details([TILT, 9]).unwrap_err();
+    assert!(e.contains("no servo answers to bus ID 9"), "{e}");
+    assert!(writes(&bus).is_empty(), "reading moves nothing");
 }

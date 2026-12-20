@@ -650,11 +650,12 @@ impl TimegrapherApp {
         beat_error_card_wait(unheard, r, self.sound_over())
     }
 
-    /// Whether the cards show the end of a sound that is over: stopped, or
-    /// an opened recording, at its newest moment. Earlier in it, the strip
-    /// moved back, its first 10 s are still "Listening" (#2053).
+    /// Whether the cards show a sound that is over: stopped, or an opened
+    /// recording, anywhere on the strip. No figure word on it is a wait:
+    /// a moment moved back to in its first 10 s after the start or a
+    /// break is "Under 10 s Heard", never "Listening" (Hugh 210 on #3332).
     fn sound_over(&self) -> bool {
-        !self.running() && self.bench.panes_view.strip_end.is_none()
+        !self.running()
     }
 
     /// Why the cards have no reading, or a reading with no beat at all:
