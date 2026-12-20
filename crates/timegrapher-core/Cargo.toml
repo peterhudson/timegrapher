@@ -58,6 +58,10 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 capture = ["dep:cpal"]
 # The update check (`update::check`): one HTTPS request to GitHub.
 update-check = ["dep:ureq"]
+# Fixtures for the app's tests: a stand's Details read from a simulated
+# bus of its own (`stand::bench::sim_details`). Only dev-dependencies
+# turn it on.
+sim = []
 
 [lints]
 workspace = true

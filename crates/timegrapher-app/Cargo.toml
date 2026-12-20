@@ -50,5 +50,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
+[dev-dependencies]
+# The Stand pane's tests read a simulated stand's Details (#3342).
+timegrapher-core = { workspace = true, features = ["sim"] }
+
 [lints]
 workspace = true

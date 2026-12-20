@@ -111,6 +111,8 @@ pub struct Settings {
     pub no_beat_stop_min: u32,
     /// Listen to the microphone as soon as the app opens.
     pub listen_at_open: bool,
+    /// The Stand pane's Details fold is open (#3342).
+    pub stand_details_open: bool,
     /// The first station's [`Station::mic_set_up`], as builds before
     /// Stations keep it.
     pub mic_set_up: bool,
@@ -447,6 +449,7 @@ impl Default for Settings {
             no_beat_stop: true,
             no_beat_stop_min: timegrapher_core::power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
             listen_at_open: true,
+            stand_details_open: false,
             mic_set_up: false,
             setup_declined: false,
             library: None,
