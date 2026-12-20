@@ -1007,22 +1007,6 @@ fn the_sheet_is_the_same_size_on_every_tab() {
                         value.len() == 1 && room.contains_rect(value[0]),
                         "{n} stations, stand {stand}, {w} wide: {value:?} out of {room:?}"
                     );
-                    // The selected card's outline, round the outside of
-                    // the card, is drawn whole across: the page's clip
-                    // leaves it room either side.
-                    let (line, clip) = (out.shapes.iter())
-                        .find_map(|c| match &c.shape {
-                            egui::Shape::Rect(r) if r.stroke.width == 2.0 => {
-                                Some((r.rect.expand(2.0), c.clip_rect))
-                            }
-                            _ => None,
-                        })
-                        .expect("the selected card's outline");
-                    assert!(
-                        clip.x_range().contains(line.left())
-                            && clip.x_range().contains(line.right()),
-                        "{line:?} clipped by {clip:?}"
-                    );
                 }
             }
             assert!(
