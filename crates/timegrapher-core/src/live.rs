@@ -272,9 +272,14 @@ pub fn no_beat(bph: Option<u32>, beats_used: usize) -> bool {
 }
 
 impl LiveReading {
-    /// Whether this reading's stretch holds no beat at all ([`no_beat`]).
+    /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
+    /// a beat being found holds beats, though none is fitted yet, as just
+    /// after a mask (Norm 260 on #3363).
     pub fn no_beat(&self) -> bool {
-        no_beat(self.bph, self.beats_used)
+        no_beat(
+            self.bph,
+            usize::from(self.finding_beat).max(self.beats_used),
+        )
     }
 
     /// The beat rate heard over this reading (#2223): from its rate, on

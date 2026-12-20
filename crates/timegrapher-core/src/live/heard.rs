@@ -362,6 +362,10 @@ impl LiveAnalyzer {
     /// arriving, the beat is being found; lost early in the window, no
     /// watch is heard over it. A reading still waiting for its verdict is
     /// not asked: it waits. The third is [`LiveReading::fit_waiting`].
+    /// Good beats arriving with no fit yet, as just after a mask or a
+    /// dropout, are a beat being found as well, at every Average Over:
+    /// never no beats heard over them (Norm 260 on #3363), unless the
+    /// figures are a read as a file's.
     fn heard_fitted(
         &self,
         verdict: &Verdict,
@@ -372,11 +376,22 @@ impl LiveAnalyzer {
     ) -> (bool, bool, bool) {
         let (bph, at) = (self.numbered_bph(), (end_s, average_s));
         let (heard, found) = self.heard_or_found(verdict, fit, bph, at, &st.holes);
+        let beats = &self.beats[st.lo..st.hi];
+        // Arriving: its good beats run on to the reading's end, within
+        // the gap that cuts a run; a watch's last beats leaving the
+        // window are no beat heard (Norm 261 on #3369).
+        let arriving = (beats.iter().rev().find(|b| b.is_good()))
+            .is_some_and(|b| end_s - b.time <= crate::clean::COUNT_GAP_S);
+        // Read as a file (no `fit_span`), the figures are the read's, not
+        // this fit's.
+        if fit_span && heard && !verdict.awaiting && fit.is_none() && arriving {
+            return (false, true, true);
+        }
         // Refitted only where the rule can apply: a long reading heard.
         if !(fit_span && heard && !verdict.awaiting && average_s >= measure::SHORT_SPAN_S) {
             return (heard, found, false);
         }
-        let ends = measure::fit_span::fitted_ends(&self.beats[st.lo..st.hi]);
+        let ends = measure::fit_span::fitted_ends(beats);
         if measure::fit_span::enough(average_s, ends) {
             return (heard, found, false);
         }
