@@ -518,17 +518,19 @@ fn an_old_plans_steps_take_the_apps_settle_and_each_position() {
 }
 
 /// Settings › Test Plans draws a card per plan, up to three across, then
-/// New Plan's tile; one column at 1000 and 800 (Hugh 199).
+/// New Plan's tile; one column at 1000 and 800 (Hugh 199). The cards
+/// stretch edge to edge (Hugh 211 on #3340).
 #[test]
 fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
-    assert_eq!(plan_cards::plan_columns(2400.0), 3);
-    assert_eq!(plan_cards::plan_columns(1440.0), 2);
-    assert_eq!(plan_cards::plan_columns(960.0), 1);
-    assert_eq!(plan_cards::plan_columns(760.0), 1);
-    // Cards are 700 pt at every width, or the room where it is less.
-    assert_eq!(plan_cards::card_width(2500.0, 3), 700.0);
-    assert_eq!(plan_cards::card_width(950.0, 1), 700.0);
-    assert_eq!(plan_cards::card_width(600.0, 1), 600.0);
+    use super::settings_cards::{grid_columns, grid_width};
+    assert_eq!(grid_columns(2400.0, 700.0), 3);
+    assert_eq!(grid_columns(1440.0, 700.0), 2);
+    assert_eq!(grid_columns(960.0, 700.0), 1);
+    assert_eq!(grid_columns(760.0, 700.0), 1);
+    // Cards stretch across the room, never centred in it.
+    assert_eq!(grid_width(2500.0, 3), (2500.0 - 40.0) / 3.0);
+    assert_eq!(grid_width(950.0, 1), 950.0);
+    assert_eq!(grid_width(600.0, 1), 600.0);
     let mut app = app_with("page", &[morning()]);
     for w in [2560.0, 1000.0, 800.0] {
         let texts = drawn_by(&mut app, w, |app, ui| app.plans_page(ui));
@@ -599,4 +601,114 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
             assert!(new_plan.left() > caption.right(), "{w}: beside the card");
         }
     }
+}
+
+/// Frames of Settings at Test Plans, 2560 by 1383, the last with
+/// `events`; the last's texts, with where each was drawn.
+fn plans_shown(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Rect)> {
+    app.settings_tab = Some(settings_window::Tab::TestPlans);
+    let input = |events| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(2560.0, 1383.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input(events), |ctx| app.settings_window(ctx));
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A click at `at`, then `typed` and Return.
+fn click_and_type(app: &mut TimegrapherApp, ctx: &egui::Context, at: egui::Pos2, typed: &str) {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+        plans_shown(app, ctx, vec![e]);
+    }
+    plans_shown(app, ctx, vec![]);
+    plans_shown(app, ctx, vec![egui::Event::Text(typed.into())]);
+    let enter = |pressed| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    plans_shown(app, ctx, vec![enter(true), enter(false)]);
+    plans_shown(app, ctx, vec![]);
+}
+
+/// A plan's name has the pencil after it, as a station's has (Hugh 211
+/// on #3340): a click on the pencil, or on the name, selects the whole
+/// name, so what is typed replaces it.
+#[test]
+fn a_plans_pencil_or_name_selects_the_name_to_type_over() {
+    let ctx = themed();
+    let mut app = app_with("pencil", &[morning()]);
+    plans_shown(&mut app, &ctx, vec![]);
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    // Inside the name, between its letters: the whole of it still goes.
+    let name = *find(&texts, "Morning Check");
+    let inside = egui::pos2(name.left() + 30.0, name.center().y);
+    click_and_type(&mut app, &ctx, inside, "Dawn");
+    assert_eq!(app.plans.list()[0].name, "Dawn", "{:?}", app.plans.error);
+    // The pencil after it.
+    let mut app = app_with("pencil", &[morning()]);
+    let ctx = themed();
+    plans_shown(&mut app, &ctx, vec![]);
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    let name = *find(&texts, "Morning Check");
+    let pencil = egui::pos2(name.right() + 6.0 + 7.0, name.center().y);
+    click_and_type(&mut app, &ctx, pencil, "Dusk");
+    assert_eq!(app.plans.list()[0].name, "Dusk", "{:?}", app.plans.error);
+}
+
+/// Plan cards fill upwards (Hugh 211 on #3340): three across at 2560, a
+/// tall plan first, then four of one step. The fourth goes under the
+/// second, beside the tall one, not under it; New Plan goes under the
+/// fourth.
+#[test]
+fn plan_cards_fill_upwards_beside_a_tall_one() {
+    let short = |name: &str| Plan {
+        name: name.into(),
+        steps: vec![Step::positions_test(Wind::FullWind)],
+    };
+    let ctx = themed();
+    let plans = [morning(), short("B"), short("C"), short("D"), short("E")];
+    let mut app = app_with("masonry", &plans);
+    plans_shown(&mut app, &ctx, vec![]);
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    let at = |w: &str| *find(&texts, w);
+    let (tall, b, c, d, e) = (at("Morning Check"), at("B"), at("C"), at("D"), at("E"));
+    // The tall card's foot: the lowest text in its column.
+    let foot = (texts.iter())
+        .filter(|(_, r)| (r.left() - tall.left()).abs() < b.left() - tall.left() - 1.0)
+        .filter(|(_, r)| r.left() >= tall.left() - 40.0)
+        .map(|(_, r)| r.bottom())
+        .fold(f32::MIN, f32::max);
+    assert!((d.left() - b.left()).abs() < 0.5, "D under B: {d:?} {b:?}");
+    assert!((e.left() - c.left()).abs() < 0.5, "E under C: {e:?} {c:?}");
+    assert!(d.top() > b.bottom() && d.top() < foot, "{d:?} {foot}");
+    // New Plan in the shortest column, the leftmost of the two: under D.
+    let new_plan = at(words::NEW_PLAN_NAME);
+    let x = new_plan.center().x;
+    assert!(x > b.left() && x < c.left(), "{new_plan:?}");
+    assert!(new_plan.top() > d.bottom(), "{new_plan:?}");
 }
