@@ -655,8 +655,8 @@ impl LiveAnalyzer {
         let Some(run) = good.iter().find(|b| b.time >= pause).map(|b| b.time) else {
             return false;
         };
-        let back = run - SCATTER_LOOKBACK_S;
-        let from = (back - measure::RATE_WINDOW_S).max(heard_since);
+        // The windows starting from here end within the look back of it.
+        let from = (run - SCATTER_LOOKBACK_S - measure::RATE_WINDOW_S).max(heard_since);
         let windows = crate::session::scatter_windows(
             holes,
             &self.heard_peaks(from, run, bph),
@@ -665,8 +665,7 @@ impl LiveAnalyzer {
             run,
             crate::session::window_part_s(&self.amp),
         );
-        let before: Vec<_> = windows.into_iter().filter(|w| w.end_s > back).collect();
-        crate::beats::watch_heard(crate::session::scatter_jitter_us(&before), bph)
+        crate::beats::watch_heard(crate::session::scatter_jitter_us(&windows), bph)
     }
 
     /// Where the watch heard by `end_s` is arriving from, after a pause of
