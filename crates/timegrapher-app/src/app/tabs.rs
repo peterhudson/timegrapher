@@ -267,8 +267,8 @@ impl TimegrapherApp {
     }
 
     /// Whether the Stand icon is on the bar this frame (#3336): only where
-    /// the longest tab name can still show whole beside it, with the rest
-    /// in "+", as it does without it (Hugh 211 on #3345). Set by the tab
+    /// the tab on show reads its whole name beside it and the tab row is
+    /// as it is without it (Hugh 211 on #3345; #3354). Set by the tab
     /// row, by the window's width and every tab's name, never by which is
     /// on show, so switching tabs never adds or takes it away.
     pub(super) fn stand_on_bar(ctx: &egui::Context) -> bool {
@@ -291,9 +291,10 @@ impl TimegrapherApp {
     /// Which bench tabs fit on the row and what each reads, leaving the
     /// room the rest of the top row takes with its icons folded. Names are whole while
     /// they fit; else each is cut to an even share, keeping its last word
-    /// ([`cut_name`]). Where a name would be cut past "… {last word}", or
-    /// two tabs would read the same, the last tabs fold into "+", never
-    /// the one on show. A cut name's hover names it whole.
+    /// ([`cut_name`]). Where a name would be cut past its shortest form
+    /// ([`least_name`], "Stat… 1"), or two tabs would read the same, the
+    /// last tabs fold into "+", never the one on show. A cut name's hover
+    /// names it whole.
     fn tab_fit(&self, ui: &egui::Ui) -> TabFit {
         let n = self.bench_count();
         let font = theme::semibold(12.5);
@@ -305,7 +306,7 @@ impl TimegrapherApp {
         };
         let names: Vec<String> = (0..n).map(|i| self.tab_name(i)).collect();
         let whole: Vec<f32> = names.iter().map(|t| w(t)).collect();
-        let floor: Vec<f32> = names.iter().map(|t| w(&cut_name(t, 0.0, &w))).collect();
+        let floor: Vec<f32> = names.iter().map(|t| w(&least_name(t))).collect();
         let close = |i: usize| if self.closable(i) { CLOSE_W } else { 0.0 };
         let around = TAB_PAD * 2.0 + DOT_W + ICON_W + ui.spacing().item_spacing.x;
         let (rest, stand_w) = ui.ctx().data(|d| {
@@ -365,10 +366,13 @@ impl TimegrapherApp {
             last.expect("a bench always shows")
         };
         // The Stand icon stays only where, beside it, whichever tab is on
-        // show reads its whole name (Hugh 211, Vernon 387 on #3345): by
-        // every tab's name and the width, never by the one on show.
+        // show reads its whole name (Hugh 211, Vernon 387 on #3345) and
+        // the row is as it is without it, so it never folds a tab into
+        // "+" (#3354): by every tab's name and the width, never by the one
+        // on show.
         let stand = (0..n).all(|i| {
-            (fit_in(room - stand_w, i).drawn.iter()).any(|(d, t)| *d == i && *t == names[i])
+            let beside = fit_in(room - stand_w, i).drawn;
+            beside == fit_in(room, i).drawn && beside.iter().any(|(d, t)| *d == i && *t == names[i])
         });
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new(STAND_ON_ID), stand));
@@ -837,6 +841,20 @@ pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String 
         }
     }
     format!("… {tail}")
+}
+
+/// A bench tab's shortest form (#3354): the first four letters of the
+/// text before its last word, "…" and its last word ("Stat… 1"); the
+/// name whole where that text is four letters or fewer, or the name is
+/// one word.
+fn least_name(name: &str) -> String {
+    match name.rsplit_once(' ') {
+        Some((head, tail)) if head.chars().nth(4).is_some() => {
+            let head: String = head.chars().take(4).collect();
+            format!("{head}… {tail}")
+        }
+        _ => name.to_string(),
+    }
 }
 
 /// A tab's height, as the switch's segments were.
