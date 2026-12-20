@@ -692,3 +692,41 @@ fn good_beats_after_a_mask_with_no_fit_are_a_beat_being_found() {
     }
     assert_eq!(found, 2);
 }
+
+/// Norm 261 on #3369: the guide clip's first 30 s, then the watch gone,
+/// with only a faint hiss. Once its last beat is over a second before a
+/// reading's end, its beats are leaving the window, not arriving: never a
+/// beat being found, read stopped and opened, at Average Over 2 and 10 s.
+#[test]
+fn a_watchs_last_beats_leaving_the_window_are_not_a_beat_being_found() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    s.truncate(30 * FS as usize);
+    let mut seed = 1u32;
+    s.extend((0..60 * FS as usize).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) as f32 * 1e-3
+    }));
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+    }
+    live.settle();
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    for k in 0..=130 {
+        let t = 25.0 + 0.5 * f64::from(k);
+        for average in [2.0, 10.0] {
+            for (who, a) in [("stopped", &live), ("opened", &opened)] {
+                let r = a.reading_at(t, average);
+                let last = (a.beats().iter().rev())
+                    .find(|b| b.is_good() && b.time <= t)
+                    .map_or(f64::NEG_INFINITY, |b| b.time);
+                if t - last > crate::clean::COUNT_GAP_S {
+                    assert!(!r.finding_beat, "{who} at {t} s over {average} s: {r:?}");
+                }
+            }
+        }
+    }
+}

@@ -362,9 +362,9 @@ impl LiveAnalyzer {
     /// arriving, the beat is being found; lost early in the window, no
     /// watch is heard over it. A reading still waiting for its verdict is
     /// not asked: it waits. The third is [`LiveReading::fit_waiting`].
-    /// Good beats with no fit yet, as just after a mask or a dropout, are
-    /// a beat being found as well, at every Average Over: never no beats
-    /// heard over them (Norm 260 on #3363).
+    /// Good beats arriving with no fit yet, as just after a mask or a
+    /// dropout, are a beat being found as well, at every Average Over:
+    /// never no beats heard over them (Norm 260 on #3363).
     fn heard_fitted(
         &self,
         verdict: &Verdict,
@@ -376,7 +376,12 @@ impl LiveAnalyzer {
         let (bph, at) = (self.numbered_bph(), (end_s, average_s));
         let (heard, found) = self.heard_or_found(verdict, fit, bph, at, &st.holes);
         let beats = &self.beats[st.lo..st.hi];
-        if heard && !verdict.awaiting && fit.is_none() && beats.iter().any(Beat::is_good) {
+        // Arriving: its good beats run on to the reading's end, within
+        // the gap that cuts a run; a watch's last beats leaving the
+        // window are no beat heard (Norm 261 on #3369).
+        let arriving = (beats.iter().rev().find(|b| b.is_good()))
+            .is_some_and(|b| end_s - b.time <= crate::clean::COUNT_GAP_S);
+        if heard && !verdict.awaiting && fit.is_none() && arriving {
             return (false, true, true);
         }
         // Refitted only where the rule can apply: a long reading heard.
