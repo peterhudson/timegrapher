@@ -1306,3 +1306,25 @@ fn the_pose_shown_is_where_the_stand_goes() {
         assert_eq!(placed_pose(&stand, &beyond), None, "{tilt} {rotation}");
     }
 }
+
+/// The Stand pane's Details read by the stand's own turner (#3342): its
+/// two servos, where they are, and nothing moves.
+#[test]
+fn details_read_the_turners_two_servos_and_move_nothing() {
+    let (mut t, w, _) = wide();
+    t.turn_to(Position::CH).unwrap();
+    let at = [TILT, ROTATION].map(|id| w.bus.bus().position(id).unwrap());
+    let d = t.details().unwrap();
+    let read = d.read();
+    let ids: Vec<&str> = read.servos().iter().filter_map(|s| s.role()).collect();
+    assert_eq!(read.servos().len(), 2, "{read}");
+    assert!(ids.is_empty(), "a bare bench keeps no stand: {ids:?}");
+    let text = read.to_string();
+    for id in [TILT, ROTATION] {
+        assert!(text.contains(&format!("Bus ID {id}: count ")), "{text}");
+    }
+    assert_eq!(
+        [TILT, ROTATION].map(|id| w.bus.bus().position(id).unwrap()),
+        at
+    );
+}

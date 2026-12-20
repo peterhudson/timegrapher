@@ -206,7 +206,7 @@ fn the_view_menu_has_both_views_and_every_pane() {
     let order: Vec<usize> = ["Bench", "Watches", "Readings", "Compact Readings"]
         .into_iter()
         .chain(Pane::CORE.iter().map(|p| p.title()))
-        .chain([Pane::Stand.title(), "Analysis"])
+        .chain(["Analysis"])
         .chain(Pane::TESTS.iter().map(|p| p.title()))
         .chain(["Reset Panes"])
         .map(at)

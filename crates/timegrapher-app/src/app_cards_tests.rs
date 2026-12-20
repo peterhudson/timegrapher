@@ -699,11 +699,7 @@ fn each_position_has_witschis_code_and_its_hour_up() {
 /// as icons at 1000, folded too at 760.
 #[test]
 fn every_pane_has_one_place_in_the_icon_bar() {
-    // The Stand pane alone has no icon: the View menu opens it (Hugh 200
-    // on #3290).
     let mut all: Vec<Pane> = [&Pane::CORE[..], &Pane::ANALYSIS, &Pane::TESTS].concat();
-    assert!(!all.contains(&Pane::Stand));
-    all.push(Pane::Stand);
     assert_eq!(Pane::CORE[0], Pane::Strip);
     assert!(!Pane::ALL.contains(&Pane::Watch), "Watches is a view");
     assert!(Pane::ANALYSIS.contains(&Pane::Isochronism));
