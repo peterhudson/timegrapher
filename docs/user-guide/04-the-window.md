@@ -32,9 +32,8 @@ covers timing several watches at once.
   the Paper Strip, a stethoscope for the Tick Tock Profile, a camel for
   Charts, an Allen key for Allan Deviation.
 - **A narrow window:** the largest icon groups fold into a menu under
-  their name, until the rest fit. The number beside a folded group's
-  name, such as **Analysis (2)**, is how many of its panes are shown; with
-  none shown there is no number.
+  their name, until the rest fit. Open the menu to see which of its panes
+  are shown: each has a tick.
 - In Watches the pane icons hide, since the panes belong to a bench.
 
 ## The Readings Cards
