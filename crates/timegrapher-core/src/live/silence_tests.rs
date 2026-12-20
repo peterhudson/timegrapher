@@ -789,3 +789,35 @@ fn after_a_pause_longer_than_the_look_back_the_run_is_too_short() {
         assert!(r.rate_s_per_day.is_none(), "{t} s: {r:?}");
     }
 }
+
+/// The run's own pause is the latest one (Vernon 401 on #3377): the guide
+/// clip with 20 s of silence at 10 s, longer than the look back, and 6 s
+/// at its 40 s, so the second pause is at 60 to 66 s. Opened, at Average
+/// Over 10 s, ends every 0.5 s from 66 to 80 s: the run after the short
+/// pause stays heard, as the watch was heard just before it, so no
+/// reading says too short, a rate comes by 70.5 s, and every later one
+/// gives one. Read from the first pause, nothing before it was heard,
+/// and it said too short from 70 to 74.5 s.
+#[test]
+fn the_run_after_a_short_pause_follows_a_long_one_and_stays_heard() {
+    let mut s = guide_clip_paused(6.0, 76.0);
+    let at = 10 * FS as usize;
+    s.splice(at..at, std::iter::repeat_n(0.0f32, 20 * FS as usize));
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    let mut rated = None;
+    for k in 0..=28 {
+        let t = 66.0 + 0.5 * f64::from(k);
+        let r = opened.reading_at(t, 10.0);
+        let too_short = Caveat::NoWatch {
+            reason: NoWatchReason::TooShort,
+        };
+        assert!(!r.caveats.contains(&too_short), "{t} s: {r:?}");
+        match (r.rate_s_per_day, rated) {
+            (Some(_), None) => rated = Some(t),
+            (None, Some(from)) => panic!("{t} s, rated from {from} s: {r:?}"),
+            _ => {}
+        }
+    }
+    assert!(rated.is_some_and(|t| t <= 70.5), "rated from {rated:?}");
+}
