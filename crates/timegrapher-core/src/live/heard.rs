@@ -633,26 +633,36 @@ impl LiveAnalyzer {
         }
     }
 
-    /// Whether a whole scatter window ending within [`SCATTER_LOOKBACK_S`]
-    /// of `end_s`, since `heard_since` (the latest heard break), heard the
-    /// watch. It is asked only where no window fits after a pause and the
-    /// run since it is regular ([`NoWatchReason::TooShort`]), so those
-    /// windows lie before the pause. Where they heard it, the run since
-    /// the pause is the watch heard, not a run too short: whether it is
-    /// heard does not turn on whether the beats before the pause are still
-    /// in the reading's look back. Its figures wait for 4 s of fitted
-    /// beats ([`measure::fit_span`]), as after a mask (Norm 261 on #3371).
-    /// A run that isn't regular is never asked: it is noise, as after a
-    /// jump (#2720).
+    /// Whether the watch was heard just before the run of good beats a
+    /// reading ending at `end_s` is in began after a pause: a whole scatter
+    /// window since `heard_since` (the latest heard break) heard it and
+    /// ended within [`SCATTER_LOOKBACK_S`] before the run's first good beat,
+    /// a pause shorter than the look back. It is asked only where no window
+    /// fits over the run and the run is regular ([`NoWatchReason::TooShort`]),
+    /// so the run keeps the watch heard while it stays unbroken and
+    /// regular, until its own windows judge it: whether it is heard does
+    /// not turn on whether the beats before the pause are still in the
+    /// reading's look back. Its figures wait for 4 s of fitted beats
+    /// ([`measure::fit_span`]), as after a mask (Norm 261 on #3371, as
+    /// amended). A run that isn't regular is never asked: it is noise, as
+    /// after a jump (#2720).
     fn heard_before_pause(&self, holes: &Cuts, bph: u32, end_s: f64, heard_since: f64) -> bool {
-        let back = end_s - SCATTER_LOOKBACK_S;
+        let beats = &self.beats[crate::session::stretch_beats(&self.beats, heard_since, end_s)];
+        let good: Vec<Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
+        let Some(pause) = crate::clean::beat_pauses(&good).next_back() else {
+            return false;
+        };
+        let Some(run) = good.iter().find(|b| b.time >= pause).map(|b| b.time) else {
+            return false;
+        };
+        let back = run - SCATTER_LOOKBACK_S;
         let from = (back - measure::RATE_WINDOW_S).max(heard_since);
         let windows = crate::session::scatter_windows(
             holes,
-            &self.heard_peaks(from, end_s, bph),
+            &self.heard_peaks(from, run, bph),
             bph,
             from,
-            end_s,
+            run,
             crate::session::window_part_s(&self.amp),
         );
         let before: Vec<_> = windows.into_iter().filter(|w| w.end_s > back).collect();

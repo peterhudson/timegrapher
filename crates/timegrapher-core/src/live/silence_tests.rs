@@ -656,50 +656,72 @@ fn three_readers(
     ]
 }
 
-/// Walter 288's input on #3371: the guide clip with 6 s of silence at
-/// 40 s, no mask, read at Average Over 10 s every 0.5 s from 44 to 60 s,
-/// live, stopped and opened. Once the beats are back, each reader finds
-/// the beat, never a no-watch reason, until 4 s of them are fitted; once
-/// it gives a rate, every later reading gives one too. Opened read
-/// "too short" from 50 to 54.5 s on main, once the last beat before the
-/// pause left the look back (Norm 261's ruling). Stopped and opened give
-/// a rate from the same step on.
+/// Walter 288's input on #3371, the guide clip with a pause of digital
+/// silence at 40 s and no mask, with pauses of 6 (his), 8, 10 and 12 s
+/// (Norm 261 on #3377), read at Average Over 10 s every 0.5 s from 44 to
+/// 75 s, stopped and opened, and live as it came for the 6 s pause. Once
+/// the beats are back, no reader says the run is too short; each finds
+/// the beat until it gives a rate, and once it gives one, every later
+/// reading gives one too. On main opened read "too short" from 50 to 54.5 s after
+/// the 6 s pause, once the last beat before it left the look back; with
+/// the verdict borrowed only within the reading's look back, the 8 s pause
+/// still gave figures, then "too short" at 55 s (Norm 261's ruling, as
+/// amended). Stopped and opened give a rate from the same step after the
+/// 6 s pause; after the longer ones live's re-lock is a jump, and the
+/// bare stopped analyzer reads its own way there (Norm 261 on #3377).
 #[test]
 fn figures_after_a_pause_stay_while_the_run_since_is_regular() {
-    let s = guide_clip_paused(6.0, 62.0);
-    let ends: Vec<f64> = (0..=32).map(|k| 44.0 + 0.5 * f64::from(k)).collect();
-    let mut first_rate = Vec::new();
-    for (who, readings, beats) in three_readers(&s, &ends, 10.0) {
-        assert_eq!(readings.len(), ends.len(), "{who}");
-        // The first beat back after the pause.
-        let back = beats
-            .iter()
-            .find(|b| b.is_good() && b.time > 41.0)
-            .unwrap()
-            .time;
-        let mut rated = None;
-        for (&t, r) in ends.iter().zip(&readings).filter(|(&t, _)| t > back) {
-            let said = r
-                .caveats
+    let ends: Vec<f64> = (0..=62).map(|k| 44.0 + 0.5 * f64::from(k)).collect();
+    for gap in [6.0, 8.0, 10.0, 12.0] {
+        let s = guide_clip_paused(gap, 77.0);
+        let mut first_rate = Vec::new();
+        for (who, readings, beats) in three_readers(&s, &ends, 10.0) {
+            if who == "live" && gap > 6.0 {
+                continue;
+            }
+            assert_eq!(readings.len(), ends.len(), "{who} {gap} s");
+            // The first beat back after the pause.
+            let back = beats
                 .iter()
-                .any(|c| matches!(c, Caveat::NoWatch { .. }));
-            assert!(!said, "{who} at {t} s: {r:?}");
-            match (r.rate_s_per_day, rated) {
-                (Some(_), None) => rated = Some(t),
-                (Some(_), Some(_)) => {}
-                (None, Some(from)) => panic!("{who} at {t} s, rated from {from} s: {r:?}"),
-                // No figures yet: a beat being found. With no fit at all
-                // yet, its state is #3363's.
-                (None, None) => {
-                    assert!(r.finding_beat || r.beats_used == 0, "{who} at {t} s: {r:?}")
+                .find(|b| b.is_good() && b.time > 41.0)
+                .unwrap()
+                .time;
+            let mut rated = None;
+            for (&t, r) in ends.iter().zip(&readings).filter(|(&t, _)| t > back) {
+                let too_short = (r.caveats.iter()).any(|c| {
+                    matches!(
+                        c,
+                        Caveat::NoWatch {
+                            reason: NoWatchReason::TooShort
+                        }
+                    )
+                });
+                assert!(!too_short, "{who} {gap} s pause at {t} s: {r:?}");
+                match (r.rate_s_per_day, rated) {
+                    (Some(_), None) => rated = Some(t),
+                    (Some(_), Some(_)) => {}
+                    (None, Some(from)) => {
+                        panic!("{who} {gap} s pause at {t} s, rated from {from} s: {r:?}")
+                    }
+                    // No figures yet: a beat being found. With no fit at
+                    // all yet, its state is #3363's.
+                    (None, None) => assert!(
+                        r.finding_beat || r.beats_used == 0,
+                        "{who} {gap} s pause at {t} s: {r:?}"
+                    ),
                 }
             }
+            let rated = rated.unwrap_or_else(|| panic!("{who} {gap} s: no rate after the pause"));
+            // After Walter's 6 s pause, before the run's own window fits.
+            if gap == 6.0 {
+                assert!(rated < 55.0, "{who}: rated only from {rated} s");
+            }
+            first_rate.push(rated);
         }
-        let rated = rated.unwrap_or_else(|| panic!("{who}: no rate after the pause"));
-        assert!(rated < 55.0, "{who}: rated only from {rated} s");
-        first_rate.push(rated);
+        if gap == 6.0 {
+            assert_eq!(first_rate[1], first_rate[2], "stopped and opened");
+        }
     }
-    assert_eq!(first_rate[1], first_rate[2], "stopped and opened");
 }
 
 /// The other side of Norm 261's ruling on #3371: the guide clip's first
