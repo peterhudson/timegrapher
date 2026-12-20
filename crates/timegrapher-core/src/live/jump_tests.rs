@@ -158,11 +158,14 @@ fn a_run_since_a_jump_holding_a_whole_window_is_judged_by_it() {
 }
 
 /// Mutant M4: a run since a jump with too few beats to fit keeps the
-/// verdict it had: a watch heard, with no figures yet, as on main.
+/// verdict it had, a watch heard, so its good beats with no fit yet are a
+/// beat being found, with no figures yet, never no beats heard (Norm 260
+/// on #3363).
 #[test]
 fn a_run_since_a_jump_too_short_to_fit_keeps_its_verdict() {
     let (opened, jump) = jumped();
     let r = opened.reading_at(jump + 0.1, 10.0);
     assert_eq!(r.beats_used, 0, "{r:?}");
-    assert_eq!(shown(&r), (true, None), "{r:?}");
+    assert_eq!(shown(&r), (false, None), "{r:?}");
+    assert!(r.finding_beat && !r.no_beat(), "{r:?}");
 }

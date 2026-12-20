@@ -613,3 +613,82 @@ fn the_held_guess_reads_no_digital_silence() {
     // 3 s of sound, then 2 s of silence at its end.
     assert_eq!(held_guess(&s[..at(5.0)], 0, 0.0, fs, &a), 28_800);
 }
+
+/// Walter 283's input on #3363: the quick-listen guide clip with 6 s of
+/// silence at 40 s, masked 60 to 65 s. Just after the mask the stretch
+/// holds good beats but too few to fit: a beat being found, never no
+/// beats heard over them, read live, stopped and opened alike, at Average
+/// Over 2, 4 and 10 s (Norm 260's ruling). At 10 s, figures come once 4 s
+/// of beats are fitted, the same stopped and opened.
+#[test]
+fn good_beats_after_a_mask_with_no_fit_are_a_beat_being_found() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    let at = 40 * FS as usize;
+    s.splice(at..at, std::iter::repeat_n(0.0f32, 6 * FS as usize));
+    s.truncate(80 * FS as usize);
+    let masked = [(60.0, 65.0)];
+    let ends: Vec<f64> = (0..=32).map(|k| 60.0 + 0.5 * f64::from(k)).collect();
+    let averages = [2.0, 4.0, 10.0];
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    live.set_masked(&masked);
+    let mut as_came = Vec::new();
+    let mut next = 0;
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+        while next < ends.len() && live.duration_s() + 1e-9 >= ends[next] {
+            for average in averages {
+                as_came.push((
+                    ends[next],
+                    average,
+                    live.reading_at(ends[next], average),
+                    live.settled_s(),
+                ));
+            }
+            next += 1;
+        }
+    }
+    live.settle();
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let mut opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    opened.set_masked(&masked);
+    // Good beats in the stretch after the mask, as far as `to`: live
+    // as it came had settled its beats only so far.
+    let good = |a: &LiveAnalyzer, t: f64, average: f64, to: f64| {
+        let from = (t - average).max(65.0);
+        a.beats()
+            .iter()
+            .any(|b| b.is_good() && b.time > from && b.time <= t.min(to))
+    };
+    let mut found = 0;
+    for (t, average, came, settled) in &as_came {
+        if *t <= 65.0 {
+            continue;
+        }
+        let stopped = live.reading_at(*t, *average);
+        let file = opened.reading_at(*t, *average);
+        let readers = [
+            ("live", came, &live, *settled),
+            ("stopped", &stopped, &live, f64::INFINITY),
+            ("opened", &file, &opened, f64::INFINITY),
+        ];
+        for (who, r, a, to) in readers {
+            if good(a, *t, *average, to) {
+                assert!(!r.no_beat(), "{who} at {t} s over {average} s: {r:?}");
+            }
+        }
+        if *average == 10.0 && *t <= 66.0 {
+            found += 1;
+            assert!(
+                stopped.finding_beat && file.finding_beat,
+                "{t} s: {stopped:?} {file:?}"
+            );
+        }
+        if *average == 10.0 && *t >= 70.0 {
+            assert!(stopped.rate_s_per_day.is_some(), "{t} s: {stopped:?}");
+            assert!(file.rate_s_per_day.is_some(), "{t} s: {file:?}");
+        }
+    }
+    assert_eq!(found, 2);
+}

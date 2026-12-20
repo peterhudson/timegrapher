@@ -362,6 +362,9 @@ impl LiveAnalyzer {
     /// arriving, the beat is being found; lost early in the window, no
     /// watch is heard over it. A reading still waiting for its verdict is
     /// not asked: it waits. The third is [`LiveReading::fit_waiting`].
+    /// Good beats with no fit yet, as just after a mask or a dropout, are
+    /// a beat being found as well, at every Average Over: never no beats
+    /// heard over them (Norm 260 on #3363).
     fn heard_fitted(
         &self,
         verdict: &Verdict,
@@ -372,11 +375,15 @@ impl LiveAnalyzer {
     ) -> (bool, bool, bool) {
         let (bph, at) = (self.numbered_bph(), (end_s, average_s));
         let (heard, found) = self.heard_or_found(verdict, fit, bph, at, &st.holes);
+        let beats = &self.beats[st.lo..st.hi];
+        if heard && !verdict.awaiting && fit.is_none() && beats.iter().any(Beat::is_good) {
+            return (false, true, true);
+        }
         // Refitted only where the rule can apply: a long reading heard.
         if !(fit_span && heard && !verdict.awaiting && average_s >= measure::SHORT_SPAN_S) {
             return (heard, found, false);
         }
-        let ends = measure::fit_span::fitted_ends(&self.beats[st.lo..st.hi]);
+        let ends = measure::fit_span::fitted_ends(beats);
         if measure::fit_span::enough(average_s, ends) {
             return (heard, found, false);
         }
