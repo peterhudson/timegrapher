@@ -272,7 +272,18 @@ impl TimegrapherApp {
                         // and the slider would snap it and say it changed
                         // with no touch (Walter 115).
                         let mut pct = (st.level * 100.0).round();
-                        let r = percent_slider(ui, &mut pct, w, LEVEL_HINT);
+                        // The slider is its fixed length unless its value is
+                        // too long for the room after it ("7/16 (+10.4 dB)"):
+                        // then it gives way, so the control never passes `w`,
+                        // nor pushes its card and Settings wider (#3335).
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        let value_w = ui.fonts_mut(|f| {
+                            f.layout_no_wrap(st.text.clone(), font, pal.text_secondary)
+                                .size()
+                                .x
+                        });
+                        let slider_w = (w - 64.0).min(w - value_w - ui.spacing().item_spacing.x);
+                        let r = percent_slider(ui, &mut pct, slider_w, LEVEL_HINT);
                         ui.label(RichText::new(&st.text).color(pal.text_secondary));
                         // Set once the drag ends, or on a click or key, not on
                         // every pixel; on its whole steps, it changes only on
@@ -452,7 +463,12 @@ impl TimegrapherApp {
                 done = settings_header(ui, &mut tab, room.x);
                 ui.separator();
                 ui.add_space(8.0);
-                self.settings_category(ui, tab);
+                // The page has the room left and no more: whatever it
+                // draws, the sheet is the same size on every tab (#3335).
+                let page = ui.available_rect_before_wrap();
+                ui.advance_cursor_after_rect(page);
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(page));
+                self.settings_category(&mut ui, tab);
             });
         self.settings_last = tab;
         self.settings_tab = (!done && !modal.should_close()).then_some(tab);
@@ -1042,15 +1058,15 @@ fn output_menu(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, 
     hearing.set_output(picked);
 }
 
-/// A slider from 0 to 100% on whole steps, in a row `w` wide with room
-/// for its value beside it: Input Level's and Volume's.
+/// A slider from 0 to 100% on whole steps, `slider_w` wide (60 at
+/// least), its value to go beside it: Input Level's and Volume's.
 fn percent_slider<N: egui::emath::Numeric>(
     ui: &mut egui::Ui,
     pct: &mut N,
-    w: f32,
+    slider_w: f32,
     hint: &str,
 ) -> egui::Response {
-    ui.spacing_mut().slider_width = (w - 64.0).max(60.0);
+    ui.spacing_mut().slider_width = slider_w.max(60.0);
     ui.add(
         egui::Slider::new(pct, N::from_f64(0.0)..=N::from_f64(100.0))
             .show_value(false)
@@ -1065,7 +1081,7 @@ fn percent_slider<N: egui::emath::Numeric>(
 fn volume_control(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, w: f32) {
     let pal = theme::pal(ui);
     let mut pct = hearing.percent() as f32;
-    if percent_slider(ui, &mut pct, w, VOLUME_HINT).changed() {
+    if percent_slider(ui, &mut pct, w - 64.0, VOLUME_HINT).changed() {
         hearing.set_percent(pct);
     }
     ui.label(RichText::new(format!("{}%", hearing.percent())).color(pal.text_secondary));
