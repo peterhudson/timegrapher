@@ -1,5 +1,6 @@
 //! Settings › Test Plans (#3272, Hugh 199's spec, pick A): a card per
-//! plan kept, 700 pt wide, up to three across, then New Plan's dashed
+//! plan kept, at least 700 pt wide, in the shared masonry grid of
+//! `settings_cards` (up to three across), then New Plan's dashed
 //! tile. A card's header holds the plan's name as a field and its caption;
 //! then a row per step: its number, kind, settings, Until and the number
 //! it needs, its own Settle and Each Position (a Dynamic Poise's Each

@@ -351,6 +351,7 @@ Every card in Settings follows one set of rules: Stations' and Test Plans' today
 - **Colour only where it shows elsewhere.** Colour dots and a header tinted in the colour only when the thing's colour is shown somewhere else in the app. Stations have them (their tabs). Plans have no colour, so their header is the control grey.
 - **Card-wide actions** at the bottom right, the one that removes last ("Duplicate", "Delete Plan…").
 - **The New tile** (section 8): dashed, a blue +, its one button, and at most one caption line.
+  Add Station's tile also keeps Find Stands as a second, secondary button (Hugh 211 on #3340).
 - **The outline means Heard only** (#3341): the card that is selected is shown by its lit headphones button, not by an outline.
 
 ### Station cards

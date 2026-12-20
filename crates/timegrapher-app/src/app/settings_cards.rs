@@ -9,7 +9,7 @@ use super::*;
 const MOST_COLUMNS: usize = 3;
 /// Between cards, across and down.
 pub(super) const CARD_GAP: f32 = 20.0;
-/// A card's inner margin across, and its header's down.
+/// A card's inner margin across, in its header and its body.
 pub(super) const CARD_PAD: f32 = 16.0;
 const HEAD_PAD_Y: f32 = 12.0;
 /// The icon in a card's header.
