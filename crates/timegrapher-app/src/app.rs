@@ -2280,20 +2280,15 @@ impl TimegrapherApp {
         (folded[1..groups.len()].iter().all(|&f| f), stand_w)
     }
 
-    /// A group of pane icons folded into a menu under its `name`, the
-    /// number shown beside it.
+    /// A group of pane icons folded into a menu under its `name`, its
+    /// label the same whatever is open, so opening a pane never shifts the
+    /// bar (Hugh 211 on #3362): the menu ticks the panes that show.
     fn folded_group(&mut self, ui: &mut egui::Ui, name: &str, hint: &str, panes: &[Pane]) {
-        let on = panes
-            .iter()
-            .filter(|&&p| pane_visible(&self.bench.panes_view.panes.tiles, p))
-            .count();
-        let label = if on > 0 {
-            format!("{name} ({on}) ⏷")
-        } else {
-            format!("{name} ⏷")
-        };
         let button = ui
-            .add(egui::Button::new(RichText::new(label).small()).frame_when_inactive(false))
+            .add(
+                egui::Button::new(RichText::new(format!("{name} ⏷")).small())
+                    .frame_when_inactive(false),
+            )
             .on_hover_text(format!(
                 "{hint}. Folded into a menu while the window is narrow: {}.",
                 panes
