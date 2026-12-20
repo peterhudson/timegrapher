@@ -230,7 +230,7 @@ station with no servo stand its icon and its View menu item are greyed
 **Esc**, anywhere in the app, is the E-STOP: every stand on every
 station stops where it is and stays held. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
-red **Held · All Clear…** button, for **All Clear**. Untick any stand to
+red **All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
 its test goes on. A position held part way through measuring settles,
 then measures the time it had left, so it still gets its whole time.
