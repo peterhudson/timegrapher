@@ -958,6 +958,27 @@ impl Test {
         }
     }
 
+    /// Held while Set Up changed the stand's set-up (Norm 258 on #3348):
+    /// the held stretch starts back where this position began to be
+    /// measured, so it measures its whole time again after the settle,
+    /// and nothing of it before the hold counts. That second, if the
+    /// position had begun to be measured and isn't measured yet.
+    pub fn hold_whole(&mut self) -> Option<f64> {
+        let held = self.holding?;
+        let start = self.start?;
+        if self.readings.is_some() || self.spans.len() > self.step {
+            return None;
+        }
+        let (from, _) = self.window(start);
+        if from >= held {
+            return None;
+        }
+        // Held stretches inside it are in this one now: owed once.
+        self.held.retain(|&(a, _)| a < from);
+        self.holding = Some(from);
+        Some(from)
+    }
+
     /// Whether the E-STOP holds the test.
     pub fn is_held(&self) -> bool {
         self.holding.is_some()

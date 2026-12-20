@@ -726,11 +726,7 @@ impl TimegrapherApp {
                 };
                 self.card_turn_stops();
                 let motion = self.stand_motion(&id);
-                let mut s = self.held_if_stopped(stand_turn::TestStand::open(
-                    id,
-                    self.position_names,
-                    motion,
-                ));
+                let mut s = self.open_test_stand(id, motion);
                 s.turn(p.core().into());
                 self.plan_doing(Doing::Hold {
                     i,
@@ -806,6 +802,19 @@ impl TimegrapherApp {
     pub(super) fn plan_hold(&mut self, now: f64) {
         let at = utc_of(now);
         self.note_plan_held(|run| run.hold(&at));
+    }
+
+    /// Set Up changed the held stand's set-up (Norm 258 on #3348): a step
+    /// that runs for a time measures it all again, its held stretch from
+    /// where it began. That second in the take's sound, `now` heard.
+    pub(super) fn plan_hold_whole(&mut self, now: f64) -> Option<f64> {
+        let i = self.plan_step()?;
+        let clock = plan_clock();
+        let mut began = None;
+        if self.bench.test.plan_run.as_ref()?.run.holding() {
+            self.note_plan_held(|run| began = run.hold_whole(i));
+        }
+        began.map(|b| (now - (clock - b)).max(0.0))
     }
 
     /// All Clear at `now`: the plan's held stretch ends after `settle_s`.

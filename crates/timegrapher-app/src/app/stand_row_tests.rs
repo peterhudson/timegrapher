@@ -163,10 +163,11 @@ fn a_paired_stand_goes_by_its_station() {
 }
 
 /// A stand moves (Set Up) only connected, never while a look runs (it
-/// opens the port, which opens for one at a time, Vernon 239), and never
-/// while its station listens.
+/// opens the port, which opens for one at a time, Vernon 239). While its
+/// station listens, Set Up holds it and the take goes on (#3348, Hugh
+/// 211's spec, item 5): nothing is refused for listening.
 #[test]
-fn a_stand_moves_only_connected_and_never_while_listening() {
+fn a_stand_moves_only_connected_and_set_up_while_listening() {
     let mut app = two_stations();
     assert!(app.stand_move_refused(1).is_some(), "no stand");
     app.stations[1].stand = Some(sim_stand(9));
@@ -185,15 +186,10 @@ fn a_stand_moves_only_connected_and_never_while_listening() {
     assert_eq!(app.stand_move_refused(0).as_deref(), None);
     let base = std::env::temp_dir().join(format!("otg-app-stand-row-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
-    assert_eq!(
-        app.stand_move_refused(0).as_deref(),
-        Some("Stop Listen first: a stand doesn't move while its station listens")
-    );
-    // Said under the row too, not only on a hover over the greyed button
-    // (#3216).
+    assert_eq!(app.stand_move_refused(0).as_deref(), None);
+    // The row no longer says to stop listening first.
     assert!(
-        (app.stand_caption(0).0)
-            .ends_with(" Stop Listen first: a stand doesn't move while its station listens."),
+        !(app.stand_caption(0).0).contains("Stop Listen first"),
         "{:?}",
         app.stand_caption(0)
     );

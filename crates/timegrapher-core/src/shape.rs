@@ -20,7 +20,7 @@
 //! rise between them. Each sound's level is the highest point in the 1 ms
 //! after its rise. A sound that cannot be separated is `None`.
 
-use crate::amplitude::edges;
+use crate::amplitude::{edges, Edges};
 use crate::beats::{median_window, Beat};
 use crate::dsp::{median, median_f32, moving_average, parabolic, robust_sd};
 use serde::Serialize;
@@ -199,9 +199,17 @@ struct Marks {
     at3: f64,
 }
 
-/// Measure a template whose beat reference point sits `origin` samples in.
-pub fn measure(template: &[f32], fs: f64, origin: usize, cfg: &ShapeConfig) -> Option<Shape> {
-    measure_at(template, fs, origin, cfg).map(|m| m.0)
+/// Measure a template whose beat reference point sits `origin` samples in,
+/// from its unlock and drop edges `e`, as amplitude read them on it: the
+/// caller's edges, so the sounds are timed from the unlock it shows (#3379).
+pub fn measure(
+    template: &[f32],
+    fs: f64,
+    origin: usize,
+    cfg: &ShapeConfig,
+    e: Edges,
+) -> Option<Shape> {
+    measure_at(template, fs, origin, cfg, e).map(|m| m.0)
 }
 
 fn measure_at(
@@ -209,11 +217,11 @@ fn measure_at(
     fs: f64,
     origin: usize,
     cfg: &ShapeConfig,
+    e: Edges,
 ) -> Option<(Shape, Marks)> {
     if template.iter().any(|v| !v.is_finite()) {
         return None;
     }
-    let e = edges(template, fs, origin, cfg.onset_fraction)?;
     // The same light smoothing the edges are read on.
     let t = moving_average(template, ((0.0002 * fs) as usize).max(1));
     let (floor, height) = (e.floor, e.peak_level - e.floor);
@@ -413,7 +421,8 @@ fn side_shape(
     }
     let tmpl = median_window(env, fs, times, cfg.pre_s, cfg.post_s)?;
     let origin = (cfg.pre_s * fs).round() as usize;
-    let (mut s, marks) = measure_at(&tmpl, fs, origin, cfg)?;
+    let e = edges(&tmpl, fs, origin, cfg.onset_fraction)?;
+    let (mut s, marks) = measure_at(&tmpl, fs, origin, cfg, e)?;
     // Silence just before the unlock against the middle of the gap after the drop.
     let u = marks.unlock / fs - cfg.pre_s;
     let pre = stretch_level(env, fs, times, u - 0.004, u - 0.001)?;
@@ -821,7 +830,9 @@ mod tests {
                 (8.0, 0.0066),
             ],
         );
-        let s = measure(&t, fs, origin, &ShapeConfig::default()).expect("shape");
+        let cfg = ShapeConfig::default();
+        let e = edges(&t, fs, origin, cfg.onset_fraction).expect("edges");
+        let s = measure(&t, fs, origin, &cfg, e).expect("shape");
         let t2 = s.t2_ms.expect("sound 2");
         assert!(
             (2.0..3.0).contains(&t2),

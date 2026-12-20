@@ -776,6 +776,31 @@ impl Run {
         }
     }
 
+    /// Held while Set Up changed the stand's set-up (Norm 258 on #3348):
+    /// step `i`, when it runs for a time, measures its whole time again
+    /// after the settle. The stretch held now starts back where the step
+    /// began, taking in any held before it in the step. When it began,
+    /// Unix seconds; None for any other step, whose clock is the
+    /// watch's.
+    pub fn hold_whole(&mut self, i: usize) -> Option<f64> {
+        let began = self.steps.get(i)?.began.clone()?;
+        let began_unix = unix_of_utc(&began)?;
+        let timed = matches!(
+            self.plan.steps.get(i).and_then(Step::until),
+            Some(Until::ForH { .. })
+        );
+        let open = self.held.last().filter(|h| h.to.is_none())?;
+        if !timed || unix_of_utc(&open.from)? <= began_unix {
+            return None;
+        }
+        self.held
+            .retain(|h| h.to.is_none() || unix_of_utc(&h.from).is_none_or(|f| f < began_unix));
+        if let Some(h) = self.held.last_mut() {
+            h.from = began;
+        }
+        Some(began_unix)
+    }
+
     /// Whether the E-STOP holds the stand, All Clear not yet pressed.
     pub fn holding(&self) -> bool {
         self.held.last().is_some_and(|h| h.to.is_none())
