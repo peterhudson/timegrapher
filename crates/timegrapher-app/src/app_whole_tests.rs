@@ -1501,10 +1501,44 @@ fn profile_shown_at(app: &mut TimegrapherApp, end: f64) -> Result<String, String
     }
 }
 
-/// A take stopped, then masked (#3370, Norm 261): its Tick Tock Profile
-/// reads what its file opened with the same mask reads, at every moment
-/// past the mask, and a moment outside every mask never reads Masked,
-/// though the sound kept while listening was made across it.
+/// Mask the 5 s ending a second before the first sound `app` kept at
+/// `from` or later, so that sound's window reaches into the mask and
+/// `sound_at` culls it. Returns when it was kept and the mask.
+fn mask_before_kept(app: &mut TimegrapherApp, from: f64) -> (f64, (f64, f64)) {
+    let history = &app.bench.results.sound_history;
+    let (k, span) = (history.iter().find(|h| h.0 >= from))
+        .map(|h| (h.0, h.1.span_s))
+        .expect("a sound kept");
+    let mask = (k - 6.0, k - 1.0);
+    app.mask(mask.0, mask.1);
+    let culled = scope_panes::kept_culled(k, span, &app.bench.take.masked);
+    assert!(culled, "{k} s: {:?}", app.bench.take.masked);
+    (k, mask)
+}
+
+/// The take in `dir` opened as File > Open Recording opens it, masked
+/// over `mask`, at Average Over 10 s.
+fn opened_masked(dir: &Path, mask: (f64, f64)) -> TimegrapherApp {
+    let mut file = TimegrapherApp::with_devices(Vec::new(), None);
+    file.set_average(10.0);
+    file.bench.recording.input = Input::File;
+    file.start_batch(dir);
+    let t = std::time::Instant::now();
+    while file.bench.recording.batch.is_some() {
+        assert!(t.elapsed().as_secs() < 120, "still opening");
+        file.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    file.set_masked(vec![mask]);
+    file
+}
+
+/// A take stopped, then masked just before a sound it kept while
+/// listening (#3370, Norm 261): from the mask's end to 2 s past that
+/// sound, every 0.5 s, its Tick Tock Profile is the one its file opened
+/// with the same mask works out, never Masked (each moment's nearest
+/// sound kept is culled there). Let go of its Stop read, it says no sound
+/// is kept there, never Masked either.
 #[test]
 fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
     use timegrapher_core::synth::{generate, SynthConfig};
@@ -1518,29 +1552,94 @@ fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let mut app = stopped_listened(&base, &audio, |a| a.set_average(10.0));
-    assert!(!app.bench.results.sound_history.is_empty(), "sound kept");
-    app.mask(25.0, 30.0);
-    let mut file = TimegrapherApp::with_devices(Vec::new(), None);
-    file.set_average(10.0);
-    // As File > Open Recording opens it.
-    file.bench.recording.input = Input::File;
-    file.start_batch(&base.join("live"));
-    let t = std::time::Instant::now();
-    while file.bench.recording.batch.is_some() {
-        assert!(t.elapsed().as_secs() < 120, "still opening");
-        file.poll();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    file.set_masked(vec![(25.0, 30.0)]);
-    let mut end = 30.5;
-    while end <= 49.0 {
+    let (k, mask) = mask_before_kept(&mut app, 15.0);
+    let mut file = opened_masked(&base.join("live"), mask);
+    let mut end = mask.1 + 0.5;
+    while end <= (k + 2.0).min(app.latest_s()) {
         let stopped = profile_shown_at(&mut app, end);
+        assert!(stopped.is_ok(), "at {end}: {stopped:?}");
         assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
-        assert!(
-            !matches!(&stopped, Err(l) if l.starts_with("Masked")),
-            "at {end}: {stopped:?}"
-        );
         end += 0.5;
     }
+    // No Stop read (it failed, or the take still listens): nothing to
+    // work the moment out from.
+    app.bench.results.bg.stop_read = None;
+    app.bench.panes_view.strip_end = Some(k);
+    let line = profile_shown_at(&mut app, k);
+    assert_eq!(line, Err(format!("No sound kept from {}", length_text(k))));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take paused part way, resumed after 60 s, stopped, then masked
+/// just before a sound kept after the Resume: its Tick Tock Profile is
+/// cut from its sound at the sound's own time, which leaves the pause out
+/// (`Session::audio_of`), as its file opened works out that moment.
+#[test]
+fn a_stopped_take_masked_after_a_pause_reads_its_sound_time() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stopped-mask-pause-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 30.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_average(10.0);
+    app.reset_session(48000, "paused".into());
+    app.bench.session.listen();
+    let info = app.info("paused", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let send = |app: &mut TimegrapherApp, from_us: f64| {
+        for (k, samples) in once.samples.chunks(960).enumerate() {
+            let us = from_us + (k * 960) as f64 / 48_000.0 * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            let samples = samples.to_vec();
+            tx.send(Event::Audio(Block { samples, at })).unwrap();
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    send(&mut app, 3e6);
+    let paused_at = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.bench.session.pause(paused_at).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(60.0);
+    let resumed = live.duration_s();
+    app.bench.session.resumed_at(resumed);
+    send(&mut app, 33e6);
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(
+        app.stopped_take().is_some(),
+        "the take stopped is read whole"
+    );
+    let (k, mask) = mask_before_kept(&mut app, resumed + 15.0);
+    let sound = |app: &TimegrapherApp, t: f64| app.bench.session.audio_of(t).unwrap();
+    let in_sound = (sound(&app, mask.0), sound(&app, mask.1));
+    assert!(in_sound.0 < k - 50.0, "the pause left out: {in_sound:?}");
+    let mut file = opened_masked(&base.join("live"), in_sound);
+    let mut end = mask.1 + 0.5;
+    while end <= (k + 2.0).min(app.latest_s()) {
+        let stopped = profile_shown_at(&mut app, end);
+        assert!(stopped.is_ok(), "at {end}: {stopped:?}");
+        let at = sound(&app, end);
+        assert_eq!(stopped, profile_shown_at(&mut file, at), "at {end} ({at})");
+        end += 0.5;
+    }
+    drop(tx);
     let _ = std::fs::remove_dir_all(&base);
 }

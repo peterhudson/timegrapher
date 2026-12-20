@@ -301,13 +301,12 @@ impl TimegrapherApp {
             .map_or(&[][..], |l| l.beats());
         let window = (end, self.bench.take.average_s);
         let masked = &self.bench.take.masked;
-        // A stopped take reads its sound as its file does (#2151, #3370):
-        // a sound kept while listening whose window reaches into a mask
-        // is none of its file's, so that moment is worked out from the
-        // sound kept, as the file's is.
-        let stopped = self.stopped_take().is_some();
+        // A sound kept while listening whose window reaches into a mask
+        // made since is none of the take's file's: that moment is worked
+        // out from the sound kept, as the file's is (#2151, #3370), not
+        // said to be masked when it isn't.
         let kept: Vec<(f64, &Kept)> = (self.bench.results.sound_history.iter())
-            .filter(|(at, k)| !(stopped && kept_culled(*at, k.span_s, masked)))
+            .filter(|(at, k)| !kept_culled(*at, k.span_s, masked))
             .map(|(at, k)| (*at, k))
             .collect();
         match sound_at(&kept, window, masked, beats, |k| k.span_s) {
