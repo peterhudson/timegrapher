@@ -2384,6 +2384,7 @@ impl TimegrapherApp {
             self.undrag(pane);
         }
         set_pane_visible(&mut self.bench.panes_view.panes.tiles, pane, true);
+        self.drop_hid_note();
         // A test's pane opens at its content's height, or its run's.
         if pane == Pane::PowerReserve && !was {
             self.fit_reserve_row();
