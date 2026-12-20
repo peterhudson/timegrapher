@@ -186,8 +186,9 @@ the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
 The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
 servo stand as the app believes it is, as large as the pane allows: its
-words (the station's stand, the position, its state, **Set Up…** and "If
-the real stand doesn't look like this drawing, click Set Up.") go in a
+words (the station's stand, the position, its state, **Set Up…** and,
+with a drawing, "If the real stand doesn't look like this drawing, click
+Set Up.") go in a
 300 pt column beside the drawing or under it, whichever gives the larger
 drawing. The drawing is never less than 120 pt, the pane scrolling; a
 pane too short for that keeps the words beside it where it is wide

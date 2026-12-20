@@ -163,9 +163,11 @@ impl TimegrapherApp {
                 .add_enabled(off.is_none(), egui::Button::new("Set Up…"))
                 .on_disabled_hover_text(off.as_deref().unwrap_or_default());
             *set_up = r.clicked();
-            ui.add(
-                egui::Label::new(RichText::new(LOOKS_DIFFERENT).color(pal.text_secondary)).wrap(),
-            );
+            // Only with a drawing (Hugh 211 on #3358).
+            let line = egui::Label::new(RichText::new(LOOKS_DIFFERENT).color(pal.text_secondary));
+            if pose.is_some() {
+                ui.add(line.wrap());
+            }
             let h = ui.cursor().top() - top;
             if h != words_h {
                 // Laid out on a stale height: draw again before showing it.
@@ -186,7 +188,7 @@ impl TimegrapherApp {
                 d.show(ui, at, Vec2::splat(side));
             }
         };
-        egui::ScrollArea::vertical()
+        theme::scroll(egui::ScrollArea::vertical())
             .auto_shrink(false)
             .show(ui, |ui| match (pose, layout(room, words_h)) {
                 (None, _) => words(ui, &mut set_up),

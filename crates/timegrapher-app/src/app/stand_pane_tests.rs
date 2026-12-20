@@ -3,8 +3,14 @@ use crate::app::menus::MenuCommand;
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::tests::themed;
 
-/// The texts drawn by one frame of the Stand pane, `w` by `h`.
-fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> Vec<String> {
+/// The texts drawn by one frame of the Stand pane, `w` by `h`, each with
+/// its rect on screen and how many rows it wraps to.
+fn pane_galleys(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    w: f32,
+    h: f32,
+) -> Vec<(String, egui::Rect, usize)> {
     let mut texts = Vec::new();
     for _ in 0..2 {
         let input = egui::RawInput {
@@ -16,12 +22,39 @@ fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> 
         });
         texts = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                    t.galley.rows.len(),
+                )),
                 _ => None,
             })
             .collect();
     }
     texts
+}
+
+/// The texts drawn by one frame of the Stand pane, `w` by `h`.
+fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> Vec<String> {
+    let galleys = pane_galleys(app, ctx, w, h);
+    galleys.into_iter().map(|(t, _, _)| t).collect()
+}
+
+/// A set-up stand, still where the card says, on the station on show:
+/// the pane draws it (its pose kept as Set Up would give it).
+fn still_stand(app: &mut TimegrapherApp) {
+    use crate::app::stand_row::tests::two_found;
+    app.stands_found(two_found());
+    let id = sim_stand(2);
+    app.station_mut().stand = Some(id.clone());
+    app.stand_motion(&id).set_lost(false);
+    let here = super::position::Position::DialDown;
+    app.set_position(here);
+    let pose = StandPose {
+        tilt_deg: -90.0,
+        rotation_deg: 90.0,
+    };
+    app.stands.pane_pose = Some((id, here, Some(pose)));
 }
 
 /// With no servo stand on the station on show, the Stand pane is greyed
@@ -46,9 +79,10 @@ fn the_stand_pane_is_greyed_with_no_stand() {
 }
 
 /// A stand Set Up hasn't matched yet: the pane names its station's stand
-/// and where the card says the watch is, says it isn't known, offers Set
-/// Up…, and has the line under it whole, wrapped where the pane is
-/// narrow (#3347).
+/// and where the card says the watch is, says it isn't known and offers
+/// Set Up…, with no drawing, so no line about one (Hugh 211 on #3358).
+/// A set-up, still stand is drawn, and the line under it reads whole,
+/// wrapped to the pane where it is narrow (#3347).
 #[test]
 fn the_stand_pane_names_its_stand_and_position() {
     let ctx = themed();
@@ -63,9 +97,27 @@ fn the_stand_pane_names_its_stand_and_position() {
             "Crown Up".to_string(),
             "Not known until Set Up".to_string(),
             "Set Up…".to_string(),
-            "If the real stand doesn't look like this drawing, click Set Up.".to_string(),
         ] {
             assert!(texts.contains(&want), "{want} at {w}: {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t == LOOKS_DIFFERENT), "{texts:?}");
+    }
+    still_stand(&mut app);
+    for w in [1000.0, 200.0] {
+        let galleys = pane_galleys(&mut app, &ctx, w, 400.0);
+        let texts: Vec<_> = galleys.iter().map(|(t, _, _)| t.as_str()).collect();
+        assert!(
+            texts.iter().any(|t| t.starts_with("Still · rotation")),
+            "{texts:?}"
+        );
+        let (_, rect, rows) = (galleys.iter())
+            .find(|(t, _, _)| {
+                t == "If the real stand doesn't look like this drawing, click Set Up."
+            })
+            .unwrap_or_else(|| panic!("the line whole at {w}: {texts:?}"));
+        assert!(rect.width() <= w, "{rect:?} at {w}");
+        if w == 200.0 {
+            assert!(*rows > 1, "wrapped at 200: {rows} rows");
         }
         // Not until Set Up works during a take (Hugh 211 on #3347).
         assert!(
@@ -73,6 +125,28 @@ fn the_stand_pane_names_its_stand_and_position() {
             "{texts:?}"
         );
     }
+}
+
+/// Under, the drawing leaves room for the words as last measured: in an
+/// 800 × 800 pane the words sit under the drawing, the line's foot inside
+/// the pane, so nothing scrolls (Vernon 391 on #3358).
+#[test]
+fn the_words_under_the_drawing_fit_in_the_pane() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    let galleys = pane_galleys(&mut app, &ctx, 800.0, 800.0);
+    let at = |want: &str| {
+        (galleys.iter())
+            .find(|(t, _, _)| t.starts_with(want))
+            .map(|(_, r, _)| *r)
+            .unwrap_or_else(|| panic!("{want}: {galleys:?}"))
+    };
+    let line = at(LOOKS_DIFFERENT);
+    let name = at("Dial Down");
+    // Under: the words start at the pane's left, well down it.
+    assert!(name.top() > 400.0, "{name:?}");
+    assert!(line.bottom() <= 800.0, "{line:?}");
 }
 
 /// The words go beside the drawing or under it, whichever gives the

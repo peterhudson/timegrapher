@@ -216,9 +216,9 @@ or **Turning** while it moves; **Not known until Set Up** before its Set
 Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
-E-STOP**. Under it, **Set Up…**, then the line "If the real stand
-doesn't look like this drawing, click Set Up." Drag the drawing to turn
-the view; double-click for the front.
+E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
+line "If the real stand doesn't look like this drawing, click Set Up."
+Drag the drawing to turn the view; double-click for the front.
 
 The pane only shows the stand: the Current Position card moves it.
 Esc, or the card's red button, stops every stand (E-STOP). For a
