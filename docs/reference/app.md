@@ -184,6 +184,16 @@ stops listening; not listening, the card goes back to where the watch
 last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
+The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
+servo stand as the app believes it is, as large as the pane allows: its
+words (the station's stand, the position, its state, **Set Up…** and,
+with a drawing, "If the real stand doesn't look like this drawing, click
+Set Up.") go in a
+300 pt column beside the drawing or under it, whichever gives the larger
+drawing. The drawing is never less than 120 pt, the pane scrolling; a
+pane too short for that keeps the words beside it where it is wide
+enough (#3347). It has no stop button: Esc and the card's red button
+are the E-STOP.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. Each held stand
@@ -2617,18 +2627,19 @@ name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
 whole name to type over and hides while the name is edited, "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
-(the reason its microphone didn't open in the hover), and its seven colour dots (under the name on a card
+(the reason its microphone didn't open in the hover), a **headphones
+button** at the right of the name's row (#3341), and its seven colour dots (under the name on a card
 below 540 points wide). One card is **selected** (#3258): opening
 Stations selects the card of the station whose tab is on show (on a
 take's own tab, the first station's), and a click anywhere on a card,
-its controls too, selects it. The selected card has a 2-point outline in
-the accent colour 3 points outside it (the Heard ring, when it shows,
-goes outside that), and a headphones mark after its state words: accent
-while the headphones are on, grey while off, a click switching them as
-the Listen card's headphones button does ("You hear this station's
-microphone. Click to stop." / "Click to hear this station's microphone
-in the headphones."; greyed, "Choose this station's microphone first",
-on a station with none). While Stations is open the headphones play the
+its controls too, selects it. No card has an outline for it: the
+selected card's headphones button is lit, white on the accent, while the
+headphones are on ("You hear this station's microphone. Click to
+stop.", a click stopping them, as the Listen card's headphones button
+does); every other is dim ("Click to hear this station's microphone in
+the headphones.", a click selecting that card and turning the
+headphones on); greyed, "Choose this station's microphone first", on a
+station with none. While Stations is open the headphones play the
 selected card's microphone: its bench's sound while its station listens,
 else its card's own listen. Nothing is recorded or kept. Done, or
 another page, gives them back to the tab on show's microphone. Then its
@@ -2701,7 +2712,7 @@ Find listening lets them go. **Heard**: when a station's microphone is
 tapped (a block's peak 6 dB or more over the median of the last 2 s of
 peaks, each the loudest of half a second, and −30 dBFS or louder; core
 `station_scope::TapWatch`), its card gets a 3 point ring in the
-station's colour and a "Heard" tag beside its name, white on that
+station's colour, inside its edge (the only outline a card has) and a "Heard" tag beside its name, white on that
 colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,

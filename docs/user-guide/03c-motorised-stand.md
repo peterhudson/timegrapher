@@ -208,19 +208,20 @@ The Stand icon in the icon bar, after the Scope's (left off a narrow
 window, so a station's name stays whole), or **View > Stand**,
 shows the servo stand of the station on show, drawn as
 the app believes it is: at the position on the Current Position card,
-by its Set Up. Check it against the real stand at a glance. Beside the
-drawing are the station's stand, where it is in words, and its two
+by its Set Up, as large as the pane allows. Check it against the real
+stand at a glance. Beside the drawing, or under it where that makes the
+drawing larger, are the station's stand, where it is in words, and its two
 angles while it is still ("Still · rotation +90°, tilt 0°"),
 or **Turning** while it moves; **Not known until Set Up** before its Set
 Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
-E-STOP**. Under it, the red **Stop  Esc** (the E-STOP, as Esc; while
-held, **All Clear…**) and **Set Up…**, then the line "Real stand
-looks different? Stop, then Set Up again." Drag the drawing to turn the
-view; double-click for the front.
+E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
+line "If the real stand doesn't look like this drawing, click Set Up."
+Drag the drawing to turn the view; double-click for the front.
 
-The pane only shows the stand: the Current Position card moves it. For a
+The pane only shows the stand: the Current Position card moves it.
+Esc, or the card's red button, stops every stand (E-STOP). For a
 station with no servo stand its icon and its View menu item are greyed
 ("Only for a station with a servo stand").
 
