@@ -29,7 +29,7 @@
 use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -617,11 +617,14 @@ fn run_port(
 /// was last asked: from launch (nothing in the app knows where a stand
 /// is until it turns, Vernon 360 on #3290), or since a turn failed, was
 /// stopped part way, or a pick found it unplugged or not set up. A turn
-/// that arrives, or Set Up finished, makes it known.
+/// that arrives, or Set Up finished, makes it known. And how many turns
+/// have ended, so the Stand pane reads again after a turn it wasn't drawn
+/// for (#3384).
 #[derive(Debug)]
 pub(crate) struct Motion {
     pub(crate) moving: AtomicBool,
     pub(crate) lost: AtomicBool,
+    turns: AtomicUsize,
 }
 
 impl Default for Motion {
@@ -629,6 +632,7 @@ impl Default for Motion {
         Motion {
             moving: AtomicBool::new(false),
             lost: AtomicBool::new(true),
+            turns: AtomicUsize::new(0),
         }
     }
 }
@@ -646,9 +650,15 @@ impl Motion {
         self.lost.store(lost, Ordering::Relaxed);
     }
 
+    /// How many turns have ended since the app started.
+    pub(crate) fn turns(&self) -> usize {
+        self.turns.load(Ordering::Relaxed)
+    }
+
     /// A turn ended: there (`arrived`), or not known where.
-    fn ended(&self, arrived: bool) {
+    pub(super) fn ended(&self, arrived: bool) {
         self.set_lost(!arrived);
+        self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
     }
 }

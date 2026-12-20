@@ -1034,3 +1034,36 @@ fn the_line_says_the_take_keeps_recording_while_listening() {
     );
     assert!(texts.contains(&whole), "{texts:?}");
 }
+
+/// #3384 (Walter 293): a turn that starts and ends while the pane isn't
+/// drawn (another pane shown in its dock) is read after once the pane
+/// shows again, so "Reads" never comes from before the turn; once only.
+#[test]
+fn details_read_after_a_turn_made_while_the_pane_was_hidden() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let before = reads();
+    for _ in 0..2 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 1, "read as the pane opened with it open");
+    // The pane hidden: no frame draws it while the stand turns and arrives.
+    let motion = app.stand_motion(&id);
+    motion
+        .moving
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    motion.ended(true);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 2, "read again as it shows");
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 2, "once");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
