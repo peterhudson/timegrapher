@@ -33,6 +33,10 @@ pub static DEAD_STATIC: u8 = 0;
 pub union DeadUnion { a: u8 }
 pub fn in_a_test_field_value() -> u32 { 1 }
 pub fn after_a_test_field_value() -> u32 { 1 }
+#[cfg(feature = "sim")]
+pub fn a_sim_fixture() {}
+#[cfg(feature = "other")]
+pub fn behind_another_feature() {}
 
 pub struct Keeper {
     pub a: u32,
@@ -137,6 +141,7 @@ class Scan(unittest.TestCase):
             "OnlyInATestFieldType",       # in a #[cfg(test)] field's type
             "Shape",                      # built only in tests
             "UNUSED_CONST",               # used only in a tests/ file
+            "behind_another_feature",     # only the "sim" feature is test code
             "dead_const_fn",              # a `const fn`, not an item named `fn`
             "in_a_submodule",             # used only in a test module file
             "in_a_test_field_value",      # a #[cfg(test)] struct-literal field

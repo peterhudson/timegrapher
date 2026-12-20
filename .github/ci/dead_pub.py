@@ -16,7 +16,8 @@ item called only under `#[cfg(windows)]` is used, wherever this runs. An item
 is used when its name appears in code (strings included: format captures and
 serde's `skip_serializing_if` name functions) outside test code, other than
 where it is defined. Test code is the crates' tests/ folders, anything after
-a `#[cfg(test)]` attribute, and modules declared under one. Comments never
+a `#[cfg(test)]` attribute (or core's `#[cfg(feature = "sim")]`, which
+only the app's tests turn on), and modules declared under one. Comments never
 count. An item whose name is used for anything else, a local included,
 counts as used (`let noted` hides a method `noted`), so the list can miss
 an item but never names a used one.
@@ -107,9 +108,12 @@ def attr_end(toks, i):
 
 
 def is_test_cfg(toks, start, end):
-    """`#[cfg(test)]` or `#[cfg(all(test, ...))]`."""
+    """`#[cfg(test)]`, `#[cfg(all(test, ...))]`, or core's `#[cfg(feature =
+    "sim")]`, which only the app's tests turn on."""
     words = [t[1] for t in toks[start:end] if t[0] == "word"]
-    return words[:2] == ["cfg", "test"] or words[:3] == ["cfg", "all", "test"]
+    strs = [t[1] for t in toks[start:end] if t[0] == "str"]
+    sim = words[:2] == ["cfg", "feature"] and strs[:1] == ['"sim"']
+    return words[:2] == ["cfg", "test"] or words[:3] == ["cfg", "all", "test"] or sim
 
 
 ITEM_WORDS = {"fn", "mod", "impl", "struct", "enum", "trait", "type", "const", "static",
