@@ -109,8 +109,9 @@ which never fold, then **Analysis** (Charts,
 Distributions, the Steadiness views and Isochronism) and **Tests** (the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test), each
 under its name. The window is never smaller than 800 by 600 points, so
 the panes' toolbars and Settings always have room. Where the window is too narrow for every icon, the
-largest groups fold into a menu under their name, with the number of
-their panes showing, until the rest fit.
+largest groups fold into a menu under their name, until the rest fit.
+A folded group's name shows no count, so opening a pane never shifts the
+bar; its menu ticks the panes that show (#3362).
 Each icon is a small picture with a pun on
 its pane: a pole dancer for the Paper Strip, a stethoscope for the Tick
 Tock Profile, a die showing six for the Positions Test, a Ferris wheel
