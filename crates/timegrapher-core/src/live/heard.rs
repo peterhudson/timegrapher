@@ -593,7 +593,7 @@ impl LiveAnalyzer {
         let reason = match bph {
             // Its runs from the latest break, counted from its look back:
             // a run the look back cuts is no short run (Norm on #2311).
-            Some(b) => measure::no_watch_reason_of(
+            Some(b) => match measure::no_watch_reason_of(
                 jitter_us,
                 b,
                 (assessed, beat_sound),
@@ -601,7 +601,16 @@ impl LiveAnalyzer {
                     &self.beats[crate::session::stretch_beats(&self.beats, heard_since, end_s)],
                     scatter_from,
                 ),
-            ),
+            ) {
+                // A regular run since a pause, with the watch heard just
+                // before it, is the watch still heard (Norm 261 on #3371).
+                Some(NoWatchReason::TooShort)
+                    if self.heard_before_pause(holes, b, end_s, heard_since) =>
+                {
+                    None
+                }
+                r => r,
+            },
             // No beat rate found: judged on the sound it would have been
             // judged over, its look back too, as a 10 s average is (#1965).
             None => {
@@ -622,6 +631,32 @@ impl LiveAnalyzer {
             assessed,
             beat_sound,
         }
+    }
+
+    /// Whether a whole scatter window ending within [`SCATTER_LOOKBACK_S`]
+    /// of `end_s`, since `heard_since` (the latest heard break), heard the
+    /// watch. It is asked only where no window fits after a pause and the
+    /// run since it is regular ([`NoWatchReason::TooShort`]), so those
+    /// windows lie before the pause. Where they heard it, the run since
+    /// the pause is the watch heard, not a run too short: whether it is
+    /// heard does not turn on whether the beats before the pause are still
+    /// in the reading's look back. Its figures wait for 4 s of fitted
+    /// beats ([`measure::fit_span`]), as after a mask (Norm 261 on #3371).
+    /// A run that isn't regular is never asked: it is noise, as after a
+    /// jump (#2720).
+    fn heard_before_pause(&self, holes: &Cuts, bph: u32, end_s: f64, heard_since: f64) -> bool {
+        let back = end_s - SCATTER_LOOKBACK_S;
+        let from = (back - measure::RATE_WINDOW_S).max(heard_since);
+        let windows = crate::session::scatter_windows(
+            holes,
+            &self.heard_peaks(from, end_s, bph),
+            bph,
+            from,
+            end_s,
+            crate::session::window_part_s(&self.amp),
+        );
+        let before: Vec<_> = windows.into_iter().filter(|w| w.end_s > back).collect();
+        crate::beats::watch_heard(crate::session::scatter_jitter_us(&before), bph)
     }
 
     /// Where the watch heard by `end_s` is arriving from, after a pause of

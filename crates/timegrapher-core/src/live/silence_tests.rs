@@ -613,3 +613,135 @@ fn the_held_guess_reads_no_digital_silence() {
     // 3 s of sound, then 2 s of silence at its end.
     assert_eq!(held_guess(&s[..at(5.0)], 0, 0.0, fs, &a), 28_800);
 }
+
+/// The quick-listen guide clip with `gap_s` of digital silence put in at
+/// 40 s, cut to `len_s` (Walter 288 on #3371).
+fn guide_clip_paused(gap_s: f64, len_s: f64) -> Vec<f32> {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    let at = 40 * FS as usize;
+    s.splice(
+        at..at,
+        std::iter::repeat_n(0.0f32, (gap_s * FS as f64) as usize),
+    );
+    s.truncate((len_s * FS as f64) as usize);
+    s
+}
+
+/// Readings at Average Over `average_s` ending at `ends`: live as it came
+/// (`push`), each read once its beats had settled to its end, then the
+/// same analyzer stopped, and the take opened (`from_log`).
+fn three_readers(
+    s: &[f32],
+    ends: &[f64],
+    average_s: f64,
+) -> [(&'static str, Vec<LiveReading>, Vec<Beat>); 3] {
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    let mut came = Vec::new();
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+        while came.len() < ends.len() && live.settled_s() >= ends[came.len()] {
+            came.push(live.reading_at(ends[came.len()], average_s));
+        }
+    }
+    live.settle();
+    let log = crate::stream::analyze_samples(s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    let read = |a: &LiveAnalyzer| ends.iter().map(|&t| a.reading_at(t, average_s)).collect();
+    [
+        ("live", came, live.beats().to_vec()),
+        ("stopped", read(&live), live.beats().to_vec()),
+        ("opened", read(&opened), opened.beats().to_vec()),
+    ]
+}
+
+/// Walter 288's input on #3371: the guide clip with 6 s of silence at
+/// 40 s, no mask, read at Average Over 10 s every 0.5 s from 44 to 60 s,
+/// live, stopped and opened. Once the beats are back, each reader finds
+/// the beat, never a no-watch reason, until 4 s of them are fitted; once
+/// it gives a rate, every later reading gives one too. Opened read
+/// "too short" from 50 to 54.5 s on main, once the last beat before the
+/// pause left the look back (Norm 261's ruling). Stopped and opened give
+/// a rate from the same step on.
+#[test]
+fn figures_after_a_pause_stay_while_the_run_since_is_regular() {
+    let s = guide_clip_paused(6.0, 62.0);
+    let ends: Vec<f64> = (0..=32).map(|k| 44.0 + 0.5 * f64::from(k)).collect();
+    let mut first_rate = Vec::new();
+    for (who, readings, beats) in three_readers(&s, &ends, 10.0) {
+        assert_eq!(readings.len(), ends.len(), "{who}");
+        // The first beat back after the pause.
+        let back = beats
+            .iter()
+            .find(|b| b.is_good() && b.time > 41.0)
+            .unwrap()
+            .time;
+        let mut rated = None;
+        for (&t, r) in ends.iter().zip(&readings).filter(|(&t, _)| t > back) {
+            let said = r
+                .caveats
+                .iter()
+                .any(|c| matches!(c, Caveat::NoWatch { .. }));
+            assert!(!said, "{who} at {t} s: {r:?}");
+            match (r.rate_s_per_day, rated) {
+                (Some(_), None) => rated = Some(t),
+                (Some(_), Some(_)) => {}
+                (None, Some(from)) => panic!("{who} at {t} s, rated from {from} s: {r:?}"),
+                // No figures yet: a beat being found. With no fit at all
+                // yet, its state is #3363's.
+                (None, None) => {
+                    assert!(r.finding_beat || r.beats_used == 0, "{who} at {t} s: {r:?}")
+                }
+            }
+        }
+        let rated = rated.unwrap_or_else(|| panic!("{who}: no rate after the pause"));
+        assert!(rated < 55.0, "{who}: rated only from {rated} s");
+        first_rate.push(rated);
+    }
+    assert_eq!(first_rate[1], first_rate[2], "stopped and opened");
+}
+
+/// The other side of Norm 261's ruling on #3371: the guide clip's first
+/// 30 s, then the corpus's empty stand (`ym42_DU_65h_excerpt_emptystand`),
+/// read at Average Over 10 s every 0.5 s from 30 to 60 s, live, stopped
+/// and opened. Once the watch's last beat is over 1 s before a reading's
+/// end, no reader finds the beat in the stand's noise, and none gives a
+/// rate once under 4 s of the watch's beats are left in its window, or
+/// hears a watch once they are all gone from it. It reads the same on
+/// main: the noise's run is no regular run, so it gets today's verdict.
+#[test]
+fn noise_after_the_watch_is_never_a_beat_found() {
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(std::path::PathBuf::from) else {
+        assert!(
+            std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_none(),
+            "TIMEGRAPHER_CORPUS is not set"
+        );
+        eprintln!("SKIP noise after the watch: TIMEGRAPHER_CORPUS not set");
+        return;
+    };
+    let mut s = guide_clip_paused(0.0, 30.0);
+    let stand = root.join("takes/ym42_DU_65h_excerpt_emptystand/take_part01-001.flac");
+    let stand = crate::audio::load(&stand).expect("the empty stand").samples;
+    s.extend_from_slice(&stand[..30 * FS as usize]);
+    let ends: Vec<f64> = (0..=60).map(|k| 30.0 + 0.5 * f64::from(k)).collect();
+    for (who, readings, beats) in three_readers(&s, &ends, 10.0) {
+        let last = beats
+            .iter()
+            .rfind(|b| b.is_good() && b.time <= 30.0)
+            .unwrap()
+            .time;
+        for (&t, r) in ends.iter().zip(&readings).filter(|(&t, _)| t - last > 1.0) {
+            assert!(!r.finding_beat, "{who} at {t} s: {r:?}");
+            // Under 4 s of the watch's beats left in the window, no fit
+            // gives figures: the rest is the stand's noise.
+            if t - last > 10.0 - measure::fit_span::LEAST_FIT_SPAN_S {
+                assert!(r.rate_s_per_day.is_none(), "{who} at {t} s: {r:?}");
+            }
+            // The watch's beats gone from the window: no watch is heard.
+            if t - last > 10.0 {
+                assert!(!r.watch_heard, "{who} at {t} s: {r:?}");
+            }
+        }
+    }
+}
