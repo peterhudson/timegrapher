@@ -9,22 +9,13 @@
 //! with no bench, its microphone's level control read on its own
 //! ([`TimegrapherApp::with_station_input`]).
 
+use super::settings_cards::{self, CARD_GAP, CARD_PAD, HEAD_ICON};
 use super::settings_pane::{WHINE_HINT, WHINE_WORDS};
 use super::*;
 
-/// A card's least width: as many columns as fit at this, at most
-/// [`MOST_COLUMNS`].
+/// A station card's least width: the grid has as many columns as fit
+/// at this ([`settings_cards::card_grid`]).
 pub(super) const CARD_W: f32 = 440.0;
-const MOST_COLUMNS: usize = 3;
-/// Between cards, across and down.
-const CARD_GAP: f32 = 20.0;
-/// A card's inner margin, across and down.
-pub(super) const CARD_PAD: f32 = 16.0;
-const HEAD_PAD_Y: f32 = 12.0;
-/// The station's icon in its card's header.
-const HEAD_ICON: f32 = 32.0;
-/// A station's name in its card's header.
-const NAME_PT: f32 = 19.0;
 /// From this card width up the colour dots sit beside the name; below,
 /// under it.
 const DOTS_BESIDE_W: f32 = 540.0;
@@ -50,31 +41,20 @@ impl TimegrapherApp {
     pub(super) fn stations_page(&mut self, ui: &mut egui::Ui) {
         self.poll_stands(ui.ctx());
         let finding = self.find_listens_why();
-        let room = ui.available_width();
-        let cols = card_columns(room);
-        let w = (room - CARD_GAP * (cols - 1) as f32) / cols as f32;
         let n = self.stations.len();
         let mut remove = None;
-        for first in (0..=n).step_by(cols) {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = CARD_GAP;
-                for c in first..(first + cols).min(n + 1) {
-                    ui.vertical(|ui| {
-                        ui.set_width(w);
-                        if c == n {
-                            self.add_station_tile(ui, w, finding.as_deref());
-                            return;
-                        }
-                        let drawn =
-                            ui.add_enabled_ui(finding.is_none(), |ui| self.station_card(ui, c, w));
-                        if drawn.inner {
-                            remove = Some(c);
-                        }
-                    });
-                }
-            });
-            ui.add_space(CARD_GAP);
-        }
+        let id = egui::Id::new("station cards");
+        settings_cards::card_grid(ui, id, CARD_W, n + 1, |ui, c, w| {
+            if c == n {
+                self.add_station_tile(ui, w, finding.as_deref());
+                return;
+            }
+            let drawn = ui.add_enabled_ui(finding.is_none(), |ui| self.station_card(ui, c, w));
+            if drawn.inner {
+                remove = Some(c);
+            }
+        });
+        ui.add_space(CARD_GAP);
         if let Some(i) = remove {
             self.remove_station_asked(i);
         }
@@ -86,21 +66,16 @@ impl TimegrapherApp {
     /// is pressed.
     fn station_card(&mut self, ui: &mut egui::Ui, i: usize, w: f32) -> bool {
         let mut remove = false;
-        let card = egui::Frame::new()
-            .fill(theme::panel_fill(ui))
-            .corner_radius(egui::CornerRadius::same(theme::CARD_RADIUS))
-            .show(ui, |ui| {
-                ui.set_width(w);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let ears = self.card_header(ui, i, w);
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, 4))
-                    .show(ui, |ui| {
-                        ui.set_width(w - 2.0 * CARD_PAD);
-                        theme::rows(ui, |g| remove = self.card_rows(g, i, w));
-                    });
-                ears
-            });
+        let card = settings_cards::card_frame(ui, w, |ui| {
+            let ears = self.card_header(ui, i, w);
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, 4))
+                .show(ui, |ui| {
+                    ui.set_width(w - 2.0 * CARD_PAD);
+                    theme::rows(ui, |g| remove = self.card_rows(g, i, w));
+                });
+            ears
+        });
         let rect = card.response.rect;
         // A click anywhere on it, its controls too, selects it (#3258);
         // not one on a menu open over it, nor on its headphones button,
@@ -135,59 +110,49 @@ impl TimegrapherApp {
     /// it on a narrow one. Where its headphones button is.
     fn card_header(&mut self, ui: &mut egui::Ui, i: usize, w: f32) -> egui::Rect {
         let c = self.station_colour(ui, i);
-        let top = egui::CornerRadius {
-            nw: theme::CARD_RADIUS,
-            ne: theme::CARD_RADIUS,
-            sw: 0,
-            se: 0,
-        };
         let beside = w >= DOTS_BESIDE_W;
         let heard = self.card_heard(i);
         let mut ears = egui::Rect::NOTHING;
-        egui::Frame::new()
-            .fill(stations::tab_tint(ui, c))
-            .corner_radius(top)
-            .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, HEAD_PAD_Y as i8))
-            .show(ui, |ui| {
-                ui.set_width(w - 2.0 * CARD_PAD);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    // On its tinted header the icon is in the text colour,
-                    // not the station's, which fades into the tint (Hugh 205).
-                    self.kind_icon(ui, i, theme::pal(ui).text);
-                    let dots_w = stations::swatches_w(ui);
-                    let name_w = match beside {
-                        true => ui.available_width() - dots_w - 12.0,
-                        false => ui.available_width(),
-                    };
-                    ui.vertical(|ui| {
-                        ui.set_width(name_w);
-                        ui.horizontal(|ui| {
-                            self.card_name(ui, i, name_w - HEARD_TAG_W - EARS_W);
-                            if heard {
-                                heard_tag(ui, c);
-                            }
-                            // At the right end of the name's row (#3341).
-                            let size = Vec2::new(ui.available_width(), EARS_H);
-                            let rtl = egui::Layout::right_to_left(egui::Align::Center);
-                            ui.allocate_ui_with_layout(size, rtl, |ui| {
-                                ears = self.card_headphones(ui, i);
-                            });
-                        });
-                        self.card_state(ui, i);
-                    });
-                    if beside {
-                        self.station_swatches(ui, i);
-                    }
-                });
-                if !beside {
+        let fill = stations::tab_tint(ui, c);
+        settings_cards::card_head(ui, w, fill, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                // On its tinted header the icon is in the text colour,
+                // not the station's, which fades into the tint (Hugh 205).
+                self.kind_icon(ui, i, theme::pal(ui).text);
+                let dots_w = stations::swatches_w(ui);
+                let name_w = match beside {
+                    true => ui.available_width() - dots_w - 12.0,
+                    false => ui.available_width(),
+                };
+                ui.vertical(|ui| {
+                    ui.set_width(name_w);
                     ui.horizontal(|ui| {
-                        ui.add_space(HEAD_ICON + 12.0);
-                        self.station_swatches(ui, i);
+                        self.card_name(ui, i, name_w - HEARD_TAG_W - EARS_W);
+                        if heard {
+                            heard_tag(ui, c);
+                        }
+                        // At the right end of the name's row (#3341).
+                        let size = Vec2::new(ui.available_width(), EARS_H);
+                        let rtl = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.allocate_ui_with_layout(size, rtl, |ui| {
+                            ears = self.card_headphones(ui, i);
+                        });
                     });
+                    self.card_state(ui, i);
+                });
+                if beside {
+                    self.station_swatches(ui, i);
                 }
             });
+            if !beside {
+                ui.horizontal(|ui| {
+                    ui.add_space(HEAD_ICON + 12.0);
+                    self.station_swatches(ui, i);
+                });
+            }
+        });
         ears
     }
 
@@ -198,69 +163,14 @@ impl TimegrapherApp {
     fn card_name(&mut self, ui: &mut egui::Ui, i: usize, w: f32) {
         let id = ui.make_persistent_id(("station name", i));
         let hint = Station::named(i + 1).name;
-        let editing = ui.memory(|m| m.has_focus(id));
-        // The pencil clicked last frame: the whole name selected now.
-        let select = id.with("select all");
-        if ui.data_mut(|d| d.remove_temp::<bool>(select)).is_some() {
-            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::default(),
-                    egui::text::CCursor::new(self.stations[i].name.chars().count()),
-                )));
-            state.store(ui.ctx(), id);
-        }
-        let shown = match self.stations[i].name.is_empty() {
-            true => hint.clone(),
-            false => self.stations[i].name.clone(),
-        };
-        let text_w = ui.fonts_mut(|f| {
-            f.layout_no_wrap(shown, theme::display(NAME_PT), Color32::WHITE)
-                .size()
-                .x
-        });
-        let field_w = match editing {
-            true => w,
-            false => text_w.min(w - PENCIL_GAP - PENCIL).max(0.0),
-        };
         // The name as it was when its edit began, kept for
         // `end_name_edit` (#3269).
         let before = self.stations[i].name.clone();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let r = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.stations[i].name)
-                        .id(id)
-                        .font(theme::display(NAME_PT))
-                        .hint_text(&hint)
-                        .frame(false)
-                        .margin(egui::Margin::ZERO)
-                        .desired_width(field_w),
-                )
-                .on_hover_text(NAME_HINT);
-            if r.has_focus() && self.name_edit.as_ref().map(|e| e.1) != Some(id) {
-                self.end_name_edit(|_| false);
-                self.name_edit = Some((i, id, before));
-            }
-            if editing {
-                return;
-            }
-            ui.add_space(PENCIL_GAP);
-            let (pencil, p) = ui.allocate_exact_size(Vec2::splat(PENCIL), egui::Sense::click());
-            crate::icons::draw(
-                ui.painter(),
-                pencil,
-                theme::Icon::Pencil,
-                theme::pal(ui).text_tertiary,
-            );
-            if p.on_hover_text(NAME_HINT).clicked() {
-                ui.memory_mut(|m| m.request_focus(id));
-                ui.data_mut(|d| d.insert_temp(select, true));
-            }
-            ui.add_space((w - field_w - PENCIL_GAP - PENCIL).max(0.0));
-        });
+        let r = settings_cards::name_field(ui, id, &mut self.stations[i].name, &hint, NAME_HINT, w);
+        if r.has_focus() && self.name_edit.as_ref().map(|e| e.1) != Some(id) {
+            self.end_name_edit(|_| false);
+            self.name_edit = Some((i, id, before));
+        }
     }
 
     /// What station `i` is doing, under its name: its bench listening,
@@ -747,13 +657,6 @@ pub(super) fn fault_face(f: &str) -> String {
     })
 }
 
-/// How many cards sit across `room`: as many as fit [`CARD_W`] wide, from
-/// one to [`MOST_COLUMNS`].
-pub(super) fn card_columns(room: f32) -> usize {
-    let fit = ((room + CARD_GAP) / (CARD_W + CARD_GAP)).floor() as usize;
-    fit.clamp(1, MOST_COLUMNS)
-}
-
 /// "Kept clocks of n other microphones ›", "‹" once open.
 fn other_clocks_words(n: usize, open: bool) -> String {
     let what = match n {
@@ -845,9 +748,6 @@ const NAME_HINT: &str = "What this station is called, and its colour on its tab.
 const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it.";
 const UNPAIRED_HINT: &str =
     "This station's microphone. Once a servo stand is paired here, the icon shows it.";
-/// The pencil after a station's name, and the room before it (#3258).
-const PENCIL: f32 = 14.0;
-const PENCIL_GAP: f32 = 6.0;
 /// Each card's headphones button, across and down, and its glyph (#3341).
 const EARS_W: f32 = 22.0;
 const EARS_H: f32 = 20.0;

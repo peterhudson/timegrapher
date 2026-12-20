@@ -157,42 +157,63 @@ fn the_drawing_fills_the_pane_beside_or_under_its_words() {
     let words = 200.0;
     // Wide: beside, as tall as the pane.
     assert_eq!(
-        layout(Vec2::new(2000.0, 600.0), words),
+        layout(Vec2::new(2000.0, 600.0), WORDS_W, words),
         Layout::Beside(600.0)
     );
     // Square: under gives 600 where beside gives 476.
-    assert_eq!(layout(Vec2::new(800.0, 800.0), words), Layout::Under(600.0));
+    assert_eq!(
+        layout(Vec2::new(800.0, 800.0), WORDS_W, words),
+        Layout::Under(600.0)
+    );
     // Tall: under, as wide as the pane.
     assert_eq!(
-        layout(Vec2::new(500.0, 1200.0), words),
+        layout(Vec2::new(500.0, 1200.0), WORDS_W, words),
         Layout::Under(500.0)
     );
     // A tie goes beside.
     assert_eq!(
-        layout(Vec2::new(1124.0, 1000.0), 200.0),
+        layout(Vec2::new(1124.0, 1000.0), WORDS_W, 200.0),
         Layout::Beside(800.0)
     );
     assert_eq!(
-        layout(Vec2::new(800.0, 1000.0), 200.0),
+        layout(Vec2::new(800.0, 1000.0), WORDS_W, 200.0),
         Layout::Under(800.0)
     );
     // No cap: well past the old 360 pt in a 1200 pt pane.
     assert_eq!(
-        layout(Vec2::new(1200.0, 1200.0), words),
+        layout(Vec2::new(1200.0, 1200.0), WORDS_W, words),
         Layout::Under(1000.0)
     );
     assert_eq!(
-        layout(Vec2::new(1800.0, 1200.0), words),
+        layout(Vec2::new(1800.0, 1200.0), WORDS_W, words),
         Layout::Beside(1200.0)
     );
     // Too small for either, the pane scrolling: a short, wide pane keeps
     // its words in view beside a 120 pt drawing (Walter 281 on #3358);
     // a narrow one puts them under it.
     assert_eq!(
-        layout(Vec2::new(2000.0, 100.0), words),
+        layout(Vec2::new(2000.0, 100.0), WORDS_W, words),
         Layout::Beside(120.0)
     );
-    assert_eq!(layout(Vec2::new(300.0, 200.0), words), Layout::Under(120.0));
+    assert_eq!(
+        layout(Vec2::new(300.0, 200.0), WORDS_W, words),
+        Layout::Under(120.0)
+    );
+    // An open Details wider than the words column (#3342): the drawing
+    // beside it gives way, so the column stays in the pane; a narrower
+    // one still takes the words' column.
+    assert_eq!(
+        layout(Vec2::new(800.0, 500.0), WORDS_W, words),
+        Layout::Beside(476.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(800.0, 500.0), 450.0, words),
+        Layout::Beside(326.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(800.0, 500.0), 100.0, words),
+        Layout::Beside(476.0)
+    );
 }
 
 /// Set Up… in the pane opens Set Up over Settings at Stations, where Set
@@ -521,4 +542,478 @@ fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
     look_away(&mut app);
     let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
     assert!(text.lines().any(|l| l == PANE_OFF), "{text}");
+}
+
+/// A Details read in place of opening a controller.
+pub(super) type ReadDetails = fn(&StandId) -> Result<Details, String>;
+
+thread_local! {
+    /// How a Details read with no stand held open answers in these
+    /// tests, in place of opening a controller; None opens one.
+    pub(super) static DETAILS: std::cell::RefCell<Option<ReadDetails>> =
+        const { std::cell::RefCell::new(None) };
+    /// How many such reads were made.
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn sim_read(_: &StandId) -> Result<Details, String> {
+    READS.with(|r| r.set(r.get() + 1));
+    Ok(timegrapher_core::stand::bench::sim_details())
+}
+
+fn reads() -> usize {
+    READS.with(std::cell::Cell::get)
+}
+
+/// One frame of the pane, 1000 by 700, with `events`: its texts and its
+/// output.
+fn frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> (Vec<(String, egui::Pos2)>, egui::FullOutput) {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1000.0, 700.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.stand_pane(ui));
+    });
+    let texts = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.visual_bounding_rect().center(),
+            )),
+            _ => None,
+        })
+        .collect();
+    (texts, out)
+}
+
+/// A click on the text `what` drawn last frame.
+fn click(texts: &[(String, egui::Pos2)], what: &str) -> Vec<egui::Event> {
+    let at = (texts.iter().find(|t| t.0 == what))
+        .unwrap_or_else(|| panic!("{what} drawn: {texts:?}"))
+        .1;
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(at), button(true), button(false)]
+}
+
+fn has(texts: &[(String, egui::Pos2)], what: &str) -> bool {
+    texts.iter().any(|t| t.0 == what)
+}
+
+/// Details (#3342): closed by default, it reads nothing; opened, it
+/// reads once, shows both servos side by side with every value core
+/// reads, and is kept open in the settings; frames after read nothing
+/// more (no polling); closed again, nothing is read.
+#[test]
+fn details_read_only_when_opened_and_stay_open() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let before = reads();
+    let (texts, _) = frame(&mut app, &ctx, Vec::new());
+    assert!(
+        has(&texts, DETAILS_HEADING) && !has(&texts, READ_AGAIN),
+        "{texts:?}"
+    );
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before, "nothing read while closed");
+    let (texts, _) = frame(&mut app, &ctx, click(&texts, DETAILS_HEADING));
+    assert!(app.stands.details_open);
+    assert!(app.settings().stand_details_open, "kept in the settings");
+    let mut texts = texts;
+    for _ in 0..3 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert_eq!(reads(), before + 1, "read once as it opened");
+    let read = timegrapher_core::stand::bench::sim_details();
+    let servo = &read.read().servos()[0];
+    for want in [
+        "Should be",
+        "Reads",
+        "Limits",
+        "Voltage",
+        "Temperature",
+        "Load",
+        "Current",
+        READ_AGAIN,
+        COPY_DETAILS,
+    ] {
+        assert!(has(&texts, want), "{want}: {texts:?}");
+    }
+    for (_, value) in servo.facts() {
+        assert!(has(&texts, &value), "{value}: {texts:?}");
+    }
+    // Each servo in its role's column, Rotation first: its angle as read
+    // and its limits (Vernon 395 on #3364).
+    let x = |what: &str| {
+        (texts.iter().find(|t| t.0 == what))
+            .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+            .1
+            .x
+    };
+    assert!(x("Rotation") < x("Tilt"), "{texts:?}");
+    for s in read.read().servos() {
+        let head = match s.role() {
+            Some("rotation") => "Rotation",
+            Some("tilt") => "Tilt",
+            other => panic!("a simulated servo in no role: {other:?}"),
+        };
+        for want in [s.reads(), s.limits().expect("set up")] {
+            let at = (texts.iter().filter(|t| t.0 == want)).any(|t| (t.1.x - x(head)).abs() < 80.0);
+            assert!(at, "{want} under {head}: {texts:?}");
+        }
+    }
+    assert!(has(&texts, "−90°") && has(&texts, "−163.75° to +186.25°"));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.0.starts_with("Controller sim:1 · read at ")),
+        "{texts:?}"
+    );
+    frame(&mut app, &ctx, click(&texts, DETAILS_HEADING));
+    assert!(!app.stands.details_open);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 1, "nothing read once closed");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Read Again reads again; a turn's end reads again while open; Copy
+/// Details copies core's text, the software line first, and reads Copied
+/// (#3342).
+#[test]
+fn details_read_again_after_a_turn_and_copy_cores_text() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let before = reads();
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert_eq!(reads(), before + 1, "read as the pane opened with it open");
+    frame(&mut app, &ctx, click(&texts, READ_AGAIN));
+    frame(&mut app, &ctx, Vec::new());
+    assert_eq!(reads(), before + 2, "Read Again");
+    let motion = app.stand_motion(&id);
+    motion
+        .moving
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    frame(&mut app, &ctx, Vec::new());
+    assert_eq!(reads(), before + 2, "nothing read while it turns");
+    motion
+        .moving
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..2 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert_eq!(reads(), before + 3, "read as the turn ended");
+    let (texts, out) = frame(&mut app, &ctx, click(&texts, COPY_DETAILS));
+    let copied: Vec<String> = (out.platform_output.commands.iter())
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    let want = (timegrapher_core::stand::bench::sim_details())
+        .text(&timegrapher_core::text_report::software());
+    assert_eq!(copied, vec![want]);
+    let texts = if has(&texts, COPIED) {
+        texts
+    } else {
+        frame(&mut app, &ctx, Vec::new()).0
+    };
+    assert!(has(&texts, COPIED), "{texts:?}");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// A stand a test holds open is read by the test's own thread, never
+/// opened twice (#3342).
+#[test]
+fn details_of_a_held_stand_come_from_its_thread() {
+    struct Held;
+    impl stand_turn::Drive for Held {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            true
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            Err("no pose".into())
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Held)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    let mut texts = Vec::new();
+    for _ in 0..200 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+        if has(&texts, "Voltage") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert_eq!(reads(), before, "not opened again");
+    app.bench.test.stand = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Should be is the app's pose for each servo's own role, in that role's
+/// column (#3342, Vernon 395 on #3364).
+#[test]
+fn details_say_what_each_servo_should_be_at_the_pose() {
+    let read = timegrapher_core::stand::bench::sim_details();
+    let mut cols: Vec<_> = read.read().servos().iter().collect();
+    cols.sort_by_key(|s| s.role() != Some("rotation"));
+    let pose = StandPose {
+        rotation_deg: -45.0,
+        tilt_deg: 30.0,
+    };
+    let ctx = themed();
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| details_grid(ui, &cols, Some(pose)));
+    });
+    let texts: Vec<(String, egui::Pos2)> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.visual_bounding_rect().center(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let at = |what: &str| {
+        (texts.iter().find(|t| t.0 == what))
+            .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+            .1
+    };
+    let (rotation, tilt) = (at("Rotation"), at("Tilt"));
+    assert!(rotation.x < tilt.x, "{texts:?}");
+    let should = at(SHOULD_BE).y;
+    for (want, head) in [("−45°", rotation), ("+30°", tilt)] {
+        let p = at(want);
+        assert!((p.x - head.x).abs() < 80.0, "{want}: {texts:?}");
+        assert!((p.y - should).abs() < 2.0, "{want} on Should be: {texts:?}");
+    }
+}
+
+/// A read asked of a stand's holder that lets it go before the pane takes
+/// the answer (a card turn ends, a test ends) is made alone instead, never
+/// shown as a failure (Vernon 395's probe on #3364).
+#[test]
+fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
+    struct Slow;
+    impl stand_turn::Drive for Slow {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            true
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            Err("no pose".into())
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            // A serial read takes time.
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Slow)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    frame(&mut app, &ctx, Vec::new());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    app.bench.test.stand = None;
+    let mut texts = Vec::new();
+    for _ in 0..50 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.0.starts_with("Couldn't read")),
+        "{texts:?}"
+    );
+    assert_eq!(reads(), before + 1, "read alone once");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// While Set Up holds the stand's controller, Details start no read, and
+/// Read Again is greyed: a read would open its port twice (#3342, Vernon
+/// 395 on #3364).
+#[test]
+fn details_read_nothing_while_set_up_holds_the_controller() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let mut texts = Vec::new();
+    for _ in 0..3 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    app.stands.setup = Some(crate::app::stand_setup::StandSetup::opening("Set Up"));
+    let before = reads();
+    // Read Again, then a turn's end.
+    frame(&mut app, &ctx, click(&texts, READ_AGAIN));
+    let motion = app.stand_motion(&id);
+    motion
+        .moving
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    frame(&mut app, &ctx, Vec::new());
+    motion
+        .moving
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before, "nothing read while Set Up holds it");
+    assert!(app.stands.details.reading.is_none(), "nor asked");
+    // Read Again is greyed: drawn in another colour than Copy Details.
+    let out = frame(&mut app, &ctx, Vec::new()).1;
+    let colour = |what: &str| {
+        (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == what => Some(t.fallback_color),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{what} drawn"))
+    };
+    assert_ne!(
+        colour(READ_AGAIN),
+        colour(COPY_DETAILS),
+        "Read Again greyed"
+    );
+    app.stands.setup = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// The Details fold opens at launch as it was left (#3342, Vernon 395 on
+/// #3364).
+#[test]
+fn the_details_fold_is_restored_at_launch() {
+    for open in [true, false] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.stands.details_open = open;
+        let json = serde_json::to_string(&app.settings()).unwrap();
+        let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+        back.stands.details_open = !open;
+        back.apply_settings(serde_json::from_str(&json).unwrap());
+        assert_eq!(back.stands.details_open, open);
+    }
+}
+
+/// A stand whose holder waits for the person to say it matches its
+/// drawing still reads its Details (#3342, Vernon 395 on #3364).
+#[test]
+fn details_of_a_stand_waiting_to_be_confirmed_are_read() {
+    struct Waiting;
+    impl stand_turn::Drive for Waiting {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            false
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            // It asks the person about this pose, and waits.
+            Ok(StandPose {
+                rotation_deg: 0.0,
+                tilt_deg: 0.0,
+            })
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Waiting)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    let mut texts = Vec::new();
+    for _ in 0..200 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+        if has(&texts, "Voltage") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert_eq!(reads(), before, "read by its thread while it waits");
+    app.bench.test.stand = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
 }

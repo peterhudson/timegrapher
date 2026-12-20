@@ -108,6 +108,7 @@ use readouts::caveat_facts;
 mod redraw;
 mod scope_panes;
 mod session_marks;
+mod settings_cards;
 mod settings_general;
 mod settings_pane;
 mod settings_previews;
@@ -1765,6 +1766,7 @@ impl TimegrapherApp {
             no_beat_stop: self.no_beat_stop,
             no_beat_stop_min: self.no_beat_stop_min,
             listen_at_open: self.listen_at_open,
+            stand_details_open: self.stands.details_open,
             mic_set_up: first.mic_set_up,
             setup_declined: first.setup_declined,
             stations,
@@ -1805,6 +1807,7 @@ impl TimegrapherApp {
             no_beat_stop,
             no_beat_stop_min,
             listen_at_open,
+            stand_details_open,
             mic_set_up,
             setup_declined,
             library,
@@ -1820,6 +1823,7 @@ impl TimegrapherApp {
         self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
+        self.stands.details_open = stand_details_open;
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
         self.my_list = my_list::MyList::of_kept(my_list);
@@ -2279,20 +2283,15 @@ impl TimegrapherApp {
         (folded[1..groups.len()].iter().all(|&f| f), stand_w)
     }
 
-    /// A group of pane icons folded into a menu under its `name`, the
-    /// number shown beside it.
+    /// A group of pane icons folded into a menu under its `name`, its
+    /// label the same whatever is open, so opening a pane never shifts the
+    /// bar (Hugh 211 on #3362): the menu ticks the panes that show.
     fn folded_group(&mut self, ui: &mut egui::Ui, name: &str, hint: &str, panes: &[Pane]) {
-        let on = panes
-            .iter()
-            .filter(|&&p| pane_visible(&self.bench.panes_view.panes.tiles, p))
-            .count();
-        let label = if on > 0 {
-            format!("{name} ({on}) ⏷")
-        } else {
-            format!("{name} ⏷")
-        };
         let button = ui
-            .add(egui::Button::new(RichText::new(label).small()).frame_when_inactive(false))
+            .add(
+                egui::Button::new(RichText::new(format!("{name} ⏷")).small())
+                    .frame_when_inactive(false),
+            )
             .on_hover_text(format!(
                 "{hint}. Folded into a menu while the window is narrow: {}.",
                 panes
@@ -2384,6 +2383,7 @@ impl TimegrapherApp {
             self.undrag(pane);
         }
         set_pane_visible(&mut self.bench.panes_view.panes.tiles, pane, true);
+        self.drop_hid_note();
         // A test's pane opens at its content's height, or its run's.
         if pane == Pane::PowerReserve && !was {
             self.fit_reserve_row();
