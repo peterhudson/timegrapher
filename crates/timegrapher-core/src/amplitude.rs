@@ -257,6 +257,14 @@ const UNLOCK_SEARCH_S: f64 = 0.003;
 /// after the unlock at 28,800 bph (#1623).
 const UNLOCK_LATE_S: f64 = 0.002;
 
+/// Whether sound 1 found at `unlock_s` lies later than its guide's unlock,
+/// `guide_s` (both seconds on one time base), by more than
+/// [`UNLOCK_LATE_S`]: a later sound, not the unlock, so it gives none.
+/// The one late test for a window's side (#1623) and a profile (#3376).
+pub(crate) fn later_sound(unlock_s: f64, guide_s: f64) -> bool {
+    unlock_s > guide_s + UNLOCK_LATE_S
+}
+
 /// How far apart the two sides' unlocks on their long templates may lie,
 /// as a share of their mean distance from the drop, for the sides to be
 /// read on long templates ([`Guide::Long`]). The unlock-to-drop time is
@@ -1430,7 +1438,7 @@ fn side_edges(
             guided.not_apart,
         ),
     };
-    let late = matches!(guide, Some(Guide::Long(g)) if unlock > at(g, long_origin) + UNLOCK_LATE_S);
+    let late = matches!(guide, Some(Guide::Long(g)) if later_sound(unlock, at(g, long_origin)));
     Some(SideEdges {
         sound_1,
         edges: (!late).then_some((unlock, drop, not_apart)),
