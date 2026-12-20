@@ -756,3 +756,76 @@ fn a_takes_first_second_is_under_ten_seconds_heard_not_a_beat_being_found() {
         }
     }
 }
+
+/// Norm 261 on #3375: the guide clip's first 30 s, then the watch gone,
+/// with only a faint hiss. From 30 to 50 s at Average Over 10 s, every
+/// reading gives a rate, or says why not: a beat being found, no watch
+/// heard, no beats heard, or under 10 s heard. Never a watch heard with no
+/// figures, as the cards drew a bare unit for 1.5 s. Read live as it came
+/// (its own figures and read as a file, as the app and `record --live`
+/// read them), stopped and opened. A watch whose beats stop early in the
+/// window says so, as no regular beat ([`NoWatchReason::StopsEarly`]).
+#[test]
+fn a_watch_that_stops_reads_no_regular_beat_never_a_bare_unit() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    s.truncate(30 * FS as usize);
+    let mut seed = 1u32;
+    s.extend((0..30 * FS as usize).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) as f32 * 1e-3
+    }));
+    let ends: Vec<f64> = (60..=100).map(|k| 0.5 * f64::from(k)).collect();
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    let mut as_file = LiveAnalyzer::new(FS, cfg_at(None)).with_figures_as_file();
+    let mut came = Vec::new();
+    let mut next = 0;
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+        as_file.push(c);
+        while next < ends.len() && live.settled_s() + 1e-9 >= ends[next] {
+            let t = ends[next];
+            came.push((t, "live", live.reading_at(t, 10.0)));
+            came.push((t, "as a file", as_file.reading_at(t, 10.0)));
+            next += 1;
+        }
+    }
+    live.settle();
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    for &t in &ends {
+        came.push((t, "stopped", live.reading_at(t, 10.0)));
+        came.push((t, "opened", opened.reading_at(t, 10.0)));
+    }
+    assert_eq!(came.len(), 4 * ends.len());
+    let mut stops = std::collections::BTreeSet::new();
+    for (t, who, r) in &came {
+        let says = r.rate_s_per_day.is_some()
+            || r.finding_beat
+            || !r.watch_heard
+            || r.no_beat()
+            || r.listening.is_some();
+        assert!(says, "{who} at {t} s: {r:?}");
+        let reason = measure::no_watch_reason_in(&r.caveats);
+        if r.fit_waiting && !r.watch_heard && !r.finding_beat {
+            assert_eq!(
+                reason,
+                Some(NoWatchReason::StopsEarly),
+                "{who} at {t} s: {r:?}"
+            );
+            stops.insert(*who);
+        }
+        if reason == Some(NoWatchReason::StopsEarly) {
+            assert!(
+                !r.watch_heard && r.amplitude_deg.is_none(),
+                "{who} at {t} s: {r:?}"
+            );
+        }
+    }
+    // Opened, no reading over this hiss rests on a short fit; live,
+    // stopped and read as a file, some do.
+    for who in ["live", "as a file", "stopped"] {
+        assert!(stops.contains(who), "{who}: {stops:?}");
+    }
+}

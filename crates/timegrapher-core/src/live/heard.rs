@@ -198,11 +198,7 @@ impl LiveAnalyzer {
         // The rate the fit reads, on the clock the reading is shown on:
         // the figure, and the beat rate heard a set rate is said to
         // disagree with (Norm 149 on #2941).
-        let rate = fit.map(|f| f.rate_s_per_day).map(|v| {
-            self.rate_clock.as_ref().map_or(v, |c| {
-                crate::clockstore::correct_rate(v, Self::clock_ppm(c, from, end_s))
-            })
-        });
+        let rate = fit.map(|f| self.on_shown_clock(f.rate_s_per_day, from, end_s));
         let assessment = self.assess_at(
             &st,
             (&rate_windows, &wins, take),
@@ -211,6 +207,10 @@ impl LiveAnalyzer {
             (end_s, average_s, rate),
         );
         let mut caveats = assessment.caveats;
+        if stops_early(watch_heard, finding_beat, fit_waiting) {
+            let reason = NoWatchReason::StopsEarly;
+            measure::add(&mut caveats, Caveat::NoWatch { reason });
+        }
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
         let beat_error_source =
@@ -266,6 +266,14 @@ impl LiveAnalyzer {
             listening,
             whole_take: false,
         }
+    }
+
+    /// `rate`, a fit's over beats from `from` to `end_s`, on the clock the
+    /// reading is shown on: corrected where a clock is kept.
+    fn on_shown_clock(&self, rate: f64, from: f64, end_s: f64) -> f64 {
+        self.rate_clock.as_ref().map_or(rate, |c| {
+            crate::clockstore::correct_rate(rate, Self::clock_ppm(c, from, end_s))
+        })
     }
 
     /// The amplitude windows a reading ending at `end_s` over
@@ -678,6 +686,13 @@ impl LiveAnalyzer {
         // A window fitted over the beats after the pause: none spans it.
         (!scatter.iter().any(|w| w.end_s > pause)).then_some(pause)
     }
+}
+
+/// Whether a reading withheld by the fit-span rule is a watch lost early
+/// in its window, not a beat being found: no watch heard over it, with
+/// [`NoWatchReason::StopsEarly`] (Norm 261 on #3375).
+fn stops_early(watch_heard: bool, finding_beat: bool, fit_waiting: bool) -> bool {
+    fit_waiting && !watch_heard && !finding_beat
 }
 
 /// `r`, a stopped card's reading at a return shorter than a piece the fit

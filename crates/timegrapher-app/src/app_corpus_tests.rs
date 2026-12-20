@@ -391,6 +391,66 @@ fn the_empty_stands_profile_withholds_with_the_cards() {
     assert!(withheld > 0, "the cards withhold on the empty stand");
 }
 
+/// A watch that stops, heard live (#3375): the guide clip's first 30 s,
+/// then the empty stand, fed as listening feeds it, its figures read as a
+/// file. From 30 to 50 s at Average Over 10 s the cards give figures or
+/// words, never a bare unit; once the watch's beats stop early in the
+/// window they read No Regular Beat, with Hugh 211's sentence in the
+/// hover, where main read a watch heard with no figures at 36.6 and
+/// 37.6 s (Norm 261). Needs only `TIMEGRAPHER_CORPUS`.
+#[test]
+fn a_watch_that_stops_live_reads_no_regular_beat_on_the_cards() {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    use timegrapher_core::measure::NO_WATCH_TITLE;
+    let required = std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_some();
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(!required, "TIMEGRAPHER_CORPUS is needed");
+        eprintln!("SKIP: set TIMEGRAPHER_CORPUS to hear a watch stop");
+        return;
+    };
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let clip = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let fs = clip.sample_rate;
+    let stand = root
+        .join("takes")
+        .join("ym42_DU_65h_excerpt_emptystand")
+        .join("take_part01-001.flac");
+    let stand = timegrapher_core::audio::load(&stand).expect("the empty stand");
+    assert_eq!(stand.sample_rate, fs);
+    let n = 30 * fs as usize;
+    let sound = [&clip.samples[..n], &stand.samples[..n]].concat();
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut live = LiveAnalyzer::new(fs, LiveConfig::default()).with_figures_as_file();
+    let (mut said, mut stops) = (0, 0);
+    let mut next = 30.0;
+    let why = "The beats heard stop early in this window, as when a watch stops or is lifted \
+               off the stand.";
+    for c in sound.chunks(fs as usize / 10) {
+        live.push(c);
+        if live.settled_s() < next || next > 50.0 {
+            continue;
+        }
+        next += 0.5;
+        let r = live.reading(10.0);
+        let at = format!("{:.2} s: {r:?}", r.time_s);
+        let figures = r.rate_s_per_day.is_some();
+        let (_, heard, unheard) = app.cards_state(Some(r));
+        said += 1;
+        match unheard {
+            Some((title, hover)) => {
+                if hover.contains(why) {
+                    assert_eq!(title, NO_WATCH_TITLE, "{at}");
+                    stops += 1;
+                }
+            }
+            None => assert!(heard && figures, "a bare unit at {at}"),
+        }
+    }
+    assert!(said >= 30, "{said} readings");
+    assert!(stops >= 3, "{stops} readings said the beats stop early");
+}
+
 /// Each synthetic edge take (core's `edge_takes`: short, paused, slept,
 /// silent, unlisted breaks, a drifting card) reads the same on the app's
 /// cards as from `timegrapher session`. Needs only `TIMEGRAPHER_CLI`.

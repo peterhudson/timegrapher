@@ -214,6 +214,9 @@ impl LiveAnalyzer {
         // the read's too, so its end, beats, span and caveats are the saved
         // take's (#2333, #2149); live's own until a read lands.
         Some(match read {
+            // The read's beats stop early in its window: no watch over it,
+            // as live's own reading says (Norm 261 on #3375).
+            Some(r) if r.bph == own.bph && stopped_early(&r) => no_watch_over(own, r.caveats),
             Some(r) if r.bph == own.bph && (r.beats_used > 0 || r.listening.is_some()) => {
                 with_read_figures(own, r)
             }
@@ -523,6 +526,31 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
         finding_beat: true,
         ..own
     }
+}
+
+/// Whether `r` is a watch lost early in its window, by its no-watch
+/// reason ([`measure::NoWatchReason::StopsEarly`]).
+fn stopped_early(r: &LiveReading) -> bool {
+    measure::no_watch_reason_in(&r.caveats) == Some(measure::NoWatchReason::StopsEarly)
+}
+
+/// Live's listening state with no figures and no watch heard, where the
+/// read hears none over its window: its no-watch caveat, from `caveats`,
+/// beside live's own listening ones. Still withheld by the fit-span rule,
+/// so a trend counts it as heard (Walter 135 on #2831).
+fn no_watch_over(own: LiveReading, caveats: Vec<Caveat>) -> LiveReading {
+    let mut r = LiveReading {
+        finding_beat: false,
+        fit_waiting: true,
+        ..without_figures(own)
+    };
+    for c in caveats
+        .into_iter()
+        .filter(|c| matches!(c, Caveat::NoWatch { .. }))
+    {
+        measure::add(&mut r.caveats, c);
+    }
+    r
 }
 
 /// A caveat on what is heard, not on the figures: no watch, a set rate
