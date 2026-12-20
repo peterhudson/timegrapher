@@ -222,6 +222,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.panes =
                     default_layout(self.bench.panes_view.strip.horizontal);
                 self.bench.panes_view.panes_dragged.clear();
+                self.drop_hid_note();
             }
             MenuCommand::NewWatch => self.open_new_watch_form(),
             MenuCommand::FindInWatches => self.find_in_watches(),
