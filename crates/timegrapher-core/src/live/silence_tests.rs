@@ -767,3 +767,25 @@ fn noise_after_the_watch_is_never_a_beat_found() {
         }
     }
 }
+
+/// A pause longer than the look back still starts the count again (Norm
+/// 261's ruling on #3371, item 4): after the guide clip's 16 s pause at
+/// 40 s, opened, at Average Over 10 s, no window before the run ends
+/// within [`SCATTER_LOOKBACK_S`] of its first beat (about 56 s), so from
+/// 57 to 63 s, before the run's own window fits, its regular beats are
+/// too short, with no rate (Vernon 401 on #3377).
+#[test]
+fn after_a_pause_longer_than_the_look_back_the_run_is_too_short() {
+    let s = guide_clip_paused(16.0, 70.0);
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    for k in 0..=12 {
+        let t = 57.0 + 0.5 * f64::from(k);
+        let r = opened.reading_at(t, 10.0);
+        let too_short = Caveat::NoWatch {
+            reason: NoWatchReason::TooShort,
+        };
+        assert!(r.caveats.contains(&too_short), "{t} s: {r:?}");
+        assert!(r.rate_s_per_day.is_none(), "{t} s: {r:?}");
+    }
+}
