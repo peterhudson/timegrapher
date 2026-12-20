@@ -193,6 +193,23 @@ fn a_station_whose_bench_listens_is_fed_its_benchs_sound() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The one Heard ring is stroked inside a card's own filled rect.
+fn ring_on_card(out: &egui::FullOutput) {
+    let rings: Vec<&egui::epaint::RectShape> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.stroke.width == 3.0 => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rings.len(), 1, "{rings:?}");
+    assert_eq!(rings[0].stroke_kind, egui::StrokeKind::Inside);
+    let card = (out.shapes.iter()).any(|c| {
+        matches!(&c.shape, egui::Shape::Rect(r)
+            if r.rect == rings[0].rect && r.fill != egui::Color32::TRANSPARENT)
+    });
+    assert!(card, "the ring is the card's own rect");
+}
+
 #[test]
 fn a_tapped_microphone_rings_its_card_alone_and_says_heard() {
     let ctx = themed();
@@ -221,6 +238,12 @@ fn a_tapped_microphone_rings_its_card_alone_and_says_heard() {
         .collect();
     let tag = rect_round(&out, super::station_card::HEARD);
     assert!(rings.len() == 1 && rings[0].contains_rect(tag), "{rings:?}");
+    // Drawn on the card's own rect, inside it, whether the card is
+    // selected or not: no outline to clear (#3341).
+    assert_eq!(app.selected_card(), Some(0));
+    ring_on_card(&out);
+    app.select_card(1);
+    ring_on_card(&shown(&mut app, &ctx, 1));
     // Each card's meter reads its own microphone.
     let peak = app.with_station_input(0, |a, on| a.peak_text(on));
     assert_eq!(peak, "−20 dBFS");

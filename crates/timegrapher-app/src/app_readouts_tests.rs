@@ -3472,3 +3472,31 @@ fn a_stopped_take_moved_back_after_a_stall_says_under_ten_seconds_heard() {
     }
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Walter 274's #3334: the quick-listen guide clip heard live, stopped.
+/// Live cut its beats at jumps its saved read doesn't find, so just after
+/// one it held under a second of beats. Moved back anywhere over the
+/// clip's regular beats, the cards give figures, as its saved take does,
+/// never "No Beats Heard" over beats the strip draws.
+#[test]
+fn a_stopped_take_moved_back_over_regular_beats_never_says_no_beats_heard() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let base = std::env::temp_dir().join(format!("tg-no-beats-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let cut = |l: &timegrapher_core::live::LiveAnalyzer| l.breaks().to_vec();
+    // The case: live cut where the saved read doesn't.
+    let live = cut(app.bench.recording.live.as_ref().unwrap());
+    assert!(!live.is_empty(), "live cut nowhere");
+    assert!(cut(&app.stopped_take().unwrap().live).is_empty());
+    for k in 0..90 {
+        let end = 62.0 + 0.2 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert!(r.rate_s_per_day.is_some(), "{end:.1} s: {r:?}");
+        assert_eq!(app.cards_state(Some(r)).2, None, "{end:.1} s");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}

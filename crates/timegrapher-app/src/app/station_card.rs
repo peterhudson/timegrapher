@@ -92,61 +92,48 @@ impl TimegrapherApp {
             .show(ui, |ui| {
                 ui.set_width(w);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                self.card_header(ui, i, w);
+                let ears = self.card_header(ui, i, w);
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, 4))
                     .show(ui, |ui| {
                         ui.set_width(w - 2.0 * CARD_PAD);
                         theme::rows(ui, |g| remove = self.card_rows(g, i, w));
                     });
+                ears
             });
         let rect = card.response.rect;
         // A click anywhere on it, its controls too, selects it (#3258);
-        // not one on a menu open over it.
+        // not one on a menu open over it, nor on its headphones button,
+        // which acts on its own click as it was drawn when pressed.
         let pressed = ui.input(|p| {
             p.pointer
                 .primary_pressed()
                 .then(|| p.pointer.interact_pos())
         });
         if let Some(at) = pressed.flatten() {
-            if rect.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()) {
+            let mine = rect.contains(at) && !card.inner.contains(at);
+            if mine && ui.ctx().layer_id_at(at) == Some(ui.layer_id()) {
                 self.select_card(i);
             }
         }
-        let selected = self.selected_card() == Some(i);
-        if selected {
-            ui.painter().rect_stroke(
-                rect.expand(SELECTED_GAP),
-                f32::from(theme::CARD_RADIUS) + SELECTED_GAP,
-                egui::Stroke::new(SELECTED_LINE, theme::pal(ui).accent),
-                egui::StrokeKind::Outside,
-            );
-        }
-        // Its microphone just tapped: a ring in its colour (#3247),
-        // outside the selected outline when both show.
+        // Its microphone just tapped: a ring in its colour (#3247), inside
+        // the card. The only outline a card has (#3341).
         if self.card_heard(i) {
-            let (ring, kind) = match selected {
-                true => (
-                    rect.expand(SELECTED_GAP + SELECTED_LINE),
-                    egui::StrokeKind::Outside,
-                ),
-                false => (rect, egui::StrokeKind::Inside),
-            };
-            let corner = f32::from(theme::CARD_RADIUS) + (ring.width() - rect.width()) / 2.0;
             ui.painter().rect_stroke(
-                ring,
-                corner,
+                rect,
+                theme::CARD_RADIUS,
                 egui::Stroke::new(HEARD_RING, self.station_colour(ui, i)),
-                kind,
+                egui::StrokeKind::Inside,
             );
         }
         remove
     }
 
     /// Station `i`'s header, tinted in its colour: its icon, its name to
-    /// edit with a pencil after it, and what it is doing, and its colour
-    /// dots, beside the name on a wide card, under it on a narrow one.
-    fn card_header(&mut self, ui: &mut egui::Ui, i: usize, w: f32) {
+    /// edit with a pencil after it, and what it is doing, its headphones
+    /// button, and its colour dots, beside the name on a wide card, under
+    /// it on a narrow one. Where its headphones button is.
+    fn card_header(&mut self, ui: &mut egui::Ui, i: usize, w: f32) -> egui::Rect {
         let c = self.station_colour(ui, i);
         let top = egui::CornerRadius {
             nw: theme::CARD_RADIUS,
@@ -156,6 +143,7 @@ impl TimegrapherApp {
         };
         let beside = w >= DOTS_BESIDE_W;
         let heard = self.card_heard(i);
+        let mut ears = egui::Rect::NOTHING;
         egui::Frame::new()
             .fill(stations::tab_tint(ui, c))
             .corner_radius(top)
@@ -176,10 +164,16 @@ impl TimegrapherApp {
                     ui.vertical(|ui| {
                         ui.set_width(name_w);
                         ui.horizontal(|ui| {
-                            self.card_name(ui, i, name_w - HEARD_TAG_W);
+                            self.card_name(ui, i, name_w - HEARD_TAG_W - EARS_W);
                             if heard {
                                 heard_tag(ui, c);
                             }
+                            // At the right end of the name's row (#3341).
+                            let size = Vec2::new(ui.available_width(), EARS_H);
+                            let rtl = egui::Layout::right_to_left(egui::Align::Center);
+                            ui.allocate_ui_with_layout(size, rtl, |ui| {
+                                ears = self.card_headphones(ui, i);
+                            });
                         });
                         self.card_state(ui, i);
                     });
@@ -194,6 +188,7 @@ impl TimegrapherApp {
                     });
                 }
             });
+        ears
     }
 
     /// Station `i`'s name to edit in `w`, and a pencil 6 pt after its text
@@ -296,39 +291,51 @@ impl TimegrapherApp {
             if let Some(why) = self.scope_fault(i) {
                 r.on_hover_text(capture::explain_error(why));
             }
-            if self.selected_card() == Some(i) {
-                ui.add_space(3.0);
-                self.card_headphones(ui, i);
-            }
         });
     }
 
-    /// The selected card's headphones mark (#3258): accent while the
-    /// headphones are on, a click switching them as the Listen card's
-    /// icon does; greyed on a station with no microphone.
-    fn card_headphones(&mut self, ui: &mut egui::Ui, i: usize) {
+    /// Station `i`'s headphones button (#3341): lit, the accent behind a
+    /// white glyph, on the card you hear (selected, the headphones on),
+    /// a click stopping them; dim on the rest, a click selecting the card
+    /// and hearing it. Greyed on a station with no microphone. Where it is.
+    fn card_headphones(&mut self, ui: &mut egui::Ui, i: usize) -> egui::Rect {
         let pal = theme::pal(ui);
         let mic = self.station_mic(i).is_some();
-        let ears = &mut self.bench.recording.hearing;
+        let selected = self.selected_card() == Some(i);
         let (rect, r) = ui.allocate_exact_size(
-            Vec2::splat(HEADPHONES_MARK),
+            Vec2::new(EARS_W, EARS_H),
             match mic {
                 true => egui::Sense::click(),
                 false => egui::Sense::hover(),
             },
         );
-        let ink = match ears.on && mic {
-            true => pal.accent,
+        let lit = mic && selected && self.bench.recording.hearing.on;
+        if lit {
+            ui.painter()
+                .rect_filled(rect, theme::CONTROL_RADIUS, pal.accent);
+        }
+        let ink = match lit {
+            true => Color32::WHITE,
             false => pal.text_tertiary,
         };
-        crate::icons::draw(ui.painter(), rect, theme::Icon::Headphones, ink);
-        let hint = match (mic, ears.on) {
+        let glyph = egui::Rect::from_center_size(rect.center(), Vec2::splat(EARS_GLYPH));
+        crate::icons::draw(ui.painter(), glyph, theme::Icon::Headphones, ink);
+        let hint = match (mic, lit) {
             (false, _) => "Choose this station's microphone first",
             (true, true) => HEADPHONES_ON_HINT,
             (true, false) => HEADPHONES_OFF_HINT,
         };
         if r.on_hover_text(hint).clicked() {
-            ears.switch();
+            self.select_card(i);
+            let ears = &mut self.bench.recording.hearing;
+            if lit || !ears.on {
+                ears.switch();
+            }
+        }
+        // Greyed, it is the card's like any other part.
+        match mic {
+            true => rect,
+            false => egui::Rect::NOTHING,
         }
     }
 
@@ -841,12 +848,10 @@ const UNPAIRED_HINT: &str =
 /// The pencil after a station's name, and the room before it (#3258).
 const PENCIL: f32 = 14.0;
 const PENCIL_GAP: f32 = 6.0;
-/// The selected card's outline: its width, and its gap outside the card
-/// (#3258).
-const SELECTED_LINE: f32 = 2.0;
-const SELECTED_GAP: f32 = 3.0;
-/// The selected card's headphones mark (#3258).
-const HEADPHONES_MARK: f32 = 14.0;
+/// Each card's headphones button, across and down, and its glyph (#3341).
+const EARS_W: f32 = 22.0;
+const EARS_H: f32 = 20.0;
+const EARS_GLYPH: f32 = 14.0;
 pub(super) const HEADPHONES_ON_HINT: &str = "You hear this station's microphone. Click to stop.";
 pub(super) const HEADPHONES_OFF_HINT: &str =
     "Click to hear this station's microphone in the headphones.";
