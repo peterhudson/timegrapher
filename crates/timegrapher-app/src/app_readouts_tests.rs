@@ -3477,7 +3477,8 @@ fn a_stopped_take_moved_back_after_a_stall_says_under_ten_seconds_heard() {
 /// Live cut its beats at jumps its saved read doesn't find, so just after
 /// one it held under a second of beats. Moved back anywhere over the
 /// clip's regular beats, the cards give figures, as its saved take does,
-/// never "No Beats Heard" over beats the strip draws.
+/// never "No Beats Heard" over beats the strip draws, nor one card
+/// "Waiting for More Beats" just after such a cut (#3355).
 #[test]
 fn a_stopped_take_moved_back_over_regular_beats_never_says_no_beats_heard() {
     let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3496,6 +3497,42 @@ fn a_stopped_take_moved_back_over_regular_beats_never_says_no_beats_heard() {
         app.bench.panes_view.strip_end = Some(end);
         let r = app.card_reading().expect("a reading");
         assert!(r.rate_s_per_day.is_some(), "{end:.1} s: {r:?}");
+        // Every card's figure, over the whole Average Over: no one card
+        // waits for more beats (#3355).
+        assert!(r.span_s > 9.5, "{end:.1} s: {r:?}");
+        assert!(r.amplitude_deg.is_some(), "{end:.1} s: {r:?}");
+        assert_eq!(app.beat_error_words(None, Some(&r)), None, "{end:.1} s");
+        assert_eq!(app.cards_state(Some(r)).2, None, "{end:.1} s");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Walter 279's #3355: the guide clip heard live, stopped, live's beats
+/// cut where its saved read has no cut (here at 66 s, as live's own jumps
+/// cut them in the built app). Looked back over the clip's regular beats
+/// just after it, live holds a few seconds of beats and one card waits
+/// for more that can't come. A stopped take reads as its saved take
+/// opens: every card's figure, over the whole Average Over.
+#[test]
+fn a_stopped_take_moved_back_after_a_live_cut_reads_every_card() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let base = std::env::temp_dir().join(format!("tg-live-cut-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.set_breaks(vec![66.0]);
+    assert!(live.breaks().contains(&66.0));
+    assert!(!app.stopped_take().unwrap().live.breaks().contains(&66.0));
+    for k in 0..60 {
+        let end = 66.0 + 0.2 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        assert!(r.span_s > 9.5, "{end:.1} s: {r:?}");
+        assert!(r.rate_s_per_day.is_some(), "{end:.1} s: {r:?}");
+        assert!(r.amplitude_deg.is_some(), "{end:.1} s: {r:?}");
+        assert_eq!(app.beat_error_words(None, Some(&r)), None, "{end:.1} s");
         assert_eq!(app.cards_state(Some(r)).2, None, "{end:.1} s");
     }
     let _ = std::fs::remove_dir_all(base);
