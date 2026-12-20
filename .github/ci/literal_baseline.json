@@ -63,12 +63,6 @@
      "constants": 1,
      "defaults": 0
     },
-    "crates/timegrapher-app/src/app/plan_cards.rs": {
-     "bounds": 0,
-     "comparisons": 0,
-     "constants": 1,
-     "defaults": 0
-    },
     "crates/timegrapher-app/src/app/power_reserve_pane.rs": {
      "bounds": 0,
      "comparisons": 1,
@@ -92,6 +86,12 @@
      "comparisons": 1,
      "constants": 0,
      "defaults": 1
+    },
+    "crates/timegrapher-app/src/app/settings_cards.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
     },
     "crates/timegrapher-app/src/app/settings_pane.rs": {
      "bounds": 4,
@@ -120,7 +120,7 @@
     "crates/timegrapher-app/src/app/station_card.rs": {
      "bounds": 1,
      "comparisons": 0,
-     "constants": 2,
+     "constants": 1,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/stations.rs": {
@@ -343,7 +343,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 90,
-    "constants": 123,
+    "constants": 122,
     "defaults": 2
    }
   },

@@ -7,7 +7,8 @@
 //! change is kept at once in core's store ([`PlanStore`]); every word of
 //! fact is core's ([`words`]).
 
-use super::station_card::{dashed_outline, CARD_PAD};
+use super::settings_cards::{self, CARD_GAP, CARD_PAD};
+use super::station_card::dashed_outline;
 use super::test_plan_pane::Plans;
 use super::*;
 use timegrapher_core::plan::{
@@ -17,16 +18,11 @@ use timegrapher_core::plan::{
 };
 use timegrapher_core::session::Position as CorePosition;
 
-/// A plan card's width, points, and the most across (Hugh 199).
+/// A plan card's least width, points (Hugh 199): the grid has as many
+/// columns as fit at this ([`settings_cards::card_grid`]).
 const PLAN_CARD_W: f32 = 700.0;
-const MOST_COLUMNS: usize = 3;
-/// Between cards, across and down.
-const CARD_GAP: f32 = 20.0;
 /// New Plan's tile's height.
 const NEW_TILE_H: f32 = 140.0;
-/// The header's icon and the name's size.
-const HEAD_ICON: f32 = 28.0;
-const NAME_PT: f32 = 19.0;
 /// A row's menus' and fields' widths, points.
 const KIND_W: f32 = 130.0;
 const SETTING_W: f32 = 120.0;
@@ -103,36 +99,22 @@ impl TimegrapherApp {
             timings: self.plan_timings(),
             list: self.reserve_cycle_positions(&RunDownPositions::CycleList),
         };
-        let room = ui.available_width();
-        let cols = plan_columns(room);
-        let w = card_width(room, cols);
-        let lead = ((room - cols as f32 * w - CARD_GAP * (cols - 1) as f32) / 2.0).max(0.0);
-        let cells: Vec<Option<&Plan>> = plans.iter().map(Some).chain([None]).collect();
         let mut asked = None;
         let mut new_plan = false;
-        for (row, cells) in cells.chunks(cols).enumerate() {
-            ui.horizontal_top(|ui| {
-                ui.add_space(lead);
-                ui.spacing_mut().item_spacing.x = CARD_GAP;
-                for (k, cell) in cells.iter().enumerate() {
-                    ui.vertical(|ui| {
-                        ui.set_width(w);
-                        let Some(plan) = cell else {
-                            new_plan = new_plan_tile(ui, w);
-                            return;
-                        };
-                        let c = row * cols + k;
-                        let error = (self.plans.error.as_ref())
-                            .filter(|(p, _)| same_name(p, &plan.name))
-                            .map(|(_, e)| e.as_str());
-                        if let Some(a) = plan_card(ui, c, plan, w, &ctx, error) {
-                            asked = Some((c, a));
-                        }
-                    });
-                }
-            });
-            ui.add_space(CARD_GAP);
-        }
+        let id = egui::Id::new("plan cards");
+        settings_cards::card_grid(ui, id, PLAN_CARD_W, plans.len() + 1, |ui, c, w| {
+            let Some(plan) = plans.get(c) else {
+                new_plan = new_plan_tile(ui, w);
+                return;
+            };
+            let error = (self.plans.error.as_ref())
+                .filter(|(p, _)| same_name(p, &plan.name))
+                .map(|(_, e)| e.as_str());
+            if let Some(a) = plan_card(ui, c, plan, w, &ctx, error) {
+                asked = Some((c, a));
+            }
+        });
+        ui.add_space(CARD_GAP);
         if let Some((c, a)) = asked {
             self.card_asked(&plans[c].name, a);
         }
@@ -234,18 +216,6 @@ impl TimegrapherApp {
     }
 }
 
-/// How many plan cards fit across `room`: up to three of 700 pt.
-pub(super) fn plan_columns(room: f32) -> usize {
-    let fit = ((room + CARD_GAP) / (PLAN_CARD_W + CARD_GAP)).floor() as usize;
-    fit.clamp(1, MOST_COLUMNS)
-}
-
-/// A card's width across `room` in `cols` columns: 700 pt, or less where
-/// the room is narrower; the row is centred (Hugh 199).
-pub(super) fn card_width(room: f32, cols: usize) -> f32 {
-    PLAN_CARD_W.min((room - CARD_GAP * (cols - 1) as f32) / cols as f32)
-}
-
 /// What every card reads: position names, the app's timings for a step
 /// added, and the Positions Test's list.
 pub(super) struct CardCtx {
@@ -287,47 +257,43 @@ fn plan_card(
     error: Option<&str>,
 ) -> Option<CardAsk> {
     let mut asked = None;
-    egui::Frame::new()
-        .fill(theme::panel_fill(ui))
-        .corner_radius(egui::CornerRadius::same(theme::CARD_RADIUS))
-        .show(ui, |ui| {
-            ui.set_width(w);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if let Some(a) = card_header(ui, c, plan, w, error) {
-                asked = Some(a);
-            }
-            egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, 8))
-                .show(ui, |ui| {
-                    ui.set_width(w - 2.0 * CARD_PAD);
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    let mut steps = plan.steps.clone();
-                    let mut moved = None;
-                    for (i, step) in steps.iter_mut().enumerate() {
-                        if let Some(a) = step_row(ui, (c, i), step, plan, ctx) {
-                            moved = Some((i, a));
-                        }
-                        ui.separator();
+    settings_cards::card_frame(ui, w, |ui| {
+        if let Some(a) = card_header(ui, c, plan, w, error) {
+            asked = Some(a);
+        }
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, 8))
+            .show(ui, |ui| {
+                ui.set_width(w - 2.0 * CARD_PAD);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let mut steps = plan.steps.clone();
+                let mut moved = None;
+                for (i, step) in steps.iter_mut().enumerate() {
+                    if let Some(a) = step_row(ui, (c, i), step, plan, ctx) {
+                        moved = Some((i, a));
                     }
-                    if let Some((i, a)) = moved {
-                        ask_rows(&mut steps, i, a);
-                    }
-                    let foot = card_foot(ui, c, ctx.timings, &mut steps);
-                    if steps != plan.steps {
-                        let mut p = plan.clone();
-                        p.steps = steps;
-                        asked = Some(CardAsk::Changed(p));
-                    }
-                    if let Some(a) = foot {
-                        asked = Some(a);
-                    }
-                });
-        });
+                    ui.separator();
+                }
+                if let Some((i, a)) = moved {
+                    ask_rows(&mut steps, i, a);
+                }
+                let foot = card_foot(ui, c, ctx.timings, &mut steps);
+                if steps != plan.steps {
+                    let mut p = plan.clone();
+                    p.steps = steps;
+                    asked = Some(CardAsk::Changed(p));
+                }
+                if let Some(a) = foot {
+                    asked = Some(a);
+                }
+            });
+    });
     asked
 }
 
-/// A card's grey header: the plan's icon, its name as a field (kept when
-/// it loses focus), and its caption; `error` under them.
+/// A card's header, grey (a plan has no colour shown elsewhere, Hugh
+/// 211): the plan's icon, its name to edit with a pencil after it (kept
+/// when it loses focus), and its caption; `error` under them.
 fn card_header(
     ui: &mut egui::Ui,
     c: usize,
@@ -336,58 +302,38 @@ fn card_header(
     error: Option<&str>,
 ) -> Option<CardAsk> {
     let pal = theme::pal(ui);
-    let top = egui::CornerRadius {
-        nw: theme::CARD_RADIUS,
-        ne: theme::CARD_RADIUS,
-        sw: 0,
-        se: 0,
-    };
-    let mut asked = None;
-    egui::Frame::new()
-        .fill(pal.control)
-        .corner_radius(top)
-        .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, 10))
-        .show(ui, |ui| {
-            ui.set_width(w - 2.0 * CARD_PAD);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let (rect, _) =
-                    ui.allocate_exact_size(Vec2::splat(HEAD_ICON), egui::Sense::hover());
-                crate::icons::draw(ui.painter(), rect, Icon::Plan, pal.text_secondary);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    asked = name_field(ui, c, &plan.name);
-                    ui.label(
-                        RichText::new(words::plan_caption(plan))
-                            .size(theme::CAPTION_PT)
-                            .color(pal.text_secondary),
-                    );
-                    if let Some(e) = error {
-                        ui.add(egui::Label::new(RichText::new(e).color(pal.bad)).wrap());
-                    }
-                });
+    settings_cards::card_head(ui, w, pal.control, |ui| {
+        let mut asked = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            settings_cards::head_icon(ui, Icon::Plan);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                asked = name_field(ui, c, &plan.name);
+                ui.label(
+                    RichText::new(words::plan_caption(plan))
+                        .size(theme::CAPTION_PT)
+                        .color(pal.text_secondary),
+                );
+                if let Some(e) = error {
+                    ui.add(egui::Label::new(RichText::new(e).color(pal.bad)).wrap());
+                }
             });
         });
-    asked
+        asked
+    })
 }
 
-/// Plan `c`'s name as a field: what is typed is kept when the field loses
-/// focus or Return is pressed.
+/// Plan `c`'s name to edit, with a pencil after it
+/// ([`settings_cards::name_field`]): what is typed is kept when the field
+/// loses focus or Return is pressed.
 fn name_field(ui: &mut egui::Ui, c: usize, name: &str) -> Option<CardAsk> {
     let id = egui::Id::new(("plan card name", c, name));
     let mut typed: String = ui
         .data(|d| d.get_temp(id))
         .unwrap_or_else(|| name.to_string());
-    let r = ui
-        .add(
-            egui::TextEdit::singleline(&mut typed)
-                .id(id.with("field"))
-                .font(theme::display(NAME_PT))
-                .frame(false)
-                .margin(egui::Margin::ZERO)
-                .desired_width(f32::INFINITY),
-        )
-        .on_hover_text(NAME_HINT);
+    let w = ui.available_width();
+    let r = settings_cards::name_field(ui, id.with("field"), &mut typed, "", NAME_HINT, w);
     if r.lost_focus() {
         ui.data_mut(|d| d.remove::<String>(id));
         return (typed.trim() != name).then_some(CardAsk::Rename(typed));

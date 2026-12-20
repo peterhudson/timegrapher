@@ -341,13 +341,25 @@ In this mock-up the Appearance tiles are shrunk screenshots, as a stand-in. The 
 - **(55) Under each tile:** its name, and one caption line in secondary. A line under the row says what the tiles have in common ("The same watch, crown up, in each.").
 - As many tiles a row as fit, each never wider than its picture's own size. Position Names, for example, is four across from 1000 wide and two below.
 
+### Settings cards
+
+Every card in Settings follows one set of rules: Stations' and Test Plans' today, and Reports' templates after v1.3 (#3340). The grid, the frame and the name field are one piece of code each (`settings_cards.rs`).
+
+- **One grid.** As many columns as fit at the kind's least card width (stations 440 pt, plans 700 pt), one to three. Cards stretch to fill the room edge to edge, never centred. 20 pt between cards, across and down.
+- **Masonry.** Cards go in list order, each to the foot of the shortest column (the leftmost, where two are as short), so a short card never waits under a tall one's row. The New tile is placed last by the same rule.
+- **The header:** the thing's icon at 32 pt in the text colour, its name at 19 pt with a pencil after it, and one state line under it. A click on the name or the pencil selects the whole name to type over.
+- **Colour only where it shows elsewhere.** Colour dots and a header tinted in the colour only when the thing's colour is shown somewhere else in the app. Stations have them (their tabs). Plans have no colour, so their header is the control grey.
+- **Card-wide actions** at the bottom right, the one that removes last ("Duplicate", "Delete Plan…").
+- **The New tile** (section 8): dashed, a blue +, its one button, and at most one caption line.
+- **The outline means Heard only** (#3341): the card that is selected is shown by its lit headphones button, not by an outline.
+
 ### Station cards
 
 ![Do: a card per station on Settings › Stations, marks 56 to 60](do-station-cards.png)
 
 The picture is the built app at 2560 (#3248), with each microphone playing a recording. Bench Left has no microphone, so it has no beat view. Where a card has a servo stand, its Stand part draws the stand at 6 down with the app's own stand drawing, 92 pt, or 150 pt on a card 700 pt or wider.
 
-Each station is a card, and every setting of that station is on it, so it can be changed without leaving Settings or changing tab (#3240). The cards sit in a grid: as many 440 pt columns as fit, at most three.
+Each station is a card, and every setting of that station is on it, so it can be changed without leaving Settings or changing tab (#3240). The cards follow Settings cards (above): a masonry grid of 440 pt least width, at most three across.
 
 - **(56) The header** is tinted in the station's colour and carries its mark (section 7): the station's icon at 32 pt (not a button), the name as a field with a pencil after it, and the station's state under it.
 - **(57) The seven colour dots** sit at the right of the header, the station's own ringed. They wrap under the name when the card is narrow.
