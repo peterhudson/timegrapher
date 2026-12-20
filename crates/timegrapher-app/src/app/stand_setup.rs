@@ -384,6 +384,13 @@ impl StandSetup {
         }
     }
 
+    /// Move It Again: Which Motor's moves start again for servo `n`, as
+    /// the person asked.
+    fn move_again(&mut self, n: usize) {
+        self.e_stopped = false;
+        self.show(n);
+    }
+
     /// Which Motor from the start, as the person asked: both answers
     /// forgotten.
     fn ask_again(&mut self) {

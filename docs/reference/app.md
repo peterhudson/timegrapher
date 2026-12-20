@@ -2875,7 +2875,9 @@ row; **No** turns the
 servos' torque off and goes back to Which Motor. After the E-STOP, Set Up
 starts no move by itself (Which Motor's next move, the turn to 6 Down,
 Try It's moves) until the person moves the stand: a tap or hold, a
-picture tapped, **Move It Again** or **It Looks Like This** (#3389). Each servo's limits
+picture tapped, **Move It Again** or **It Looks Like This** (#3389). Until
+then Which Motor reads "The E-STOP stopped the moves. Click Move It Again,
+then watch the real stand from the front." (Hugh 211 on #3386). Each servo's limits
 span less than a full turn, leaving a gap of at least 10°
 (`MIN_GAP_DEG`), because the app reads one turn of the encoder.
 **Teach**, for a stand built differently: jog rows (**−** and **+** by

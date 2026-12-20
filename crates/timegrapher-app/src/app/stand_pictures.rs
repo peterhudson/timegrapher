@@ -60,6 +60,9 @@ const WHICH_WORDS: &str = "This stand moved one motor out and back. Which did it
 const WHICH_AGAIN_WORDS: &str = "Now the other motor moved out and back. Which did it look like?";
 const WATCH_WORDS: &str =
     "Watch the real stand from the front: it moves again every few seconds until you pick.";
+/// While the E-STOP holds Which Motor's moves (Hugh 211 on #3386).
+const STOPPED_WORDS: &str =
+    "The E-STOP stopped the moves. Click Move It Again, then watch the real stand from the front.";
 const NOTHING_HINT: &str = "Check the controller cable, the tilt cable and the controller's power";
 const OPENING_WORDS: &str = "Opening the stand's controller…";
 
@@ -96,11 +99,11 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
         _ => WHICH_AGAIN_WORDS,
     };
     ui.label(RichText::new(headline).font(theme::semibold(20.0)));
-    ui.label(
-        RichText::new(WATCH_WORDS)
-            .size(14.0)
-            .color(pal.text_secondary),
-    );
+    let watch = match s.e_stopped {
+        true => STOPPED_WORDS,
+        false => WATCH_WORDS,
+    };
+    ui.label(RichText::new(watch).size(14.0).color(pal.text_secondary));
     ui.add_space(8.0);
     let offered = s.offered(n);
     let narrow = ui.ctx().content_rect().width() < NARROW;
@@ -140,8 +143,7 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
             .on_hover_text("Move this motor out and back again now")
             .clicked()
         {
-            s.e_stopped = false;
-            s.show(n);
+            s.move_again(n);
         }
     });
     differently_link(ui, s);

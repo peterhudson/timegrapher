@@ -413,6 +413,33 @@ fn after_the_e_stop_set_up_moves_nothing_by_itself() {
     let then = s.shown_at.unwrap();
     s.show_again(then + SHOW_AGAIN);
     assert!(asks(&asked).is_empty(), "no Which Motor move");
+    // Its words say so until Move It Again (Hugh 211 on #3386).
+    let stopped = "The E-STOP stopped the moves. Click Move It Again, then watch the real \
+                   stand from the front.";
+    let watch = "Watch the real stand from the front: it moves again every few seconds until \
+                 you pick.";
+    let drawn = |s: StandSetup| {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.stands.setup = Some(s);
+        let mut out = None;
+        for _ in 0..4 {
+            out = Some(ctx.run(screen(), |ctx| app.stand_setup_dialog(ctx)));
+        }
+        let seen = (texts(&out.unwrap()).into_iter())
+            .map(|(t, _)| t.replace('\n', " "))
+            .collect::<Vec<_>>();
+        (seen, app.stands.setup.take().expect("still open"))
+    };
+    let (seen, mut s) = drawn(s);
+    assert!(seen.iter().any(|t| t == stopped), "{seen:?}");
+    assert!(!seen.iter().any(|t| t == watch), "{seen:?}");
+    s.move_again(0);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+    shown(&mut s, &answer, 1);
+    let (seen, _) = drawn(s);
+    assert!(seen.iter().any(|t| t == watch), "{seen:?}");
+    assert!(!seen.iter().any(|t| t == stopped), "{seen:?}");
 }
 
 #[test]
