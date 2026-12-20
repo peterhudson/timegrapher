@@ -108,6 +108,7 @@ use readouts::caveat_facts;
 mod redraw;
 mod scope_panes;
 mod session_marks;
+mod settings_cards;
 mod settings_general;
 mod settings_pane;
 mod settings_previews;
@@ -2073,19 +2074,19 @@ impl TimegrapherApp {
         }
         let average = self.bench.take.average_s;
         let mut reading = live.reading_at(t, average);
-        // Just stopped, still finding the beat is a wait that can't end:
-        // read as saved, as at the take's end, in the saved sound's time,
-        // which leaves the pauses out (#3330, Norm 257). An opened take
-        // reads as a file, never still finding the beat there. So with no
-        // beat: live may have cut its beats at a jump the saved read
-        // doesn't find, leaving under a second of them (#3334).
-        let unread = reading.finding_beat || reading.no_beat();
-        if let Some(s) = self.stopped_take().filter(|_| unread) {
+        // Just stopped, the take reads as its saved take opens (#2151), in
+        // the saved sound's time, which leaves the pauses out (#3330, Norm
+        // 257): live may have cut its beats at a jump its saved read
+        // doesn't find, so they wait for more beats that can't come
+        // (#3334, #3355). Moved back, still finding the beat is a wait
+        // that ends later in the take, so it shows as the file does; only
+        // the take's end reads it as saved (Norm 260 on #3361).
+        if let Some(s) = self.stopped_take() {
             if let Some(at) = self.bench.session.audio_of(t) {
                 let r = s.live.reading_at(at, average);
                 reading = LiveReading {
                     time_s: t,
-                    ..self.found_as_saved(r, at, average)
+                    ..take_reads::heard_under_ten(r)
                 };
             }
         }
@@ -2282,20 +2283,15 @@ impl TimegrapherApp {
         (folded[1..groups.len()].iter().all(|&f| f), stand_w)
     }
 
-    /// A group of pane icons folded into a menu under its `name`, the
-    /// number shown beside it.
+    /// A group of pane icons folded into a menu under its `name`, its
+    /// label the same whatever is open, so opening a pane never shifts the
+    /// bar (Hugh 211 on #3362): the menu ticks the panes that show.
     fn folded_group(&mut self, ui: &mut egui::Ui, name: &str, hint: &str, panes: &[Pane]) {
-        let on = panes
-            .iter()
-            .filter(|&&p| pane_visible(&self.bench.panes_view.panes.tiles, p))
-            .count();
-        let label = if on > 0 {
-            format!("{name} ({on}) ⏷")
-        } else {
-            format!("{name} ⏷")
-        };
         let button = ui
-            .add(egui::Button::new(RichText::new(label).small()).frame_when_inactive(false))
+            .add(
+                egui::Button::new(RichText::new(format!("{name} ⏷")).small())
+                    .frame_when_inactive(false),
+            )
             .on_hover_text(format!(
                 "{hint}. Folded into a menu while the window is narrow: {}.",
                 panes
@@ -2387,6 +2383,7 @@ impl TimegrapherApp {
             self.undrag(pane);
         }
         set_pane_visible(&mut self.bench.panes_view.panes.tiles, pane, true);
+        self.drop_hid_note();
         // A test's pane opens at its content's height, or its run's.
         if pane == Pane::PowerReserve && !was {
             self.fit_reserve_row();

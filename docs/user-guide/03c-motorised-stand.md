@@ -205,7 +205,7 @@ Which Motor** sets the stand up again from the start.
 ## The Stand Pane
 
 The Stand icon in the icon bar, after the Scope's (left off a narrow
-window, so a station's name stays whole), or **View > Stand**,
+window, so the station tabs stay as they are), or **View > Stand**,
 shows the servo stand of the station on show, drawn as
 the app believes it is: at the position on the Current Position card,
 by its Set Up, as large as the pane allows. Check it against the real
@@ -238,7 +238,7 @@ station with no servo stand its icon and its View menu item are greyed
 **Esc**, anywhere in the app, is the E-STOP: every stand on every
 station stops where it is and stays held. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
-red **Held · All Clear…** button, for **All Clear**. Untick any stand to
+red **All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
 its test goes on. A position held part way through measuring settles,
 then measures the time it had left, so it still gets its whole time.
