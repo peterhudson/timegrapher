@@ -1999,9 +1999,11 @@ different amplitudes; the unlock figure is the one tg reports. Above each plot a
 from that side's own drop, the unlock-to-drop time and the amplitude they
 give. Linear (the
 default) shows the envelope as the engine measures it; dB shows the level
-below each side's loudest point, so the quiet unlock shows more clearly. Stopped, the pane shows the sound the session
-kept nearest the end (one every 2 s); for a recording analysed
-all at once it is worked out from the file.
+below each side's loudest point, so the quiet unlock shows more clearly. Stopped, once the take is read whole, the
+pane works each moment out from the take's sound, as its file opened does
+(#3374); until then it shows the sound the session kept nearest the end
+(one every 2 s). For a recording analysed all at once it is worked out
+from the file.
 When the tick's and tock's marks disagree, or a mark sits mid-ramp, the readings
 built on them are suspect.
 
