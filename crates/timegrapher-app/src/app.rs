@@ -109,6 +109,7 @@ mod redraw;
 mod scope_panes;
 mod session_marks;
 mod set_up_hold;
+mod settings_cards;
 mod settings_general;
 mod settings_pane;
 mod settings_previews;
