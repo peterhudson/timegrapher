@@ -1538,7 +1538,9 @@ fn opened_masked(dir: &Path, mask: (f64, f64)) -> TimegrapherApp {
 /// listening (#3370, Norm 261): from the mask's end to 2 s past that
 /// sound, every 0.5 s, its Tick Tock Profile is the one its file opened
 /// with the same mask works out, never Masked (each moment's nearest
-/// sound kept is culled there). Let go of its Stop read, the moment, never Masked either.
+/// sound kept is culled there). With its Stop read let go, the profile at
+/// that sound is worked out from the sound kept and live's beats, and is
+/// never Masked either.
 #[test]
 fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
     use timegrapher_core::synth::{generate, SynthConfig};

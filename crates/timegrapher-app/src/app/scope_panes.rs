@@ -593,37 +593,23 @@ impl TimegrapherApp {
             return true;
         }
         let (mut a, mut b) = ((lo - 2.0).max(0.0), hi + 2.0);
-        let (files, shift) = if self.bench.session.mic() {
-            // The two seconds either side only while they stay in the
-            // same stretch of sound: across a pause or break they would
-            // be read at the wrong time, and kept for later looks.
-            let heard = match self.heard_files(a, b) {
-                Some(heard) => Some(heard),
-                None => {
-                    (a, b) = (lo, hi);
-                    self.heard_files(lo, hi)
-                }
-            };
-            match heard {
-                Some(heard) => heard,
-                None => return false,
+        // The two seconds either side only while they stay in the same
+        // stretch of sound: across a pause or break they would be read at
+        // the wrong time, and kept for later looks.
+        let heard = match self.recording_files(a, b) {
+            None if self.bench.session.mic() => {
+                (a, b) = (lo, hi);
+                self.recording_files(lo, hi)
             }
-        } else if self.bench.recording.input == Input::File {
-            match recordings_in(&PathBuf::from(self.bench.recording.file_path.trim())) {
-                Ok(files) => (files, 0.0),
-                Err(_) => return false,
-            }
-        } else {
+            heard => heard,
+        };
+        let Some((files, shift)) = heard else {
             return false;
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let take = self.bench.take.rev.opens;
         std::thread::spawn(move || {
-            // Read in the sound's own seconds, kept in the take's.
-            let got = crate::span::read(&files, (a - shift).max(0.0), b - a).map(|mut sp| {
-                sp.t0 += shift;
-                sp
-            });
+            let got = read_shifted(&files, a, b - a, shift);
             let _ = tx.send(ScopeRead {
                 take,
                 from: a,
@@ -649,6 +635,21 @@ impl TimegrapherApp {
         Some((r.segment_paths(), shift))
     }
 
+    /// The files the take's sound from `lo` to `hi` is read from, and how
+    /// far the take's time there runs ahead of theirs: while listening or
+    /// paused, those recorded so far ([`Self::heard_files`]); an opened
+    /// file's own. None with neither.
+    fn recording_files(&mut self, lo: f64, hi: f64) -> Option<(Vec<PathBuf>, f64)> {
+        if self.bench.session.mic() {
+            return self.heard_files(lo, hi);
+        }
+        if self.bench.recording.input != Input::File {
+            return None;
+        }
+        let files = recordings_in(&PathBuf::from(self.bench.recording.file_path.trim())).ok()?;
+        Some((files, 0.0))
+    }
+
     /// Start working out the sound at `shown_at` from its recording
     /// ([`Self::sound_source`]), unless one is already under way. False
     /// when there is none to read.
@@ -658,14 +659,7 @@ impl TimegrapherApp {
         if self.bench.results.sound_job.is_some() {
             return true;
         }
-        if self.bench.session.mic() {
-            // What has come in is written out, so it can be read.
-            let flushed = self.bench.session.recorder.as_mut().map(|r| r.flush());
-            if flushed.is_some_and(|f| f.is_err()) {
-                return false;
-            }
-        }
-        let Some((files, live, end, shift)) = self.sound_source(shown_at) else {
+        let Some((live, end, kept)) = self.sound_source(shown_at) else {
             return false;
         };
         let Some(bph) = live.bph() else { return false };
@@ -673,9 +667,6 @@ impl TimegrapherApp {
         let from = (end - span).max(0.0);
         // A little audio either side of the beats for the template windows.
         let (a0, a1) = (from - 0.05, end + 0.05);
-        let Some(shift) = shift.or_else(|| self.bench.session.sound_shift(a0, a1)) else {
-            return false;
-        };
         let beats: Vec<timegrapher_core::beats::Beat> = live
             .beats()
             .iter()
@@ -689,17 +680,15 @@ impl TimegrapherApp {
         let guides = live.profile_guides_at(end);
         let period = 7200.0 / bph as f64;
         let win = live.profile_window_at(end, period / 2.0);
+        let Some((files, shift)) = kept.or_else(|| self.recording_files(a0, a1)) else {
+            return false;
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // Only this stretch is read, however long the recording; when
             // it can't be, the answer is no profile, not another try.
             let a0 = a0.max(0.0);
-            // Read in the sound's own seconds, kept in the engine's.
-            let read = crate::span::read(&files, a0 - shift, a1 - a0);
-            let p = match read.map(|mut sp| {
-                sp.t0 += shift;
-                sp
-            }) {
+            let p = match read_shifted(&files, a0, a1 - a0, shift) {
                 Ok(sp) => {
                     let beats: Vec<_> = beats
                         .iter()
@@ -725,30 +714,20 @@ impl TimegrapherApp {
         true
     }
 
-    /// What the sound at `end` is worked out from: the recording's files,
-    /// the engine whose beats it is cut at, `end` in that engine's time,
-    /// and how far that time runs ahead of the files' (none: the
-    /// session's [`crate::session::Session::sound_shift`]). A stopped
-    /// take's sound kept so far and its Stop read, as its file opens
-    /// (#2151, #3370); with no Stop read (one carried on after its save,
-    /// #3012) or while listening, the sound kept and the live engine, as
-    /// the Scope reads it, none across a pause; an opened file's own.
-    fn sound_source(&self, end: f64) -> Option<(Vec<PathBuf>, &LiveAnalyzer, f64, Option<f64>)> {
+    /// What the sound at `end` is worked out from: the engine whose beats
+    /// it is cut at, `end` in that engine's time, and for a stopped take
+    /// the sound kept so far, read in its own time: its Stop read's, as
+    /// its file opens (#2151, #3370). Otherwise the live engine, and the
+    /// take's recording files ([`Self::recording_files`]): with no Stop
+    /// read (one carried on after its save, #3012) or still listening,
+    /// those recorded so far; an opened file's own.
+    fn sound_source(&self, end: f64) -> Option<SoundSource<'_>> {
         if let Some(s) = self.stopped_take() {
             let r = self.bench.session.recorder.as_ref()?;
             let at = self.bench.session.audio_of(end)?;
-            return Some((r.segment_paths(), &s.live, at, Some(0.0)));
+            return Some((&s.live, at, Some((r.segment_paths(), 0.0))));
         }
-        let live = self.bench.recording.live.as_ref()?;
-        if self.bench.session.mic() {
-            let r = self.bench.session.recorder.as_ref()?;
-            return Some((r.segment_paths(), live, end, None));
-        }
-        if self.bench.recording.input != Input::File {
-            return None;
-        }
-        let files = recordings_in(&PathBuf::from(self.bench.recording.file_path.trim())).ok()?;
-        Some((files, live, end, Some(0.0)))
+        Some((self.bench.recording.live.as_ref()?, end, None))
     }
 
     fn poll_sound_job(&mut self) {
@@ -778,6 +757,24 @@ impl TimegrapherApp {
             }
         }
     }
+}
+
+/// Where a moment's sound is worked out from ([`TimegrapherApp::sound_source`]).
+type SoundSource<'a> = (&'a LiveAnalyzer, f64, Option<(Vec<PathBuf>, f64)>);
+
+/// The sound `files` hold from `from` for `len` seconds of the take's
+/// time, which runs `shift` seconds ahead of theirs: read in the sound's
+/// own seconds, kept in the take's.
+fn read_shifted(
+    files: &[PathBuf],
+    from: f64,
+    len: f64,
+    shift: f64,
+) -> Result<crate::span::Span, String> {
+    crate::span::read(files, from - shift, len).map(|mut sp| {
+        sp.t0 += shift;
+        sp
+    })
 }
 
 /// Sound read for the Scope (samples, start s, rate) and the line to show
