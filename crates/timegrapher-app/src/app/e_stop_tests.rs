@@ -1394,3 +1394,30 @@ fn red_button(
         })
         .unwrap_or_else(|| panic!("{label} outside its red rect at {}", size.0))
 }
+
+/// #3359 (Vernon 392 ask 2): words too wide for the red button's rect,
+/// as a longer translation or a zoomed card, stay on one line, cut with
+/// "…", never wrapped.
+#[test]
+fn a_red_button_too_narrow_for_its_words_cuts_them_on_one_line() {
+    let ctx = themed();
+    let out = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(40.0, 24.0));
+            super::position_card::red_button(ui, rect, HELD_BUTTON);
+        });
+    });
+    let text = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == HELD_BUTTON => Some(t.clone()),
+            _ => None,
+        })
+        .expect("the button's words");
+    let rows = &text.galley.rows;
+    assert_eq!(rows.len(), 1, "wrapped");
+    let shown: String = rows[0].glyphs.iter().map(|g| g.chr).collect();
+    assert!(
+        shown.ends_with('…') && shown != HELD_BUTTON,
+        "not cut: {shown}"
+    );
+}

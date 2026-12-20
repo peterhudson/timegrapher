@@ -333,11 +333,6 @@ impl TimegrapherApp {
         }
     }
 
-    /// The picker in `row`: ‹, the name with its menu of the six or ten,
-    /// and ›; on a compact card the menu alone. While the cursor is out,
-    /// it names the cursor's pick in the accent, outlined, with a bar
-    /// filling over the wait, and flashes once the pick is close. Where
-    /// the position can't be set, it only names it.
     /// The red Stop Esc button in `rect`: the E-STOP, as Esc is.
     pub(super) fn stop_button(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         if red_button(ui, rect, STOP_BUTTON)
@@ -348,6 +343,11 @@ impl TimegrapherApp {
         }
     }
 
+    /// The picker in `row`: ‹, the name with its menu of the six or ten,
+    /// and ›; on a compact card the menu alone. While the cursor is out,
+    /// it names the cursor's pick in the accent, outlined, with a bar
+    /// filling over the wait, and flashes once the pick is close. Where
+    /// the position can't be set, it only names it.
     fn position_picker(&mut self, ui: &mut egui::Ui, row: egui::Rect, compact: bool, settle: &str) {
         let pal = theme::pal(ui);
         let here = self.shown_position();
@@ -430,9 +430,6 @@ impl TimegrapherApp {
     }
 }
 
-/// The Current Position card's caption and its "?" in a title row.
-/// The compact card's caption in `rect`, with its help at the right: no
-/// 6 | 10 there, the pop-up offers what the full card's switch set.
 /// Least room each side of the red button's words: the rect is the
 /// controls row's, so padding only takes room from the words (#3359).
 const RED_PAD: f32 = 4.0;
@@ -452,6 +449,9 @@ pub(super) fn red_button(ui: &mut egui::Ui, rect: egui::Rect, words: &str) -> eg
     .inner
 }
 
+/// The Current Position card's caption and its "?" in a title row.
+/// The compact card's caption in `rect`, with its help at the right: no
+/// 6 | 10 there, the pop-up offers what the full card's switch set.
 fn compact_caption(ui: &mut egui::Ui, rect: egui::Rect, caption: &str) {
     caption_row(ui, rect, caption, |_| {});
 }
