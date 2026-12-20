@@ -3,8 +3,14 @@ use crate::app::menus::MenuCommand;
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::tests::themed;
 
-/// The texts drawn by one frame of the Stand pane, `w` by `h`.
-fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> Vec<String> {
+/// The texts drawn by one frame of the Stand pane, `w` by `h`, each with
+/// its rect on screen and how many rows it wraps to.
+fn pane_galleys(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    w: f32,
+    h: f32,
+) -> Vec<(String, egui::Rect, usize)> {
     let mut texts = Vec::new();
     for _ in 0..2 {
         let input = egui::RawInput {
@@ -16,12 +22,39 @@ fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> 
         });
         texts = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                    t.galley.rows.len(),
+                )),
                 _ => None,
             })
             .collect();
     }
     texts
+}
+
+/// The texts drawn by one frame of the Stand pane, `w` by `h`.
+fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> Vec<String> {
+    let galleys = pane_galleys(app, ctx, w, h);
+    galleys.into_iter().map(|(t, _, _)| t).collect()
+}
+
+/// A set-up stand, still where the card says, on the station on show:
+/// the pane draws it (its pose kept as Set Up would give it).
+fn still_stand(app: &mut TimegrapherApp) {
+    use crate::app::stand_row::tests::two_found;
+    app.stands_found(two_found());
+    let id = sim_stand(2);
+    app.station_mut().stand = Some(id.clone());
+    app.stand_motion(&id).set_lost(false);
+    let here = super::position::Position::DialDown;
+    app.set_position(here);
+    let pose = StandPose {
+        tilt_deg: -90.0,
+        rotation_deg: 90.0,
+    };
+    app.stands.pane_pose = Some((id, here, Some(pose)));
 }
 
 /// With no servo stand on the station on show, the Stand pane is greyed
@@ -46,29 +79,120 @@ fn the_stand_pane_is_greyed_with_no_stand() {
 }
 
 /// A stand Set Up hasn't matched yet: the pane names its station's stand
-/// and where the card says the watch is, says it isn't known, offers Set
-/// Up…, and has the last line where there is room, which goes first
-/// where there isn't.
+/// and where the card says the watch is, says it isn't known and offers
+/// Set Up…, with no drawing, so no line about one (Hugh 211 on #3358).
+/// A set-up, still stand is drawn, and the line under it reads whole,
+/// wrapped to the pane where it is narrow (#3347).
 #[test]
 fn the_stand_pane_names_its_stand_and_position() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.station_mut().stand = Some(sim_stand(1));
     app.set_position(super::position::Position::CrownUp);
-    let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    let station = app.station_title(app.bench.station);
-    for want in [
-        format!("{station}'s stand"),
-        "Crown Up".to_string(),
-        "Not known until Set Up".to_string(),
-        "Set Up…".to_string(),
-        LOOKS_DIFFERENT.to_string(),
-    ] {
-        assert!(texts.contains(&want), "{want}: {texts:?}");
+    for w in [1000.0, 200.0] {
+        let texts = pane_texts(&mut app, &ctx, w, 400.0);
+        let station = app.station_title(app.bench.station);
+        for want in [
+            format!("{station}'s stand"),
+            "Crown Up".to_string(),
+            "Not known until Set Up".to_string(),
+            "Set Up…".to_string(),
+        ] {
+            assert!(texts.contains(&want), "{want} at {w}: {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t == LOOKS_DIFFERENT), "{texts:?}");
     }
-    let narrow = pane_texts(&mut app, &ctx, 200.0, 400.0);
-    assert!(!narrow.iter().any(|t| t == LOOKS_DIFFERENT), "{narrow:?}");
-    assert!(narrow.iter().any(|t| t == "Crown Up"), "{narrow:?}");
+    still_stand(&mut app);
+    for w in [1000.0, 200.0] {
+        let galleys = pane_galleys(&mut app, &ctx, w, 400.0);
+        let texts: Vec<_> = galleys.iter().map(|(t, _, _)| t.as_str()).collect();
+        assert!(
+            texts.iter().any(|t| t.starts_with("Still · rotation")),
+            "{texts:?}"
+        );
+        let (_, rect, rows) = (galleys.iter())
+            .find(|(t, _, _)| {
+                t == "If the real stand doesn't look like this drawing, click Set Up."
+            })
+            .unwrap_or_else(|| panic!("the line whole at {w}: {texts:?}"));
+        assert!(rect.width() <= w, "{rect:?} at {w}");
+        if w == 200.0 {
+            assert!(*rows > 1, "wrapped at 200: {rows} rows");
+        }
+        // Not until Set Up works during a take (Hugh 211 on #3347).
+        assert!(
+            !texts.iter().any(|t| t.contains("keeps recording")),
+            "{texts:?}"
+        );
+    }
+}
+
+/// Under, the drawing leaves room for the words as last measured: in an
+/// 800 × 800 pane the words sit under the drawing, the line's foot inside
+/// the pane, so nothing scrolls (Vernon 391 on #3358).
+#[test]
+fn the_words_under_the_drawing_fit_in_the_pane() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    let galleys = pane_galleys(&mut app, &ctx, 800.0, 800.0);
+    let at = |want: &str| {
+        (galleys.iter())
+            .find(|(t, _, _)| t.starts_with(want))
+            .map(|(_, r, _)| *r)
+            .unwrap_or_else(|| panic!("{want}: {galleys:?}"))
+    };
+    let line = at(LOOKS_DIFFERENT);
+    let name = at("Dial Down");
+    // Under: the words start at the pane's left, well down it.
+    assert!(name.top() > 400.0, "{name:?}");
+    assert!(line.bottom() <= 800.0, "{line:?}");
+}
+
+/// The words go beside the drawing or under it, whichever gives the
+/// larger drawing, with no cap on its size; under, never less than 120
+/// pt, the pane scrolling (Hugh 211 on #3347).
+#[test]
+fn the_drawing_fills_the_pane_beside_or_under_its_words() {
+    let words = 200.0;
+    // Wide: beside, as tall as the pane.
+    assert_eq!(
+        layout(Vec2::new(2000.0, 600.0), words),
+        Layout::Beside(600.0)
+    );
+    // Square: under gives 600 where beside gives 476.
+    assert_eq!(layout(Vec2::new(800.0, 800.0), words), Layout::Under(600.0));
+    // Tall: under, as wide as the pane.
+    assert_eq!(
+        layout(Vec2::new(500.0, 1200.0), words),
+        Layout::Under(500.0)
+    );
+    // A tie goes beside.
+    assert_eq!(
+        layout(Vec2::new(1124.0, 1000.0), 200.0),
+        Layout::Beside(800.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(800.0, 1000.0), 200.0),
+        Layout::Under(800.0)
+    );
+    // No cap: well past the old 360 pt in a 1200 pt pane.
+    assert_eq!(
+        layout(Vec2::new(1200.0, 1200.0), words),
+        Layout::Under(1000.0)
+    );
+    assert_eq!(
+        layout(Vec2::new(1800.0, 1200.0), words),
+        Layout::Beside(1200.0)
+    );
+    // Too small for either, the pane scrolling: a short, wide pane keeps
+    // its words in view beside a 120 pt drawing (Walter 281 on #3358);
+    // a narrow one puts them under it.
+    assert_eq!(
+        layout(Vec2::new(2000.0, 100.0), words),
+        Layout::Beside(120.0)
+    );
+    assert_eq!(layout(Vec2::new(300.0, 200.0), words), Layout::Under(120.0));
 }
 
 /// Set Up… in the pane opens Set Up over Settings at Stations, where Set
@@ -201,16 +325,24 @@ fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
     assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
 }
 
-/// Held by the E-STOP: the card's line and the pane's state say so, and
-/// the pane offers All Clear in place of Stop Esc (#3285, Hugh 200's
-/// card B on #3290); otherwise the pane's red button is Stop Esc.
+/// Held by the E-STOP: the card's line and the pane's state say so
+/// (#3285). The pane has no red button, held or not: Esc and the card's
+/// button are the E-STOP (Hugh 211 on #3347).
 #[test]
 fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.station_mut().stand = Some(sim_stand(1));
+    let red = [
+        super::position_card::STOP_BUTTON,
+        super::e_stop::HELD_BUTTON,
+    ];
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    assert!(texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Set Up…"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| red.contains(&t.as_str())),
+        "{texts:?}"
+    );
     app.e_stop();
     assert_eq!(
         app.stand_doing(),
@@ -218,10 +350,11 @@ fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     );
     assert_eq!(app.position_sub_line().as_deref(), Some("Held by E-STOP"));
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    for want in ["Held by E-STOP", "Held · All Clear…"] {
-        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
-    }
-    assert!(!texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Held by E-STOP"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| red.contains(&t.as_str())),
+        "{texts:?}"
+    );
 }
 
 /// A stand the E-STOP holds isn't moved by Set Up, or any other stand
@@ -267,27 +400,125 @@ fn the_panes_pose_follows_the_stand_on_show() {
     assert_eq!(app.stand_pane_pose(), None);
 }
 
-/// The Stand pane has no icon, on the bar or in its folded menus, ever:
-/// View > Stand opens it, greyed with no servo stand, and once open it
-/// keeps its tab (Hugh 200 on #3290, so three stations' names still fit
-/// the tab row at 1000).
-#[test]
-fn the_stand_pane_has_no_icon_and_opens_from_the_view_menu() {
-    for (name, _, panes) in crate::app::pane_groups() {
-        assert!(!panes.contains(&Pane::Stand), "in {name:?}");
+/// The bar's frame with the pointer `at`, tooltips at once: what it
+/// painted, and where the Analysis group's name is.
+fn bar_frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> (String, Option<egui::Rect>) {
+    let mut out = None;
+    for e in [events, Vec::new()] {
+        let input = egui::RawInput {
+            events: e,
+            ..crate::app::tests::screen()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
     }
+    let out = out.unwrap();
+    let analysis = out.shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text() == "Analysis" => {
+            Some(t.galley.rect.translate(t.pos.to_vec2()))
+        }
+        _ => None,
+    });
+    (crate::app::tests::painted_text(&out), analysis)
+}
+
+/// Where the icon whose hover starts `tip` sits on the bar, found by
+/// resting the pointer along the core group, left of Analysis.
+fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<egui::Pos2> {
+    let (_, analysis) = bar_frame(app, ctx, Vec::new());
+    let analysis = analysis.expect("the Analysis group's name");
+    let y = analysis.center().y;
+    (0..200).step_by(2).find_map(|dx| {
+        let at = egui::pos2(analysis.left() - dx as f32, y);
+        let (text, _) = bar_frame(app, ctx, vec![egui::Event::PointerMoved(at)]);
+        text.lines().any(|l| l.starts_with(tip)).then_some(at)
+    })
+}
+
+/// The Stand icon sits after Scope in the bar's first group (#3336).
+/// With no servo stand on the station on show it is greyed, its hover
+/// "Only for a station with a servo stand", and a click opens nothing;
+/// with one it shows and hides the pane like the other icons. View >
+/// Stand does the same, greyed alike. A pane left showing when its
+/// stand is unpaired can still be hidden from its icon.
+#[test]
+fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
+    let core = crate::app::pane_groups()[0].2;
+    assert_eq!(core, [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand]);
     let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let shown = |app: &TimegrapherApp| pane_visible(&app.bench.panes_view.panes.tiles, Pane::Stand);
+    let click = |app: &mut TimegrapherApp, at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        bar_frame(
+            app,
+            &ctx,
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        );
+    };
+    let scope = icon_at(&mut app, &ctx, &format!("{}: ", Pane::Scope.title())).expect("Scope");
+    // No servo stand: greyed, with the hover saying why.
+    let off = icon_at(&mut app, &ctx, PANE_OFF).expect("the greyed Stand icon");
+    assert!(off.x > scope.x, "after Scope: {off:?} {scope:?}");
+    click(&mut app, off);
+    assert!(!shown(&app), "a greyed icon opens nothing");
     let stand = MenuCommand::Pane(Pane::Stand);
-    assert!(!app.menu_enabled(stand), "greyed with no stand");
-    app.run_menu_command(&ctx, stand);
-    assert!(!pane_visible(
-        &app.bench.panes_view.panes.tiles,
-        Pane::Stand
-    ));
+    assert!(!app.menu_enabled(stand), "greyed in View too");
+    // A servo stand: the icon shows and hides the pane.
     app.station_mut().stand = Some(sim_stand(1));
-    assert!(app.menu_enabled(stand));
-    app.run_menu_command(&ctx, stand);
-    assert!(pane_visible(&app.bench.panes_view.panes.tiles, Pane::Stand));
+    let tip = format!("{}: {}", Pane::Stand.title(), Pane::Stand.hint());
+    let on = icon_at(&mut app, &ctx, &tip).expect("Stand");
+    // The same icon, in the same place, greyed or not: the bar never
+    // moves (the greyed one alone has no interact radius round it).
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
+    assert!(text.lines().any(|l| l == tip), "{text}");
+    click(&mut app, on);
+    assert!(shown(&app));
     assert!(app.menu_checked(stand));
+    click(&mut app, on);
+    assert!(!shown(&app));
+    app.run_menu_command(&ctx, stand);
+    assert!(shown(&app), "View > Stand opens it too");
+    // Its stand unpaired while it shows: the icon still hides it, and
+    // greys once it is hidden (Hugh 211 on #3345).
+    app.station_mut().stand = None;
+    // Away for a moment first: egui shows no tooltip until the pointer
+    // has moved since the last click.
+    let away = egui::pos2(on.x, 400.0);
+    let look_away = |app: &mut TimegrapherApp| {
+        for _ in 0..5 {
+            bar_frame(app, &ctx, vec![egui::Event::PointerMoved(away)]);
+        }
+    };
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on)]);
+    assert!(text.lines().any(|l| l == tip), "{text}");
+    // View > Stand alike: live and ticked while the pane shows.
+    assert!(app.menu_enabled(stand) && app.menu_checked(stand));
+    click(&mut app, on);
+    assert!(!shown(&app), "an icon shown on can turn its pane off");
+    assert!(!app.menu_enabled(stand), "greyed once hidden");
+    // And View > Stand can hide it the same way.
+    app.station_mut().stand = Some(sim_stand(1));
+    app.run_menu_command(&ctx, stand);
+    app.station_mut().stand = None;
+    assert!(shown(&app) && app.menu_enabled(stand));
+    app.run_menu_command(&ctx, stand);
+    assert!(!shown(&app), "View > Stand hides it too");
+    assert!(!app.menu_enabled(stand));
+    look_away(&mut app);
+    let (text, _) = bar_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(off)]);
+    assert!(text.lines().any(|l| l == PANE_OFF), "{text}");
 }

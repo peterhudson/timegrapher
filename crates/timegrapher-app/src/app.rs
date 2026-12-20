@@ -528,9 +528,9 @@ impl Pane {
         Pane::SteadyStft,
         Pane::SteadyWavelet,
     ];
-    /// The core panes, first in the icon bar. The Stand pane has no icon:
-    /// the View menu opens it (Hugh 200 on #3290).
-    const CORE: [Pane; 3] = [Pane::Strip, Pane::Sound, Pane::Scope];
+    /// The core panes, first in the icon bar and never folded. The Stand
+    /// is greyed on a station with no servo stand (#3336).
+    const CORE: [Pane; 4] = [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand];
     /// The analysis views: the charts, the distributions, the Steadiness
     /// views and Isochronism.
     const ANALYSIS: [Pane; 12] = [
@@ -2069,7 +2069,24 @@ impl TimegrapherApp {
         if self.settle_left_at(t).is_some() {
             return None;
         }
-        let reading = live.reading_at(t, self.bench.take.average_s);
+        let average = self.bench.take.average_s;
+        let mut reading = live.reading_at(t, average);
+        // Just stopped, the take reads as its saved take opens (#2151), in
+        // the saved sound's time, which leaves the pauses out (#3330, Norm
+        // 257): live may have cut its beats at a jump its saved read
+        // doesn't find, so they wait for more beats that can't come
+        // (#3334, #3355). Moved back, still finding the beat is a wait
+        // that ends later in the take, so it shows as the file does; only
+        // the take's end reads it as saved (Norm 260 on #3361).
+        if let Some(s) = self.stopped_take() {
+            if let Some(at) = self.bench.session.audio_of(t) {
+                let r = s.live.reading_at(at, average);
+                reading = LiveReading {
+                    time_s: t,
+                    ..take_reads::heard_under_ten(r)
+                };
+            }
+        }
         self.bench
             .session
             .replay_reading_allowed(reading.time_s)
@@ -2203,8 +2220,9 @@ impl TimegrapherApp {
     /// The icon bar: the pane icons under their groups' names, then the
     /// Settings gear. With `shown` false (the Watches view) the pane icons
     /// and names hide but keep their room, so the gear never moves.
-    /// Returns whether every group that can fold is folded.
-    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) -> bool {
+    /// Returns whether every group that can fold is folded, and the Stand
+    /// icon's room (none where it isn't on the bar).
+    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) -> (bool, f32) {
         ui.spacing_mut().item_spacing.x = 2.0;
         let all_folded = ui
             .scope(|ui| {
@@ -2220,7 +2238,7 @@ impl TimegrapherApp {
         all_folded
     }
 
-    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) -> bool {
+    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) -> (bool, f32) {
         ui.spacing_mut().item_spacing.x = 2.0;
         let pal = theme::pal(ui);
         // The readings' cards, which are no pane, then the core panes,
@@ -2240,8 +2258,14 @@ impl TimegrapherApp {
         {
             self.bench.panes_view.show_readings = !self.bench.panes_view.show_readings;
         }
-        let groups = pane_groups();
+        let mut groups = pane_groups();
+        // Off the bar where it would cut a tab's name (Hugh 211 on #3345):
+        // View > Stand still opens the pane.
+        if !Self::stand_on_bar(ui.ctx()) {
+            groups[0].2 = &[Pane::Strip, Pane::Sound, Pane::Scope];
+        }
         let folded = folded_groups(ui, &groups);
+        let mut stand_w = 0.0;
         for (g, (name, hint, panes)) in groups.into_iter().enumerate() {
             if !name.is_empty() {
                 ui.add_space(6.0);
@@ -2250,10 +2274,10 @@ impl TimegrapherApp {
             if folded[g] {
                 self.folded_group(ui, name, hint, panes);
             } else {
-                self.group_icons(ui, name, hint, panes);
+                stand_w += self.group_icons(ui, name, hint, panes);
             }
         }
-        folded[1..groups.len()].iter().all(|&f| f)
+        (folded[1..groups.len()].iter().all(|&f| f), stand_w)
     }
 
     /// A group of pane icons folded into a menu under its `name`, the
@@ -2293,8 +2317,9 @@ impl TimegrapherApp {
     }
 
     /// A group of pane icons under its `name`, each showing or hiding its
-    /// pane.
-    fn group_icons(&mut self, ui: &mut egui::Ui, name: &str, hint: &str, panes: &[Pane]) {
+    /// pane. Returns the Stand icon's room, none where it has none.
+    fn group_icons(&mut self, ui: &mut egui::Ui, name: &str, hint: &str, panes: &[Pane]) -> f32 {
+        let mut stand_w = 0.0;
         let pal = theme::pal(ui);
         if !name.is_empty() {
             ui.label(RichText::new(name).small().color(pal.text_tertiary))
@@ -2303,13 +2328,27 @@ impl TimegrapherApp {
         for &pane in panes {
             let on = pane_visible(&self.bench.panes_view.panes.tiles, pane);
             let icon = pane_icon(pane);
-            if theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
-                .on_hover_text(format!("{}: {}", pane.title(), pane.hint()))
-                .clicked()
-            {
+            // Greyed as View > Stand is: only while hidden, so a pane left
+            // open when its stand is unpaired can still be hidden (Hugh 211
+            // and Vernon 387 on #3345).
+            let greyed = pane == Pane::Stand && !self.menu_enabled(menus::MenuCommand::Pane(pane));
+            let from = ui.cursor().min.x;
+            let clicked = ui
+                .add_enabled_ui(!greyed, |ui| {
+                    theme::icon_toggle_off(ui, icon, on, pal.accent, pal.text_secondary)
+                        .on_hover_text(format!("{}: {}", pane.title(), pane.hint()))
+                        .on_disabled_hover_text(stand_pane::PANE_OFF)
+                        .clicked()
+                })
+                .inner;
+            if pane == Pane::Stand {
+                stand_w = ui.cursor().min.x - from;
+            }
+            if clicked {
                 self.show_pane(pane, !on);
             }
         }
+        stand_w
     }
 
     // Each part the readings rest on is set here, and only here, so every

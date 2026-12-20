@@ -636,6 +636,51 @@ fn two_tabs_never_read_the_same() {
     }
 }
 
+/// The tab row folds in one direction as the window widens (#3354):
+/// three stations, each on show in turn, 800 to 1000 wide in 2 pt
+/// steps. No tab reads less than "Stat… 1" (no "… 1"), no fewer tabs
+/// are drawn at a wider window, and while the same number are drawn
+/// the tab on show never reads fewer letters of its name. Where three
+/// tabs would only fit as "… 1", one folds into "+".
+#[test]
+fn a_tab_keeps_four_letters_and_more_as_the_window_widens() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    // The letters of a tab's name before its number: "Stat… 1" has 4.
+    let letters = |t: &str| {
+        t.rsplit_once(' ')
+            .map_or(0, |(h, _)| h.trim_end_matches('…').chars().count())
+    };
+    for shown in 0..3 {
+        app.tab_pressed(tabs::TabPress::Bench(shown));
+        let on_show = format!(" {}", shown + 1);
+        let mut was: Option<(usize, usize, f32)> = None;
+        for step in 0..=100 {
+            let wide = 800.0 + 2.0 * step as f32;
+            let (row, _) = top_row(&mut app, wide);
+            let texts = tab_texts(&app, &row);
+            for t in &texts {
+                assert!(!t.starts_with('…'), "{t} at {wide}: {texts:?}");
+                assert!(letters(t) >= 4, "{t} at {wide}: {texts:?}");
+            }
+            let t = texts
+                .iter()
+                .find(|t| t.ends_with(&on_show))
+                .unwrap_or_else(|| panic!("the tab on show at {wide}: {texts:?}"));
+            let now = (texts.len(), letters(t), wide);
+            if let Some((tabs, read, at)) = was {
+                assert!(now.0 >= tabs, "{texts:?} at {wide}: {tabs} tabs at {at}");
+                assert!(
+                    now.0 > tabs || now.1 >= read,
+                    "{t} at {wide} reads less than {read} letters at {at}"
+                );
+            }
+            was = Some(now);
+        }
+    }
+}
+
 /// A name is cut keeping its last word whole, down to "… {last word}";
 /// one of one word is not cut.
 #[test]
@@ -806,4 +851,78 @@ fn the_tab_row_budgets_each_stations_icon() {
     let texts = tab_texts(&app, &row.0);
     assert_eq!(texts.len(), 3, "{:?}", row.0);
     assert!(texts.iter().all(|t| t.contains('…')), "{texts:?}");
+}
+
+/// The Stand icon leaves the bar at a width where, with it, any tab on
+/// show would read less than its whole name (Hugh 211, Vernon 387 on
+/// #3345). Decided by the width and every name, never by the station on
+/// show or its stand, so switching never moves the bar.
+#[test]
+fn the_stand_icon_leaves_the_bar_before_a_tab_name_is_cut() {
+    let ctx = themed();
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    app.show_bench(0);
+    app.station_mut().stand = Some(crate::app::stand_row::tests::sim_stand(1));
+    let on = |ctx: &egui::Context| TimegrapherApp::stand_on_bar(ctx);
+    // 800: the tab on show whole beside "+ 2", as on main, and no icon.
+    let row = top_row_in(&ctx, &mut app, 800.0);
+    fits(&row, 800.0);
+    assert_eq!(tab_texts(&app, &row.0), ["Station 1"]);
+    assert!(row.0.iter().any(|(t, _)| t == "+ 2"), "{:?}", row.0);
+    assert!(!on(&ctx));
+    // At 1000 three names are whole only without it, as on main.
+    let row = top_row_in(&ctx, &mut app, 1000.0);
+    assert_eq!(
+        tab_texts(&app, &row.0),
+        ["Station 1", "Station 2", "Station 3"]
+    );
+    assert!(!on(&ctx));
+    for w in [1024.0, 2560.0] {
+        top_row_in(&ctx, &mut app, w);
+        assert!(on(&ctx), "at {w}");
+    }
+    // A station with a stand and one without: the same bar.
+    for w in [800.0, 1000.0] {
+        app.show_bench(0);
+        let a = top_row_in(&ctx, &mut app, w);
+        let was = on(&ctx);
+        app.show_bench(1);
+        assert!(app.stand_pane_off());
+        let b = top_row_in(&ctx, &mut app, w);
+        assert_eq!(a.1, b.1, "the gear moved at {w}");
+        assert_eq!(was, on(&ctx), "at {w}");
+    }
+    // The narrowest width keeping the icon, with each station on show.
+    let leaves = |app: &mut TimegrapherApp| -> Vec<u32> {
+        (0..3)
+            .map(|i| {
+                app.show_bench(i);
+                let w = (800..1100)
+                    .step_by(2)
+                    .find(|&w| {
+                        top_row_in(&ctx, app, w as f32);
+                        on(&ctx)
+                    })
+                    .expect("on the bar by 1100");
+                // There, beside the icon, the tab on show is whole
+                // (Vernon 387 on #3345).
+                let row = top_row_in(&ctx, app, w as f32);
+                let name = app.tab_name(i);
+                assert!(
+                    row.0.iter().any(|(t, _)| *t == name),
+                    "{name} at {w}: {:?}",
+                    row.0
+                );
+                w
+            })
+            .collect()
+    };
+    let short = leaves(&mut app);
+    assert!(short.iter().all(|&w| w == short[0]), "{short:?}");
+    app.stations[2].name = "Bench by the window".into();
+    let long = leaves(&mut app);
+    assert!(long.iter().all(|&w| w == long[0]), "{long:?}");
+    assert!(long[0] > short[0], "{short:?} {long:?}");
 }
