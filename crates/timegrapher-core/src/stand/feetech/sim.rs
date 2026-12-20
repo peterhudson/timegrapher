@@ -103,6 +103,13 @@ pub(crate) struct SimServo {
     block: Option<u16>,
 }
 
+/// A simulated servo's firmware and servo versions, as it reports them.
+pub(crate) const SIM_FIRMWARE: (u8, u8) = (3, 10);
+pub(crate) const SIM_SERVO: (u8, u8) = (9, 3);
+/// A simulated servo's supply, 0.1 V, and its temperature, °C.
+pub(crate) const SIM_VOLTAGE_DV: u8 = 74;
+pub(crate) const SIM_TEMPERATURE_C: u8 = 25;
+
 /// Phase bit 3 (the ST table, section 2.4): a speed of 0 is the top speed.
 const ZERO_IS_TOP: u8 = 0x08;
 
@@ -131,6 +138,22 @@ impl SimServo {
             block: None,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
+        // What it reports of itself (Stand pane Details, #3342): made-up
+        // values of the kind an STS3215 gives, so a walk shows each one.
+        for (r, v) in [
+            (register::FIRMWARE_MAJOR, SIM_FIRMWARE.0),
+            (register::FIRMWARE_MAJOR + 1, SIM_FIRMWARE.1),
+            (register::SERVO_MAJOR, SIM_SERVO.0),
+            (register::SERVO_MAJOR + 1, SIM_SERVO.1),
+            (register::MAX_TEMPERATURE, 70),
+            (register::MIN_VOLTAGE, 40),
+            (register::MAX_VOLTAGE, 80),
+            (register::PRESENT_VOLTAGE, SIM_VOLTAGE_DV),
+            (register::PRESENT_TEMPERATURE, SIM_TEMPERATURE_C),
+        ] {
+            servo.registers[usize::from(r)] = v;
+        }
+        servo.set_word(register::MAX_TORQUE, 1000);
         servo.set_word(register::PRESENT_POSITION, position);
         servo.set_word(register::GOAL_POSITION, position);
         servo
@@ -423,6 +446,17 @@ impl SimBus {
     pub(crate) fn set_phase(&mut self, id: u8, phase: u8) {
         if let Some(s) = self.servo_mut(id) {
             s.registers[usize::from(register::PHASE)] = phase;
+        }
+    }
+
+    /// Write `bytes` into the registers of the servo now on `id` from
+    /// `address`, as the servo itself would set them (its present load,
+    /// current, speed), not as a command: nothing else follows.
+    #[cfg(test)]
+    pub(crate) fn set_registers(&mut self, id: u8, address: u8, bytes: &[u8]) {
+        if let Some(s) = self.servo_mut(id) {
+            let a = usize::from(address);
+            s.registers[a..a + bytes.len()].copy_from_slice(bytes);
         }
     }
 

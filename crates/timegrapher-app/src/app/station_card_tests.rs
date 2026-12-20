@@ -416,30 +416,98 @@ fn a_station_left_empty_keeps_its_number_when_one_before_it_goes() {
     assert_eq!(app.station_title(1), "Station 3");
 }
 
+/// The accent and the tertiary text colour.
+fn accent_and_grey() -> (egui::Color32, egui::Color32) {
+    let mut pal = None;
+    let _ = themed().run(Default::default(), |ctx| {
+        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| {
+            pal = Some((theme::pal(ui).accent, theme::pal(ui).text_tertiary));
+        });
+    });
+    pal.unwrap()
+}
+
+/// Three frames of the Settings window, `w` by `h`, seconds apart, so the
+/// sheet has faded in and draws its own colours; the last's output.
+fn faded_in(app: &mut TimegrapherApp, ctx: &egui::Context, (w, h): (f32, f32)) -> egui::FullOutput {
+    let mut out = None;
+    let now = ctx.input(|i| i.time);
+    for t in 1..4 {
+        let input = egui::RawInput {
+            time: Some(now + f64::from(t)),
+            ..sized(w, h, vec![])
+        };
+        out = Some(ctx.run(input, |ctx| app.settings_window(ctx)));
+    }
+    out.unwrap()
+}
+
+/// Every headphones button drawn lit: a 22 by 20 pt rect filled in the
+/// accent.
+fn lit_buttons(out: &egui::FullOutput, accent: egui::Color32) -> Vec<egui::Rect> {
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r)
+                if r.fill == accent && r.rect.size() == Vec2::new(EARS_W, EARS_H) =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Card `k`'s headphones button, from the lit one on card `lit_on`: the
+/// same place on each card, a card's state words marking where it is.
+fn button_on(out: &egui::FullOutput, lit: egui::Rect, lit_on: usize, k: usize) -> egui::Rect {
+    let state = placed(out, "Not listening");
+    lit.translate(Vec2::new(state[k].left() - state[lit_on].left(), 0.0))
+}
+
 /// Opening Stations selects the card of the station whose tab is on
 /// show; a click on another card selects that one; leaving lets the
-/// selection go (#3258).
+/// selection go (#3258). The selected card shows it by its lit
+/// headphones button alone: no card has an outline (#3341).
 #[test]
 fn the_selected_card_starts_on_the_tab_on_show_and_follows_a_click() {
     let ctx = themed();
+    let (accent, _) = accent_and_grey();
     let mut app = three();
     app.add_station();
     assert_eq!(app.add_bench(1), Some(1));
     app.show_bench(1);
     app.settings_tab = Some(Tab::Stations);
+    app.bench.recording.hearing.on = true;
     let size = (2560.0, 1440.0);
-    let out = settled(&mut app, &ctx, size.0, size.1);
+    let out = faded_in(&mut app, &ctx, size);
     assert_eq!(app.selected_card(), Some(1));
-    // Its headphones mark shows on the selected card alone.
     let state = placed(&out, "Not listening");
-    let mark = |s: egui::Rect| egui::pos2(s.right() + 8.0 + 7.0, s.center().y);
-    let text = painted_text(&hovered(&mut app, mark(state[1]), size));
+    // Lit on the selected card alone, in its header's top row, right of
+    // its state words.
+    let lit = lit_buttons(&out, accent);
+    assert_eq!(lit.len(), 1, "{lit:?}");
+    let pitch = state[1].left() - state[0].left();
+    assert!(lit[0].left() > state[1].right() && lit[0].bottom() < state[1].top());
+    assert!(
+        lit[0].right() < state[1].left() + pitch,
+        "{lit:?} {state:?}"
+    );
+    // No outline: nothing stroked in the accent round a card.
+    let outlines = (out.shapes.iter())
+        .filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.color == accent && r.stroke.width > 0.0))
+        .count();
+    assert_eq!(outlines, 0);
+    let text = painted_text(&hovered(&mut app, lit[0].center(), size));
+    assert!(text.contains(HEADPHONES_ON_HINT), "{text}");
+    let dim = button_on(&out, lit[0], 1, 0);
+    let text = painted_text(&hovered(&mut app, dim.center(), size));
     assert!(text.contains(HEADPHONES_OFF_HINT), "{text}");
-    let text = painted_text(&hovered(&mut app, mark(state[0]), size));
-    assert!(!text.contains(HEADPHONES_OFF_HINT), "{text}");
-    // A click on Station 1's card's words selects it.
+    // A click on Station 1's card's words selects it, and lights its
+    // button.
     click(&mut app, &ctx, state[0].center(), size);
     assert_eq!(app.selected_card(), Some(0));
+    let out = faded_in(&mut app, &ctx, size);
+    assert_eq!(lit_buttons(&out, accent), [dim]);
     app.settings_tab = None;
     settled(&mut app, &ctx, size.0, size.1);
     assert_eq!(app.selected_card(), None);
@@ -449,32 +517,81 @@ fn the_selected_card_starts_on_the_tab_on_show_and_follows_a_click() {
     assert_eq!(app.selected_card(), Some(1));
 }
 
-/// The selected card's headphones mark switches the headphones, its
-/// hover saying which way; greyed on a station with no microphone
-/// (#3258).
+/// A dim headphones button selects its card and hears it, the
+/// headphones on or not; the lit one stops them (#3341).
 #[test]
-fn the_selected_cards_headphones_mark_switches_the_headphones() {
+fn a_cards_headphones_button_hears_it_and_the_lit_one_stops() {
     let ctx = themed();
+    let (accent, _) = accent_and_grey();
     let mut app = three();
+    app.add_station();
+    app.bench.recording.hearing.on = true;
     let size = (2560.0, 1440.0);
-    let out = settled(&mut app, &ctx, size.0, size.1);
-    let s = placed(&out, "Not listening")[0];
-    let mark = egui::pos2(s.right() + 8.0 + 7.0, s.center().y);
-    click(&mut app, &ctx, mark, size);
+    let out = faded_in(&mut app, &ctx, size);
+    assert_eq!(app.selected_card(), Some(0));
+    let lit = lit_buttons(&out, accent)[0];
+    let second = button_on(&out, lit, 0, 1);
+    // On: a click on Station 2's dim button moves the headphones there.
+    click(&mut app, &ctx, second.center(), size);
+    assert_eq!(app.selected_card(), Some(1));
     assert!(app.bench.recording.hearing.on);
-    let text = painted_text(&hovered(&mut app, mark, size));
-    assert!(text.contains(HEADPHONES_ON_HINT), "{text}");
-    click(&mut app, &ctx, mark, size);
+    // Its button, now lit, stops them; the card stays selected.
+    click(&mut app, &ctx, second.center(), size);
+    assert_eq!(app.selected_card(), Some(1));
     assert!(!app.bench.recording.hearing.on);
-    // No microphone: greyed, and a click does nothing.
+    let out = faded_in(&mut app, &ctx, size);
+    assert!(lit_buttons(&out, accent).is_empty(), "none lit while off");
+    let text = painted_text(&hovered(&mut app, second.center(), size));
+    assert!(text.contains(HEADPHONES_OFF_HINT), "{text}");
+    // Off: a click on Station 1's dim button selects it and hears it.
+    click(&mut app, &ctx, lit.center(), size);
+    assert_eq!(app.selected_card(), Some(0));
+    assert!(app.bench.recording.hearing.on);
+}
+
+/// On a station with no microphone the button is greyed, never lit, and
+/// a click on it only selects the card (#3258, #3341).
+#[test]
+fn the_headphones_button_is_greyed_on_a_station_with_no_microphone() {
+    let ctx = themed();
+    let (accent, grey) = accent_and_grey();
+    let mut app = three();
+    app.bench.recording.hearing.on = true;
+    let size = (2560.0, 1440.0);
+    let out = faded_in(&mut app, &ctx, size);
+    let button = lit_buttons(&out, accent)[0];
+    let glyph = egui::Rect::from_center_size(button.center(), Vec2::splat(18.0));
+    let on = inks(&out, glyph);
+    assert!(on.contains(&egui::Color32::WHITE), "{on:?}");
     app.bench.recording.device = None;
-    click(&mut app, &ctx, mark, size);
-    assert!(!app.bench.recording.hearing.on);
-    let text = painted_text(&hovered(&mut app, mark, size));
+    let out = faded_in(&mut app, &ctx, size);
+    assert!(lit_buttons(&out, accent).is_empty());
+    let off = inks(&out, glyph);
+    assert!(!off.is_empty() && off.iter().all(|&c| c == grey), "{off:?}");
+    click(&mut app, &ctx, button.center(), size);
+    assert!(
+        app.bench.recording.hearing.on,
+        "a click does nothing to them"
+    );
+    let text = painted_text(&hovered(&mut app, button.center(), size));
     assert!(
         text.contains("Choose this station's microphone first"),
         "{text}"
     );
+    // Station 1 selected, Station 2 with no microphone: a click on
+    // Station 2's greyed button selects its card, and with the
+    // headphones off leaves them off, nothing to hear (Vernon 385).
+    let mut app = three();
+    app.add_station();
+    app.stations[1].mic = None;
+    app.bench.recording.hearing.on = true;
+    let out = faded_in(&mut app, &ctx, size);
+    assert_eq!(app.selected_card(), Some(0));
+    let second = button_on(&out, lit_buttons(&out, accent)[0], 0, 1);
+    app.bench.recording.hearing.on = false;
+    click(&mut app, &ctx, second.center(), size);
+    assert_eq!(app.selected_card(), Some(1));
+    assert!(!app.bench.recording.hearing.on);
 }
 
 /// The colours drawn in the square `r`, text left out.
@@ -494,48 +611,6 @@ fn inks(out: &egui::FullOutput, r: egui::Rect) -> Vec<egui::Color32> {
             _ => None,
         })
         .collect()
-}
-
-/// The headphones mark is the accent while the headphones are on, and
-/// stays grey, headphones on or not, on a station with no microphone
-/// (#3258, Vernon 352's M7).
-#[test]
-fn the_headphones_mark_is_greyed_on_a_station_with_no_microphone() {
-    let ctx = themed();
-    let mut pal = None;
-    let _ = themed().run(Default::default(), |ctx| {
-        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| {
-            pal = Some((theme::pal(ui).accent, theme::pal(ui).text_tertiary));
-        });
-    });
-    let (accent, grey) = pal.unwrap();
-    let mut app = three();
-    app.bench.recording.hearing.on = true;
-    let size = (2560.0, 1440.0);
-    // Seconds on, so the sheet has faded in and draws its own colours.
-    let shown = |app: &mut TimegrapherApp| {
-        let mut out = None;
-        for t in 0..3 {
-            let input = egui::RawInput {
-                time: Some(f64::from(t)),
-                ..sized(size.0, size.1, vec![])
-            };
-            out = Some(ctx.run(input, |ctx| app.settings_window(ctx)));
-        }
-        out.unwrap()
-    };
-    let out = shown(&mut app);
-    let s = placed(&out, "Not listening")[0];
-    let mark = egui::Rect::from_center_size(
-        egui::pos2(s.right() + 8.0 + 7.0, s.center().y),
-        Vec2::splat(18.0),
-    );
-    let on = inks(&out, mark);
-    assert!(!on.is_empty() && on.iter().all(|&c| c == accent), "{on:?}");
-    app.bench.recording.device = None;
-    let out = shown(&mut app);
-    let off = inks(&out, mark);
-    assert!(!off.is_empty() && off.iter().all(|&c| c == grey), "{off:?}");
 }
 
 /// A press on something drawn over a card, such as another card's menu,

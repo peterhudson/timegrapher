@@ -117,8 +117,9 @@ impl TimegrapherApp {
             // leave their room, so the gear stays where it is.
             // Icons fold before names are cut: the tab row leaves the room
             // the row takes with every group folded.
-            if self.pane_icons(ui, self.watches_view.view == View::Bench) {
-                Self::tab_row_rest(ui, from);
+            let (all_folded, stand_w) = self.pane_icons(ui, self.watches_view.view == View::Bench);
+            if all_folded {
+                Self::tab_row_rest(ui, from, stand_w);
             }
         });
     }
@@ -144,9 +145,13 @@ impl TimegrapherApp {
             // afresh there.
             MenuCommand::NewSession => self.bench.recording.live.is_some() && !self.bench.take_only,
             MenuCommand::RemoveMasks => !self.bench.take.masked.is_empty(),
-            // Greyed for a station with no servo stand (#3286).
+            // Greyed for a station with no servo stand (#3286), unless
+            // its pane still shows, so it can be hidden (Vernon 387 on
+            // #3345). The bar's icon follows this.
             MenuCommand::Pane(Pane::Stand) => {
-                self.watches_view.view == View::Bench && !self.stand_pane_off()
+                self.watches_view.view == View::Bench
+                    && (!self.stand_pane_off()
+                        || pane_visible(&self.bench.panes_view.panes.tiles, Pane::Stand))
             }
             // The panes are the Bench's: dimmed in Watches.
             MenuCommand::Readings
@@ -445,7 +450,7 @@ impl TimegrapherApp {
              click; off, the cards are pinned open in the layout",
         );
         // In the icon bar's order: its panes, Analysis, then Tests.
-        for pane in Pane::CORE.into_iter().chain([Pane::Stand]) {
+        for pane in Pane::CORE {
             item(self, ui, MenuCommand::Pane(pane), pane.title(), pane.hint());
         }
         ui.menu_button("Analysis", |ui| {

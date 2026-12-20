@@ -456,9 +456,11 @@ pub(crate) struct Angles {
 /// the watch in `p`, best first; each is taken round the turn into the
 /// limits later. Upright, the rotation that brings `p`'s hour to the top
 /// from 6 Down. Lying, the watch is laid from an upright where its 12–6 line,
-/// the tilt axis, is level: from 3 Down by tilting + for dial up or − for
-/// dial down, else from 9 Down with the tilt reversed, since turned half
-/// round the same tilt faces the other way (math ruling on #3030).
+/// the tilt axis, is level, best by tilting − (clamp away from you): dial
+/// up from 9 Down and dial down from 3 Down, the ways that hold the watch
+/// furthest from the rotation servo (#3338). Else the other upright with
+/// the tilt reversed, since turned half round the same tilt faces the
+/// other way (math ruling on #3030).
 pub(crate) fn ways(p: Position) -> Vec<Angles> {
     // Typed angles are held as typed, the one way (#3062, A1d2): never
     // taken for lying flat because they have no hour at the top.
@@ -472,13 +474,17 @@ pub(crate) fn ways(p: Position) -> Vec<Angles> {
     match p.top_deg() {
         Some(top) => vec![upright(top)],
         None => {
-            let up = if p == Position::CH { 90.0 } else { -90.0 };
             // 3 Down is 9H (9 at the top), 9 Down is 3H; both upright, tilt 0.
+            let (best, other) = if p == Position::CH {
+                (Position::H3, Position::H9)
+            } else {
+                (Position::H9, Position::H3)
+            };
             let lay = |from: Position, tilt_deg: f64| Angles {
                 tilt_deg,
                 ..ways(from)[0]
             };
-            vec![lay(Position::H9, up), lay(Position::H3, -up)]
+            vec![lay(best, -90.0), lay(other, 90.0)]
         }
     }
 }

@@ -735,6 +735,8 @@ mod tests {
     /// #3240).
     #[test]
     fn a_swatch_picks_the_colour_on_its_stations_card() {
+        // A swatch's least circle: the picked one's fill.
+        const SWATCH_LEAST_R: f32 = SWATCH / 2.0 - SWATCH_RING * 2.0;
         let ctx = themed();
         let mut app = three();
         app.bench.recording.device = Some("coreaudio:a".into());
@@ -759,7 +761,13 @@ mod tests {
             .expect("Station 2's name");
         let mut swatches: Vec<egui::Pos2> = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Circle(s) if (s.center.y - name).abs() < 30.0 => Some(s.center),
+                // A swatch's own circles, not a glyph's small ones such as
+                // the headphones button's beside them (#3341).
+                egui::Shape::Circle(s)
+                    if (s.center.y - name).abs() < 30.0 && s.radius >= SWATCH_LEAST_R =>
+                {
+                    Some(s.center)
+                }
                 _ => None,
             })
             .collect();
