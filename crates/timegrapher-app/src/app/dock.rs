@@ -52,7 +52,17 @@ impl TimegrapherApp {
 /// What the status line says when a tab's × hides its pane: the View menu
 /// is on the bar at every width, its icon not always (#3367).
 pub(super) fn hid_note(pane: Pane) -> String {
-    format!("Hid {0}. View › {0} brings it back.", pane.title())
+    format!("Hid {}. {} brings it back.", pane.title(), view_path(pane))
+}
+
+/// Where the View menu lists a pane, as the menu nests it: the Analysis
+/// panes under their own submenu.
+fn view_path(pane: Pane) -> String {
+    if Pane::ANALYSIS.contains(&pane) {
+        format!("View › Analysis › {}", pane.title())
+    } else {
+        format!("View › {}", pane.title())
+    }
 }
 
 /// A tab row holding a row of panes, or tabs of its own, mended to the
@@ -448,8 +458,8 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         };
         button_response.on_hover_text(format!(
             "Drag a tab to move the pane, or beside another to show both. The × hides it; \
-             View › {} brings it back.",
-            p.title()
+             {} brings it back.",
+            view_path(*p)
         ))
     }
 
@@ -837,6 +847,17 @@ mod hid_note_tests {
         app.show_pane(Pane::Isochronism, true);
         app.run_menu_command(&egui::Context::default(), menus::MenuCommand::ResetPanes);
         assert_eq!(note(&app), Some(NOTE));
+    }
+
+    /// An Analysis pane's note follows the View menu into its submenu.
+    #[test]
+    fn an_analysis_panes_note_names_the_analysis_submenu() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        closed(&mut app, Pane::Isochronism);
+        assert_eq!(
+            note(&app),
+            Some("Hid Isochronism. View › Analysis › Isochronism brings it back.")
+        );
     }
 
     /// Reset Panes shows a pane hidden by its ×, and its note goes.
