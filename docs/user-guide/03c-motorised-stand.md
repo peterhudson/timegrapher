@@ -216,7 +216,7 @@ Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
 E-STOP**. Under it, the red **Stop  Esc** (the E-STOP, as Esc; while
-held, **Held · All Clear…**) and **Set Up…**, then the line "Real stand
+held, **All Clear…**) and **Set Up…**, then the line "Real stand
 looks different? Stop, then Set Up again." Drag the drawing to turn the
 view; double-click for the front.
 
@@ -229,7 +229,7 @@ station with no servo stand its icon and its View menu item are greyed
 **Esc**, anywhere in the app, is the E-STOP: every stand on every
 station stops where it is and stays held. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
-red **Held · All Clear…** button, for **All Clear**. Untick any stand to
+red **All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
 its test goes on. A position held part way through measuring settles,
 then measures the time it had left, so it still gets its whole time.

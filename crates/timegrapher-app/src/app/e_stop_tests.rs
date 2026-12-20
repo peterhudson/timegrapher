@@ -1304,3 +1304,93 @@ fn a_stopped_take_moved_back_into_a_turn_says_masked() {
     }
     OPENER.with(|o| *o.borrow_mut() = None);
 }
+
+/// #3359 (Hugh 211): turning, the card's red button reads Stop Esc;
+/// held, All Clear…; each on one line, whole, inside the same rect, at
+/// 800, 1000 and 2560 wide.
+#[test]
+fn the_cards_red_button_keeps_one_line_and_one_width() {
+    for (w, h) in [(800.0, 820.0), (1000.0, 820.0), (2560.0, 1440.0)] {
+        let stop = Arc::new(AtomicBool::new(false));
+        let log = Log::default();
+        {
+            let (log, stop) = (Arc::clone(&log), Arc::clone(&stop));
+            OPENER.with(|o| {
+                *o.borrow_mut() = Some(Arc::new(move || {
+                    Ok(Box::new(Slow {
+                        log: Arc::clone(&log),
+                        stop: Arc::clone(&stop),
+                        first: true,
+                        unread: None,
+                        unconfirmed: false,
+                    }) as Box<dyn Drive>)
+                }))
+            });
+        }
+        let (mut app, _gone) = listening(&format!("width-{w}"));
+        app.stands.lister = |ids| {
+            (ids.iter())
+                .map(|id| timegrapher_core::stand::pairing::FoundStand {
+                    id: id.clone(),
+                    name: "Stand A".into(),
+                    detail: String::new(),
+                    set_up: true,
+                })
+                .collect()
+        };
+        let was = app.shown_position();
+        let to = Position::TEN.into_iter().find(|p| *p != was).unwrap();
+        app.pick_position(to);
+        wait("the stand never began", || {
+            app.follow_card_turn();
+            !log.lock().unwrap().is_empty()
+        });
+        let ctx = themed();
+        let turning = red_button(&mut app, &ctx, (w, h), super::position_card::STOP_BUTTON);
+        press_esc(&mut app);
+        stop.store(true, Ordering::Relaxed);
+        let held = red_button(&mut app, &ctx, (w, h), HELD_BUTTON);
+        assert_eq!(turning.width(), held.width(), "at {w}");
+    }
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// The red button drawn around `label` in the whole window at `size`,
+/// after checking the label is laid out whole on one line inside it.
+fn red_button(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    size: (f32, f32),
+    label: &str,
+) -> egui::Rect {
+    let mut out = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(size.0, size.1),
+            )),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+    }
+    let shapes = out.unwrap().shapes;
+    let text = (shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {label} at {}", size.0));
+    let rows = &text.galley.rows;
+    assert_eq!(rows.len(), 1, "{label} wraps at {}", size.0);
+    let glyphs: String = rows[0].glyphs.iter().map(|g| g.chr).collect();
+    assert_eq!(glyphs, label, "{label} cut at {}", size.0);
+    let bounds = text.galley.rect.translate(text.pos.to_vec2());
+    let red = theme::palette(ctx.style().visuals.dark_mode).bad;
+    (shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.fill == red && r.rect.contains_rect(bounds) => Some(r.rect),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{label} outside its red rect at {}", size.0))
+}

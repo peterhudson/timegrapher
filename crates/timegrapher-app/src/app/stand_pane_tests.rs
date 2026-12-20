@@ -218,7 +218,7 @@ fn the_e_stop_is_said_on_the_card_and_in_the_pane() {
     );
     assert_eq!(app.position_sub_line().as_deref(), Some("Held by E-STOP"));
     let texts = pane_texts(&mut app, &ctx, 1000.0, 400.0);
-    for want in ["Held by E-STOP", "Held · All Clear…"] {
+    for want in ["Held by E-STOP", "All Clear…"] {
         assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
     }
     assert!(!texts.iter().any(|t| t == "Stop  Esc"), "{texts:?}");

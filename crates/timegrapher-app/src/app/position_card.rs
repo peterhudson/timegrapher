@@ -340,11 +340,10 @@ impl TimegrapherApp {
     /// the position can't be set, it only names it.
     /// The red Stop Esc button in `rect`: the E-STOP, as Esc is.
     pub(super) fn stop_button(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let pal = theme::pal(ui);
-        let button = egui::Button::new(RichText::new(STOP_BUTTON).color(egui::Color32::WHITE))
-            .fill(pal.bad)
-            .corner_radius(theme::CONTROL_RADIUS);
-        if ui.put(rect, button).on_hover_text(STOP_HINT).clicked() {
+        if red_button(ui, rect, STOP_BUTTON)
+            .on_hover_text(STOP_HINT)
+            .clicked()
+        {
             self.stop_pressed();
         }
     }
@@ -434,6 +433,25 @@ impl TimegrapherApp {
 /// The Current Position card's caption and its "?" in a title row.
 /// The compact card's caption in `rect`, with its help at the right: no
 /// 6 | 10 there, the pop-up offers what the full card's switch set.
+/// Least room each side of the red button's words: the rect is the
+/// controls row's, so padding only takes room from the words (#3359).
+const RED_PAD: f32 = 4.0;
+
+/// The card's red button, Stop Esc or All Clear…, filling `rect`: one
+/// line, cut rather than wrapped where a longer translation won't fit.
+pub(super) fn red_button(ui: &mut egui::Ui, rect: egui::Rect, words: &str) -> egui::Response {
+    let pal = theme::pal(ui);
+    let button = egui::Button::new(RichText::new(words).color(Color32::WHITE))
+        .wrap_mode(egui::TextWrapMode::Truncate)
+        .fill(pal.bad)
+        .corner_radius(theme::CONTROL_RADIUS);
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = RED_PAD;
+        ui.put(rect, button)
+    })
+    .inner
+}
+
 fn compact_caption(ui: &mut egui::Ui, rect: egui::Rect, caption: &str) {
     caption_row(ui, rect, caption, |_| {});
 }
