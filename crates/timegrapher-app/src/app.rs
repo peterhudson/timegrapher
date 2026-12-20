@@ -108,6 +108,7 @@ use readouts::caveat_facts;
 mod redraw;
 mod scope_panes;
 mod session_marks;
+mod settings_cards;
 mod settings_general;
 mod settings_pane;
 mod settings_previews;
