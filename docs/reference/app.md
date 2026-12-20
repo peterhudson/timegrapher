@@ -57,9 +57,9 @@ tab of its own.") lists three groups, a separator between each:
 3. **Open a Take From a Folder…**: the same dialog as before, starting in
    the Watches folder.
 
-In a narrow window the tab names are cut, keeping their last word ("Sta…
-2"; the hover names the station in full), and tabs past the room are
-listed first in **+**, which then shows how many ("+ 2"); the tab on
+In a narrow window the tab names are cut, keeping their last word and
+at least four letters before it ("Stat… 2"; the hover names the station
+in full), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
 show always stays on the row.
 
 A take picked in **+**, or with **Open in a New Tab** in Watches, opens
@@ -102,7 +102,8 @@ The icons come in groups: the core panes first (the Paper
 Strip, the Tick Tock Profile, the Scope and the Stand, its icon greyed
 with "Only for a station with a servo stand" on a station with none,
 #3336; left off the bar at a window width where, with it there, any
-tab on show would read less than its whole name, decided the same
+tab on show would read less than its whole name or a tab would move
+into **+** (#3354), decided the same
 whichever tab is on show, and then reached from View),
 which never fold, then **Analysis** (Charts,
 Distributions, the Steadiness views and Isochronism) and **Tests** (the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test), each
@@ -203,7 +204,7 @@ cycled Power Reserve Test's visit, is held: its step says **Held by
 E-STOP**.
 The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
 and a held station's card says **Held by E-STOP**, its buttons replaced
-by a red **Held · All Clear…**; either opens **All Clear**: a row per held
+by a red **All Clear…**; either opens **All Clear**: a row per held
 station, ticked, with where its stand is and what resumes. A stand that
 couldn't be read back is **Not known**, can't be ticked, and offers
 **Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's

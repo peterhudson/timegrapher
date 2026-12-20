@@ -333,22 +333,21 @@ impl TimegrapherApp {
         }
     }
 
+    /// The red Stop Esc button in `rect`: the E-STOP, as Esc is.
+    pub(super) fn stop_button(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        if red_button(ui, rect, STOP_BUTTON)
+            .on_hover_text(STOP_HINT)
+            .clicked()
+        {
+            self.stop_pressed();
+        }
+    }
+
     /// The picker in `row`: ‹, the name with its menu of the six or ten,
     /// and ›; on a compact card the menu alone. While the cursor is out,
     /// it names the cursor's pick in the accent, outlined, with a bar
     /// filling over the wait, and flashes once the pick is close. Where
     /// the position can't be set, it only names it.
-    /// The red Stop Esc button in `rect`: the E-STOP, as Esc is.
-    pub(super) fn stop_button(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let pal = theme::pal(ui);
-        let button = egui::Button::new(RichText::new(STOP_BUTTON).color(egui::Color32::WHITE))
-            .fill(pal.bad)
-            .corner_radius(theme::CONTROL_RADIUS);
-        if ui.put(rect, button).on_hover_text(STOP_HINT).clicked() {
-            self.stop_pressed();
-        }
-    }
-
     fn position_picker(&mut self, ui: &mut egui::Ui, row: egui::Rect, compact: bool, settle: &str) {
         let pal = theme::pal(ui);
         let here = self.shown_position();
@@ -429,6 +428,25 @@ impl TimegrapherApp {
             }
         }
     }
+}
+
+/// Least room each side of the red button's words: the rect is the
+/// controls row's, so padding only takes room from the words (#3359).
+const RED_PAD: f32 = 4.0;
+
+/// The card's red button, Stop Esc or All Clear…, filling `rect`: one
+/// line, cut rather than wrapped where a longer translation won't fit.
+pub(super) fn red_button(ui: &mut egui::Ui, rect: egui::Rect, words: &str) -> egui::Response {
+    let pal = theme::pal(ui);
+    let button = egui::Button::new(RichText::new(words).color(Color32::WHITE))
+        .wrap_mode(egui::TextWrapMode::Truncate)
+        .fill(pal.bad)
+        .corner_radius(theme::CONTROL_RADIUS);
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = RED_PAD;
+        ui.put(rect, button)
+    })
+    .inner
 }
 
 /// The Current Position card's caption and its "?" in a title row.
