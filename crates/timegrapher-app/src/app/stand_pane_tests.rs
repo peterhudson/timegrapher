@@ -659,6 +659,27 @@ fn details_read_only_when_opened_and_stay_open() {
     for (_, value) in servo.facts() {
         assert!(has(&texts, &value), "{value}: {texts:?}");
     }
+    // Each servo in its role's column, Rotation first: its angle as read
+    // and its limits (Vernon 395 on #3364).
+    let x = |what: &str| {
+        (texts.iter().find(|t| t.0 == what))
+            .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+            .1
+            .x
+    };
+    assert!(x("Rotation") < x("Tilt"), "{texts:?}");
+    for s in read.read().servos() {
+        let head = match s.role() {
+            Some("rotation") => "Rotation",
+            Some("tilt") => "Tilt",
+            other => panic!("a simulated servo in no role: {other:?}"),
+        };
+        for want in [s.reads(), s.limits().expect("set up")] {
+            let at = (texts.iter().filter(|t| t.0 == want)).any(|t| (t.1.x - x(head)).abs() < 80.0);
+            assert!(at, "{want} under {head}: {texts:?}");
+        }
+    }
+    assert!(has(&texts, "−90°") && has(&texts, "−163.75° to +186.25°"));
     assert!(
         texts
             .iter()
@@ -775,5 +796,101 @@ fn details_of_a_held_stand_come_from_its_thread() {
     assert!(has(&texts, "Voltage"), "{texts:?}");
     assert_eq!(reads(), before, "not opened again");
     app.bench.test.stand = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Should be is the app's pose for each servo's own role, in that role's
+/// column (#3342, Vernon 395 on #3364).
+#[test]
+fn details_say_what_each_servo_should_be_at_the_pose() {
+    let read = timegrapher_core::stand::bench::sim_details();
+    let mut cols: Vec<_> = read.read().servos().iter().collect();
+    cols.sort_by_key(|s| s.role() != Some("rotation"));
+    let pose = StandPose {
+        rotation_deg: -45.0,
+        tilt_deg: 30.0,
+    };
+    let ctx = themed();
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| details_grid(ui, &cols, Some(pose)));
+    });
+    let texts: Vec<(String, egui::Pos2)> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.visual_bounding_rect().center(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let at = |what: &str| {
+        (texts.iter().find(|t| t.0 == what))
+            .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+            .1
+    };
+    let (rotation, tilt) = (at("Rotation"), at("Tilt"));
+    assert!(rotation.x < tilt.x, "{texts:?}");
+    let should = at(SHOULD_BE).y;
+    for (want, head) in [("−45°", rotation), ("+30°", tilt)] {
+        let p = at(want);
+        assert!((p.x - head.x).abs() < 80.0, "{want}: {texts:?}");
+        assert!((p.y - should).abs() < 2.0, "{want} on Should be: {texts:?}");
+    }
+}
+
+/// A read asked of a stand's holder that lets it go before the pane takes
+/// the answer (a card turn ends, a test ends) is made alone instead, never
+/// shown as a failure (Vernon 395's probe on #3364).
+#[test]
+fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
+    struct Slow;
+    impl stand_turn::Drive for Slow {
+        fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_starts(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reading_ends(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn confirmed(&self) -> bool {
+            true
+        }
+        fn pose(&mut self) -> Result<StandPose, String> {
+            Err("no pose".into())
+        }
+        fn confirm(&mut self) {}
+        fn details(&mut self) -> Result<Details, String> {
+            // A serial read takes time.
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            Ok(timegrapher_core::stand::bench::sim_details())
+        }
+    }
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.bench.test.stand = Some(stand_turn::TestStand::with(
+        stop,
+        Default::default(),
+        || Ok(Box::new(Slow)),
+    ));
+    app.stands.details_open = true;
+    let before = reads();
+    frame(&mut app, &ctx, Vec::new());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    app.bench.test.stand = None;
+    let mut texts = Vec::new();
+    for _ in 0..50 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
+    assert!(has(&texts, "Voltage"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.0.starts_with("Couldn't read")),
+        "{texts:?}"
+    );
+    assert_eq!(reads(), before + 1, "read alone once");
     DETAILS.with(|d| *d.borrow_mut() = None);
 }

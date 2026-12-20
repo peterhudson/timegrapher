@@ -538,28 +538,48 @@ pub fn details(id: &store::StandId) -> Result<Details, String> {
     Bench::open(Some(&info.port))?.details(id.bus_ids)
 }
 
-/// [`Details`] of a stand on a simulated bus of its own, its two servos
-/// at count 2048 and kept by no store: for the app's tests, which leave
-/// the process's simulated controllers alone. Moves nothing.
+/// [`Details`] of a stand on a simulated bus of its own, kept by no
+/// store: set up with rotation on bus ID 2 (limits −163.75° to
+/// +186.25°) at −90° and tilt on bus ID 1 (±90°) at 0°, both zeroed at
+/// count 2048. For the app's tests, which leave the process's simulated
+/// controllers alone. Moves nothing.
 #[cfg(feature = "sim")]
 pub fn sim_details() -> Details {
     use super::feetech::sim::{SimBus, SimServo};
     use super::feetech::MID_POSITION;
-    let ids = [port::SIM_TILT_ID, port::SIM_ROTATION_ID];
-    let bus = SimBus::new(ids.map(|id| SimServo::new(id, MID_POSITION)).to_vec());
+    use super::geometry::Direction;
+    let servo = |id, low, high| {
+        let mut s = store::ServoSettings::new(id);
+        s.direction = Some(Direction::Forward);
+        s.zero = Some(MID_POSITION);
+        s.limits_deg = Some([low, high]);
+        s
+    };
+    let (tilt, rotation) = (port::SIM_TILT_ID, port::SIM_ROTATION_ID);
+    let key = ControllerKey::Sim(1);
+    let mut stand = StandSettings::new(key.clone(), rotation, tilt);
+    stand.rotation = servo(rotation, -163.75, 186.25);
+    stand.tilt = servo(tilt, -90.0, 90.0);
+    // A quarter turn below the zero: −90°.
+    let quarter = MID_POSITION / 2;
+    let bus = SimBus::new(vec![
+        SimServo::new(tilt, MID_POSITION),
+        SimServo::new(rotation, MID_POSITION - quarter),
+    ]);
     let mut b = Bench {
         info: ControllerInfo {
             port: "sim:1".into(),
-            key: ControllerKey::Sim(1),
+            key,
             product: None,
             usb_ids: None,
         },
         ctl: Controller::new(Box::new(port::SharedSim::new(bus))),
-        stands: Vec::new(),
+        stands: vec![stand],
         store: None,
         store_error: None,
     };
-    b.details(ids).expect("a simulated bus answers")
+    b.details([tilt, rotation])
+        .expect("a simulated bus answers")
 }
 
 /// One servo's move as made.

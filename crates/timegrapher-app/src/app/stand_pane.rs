@@ -35,7 +35,7 @@ pub(super) const LOOKS_DIFFERENT: &str =
 /// The stand still, before its angles.
 const STILL: &str = "Still";
 /// Why a Details read has no answer: the thread reading it ended.
-const NO_ANSWER: &str = "the stand stopped answering";
+const NO_ANSWER: &str = "it stopped answering";
 /// Where Set Up hasn't matched the stand yet, or it can't reach the
 /// position shown.
 const NOT_KNOWN: &str = "Not known until Set Up";
@@ -287,15 +287,21 @@ impl TimegrapherApp {
                 for s in self.bench_stands() {
                     got = got.or_else(|| s.take_details());
                 }
-                // The stand's thread ended before it answered.
                 let open = !self.bench_stands().is_empty();
-                match (got, open) {
-                    (Some(d), _) => Some(d),
-                    (None, true) => {
+                match (got, open, &id) {
+                    (Some(d), _, _) => Some(d),
+                    (None, true, _) => {
                         self.stands.details.reading = Some(Reading::Asked);
                         None
                     }
-                    (None, false) => Some(Err(NO_ANSWER.into())),
+                    // Its holder let it go before the pane took the answer
+                    // (a card turn's end, a test's end): read it alone
+                    // (Vernon 395 on #3364).
+                    (None, false, Some(id)) => {
+                        self.stands.details.reading = Some(Reading::Own(read_alone(id.clone())));
+                        None
+                    }
+                    (None, false, None) => Some(Err(NO_ANSWER.into())),
                 }
             }
             None => None,
@@ -340,7 +346,7 @@ impl TimegrapherApp {
             }
             Some((Err(e), at)) => {
                 ui.label(
-                    RichText::new(format!("Couldn't read the stand at {at}: {e}")).color(pal.bad),
+                    RichText::new(format!("Couldn't read the stand ({at}): {e}")).color(pal.bad),
                 );
             }
             Some((Ok(d), at)) => {
@@ -376,6 +382,8 @@ impl TimegrapherApp {
                     ui.ctx()
                         .copy_text(d.text(&timegrapher_core::text_report::software()));
                     self.stands.details.copied_at = Some(now);
+                    // Copied shows from the next frame, not the next input.
+                    ui.ctx().request_repaint();
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs_f64(COPIED_S));
                 }
