@@ -3537,3 +3537,51 @@ fn a_stopped_take_moved_back_after_a_live_cut_reads_every_card() {
     }
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Walter 283 and Norm 260 on #3361: the guide clip with 6 s of silence
+/// at 40 s, stopped. Moved back to where the stopped take is still finding
+/// the beat after the silence, a wait that ends later in the take, the
+/// card shows it as the file does, never a verdict read through the
+/// silence ("No Beats Heard", "No Regular Beat"); from 55 s, the stopped
+/// take's own figures.
+#[test]
+fn a_stopped_take_moved_back_after_a_silence_shows_its_file() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let at = 40 * 48_000;
+    audio
+        .samples
+        .splice(at..at, std::iter::repeat_n(0.0f32, 6 * 48_000));
+    audio.samples.truncate(90 * 48_000);
+    let base = std::env::temp_dir().join(format!("tg-silence-back-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let average = app.bench.take.average_s;
+    let mut finding = 0;
+    for k in 0..25 {
+        let end = 44.0 + 0.5 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        let at = app.bench.session.audio_of(end).unwrap();
+        let own = app.stopped_take().unwrap().live.reading_at(at, average);
+        let words = app.cards_state(Some(r.clone())).2.map(|w| w.0);
+        if own.finding_beat {
+            finding += 1;
+            for verdict in ["No Beats Heard", "No Regular Beat"] {
+                assert_ne!(words.as_deref(), Some(verdict), "{end} s: {r:?}");
+            }
+        }
+        if end >= 55.0 {
+            assert!(!own.finding_beat, "{end} s");
+            assert_eq!(r.rate_s_per_day, own.rate_s_per_day, "{end} s");
+            assert_eq!(r.amplitude_deg, own.amplitude_deg, "{end} s");
+            assert_eq!(r.beat_error_ms, own.beat_error_ms, "{end} s");
+        }
+    }
+    assert!(
+        finding > 0,
+        "the stopped take finds the beat after the silence"
+    );
+    let _ = std::fs::remove_dir_all(base);
+}

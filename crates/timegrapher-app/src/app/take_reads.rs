@@ -254,12 +254,7 @@ impl TimegrapherApp {
     /// the first beat after a break, never "No Beats Heard" over beats
     /// (Walter 274, Hugh 210 on #3332).
     pub(super) fn found_as_saved(&self, r: LiveReading, at: f64, average: f64) -> LiveReading {
-        if r.finding_beat && r.listening.is_some() {
-            return LiveReading {
-                finding_beat: false,
-                ..r
-            };
-        }
+        let r = heard_under_ten(r);
         match r.finding_beat.then(|| self.own_span_read(at - average, at)) {
             Some(Some(own)) => r.read_as_saved(&own, average),
             _ => r,
@@ -915,4 +910,17 @@ pub(super) fn read_table(
         guided::take_readings(&guided::card_rows(&t), log.bph, bph_set),
         (guided::take_readings(&upright, log.bph, bph_set), &upright),
     )
+}
+
+/// A stopped take's reading `r`, still finding the beat under 10 s heard:
+/// "Under 10 s Heard", with the beats it heard, never a wait. Else as it
+/// is (Walter 274, Hugh 210 on #3332).
+pub(super) fn heard_under_ten(r: LiveReading) -> LiveReading {
+    match r.finding_beat && r.listening.is_some() {
+        true => LiveReading {
+            finding_beat: false,
+            ..r
+        },
+        false => r,
+    }
 }

@@ -2074,14 +2074,15 @@ impl TimegrapherApp {
         // the saved sound's time, which leaves the pauses out (#3330, Norm
         // 257): live may have cut its beats at a jump its saved read
         // doesn't find, so they wait for more beats that can't come
-        // (#3334, #3355). Still finding the beat reads as at the take's
-        // end. An opened take reads as a file already.
+        // (#3334, #3355). Moved back, still finding the beat is a wait
+        // that ends later in the take, so it shows as the file does; only
+        // the take's end reads it as saved (Norm 260 on #3361).
         if let Some(s) = self.stopped_take() {
             if let Some(at) = self.bench.session.audio_of(t) {
                 let r = s.live.reading_at(at, average);
                 reading = LiveReading {
                     time_s: t,
-                    ..self.found_as_saved(r, at, average)
+                    ..take_reads::heard_under_ten(r)
                 };
             }
         }
