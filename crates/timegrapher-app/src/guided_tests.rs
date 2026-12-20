@@ -3227,3 +3227,30 @@ fn a_held_test_counts_no_settle_and_a_stop_lets_it_go() {
     t.stop(50.0);
     assert!(!t.is_held());
 }
+
+/// Vernon 388 on #3351: an E-STOP part way through a position, All Clear
+/// settled, then a Set Up that changed the stand in the same position.
+/// The earlier hold folds into the restart: the position measures its
+/// whole 60 s from the second settle's end, nothing before it counted.
+/// Settle 10 s: measuring from 10 s, held 20 to 30 s, then Set Up at 40 s
+/// settled to 70 s.
+#[test]
+fn an_e_stop_then_a_changed_set_up_measures_the_position_whole_from_the_last_settle() {
+    let mut t = Test::new().timed(10.0, 60.0);
+    assert_eq!(t.tick(0.0), Phase::Settling(10.0));
+    assert_eq!(t.tick(20.0), Phase::Measuring(10.0));
+    t.hold(20.0);
+    t.unhold(30.0);
+    assert_eq!(t.tick(40.0), Phase::Measuring(20.0));
+    t.hold(40.0);
+    assert_eq!(t.hold_whole(), Some(10.0));
+    t.unhold(70.0);
+    assert_eq!(
+        t.tick(70.0),
+        Phase::Measuring(0.0),
+        "nothing kept from before"
+    );
+    assert!(matches!(t.tick(129.9), Phase::Measuring(_)));
+    assert_eq!(t.tick(130.1), Phase::Turn);
+    assert_eq!(t.stretches()[0].1..t.stretches()[0].2, 10.0..130.0);
+}

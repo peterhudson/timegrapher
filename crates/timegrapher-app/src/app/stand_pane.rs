@@ -32,6 +32,9 @@ pub(super) const PANE_OFF: &str = "Only for a station with a servo stand";
 /// The line under Set Up… (Hugh 211 on #3347).
 pub(super) const LOOKS_DIFFERENT: &str =
     "If the real stand doesn't look like this drawing, click Set Up.";
+/// After [`LOOKS_DIFFERENT`] while the station listens: Set Up holds only
+/// the stand, and the take goes on (#3348, Hugh 211 on #3347).
+pub(super) const KEEPS_RECORDING: &str = "The take keeps recording.";
 /// The stand still, before its angles.
 const STILL: &str = "Still";
 /// Why a Details read has no answer: the thread reading it ended.
@@ -431,6 +434,15 @@ impl TimegrapherApp {
         }
     }
 
+    /// The line under Set Up… for station `i`: the take goes on while it
+    /// listens.
+    fn looks_different(&self, i: usize) -> String {
+        match self.station_listening(i) {
+            true => format!("{LOOKS_DIFFERENT} {KEEPS_RECORDING}"),
+            false => LOOKS_DIFFERENT.to_string(),
+        }
+    }
+
     /// The Stand pane: the drawing, as large as the pane allows, and
     /// beside it or under it the station's stand, where it is, how it
     /// holds, Set Up… and the line under it (#3347).
@@ -450,6 +462,7 @@ impl TimegrapherApp {
         let here = self.shown_position();
         let status = self.stand_pane_status(doing, pose);
         let title = format!("{}'s stand", self.station_title(i));
+        let line = self.looks_different(i);
         let off = self.set_up_refused(i);
         let mut set_up = false;
         let room = ui.available_size();
@@ -475,7 +488,7 @@ impl TimegrapherApp {
                 .on_disabled_hover_text(off.as_deref().unwrap_or_default());
             *set_up = r.clicked();
             // Only with a drawing (Hugh 211 on #3358).
-            let line = egui::Label::new(RichText::new(LOOKS_DIFFERENT).color(pal.text_secondary));
+            let line = egui::Label::new(RichText::new(&line).color(pal.text_secondary));
             if pose.is_some() {
                 ui.add(line.wrap());
             }
