@@ -59,9 +59,9 @@ readings built on it are wrong too. This is where you check.
 | A wide band | The beats vary: a poor contact, a noise, or a changing watch. |
 
 **Stopped,** once the take is read whole, the pane works each moment out
-from the take's sound, so it shows what the take saved and opened shows.
-Until then, it shows the sound the take kept nearest the end. On a
-recording opened from a file, it is worked out from the file.
+from the take's sound, so it shows the same as the take does when you
+open its file. Until then, it shows the sound the take kept nearest the
+end. On a recording opened from a file, it is worked out from the file.
 
 ## The Scope
 
