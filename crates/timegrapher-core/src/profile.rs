@@ -1052,7 +1052,8 @@ mod tests {
                 assert!(p.unlock_ms.is_some(), "{at}");
                 // At 71.0 s the tick's own edge, guided right, still lands
                 // on the bump (about -12 ms): an Unlock, but no sound 1
-                // found from it (#3379). Every other end has both.
+                // found from it (#3379); #3395's fix drops this exception.
+                // Every other end has both.
                 if (end, k) != (71.0, 0) {
                     assert!(p.sound1_ms.is_some(), "{at}");
                 }
