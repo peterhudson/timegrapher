@@ -730,3 +730,29 @@ fn a_watchs_last_beats_leaving_the_window_are_not_a_beat_being_found() {
         }
     }
 }
+
+/// Vernon 399's mutant M7 on #3369: a take's first second, heard live
+/// and read back with Average Over 10 s, still awaits its verdict, so good beats with no
+/// fit yet there read Under 10 s Heard, never a beat being found: the
+/// no-fit rule leaves a reading awaiting its verdict alone (Norm 260's
+/// ruling, item 2). The guide clip, on Auto and set.
+#[test]
+fn a_takes_first_second_is_under_ten_seconds_heard_not_a_beat_being_found() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    // Enough after the first second that live's beats there are final.
+    s.truncate(20 * FS as usize);
+    for bph in [None, Some(18_000)] {
+        let mut live = LiveAnalyzer::new(FS, cfg_at(bph));
+        for c in s.chunks(FS as usize / 20) {
+            live.push(c);
+        }
+        for k in 4..19 {
+            let t = 0.05 * f64::from(k);
+            let r = live.reading_at(t, 10.0);
+            assert!(r.listening.is_some(), "{bph:?} at {t} s: {r:?}");
+            assert!(!r.finding_beat, "{bph:?} at {t} s: {r:?}");
+        }
+    }
+}
