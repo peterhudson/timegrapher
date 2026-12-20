@@ -553,9 +553,10 @@ pub struct Test {
     /// Core's note on each step's reading the stand moved during, by
     /// step (#3030: a reading is flagged when a servo moved more than 1°).
     stand_notes: Vec<(usize, String)>,
-    /// Some of a position has been measured, even if that time was later
-    /// given up (Pause, Measure Again, a Set Up that changed the stand):
-    /// the test has begun ([`Test::measured_any`]).
+    /// A position's measuring clock has passed 0, even if that time was
+    /// later given up (Pause, Measure Again, a Set Up that changed the
+    /// stand, a reading the stand refused): the test has begun
+    /// ([`Test::measured_any`], Hugh 211 on #3386). Nothing resets it.
     measured: bool,
 }
 
@@ -953,14 +954,6 @@ impl Test {
         self.paused = Some(now);
     }
 
-    /// The stand refused to start this position's reading at `now`: it is
-    /// paused, and the time since it began to be measured was never a
-    /// measurement, as no reading started ([`Test::measured_any`]).
-    pub fn reading_refused(&mut self, now: f64) {
-        self.pause(now);
-        self.measured = !self.spans.is_empty();
-    }
-
     /// Whether settling and measuring are paused, until Resume.
     pub fn is_paused(&self) -> bool {
         self.paused.is_some()
@@ -995,9 +988,9 @@ impl Test {
         Some(from)
     }
 
-    /// Whether any of a position has been measured, even partly, and
-    /// even if that time was given up since: a test whose stand fails
-    /// before then stopped before it began (Hugh 211 on #3357).
+    /// Whether any position's measuring clock has passed 0, even if that
+    /// time was given up since: only a test whose stand fails before then
+    /// stopped before it began (Hugh 211 on #3357 and #3386).
     pub fn measured_any(&self) -> bool {
         self.measured
     }

@@ -259,6 +259,12 @@ pub struct SetUp {
     /// This Set Up kept something: Which Motor's roles or directions,
     /// Match's zeros, a taught position or limits ([`SetUp::changed`]).
     changed: bool,
+    /// [`SetUp::turn_to_drawing`] turned the stand to 6 Down by its kept
+    /// zeros, and nothing has moved it since: Match then keeps those
+    /// zeros rather than the turn's arrival error (Norm 258 on #3386).
+    /// Any jog, tap, Which Motor move or keep, Try It move or recentre
+    /// clears it.
+    at_drawing: bool,
 }
 
 /// The last tap: its role, its signed step, its servo's bus ID and the
@@ -300,6 +306,7 @@ impl SetUp {
             shown_home: None,
             tap_owed: None,
             changed: false,
+            at_drawing: false,
         }
     }
 
@@ -355,6 +362,7 @@ impl SetUp {
         if !self.id.bus_ids.contains(&bus_id) {
             return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
         }
+        self.at_drawing = false;
         let home = (self.shown_home).filter(|h| h.0 == bus_id).map(|h| h.1);
         let (moved, way) = self.bench.nudge(bus_id, home)?;
         self.shown_home = moved.wiggle_start.map(|h| (bus_id, h));
@@ -387,6 +395,7 @@ impl SetUp {
     pub fn keep_roles(&mut self, roles: Roles) -> Result<(), String> {
         // The roles are given again: no tap's carry goes on (Norm 253).
         self.tap_owed = None;
+        self.at_drawing = false;
         let id = self.id.clone();
         let mut ids = [roles.rotation, roles.tilt];
         ids.sort_unstable();
@@ -464,6 +473,7 @@ impl SetUp {
     /// it (see the module's header). Whether it moved: a servo at a limit
     /// doesn't.
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
+        self.at_drawing = false;
         if self.matched {
             if self.teaching {
                 self.widen(role, step_deg)?;
@@ -609,9 +619,15 @@ impl SetUp {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
+        // Turned to the drawing by its kept zeros and not moved since: the
+        // person says it matches, so those zeros stay, not where the turn
+        // happened to arrive (Norm 258 on #3386).
+        let keep_zeros = std::mem::take(&mut self.at_drawing);
         self.keep(|kept| {
             for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
-                servo.zero = Some(raw);
+                if !keep_zeros {
+                    servo.zero = Some(raw);
+                }
                 servo.direction.get_or_insert(Direction::Forward);
             }
             // Matched to the drawing, it is the reference design: positions
@@ -646,7 +662,8 @@ impl SetUp {
     /// Up since. Set `stop` and it stops part way, torque off. Whether it
     /// turned: a stand whose position isn't known isn't turned, and is
     /// matched by eye as before. A turn that fails loses the app's track
-    /// of the stand, so it asks again before its next turn.
+    /// of the stand, so it asks again before its next turn. Turned, Match
+    /// pressed before anything moves it keeps the kept zeros.
     pub fn turn_to_drawing(&mut self, stop: Arc<AtomicBool>) -> Result<bool, String> {
         let kept = self.kept().filter(|k| k.stand().is_some());
         let known = !self.changed && super::turn::confirmed(&self.id);
@@ -661,7 +678,9 @@ impl SetUp {
         if turned.is_err() {
             super::turn::forget(&self.id);
         }
-        turned.map(|_| true)
+        turned?;
+        self.at_drawing = true;
+        Ok(true)
     }
 
     /// Recentre both servos of stand `s` where they stand: each seam goes
@@ -669,6 +688,7 @@ impl SetUp {
     /// whose answer went missing forgets the zero (Felix 38), so the stand
     /// is matched again.
     fn recentre_both(&mut self, s: &StandSettings) -> Result<(), String> {
+        self.at_drawing = false;
         for id in [s.rotation.bus_id, s.tilt.bus_id] {
             self.bench.recentre(id)?;
         }

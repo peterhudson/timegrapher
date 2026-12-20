@@ -1043,14 +1043,32 @@ fn match_turns_a_known_stand_to_6_down_first() {
         assert!(deg.abs() < 0.1, "at 6 Down: {deg}");
     }
     assert!(torque_off(&bus));
+    // A real servo arrives a few counts off (Norm 258 on #3386): Match
+    // pressed with no jog keeps the kept zeros, not the arrival error.
+    let nudge = |bus: &SharedSim| {
+        for id in [LOW, HIGH] {
+            let to = position(bus, id) + 5;
+            assert!(bus.bus().turn_by_hand(id, to));
+        }
+    };
+    nudge(&bus);
     s.matched().unwrap();
     assert!(!s.changed(), "Match at the drawing's pose changed nothing");
     assert_eq!(zeros(&p), kept_zeros);
 
-    // Changed in this Set Up (Match 1° away): no longer known, not turned.
+    // Turned again, then a jog out and back: Match matches where the
+    // stand is, as today, so the same 5 counts off are kept as the
+    // zeros, a change.
+    assert_eq!(s.turn_to_drawing(stop()), Ok(true));
     s.jog(Role::Rotation, 1.0).unwrap();
+    s.jog(Role::Rotation, -1.0).unwrap();
+    nudge(&bus);
+    let raw = (position(&bus, HIGH), position(&bus, LOW));
     s.matched().unwrap();
     assert!(s.changed());
+    assert_eq!(zeros(&p), (Some(raw.0), Some(raw.1)));
+
+    // Changed in this Set Up: no longer known, not turned.
     let before = position(&bus, HIGH);
     assert_eq!(s.turn_to_drawing(stop()), Ok(false));
     assert_eq!(position(&bus, HIGH), before);

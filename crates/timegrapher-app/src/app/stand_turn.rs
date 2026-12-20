@@ -1044,7 +1044,7 @@ impl TimegrapherApp {
     /// turn.
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
         if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
-            test.reading_refused(now);
+            test.pause(now);
         }
         self.stand_failed(why);
     }
