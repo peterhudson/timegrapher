@@ -667,9 +667,8 @@ fn the_stands_thread_turns_to_any_stop() {
 /// A reading core refuses to start, as when a servo was knocked more
 /// than 2° off the position during the settle (Norm 200 on #3182): the
 /// stand stops, the step's measurement is given up, so nothing is kept
-/// against it (Norm 212 on #3185), and the test stops, saying core's
-/// words (Hugh 179). Its measuring clock had passed 0, so it says it
-/// stopped, not before it began (Hugh 211 on #3386).
+/// against it (Norm 212 on #3185), and the test stops; as it is the
+/// first position, before it began, saying core's words (Hugh 179).
 #[test]
 fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     let log = Log::default();
@@ -690,7 +689,7 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     assert_eq!(
         app.message.as_ref().map(|m| m.0.clone()),
         Some(format!(
-            "The Positions Test stopped\nThe stand couldn't turn the watch: {why}."
+            "The Positions Test stopped before it began\nThe stand couldn't turn the watch: {why}."
         ))
     );
     // Nothing more was asked of the stand: no reading was ended on it.

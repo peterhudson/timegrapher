@@ -140,6 +140,7 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
             .on_hover_text("Move this motor out and back again now")
             .clicked()
         {
+            s.e_stopped = false;
             s.show(n);
         }
     });
@@ -361,6 +362,7 @@ fn match_keep(
         ))
         .clicked()
     {
+        s.e_stopped = false;
         s.ask(Ask::Match, Busy::Matching);
     }
 }

@@ -1072,4 +1072,22 @@ fn match_turns_a_known_stand_to_6_down_first() {
     let before = position(&bus, HIGH);
     assert_eq!(s.turn_to_drawing(stop()), Ok(false));
     assert_eq!(position(&bus, HIGH), before);
+
+    // Stopped (the E-STOP, Space, a click outside) as the turn starts
+    // (Vernon 404 on #3386): the controller's stop is set, so it moves
+    // nothing; the failed turn loses the app's track of the stand; and
+    // the stop is the turn's only, so a jog after it, the flag still set,
+    // moves.
+    let p = scratch("to-drawing-stopped");
+    let (bus, mut s, sid) = set_up_at(43, &p);
+    crate::stand::turn::confirm(&sid);
+    let before = at(&bus, &p);
+    let stopped = Arc::new(AtomicBool::new(true));
+    assert!(s.turn_to_drawing(Arc::clone(&stopped)).is_err());
+    assert_eq!(at(&bus, &p), before, "not turned");
+    assert!(!crate::stand::turn::confirmed(&sid), "track lost");
+    assert!(s.jog(Role::Tilt, 1.0).unwrap(), "the stop was the turn's");
+    assert!(stopped.load(Ordering::Relaxed));
+    // Not confirmed now, so the next Set Up matches by eye.
+    assert_eq!(s.turn_to_drawing(stop()), Ok(false));
 }

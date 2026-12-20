@@ -343,6 +343,78 @@ fn the_e_stop_lets_a_held_jog_go() {
     assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none(), "let go");
 }
 
+/// Vernon 404 on #3386 and #3389: an E-STOP pressed while Set Up keeps
+/// what the person said (Which Motor's answers, a twin's motors, Match)
+/// is followed by no move Set Up starts by itself: no turn to 6 Down, no
+/// Try It, no Which Motor move. Only a move the person starts goes on.
+#[test]
+fn after_the_e_stop_set_up_moves_nothing_by_itself() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let e_stopped = |app: &mut TimegrapherApp| {
+        app.e_stop();
+        app.stands.setup.take().unwrap()
+    };
+    // Which Motor's answers being kept: matched by eye, nothing turns.
+    let (mut s, asked, answer) = opened();
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampToward);
+    shown(&mut s, &answer, 1);
+    s.picked(1, Saw::Clockwise);
+    assert_eq!(s.busy, Some(Busy::Keeping));
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    asks(&asked);
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    assert!(asks(&asked).is_empty(), "no turn to 6 Down");
+    assert!(s.stop.load(Ordering::Relaxed), "the stop stands");
+    // Match being kept: Match is kept, and Try It waits.
+    s.ask(Ask::Match, Busy::Matching);
+    asks(&asked);
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    assert!(asks(&asked).is_empty(), "no Try It move");
+    // A jog the person starts goes on, and so does all after it.
+    s.press(Role::Rotation, 1.0, By::Button);
+    assert!(!s.stop.load(Ordering::Relaxed));
+    s.let_go();
+    done(&mut s, &answer);
+    s.ask(Ask::Match, Busy::Matching);
+    done(&mut s, &answer);
+    let asked_now = asks(&asked);
+    assert_eq!(asked_now.last(), Some(&Ask::Try(0)));
+
+    // A twin's motors being copied: nothing turns.
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.id = Some(sim_stand(1));
+    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    asks(&asked);
+    let roles = Roles {
+        rotation: 2,
+        tilt: 1,
+    };
+    answer.send(Answer::Copied(Ok(roles))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    assert!(asks(&asked).is_empty(), "no turn to 6 Down");
+
+    // Which Motor stopped: it moves again only on Move It Again.
+    let (s, asked, answer) = opened();
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    shown(&mut s, &answer, 1);
+    asks(&asked);
+    let then = s.shown_at.unwrap();
+    s.show_again(then + SHOW_AGAIN);
+    assert!(asks(&asked).is_empty(), "no Which Motor move");
+}
+
 #[test]
 fn space_stops_a_held_jog() {
     let ctx = themed();

@@ -184,6 +184,10 @@ pub(crate) struct StandSetup {
     answers: Receiver<Answer>,
     /// Set to stop a held jog.
     stop: Arc<AtomicBool>,
+    /// The E-STOP was pressed: Set Up moves the stand by itself no more
+    /// (Which Motor's next move, the turn to 6 Down, Try It), only as the
+    /// person moves it (Vernon 404 on #3386, #3389).
+    e_stopped: bool,
     busy: Option<Busy>,
     fault: Option<String>,
     held: Option<Held>,
@@ -334,6 +338,7 @@ impl StandSetup {
             asks,
             answers,
             stop: Arc::new(AtomicBool::new(false)),
+            e_stopped: false,
             busy: Some(Busy::Opening),
             fault: None,
             held: None,
@@ -370,8 +375,19 @@ impl StandSetup {
         }
     }
 
-    /// Which Motor from the start: both answers forgotten.
+    /// Which Motor for servo `n`, moving it unless the E-STOP was pressed:
+    /// then it waits for Move It Again.
+    fn show_unless_stopped(&mut self, n: usize) {
+        match self.e_stopped {
+            true => self.step = Step::WhichMotor(n),
+            false => self.show(n),
+        }
+    }
+
+    /// Which Motor from the start, as the person asked: both answers
+    /// forgotten.
     fn ask_again(&mut self) {
+        self.e_stopped = false;
         self.ways = [None, None];
         self.first = None;
         self.copied = None;
@@ -395,7 +411,7 @@ impl StandSetup {
                         (_, Some(twin)) if !self.differently => {
                             self.ask(Ask::Copy(twin), Busy::Copying)
                         }
-                        _ => self.show(0),
+                        _ => self.show_unless_stopped(0),
                     }
                 }
                 Answer::Twin(twin) => {
@@ -414,7 +430,7 @@ impl StandSetup {
                 Answer::Outside(Err(e)) | Answer::Finished(Err(e)) => self.refusal(&e),
                 Answer::Copied(Err(e)) => {
                     self.refusal(&e);
-                    self.show(0);
+                    self.show_unless_stopped(0);
                 }
                 Answer::Copied(Ok(_)) => {
                     self.copied = self.twin.clone();
@@ -475,6 +491,9 @@ impl StandSetup {
             }
             Some(Busy::Keeping) => self.on_to_match(),
             Some(Busy::Starting) => self.step = Step::Teach,
+            // After an E-STOP, Match is kept and Try It waits: It Looks
+            // Like This again goes on (#3389).
+            Some(Busy::Matching) if self.e_stopped => {}
             Some(Busy::Matching) => self.try_it(0),
             // Stopped (Space or the E-STOP), it asks at once.
             Some(Busy::Trying(n))
@@ -494,9 +513,13 @@ impl StandSetup {
     /// first, the pose Match draws, so a stand a take left elsewhere isn't
     /// kept as its zeros there (Hugh 211 on #3357); It Looks Like This
     /// waits for it. Core says whether it is known
-    /// ([`SetUp::turn_to_drawing`]): one that isn't is matched by eye.
+    /// ([`SetUp::turn_to_drawing`]): one that isn't is matched by eye, as
+    /// is any after an E-STOP (Vernon 404 on #3386).
     fn on_to_match(&mut self) {
         self.step = Step::Match;
+        if self.e_stopped {
+            return;
+        }
         self.stop.store(false, Ordering::Relaxed);
         self.ask(Ask::ToDrawing, Busy::Turning);
     }
@@ -520,6 +543,7 @@ impl StandSetup {
         if self.busy.is_some() {
             return;
         }
+        self.e_stopped = false;
         let answer = setup::Answer {
             bus_id: ids[n],
             way,
@@ -556,7 +580,7 @@ impl StandSetup {
         let due = self
             .shown_at
             .is_some_and(|t| now.duration_since(t) >= SHOW_AGAIN);
-        if due && self.busy.is_none() && self.fault.is_none() {
+        if due && self.busy.is_none() && self.fault.is_none() && !self.e_stopped {
             self.show(n);
         }
     }
@@ -566,6 +590,7 @@ impl StandSetup {
         if self.busy.is_some() || self.held.is_some() {
             return;
         }
+        self.e_stopped = false;
         self.stop.store(false, Ordering::Relaxed);
         let step_deg = sign * self.tap_deg;
         self.ask(Ask::Hold { role, step_deg }, Busy::Jogging);
@@ -576,6 +601,13 @@ impl StandSetup {
     pub(super) fn let_go(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         self.held = None;
+    }
+
+    /// The E-STOP: what moves stops, and nothing moves by itself after
+    /// it, only as the person moves the stand (#3389).
+    pub(super) fn e_stop(&mut self) {
+        self.let_go();
+        self.e_stopped = true;
     }
 
     /// A held jog, the turn to 6 Down or a Try It move is running: a click
