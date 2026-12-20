@@ -521,9 +521,10 @@ impl TimegrapherApp {
                 }
             })
             .inner;
-        if (w.max(WORDS_W) - column_w).abs() > 0.5 {
+        let w = w.max(WORDS_W);
+        if w != column_w {
             // Laid out on a stale width: draw again before showing it.
-            ui.data_mut(|d| d.insert_temp(column_id, w.max(WORDS_W)));
+            ui.data_mut(|d| d.insert_temp(column_id, w));
             ui.ctx()
                 .request_discard("the Stand pane's Details changed width");
         }
