@@ -103,12 +103,6 @@ impl Running {
             && (self.doing.is_some() || plan::next(&self.run, now, &[]) != Next::Done)
     }
 
-    /// Whether the plan is still to be followed at `now`: it runs, or
-    /// was stopped and the take under way isn't kept yet.
-    pub(super) fn goes_on_at(&self, now: f64) -> bool {
-        self.stopping.is_some() || self.runs_at(now)
-    }
-
     /// The watch's folder the run's takes are kept in.
     pub(super) fn watch_dir(&self) -> &std::path::Path {
         &self.watch_dir
@@ -287,12 +281,6 @@ impl TimegrapherApp {
             .plan_run
             .as_ref()
             .is_some_and(|r| r.runs_at(now))
-    }
-
-    /// Whether the plan on this bench is still to be followed, so the
-    /// listening thread follows it too ([`Self::pump`]).
-    pub(super) fn plan_goes_on(&self) -> bool {
-        (self.bench.test.plan_run.as_ref()).is_some_and(|r| r.goes_on_at(plan_clock()))
     }
 
     /// The runs some bench runs at `now`, by id: the Takes table says

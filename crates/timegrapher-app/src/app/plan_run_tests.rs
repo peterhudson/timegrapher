@@ -2876,6 +2876,23 @@ fn hear_no_frames(b: &mut Bench, secs: usize, done: impl Fn(&mut Bench) -> bool)
     done(b)
 }
 
+/// The first station's guided test heard with only the listening thread's
+/// turns, no frame at all, until it ends by itself and its input closes.
+fn hear_test_end(b: &mut Bench) {
+    let ended = |b: &mut Bench| {
+        b.app
+            .with_bench(0, |a| !a.guided_running() && !a.running())
+            .unwrap()
+    };
+    let over = hear_no_frames(b, 300, ended);
+    let state = b.app.with_bench(0, |a| {
+        let g = a.bench.test.guided.as_ref();
+        let step = g.map(|g| (g.step, g.stand_fault.clone()));
+        format!("{:.0} s heard, step {step:?}, {:?}", a.heard_s(), a.message)
+    });
+    assert!(over, "the test never ended: {state:?}");
+}
+
 /// A plan with nothing but the listening thread's turns from its first
 /// step's start: its Positions Test turns the stand through all six
 /// positions and ends by itself, its take is kept, the next step's input
@@ -2898,18 +2915,7 @@ fn a_plan_goes_on_with_no_frames(tag: &str, behind: bool) {
         let at = b.app.add_bench(other).unwrap();
         b.app.show_bench(at);
     }
-    let ended = |b: &mut Bench| {
-        b.app
-            .with_bench(0, |a| !a.guided_running() && !a.running())
-            .unwrap()
-    };
-    let over = hear_no_frames(&mut b, 300, ended);
-    let state = b.app.with_bench(0, |a| {
-        let g = a.bench.test.guided.as_ref();
-        let step = g.map(|g| (g.step, g.stand_fault.clone()));
-        format!("{:.0} s heard, step {step:?}, {:?}", a.heard_s(), a.message)
-    });
-    assert!(over, "the test never ended: {state:?}");
+    hear_test_end(&mut b);
     let turned = b.turns();
     assert_eq!(turned.len(), 6, "{turned:?}");
 
@@ -2978,4 +2984,52 @@ fn a_cycle_whose_hours_have_passed_makes_no_take() {
         let since = b.turns()[before..].to_vec();
         assert!(!since.contains(&begins), "{since:?}");
     }
+}
+
+/// A Positions Test on its own and a plain take, with another station's
+/// tab on show or its own, and nothing but the listening thread's turns,
+/// as with the screen locked: the stand
+/// turns the watch on, the test ends by itself, and the save of each take
+/// is seen to end (#3512).
+#[test]
+fn a_test_and_a_take_with_no_frames_end_and_are_kept() {
+    for behind in [true, false] {
+        a_test_and_a_take_with_no_frames(behind);
+    }
+}
+
+fn a_test_and_a_take_with_no_frames(behind: bool) {
+    let mut b = bench("alone", &[four_steps()]);
+    b.timings(2.0, 10.0);
+    let other = b.app.add_station_on(None);
+    let at = b.app.add_bench(other).unwrap();
+    let at = if behind { at } else { 0 };
+    let kept = |b: &mut Bench| {
+        let began = std::time::Instant::now();
+        let saved =
+            |a: &mut TimegrapherApp| a.bench.keeping.saving.is_none() && a.unsaved_s() == 0.0;
+        while !b.app.with_bench(0, saved).unwrap() {
+            assert!(began.elapsed().as_secs() < 60, "the save never ended");
+            b.app.pump_bench(0);
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    };
+
+    b.app.new_take(NewTake::Positions, false);
+    b.app.start_guided(None);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let before = b.turns().len();
+    b.app.show_bench(at);
+    hear_test_end(&mut b);
+    assert!(b.turns().len() >= before + 5, "{:?}", b.turns());
+    kept(&mut b);
+
+    b.app.show_bench(0);
+    b.app.new_take(NewTake::Listen, false);
+    b.app.start_microphone();
+    b.until(T0, "listening", |a| a.running());
+    assert!(!hear_until(&mut b, 5, T0, |_| false));
+    b.app.stop_listening();
+    b.app.show_bench(at);
+    kept(&mut b);
 }

@@ -380,7 +380,7 @@ impl TimegrapherApp {
     /// [`Self::tend_hidden_benches`]. Its saves, reads of a take whole,
     /// asks waiting on a save, a test's take written and a take kept or
     /// added go ahead whichever bench shows (#1862). The listening thread
-    /// runs it too while a test plan goes on ([`Self::pump`]).
+    /// runs it too ([`Self::pump`]).
     pub(super) fn bench_frame(&mut self, take_sound: bool) {
         self.take_opened();
         if take_sound {

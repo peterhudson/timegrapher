@@ -242,7 +242,7 @@ impl TimegrapherApp {
     }
 
     /// [`Self::guided_tick`] with no window to draw, as the listening
-    /// thread follows a plan's test ([`Self::pump`]). Whether its phase
+    /// thread follows a test ([`Self::pump`]). Whether its phase
     /// counts, so shows a new time soon.
     pub(super) fn guided_follow(&mut self) -> bool {
         self.note_take_carries_on();
