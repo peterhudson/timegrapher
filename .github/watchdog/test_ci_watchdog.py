@@ -1,7 +1,10 @@
 """Offline CI watchdog tests. No network: the GitHub API is a fake."""
 
 import datetime
+import importlib
+import os
 import unittest
+import unittest.mock
 import urllib.parse
 
 import ci_watchdog as watchdog
@@ -448,6 +451,19 @@ class Sweep(unittest.TestCase):
         api = FakeAPI(ci_run(), jobs, {1: []})
         watchdog.sweep(api, self.NOW, log=quiet)
         self.assertEqual(api.posts, [])
+
+    def test_it_watches_the_repository_it_runs_in(self):
+        def from_repository(name):
+            jobs, annotations = macos_stall()
+            run = ci_run(repository={"full_name": name}, head_repository={"full_name": name})
+            return watchdog.completed(FakeAPI(run, jobs, annotations), 50, log=quiet)
+
+        self.addCleanup(importlib.reload, watchdog)
+        with unittest.mock.patch.dict(os.environ, GITHUB_REPOSITORY="some-org/timegrapher"):
+            importlib.reload(watchdog)
+            self.assertEqual(from_repository("some-org/timegrapher"), "rerun")
+            for other in ("peterhudson/timegrapher", "someone/timegrapher"):
+                self.assertNotEqual(from_repository(other), "rerun", other)
 
 
 if __name__ == "__main__":
