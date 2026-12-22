@@ -299,6 +299,7 @@ fn esc_stops_find_pairs_and_the_next_stand_never_moves() {
         if paired {
             app.stations[2].stand = Some(sim_stand(3));
         }
+        app.stand_motion(&sim_stand(1)).set_lost(false);
         app.find_pairs(&[0, 1]);
         wait("Find never began", || !moved.lock().unwrap().is_empty());
         press_esc(&mut app);
@@ -570,4 +571,80 @@ fn a_test_begun_while_held_says_the_turn_it_will_make() {
     assert!(w.known && w.resumes.contains(&finishes), "{w:?}");
     assert_eq!(stand.logged("turn"), 0, "turned while held");
     app.bench.test.stand = None;
+}
+
+/// #3416: one Esc stops the stands turning on two benches.
+#[test]
+fn one_esc_stops_two_stands_turning_on_two_benches() {
+    let _undo = Undo;
+    open_reads(None);
+    let mut app = app_with_stand();
+    app.add_station();
+    app.stations[1].stand = Some(sim_stand(2));
+    if app.bench_count() < 2 {
+        app.add_bench(1).unwrap();
+    }
+    let stands = [Stand::default(), Stand::default()];
+    for (b, stand) in stands.iter().enumerate() {
+        app.with_bench(b, |a| {
+            a.bench.test.guided = Some(guided::Test::new());
+            a.test_stand_turns(stand.opened());
+        });
+        wait("a stand never began", || stand.logged("turn") == 1);
+    }
+    press_esc(&mut app);
+    for stand in &stands {
+        wait("a stand went on turning", || stand.logged("stopped") == 1);
+    }
+    for b in 0..2 {
+        app.with_bench(b, |a| a.bench.test.stand = None);
+    }
+}
+
+/// A held stand's port opens for one at a time: while Set Up, a hold for
+/// it, a look for stands or Find may have it, it isn't read back; once
+/// they are done, it is.
+#[test]
+fn a_held_stand_is_read_back_only_once_its_port_is_free() {
+    let _undo = Undo;
+    open_reads(None);
+    let (began, go) = (Moved::default(), Arc::new(AtomicBool::new(false)));
+    let mut app = three([&on(1), &on(2), "mic-c"], |_, _, _| unreachable!());
+    // A Find part way through a stand, which takes its time to stop.
+    let (tell, wait_for) = (Arc::clone(&began), Arc::clone(&go));
+    app.stands.find = Finds::stoppable(move |id, _, _, _| {
+        tell.lock().unwrap().push(id.clone());
+        wait("the test never let Find end", || {
+            wait_for.load(Ordering::SeqCst)
+        });
+        Ok(crate::app::stand_find::tests::heard_on(id, &[]).into())
+    });
+    app.stations[2].stand = Some(sim_stand(3));
+    let read = |app: &mut TimegrapherApp| {
+        app.e_stop.as_mut().unwrap().rows[0].read = None;
+        app.e_stop_follow();
+        app.row_words(0).unwrap().known
+    };
+    app.find_pairs(&[0]);
+    wait("Find never began", || !began.lock().unwrap().is_empty());
+    press_esc(&mut app);
+    assert!(app.stands.find.running());
+    assert!(!read(&mut app), "read while Find has it");
+    go.store(true, Ordering::SeqCst);
+    finish(&mut app);
+    assert!(read(&mut app), "Find ended");
+    app.stands.setup = Some(crate::app::stand_setup::StandSetup::opening("Station 3"));
+    assert!(!read(&mut app), "read while Set Up has it");
+    app.stands.setup = None;
+    assert!(read(&mut app), "Set Up closed");
+    app.stands.finding = Some(mpsc::channel().1);
+    assert!(!read(&mut app), "read during a look");
+    app.stands.finding = None;
+    let ctx = themed();
+    app.hold_for_set_up(&ctx, 2, false);
+    app.stands.setup = None;
+    assert!(app.stands.hold.is_some());
+    assert!(!read(&mut app), "read while held for Set Up");
+    app.stands.hold = None;
+    assert!(read(&mut app), "free again");
 }

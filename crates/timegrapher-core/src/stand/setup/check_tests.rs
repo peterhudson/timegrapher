@@ -1161,6 +1161,38 @@ fn no_move_of_set_up_starts_while_the_e_stop_is_on() {
     s.go_to(try_poses()[0]).unwrap();
 }
 
+/// The turn to 6 Down has a stop of its own; after it, the E-STOP stops
+/// Set Up's moves again (Vernon 416).
+#[test]
+fn the_turn_to_6_down_gives_the_e_stop_back() {
+    let p = scratch("e-stop-given-back");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    let key = ControllerKey::Sim(45);
+    s.id = StandId::new(key.clone(), LOW, HIGH);
+    let info = ControllerInfo {
+        port: "sim:45".into(),
+        key,
+        product: None,
+        usb_ids: None,
+    };
+    s.bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    s.finish(StandLimits::REFERENCE, PositionNames::Crown)
+        .unwrap();
+    // As the next Set Up finds it: known, nothing changed yet.
+    s.changed = false;
+    crate::stand::turn::confirm(&s.id);
+    let e_stop = Arc::new(AtomicBool::new(false));
+    s.stop_on(Arc::clone(&e_stop));
+    assert_eq!(s.turn_to_drawing(Arc::default()), Ok(true));
+    e_stop.store(true, Ordering::Relaxed);
+    let before = position(&bus, HIGH);
+    let e = s.jog(Role::Rotation, 10.0).expect_err("it moved");
+    assert!(e.contains("was stopped before it arrived"), "{e}");
+    assert_eq!(position(&bus, HIGH), before);
+}
+
 /// The E-STOP as Match centres a servo's seam: the servo isn't turned,
 /// its zero still is where the person matched it, and Match pressed
 /// again, with nothing moved since, finishes and brings it back there.
@@ -1169,23 +1201,24 @@ fn match_stopped_keeps_where_it_was_matched() {
     let p = scratch("match-stop");
     let (bus, mut s) = set_up([2048, 300], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    // The rotation's count from its kept zero, whatever recentring did.
-    let off = |bus: &SharedSim| {
-        let zero = kept(&p).rotation.zero.expect("the zero is kept");
-        i32::from(position(bus, HIGH)) - i32::from(zero)
+    // Where the rotation's shaft is, whatever recentring did to its count.
+    let shaft = |bus: &SharedSim| {
+        let offset = bus.bus().offset(HIGH).expect("servo on the bus");
+        (position(bus, HIGH) + offset) % 4096
     };
+    let matched_at = shaft(&bus);
     let e_stop = Arc::new(AtomicBool::new(true));
     s.stop_on(Arc::clone(&e_stop));
     let e = s.matched().unwrap_err();
     assert!(e.contains("was stopped before it arrived"), "{e}");
-    assert_eq!(off(&bus), 0, "not turned, and its zero is there");
+    assert_eq!(shaft(&bus), matched_at, "not turned");
     assert!(torque_off(&bus));
     // As if it had been stopped part way to the middle of its limits.
     let there = position(&bus, HIGH) + 100;
     assert!(bus.bus().turn_by_hand(HIGH, there));
     e_stop.store(false, Ordering::Relaxed);
     s.matched().unwrap();
-    assert_eq!(off(&bus), 0, "back where it was matched");
+    assert_eq!(shaft(&bus), matched_at, "back where it was matched");
     let [r, t] = s.angles().unwrap();
     assert!(r.abs() < 0.1 && t.abs() < 0.1, "{r}, {t}");
 }

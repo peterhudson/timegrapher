@@ -45,9 +45,14 @@ pub(crate) struct SetUpHold {
 }
 
 impl SetUpHold {
+    /// Whether Set Up has closed and the stand turns back.
+    pub(super) fn turns_back(&self) -> bool {
+        self.back.is_some()
+    }
+
     /// Whether it is station `i`'s stand, turning back.
     pub(super) fn turns_back_on(&self, i: usize) -> bool {
-        self.station == i && self.back.is_some()
+        self.station == i && self.turns_back()
     }
 }
 
@@ -99,6 +104,8 @@ impl TimegrapherApp {
     /// with it open lends it, and Set Up opens once all have.
     pub(super) fn hold_for_set_up(&mut self, ctx: &egui::Context, i: usize, at_match: bool) {
         let stopped = self.e_stop_holds(i);
+        // Another stand still turning back goes on.
+        self.stands.backs.extend(self.stands.hold.take());
         self.stands.backs.retain(|h| h.station != i);
         self.stands.hold = Some(SetUpHold {
             station: i,
@@ -222,9 +229,6 @@ impl TimegrapherApp {
             return false;
         }
         let Some(b) = self.bench_index_of(i) else {
-            // Its bench listens no more: nothing waits for the turn back.
-            self.stands.hold.take_if(|h| h.turns_back_on(i));
-            self.stands.backs.retain(|h| h.station != i);
             return false;
         };
         if stopped {

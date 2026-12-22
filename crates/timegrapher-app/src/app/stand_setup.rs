@@ -755,11 +755,13 @@ impl TimegrapherApp {
     /// to set up a stand the E-STOP holds, so it can be resumed. It stays
     /// held; the sheet reads it back as Set Up closes (Hugh 200 on #3290).
     pub(super) fn set_up_held_stand(&mut self, ctx: &egui::Context, i: usize) {
-        let refused = self.set_up_refused(i);
-        // Or one stopped as it turned back from the last Set Up.
+        // A stand turning back after the last Set Up is no reason to wait:
+        // this one stopped as it did, or another's.
         let hold = self.stands.hold.as_ref();
-        let back = self.e_stop_holds(i) && hold.is_some_and(|h| h.turns_back_on(i));
-        if back || refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
+        let free = self.stands.setup.is_none()
+            && hold.is_none_or(super::set_up_hold::SetUpHold::turns_back);
+        let refused = self.stand_move_refused(i);
+        if free && refused.is_none_or(|why| why == stand_row::HELD_FIRST) {
             self.set_up_on(ctx, i, false);
         }
     }
