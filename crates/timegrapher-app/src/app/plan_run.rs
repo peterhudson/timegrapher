@@ -431,7 +431,8 @@ impl TimegrapherApp {
     /// its take kept. A Cycle not until it stops that the watch stopping
     /// ended ends the plan, its row saying so. The stand failing to turn
     /// the watch to the first position stops the plan saying why, as for
-    /// any step; failing part way, the run goes on where it stopped.
+    /// any step; failing part way, a Cycle until it stops goes on where it
+    /// stopped, and any other stops the plan (Hugh 211 on #3415).
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
         let reads = self.plan_reads(now);
         let met = (self.bench.test.plan_run.as_ref()).is_some_and(|r| {
@@ -442,7 +443,8 @@ impl TimegrapherApp {
         }
         let t = self.bench.test.reserve.as_ref();
         let never_turned = t.is_some_and(|t| t.cycle.is_none());
-        if let Some(why) = (self.bench.test.reserve_fault.clone()).filter(|_| never_turned) {
+        let stops = never_turned || self.plan_stops_with_its_stand();
+        if let Some(why) = (self.bench.test.reserve_fault.clone()).filter(|_| stops) {
             self.plan_doing(Doing::RunDown { i });
             return self.stop_plan_because(now, stand_stopped(&why));
         }
@@ -462,6 +464,45 @@ impl TimegrapherApp {
             self.end_plan_step_as(i, now, last_beat);
         } else {
             self.plan_doing(Doing::RunDown { i });
+        }
+    }
+
+    /// The step this bench's plan has under way: begun, not ended.
+    fn plan_step_under_way(&self) -> Option<usize> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        if r.run.stopped.is_some() {
+            return None;
+        }
+        (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())
+    }
+
+    /// Whether the plan stops once its stand can turn its Cycle no more:
+    /// one that isn't until the watch stops measures named positions, so
+    /// it never listens in none (Hugh 211 on #3415). False with no plan.
+    pub(super) fn plan_stops_with_its_stand(&self) -> bool {
+        let step = self.plan_step_under_way().and_then(|i| {
+            let r = self.bench.test.plan_run.as_ref()?;
+            r.run.plan.steps.get(i)
+        });
+        step.is_some_and(|s| !s.ends_on_stop())
+    }
+
+    /// The Cycle step under way left out its visit in `position` for
+    /// `why`: noted in the run, for the step's row (#3415).
+    pub(super) fn plan_leaves_out(
+        &mut self,
+        position: &str,
+        why: timegrapher_core::power_reserve::LeftOut,
+    ) {
+        let Some(i) = self.plan_step_under_way() else {
+            return;
+        };
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        match store::update_run(&r.path, |run| run.leave_out(i, position, why)) {
+            Ok(run) => r.run = run,
+            Err(e) => self.error(format!("Couldn't note the plan's step {}: {e}", i + 1)),
         }
     }
 

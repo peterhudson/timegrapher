@@ -231,6 +231,30 @@ pub struct Visit {
     /// owed back to the visit (Norm 245).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<(f64, f64)>,
+    /// Why the visit is left out: nothing of it is measured, and it names
+    /// no position (#3415). None for a visit the stand held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
+}
+
+impl Visit {
+    /// Whether the visit is read: not left out (#3415). The one rule for
+    /// every reader of visits.
+    pub fn counts(&self) -> bool {
+        self.left_out.is_none()
+    }
+}
+
+/// Why a cycled run leaves a visit out: both servos must read in place as
+/// its Settle ends and again as it ends (Norm 262 on #3415).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOut {
+    /// The stand was found off the position: at either read, or as the
+    /// turn to it ended.
+    Moved,
+    /// The stand couldn't be read, so it may have moved.
+    NotRead,
 }
 
 /// Where the beats heard so far put the run.

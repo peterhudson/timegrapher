@@ -121,6 +121,11 @@ change them on its card.
   **Keep Measuring** the default (**Keep Waiting** while a step waits).
   The step under way ends and its take is kept, with every take before
   it; no more steps start.
+- **If the stand moves during a Cycle's visit**, that visit is left out,
+  the Cycle goes on to its next position, and the step's row says so:
+  "Left out a Dial Down visit: the stand moved during it". Two in a row,
+  or a stand that can't be read, end the stand's turns: a Cycle **until
+  the watch stops** goes on without them, and any other stops the plan.
 - **The plan stops on its own**, saying why, when the stand can't turn
   the watch, the input stops, or a 24 Hours After step has no Full Wind
   Positions Test from this run to compare with. The takes made so far

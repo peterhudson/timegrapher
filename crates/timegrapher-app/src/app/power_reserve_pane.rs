@@ -481,15 +481,12 @@ impl TimegrapherApp {
         let Some((log, fit, breaks)) = self.reserve_inputs() else {
             return Vec::new();
         };
-        power_reserve::hours_from(
-            &log,
-            fit.as_ref(),
-            &breaks,
-            &self.bench.take.masked,
-            first,
-            to,
-            from_hour,
-        )
+        // A visit left out is read in no hour (Norm 262 on #3415).
+        let unread = self.reserve_visits().map_or_else(Vec::new, |v| {
+            power_reserve::cycle::unread_visits(v, log.duration_s)
+        });
+        let masked = timegrapher_core::session::with_holes(&self.bench.take.masked, &unread);
+        power_reserve::hours_from(&log, fit.as_ref(), &breaks, &masked, first, to, from_hour)
     }
 
     /// The Power Reserve pane's row as the pane is first shown: at its

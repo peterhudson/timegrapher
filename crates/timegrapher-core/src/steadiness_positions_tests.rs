@@ -169,6 +169,7 @@ fn letting_down_visits(log: &BeatLog) -> Vec<Visit> {
                 measure_from_s: from_s + SETTLE_S,
                 to_s: Some(from_s + VISIT_S - 5.0),
                 held: Vec::new(),
+                left_out: None,
             }
         })
         .collect();
@@ -275,4 +276,25 @@ fn a_visit_with_no_reading_is_not_counted() {
     assert_eq!(cd.visits, 199);
     let du = read.iter().find(|p| p.position == "DU").unwrap();
     assert_eq!(du.visits, 200);
+}
+
+/// A visit left out gives its position no curve point, walk point or
+/// visit: as if the run had never made it (Norm 262 on #3415).
+#[test]
+fn a_visit_left_out_is_in_no_positions_isochronism() {
+    let s = crate::scenarios::find("letting-down").unwrap();
+    let log = crate::scenarios::beat_log(&s, 1);
+    let mut visits = letting_down_visits(&log);
+    // Compared as printed: a figure not read is NaN, equal to nothing.
+    let read = |v: &[Visit]| {
+        let r = isochronism_by_position(&log, None, &[], v, &Config::default());
+        format!("{r:?}")
+    };
+    let all = read(&visits);
+    let mut without = visits.clone();
+    without.remove(5);
+    visits[5].left_out = Some(crate::power_reserve::LeftOut::Moved);
+    let left = read(&visits);
+    assert_eq!(left, read(&without));
+    assert_ne!(left, all);
 }

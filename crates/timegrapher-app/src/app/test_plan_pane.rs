@@ -279,6 +279,7 @@ impl TimegrapherApp {
                         state: plan::row_before_start(p, i).map(words::row_state),
                         mark: None,
                         progress: None,
+                        left_out: Vec::new(),
                     })
                     .collect();
                 step_rows(ui, &rows, window_w);
@@ -296,6 +297,8 @@ pub(super) struct StepRow {
     pub(super) mark: Option<&'static str>,
     /// The step running now, where its length is known: how far through.
     pub(super) progress: Option<f32>,
+    /// The visits a Cycle left out, a line each, under its settings.
+    pub(super) left_out: Vec<String>,
 }
 
 /// The pane while a plan runs, or once it has: its title line and its
@@ -359,6 +362,7 @@ impl TimegrapherApp {
                     state: state.map(words::row_state),
                     mark,
                     progress,
+                    left_out: words::left_out_lines(&r.run, i, names),
                 }
             })
             .collect();
@@ -508,6 +512,14 @@ fn step_rows(ui: &mut egui::Ui, rows: &[StepRow], window_w: f32) {
                                     .wrap(),
                                 );
                                 progress_bar(ui, r.progress, name_w);
+                            }
+                            for line in &r.left_out {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line).size(SMALL_PT).color(pal.text),
+                                    )
+                                    .wrap(),
+                                );
                             }
                         },
                     );

@@ -189,8 +189,11 @@ pub struct Span {
 /// `visits` heard to audio second `end_s` with the run's `pauses`: each
 /// closed visit's measured span ([`crate::power_reserve::cycle::measured`]),
 /// whole when it ran its `each_s` and no pause fell in it; with one
-/// position, its one visit's whole `each_s` stretches after its Settle,
-/// each whole when no pause fell in it. A visit still open isn't read.
+/// position, each visit's whole `each_s` stretches after its Settle, each
+/// whole when no pause fell in it, as far as the stand was last read in
+/// place (`end_s`, [`crate::power_reserve::cycle::Cycle::read_to`]). A
+/// visit still open isn't read. One left out is never whole, so the means
+/// pass over it and Steady starts again after it (Norm 262 on #3415).
 pub fn spans(
     visits: &[Visit],
     positions: usize,
@@ -210,17 +213,18 @@ pub fn spans(
     for v in visits {
         let a = v.measure_from_s;
         match v.to_s {
-            Some(b) if b > a => out.push(span(v, v.from_s, a, b, b - a >= each_s)),
-            Some(_) => {}
-            None if positions == 1 && each_s > 0.0 => {
-                let n = ((end_s - a) / each_s).floor().max(0.0) as usize;
+            Some(b) if !v.counts() => out.push(span(v, v.from_s, a.min(b), b, false)),
+            None if !v.counts() => {}
+            to if positions == 1 && each_s > 0.0 => {
+                let n = ((to.unwrap_or(end_s) - a) / each_s).floor().max(0.0) as usize;
                 out.extend((0..n).map(|j| {
                     let from = a + j as f64 * each_s;
                     let at = if j == 0 { v.from_s } else { from };
                     span(v, at, from, from + each_s, true)
                 }));
             }
-            None => {}
+            Some(b) if b > a => out.push(span(v, v.from_s, a, b, b - a >= each_s)),
+            _ => {}
         }
     }
     out
@@ -237,6 +241,10 @@ pub fn figures(
     masked: &[(f64, f64)],
     span: &Span,
 ) -> (Option<f64>, Option<f64>) {
+    // A turn that missed its position begins no visit to measure (#3415).
+    if span.to_s <= span.from_s {
+        return (None, None);
+    }
     let m = crate::session::measure_masked(log, clock, breaks, masked, span.from_s, span.to_s);
     (m.amplitude_deg, m.rate_s_per_day)
 }

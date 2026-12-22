@@ -2535,3 +2535,6 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     assert!(b.app.running(), "its whole hour");
     b.until(cleared + H, "the hold ended", step_kept);
 }
+
+#[path = "plan_slip_tests.rs"]
+mod slip;

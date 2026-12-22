@@ -310,6 +310,7 @@ fn a_cycled_run_reads_each_visit_after_its_settle_and_leaves_out_the_rest() {
         measure_from_s: from_s + SETTLE,
         to_s,
         held: Vec::new(),
+        left_out: None,
     };
     // On at 50 s, a turn from 150 s to 155 s, then on to the end.
     let visits = [v(50.0, Some(150.0)), v(155.0, None)];
@@ -406,4 +407,131 @@ fn an_e_stop_during_a_turn_measures_nothing_of_the_turn() {
     c.unhold(90.0);
     c.turned(70.0, 95.0);
     assert_eq!(measured(c.visits(), 200.0), [(10.0, 70.0), (105.0, 200.0)]);
+}
+
+/// Norm 262 on #3415: a visit the stand moved in gives nothing. It is cut
+/// out as a mask is, a pause or a stop in it is in no position, and
+/// `position` leaves out a position with no other visit; the record keeps
+/// the visit, its times and why. The next turn is due at once.
+#[test]
+fn a_visit_left_out_gives_nothing_and_the_cycle_turns_on() {
+    let mut c = six(0.0);
+    c.turned(80.0, 83.0);
+    let h = heard(&beats(&[(0.0, 104.0)]), BEAT_S);
+    assert_eq!(c.next(&h, 104.0, BEAT_S), Next::Stay);
+    assert_eq!(c.leave_out(LeftOut::Moved), Some(("DD", 83.0)));
+    assert!(!c.settled(104.0), "never read again");
+    assert_eq!(c.last_held(), "DU");
+    assert_eq!(c.next(&h, 104.0, BEAT_S), Next::Turn(Position::H9));
+    c.turned(104.0, 107.0);
+    assert_eq!(measured(c.visits(), 150.0), [(20.0, 80.0), (127.0, 150.0)]);
+    assert_eq!(
+        left_out(c.visits(), 150.0),
+        [(0.0, 20.0), (80.0, 127.0)],
+        "cut out, never joined"
+    );
+    assert_eq!(unread_visits(c.visits(), 150.0), [(83.0, 104.0)]);
+    let mut r = results(100.0, Ending::Stopped, &[(90.0, 130.0), (110.0, 145.0)]);
+    c.keep(&mut r);
+    assert_eq!(r.position, "DU CD");
+    let k = r.cycle.as_ref().unwrap();
+    assert_eq!(k.pause_positions, [None, Some("CD".to_string())]);
+    assert_eq!(k.stopped_in, None);
+    let v = &k.visits[1];
+    assert_eq!((v.from_s, v.to_s), (83.0, Some(104.0)));
+    assert_eq!(v.left_out, Some(LeftOut::Moved));
+    assert!(k
+        .text(PositionNames::HourDown)
+        .ends_with(" Left out a Dial Down visit: the stand moved during it."));
+    // Kept, and read back; a visit that held writes nothing new.
+    let text = serde_json::to_string(&k.visits).unwrap();
+    assert_eq!(text.matches("left_out").count(), 1, "{text}");
+    assert!(text.contains(r#""left_out":"moved""#), "{text}");
+    assert_eq!(serde_json::from_str::<Vec<Visit>>(&text).unwrap(), k.visits);
+}
+
+/// A turn that missed its position begins no visit to measure: the visit
+/// before it stays, and the next turn is to the position after.
+#[test]
+fn a_missed_turn_leaves_out_its_visit_and_goes_to_the_next_position() {
+    let mut c = six(0.0);
+    c.missed(80.0);
+    assert_eq!(c.last_held(), "DU");
+    let h = heard(&beats(&[(0.0, 84.0)]), BEAT_S);
+    assert_eq!(c.next(&h, 84.0, BEAT_S), Next::Turn(Position::H9));
+    c.turned(84.0, 87.0);
+    let kept: Vec<_> = (c.visits().iter())
+        .map(|v| (v.position.as_str(), v.from_s, v.to_s, v.counts()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("DU", 0.0, Some(80.0), true),
+            ("DD", 80.0, Some(80.0), false),
+            ("CD", 87.0, None, true)
+        ]
+    );
+    assert!(unread_visits(c.visits(), 90.0).is_empty(), "nothing heard");
+}
+
+/// The words, by Hugh 211 on #3415.
+#[test]
+fn a_visit_left_out_is_said_in_the_users_names() {
+    let down = PositionNames::HourDown;
+    assert_eq!(
+        left_out_text("DD", LeftOut::Moved, down),
+        "Left out a Dial Down visit: the stand moved during it"
+    );
+    assert_eq!(
+        left_out_text("CD", LeftOut::NotRead, down),
+        "Left out a 3 Down visit: the stand couldn't be read"
+    );
+    assert_eq!(
+        goes_on_text("DD", LeftOut::Moved, down),
+        "Left out a Dial Down visit: the stand moved during it. The run goes on."
+    );
+}
+
+/// The stand is read as a visit's Settle ends, and after a hold's settle.
+#[test]
+fn a_visit_is_read_once_it_has_settled() {
+    let mut c = six(0.0);
+    assert!(!c.settled(19.9) && !c.measuring(19.9));
+    assert!(c.settled(20.0) && c.measuring(20.1));
+    assert!(!c.read_due(80.0), "a turn is to come");
+    c.hold(30.0);
+    assert!(!c.settled(40.0));
+    c.unhold(60.0);
+    assert!(!c.settled(59.0));
+    assert!(c.settled(60.0));
+}
+
+/// Norm 262 on #3415, point 8: in one position the stand is read at the
+/// end of each Each Position. A slip in the third leaves out only what
+/// came since the last good read, and the stand turns back.
+#[test]
+fn one_position_keeps_what_came_before_its_last_good_read() {
+    let mut c = Cycle::start(&[Position::H9], SETTLE, EACH, 0.0).unwrap();
+    assert!(!c.read_due(79.0));
+    assert_eq!(c.read_to(79.0), 0.0, "nothing read before its own read");
+    assert!(c.read_due(80.0));
+    c.held_to(81.0);
+    assert!(!c.read_due(139.0));
+    assert!(c.read_due(140.0));
+    c.held_to(141.0);
+    assert_eq!(c.read_to(190.0), 141.0);
+    let h = heard(&beats(&[(0.0, 201.0)]), BEAT_S);
+    assert_eq!(c.next(&h, 201.0, BEAT_S), Next::Stay);
+    assert_eq!(c.leave_out(LeftOut::Moved), Some(("CD", 141.0)));
+    assert_eq!(c.next(&h, 201.0, BEAT_S), Next::Turn(Position::H9));
+    c.turned(201.0, 204.0);
+    assert_eq!(measured(c.visits(), 230.0), [(20.0, 141.0), (224.0, 230.0)]);
+    assert_eq!(unread_visits(c.visits(), 230.0), [(141.0, 201.0)]);
+    assert_eq!(
+        c.next(&h, 201.0, BEAT_S),
+        Next::Stay,
+        "back there, it stays"
+    );
+    // The new visit is read from its own start.
+    assert!(!c.read_due(283.0) && c.read_due(284.0));
 }

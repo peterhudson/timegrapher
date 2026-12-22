@@ -97,6 +97,9 @@ impl TimegrapherApp {
                 for s in a.bench_stands() {
                     s.lend();
                 }
+                if let Some(rs) = a.bench.test.reserve_stand.as_mut() {
+                    rs.starts_afresh();
+                }
             });
         }
         self.set_up_hold_follow(ctx);

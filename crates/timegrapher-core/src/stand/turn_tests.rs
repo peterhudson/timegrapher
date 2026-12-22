@@ -1452,3 +1452,110 @@ fn details_read_the_turners_two_servos_and_move_nothing() {
         at
     );
 }
+
+/// Turn servo `id` by hand to `off` counts from where it is.
+fn knock(w: &Watched, id: u8, off: i32) {
+    let at = w.bus.bus().position(id).unwrap();
+    assert!(w.bus.bus().turn_by_hand(id, slipped(at, off)));
+}
+
+/// Norm 262 on #3415: a cycled run's visit counts only with both servos
+/// within `REST_DEG` of the planned angles as it starts and as it ends,
+/// whichever way they are off. A drift from one side to the other that
+/// ends in place keeps it.
+#[test]
+fn a_visit_holds_only_with_both_servos_in_place_at_both_ends() {
+    for id in [TILT, ROTATION] {
+        for sign in [1, -1] {
+            let (mut t, w, _) = wide();
+            t.turn_to(Position::H3).unwrap();
+            knock(&w, id, 22 * sign);
+            t.visit_starts().unwrap();
+            // From 22 counts one side to 10 the other: 2.8° of drift.
+            knock(&w, id, -32 * sign);
+            t.visit_ends().unwrap();
+            assert!(!t.moved());
+            knock(&w, id, 39 * sign);
+            let role = role_name(if id == TILT {
+                Role::Tilt
+            } else {
+                Role::Rotation
+            });
+            let e = t.visit_ends().unwrap_err();
+            assert!(
+                e.starts_with(&format!("the stand's {role} servo is at "))
+                    && e.ends_with(" where this position holds it, so the visit is left out"),
+                "{e}"
+            );
+            assert!(t.moved());
+            assert!(t.visit_starts().is_err(), "29 counts off as it starts");
+        }
+    }
+}
+
+/// The owner's pick on #3415: an unattended run carries on after one
+/// slip, its next turn made with nobody asked. A second before a visit
+/// has held stops it; one after a visit held is a single slip again.
+#[test]
+fn a_run_carries_on_after_one_slip_and_stops_at_two_in_a_row() {
+    let (mut t, w, _) = opened(9051);
+    t.confirm();
+    t.turn(Position::CB).unwrap();
+    t.visit_starts().unwrap();
+    assert!(!t.carries_on(), "nothing slipped");
+    for _ in 0..2 {
+        // 28° in the visit: left out, and the next turn arrives.
+        knock(&w, ROTATION, -319);
+        assert!(t.visit_ends().is_err());
+        assert!(!t.confirmed());
+        assert!(t.carries_on());
+        t.turn(Position::H3).unwrap();
+        t.visit_starts().unwrap();
+        t.visit_ends().unwrap();
+    }
+    // A slip, then a turn that misses: two in a row.
+    knock(&w, ROTATION, -319);
+    assert!(t.visit_ends().is_err());
+    assert!(t.carries_on());
+    w.bus.bus().set_sag(TILT, 25, 0);
+    let e = t.turn(Position::CH).unwrap_err();
+    assert!(e.contains("came to rest at"), "{e}");
+    assert!(!t.carries_on());
+    assert!(!t.confirmed(), "the person is asked before it turns again");
+}
+
+/// A run stops at once for a servo that can't be read, or one outside its
+/// limits: neither is a slip to carry on after (#3415).
+#[test]
+fn a_run_never_carries_on_past_an_unread_servo_or_a_limit() {
+    let (mut t, w, _) = opened(9052);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    for _ in 0..8 {
+        w.bus.bus().queue_fault(Fault::Drop);
+    }
+    assert!(t.visit_ends().is_err());
+    assert!(!t.moved(), "it may have moved, or not");
+    assert!(!t.carries_on() && !t.confirmed());
+    let (mut t, w, _) = opened(9053);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    knock(&w, ROTATION, -1650);
+    assert_eq!(
+        t.visit_ends().unwrap_err(),
+        "the stand's rotation servo is outside its limits, not at +90° where this position \
+         holds it, so the visit is left out. Jog it back between its limits"
+    );
+    assert!(t.moved());
+    assert!(!t.carries_on() && !t.confirmed());
+    // Unplugged between the slip and the read that would carry on.
+    let (mut t, w, _) = opened(9054);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    knock(&w, ROTATION, 40);
+    assert!(t.visit_ends().is_err());
+    for _ in 0..8 {
+        w.bus.bus().queue_fault(Fault::Drop);
+    }
+    assert!(!t.carries_on() && !t.confirmed());
+}

@@ -78,6 +78,33 @@ pub(crate) fn open_fakes_holding(log: &Log, at: StandPosition, release: &Arc<Ato
     });
 }
 
+/// What a [`Fake`] does once, as it is asked `when` ("turn CB", "starts
+/// CB", "ends CB").
+#[derive(Clone)]
+pub(crate) enum Fault {
+    /// Found off its position, both servos read inside their limits.
+    Slip(&'static str),
+    /// Its servos can't be read.
+    Unread(&'static str),
+    /// Nothing: asked once more before the next.
+    None(&'static str),
+}
+
+/// Stands opened on this thread are `fake`s noting to `log` that do
+/// `faults` in turn, each once, and carry on after one slip as core's
+/// [`Turner::carries_on`] does (#3415).
+pub(crate) fn open_fakes_with(log: &Log, faults: &[Fault]) {
+    let log = Arc::clone(log);
+    let faults = faults.to_vec();
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.faults = faults.clone().into();
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// A stand in a test: it notes every ask, fails a turn to `fail_at`, and
 /// notes the reading of `noted` as moved.
 struct Fake {
@@ -94,7 +121,40 @@ struct Fake {
     /// Whether the person has said the stand matches its drawing: until
     /// then it asks first (plan #3198 step 3).
     confirmed: bool,
+    /// Its faults to come, and whether the last was a slip.
+    faults: VecDeque<Fault>,
+    moved: bool,
+    /// Slips since a visit last held.
+    slips: u32,
+    /// Where it last turned the watch.
+    at: String,
 }
+
+impl Fake {
+    /// Note `what`, and fail as the next fault says if it is its turn.
+    fn faulted(&mut self, what: &str) -> Result<(), String> {
+        self.moved = false;
+        let (when, moved, why) = match self.faults.front() {
+            Some(Fault::Slip(w)) => (*w, true, Some(SLIPPED)),
+            Some(Fault::Unread(w)) => (*w, false, Some("a servo didn't answer")),
+            Some(Fault::None(w)) => (*w, false, None),
+            None => return Ok(()),
+        };
+        if when != what {
+            return Ok(());
+        }
+        self.faults.pop_front();
+        let Some(why) = why else {
+            return Ok(());
+        };
+        self.moved = moved;
+        self.confirmed = false;
+        Err(why.into())
+    }
+}
+
+/// Why a [`Fake`] that slipped fails.
+pub(crate) const SLIPPED: &str = "the stand's rotation servo is at +62°, not at +90°";
 
 impl Drive for Fake {
     fn turn(&mut self, stop: Stop) -> Result<(), String> {
@@ -121,6 +181,8 @@ impl Drive for Fake {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+        self.at = named(&stop);
+        self.faulted(&format!("turn {}", named(&stop)))?;
         match self.fail_at {
             Some(f) if stop == f => Err("the stand's tilt servo is outside its limits".into()),
             _ => Ok(()),
@@ -133,6 +195,27 @@ impl Drive for Fake {
     fn reading_ends(&mut self, label: &str) -> Option<String> {
         self.log.lock().unwrap().push(format!("end {label}"));
         (self.noted.as_deref() == Some(label)).then(|| format!("{label}: the stand moved."))
+    }
+    fn visit_starts(&mut self) -> Result<(), String> {
+        let what = format!("starts {}", self.at);
+        self.log.lock().unwrap().push(what.clone());
+        self.faulted(&what)
+    }
+    fn visit_ends(&mut self) -> Result<(), String> {
+        let what = format!("ends {}", self.at);
+        self.log.lock().unwrap().push(what.clone());
+        self.faulted(&what)?;
+        self.slips = 0;
+        Ok(())
+    }
+    fn moved(&self) -> bool {
+        self.moved
+    }
+    fn carries_on(&mut self) -> bool {
+        self.slips += u32::from(self.moved);
+        let on = self.moved && self.slips == 1;
+        self.confirmed |= on;
+        on
     }
     fn confirmed(&self) -> bool {
         self.confirmed
@@ -170,6 +253,10 @@ fn fake(log: &Log) -> Fake {
         hold: None,
         refuse_start: None,
         confirmed: true,
+        faults: VecDeque::new(),
+        moved: false,
+        slips: 0,
+        at: String::new(),
     }
 }
 

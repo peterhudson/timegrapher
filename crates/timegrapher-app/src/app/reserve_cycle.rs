@@ -18,9 +18,11 @@
 //! The take is one take, as every Power Reserve Test's: the turns are
 //! kept in the run's results, not as moves in its session.
 
+use super::stand_turn::Cycled;
 use super::*;
 use timegrapher_core::plan::{words, RunDownPositions};
-use timegrapher_core::power_reserve::cycle::{Cycle, Next};
+use timegrapher_core::power_reserve::cycle::{self, Cycle, Next};
+use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::session::Position as CorePosition;
 
 /// The Positions menu's hover.
@@ -93,12 +95,24 @@ pub(crate) struct ReserveStand {
     first: Option<Vec<CorePosition>>,
     /// The turn under way started at this audio second.
     turning_from: Option<f64>,
+    /// The stand was asked to read the visit under way as its measuring
+    /// started (#3415).
+    started: bool,
+    /// It was asked at this audio second to read it back though it stays,
+    /// in one position.
+    read_at: Option<f64>,
 }
 
 impl ReserveStand {
     /// Its stand, while it turns the run's watch.
     pub(super) fn stand_mut(&mut self) -> Option<&mut stand_turn::TestStand> {
         self.stand.as_mut()
+    }
+
+    /// Set Up is lent the stand: the visit under way owes its first read
+    /// once more, after the settle that follows (Norm 262 on #3415).
+    pub(super) fn starts_afresh(&mut self) {
+        (self.started, self.read_at) = (false, None);
     }
 }
 
@@ -380,6 +394,8 @@ impl TimegrapherApp {
             stand: Some(stand),
             first: Some(positions),
             turning_from: None,
+            started: false,
+            read_at: None,
         });
     }
 
@@ -407,13 +423,14 @@ impl TimegrapherApp {
     /// sound: take in its answer. Whether the run still waits for its
     /// first turn, so reads no beat yet.
     pub(super) fn reserve_stand_follow(&mut self, now: f64) -> bool {
-        let Some(rs) = self.bench.test.reserve_stand.as_mut() else {
-            return false;
-        };
-        match rs.stand.as_mut().and_then(|s| s.answer()) {
-            None => {}
-            Some(Ok(())) => self.reserve_turned(now),
-            Some(Err(why)) => self.reserve_turn_failed(&why, now),
+        while let Some(a) = self.reserve_test_stand().and_then(|s| s.cycle_answer()) {
+            match a {
+                Cycled::Arrived => self.reserve_turned(now),
+                Cycled::Missed => self.reserve_turn_missed(now),
+                Cycled::VisitHeld => self.reserve_visit_held(),
+                Cycled::LeftOut(why, on) => self.reserve_leaves_out(why, on),
+                Cycled::Stopped(why) => self.reserve_turn_failed(&why, now),
+            }
         }
         (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())
     }
@@ -428,6 +445,9 @@ impl TimegrapherApp {
         };
         let first = rs.first.take();
         let from = rs.turning_from.take();
+        if let Some(s) = rs.stand.as_ref() {
+            s.cycles();
+        }
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
@@ -451,11 +471,61 @@ impl TimegrapherApp {
         self.bench.test.reserve_read_s = f64::NEG_INFINITY;
     }
 
+    /// The turn under way missed its position and the run carries on: the
+    /// visit it was to begin is left out (#3415).
+    fn reserve_turn_missed(&mut self, now: f64) {
+        let from = (self.bench.test.reserve_stand.as_mut()).and_then(|r| r.turning_from.take());
+        let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) else {
+            return;
+        };
+        c.missed(from.unwrap_or(now));
+        self.reserve_leaves_out(LeftOut::Moved, true);
+    }
+
+    /// The stand was read in place: in one position, the visit is good to
+    /// when it was asked.
+    fn reserve_visit_held(&mut self) {
+        let at = (self.bench.test.reserve_stand.as_mut()).and_then(|r| r.read_at.take());
+        let c = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut());
+        if let (Some(at), Some(c)) = (at, c) {
+            c.held_to(at);
+        }
+    }
+
+    /// The visit under way is left out for `why`, noted in the plan
+    /// running it; said on the status bar when the run carries on (`on`;
+    /// where it doesn't, or is over, that is said instead).
+    fn reserve_leaves_out(&mut self, why: LeftOut, on: bool) {
+        if let Some(rs) = self.bench.test.reserve_stand.as_mut() {
+            rs.read_at = None;
+        }
+        let Some(t) = self.bench.test.reserve.as_mut() else {
+            return;
+        };
+        let left = (t.cycle.as_mut()).and_then(|c| c.leave_out(why));
+        let Some((position, from)) = left.map(|(p, from)| (p.to_string(), from)) else {
+            return;
+        };
+        // The hours it fell in are measured again without it; an hour
+        // more, as the grid is of true hours.
+        let before = (from - t.heard.first_s.unwrap_or(from)) / 3600.0 - 1.0;
+        t.so_far.truncate(before.max(0.0) as usize);
+        self.plan_leaves_out(&position, why);
+        let names = self.position_names;
+        if on {
+            self.info_msg(cycle::goes_on_text(&position, why, names));
+        } else {
+            applog::info(&cycle::left_out_text(&position, why, names));
+        }
+    }
+
     /// The stand couldn't turn the watch: its torque is off and it turns
     /// no more. Before the run began, the test stops, as nothing was
     /// measured (a plan running it stops saying why); part way, the run
     /// goes on where the stand stopped, and the visit it left ends where
-    /// the turn began.
+    /// the turn began; but a plan's Cycle that isn't until the watch stops
+    /// stops its plan, as what it measures is named positions (Hugh 211 on
+    /// #3415).
     fn reserve_turn_failed(&mut self, why: &str, now: f64) {
         applog::info(&format!("stand stopped turning the run's watch: {why}"));
         let Some(rs) = self.bench.test.reserve_stand.as_mut() else {
@@ -476,7 +546,7 @@ impl TimegrapherApp {
             if !self.plan_running() {
                 self.stopped_before_begun("Power Reserve Test", why);
             }
-        } else {
+        } else if !self.plan_stops_with_its_stand() {
             self.error(turns_no_more(why));
         }
     }
@@ -506,7 +576,20 @@ impl TimegrapherApp {
         let Some(c) = t.cycle.as_ref() else {
             return;
         };
+        if !rs.started && c.settled(now) {
+            rs.started = true;
+            stand.visit_starts();
+        }
+        if rs.read_at.is_none() && c.read_due(now) {
+            rs.read_at = Some(now);
+            stand.visit_ends();
+        }
         if let Next::Turn(p) = c.next(&t.heard, read_to, beat_s) {
+            // Read back before anything drives the stand (Norm 262).
+            if c.measuring(now) {
+                stand.visit_ends();
+            }
+            rs.started = false;
             rs.turning_from = Some(now);
             stand.turn(p.into());
         }
@@ -514,11 +597,36 @@ impl TimegrapherApp {
 
     /// The run has ended: the stand lets go, a move under way stopping
     /// where it is, torque off; a visit left by that move ends where it
-    /// began.
+    /// began. The last visit is read back first, and left out if the stand
+    /// didn't hold it (#3415).
     pub(super) fn reserve_stand_ends(&mut self) {
-        let Some(rs) = self.bench.test.reserve_stand.take() else {
+        let Some(mut rs) = self.bench.test.reserve_stand.take() else {
             return;
         };
+        if let Some(s) = rs.stand.as_mut() {
+            let now = (self.bench.recording.live.as_ref()).map_or(0.0, |l| l.duration_s());
+            let c = (self.bench.test.reserve.as_ref()).and_then(|t| t.cycle.as_ref());
+            let mut unread = rs.turning_from.is_none() && c.is_some_and(|c| c.measuring(now));
+            if unread {
+                s.visit_ends();
+            }
+            s.finish();
+            while let Some(a) = s.cycle_answer() {
+                match a {
+                    Cycled::VisitHeld => unread = false,
+                    Cycled::LeftOut(why, _) => {
+                        unread = false;
+                        self.reserve_leaves_out(why, false);
+                    }
+                    Cycled::Stopped(_) => break,
+                    Cycled::Arrived | Cycled::Missed => {}
+                }
+            }
+            // A read that never came is a stand that couldn't be read.
+            if unread {
+                self.reserve_leaves_out(LeftOut::NotRead, false);
+            }
+        }
         let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) else {
             return;
         };
@@ -559,7 +667,7 @@ impl TimegrapherApp {
     pub(super) fn reserve_cycle_left(&self) -> Option<Position> {
         let t = self.bench.test.reserve.as_ref().filter(|t| !t.running())?;
         let c = t.results.as_ref()?.cycle.as_ref()?;
-        Position::from_name(&c.visits.last()?.position)
+        Position::from_name(cycle::last_held(&c.visits))
     }
 
     /// The card's hover for a cycled run: turning, or stopped part way.

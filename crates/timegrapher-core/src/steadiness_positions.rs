@@ -52,6 +52,7 @@ pub fn isochronism_by_position(
     let t = |a: f64| crate::clean::true_time(clock, breaks, a);
     let stretches: Vec<(&str, f64, f64)> = visits
         .iter()
+        .filter(|v| v.counts())
         .filter_map(|v| {
             let to = v.to_s.unwrap_or(log.duration_s);
             (to > v.measure_from_s).then(|| (v.position.as_str(), t(v.measure_from_s), t(to)))

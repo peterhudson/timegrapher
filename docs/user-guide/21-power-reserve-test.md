@@ -50,7 +50,13 @@ it holds the position, and the run ends as any run does. The stand's
 motors are off between moves. The Current Position card shows where the
 stand last held the watch, and the Info panel says the positions it turns
 through, in your Position Names, and, once the watch stops, the position
-it stopped in. If the stand fails part way, the run goes on with the
+it stopped in.
+
+The stand is read as each visit's Settle ends and again as the visit
+ends. If it moved during a visit, or a turn didn't end where it should,
+that visit is left out of the figures, the status bar says so, and the
+stand turns the watch to the next position. If that turn fails too, or the
+stand can't be read, it turns no more: the run goes on with the
 watch where the stand left it, in no named position. Isochronism
 (chapter 19) then draws one curve and one walk for each position.
 

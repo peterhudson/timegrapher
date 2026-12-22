@@ -341,6 +341,7 @@ fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
         measure_from_s: from + 20.0,
         to_s: to,
         held: Vec::new(),
+        left_out: None,
     };
     // Three positions: closed visits read from the end of their Settle;
     // one cut short by a lost turn, one with a pause in it, isn't whole;
@@ -988,4 +989,58 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
         words::plan_caption(&plan(vec![Step::dynamic_poise()])),
         "1 step · ends after step 1"
     );
+}
+
+/// Norm 262 on #3415: a visit left out is never whole, so the means pass
+/// over it and Steady starts again; one position's closed visit still
+/// reads as its stretches.
+#[test]
+fn a_visit_left_out_is_read_by_no_until() {
+    let v = |pos: &str, from: f64, to: f64, left_out| Visit {
+        position: pos.into(),
+        from_s: from,
+        measure_from_s: from + 20.0,
+        to_s: Some(to),
+        held: Vec::new(),
+        left_out,
+    };
+    let moved = Some(crate::power_reserve::LeftOut::Moved);
+    let visits = [
+        v("CL", 0.0, 320.0, None),
+        v("CR", 330.0, 650.0, moved),
+        // Its turn missed: no length at all.
+        v("CL", 650.0, 650.0, moved),
+        v("CR", 660.0, 980.0, None),
+    ];
+    let whole = |s: &[until::Span]| s.iter().map(|s| s.whole).collect::<Vec<_>>();
+    let s = until::spans(&visits, 2, 300.0, &[], 2000.0);
+    assert_eq!(whole(&s), [true, false, false, true]);
+    // 150° in the slipped visit would meet 190°; the whole ones don't.
+    let reads: Vec<Read> = (s.iter())
+        .map(|s| Read {
+            step: 0,
+            position: p(&s.position),
+            visit_unix: s.visit_s,
+            from_unix: s.from_s,
+            to_unix: s.to_s,
+            amplitude_deg: Some(if s.whole { 200.0 } else { 150.0 }),
+            rate_s_per_day: Some(0.0),
+            whole: s.whole,
+        })
+        .collect();
+    let judged = |reads: &[Read]| {
+        let at = Until::VerticalsAtOrUnder { deg: 190.0 };
+        until::judge(at, &[p("CL"), p("CR")], 0, reads, 0.0, 3000.0)
+    };
+    let twice = [&reads[..], &reads[..]].concat();
+    assert_eq!(judged(&twice), Some(until::Judged::Mean(Some(200.0))));
+    let kept: Vec<Read> = reads.iter().map(|r| Read { whole: true, ..*r }).collect();
+    assert_eq!(
+        judged(&[&kept[..], &kept[..]].concat()),
+        Some(until::Judged::Met),
+        "read, it would have ended the step"
+    );
+    let one = [v("CL", 0.0, 650.0, None), v("CL", 650.0, 700.0, moved)];
+    let s = until::spans(&one, 1, 300.0, &[], 2000.0);
+    assert_eq!(whole(&s), [true, true, false]);
 }

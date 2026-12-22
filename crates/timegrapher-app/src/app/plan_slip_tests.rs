@@ -1,0 +1,292 @@
+//! A cycled run whose stand slips (#3415, the owner's pick): the visit it
+//! slipped in is left out and said, and the stand turns on; a second slip
+//! in a row, or a stand that can't be read, stops it, and stops the plan
+//! unless its step runs until the watch stops (Hugh 211).
+
+use super::*;
+use crate::app::stand_turn::tests::{open_fakes_with, Fault, SLIPPED};
+use timegrapher_core::position_names::PositionNames;
+use timegrapher_core::power_reserve::LeftOut;
+
+/// A plan of one Cycle through Dial Up, Dial Down and 3 Down, `until`.
+fn cycle(until: plan::Until) -> Plan {
+    let chosen = ["DU", "DD", "CD"].map(String::from).to_vec();
+    Plan {
+        name: "Slip".into(),
+        steps: vec![Step::cycle(RunDownPositions::Chosen(chosen), until)],
+    }
+}
+
+/// `plan` run for `ticks_s` on a stand with `faults`, each visit 5 s of
+/// Settle and 20 s measured.
+fn run(tag: &str, plan: Plan, faults: &[Fault], ticks_s: usize) -> Bench {
+    let mut b = bench(tag, &[plan]);
+    b.app.position_names = PositionNames::HourDown;
+    open_fakes_with(&b.log, faults);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear(&mut b, ticks_s);
+    b
+}
+
+/// The watch heard for `ticks_s` more, or until the plan stops listening.
+fn hear(b: &mut Bench, ticks_s: usize) {
+    for _ in 0..ticks_s {
+        if !b.app.running() {
+            return;
+        }
+        hear_run(b, 1, 0, T0);
+    }
+}
+
+fn stopped(b: &mut Bench) {
+    b.until_within(T0 + 600.0, "the run kept its take", 120, |a| {
+        (a.bench.test.plan_run.as_ref()).is_some_and(|r| r.run.stopped.is_some())
+    });
+}
+
+fn message(b: &Bench) -> &str {
+    b.app.message.as_ref().map_or("", |m| m.0.as_str())
+}
+
+/// The lines under the plan's one row.
+fn row_lines(b: &Bench) -> Vec<String> {
+    b.app.running_rows_at(T0).unwrap().rows[0].left_out.clone()
+}
+
+const HOURS: plan::Until = plan::Until::ForH { h: 5.0 };
+const DD_MOVED: &str = "Left out a Dial Down visit: the stand moved during it";
+
+/// The stand slips during the Dial Down visit: the visit is left out, the
+/// status bar and the step's row say so, the next turn is made with
+/// nobody asked, and the results keep the visit and why.
+#[test]
+fn a_slip_in_a_visit_leaves_it_out_and_the_run_goes_on() {
+    let mut b = run("slip", cycle(HOURS), &[Fault::Slip("ends CB")], 68);
+    assert_eq!(
+        message(&b),
+        format!("{DD_MOVED}. The run goes on."),
+        "{:?}",
+        b.log.lock().unwrap()
+    );
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    assert!(b.app.plan_running_at(T0) && b.app.reserve_running());
+    assert_eq!(
+        *b.log.lock().unwrap(),
+        [
+            "turn CH",
+            "starts CH",
+            "ends CH",
+            "turn CB",
+            "starts CB",
+            "ends CB",
+            "turn 9H",
+            "starts 9H"
+        ],
+        "read back before each turn"
+    );
+    assert_eq!(b.app.shown_position().core(), CorePosition::H9);
+    b.app.stop_plan_at(T0 + 600.0);
+    stopped(&mut b);
+    // Kept with the step, and in the run's results.
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    assert_eq!(b.run().steps[0].left_out, [("DD".into(), LeftOut::Moved)]);
+    let r = run_down_results(&b, 0);
+    assert_eq!(r.position, "DU CD");
+    let visits = r.cycle.unwrap().visits;
+    let why: Vec<_> = visits.iter().map(|v| v.left_out).collect();
+    assert_eq!(why, [None, Some(LeftOut::Moved), None]);
+}
+
+/// Slipped by the time its Settle ends: nothing of the visit is measured,
+/// and the stand turns on at once.
+#[test]
+fn a_slip_in_a_settle_leaves_the_visit_out_at_once() {
+    let b = run("settle", cycle(HOURS), &[Fault::Slip("starts CB")], 45);
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    let turned = b.turns();
+    assert_eq!(turned.len(), 3, "{turned:?}");
+    let visits = b.app.reserve_visits().unwrap();
+    let dd = visits[1].to_s.unwrap() - visits[1].from_s;
+    assert!(dd < 12.0, "on at once, not after 25 s: {dd}");
+    assert!(!b.log.lock().unwrap().contains(&"ends CB".to_string()));
+}
+
+/// A turn that misses Dial Down leaves that visit out and goes on to the
+/// position after it.
+#[test]
+fn a_turn_that_misses_goes_on_to_the_next_position() {
+    let b = run("miss", cycle(HOURS), &[Fault::Slip("turn CB")], 40);
+    assert_eq!(message(&b), format!("{DD_MOVED}. The run goes on."));
+    assert_eq!(
+        b.turns(),
+        [
+            turn(Position::DialUp),
+            turn(Position::DialDown),
+            format!("turn {}", CorePosition::H9.code())
+        ]
+    );
+    assert!(b.app.reserve_running());
+}
+
+/// Two slips in a row stop a Cycle that runs for a time, and its plan: a
+/// visit, then the turn after it. The row keeps both visits left out.
+#[test]
+fn a_slip_then_a_failed_turn_stops_the_plan() {
+    let slip = [Fault::Slip("ends CB"), Fault::Slip("turn 9H")];
+    let mut b = run("two", cycle(HOURS), &slip, 70);
+    stopped(&mut b);
+    assert_eq!(b.turns().len(), 3, "turned no more");
+    let why = format!("The plan stopped\nThe stand couldn't turn the watch: {SLIPPED}.");
+    assert_eq!(message(&b), why);
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    assert!(!b.app.reserve_running(), "nothing listens in no position");
+}
+
+/// A stand that can't be read stops the plan at once, the visit left out.
+#[test]
+fn a_stand_that_cant_be_read_stops_the_plan() {
+    let mut b = run("unread", cycle(HOURS), &[Fault::Unread("ends CB")], 70);
+    stopped(&mut b);
+    assert_eq!(b.turns().len(), 2);
+    assert_eq!(
+        row_lines(&b),
+        ["Left out a Dial Down visit: the stand couldn't be read"]
+    );
+    assert!(message(&b).starts_with("The plan stopped\nThe stand couldn't turn the watch: "));
+}
+
+/// A Cycle for a time whose second turn fails outright: the plan stops,
+/// and nothing listens in no named position (Hugh 211, ruling 3).
+#[test]
+fn a_timed_cycle_whose_turn_fails_stops_the_plan() {
+    let mut b = bench("timed-fails", &[cycle(HOURS)]);
+    open_fakes_failing_at(&b.log, CorePosition::CB);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear(&mut b, 40);
+    stopped(&mut b);
+    assert!(message(&b).starts_with("The plan stopped\nThe stand couldn't turn the watch: "));
+    assert!(!b.app.reserve_running());
+    // The visit before the turn held to its end, so it is kept.
+    let visits = run_down_results(&b, 0).cycle.unwrap().visits;
+    assert_eq!(visits.len(), 1);
+    assert!(visits[0].counts());
+}
+
+/// Until the watch stops, two slips in a row end the turns but not the
+/// run: its running time stays true (Hugh 211, ruling 1).
+#[test]
+fn a_run_down_that_slips_twice_goes_on_unturned() {
+    let slip = [Fault::Slip("ends CB"), Fault::Slip("turn 9H")];
+    let b = run("until-stops", cycle(plan::Until::Stops), &slip, 65);
+    assert!(b.app.reserve_running() && b.app.plan_running_at(T0));
+    assert!(message(&b).starts_with("The stand stopped turning the watch\n"));
+    assert_eq!(b.turns().len(), 3);
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+}
+
+/// The last visit is read back too, whatever ends it: slipped, it is left
+/// out, and the run's time stays (Norm 262, point 3).
+#[test]
+fn the_last_visit_is_read_back_as_the_run_ends() {
+    let mut b = run("last", cycle(HOURS), &[Fault::Slip("ends CB")], 40);
+    assert!(row_lines(&b).is_empty(), "still held, as far as it knows");
+    b.app.stop_plan_at(T0 + 600.0);
+    stopped(&mut b);
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    let r = run_down_results(&b, 0);
+    assert!(r.last_beat_s > 38.0, "{}", r.last_beat_s);
+    assert_eq!(r.position, "DU");
+    assert_eq!(r.cycle.unwrap().visits[1].left_out, Some(LeftOut::Moved));
+}
+
+/// One position until the watch stops: read at the end of each Each
+/// Position. A slip keeps what came before the last good read, and the
+/// stand turns back (Norm 262, point 8).
+#[test]
+fn one_position_turns_back_after_a_slip() {
+    let one = Plan {
+        name: "One".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["DD".into()]),
+            plan::Until::Stops,
+        )],
+    };
+    let mut b = bench("one", &[one]);
+    b.app.position_names = PositionNames::HourDown;
+    b.timings(5.0, 20.0);
+    let faults = [
+        Fault::None("ends CB"),
+        Fault::None("ends CB"),
+        Fault::Slip("ends CB"),
+    ];
+    open_fakes_with(&b.log, &faults);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear(&mut b, 55);
+    let read = |b: &Bench| {
+        let log = b.log.lock().unwrap();
+        log.iter().filter(|l| *l == "ends CB").count()
+    };
+    assert_eq!(read(&b), 2, "{:?}", b.log.lock().unwrap());
+    assert_eq!(b.turns(), [turn(Position::DialDown)]);
+    hear(&mut b, 25);
+    assert_eq!(
+        b.turns(),
+        [turn(Position::DialDown), turn(Position::DialDown)]
+    );
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    let visits = b.app.reserve_visits().unwrap();
+    let kept: Vec<bool> = visits.iter().map(|v| v.counts()).collect();
+    assert_eq!(kept, [true, false, true]);
+    let good = visits[0].to_s.unwrap();
+    assert!((45.0..52.0).contains(&good), "two stretches kept: {good}");
+}
+
+/// What the stand was asked, in order, but for a hold's reads of its angles.
+fn asked(b: &Bench) -> Vec<String> {
+    let log = b.log.lock().unwrap();
+    log.iter().filter(|l| *l != "read").cloned().collect()
+}
+
+/// Set Up that changed the stand part way through a visit starts the visit
+/// afresh: turned back, it is read again as its new Settle ends, then at
+/// its end (Norm 262, point 9).
+#[test]
+fn a_visit_set_up_changed_is_read_again_after_its_new_settle() {
+    let mut b = run("set-up", cycle(HOURS), &[], 15);
+    assert_eq!(asked(&b), ["turn CH", "starts CH"]);
+    let ctx = set_up_at(&mut b, T0 + 15.0);
+    crate::app::set_up_hold::tests::set_up_kept(&b.app);
+    set_up_closed_at(&mut b, &ctx, T0 + 20.0);
+    hear(&mut b, 28);
+    assert_eq!(
+        asked(&b),
+        [
+            "turn CH",
+            "starts CH",
+            "turn CH",
+            "starts CH",
+            "ends CH",
+            "turn CB"
+        ]
+    );
+    assert!(row_lines(&b).is_empty());
+}
+
+/// An E-STOP that moved nothing needs no read of its own: the visit is
+/// read at its end, and counts (Norm 262, point 9).
+#[test]
+fn a_visit_the_e_stop_held_is_read_at_its_end() {
+    let mut b = run("e-stop", cycle(HOURS), &[], 15);
+    e_stop_at(&mut b, T0 + 15.0);
+    hear(&mut b, 5);
+    all_clear_at(&mut b, T0 + 20.0);
+    assert_eq!(asked(&b), ["turn CH", "starts CH"]);
+    hear(&mut b, 22);
+    assert_eq!(asked(&b), ["turn CH", "starts CH", "ends CH", "turn CB"]);
+    assert!(row_lines(&b).is_empty());
+}
