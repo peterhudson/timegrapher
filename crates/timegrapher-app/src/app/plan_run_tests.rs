@@ -2701,6 +2701,31 @@ fn a_cycle_at_the_current_position_meets_its_until() {
     assert!(!hear_until(&mut b, 130, T0, ended), "280° is over 200°");
 }
 
+/// A Cycle until the watch stops reads no visit, at the current position
+/// or through several: its Until needs none and no step follows it. The
+/// same Cycle for a time reads them (Norm 263 on #3469).
+#[test]
+fn a_cycle_until_it_stops_reads_no_visits() {
+    let heard = |tag: &str, positions: RunDownPositions, until: plan::Until| {
+        let plan = Plan {
+            name: tag.into(),
+            steps: vec![Step::cycle(positions, until).timed(5.0, 20.0)],
+        };
+        let mut b = bench(tag, &[plan]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 60, 0, T0);
+        let r = b.app.bench.test.plan_run.as_ref().unwrap();
+        r.live_reads.as_ref().map_or(0, |(_, reads)| reads.len())
+    };
+    let two = || RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]);
+    let here = || RunDownPositions::Current;
+    assert_eq!(heard("stops-here", here(), plan::Until::Stops), 0);
+    assert_eq!(heard("stops-two", two(), plan::Until::Stops), 0);
+    assert!(heard("for-here", here(), plan::Until::ForH { h: 1.0 }) > 0);
+    assert!(heard("for-two", two(), plan::Until::ForH { h: 1.0 }) > 0);
+}
+
 /// A Full Wind Positions Test then a 24 Hours After one, the first ended
 /// and the plan waiting for the second's time.
 fn waiting_a_day(tag: &str) -> Bench {
@@ -2787,4 +2812,118 @@ fn a_waiting_plan_keeps_the_computer_awake_and_the_window_drawing() {
     b.app.stop_plan_at(T0 + 2.0 * H);
     assert!(!b.app.any_wants_awake(), "stopped");
     assert_eq!(b.app.repaint_every(), None);
+}
+
+/// A station's plan with another station's tab on show and nothing but
+/// the listening thread's turns: its Positions Test measures on and ends
+/// by itself, its take's save is seen to end, and the next step begins
+/// (#3481).
+#[test]
+fn a_plan_behind_another_tab_ends_its_steps() {
+    let plan = Plan {
+        name: "Behind".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 1.0 }),
+        ],
+    };
+    let mut b = bench("behind-tab", &[plan]);
+    b.timings(2.0, 10.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let other = b.app.add_station_on(None);
+    let at = b.app.add_bench(other).unwrap();
+    b.app.show_bench(at);
+    let tx = b.input.clone().unwrap();
+    let cfg = SynthConfig {
+        duration_s: 300.0,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let ended = |app: &mut TimegrapherApp| {
+        app.with_bench(0, |a| !a.guided_running() && !a.running())
+            .unwrap()
+    };
+    for (k, chunk) in ticks.chunks(48_000).enumerate() {
+        if ended(&mut b.app) {
+            break;
+        }
+        CLOCK.with(|c| c.set(Some(T0 + k as f64)));
+        let block = timegrapher_core::capture::Block {
+            samples: chunk.to_vec(),
+            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64),
+        };
+        if tx.send(Event::Audio(block)).is_err() {
+            break;
+        }
+        let heard = |app: &mut TimegrapherApp| app.with_bench(0, |a| a.heard_s()).unwrap();
+        let to = heard(&mut b.app) + 0.9;
+        for _ in 0..500 {
+            b.app.pump_bench(0);
+            if heard(&mut b.app) >= to || ended(&mut b.app) {
+                break;
+            }
+        }
+        // The stand's thread answers a turn at once.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        b.app.pump_bench(0);
+    }
+    let state = b.app.with_bench(0, |a| {
+        let g = a.bench.test.guided.as_ref();
+        let step = g.map(|g| (g.step, g.stand_fault.clone()));
+        format!("{:.0} s heard, step {step:?}, {:?}", a.heard_s(), a.message)
+    });
+    assert!(ended(&mut b.app), "the test never ended: {state:?}");
+    let began = std::time::Instant::now();
+    let second = |app: &mut TimegrapherApp| {
+        app.with_bench(0, |a| {
+            a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
+                .began
+                .is_some()
+        })
+        .unwrap()
+    };
+    while !second(&mut b.app) {
+        assert!(began.elapsed().as_secs() < 120, "the next step never began");
+        b.app.pump_bench(0);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    b.app.show_bench(0);
+    assert!(b.run().steps[0].take.is_some(), "its take kept");
+}
+
+/// A Cycle until hours after winding that have already passed is over as
+/// its turn comes, at several positions or at one: the stand doesn't
+/// turn, no take is made, and the next step begins (#3482).
+#[test]
+fn a_cycle_whose_hours_have_passed_makes_no_take() {
+    for (tag, positions) in [
+        ("passed-six", RunDownPositions::CycleSix),
+        ("passed-one", RunDownPositions::One("CH".into())),
+    ] {
+        let plan = Plan {
+            name: "Passed".into(),
+            steps: vec![
+                Step::positions_test(Wind::FullWind),
+                Step::cycle(positions, plan::Until::HoursAfterWind { h: 0.1 }),
+                Step::dynamic_poise(),
+            ],
+        };
+        let mut b = bench(tag, &[plan]);
+        b.app.start_plan_at(T0);
+        b.end_test(0, T0 + 600.0);
+        let before = b.turns().len();
+        b.until(T0 + 601.0, "the next step began", |a| a.guided_running());
+        assert_eq!(b.app.plan_step(), Some(2));
+        assert_eq!(b.run().steps[1].began, b.run().steps[1].ended);
+        assert!(b.run().steps[1].ended.is_some(), "over at once");
+        assert_eq!(b.run().steps[1].take, None);
+        assert_eq!(b.opened, 2, "an input opened for each test alone");
+        // Either Cycle would turn to Dial Up first; a Dynamic Poise never
+        // does.
+        let begins = turn(Position::DialUp);
+        let since = b.turns()[before..].to_vec();
+        assert!(!since.contains(&begins), "{since:?}");
+    }
 }

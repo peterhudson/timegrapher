@@ -187,7 +187,9 @@ impl TimegrapherApp {
         // (Hugh 199 on #3272).
         if let Some(p) = self.plan_picked() {
             let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
-            let lacking = (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list));
+            let list_n = self.positions_list_n();
+            let lacking =
+                (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list, list_n));
             if let Some(pos) = lacking {
                 return Some(plan::words::needs_reference(pos, self.position_names));
             }
@@ -651,7 +653,20 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
-        match store::update_run(&r.path, |run| run.begin(i, &at, &positions)) {
+        // A Cycle until hours after winding that have passed is over as it
+        // begins: no turn, no take, on to the next step (#3482).
+        let passed = |run: &Run| {
+            let began = run.began_unix(i).unwrap_or(now);
+            plan::next(run, began, &[]) == Next::End(i)
+        };
+        let begun = store::update_run(&r.path, |run| {
+            run.begin(i, &at, &positions)?;
+            if passed(run) {
+                run.end(i, &at, None)?;
+            }
+            Ok(())
+        });
+        match begun {
             Ok(run) => r.run = run,
             Err(e) => {
                 self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
@@ -659,13 +674,17 @@ impl TimegrapherApp {
             }
         }
         let step = r.run.plan.steps[i].clone();
+        let over = r.run.steps[i].ended.is_some();
         self.scan_library();
         applog::info(&format!(
-            "test plan: step {} begins, {}",
+            "test plan: step {} {}, {}",
             i + 1,
+            if over { "is over already" } else { "begins" },
             plan::words::step_name(&step)
         ));
-        self.run_plan_step(i, step, now);
+        if !over {
+            self.run_plan_step(i, step, now);
+        }
     }
 
     /// The positions step `i`, a Cycle, goes through if it begins now:

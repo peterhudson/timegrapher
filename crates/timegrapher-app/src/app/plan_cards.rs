@@ -459,8 +459,8 @@ pub(super) fn verticals_of(step: &Step, list: &[CorePosition]) -> bool {
 /// fall's that has no full-wind visit before it.
 fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
     let holds = words::holds_line(plan, i, ctx.list_n);
-    let reference =
-        plan::needs_reference(plan, i, &ctx.list).map(|p| words::needs_reference(p, ctx.names));
+    let reference = plan::needs_reference(plan, i, &ctx.list, ctx.list_n)
+        .map(|p| words::needs_reference(p, ctx.names));
     holds.into_iter().chain(reference).collect()
 }
 

@@ -884,6 +884,23 @@ fn a_test_before_a_day_long_cycle_pushes_a_24_h_step_later() {
         Step::cycle(RunDownPositions::CycleSix, Until::ForH { h: 12.0 }),
     );
     assert_eq!(set_before_h(&after, 3, SIX), Some(36));
+    // A 24 Hours After test before another waits for its own time first:
+    // 24 h, its 8 min, then an hour (Vernon 405 on #3469).
+    let two = Plan {
+        name: "Two After".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+            Step::cycle(RunDownPositions::CycleSix, Until::ForH { h: 1.0 }),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    assert_eq!(
+        row_before_start(&two, 3, SIX)
+            .map(words::row_state)
+            .as_deref(),
+        Some("After step 3, 25 h or more after winding")
+    );
 }
 
 /// Stop Plan keeps the take the step running was making, and that step

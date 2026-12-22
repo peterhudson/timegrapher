@@ -95,7 +95,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// The Cycle step run as the Power Reserve Test now.
+    /// The Cycle step run as the Power Reserve Test now, where its visits
+    /// are read: not one until the watch stops, whose Until reads none and
+    /// which no step follows (Norm 263 on #3469).
     fn cycle_under_way(&self) -> Option<CycleStep> {
         let r = self.bench.test.plan_run.as_ref()?;
         let i = r
@@ -104,10 +106,14 @@ impl TimegrapherApp {
             .iter()
             .position(|s| s.began.is_some() && s.ended.is_none())?;
         let step = r.run.plan.steps.get(i)?;
-        let Step::Cycle { positions, .. } = step else {
+        let Step::Cycle {
+            positions, until, ..
+        } = step
+        else {
             return None;
         };
-        (!step.holds()).then(|| CycleStep {
+        let read = !step.holds() && *until != until::Until::Stops;
+        read.then(|| CycleStep {
             i,
             timings: step.timings(),
             positions: r.run.positions(i),

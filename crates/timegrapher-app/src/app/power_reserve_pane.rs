@@ -343,15 +343,12 @@ impl TimegrapherApp {
     /// [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
         let plan = self.plan_goes_on();
-        let listens = self.bench.recording.capture.is_some();
-        if !listens && !plan {
+        if self.bench.recording.capture.is_none() && !plan {
             return 0;
         }
-        let taken = if listens {
-            self.poll_for(super::PUMP_BUDGET)
-        } else {
-            0
-        };
+        // With no input too: a step's save is seen to end there, which the
+        // plan waits for (#3481).
+        let taken = self.poll_for(super::PUMP_BUDGET);
         if plan {
             self.guided_follow();
             self.bench_frame(false);

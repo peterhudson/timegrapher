@@ -1231,13 +1231,19 @@ pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
 /// For a Cycle `i` of `plan` until it has fallen from full wind, the
 /// first of its positions that no step up to it is sure to visit within
 /// [`FULL_WIND_REF_H`] of the wind, so that would have no full-wind
-/// reference (Norm 242 and Hugh 199 on #3272); `list` is the Positions
-/// Test's list. A visit is sure when every step before it has a known
+/// reference (Norm 242 and Hugh 199 on #3272); `list` is the named
+/// positions of the Positions Test's list and `list_n` how many stops it
+/// has, unnamed ones too. A visit is sure when every step before it has a known
 /// length: a test's positions or stops times its Settle and Each
 /// Position, a Cycle's hours, or its hours after the wind. A visit counts
 /// from its start, before its Settle, as [`until::fall`] times it. None
 /// for every other step.
-pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Position> {
+pub fn needs_reference(
+    plan: &Plan,
+    i: usize,
+    list: &[Position],
+    list_n: usize,
+) -> Option<Position> {
     let step = plan.steps.get(i)?;
     if !matches!(step.until(), Some(Until::FallenBy { .. })) {
         return None;
@@ -1248,7 +1254,7 @@ pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Posit
     let limit = FULL_WIND_REF_H * 3600.0;
     let mut sure: Vec<Position> = Vec::new();
     let mut at = 0.0;
-    for s in &plan.steps[..=i] {
+    for (j, s) in plan.steps[..=i].iter().enumerate() {
         let (settle, each) = s.timings();
         let visits: Vec<Position> = match s {
             Step::PositionsTest {
@@ -1260,7 +1266,7 @@ pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Posit
             Step::Cycle {
                 positions: RunDownPositions::Current,
                 ..
-            } if !std::ptr::eq(s, step) => Vec::new(),
+            } if j != i => Vec::new(),
             Step::Cycle { positions, .. } => positions.positions(Position::CH, list),
             _ => Vec::new(),
         };
@@ -1269,7 +1275,7 @@ pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Posit
                 sure.push(p);
             }
         }
-        at = planned_end_s(s, at, list.len()).unwrap_or(f64::INFINITY);
+        at = planned_end_s(s, at, list_n).unwrap_or(f64::INFINITY);
     }
     positions
         .positions(Position::CH, list)
