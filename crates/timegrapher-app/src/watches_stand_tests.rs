@@ -303,3 +303,97 @@ fn tags_that_dont_fit_are_left_out_whole() {
     );
     assert_eq!(rows::with_step("", "Step 2"), "Step 2");
 }
+
+/// Both tests' hovers give the stand's notes in a paragraph of their own,
+/// one to a line, after the Beat Error lines or with none (#3202).
+#[test]
+fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
+    use timegrapher_core::session::BeatErrorSource;
+    let other = "Crown Up (CU): the stand moved 3.0° while this position was measured, more \
+                 than the 1° a reading allows.";
+    let base = std::env::temp_dir().join(format!("otg-stand-lines-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let readings = TakeReadings::default();
+    let hover = |dir: &Path, notes: Vec<String>| {
+        take_hover(&take("t", notes), &cx(&readings), dir, None, None)
+    };
+    let results = |name: &str, beat_error_ms: Option<f64>| {
+        let row = |(position, note): (&str, Option<&str>)| crate::guided::KeptRow {
+            position: position.into(),
+            rate_s_per_day: Some(5.0),
+            amplitude_deg: Some(300.0),
+            beat_error_ms,
+            beat_error_source: Some(BeatErrorSource::Unlock),
+            ses: timegrapher_core::session::FigureSes::NONE,
+            stand_note: note.map(String::from),
+        };
+        let full = crate::guided::FullWind {
+            format: crate::guided::RESULTS_FORMAT.into(),
+            began_utc: "2026-12-10T09:00:00.000Z".into(),
+            began_unix: 0.0,
+            watch: "W".into(),
+            calibre: String::new(),
+            bph: Some(28800),
+            lift_angle_deg: Some(52.0),
+            settle_s: None,
+            measure_s: None,
+            positions: [("DU", None), ("DD", Some(NOTE)), ("CU", Some(other))]
+                .map(row)
+                .to_vec(),
+            wind_h: None,
+            against: None,
+            listened: false,
+            stops: Vec::new(),
+        };
+        let dir = base.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::guided::RESULTS_FILE), full.to_json()).unwrap();
+        dir
+    };
+    let h = hover(&results("explained", Some(0.1)), Vec::new());
+    assert!(
+        h.contains(&format!(
+            "Beat Error from the Unlock.\n\n{NOTE}\n{other}\n\n"
+        )),
+        "{h}"
+    );
+    // No Beat Error lines: no blank paragraph for them.
+    let h = hover(&results("plain", None), Vec::new());
+    assert!(
+        h.contains(&format!("\n\n{NOTE}\n{other}\n\n")) && !h.contains("\n\n\n"),
+        "{h}"
+    );
+    let poise = base.join("poise");
+    std::fs::create_dir_all(&poise).unwrap();
+    std::fs::write(poise.join(timegrapher_core::library::POISE_TEST_FILE), "{}").unwrap();
+    let h = hover(&poise, vec![NOTE.into(), other.into()]);
+    assert!(h.contains(&format!("\n\n{NOTE}\n{other}\n\n")), "{h}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take's hover leads with its whole start, which Stand Fault can cut
+/// short in its row; with no start known it says only that (#3202).
+#[test]
+fn a_takes_hover_gives_its_whole_start() {
+    let readings = TakeReadings::default();
+    let hover = |t: &Take| take_hover(t, &cx(&readings), Path::new("/nowhere/t"), None, None);
+    let recorded = Take {
+        started_utc: Some("2026-12-13T17:02:00Z".into()),
+        ..take("recorded", vec![NOTE.into()])
+    };
+    let words = started_words(&recorded);
+    assert_eq!(words.len(), "2026-12-13 17:02".len());
+    let h = hover(&recorded);
+    assert!(h.starts_with(&format!("Started {words}\n")), "{h}");
+    let named = Take {
+        named_start: Some("2026-12-13T17:02".into()),
+        ..take("named", Vec::new())
+    };
+    let h = hover(&named);
+    assert!(h.starts_with("Started 2026-12-13 17:02\n"), "{h}");
+    let h = hover(&take("unknown", Vec::new()));
+    assert!(
+        !h.contains("Started") && h.contains("Start time not recorded."),
+        "{h}"
+    );
+}
