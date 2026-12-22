@@ -292,6 +292,33 @@ fn before_the_start_the_pane_lists_the_steps_with_the_specs_words() {
     }
 }
 
+/// The row of a 24 Hours After step counts the Positions Test before it
+/// at My List's own stops: with 23.9 h between, six stops (8 min) push it
+/// past 24 h and one doesn't (Vernon 405 on #3469).
+#[test]
+fn a_24_h_steps_row_counts_my_lists_stops() {
+    use timegrapher_core::stop::Stop;
+    let plan = Plan {
+        name: "Nearly a Day".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 23.9 }),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    let mut app = app_with("my-list-stops", &[plan]);
+    app.bench.test.positions_list = guided::List::Mine;
+    for (stops, row) in [
+        (6, "After step 2, 24 h or more after winding"),
+        (1, "Due 24 h after winding"),
+    ] {
+        app.my_list.stops = (CorePosition::ALL.into_iter().take(stops))
+            .map(Stop::Position)
+            .collect();
+        find(&drawn(&mut app, 2560.0), row);
+    }
+}
+
 #[test]
 fn each_state_sits_at_its_rows_right_when_wide_and_under_its_settings_when_narrow() {
     let mut app = app_with("widths", &[morning()]);
