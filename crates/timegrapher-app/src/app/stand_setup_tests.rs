@@ -522,6 +522,26 @@ fn the_e_stop_stops_finish_and_yes_goes_on() {
     assert!(flag.load(Ordering::Relaxed));
 }
 
+/// A click that starts a move, taken in the same frame as Esc (a slow
+/// frame): Esc wins, so nothing moves.
+#[test]
+fn esc_in_the_frame_of_a_click_stops_what_it_started() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (s, asked, _answer) = at_match();
+    app.stands.setup = Some(s);
+    let raw = egui::RawInput {
+        events: vec![key(egui::Key::Escape, true)],
+        ..Default::default()
+    };
+    let _ = crate::app::e_stop::esc_frame(&mut app, &ctx, raw, |app, _| {
+        let s = app.stands.setup.as_mut().unwrap();
+        s.finish(Ask::Finish(PositionNames::HourDown));
+    });
+    assert_eq!(asks(&asked).len(), 1, "asked");
+    assert!(app.stands.setup.as_ref().unwrap().e_stopped(), "stopped");
+}
+
 #[test]
 fn space_stops_a_held_jog() {
     let ctx = themed();

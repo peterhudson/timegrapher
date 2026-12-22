@@ -3150,7 +3150,7 @@ impl eframe::App for TimegrapherApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::frame_built();
-        self.e_stop_if_pressed();
+        let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
         if std::mem::take(&mut self.bench.recording.listen_pending) && !self.running() {
             self.quick_listen(false);
@@ -3217,6 +3217,7 @@ impl eframe::App for TimegrapherApp {
         self.reread_library_on_focus(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);
     }

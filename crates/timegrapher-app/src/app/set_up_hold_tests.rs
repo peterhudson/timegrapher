@@ -767,10 +767,8 @@ fn two_stands_cleared_together_each_wait_for_their_own_turn_back() {
             }
             a.with_bench(b, |a| (a.held_here(), a.bench.take.masked.len()))
         };
-        for b in 0..2 {
-            wait("a stand never turned back", || {
-                port_log(&logs[b]).len() == 5
-            });
+        for (b, log) in logs.iter().enumerate() {
+            wait("a stand never turned back", || port_log(log).len() == 5);
             assert_eq!(
                 held(&mut app, b),
                 Some((true, 0)),

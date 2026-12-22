@@ -278,15 +278,27 @@ impl TimegrapherApp {
     }
 
     /// At the frame's start: the E-STOP, when Esc was pressed, and each
-    /// held bench's span kept open.
-    pub(super) fn e_stop_if_pressed(&mut self) {
-        if std::mem::take(&mut self.esc_pressed) {
+    /// held bench's span kept open. Whether it was, for
+    /// [`Self::e_stop_over_the_frame`].
+    pub(super) fn e_stop_if_pressed(&mut self) -> bool {
+        let esc = std::mem::take(&mut self.esc_pressed);
+        if esc {
             self.e_stop();
         }
         if self.e_stop.is_some() || self.stands.hold.is_some() || !self.stands.backs.is_empty() {
             for b in 0..self.bench_count() {
                 self.with_bench(b, |a| a.held_span());
             }
+        }
+        esc
+    }
+
+    /// At the frame's end, Esc pressed in it: a click taken in the same
+    /// frame may have started a move or cleared the stop, so all stops
+    /// again. On a slow frame the two can come together.
+    pub(super) fn e_stop_over_the_frame(&mut self, esc: bool) {
+        if esc {
+            self.e_stop();
         }
     }
 
@@ -929,8 +941,10 @@ pub(crate) fn esc_frame(
     mut draw: impl FnMut(&mut TimegrapherApp, &egui::Context),
 ) -> egui::FullOutput {
     app.catch_esc(&mut raw);
-    app.e_stop_if_pressed();
-    ctx.run(raw, |ctx| draw(app, ctx))
+    let esc = app.e_stop_if_pressed();
+    let out = ctx.run(raw, |ctx| draw(app, ctx));
+    app.e_stop_over_the_frame(esc);
+    out
 }
 
 #[cfg(test)]
