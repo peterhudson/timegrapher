@@ -69,7 +69,7 @@ fn the_mean(hours: &[core_reserve::Hour], when: &str) {
 /// positions reads their mean while it runs and once it has ended. Its
 /// file marks its hours; without the mark, as a file kept before, the
 /// take opens with none of them and reads them again from its beats, and
-/// the file stays as it was.
+/// the file stays as it was, a mask saved into the take included.
 #[test]
 fn a_cycled_run_reads_its_positions_mean_running_ended_and_opened() {
     let plan = Plan {
@@ -150,5 +150,14 @@ fn a_cycled_run_reads_its_positions_mean_running_ended_and_opened() {
     b.app.old_hours_read(read.expect("the take's beats"));
     the_mean(&shown(&b.app), "opened");
     assert!(b.app.old_hours_reader().is_none(), "read once");
+
+    // Saving a mask into it, all an opened take can have saved, writes
+    // its session file alone.
+    let app = &mut b.app;
+    assert!(app.bench.session.recorder.is_none() && !app.can_save_analysis());
+    app.bench.take.masked = vec![(20.0, 25.0)];
+    assert!(app.marks_unsaved());
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "the mask saved");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), old.to_json());
 }
