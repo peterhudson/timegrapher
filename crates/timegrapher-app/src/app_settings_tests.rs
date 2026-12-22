@@ -1306,6 +1306,45 @@ fn the_strips_own_readings_wait_for_a_whole_step_of_sound() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Listening, a step more of sound works out only the strip's newest
+/// readings: the ones before stand, and are what working every one out
+/// again gives. All of a 30 s window's again on every frame held the
+/// window of a slow computer for good (#3494).
+#[test]
+fn a_step_of_sound_works_out_only_the_strips_newest_readings() {
+    let mut app = synthetic(100.0, 20.0);
+    let base = std::env::temp_dir().join(format!("tg-strip-new-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    assert!(app.running());
+    app.bench.results.trend.clear();
+    let average_s = app.bench.take.average_s;
+    let (first, step) = app.strip_trend(70.0, 100.0, average_s);
+    // Marked, so one worked out again shows.
+    for (p, _) in &mut app.bench.results.strip_points.as_mut().unwrap().1 {
+        p.amplitude_deg = Some(-1.0);
+    }
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.push(&vec![0.0; (step * f64::from(live.sample_rate())) as usize]);
+    let (next, _) = app.strip_trend(70.0 + step, 100.0 + step, average_s);
+    let stood = |p: &&TrendPoint| p.amplitude_deg == Some(-1.0);
+    let again = next.iter().filter(|p| !stood(p)).count();
+    // Those within 5 s of the newest, every half second.
+    assert!((1..=11).contains(&again), "{again} of {}", next.len());
+    assert!(next.iter().rev().take(again).all(|p| !stood(&p)));
+    assert!(next.len() >= first.len());
+    // Unmarked, the run is what working every one out again gives.
+    app.bench.results.strip_points = None;
+    let _ = app.strip_trend(70.0, 100.0, average_s);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.push(&vec![0.0; (step * f64::from(live.sample_rate())) as usize]);
+    let (grown, _) = app.strip_trend(70.0 + step, 100.0 + step, average_s);
+    app.bench.results.strip_points = None;
+    let (whole, _) = app.strip_trend(70.0 + step, 100.0 + step, average_s);
+    assert_eq!(grown, whole);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Listening, the charts' run is read again off the window's thread when
 /// what it rests on changes: a long take's 4,000 readings held the window
 /// and the listening (#1825). The run on show stays until the new one

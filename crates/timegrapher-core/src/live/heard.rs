@@ -5,6 +5,10 @@
 
 use super::*;
 
+/// How long after a reading its beats may still settle, seconds: on real
+/// takes its rate was the same to the bit from 5 s on, not from 3 s.
+const SETTLES_S: f64 = 5.0;
+
 impl LiveAnalyzer {
     /// The cuts in the sound itself: every break that is not a jump in
     /// the beats, and every masked stretch. The watch verdict looks back
@@ -82,6 +86,49 @@ impl LiveAnalyzer {
             r.read_off_standard();
         }
         r
+    }
+
+    /// What the figures of [`Self::reading_at`] rest on, as a number that
+    /// stays while they do: over the reading and the look back its verdict
+    /// is judged from, every beat and the one before, every candidate, the
+    /// breaks, the sides told apart, the lock, the beats whose sound is
+    /// kept, and the amplitude windows, which a later one may have judged
+    /// again; and the template built again. None within [`SETTLES_S`] of the newest sound, and while the
+    /// figures are a read as a file's, which each read moves. A setting,
+    /// the clock and the masks are not in it, nor is any "±", which borrows
+    /// its noise from the hour around.
+    pub fn rests_on(&self, end_s: f64, average_s: f64) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        if self.read_as_a_file() || self.duration_s() - end_s < SETTLES_S {
+            return None;
+        }
+        let from = end_s - measure::amplitude_span_s(average_s).unwrap_or(average_s);
+        let from = crate::session::scatter_look_back(from, end_s, 0.0);
+        let within = |t: f64| t >= from && t <= end_s;
+        let mut on = std::hash::DefaultHasher::new();
+        let run = crate::session::stretch_beats(&self.beats, from, end_s);
+        let candidates = self.candidates.iter().filter(|c| within(c.time));
+        for b in self.beats[run.start.saturating_sub(1)..run.end]
+            .iter()
+            .chain(candidates)
+        {
+            (b.index, b.time.to_bits(), b.quality.to_bits()).hash(&mut on);
+        }
+        for b in self.breaks.iter().filter(|b| within(**b)) {
+            b.to_bits().hash(&mut on);
+        }
+        for s in self.sample.items().iter().filter(|s| within(s.0)) {
+            (s.0.to_bits(), s.1).hash(&mut on);
+        }
+        for w in self.amp_within(from, end_s) {
+            [w.even_deg, w.odd_deg, w.beat_error_unlock_ms]
+                .map(|v| v.map(f64::to_bits))
+                .hash(&mut on);
+        }
+        let lock = (self.numbered_bph(), self.lock_off_standard(end_s));
+        (lock, self.sides_known_at(end_s), self.taken_after(end_s)).hash(&mut on);
+        self.template_switch_s().map(f64::to_bits).hash(&mut on);
+        Some(on.finish())
     }
 
     /// Where a stopped take's reading over `average_s` ends, and the

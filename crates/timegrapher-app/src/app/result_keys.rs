@@ -77,6 +77,14 @@ pub(super) struct StripKey {
     pub(super) rev: Revision,
 }
 
+impl StripKey {
+    /// Whether readings worked out for `self` are `other`'s too where the
+    /// two windows and their sound both reach.
+    pub(super) fn same_readings(&self, other: &Self) -> bool {
+        (self.average, self.step, self.rev) == (other.average, other.step, other.rev)
+    }
+}
+
 /// What core's readings for the Distributions pane were read for: what
 /// the readings rest on, the position on show and Average Over (its
 /// bits).

@@ -679,14 +679,10 @@ impl TimegrapherApp {
         seconds: f64,
     ) -> (Vec<TrendPoint>, f64) {
         let step = strip_step(end - from);
-        let kept: Vec<TrendPoint> = self
-            .bench
-            .results
-            .trend
-            .iter()
-            .filter(|p| p.t >= from && p.t <= end)
-            .copied()
-            .collect();
+        // In time order, so a long take's run is not walked every frame.
+        let run = &self.bench.results.trend;
+        let run = &run[run.partition_point(|p| p.t < from)..];
+        let kept = run[..run.partition_point(|p| p.t <= end)].to_vec();
         let spacing = if kept.len() > 1 {
             (kept[kept.len() - 1].t - kept[0].t) / (kept.len() - 1) as f64
         } else {
@@ -728,19 +724,35 @@ impl TimegrapherApp {
         };
         if let Some((k, pts)) = &self.bench.results.strip_points {
             if *k == key {
-                return (pts.clone(), step);
+                return (pts.iter().map(|(p, _)| *p).collect(), step);
             }
         }
+        // Listening, a reading already worked out stands while what it
+        // rests on does: a slow computer spent every frame on the whole
+        // window's again (#3494).
+        let old = match self.bench.results.strip_points.take() {
+            Some((k, pts)) if self.running() && k.same_readings(&key) => pts,
+            _ => Vec::new(),
+        };
+        let mut old = old.into_iter().peekable();
         let mut pts = Vec::new();
-        let mut t = key.from as f64 * step;
-        while t <= (key.to as f64 * step).min(live.duration_s()) + 1e-9 {
-            if t > 0.0 && self.bench.session.replay_reading_allowed(t) {
-                pts.push(TrendPoint::of(t, &live.reading_at(t, seconds)));
+        for i in key.from..=key.to {
+            let t = i as f64 * step;
+            if t > live.duration_s() + 1e-9 {
+                break;
             }
-            t += step;
+            while old.next_if(|(p, _)| p.t < t).is_some() {}
+            if t > 0.0 && self.bench.session.replay_reading_allowed(t) {
+                let on = live.rests_on(t, seconds);
+                let had = old.next_if(|(p, was)| p.t == t && on.is_some() && *was == on);
+                pts.push(
+                    had.unwrap_or_else(|| (TrendPoint::of(t, &live.reading_at(t, seconds)), on)),
+                );
+            }
         }
-        self.bench.results.strip_points = Some((key, pts.clone()));
-        (pts, step)
+        let shown = pts.iter().map(|(p, _)| *p).collect();
+        self.bench.results.strip_points = Some((key, pts));
+        (shown, step)
     }
 
     /// The line over the strip as shown (see [`strip_note`]). With no beat
