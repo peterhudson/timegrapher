@@ -199,9 +199,10 @@ impl TimegrapherApp {
     /// take opened from outside Watches that names a watch not in them
     /// (#1628).
     pub(super) fn own_watch_add(&self) -> Option<OwnWatchAdd> {
-        let Some((name, false)) = self.named_watch() else {
+        if self.open_watch().is_some() {
             return None;
-        };
+        }
+        let (name, _) = self.named_watch()?;
         let dir = self.opened_take_folder()?;
         let (into, refused) = match &self.library {
             Ok(Some(l)) => (

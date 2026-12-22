@@ -331,6 +331,8 @@ impl TimegrapherApp {
         }
         let refused = self.listen_refused();
         let taken = self.says_taken();
+        // The page looked at over that bench's listening goes with it.
+        self.watches_view.looking_at = None;
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let mut was = self.hidden.remove(h);

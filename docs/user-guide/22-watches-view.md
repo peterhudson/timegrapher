@@ -53,11 +53,11 @@ With more than one station (chapter 3), each watch's take starts on a
 station that is free, so you can start a second watch while the first
 is still being timed.
 
-![A watch picked while Station 1 listens to another, New Take starting on Station 2, marks 1 to 3](images/watches-free-station.png)
+![A watch's page shown while Station 1 listens to another, New Take starting on Station 2, marks 1 to 3](images/watches-free-station.png)
 
 | Mark | Part | What it does or shows | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | The tabs | Station 1 listens to the Diver (its dot). Picking the Steel Sports Watch while it listens put the watch on Station 2, the first free station, and added its tab. | The listening bench goes on with its own watch. |
+| 1 | The tabs | Station 1 listens to the Diver (its dot). A click on the Steel Sports Watch while it listens only shows that watch's page. | The listening bench goes on with its own watch, and looking files nothing. |
 | 2 | Where New Take starts | The station and its microphone: here "On Station 2 · Stand Mic 2 (alsa:stand2)", the microphone named as its menu names it. | To check which microphone the watch must sit on before you start. |
 | 3 | **New Take** | Starts there, and that station's tab shows. | |
 

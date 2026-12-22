@@ -18,6 +18,10 @@ pub(super) struct WatchesView {
     pub(super) watch_open: Option<String>,
     /// The pane shows Unsorted's takes instead of the list.
     pub(super) unsorted_open: bool,
+    /// A page only looked at while the bench on show listens (#3489): what
+    /// was picked then, and what the pane shows instead. It holds while
+    /// that is still picked, and ends with any pick.
+    pub(super) looking_at: Option<(Picked, Picked)>,
     /// The list shown over the watch picked, or Unsorted, by ‹ All
     /// Watches: kept with what was picked then, so picking anything else
     /// shows that instead. Its row is marked in the list.
@@ -62,6 +66,7 @@ impl Default for WatchesView {
             new_watch_on_mic: false,
             watch_open: None,
             unsorted_open: false,
+            looking_at: None,
             list_for: None,
             quick_defaults: false,
             watch_search: String::new(),
@@ -90,6 +95,14 @@ pub(super) struct Picked {
 }
 
 impl Picked {
+    /// The watch `id`.
+    pub(super) fn watch(id: String) -> Self {
+        Self {
+            watch: Some(id),
+            unsorted: false,
+        }
+    }
+
     /// Unsorted Takes, with no watch.
     pub(super) const UNSORTED: Picked = Picked {
         watch: None,
@@ -104,6 +117,21 @@ impl WatchesView {
             watch: self.watch_open.clone(),
             unsorted: self.unsorted_open,
         }
+    }
+
+    /// What the Watches view shows: what is picked for the Bench, or the
+    /// page looked at while it listens.
+    pub(super) fn shown(&self) -> Picked {
+        match &self.looking_at {
+            Some((over, page)) if self.is_picked(over) => page.clone(),
+            _ => self.picked(),
+        }
+    }
+
+    /// Show `p`'s page, what is picked for the Bench left as it is.
+    pub(super) fn look_at(&mut self, p: Picked) {
+        self.list_for = None;
+        self.looking_at = (!self.is_picked(&p)).then(|| (self.picked(), p));
     }
 
     /// Whether `p` is what is picked now.
