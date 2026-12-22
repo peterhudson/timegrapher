@@ -1090,6 +1090,130 @@ fn a_tilt_off_level_refuses_the_rotation_leg() {
     }
 }
 
+/// Raw count `at` turned `by` counts on, round the encoder.
+fn slipped(at: u16, by: i32) -> u16 {
+    (i32::from(at) + by).rem_euclid(4096) as u16
+}
+
+/// A stream that turns the limp rotation servo `by` counts once the
+/// tilt is sent to dial down: it slips while the tilt moves.
+struct SlipRotation {
+    inner: Watched,
+    down: u16,
+    by: i32,
+}
+
+impl ByteStream for SlipRotation {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write_all(bytes)?;
+        let mut b = self.inner.bus.bus();
+        if self.by != 0 && b.position(TILT) == Some(self.down) {
+            let at = b.position(ROTATION).unwrap();
+            assert!(b.turn_by_hand(ROTATION, slipped(at, self.by)));
+            self.by = 0;
+        }
+        Ok(())
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+/// The rotation arrives, then slips while the tilt goes on to dial down
+/// (#3415): 28° back, 2.5° either way or into its gap, the turn fails,
+/// naming the rotation, so nothing is measured as dial down there. A slip
+/// of 22 counts (1.9°), inside `REST_DEG`, arrives.
+#[test]
+fn a_rotation_that_slips_while_the_tilt_moves_fails_the_turn() {
+    // How far off it then reads; none in its gap.
+    let missed = [
+        (-319, Some(-28.0)),
+        (-29, Some(-2.5)),
+        (29, Some(2.5)),
+        (-1650, None),
+    ];
+    let arrives = [(-22, None), (22, None)];
+    for (by, off_deg, refused) in (missed.map(|(by, d)| (by, d, true)).into_iter())
+        .chain(arrives.map(|(by, d)| (by, d, false)))
+    {
+        let (_, w, stand) = wide();
+        let to = stand.angles(Position::CB).unwrap();
+        let mv = |r: Role, d: f64| {
+            let raw = w
+                .bus
+                .bus()
+                .position(if r == Role::Tilt { TILT } else { ROTATION });
+            stand.axis(r).plan(raw.unwrap(), d).unwrap().goal
+        };
+        let sent = mv(Role::Rotation, to.rotation_deg);
+        let c = Controller::new(Box::new(SlipRotation {
+            inner: w.clone(),
+            down: mv(Role::Tilt, to.tilt_deg),
+            by,
+        }));
+        let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
+        let turned = t.turn_to(Position::CB);
+        let raw = w.bus.bus().position(ROTATION).unwrap();
+        assert_eq!(raw, slipped(sent, by), "it slipped");
+        if !refused {
+            turned.unwrap();
+            continue;
+        }
+        let Err(TurnError::Missed(miss)) = turned else {
+            panic!("{turned:?}");
+        };
+        assert_eq!((miss.role, miss.check), (Role::Rotation, Check::Rest));
+        match (miss.at_deg, off_deg) {
+            (Some(at), Some(off)) => assert!((at - to.rotation_deg - off).abs() < 0.1, "{by}"),
+            (at, off) => assert_eq!(at, off, "{by}"),
+        }
+        for id in [TILT, ROTATION] {
+            assert_eq!(w.bus.bus().torque_on(id), Some(false));
+        }
+        assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
+    }
+}
+
+/// Resting 1.5° past its limit, a servo reads no angle though it is
+/// within `REST_DEG` of where it was sent (Vernon 410 on #3418): the turn
+/// fails without saying how far off it is, and says to jog it back.
+#[test]
+fn a_servo_resting_past_its_limit_is_said_to_be_outside_it() {
+    let (mut t, w, _) = wide();
+    w.bus.bus().set_sag(TILT, 17, 0);
+    let top = Stop::typed("Top", 95.0, 0.0).unwrap();
+    let e = t.turn_to_stop(&top).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "the stand's tilt servo is outside its limits, not at +95° where it was sent, so the \
+         stand stopped with its torque off. Jog it back between its limits"
+    );
+    assert_eq!(w.bus.bus().torque_on(TILT), Some(false));
+    let words = |check| {
+        Miss {
+            role: Role::Tilt,
+            at_deg: None,
+            goal_deg: 95.0,
+            check,
+        }
+        .to_string()
+    };
+    assert_eq!(words(Check::Held), e.to_string());
+    assert_eq!(
+        words(Check::Level),
+        "the stand's tilt servo is outside its limits, more than 2° from level, so the rotation \
+         didn't turn and the stand stopped with its torque off. Jog it back between its limits"
+    );
+    assert_eq!(
+        words(Check::Reading),
+        "the stand's tilt servo is outside its limits, not at +95° where this position holds \
+         it, so no reading starts. Jog it back between its limits"
+    );
+}
+
 /// Norm 200 on #3182, check 4: a reading starts only with both servos
 /// within `REST_DEG` of the stop's planned angles. Moved 29 counts (2.5°)
 /// after the turn, no reading starts and the refusal names the servo.
