@@ -1207,3 +1207,28 @@ fn half_the_rate_is_heard_only_where_its_window_is_whole() {
     );
     assert_eq!(timing_heard_rate(&peaks(true), 43_200, to, &none), None);
 }
+
+/// Vernon 399's mutant M8 on #3369: Norm 88's watch near the floor, at
+/// 9 dB on noise seed 1, read over 2 s from 55 to 58 s, as it comes and
+/// stopped, on Auto and set. The verdict there finds no watch, though a
+/// few good beats lie within a second of the end with no fit: a verdict
+/// against the watch stands, never a beat being found (Norm 260's ruling,
+/// item 1: "with no verdict against the watch").
+#[test]
+fn a_no_watch_verdict_near_the_floor_is_not_a_beat_being_found() {
+    let a = watch_drawn(60.0, 9.0, 1);
+    for bph in [None, Some(28_800)] {
+        let mut came = Vec::new();
+        let stopped = listen_with(&a.samples, a.sample_rate, bph, &mut |l, t| {
+            if (55.0..=58.0).contains(&t) {
+                came.push((t, l.reading_at(t, 2.0)));
+            }
+        });
+        assert_eq!(came.len(), 4, "{bph:?}");
+        for (t, r) in came {
+            let s = stopped.reading_at(t, 2.0);
+            assert!(!r.finding_beat, "{bph:?} as it came at {t} s: {r:?}");
+            assert!(!s.finding_beat, "{bph:?} stopped at {t} s: {s:?}");
+        }
+    }
+}
