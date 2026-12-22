@@ -1014,6 +1014,13 @@ fn set_up_finished_puts_the_card_at_6_down() {
     let kept = app.bench.take.mic_setup.as_ref().map(|s| s.position);
     assert_eq!(kept, Some(Position::CrownRight), "the next take's");
 
+    // A take in a tab of its own is no station's: its card stays.
+    let mut app = idle();
+    let own = app.add_take_bench(std::path::Path::new("a take"));
+    app.card_at_set_up_end(&id);
+    assert_eq!(app.shown_position(), Position::CrownRight, "the station's");
+    assert_eq!(app.bench_at(own).take.position, Position::DialUp);
+
     // Another stand's Set Up is nothing to this station's card.
     let other: StandId =
         serde_json::from_str(r#"{"controller":{"sim":2},"bus_ids":[1,2]}"#).unwrap();

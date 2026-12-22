@@ -1251,3 +1251,53 @@ fn a_reserve_cycle_thrown_away_leaves_the_card_where_the_stand_is() {
     app.new_session();
     assert_eq!(app.shown_position(), first);
 }
+
+/// #3447: a pick on the card with a test set up turned the stand, so the
+/// test thrown away before its stand gets anywhere leaves the card at the
+/// pick, not where it was before New Test; with a second pick's turn
+/// still under way at Start Test, it goes back to where that turn began.
+#[test]
+fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
+    use timegrapher_core::plan::RunDownPositions;
+    let picked = |app: &mut TimegrapherApp| {
+        app.stands.lister = |ids| {
+            let found = |id: &StandId| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand A".into(),
+                detail: String::new(),
+                set_up: true,
+            };
+            ids.iter().map(found).collect()
+        };
+        app.pick_position(Position::CrownDown);
+        let began = Instant::now();
+        while app.bench.test.card_turn.is_some() {
+            assert!(began.elapsed() < Duration::from_secs(5), "never there");
+            app.follow_card_turn();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for kind in [NewTake::Positions, NewTake::PowerReserve] {
+        for under_way in [false, true] {
+            let release = Arc::new(AtomicBool::new(false));
+            let (mut app, _log) = ready(kind, |l| {
+                open_fakes_holding(l, Position::CrownUp.core(), &release);
+            });
+            app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+            picked(&mut app);
+            if under_way {
+                app.pick_position(Position::CrownUp);
+                assert!(app.bench.test.card_turn.is_some(), "held");
+                assert_eq!(app.shown_position(), Position::CrownUp);
+            }
+            // Let go unread: Start Test waits for the turn to stop.
+            release.store(true, Ordering::Relaxed);
+            let _gone = begun(&mut app, "at-once");
+            assert!(app.bench.test.card_turn.is_none(), "the test's now");
+            app.pause();
+            app.new_session();
+            let at = app.shown_position();
+            assert_eq!(at, Position::CrownDown, "{kind:?}, {under_way}");
+        }
+    }
+}

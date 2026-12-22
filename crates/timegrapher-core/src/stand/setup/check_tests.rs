@@ -487,6 +487,18 @@ fn a_stand_with_its_own_answers_has_no_twin() {
     s.keep_motors([answer(LOW, Saw::ClampToward), answer(HIGH, Saw::Clockwise)])
         .unwrap();
     assert_eq!(s.twin(), None, "its own answers, not yet matched");
+    // One motor's answer alone is its own too.
+    for keep_rotation in [true, false] {
+        StandStore::update_at(&p, |st| {
+            let mut own = st.get(&s.id).unwrap().clone();
+            own.rotation.direction = keep_rotation.then_some(Direction::Forward);
+            own.tilt.direction = (!keep_rotation).then_some(Direction::Forward);
+            st.set(own);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(s.twin(), None, "rotation's: {keep_rotation}");
+    }
 }
 
 #[test]
