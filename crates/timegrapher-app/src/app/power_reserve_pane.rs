@@ -496,21 +496,20 @@ impl TimegrapherApp {
     /// content's height, no less than a pane's least, the Paper Strip
     /// keeping the rest until dragged; with a run already read (a long
     /// take's, read before the pane showed), grown to show its charts and
-    /// table, as an opened run's take is.
+    /// table, as an opened run's take is; a plan's run-down grown so too,
+    /// its row left alone while it is read (Hugh 213 on #3496).
     pub(super) fn fit_reserve_row(&mut self) {
         let pane = Pane::PowerReserve;
-        match self
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-        {
-            Some(r) => grow_row(
-                &mut self.bench.panes_view.panes.tiles,
-                pane,
-                reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series),
-            ),
+        let hours = match self.run_down_read() {
+            Some(s) => Some(&s.hours),
+            None => (self.bench.test.reserve.as_ref())
+                .and_then(|t| t.results.as_ref())
+                .map(|r| &r.hours),
+        };
+        let h = hours.map(|h| reserve::run_h(h, false, self.bench.panes_view.reserve_series));
+        match h {
+            Some(h) => grow_row(&mut self.bench.panes_view.panes.tiles, pane, h),
+            None if self.run_down_reading() => {}
             None => fit_row(&mut self.bench.panes_view.panes.tiles, pane, MIN_PANE_H),
         }
     }

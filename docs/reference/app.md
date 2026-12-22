@@ -1030,15 +1030,17 @@ from the wind, `run_down::run_s`, the last Cycle's own power reserve where it
 has one, worded by `power_reserve::run_text`) and each Cycle's hours placed at
 their hours since the wind (`placed_hours`, by `hours_since_wind`; a take with
 no wind given is left out), rows named "20.3–21.3 h" and gaps between takes
-left as gaps. Once the run is read the Isochronism pane comes into view. It
-shows the same caption, which counts the takes read, then any step left out:
-its take no longer in the watch's folder, a Cycle through several positions cut
-before its results were written (its session file names only the first), or at
-another beat rate (`RunDown::notes`); then each position's curve over the takes
-joined, each on its own clock with every seam a cut (`joined::join_parts`),
-read at the run's last Cycle's rate, with no walk. A new take or plan set up
-lets it go. Over a take in a tab of its own, the tab is then named for the
-plan.
+left as gaps. Once the run is read the Isochronism pane comes into view, its
+row grown to show its plot as an opened run's take grows it; until then it says
+the same reading line. It shows the same caption, which counts the takes read,
+then, as the Power Reserve pane does, any step not read: its take no longer in
+the watch's folder, or a Cycle through several positions cut before its results
+were written, whose session file names only the first (`RunDown::unread`); then
+any step at another beat rate (`RunDown::other_rate`); then each position's
+curve over the takes joined, each on its own clock with every seam a cut
+(`joined::join_parts`), read at the run's last Cycle's rate, with no walk. A
+new take or plan set up lets it go. Over a take in a tab of its own, the tab is
+then named for the plan.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for

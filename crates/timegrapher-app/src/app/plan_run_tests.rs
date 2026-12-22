@@ -2180,6 +2180,7 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
         crate::app::set_pane_visible(&mut b.app.bench.panes_view.panes.tiles, pane, false);
     }
     opens_once_its_results_are_written(&mut b);
+    opens_by_its_button(&mut b);
     // It says it reads (Hugh 199 on #3295), its takes held meanwhile.
     assert!(
         matches!(
@@ -2266,8 +2267,21 @@ fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
     b.app.watches_view.view = View::Watches;
     assert!(b.app.bench.test.plan_run.is_none());
     let file = store::run_path(&b.watch_dir, &id).unwrap();
+    // A click on the row picks it and shows its takes; the next lets both go.
+    for pick in [Some(file.clone()), None] {
+        b.app.take_action(Some(watches::TakeAction::ShowPlan {
+            run: id.clone(),
+            pick: pick.clone(),
+        }));
+        assert_eq!(b.app.bench.keeping.take_picked, pick);
+        assert_eq!(b.app.watches_view.plans_open.contains(&id), pick.is_some());
+    }
     b.app.bench.take.opened_masks = Some(Vec::new());
     b.app.bench.take.masked = vec![(1.0, 2.0)];
+    // A test set up and a Quick Listen before it: both let go.
+    b.app.bench.test.test_ready = Some(NewTake::PowerReserve);
+    b.app.bench.recording.quick_listen = true;
+    b.app.bench.take.watch.clear();
     b.app.take_action(Some(watches::TakeAction::OpenRun {
         run: id.clone(),
         pick: Some(file.clone()),
@@ -2281,6 +2295,8 @@ fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
     assert_eq!(b.app.bench.keeping.take_picked, Some(file));
     assert!(b.app.watches_view.plans_open.contains(&id));
     assert!(b.app.bench.take.masked.is_empty(), "the Bench cleared");
+    assert_eq!(b.app.bench.test.test_ready, None);
+    assert_eq!(b.app.bench.take.watch, "W", "the run's watch on the Bench");
     run_down_waited(&mut b.app);
     assert_eq!(run_down_figures(&b.app), by_button);
 }
@@ -2302,10 +2318,66 @@ fn opens_once_its_results_are_written(b: &mut Bench) {
     assert!(b.app.bench.test.run_down.is_none());
     assert!(b.app.bench.test.reserve.is_some(), "still there to write");
     let said = b.app.message.clone().unwrap().0;
-    assert!(said.starts_with("The run can't be opened yet"), "{said}");
+    assert_eq!(
+        crate::app::readouts::error_short(&said),
+        "The run can't be opened yet\u{2026}",
+        "whole in the status bar"
+    );
+    // Opened on another tab, those waiting on this one are written too.
     wait(&mut b.app, take);
-    b.app.open_run_down();
+    let run = b.run().clone();
+    let (dir, at) = (b.watch_dir.clone(), b.app.shown_at);
+    let other = b.app.add_station_on(None);
+    b.app.show_station(other);
+    assert_ne!(b.app.shown_at, at);
+    b.app.open_run(dir, run, true);
     assert!(results.is_file(), "written first");
+    b.app.new_session();
+    b.app.show_bench(at);
+}
+
+/// Open Run-Down pressed on the Test Plan pane: greyed while a take runs on
+/// the Bench, then opening the run.
+fn opens_by_its_button(b: &mut Bench) {
+    let ctx = egui::Context::default();
+    crate::app::theme::install(&ctx);
+    let press = |a: &mut TimegrapherApp| {
+        let mut at = egui::Pos2::ZERO;
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for step in 0..4 {
+            let events = match step {
+                0 => vec![],
+                1 => vec![egui::Event::PointerMoved(at)],
+                _ => vec![button(at, step == 2)],
+            };
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| a.plan_pane(ui));
+            });
+            at = (out.shapes.iter())
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Open Run-Down" => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("the button");
+        }
+    };
+    let (capture, _tx) = quiet_input(&b.base.join("busy"));
+    b.app.bench.recording.capture = Some(capture);
+    press(&mut b.app);
+    assert!(!b.app.run_down_reading(), "greyed while a take runs");
+    b.app.bench.recording.capture = None;
+    press(&mut b.app);
 }
 
 /// The plan's row as the Test Plan pane words it at `now`.

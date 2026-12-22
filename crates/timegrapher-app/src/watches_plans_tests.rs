@@ -368,10 +368,18 @@ fn a_picked_run_opens_or_says_why_not() {
     check(&tests, true, None, Some(plans::STILL_RUNNING));
 }
 
-/// The title row's Open on a picked run opens the run; "…" stays greyed.
+/// The title row's Open on a picked run opens the run, its hover saying
+/// what it gives; on one of tests alone it is greyed, its hover saying why;
+/// "…" stays greyed.
 #[test]
 fn the_title_rows_open_opens_the_picked_run() {
-    let l = two_cycles("title");
+    title_row(&two_cycles("title"), None);
+    title_row(&lib("title-tests"), Some(plans::TOO_FEW_CYCLES));
+}
+
+/// The title row over `l`'s takes, their run picked: Open greyed for `why`,
+/// or opening it.
+fn title_row(l: &Lib, why: Option<&str>) {
     let e = l.lib.find("W").unwrap();
     let (readings, none) = (TakeReadings::default(), BTreeSet::new());
     let file = run_file(e);
@@ -379,6 +387,10 @@ fn the_title_rows_open_opens_the_picked_run() {
     c.picked = Some(&file);
     let ctx = egui::Context::default();
     theme::install(&ctx);
+    ctx.all_styles_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
     let frame = |events: Vec<egui::Event>| {
         let mut act = None;
         let input = egui::RawInput {
@@ -390,6 +402,12 @@ fn the_title_rows_open_opens_the_picked_run() {
                 act = ui.horizontal(|ui| takes_buttons(ui, e, &c, None)).inner;
             });
         });
+        let texts: Vec<String> = (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
         let at = |word: &str| {
             out.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Text(t) if t.galley.text() == word => {
@@ -398,9 +416,9 @@ fn the_title_rows_open_opens_the_picked_run() {
                 _ => None,
             })
         };
-        (act, at("Open"), at("…"))
+        (act, at("Open"), at("…"), texts)
     };
-    let (_, open, more) = frame(Vec::new());
+    let (_, open, more, _) = frame(Vec::new());
     let press = |at: egui::Pos2| {
         let ev = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -412,15 +430,20 @@ fn the_title_rows_open_opens_the_picked_run() {
         frame(vec![ev(true)]);
         frame(vec![ev(false)]).0
     };
+    frame(vec![egui::Event::PointerMoved(open.unwrap())]);
+    let mut hover = Vec::new();
+    for _ in 0..4 {
+        hover = frame(Vec::new()).3;
+    }
+    let says = why.unwrap_or(timegrapher_core::plan::run_down::OPEN_RUN_DOWN_HINT);
+    assert!(hover.iter().any(|t| t == says), "{hover:?}");
     assert_eq!(press(more.unwrap()), None);
     assert!(!egui::Popup::is_any_open(&ctx), "no menu on a run");
-    assert_eq!(
-        press(open.unwrap()),
-        Some(TakeAction::OpenRun {
-            run: RUN.into(),
-            pick: Some(file.clone()),
-        })
-    );
+    let opens = why.is_none().then(|| TakeAction::OpenRun {
+        run: RUN.into(),
+        pick: Some(file.clone()),
+    });
+    assert_eq!(press(open.unwrap()), opens);
 }
 
 /// Running on a bench, the run's row says so.

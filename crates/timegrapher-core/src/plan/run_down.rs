@@ -308,10 +308,11 @@ pub fn run_bph(takes: &[Take]) -> Option<u32> {
 pub struct RunDown {
     /// [`caption`].
     pub caption: String,
-    /// What was left out, in words: a step whose take is gone, one cut
-    /// before its positions were kept, one at another beat rate
-    /// ([`left_out_words`]).
-    pub notes: Vec<String>,
+    /// The steps not read at all, in words: a take that is gone, one cut
+    /// before its positions were kept.
+    pub unread: Vec<String>,
+    /// The steps left out of the isochronism alone ([`left_out_words`]).
+    pub other_rate: Option<String>,
     pub hours: Vec<Placed>,
     pub by_position: Vec<PositionIsochronism>,
 }
@@ -338,14 +339,11 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
             takes.len(),
             takes.last().and_then(|t| run_s(run, t.step, t.reserve_s)),
         ),
-        notes: [
-            gone_words(&gone),
-            unplaced_words(&unplaced),
-            left_out_words(&left_out),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        unread: [gone_words(&gone), unplaced_words(&unplaced)]
+            .into_iter()
+            .flatten()
+            .collect(),
+        other_rate: left_out_words(&left_out),
         hours: placed_hours(&takes),
         by_position,
     })

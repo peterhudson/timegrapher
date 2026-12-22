@@ -480,6 +480,21 @@ fn the_run_down_reads_the_cycles_only() {
     );
 }
 
+/// What counts as a Cycle through several positions, read only with its
+/// results (Vernon 411 on #3496).
+#[test]
+fn a_cycle_turns_through_two_positions_or_more() {
+    let turned = |p: RunDownPositions| turns(&mixed_run(p).plan, 5);
+    let chosen =
+        |codes: &[&str]| RunDownPositions::Chosen(codes.iter().map(|c| c.to_string()).collect());
+    assert!(!turned(RunDownPositions::Current));
+    assert!(!turned(RunDownPositions::One("DU".into())));
+    assert!(!turned(chosen(&["DU"])));
+    assert!(turned(chosen(&["DU", "CL"])));
+    assert!(turned(RunDownPositions::CycleSix));
+    assert!(turned(RunDownPositions::CycleList));
+}
+
 /// A Cycle whose take is no longer in the watch's folder is left out and
 /// named, as is one through several positions cut before its results were
 /// written, whose session file names only the first; the rest are read,
@@ -491,7 +506,7 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
     let _ = std::fs::remove_dir_all(&watch);
     let cfg = crate::synth::SynthConfig {
         bph: 28_800,
-        duration_s: 30.0,
+        duration_s: 10.0,
         ..Default::default()
     };
     let audio = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
@@ -516,7 +531,10 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
     run.steps[4].began = Some("2026-12-18T16:43:21Z".into());
     run.steps[4].ended = Some("2026-12-18T18:43:21Z".into());
     let r = read(&watch, &run.plan, &run).unwrap();
-    assert_eq!(r.notes, ["Step 6 is left out: its take is no longer here."]);
+    assert_eq!(
+        r.unread,
+        ["Step 6 is left out: its take is no longer here."]
+    );
     assert_eq!(
         r.caption,
         "Run-down of Mixed: 2 takes, 3 h 00 min from the wind"
@@ -526,7 +544,7 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
     keep(6, "DU");
     let r = read(&watch, &run.plan, &run).unwrap();
     assert_eq!(
-        r.notes,
+        r.unread,
         ["Step 6 is left out: it was cut short before its positions were kept."]
     );
     assert!(
@@ -537,17 +555,38 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
     // In one position, the session file's is its own: read.
     let run = mixed_run(RunDownPositions::One("DU".into()));
     let r = read(&watch, &run.plan, &run).unwrap();
-    assert!(r.notes.is_empty(), "{:?}", r.notes);
+    assert!(r.unread.is_empty(), "{:?}", r.unread);
     assert!(
         r.caption.starts_with("Run-down of Mixed: 3 takes"),
         "{}",
         r.caption
     );
+    // Through several, read once its results are there.
+    let results = serde_json::json!({
+        "schema": power_reserve::SCHEMA, "started_utc": "2026-12-18T19:00:00Z",
+        "position": "DU CL", "sound_kept": true, "ending": "stopped",
+        "first_beat_s": 0.1, "last_beat_s": 9.0, "run_s": 8.9,
+        "cycle": {
+            "positions": ["DU", "CL"], "settle_s": 1.0, "each_s": 4.0,
+            "visits": visits(&["DU", "CL"], 1.0, 4.0, 10.0),
+            "pause_positions": [], "stopped_in": "CL",
+        },
+    });
+    let last = watch.join(crate::library::TAKES).join("take 6");
+    std::fs::write(last.join(power_reserve::FILE), results.to_string()).unwrap();
+    let run = mixed_run(RunDownPositions::CycleSix);
+    let r = read(&watch, &run.plan, &run).unwrap();
+    assert!(
+        r.caption.starts_with("Run-down of Mixed: 3 takes"),
+        "{} {:?}",
+        r.caption,
+        r.unread
+    );
     // All gone: opened, saying so, with no time from the wind.
     std::fs::remove_dir_all(&watch).unwrap();
     let r = read(&watch, &run.plan, &run).unwrap();
     assert_eq!(
-        r.notes,
+        r.unread,
         ["Steps 2, 4, 6 are left out: their takes are no longer here."]
     );
     assert_eq!(r.caption, "Run-down of Mixed: 0 takes");

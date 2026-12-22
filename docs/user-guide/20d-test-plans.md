@@ -157,13 +157,14 @@ tests of their own: open each one's take to read it.
   hours sit at their hours since the wind, so the amplitude and rate
   from full wind to the stop are in one chart and table. The time
   between takes (a Positions Test, a Dynamic Poise, a turn) is left as a
-  gap.
+  gap. A step whose take has been deleted or moved, or that a power cut
+  ended before its positions were kept, is left out, and the pane says
+  which.
 - The **Isochronism** pane, under the same caption, reads the takes
   joined, each position on its own, so a position's offset is never read
-  as isochronism. It comes into view once the takes are read. A step
-  whose take has been deleted or moved, whose beat rate differs, or that
-  a power cut ended before its positions were kept, is left out, and the
-  pane says which. The Walk view is not shown for the joined takes: the
+  as isochronism. It comes into view once the takes are read. It
+  names the same steps left out, and any whose beat rate differs. The
+  Walk view is not shown for the joined takes: the
   time between them is taken out.
 
 Opening another take, or setting up a new test or plan, puts the panes

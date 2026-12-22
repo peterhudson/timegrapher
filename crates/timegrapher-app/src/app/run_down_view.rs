@@ -16,8 +16,8 @@ pub(super) const RUN_DOWN_READING: &str =
     "This take is being read for the run-down. Wait for it to finish, then try again.";
 
 /// Why a run can't be opened while a Cycle's results can't be written.
-const RESULTS_UNWRITTEN: &str = "The run can't be opened yet: the last Power Reserve results \
-     couldn't be written into their take. Check the disk, then try again.";
+const RESULTS_UNWRITTEN: &str = "The run can't be opened yet\n\
+     The last Power Reserve results couldn't be written into their take. Check the disk, then try again.";
 
 /// The run-down asked for: being read, or read.
 pub(super) enum RunDownView {
@@ -108,11 +108,7 @@ impl TimegrapherApp {
     /// (Hugh 199 on #3295; [`Self::run_down_follow`]).
     pub(super) fn open_run(&mut self, dir: PathBuf, run: Run, ask: bool) {
         let (d, r) = (dir.clone(), run.clone());
-        if self.behind_save(move |a| a.open_run(d, r, ask))
-            || self.analysis_save_busy()
-            || self.saving_busy()
-            || self.opening_input()
-        {
+        if self.behind_save(move |a| a.open_run(d, r, ask)) || self.analysis_save_busy() {
             return;
         }
         if ask
@@ -131,6 +127,9 @@ impl TimegrapherApp {
         }
         self.leave_ready_test();
         self.bench.recording.quick_listen = false;
+        // Stopped first: a new session carries on listening, and a take
+        // resumed while this waited on a save would take the run's place.
+        self.stop();
         self.new_session();
         let plan = run.plan.name.clone();
         let line = run_down::reading(&plan);
@@ -156,7 +155,8 @@ impl TimegrapherApp {
     /// Each frame, before the panes draw: the Power Reserve pane brought
     /// into view once a run is opened, and the read taken in whichever
     /// pane is in front, so its takes are let go once read; then the
-    /// Isochronism pane, the plot asked for (#3437).
+    /// Isochronism pane, the plot asked for (#3437), their row grown to
+    /// show it.
     pub(super) fn run_down_follow(&mut self) {
         if let Some(RunDownView::Reading(r)) = &mut self.bench.test.run_down {
             if std::mem::take(&mut r.reveal) {
@@ -165,6 +165,7 @@ impl TimegrapherApp {
         }
         let reading = self.run_down_reading();
         if self.run_down_shown().is_some() && reading {
+            self.fit_reserve_row();
             self.reveal_pane(Pane::Isochronism);
         }
     }
@@ -209,14 +210,14 @@ impl TimegrapherApp {
     }
 
     /// The Isochronism pane's lines over the joined run: its caption, then
-    /// the takes left out of it (Hugh 199 on #3295).
+    /// the takes left out of it (Hugh 199 on #3295); core's reading line
+    /// alone until it is read (Hugh 213 on #3496).
     pub(super) fn run_down_iso_lines(&self) -> Option<Vec<String>> {
-        let s = self.run_down_read()?;
-        Some(
-            std::iter::once(s.read.caption.clone())
-                .chain(s.read.notes.iter().cloned())
-                .collect(),
-        )
+        let mut lines = vec![self.run_down_caption()?.to_string()];
+        if let Some(s) = self.run_down_read() {
+            lines.extend(s.read.unread.iter().chain(&s.read.other_rate).cloned());
+        }
+        Some(lines)
     }
 
     /// The Power Reserve pane on the run-down, where one is open: whether
@@ -226,11 +227,15 @@ impl TimegrapherApp {
         let Some(caption) = self.run_down_caption().map(str::to_string) else {
             return false;
         };
-        let (hours, placed) = match self.run_down_read() {
-            Some(s) => (&s.hours[..], Some(&s.placed)),
-            None => (&[][..], None),
+        let (unread, hours, placed) = match self.run_down_read() {
+            Some(s) => (&s.read.unread[..], &s.hours[..], Some(&s.placed)),
+            None => (&[][..], &[][..], None),
         };
-        reserve::run_down_pane(ui, &caption, hours, placed, shown);
+        reserve::run_down_pane(ui, &caption, unread, hours, placed, shown);
         true
     }
 }
+
+#[cfg(test)]
+#[path = "run_down_view_tests.rs"]
+mod tests;

@@ -235,11 +235,10 @@ impl TimegrapherApp {
                     if self.run_down_offered() {
                         ui.add_space(8.0);
                         let busy = self.watches_busy();
-                        let free = busy.is_none() && !self.run_down_reading();
                         let open = ui
-                            .add_enabled(free, egui::Button::new(run_down::OPEN_RUN_DOWN))
+                            .add_enabled(busy.is_none(), egui::Button::new(run_down::OPEN_RUN_DOWN))
                             .on_hover_text(run_down::OPEN_RUN_DOWN_HINT)
-                            .on_disabled_hover_text(busy.unwrap_or(run_down::OPEN_RUN_DOWN_HINT))
+                            .on_disabled_hover_text(busy.unwrap_or_default())
                             .clicked();
                         if open {
                             self.open_run_down();

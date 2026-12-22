@@ -1054,6 +1054,31 @@ fn a_quit_with_a_stop_waiting_saves_the_last_seconds() {
     assert_eq!(h.take_s(), 11.0);
 }
 
+/// A plan run opened while a save is written waits its turn, and stops the
+/// take resumed meanwhile: the microphone is not opened again over it
+/// (Vernon 411 on #3496).
+#[test]
+fn a_run_opened_behind_a_save_stops_the_take_resumed_meanwhile() {
+    use timegrapher_core::plan::{Plan, Run, RunDownPositions, Step, Until};
+    let mut h = held_save("run-behind");
+    h.app.pause();
+    let plan = Plan {
+        name: "Morning Check".into(),
+        steps: vec![Step::cycle(RunDownPositions::CycleSix, Until::Stops)],
+    };
+    let id = "0123456789abcdef".to_string();
+    let run = Run::new(id, "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
+    h.app.open_run(h.base.clone(), run, false);
+    assert!(h.held(), "waited on the copy");
+    assert!(!h.app.run_down_reading());
+    let _tx = queued_capture(&mut h.app, &h.base);
+    h.release();
+    h.app.run_after_save();
+    assert!(h.app.run_down_reading(), "{:?}", h.app.message);
+    assert!(!h.app.running() && !h.app.opening_input());
+    assert!(h.app.bench.recording.capture.is_none());
+}
+
 /// Each ask that would wait on a save into the take waits its turn
 /// instead (Trevor's HOLD on #1214).
 #[test]

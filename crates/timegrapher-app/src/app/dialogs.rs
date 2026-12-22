@@ -1173,7 +1173,8 @@ pub(super) fn confirm_title(what: &Confirm) -> &'static str {
         // A watch picked on the Watch line is the next take's.
         Confirm::PickWatch(_) => "Start a new take without saving?",
         Confirm::Quit => "Quit without saving?",
-        Confirm::Open { .. } | Confirm::OpenRun { .. } => "Open the recording without saving?",
+        Confirm::Open { .. } => "Open the recording without saving?",
+        Confirm::OpenRun { .. } => "Open the run without saving?",
         Confirm::Microphone | Confirm::QuickListen => "Start listening without saving?",
         Confirm::CloseToListen(_) => "Close the recording and listen?",
         Confirm::CloseBench => "Close this tab without saving?",

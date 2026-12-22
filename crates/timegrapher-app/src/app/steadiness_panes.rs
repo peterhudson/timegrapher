@@ -551,6 +551,9 @@ impl TimegrapherApp {
             let color = if i == 0 { pal.text } else { pal.text_secondary };
             ui.add(egui::Label::new(theme::caption(&l).color(color)).wrap());
         }
+        if self.run_down_reading() {
+            return;
+        }
         if let Some(read) = self.iso_positions_shown() {
             let rows: Vec<_> = read
                 .iter()
