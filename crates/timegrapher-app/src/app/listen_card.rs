@@ -52,13 +52,19 @@ impl TimegrapherApp {
         // A plan sets it from its start to its end, between its steps too
         // (#3486).
         let testing = self.guided_running() || self.reserve_running() || self.plan_running();
-        !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
+        !testing && !self.opened_position()
+    }
+
+    /// Whether the position on the card is an opened take's, its history:
+    /// not the bench's own, which a stand may hold.
+    pub(super) fn opened_position(&self) -> bool {
+        !self.bench.session.mic() && self.bench.recording.live.is_some()
     }
 
     /// Whether the position on the card is a running plan's: never a
     /// recording's opened while the plan waits, which is its history.
     fn plan_holds_position(&self) -> bool {
-        self.plan_running() && (self.bench.session.mic() || self.bench.recording.live.is_none())
+        self.plan_running() && !self.opened_position()
     }
 
     /// Why the Position card's buttons can't be pressed now.

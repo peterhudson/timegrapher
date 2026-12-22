@@ -772,20 +772,25 @@ fn a_stopped_take_still_turns_the_stand_from_the_card() {
 }
 
 /// A pick held after Stop goes when a take is opened: the card shows the
-/// opened take's own position (Vernon 348 on #3263), and the microphone's
-/// setup kept for the next take has the pick (Walter 243).
+/// opened take's own position (Vernon 348 on #3263), never as held by the
+/// stand, which holds another (#3560), and the microphone's setup kept for
+/// the next take has the pick (Walter 243).
 #[test]
 fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
     use timegrapher_core::synth::{generate, SynthConfig};
     let log = Log::default();
     open_fakes(&log);
     let (mut app, _gone) = listening("opened");
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
     app.stop_listening();
     let before = app.bench.take.position;
     assert_ne!(before, Position::CrownDown);
     app.pick_position(Position::CrownDown);
     follow_until_let_go(&mut app, None);
     assert_eq!(app.shown_position(), Position::CrownDown, "held");
+    let held = Some(position_card::HELD_LINE.to_string());
+    assert_eq!(app.position_sub_line(), held);
     let cfg = SynthConfig {
         duration_s: 5.0,
         ..Default::default()
@@ -802,6 +807,17 @@ fn a_take_opened_after_a_stopped_pick_shows_its_own_position() {
         "the take's own"
     );
     assert_ne!(app.shown_position(), Position::CrownDown);
+    assert_eq!(app.position_sub_line(), None, "opening");
+    let began = Instant::now();
+    while app.bench.recording.batch.is_some() {
+        assert!(began.elapsed() < Duration::from_secs(60), "never opened");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
+    assert_eq!(app.position_sub_line(), None, "opened");
+    let doing = Some(position_card::StandDoing::Held);
+    assert_eq!(app.stand_doing(), doing, "the stand still holds it");
     // The next take starts where the stand put the watch (Walter 243).
     let kept = app.bench.take.mic_setup.as_ref().map(|s| s.position);
     assert_eq!(kept, Some(Position::CrownDown), "the next take's");

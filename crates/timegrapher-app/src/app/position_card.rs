@@ -163,9 +163,13 @@ impl TimegrapherApp {
 
     /// The line under the name: the stand turning the watch, or holding
     /// it once Set Up has matched it (Walter 254 on #3290); with no
-    /// stand, typed angles' angles (Hugh 180), else none.
+    /// stand, typed angles' angles (Hugh 180), else none. Never held over
+    /// an opened take's position, which isn't the stand's (#3560).
     pub(super) fn position_sub_line(&self) -> Option<String> {
-        if let Some(doing) = self.stand_doing() {
+        let doing = self.stand_doing();
+        let opened = self.opened_position() || self.bench.recording.batch.is_some();
+        let elsewhere = doing == Some(StandDoing::Held) && opened;
+        if let Some(doing) = doing.filter(|_| !elsewhere) {
             match doing {
                 StandDoing::EStopped => Some(e_stop::HELD_LINE.into()),
                 StandDoing::Turning => Some(TURNING_LINE.into()),
