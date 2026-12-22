@@ -16,7 +16,7 @@ use crate::app::TimegrapherApp;
 use crate::applog;
 use crate::awake::Awake;
 use eframe::egui;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -120,10 +120,27 @@ fn frame_log() -> bool {
     *ON.get_or_init(|| std::env::var_os("TIMEGRAPHER_FRAME_LOG").is_some())
 }
 
+/// How many threads wait for the app in [`lock`].
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+
 /// The app, even if a panic on the other thread left the lock poisoned:
 /// the window should still show what was kept and let it be saved.
-pub(crate) fn lock(app: &Mutex<TimegrapherApp>) -> MutexGuard<'_, TimegrapherApp> {
-    app.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) fn lock<T>(app: &Mutex<T>) -> MutexGuard<'_, T> {
+    WAITING.fetch_add(1, Ordering::SeqCst);
+    let a = app.lock().unwrap_or_else(|e| e.into_inner());
+    WAITING.fetch_sub(1, Ordering::SeqCst);
+    a
+}
+
+/// The app for the listening thread's next turn, once nobody else waits
+/// for it. With a backlog the thread wants the app again as soon as it
+/// lets it go, and the lock is not a queue: without this the window waits
+/// many turns, seconds at a time.
+fn next_turn<T>(app: &Mutex<T>) -> MutexGuard<'_, T> {
+    while WAITING.load(Ordering::SeqCst) > 0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    lock(app)
 }
 
 fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
@@ -134,10 +151,8 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
     let mut soak = crate::soak::Soak::start();
     while !stop.load(Ordering::Relaxed) {
         // Straight on while there is a backlog, letting the window in
-        // between; otherwise a short rest.
-        if behind {
-            std::thread::yield_now();
-        } else {
+        // between ([`next_turn`]); otherwise a short rest.
+        if !behind {
             std::thread::sleep(EVERY);
         }
         let started = Instant::now();
@@ -148,12 +163,12 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
         // bench's at once (#3035).
         let mut taken = 0;
         let mut bench = 0;
-        while let Some(t) = lock(app).pump_bench(bench) {
+        while let Some(t) = next_turn(app).pump_bench(bench) {
             taken += t;
             bench += 1;
         }
         let (listening, heard, want_awake) = {
-            let mut a = lock(app);
+            let mut a = next_turn(app);
             a.awake_fault = fault;
             (a.any_running(), a.heard_s(), a.any_wants_awake())
         };
@@ -217,5 +232,41 @@ impl eframe::App for Shell {
         crate::app::mac_menu::before_close();
         self.finish();
         self.app().on_exit(gl);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With a backlog, the listening thread takes the app again as soon as
+    /// it lets it go. A window that waits for it gets it after the turn
+    /// under way, not after the backlog.
+    #[test]
+    fn a_waiting_window_gets_the_app_after_the_turn_under_way() {
+        let app = Arc::new(Mutex::new(()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let turns = Arc::new(AtomicUsize::new(0));
+        let listening = std::thread::spawn({
+            let (app, stop, turns) = (app.clone(), stop.clone(), turns.clone());
+            move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _a = next_turn(&app);
+                    turns.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        });
+        let mut most = 0;
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(30));
+            let asked = turns.load(Ordering::SeqCst);
+            let a = lock(&app);
+            most = most.max(turns.load(Ordering::SeqCst) - asked);
+            drop(a);
+        }
+        stop.store(true, Ordering::Relaxed);
+        listening.join().unwrap();
+        assert!(most <= 2, "the window waited {most} turns");
     }
 }
