@@ -887,6 +887,12 @@ fn five_steps() -> Plan {
 /// ended in the silence. Gives the stand's turns as they stood when the
 /// silence began.
 fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
+    hear_run_on(b, 0, ticks_s, silent_s, now)
+}
+
+/// [`hear_run`] in a take that has heard `from_s` seconds already, its
+/// blocks' clock carrying on from there.
+fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     let tx = b.input.clone().expect("the run-down's input");
     let cfg = SynthConfig {
         duration_s: ticks_s as f64,
@@ -908,7 +914,8 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
                 .map(crate::reserve::run_title);
         }
         let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        let at =
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + (from_s + k) as u64);
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples,
             at,
@@ -1299,7 +1306,7 @@ fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
         }
     };
     let ctx = egui::Context::default();
-    let live = table_live(&b.app, &ctx);
+    let live = table_read(&b.app, &ctx);
     check(&live, "live");
     // Crown Left settles now, counted from the stand's arrival there.
     let held = Position::from_name(&visits[3].position).unwrap();
@@ -1355,8 +1362,8 @@ fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
     }
 }
 
-/// The Positions Test pane's This Take while listening, once read.
-fn table_live(app: &TimegrapherApp, ctx: &egui::Context) -> guided::FreeTable {
+/// The Positions Test pane's This Take, once read in the background.
+fn table_read(app: &TimegrapherApp, ctx: &egui::Context) -> guided::FreeTable {
     let began = std::time::Instant::now();
     loop {
         let t = app.free_table(ctx);
@@ -1397,7 +1404,7 @@ fn a_cycle_steps_row_stands_still_while_the_e_stop_holds_it() {
     let pressed = b.app.bench.test.e_stop_from.expect("held");
     let before = pressed - b.app.reserve_visits().unwrap()[0].measure_from_s;
     assert!(before > 15.0, "{before}");
-    hear_run(&mut b, 12, 0, T0 + 25.0);
+    hear_run_on(&mut b, 25, 12, 0, T0 + 25.0);
     assert!(b.app.heard_s() > pressed + 10.0, "heard on while held");
     let ctx = egui::Context::default();
     let check = |t: &guided::FreeTable, when: &str| {
@@ -1409,14 +1416,42 @@ fn a_cycle_steps_row_stands_still_while_the_e_stop_holds_it() {
             row.1
         );
     };
-    check(&table_live(&b.app, &ctx), "held");
+    check(&table_read(&b.app, &ctx), "held");
+    // Nor does it count a Settle, over more than one Settle's length.
+    for k in 0..8 {
+        hear_run_on(&mut b, 37 + k, 1, 0, T0 + (37 + k) as f64);
+        let t = table_read(&b.app, &ctx);
+        check(&t, "still held");
+        assert_eq!(b.app.free_marks(&t).settling, None, "{k} s on");
+    }
     b.app.stop_plan_at(T0 + 600.0);
     b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
-    check(&b.app.free_table(&ctx).unwrap(), "stopped");
+    check(&table_read(&b.app, &ctx), "stopped");
     let (opened, _) = opened_again(&b);
-    check(&opened.free_table(&ctx).unwrap(), "opened");
+    check(&table_read(&opened, &ctx), "opened");
     let kept = opened.reserve_visits().unwrap();
     assert_eq!(kept.last().unwrap().to_s, Some(pressed), "{kept:?}");
+}
+
+/// Walter 294 on #3467: pressed while a visit settles, the row the stand
+/// holds keeps the Settle the press left, not counting until All Clear.
+#[test]
+fn a_cycle_steps_row_held_settling_keeps_its_count() {
+    let mut b = bench("cycle-held-settling", &[run_down_only()]);
+    b.timings(15.0, 60.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 8, 0, T0);
+    e_stop_at(&mut b, T0 + 8.0);
+    let pressed = b.app.bench.test.e_stop_from.expect("held");
+    let left = b.app.reserve_visits().unwrap()[0].measure_from_s - pressed;
+    assert!(left > 2.0, "{left}");
+    let ctx = egui::Context::default();
+    for k in 0..20 {
+        hear_run_on(&mut b, 8 + k, 1, 0, T0 + (8 + k) as f64);
+        let marks = b.app.free_marks(&table_read(&b.app, &ctx));
+        assert_eq!(marks.settling, Some((CorePosition::CH, left)), "{k} s on");
+    }
 }
 
 /// A turn under way isn't read as the position it left: that position's

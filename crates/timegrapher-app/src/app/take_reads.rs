@@ -497,14 +497,18 @@ impl TimegrapherApp {
             return None;
         }
         let p = self.shown_position().core();
-        if let Some(left) = self.settle_count() {
+        let visits = self.reserve_visits();
+        // A visit the E-STOP holds stands as the press left it: the cards
+        // count a Settle over and over until All Clear (Walter 294).
+        let held = visits.and(self.bench.test.e_stop_from);
+        if let Some(left) = self.settle_count().filter(|_| held.is_none()) {
             return Some((p, left));
         }
-        let (from, to) = match self.reserve_visits() {
+        let (from, to) = match visits {
             // The visit the stand holds the watch in now.
             Some(visits) => {
                 let v = visits.last().filter(|v| v.to_s.is_none())?;
-                let left = v.measure_from_s - self.heard_s();
+                let left = v.measure_from_s - held.unwrap_or(self.heard_s());
                 if left > 0.0 {
                     return Some((p, left));
                 }
