@@ -1880,8 +1880,8 @@ fn profile_guides_come_from_the_latest_window_that_read_them() {
     let w = |start_s: f64, even: Option<f64>, odd: Option<f64>| AmplitudeWindow {
         start_s,
         end_s: start_s + 10.0,
-        even_deg: None,
-        odd_deg: None,
+        even_deg: even.map(|_| 250.0),
+        odd_deg: odd.map(|_| 250.0),
         beat_error_ms: None,
         beat_error_unlock_ms: None,
         even_unlock_ms: even,
@@ -1904,6 +1904,40 @@ fn profile_guides_come_from_the_latest_window_that_read_them() {
     assert_eq!(a.profile_guides_at(20.0), [Some(3.0), Some(2.0)]);
     assert_eq!(a.profile_guides_at(25.0), [Some(3.0), Some(2.0)]);
     assert_eq!(a.profile_guides_at(100.0), [Some(5.0), Some(6.0)]);
+}
+
+/// Norm 261 on #3383: a window that found a side's unlock but withheld
+/// its amplitude guides nothing for that side; the latest earlier window
+/// that read it does.
+#[test]
+fn a_window_that_withheld_a_side_does_not_guide_it() {
+    let read = AmplitudeWindow {
+        start_s: 0.0,
+        end_s: 2.0,
+        even_deg: Some(250.0),
+        odd_deg: Some(250.0),
+        beat_error_ms: None,
+        beat_error_unlock_ms: None,
+        even_unlock_ms: Some(-8.7),
+        odd_unlock_ms: Some(-8.4),
+        even_drop_ms: None,
+        odd_drop_ms: None,
+        extra: None,
+        sound_1: [f32::NAN; 2],
+    };
+    let withheld = AmplitudeWindow {
+        start_s: 2.0,
+        end_s: 4.0,
+        odd_deg: None,
+        odd_unlock_ms: Some(-13.2),
+        ..read.clone()
+    };
+    let mut a = LiveAnalyzer::new(8000, LiveConfig::default());
+    a.amp = vec![read, withheld.clone()];
+    assert_eq!(a.profile_guides_at(4.0), [Some(-8.7), Some(-8.4)]);
+    // Before any window that read it has ended: none after reads it.
+    a.amp = vec![withheld];
+    assert_eq!(a.profile_guides_at(1.0), [Some(-8.7), None]);
 }
 
 /// The beats' generation changes with the beats, and no two runs of
