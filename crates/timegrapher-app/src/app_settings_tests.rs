@@ -1345,6 +1345,47 @@ fn a_step_of_sound_works_out_only_the_strips_newest_readings() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A guided test that begins lets go of the settlings of the one before,
+/// which moves nothing the strip's key holds: the readings kept over them
+/// are worked out again all the same (Norm on #3559).
+#[test]
+fn the_strips_readings_follow_the_masks_a_test_lets_go_of() {
+    let mut app = synthetic(100.0, 20.0);
+    let base = std::env::temp_dir().join(format!("tg-strip-masks-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.bench.results.trend.clear();
+    app.bench.test.guided_unused = vec![(70.0, 80.0, guided::SETTLING)];
+    app.mask_engine();
+    let average_s = app.bench.take.average_s;
+    let (settling, step) = app.strip_trend(70.0, 100.0, average_s);
+    let blank = |pts: &[TrendPoint]| pts.iter().filter(|p| p.rate_s_per_day.is_none()).count();
+    assert!(blank(&settling) > 10, "nothing read in the settling");
+    let rev = app.bench.take.rev;
+    app.start_guided_test(guided::Kind::Complication, None);
+    assert!(app.bench.test.guided.is_some(), "begun");
+    assert_eq!(app.bench.take.rev, rev);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    assert!(live.masked().is_empty(), "let go of");
+    live.push(&vec![0.0; (step * f64::from(live.sample_rate())) as usize]);
+    // Without the "±", which the strip draws none of.
+    let read = |app: &mut TimegrapherApp| {
+        let (mut pts, _) = app.strip_trend(70.0 + step, 100.0 + step, average_s);
+        for p in &mut pts {
+            p.rate_error_s_per_day = None;
+            p.amplitude_error_deg = None;
+            p.beat_error_unlock_error_ms = None;
+        }
+        pts
+    };
+    let kept = read(&mut app);
+    app.bench.results.strip_points = None;
+    let whole = read(&mut app);
+    assert_eq!(kept, whole);
+    assert!(blank(&whole) < blank(&settling));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Listening, the charts' run is read again off the window's thread when
 /// what it rests on changes: a long take's 4,000 readings held the window
 /// and the listening (#1825). The run on show stays until the new one
