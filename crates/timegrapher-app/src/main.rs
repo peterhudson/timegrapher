@@ -351,8 +351,10 @@ fn tell(reason: &str, text: &str) {
     let _ = text;
 }
 
-/// The window's icon, the same artwork the release packages use.
+/// The app's icon: the brand's own file, which the release packages use too.
+const ICON: &[u8] = include_bytes!("../../../brand/logo/png/app-icon-512.png");
+
+/// The window's icon.
 fn icon() -> eframe::egui::IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../../../packaging/icon.png"))
-        .unwrap_or_default()
+    eframe::icon_data::from_png_bytes(ICON).unwrap_or_default()
 }

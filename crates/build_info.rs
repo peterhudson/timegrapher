@@ -74,7 +74,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-fn main() {
+pub fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../build_info.rs");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");

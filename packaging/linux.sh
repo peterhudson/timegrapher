@@ -41,7 +41,7 @@ app="$work/Open Timegrapher.AppDir"
 mkdir -p "$app/usr/bin"
 cp "$bin/timegrapher-app" "${cli[@]}" "$app/usr/bin/"
 cp "$here/linux/timegrapher.desktop" "$app/"
-cp "$here/icon.png" "$app/timegrapher.png"
+cp "$root/brand/logo/png/app-icon-512.png" "$app/timegrapher.png"
 cp "$here/linux/AppRun" "$app/AppRun"
 # The manual inside the AppImage too, for Help > User Guide when the
 # AppImage is moved out of its folder (crates/timegrapher-app/src/guide.rs).

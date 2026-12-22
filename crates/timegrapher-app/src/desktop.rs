@@ -4,10 +4,7 @@
 //! desktop looks that name up among the menu's entries; with no entry it
 //! draws a generic icon.
 
-use std::path::PathBuf;
-
-/// The artwork the release packages use.
-const ICON: &[u8] = include_bytes!("../../../packaging/icon.png");
+use std::path::{Path, PathBuf};
 
 /// Write `timegrapher.desktop` and the icon under the user's data folder
 /// (`$XDG_DATA_HOME`, or `~/.local/share`), pointing at this executable,
@@ -22,10 +19,18 @@ pub fn install() -> std::io::Result<PathBuf> {
         &running,
     )
     .unwrap_or(running);
+    write_entry(&data, &exe)
+}
+
+/// Write the entry for `exe` and its icon under the data folder `data`.
+/// The icon's file is not `timegrapher.png`, its name until 1.2: KDE's
+/// panel keeps the picture it drew for a path until it restarts, so the
+/// old logo would stay. That old file is removed.
+fn write_entry(data: &Path, exe: &Path) -> std::io::Result<PathBuf> {
     let icons = data.join("icons/hicolor/512x512/apps");
     std::fs::create_dir_all(&icons)?;
-    let icon = icons.join("timegrapher.png");
-    std::fs::write(&icon, ICON)?;
+    let icon = icons.join("open-timegrapher.png");
+    std::fs::write(&icon, crate::ICON)?;
     let apps = data.join("applications");
     std::fs::create_dir_all(&apps)?;
     let entry = apps.join("timegrapher.desktop");
@@ -33,6 +38,7 @@ pub fn install() -> std::io::Result<PathBuf> {
         &entry,
         entry_text(&exe.display().to_string(), &icon.display().to_string()),
     )?;
+    let _ = std::fs::remove_file(icons.join("timegrapher.png"));
     Ok(entry)
 }
 
@@ -93,6 +99,31 @@ mod tests {
             "{e}"
         );
         assert!(e.contains("StartupWMClass=timegrapher\n"));
+    }
+
+    /// Someone who added the app before the new logo (#3531) and does it
+    /// again: the entry names the brand's icon at a path no desktop has
+    /// drawn the old one from, and the old file is gone.
+    #[test]
+    fn adding_again_replaces_the_old_logo() {
+        let data = std::env::temp_dir().join(format!("otg-desktop-{}", std::process::id()));
+        let icons = data.join("icons/hicolor/512x512/apps");
+        std::fs::create_dir_all(&icons).unwrap();
+        let old = icons.join("timegrapher.png");
+        std::fs::write(&old, b"the old logo").unwrap();
+        for _ in 0..2 {
+            let entry = write_entry(&data, Path::new("/opt/timegrapher-app")).unwrap();
+            let text = std::fs::read_to_string(entry).unwrap();
+            let icon = text.lines().find_map(|l| l.strip_prefix("Icon=")).unwrap();
+            assert_ne!(Path::new(icon), old);
+            let brand = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../brand/logo/png/app-icon-512.png"
+            );
+            assert_eq!(std::fs::read(icon).unwrap(), std::fs::read(brand).unwrap());
+            assert!(!old.exists());
+        }
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]
