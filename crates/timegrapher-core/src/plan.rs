@@ -1087,9 +1087,9 @@ pub enum RowState {
     /// Due 24 h after winding, before the plan starts, so before the
     /// wind's time is known.
     DueAfterWind,
-    /// A 24 Hours After step that the holds before it push past its due
+    /// A 24 Hours After step that the steps before it push past its due
     /// time: it starts after step `step` (numbered from 1), `hours` or
-    /// more after winding ([`set_hold_before_h`]; Hugh 155 on #3076).
+    /// more after winding ([`set_before_h`]; Hugh 155 on #3076).
     AfterHolds { step: usize, hours: u32 },
     /// A 24 Hours After step with no Full Wind Positions Test before it
     /// to pair with ([`needs_full_wind_before`]): the plan can't start.
@@ -1107,8 +1107,9 @@ pub enum RowState {
 /// not yet begun (the runner starts it at once). After Stop Plan nothing
 /// counts on: the running step reads stopped, the rest not run (Hugh 152
 /// on #3068). A due time already past reads as after the step before,
-/// which is when it starts.
-pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
+/// which is when it starts. `list_n` is how many stops the Positions
+/// Test's list has.
+pub fn row_state(run: &Run, i: usize, now_unix: f64, list_n: usize) -> Option<RowState> {
     let (step, rec) = (run.plan.steps.get(i)?, run.steps.get(i)?);
     let began = rec.began.as_deref().and_then(unix_of_utc);
     let ended = rec.ended.as_deref().and_then(unix_of_utc);
@@ -1141,7 +1142,7 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
         (None, _, Some(_)) => Some(RowState::NotRun),
         _ if after_stop || run.plan.never_starts(i) => Some(RowState::NeverStarts),
         _ if needs_full_wind_before(&run.plan, i) => Some(RowState::NeedsFullWind),
-        _ if set_hold_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
+        _ if set_before_h(&run.plan, i, list_n).is_some() => after_holds(&run.plan, i, list_n),
         _ => match step.due_unix(wound) {
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
             _ => i.checked_sub(1).map(|_| RowState::After(i)),
@@ -1152,15 +1153,16 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
 /// Step `i`'s [`RowState`] in `plan` before it starts, as the Test Plan
 /// pane lists it: none for the first step; a 24 Hours After step due
 /// after the wind; a step after a Run Down never starts; any other after
-/// the step before it.
-pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
+/// the step before it. `list_n` is how many stops the Positions Test's
+/// list has.
+pub fn row_before_start(plan: &Plan, i: usize, list_n: usize) -> Option<RowState> {
     let step = plan.steps.get(i)?;
     if plan.never_starts(i) {
         Some(RowState::NeverStarts)
     } else if needs_full_wind_before(plan, i) {
         Some(RowState::NeedsFullWind)
-    } else if set_hold_before_h(plan, i).is_some() {
-        after_holds(plan, i)
+    } else if set_before_h(plan, i, list_n).is_some() {
+        after_holds(plan, i, list_n)
     } else if step.waits_for_wind() {
         Some(RowState::DueAfterWind)
     } else {
@@ -1168,28 +1170,43 @@ pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
     }
 }
 
-/// Seconds the Cycles before step `i` last by their set time: a Cycle
-/// until hours after winding, or until its visits or the user end it,
-/// adds nothing (Hugh 155 on #3076, with Norm 184).
-pub(crate) fn set_hold_before_s(plan: &Plan, i: usize) -> f64 {
+/// When step `s`, begun `at` seconds after the wind, ends as planned, on
+/// the same clock: a test after its stops (`list_n` for a Positions Test,
+/// whose list has that many) times its Settle and Each Position, a Cycle
+/// after its hours or at its hours after the wind. The stand's turns
+/// aren't counted. None for a Cycle that its visits, the watch or the
+/// user ends.
+fn planned_end_s(s: &Step, at: f64, list_n: usize) -> Option<f64> {
+    let (settle, each) = s.timings();
+    let stops = |n: usize| n as f64 * (settle + each);
+    match s {
+        Step::PositionsTest { .. } => Some(at.max(s.due_unix(0.0).unwrap_or(0.0)) + stops(list_n)),
+        Step::DynamicPoise { .. } => Some(at + stops(Position::UPRIGHT.len())),
+        Step::Cycle { .. } => s.ends_unix(at, 0.0),
+    }
+}
+
+/// Seconds after the wind at which the steps before step `i` have ended
+/// at the soonest, by their set lengths ([`planned_end_s`]): a Cycle of no
+/// set length adds nothing (Hugh 155 on #3076, with Norm 184; the tests'
+/// lengths, #3429).
+fn set_before_s(plan: &Plan, i: usize, list_n: usize) -> f64 {
     plan.steps
         .iter()
         .take(i)
-        .filter_map(|s| match s.until() {
-            Some(Until::ForH { h }) => Some(h * 3600.0),
-            _ => None,
-        })
-        .sum()
+        .fold(0.0, |at, s| planned_end_s(s, at, list_n).unwrap_or(at))
 }
 
-/// For a 24 Hours After step `i` whose holds before it last more than
-/// [`DUE_AFTER_WIND_H`] by their set times, those hours, whole and rounded
-/// down: the step can start that many hours or more after winding, since
-/// the steps of no set length (tests, run-downs) only add to it (Hugh 155
-/// on #3076). None for any other step, and at 24 h of holds or less.
-pub fn set_hold_before_h(plan: &Plan, i: usize) -> Option<u32> {
+/// For a 24 Hours After step `i` that the steps before it push past
+/// [`DUE_AFTER_WIND_H`] by their set lengths, the hours they end after
+/// winding, whole and rounded down: the step can start that many hours or
+/// more after winding, since the steps of no set length and the stand's
+/// turns only add to it (Hugh 155 on #3076, #3429). `list_n` is how many
+/// stops the Positions Test's list has. None for any other step, and at
+/// 24 h or less.
+pub fn set_before_h(plan: &Plan, i: usize, list_n: usize) -> Option<u32> {
     let waits = plan.steps.get(i).is_some_and(Step::waits_for_wind);
-    let s = set_hold_before_s(plan, i);
+    let s = set_before_s(plan, i, list_n);
     (waits && s > DUE_AFTER_WIND_H * 3600.0).then(|| (s / 3600.0).floor() as u32)
 }
 
@@ -1238,10 +1255,12 @@ pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Posit
                 wind: Wind::FullWind,
                 ..
             } => list.to_vec(),
+            // The position held then isn't known here, but the step's own
+            // first visit is in it, whichever it is (#3423).
             Step::Cycle {
                 positions: RunDownPositions::Current,
                 ..
-            } => Vec::new(),
+            } if !std::ptr::eq(s, step) => Vec::new(),
             Step::Cycle { positions, .. } => positions.positions(Position::CH, list),
             _ => Vec::new(),
         };
@@ -1250,21 +1269,7 @@ pub fn needs_reference(plan: &Plan, i: usize, list: &[Position]) -> Option<Posit
                 sure.push(p);
             }
         }
-        at = match s {
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-                ..
-            } => at + list.len() as f64 * (settle + each),
-            Step::PositionsTest { .. } => f64::INFINITY,
-            Step::DynamicPoise { .. } => {
-                at + crate::session::Position::UPRIGHT.len() as f64 * (settle + each)
-            }
-            Step::Cycle { until, .. } => match until {
-                Until::ForH { h } => at + h * 3600.0,
-                Until::HoursAfterWind { h } => at.max(h * 3600.0),
-                _ => f64::INFINITY,
-            },
-        };
+        at = planned_end_s(s, at, list.len()).unwrap_or(f64::INFINITY);
     }
     positions
         .positions(Position::CH, list)
@@ -1279,11 +1284,11 @@ pub fn first_unpaired(plan: &Plan) -> Option<usize> {
 }
 
 /// [`RowState::AfterHolds`] for step `i` of `plan`, where
-/// [`set_hold_before_h`] gives its hours.
-fn after_holds(plan: &Plan, i: usize) -> Option<RowState> {
+/// [`set_before_h`] gives its hours.
+fn after_holds(plan: &Plan, i: usize, list_n: usize) -> Option<RowState> {
     Some(RowState::AfterHolds {
         step: i,
-        hours: set_hold_before_h(plan, i)?,
+        hours: set_before_h(plan, i, list_n)?,
     })
 }
 

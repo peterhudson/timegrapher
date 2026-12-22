@@ -99,6 +99,7 @@ impl TimegrapherApp {
             names: self.position_names,
             timings: self.plan_timings(),
             list: self.reserve_cycle_positions(&RunDownPositions::CycleList),
+            list_n: self.positions_list_n(),
         };
         let mut asked = None;
         let mut new_plan = false;
@@ -223,6 +224,8 @@ pub(super) struct CardCtx {
     pub(super) names: position::Names,
     pub(super) timings: (f64, f64),
     pub(super) list: Vec<CorePosition>,
+    /// How many stops that list has, unnamed ones too.
+    pub(super) list_n: usize,
 }
 
 /// New Plan's dashed tile; whether it was pressed.
@@ -455,7 +458,7 @@ pub(super) fn verticals_of(step: &Step, list: &[CorePosition]) -> bool {
 /// The lines core has under step `i`: a 24 Hours After step's, and a
 /// fall's that has no full-wind visit before it.
 fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
-    let holds = words::holds_line(plan, i);
+    let holds = words::holds_line(plan, i, ctx.list_n);
     let reference =
         plan::needs_reference(plan, i, &ctx.list).map(|p| words::needs_reference(p, ctx.names));
     holds.into_iter().chain(reference).collect()

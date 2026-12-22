@@ -20,6 +20,7 @@
 use super::*;
 use std::path::PathBuf;
 use timegrapher_core::plan::{self, store, Next, Run, Step, Wind};
+use timegrapher_core::power_reserve::Ending;
 
 /// Start Plan's hover, greyed, with no watch picked: each step's take is
 /// kept with a watch, and so is the run.
@@ -100,6 +101,12 @@ impl Running {
     pub(super) fn runs_at(&self, now: f64) -> bool {
         self.stopping.is_none()
             && (self.doing.is_some() || plan::next(&self.run, now, &[]) != Next::Done)
+    }
+
+    /// Whether the plan is still to be followed at `now`: it runs, or
+    /// was stopped and the take under way isn't kept yet.
+    pub(super) fn goes_on_at(&self, now: f64) -> bool {
+        self.stopping.is_some() || self.runs_at(now)
     }
 
     /// The watch's folder the run's takes are kept in.
@@ -280,6 +287,12 @@ impl TimegrapherApp {
             .is_some_and(|r| r.runs_at(now))
     }
 
+    /// Whether the plan on this bench is still to be followed, so the
+    /// listening thread follows it too ([`Self::pump`]).
+    pub(super) fn plan_goes_on(&self) -> bool {
+        (self.bench.test.plan_run.as_ref()).is_some_and(|r| r.goes_on_at(plan_clock()))
+    }
+
     /// The runs some bench runs at `now`, by id: the Takes table says
     /// Running on their rows (A8).
     pub(super) fn plans_running(&self, now: f64) -> Vec<String> {
@@ -358,7 +371,9 @@ impl TimegrapherApp {
         plan::next(&r.run, plan_clock(), &r.reads).step()
     }
 
-    /// Follow the plan running on this bench, each frame, shown or not.
+    /// Follow the plan running on this bench, shown or not: each frame,
+    /// and from the listening thread, so a step due while the window
+    /// isn't drawn still starts (#3424).
     pub(super) fn plan_tick(&mut self) {
         self.plan_tick_at(plan_clock());
     }
@@ -401,6 +416,18 @@ impl TimegrapherApp {
     /// The guided test of step `i`: ended, its take kept, the step ends.
     fn follow_plan_test(&mut self, i: usize, now: f64) {
         self.plan_wind_h(i);
+        let begun = self.bench.test.guided.is_some();
+        // The input didn't open for the test (unplugged, busy), or went
+        // part way: nothing more is heard, so the plan stops saying why
+        // (Vernon 265 on #3095, #3421), the take so far kept. Before its
+        // stand, which stops too once nothing listens.
+        let went = self.guided_running() && self.plan_input_fault().is_some();
+        if (!begun || went) && self.plan_input_lost() {
+            if begun {
+                self.plan_doing(Doing::Test { i });
+            }
+            return self.stop_plan_because(now, self.input_stopped());
+        }
         // The stand stopped part way (a limit, the encoder's seam, its
         // controller gone): the test would wait for a hand, but nobody is
         // watching a plan, so it stops saying why, as a hold's does
@@ -411,12 +438,6 @@ impl TimegrapherApp {
         if let Some(why) = fault {
             self.plan_doing(Doing::Test { i });
             return self.stop_plan_because(now, stand_stopped(&why));
-        }
-        let begun = self.bench.test.guided.is_some();
-        // The input didn't open for the test (unplugged, busy): it never
-        // begins, so the plan stops saying why (Vernon 265 on #3095).
-        if !begun && self.plan_input_lost() {
-            return self.stop_plan_because(now, self.input_stopped());
         }
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
         if ended {
@@ -429,9 +450,11 @@ impl TimegrapherApp {
     /// Step `i`, a Cycle run as the Power Reserve Test: ended when core
     /// says its Until is met, or when the watch stopped (or by Stop Plan),
     /// its take kept. A Cycle not until it stops that the watch stopping
-    /// ended ends the plan, its row saying so. The stand failing to turn
-    /// the watch to the first position stops the plan saying why, as for
-    /// any step; failing part way, the run goes on where it stopped.
+    /// ended ends the plan, its row saying so. Its input or recording
+    /// failing, or the time limit reached with its Until not met, stops
+    /// the plan saying why, its take kept (#3421). The stand failing to
+    /// turn the watch to the first position stops the plan saying why, as
+    /// for any step; failing part way, the run goes on where it stopped.
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
         let reads = self.plan_reads(now);
         let met = (self.bench.test.plan_run.as_ref()).is_some_and(|r| {
@@ -452,8 +475,18 @@ impl TimegrapherApp {
         }
         let ended = begun && !self.reserve_running() && !self.running() && !self.plan_saving();
         let ending = (self.bench.test.reserve.as_ref()).and_then(|t| t.ending);
-        let stopped = !met && ending == Some(timegrapher_core::power_reserve::Ending::Stopped);
-        if ended {
+        let cut_short = match ending {
+            Some(Ending::InputFailed | Ending::RecordingFailed) => Some(self.input_stopped()),
+            Some(e @ (Ending::Limit | Ending::StopNotConfirmed)) if !met => {
+                Some(format!("{}\n{}.", plan::words::PLAN_STOPPED, e.text()))
+            }
+            _ => None,
+        };
+        let stopped = !met && ending == Some(Ending::Stopped);
+        if let Some(why) = cut_short.filter(|_| ended) {
+            self.plan_doing(Doing::RunDown { i });
+            self.stop_plan_because(now, why);
+        } else if ended {
             // The watch's last beat, as long before now as the audio since
             // it (Walter 250 on #3281).
             let last_beat = (self.bench.test.reserve.as_ref())
@@ -578,10 +611,14 @@ impl TimegrapherApp {
     /// failing, else the recording's), never the status bar's last
     /// message, which may be about something else (Hugh 160 on #3095).
     pub(super) fn input_stopped(&self) -> String {
-        let why = (self.bench.recording.input_fault.clone())
-            .or_else(|| (self.bench.session.recording_fault()).map(|f| f.description()))
-            .unwrap_or_else(|| INPUT_LOST.into());
+        let why = self.plan_input_fault().unwrap_or_else(|| INPUT_LOST.into());
         format!("{}\n{why}", plan::words::PLAN_STOPPED)
+    }
+
+    /// The input's own fault, else the recording's.
+    fn plan_input_fault(&self) -> Option<String> {
+        (self.bench.recording.input_fault.clone())
+            .or_else(|| (self.bench.session.recording_fault()).map(|f| f.description()))
     }
 
     /// Whether a save is still being written, or asks wait on one: a

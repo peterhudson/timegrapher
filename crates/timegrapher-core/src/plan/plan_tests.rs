@@ -9,6 +9,9 @@ use super::words;
 use super::*;
 use crate::position_names::PositionNames;
 
+/// The stops of the Positions Test's list of six.
+const SIX: usize = 6;
+
 const H: f64 = 3600.0;
 
 /// A run id as `store::new_run_id` makes them.
@@ -151,7 +154,10 @@ fn steps_after_a_run_down_never_start() {
     assert_eq!(next(&run, at(60.0), &[]), Next::Running(3));
     run.end(3, &utc(62.0), Some("run down")).unwrap();
     assert_eq!(next(&run, at(62.0), &[]), Next::Done);
-    assert_eq!(row_state(&run, 4, at(62.0)), Some(RowState::NeverStarts));
+    assert_eq!(
+        row_state(&run, 4, at(62.0), SIX),
+        Some(RowState::NeverStarts)
+    );
 }
 
 #[test]
@@ -192,11 +198,11 @@ fn a_step_begins_once_and_ends_once() {
 fn each_row_says_where_its_step_stands() {
     let plan = morning();
     let mut run = run_of(&plan, Some(-1.5));
-    assert_eq!(row_state(&run, 0, at(0.0)), None);
+    assert_eq!(row_state(&run, 0, at(0.0), SIX), None);
     ran(&mut run, &[1.25]);
     run.begin(1, &utc(1.25), &[]).unwrap();
     let rows: Vec<_> = (0..5)
-        .map(|i| row_state(&run, i, at(1.5)).map(words::row_state_utc))
+        .map(|i| row_state(&run, i, at(1.5), SIX).map(words::row_state_utc))
         .collect();
     assert_eq!(
         rows,
@@ -211,7 +217,7 @@ fn each_row_says_where_its_step_stands() {
     run.end(1, &utc(2.0), None).unwrap();
     run.begin(2, &utc(2.0), &[]).unwrap();
     assert_eq!(
-        row_state(&run, 2, at(3.0))
+        row_state(&run, 2, at(3.0), SIX)
             .map(words::row_state_utc)
             .as_deref(),
         Some("1:00:00 of 20:30:00")
@@ -227,7 +233,7 @@ fn before_the_start_each_row_says_when_its_step_comes() {
     plan.steps.push(Step::positions_test(Wind::FullWind));
     plan.steps.push(Step::positions_test(Wind::DayAfter));
     let rows: Vec<_> = (0..8)
-        .map(|i| row_before_start(&plan, i).map(words::row_state_utc))
+        .map(|i| row_before_start(&plan, i, SIX).map(words::row_state_utc))
         .collect();
     assert_eq!(
         rows,
@@ -249,7 +255,7 @@ fn before_the_start_each_row_says_when_its_step_comes() {
         steps: vec![Step::positions_test(Wind::DayAfter)],
     };
     assert_eq!(
-        row_before_start(&day_after, 0),
+        row_before_start(&day_after, 0, SIX),
         Some(RowState::NeedsFullWind)
     );
 }
@@ -576,7 +582,7 @@ fn a_stopped_run_stops_counting_and_its_later_steps_read_not_run() {
     run.begin(1, &utc(1.0), &[]).unwrap();
     run.stopped = Some(utc(1.0 + 41.0 / 60.0));
     let rows: Vec<_> = (0..5)
-        .map(|i| row_state(&run, i, at(30.0)).map(words::row_state_utc))
+        .map(|i| row_state(&run, i, at(30.0), SIX).map(words::row_state_utc))
         .collect();
     assert_eq!(
         rows,
@@ -599,13 +605,17 @@ fn a_due_time_already_past_reads_after_the_step_before() {
     // Step 3 holds until 24 h after winding, then runs on to 25 h.
     run.begin(2, &utc(2.0), &[]).unwrap();
     assert_eq!(
-        row_state(&run, 3, at(23.0))
+        row_state(&run, 3, at(23.0), SIX)
             .map(words::row_state_utc)
             .as_deref(),
         Some("Due 09:00 Thu, 24 h after winding")
     );
     for h in [24.0, 25.0] {
-        assert_eq!(row_state(&run, 3, at(h)), Some(RowState::After(3)), "{h}");
+        assert_eq!(
+            row_state(&run, 3, at(h), SIX),
+            Some(RowState::After(3)),
+            "{h}"
+        );
     }
     assert_eq!(words::row_state_utc(RowState::After(3)), "After step 3");
     assert_eq!(
@@ -735,63 +745,145 @@ fn held_three(hours: [f64; 3]) -> Plan {
     }
 }
 
-/// Holds before a 24 Hours After step that last over 24 h by their set
-/// times push it later, and every place that shows its time says so,
+/// Steps before a 24 Hours After step that last over 24 h by their set
+/// lengths push it later, and every place that shows its time says so,
 /// whole (Hugh 155 on #3076): the pane's row before the start and while
-/// it runs, and the sheet's line under it. At exactly 24 h the old words
-/// stay; a hold until 24 h after winding adds nothing; a Run Down before
-/// it still wins.
+/// it runs, and the sheet's line under it. The tests count, so 24 h of
+/// holds after a Full Wind test push it too (#3429); a Run Down before it
+/// still wins.
 #[test]
 fn holds_that_push_a_24_h_step_later_say_when_it_can_start() {
     let plan = held_three([12.0, 12.0, 12.0]);
-    assert_eq!(set_hold_before_h(&plan, 4), Some(36));
+    assert_eq!(set_before_h(&plan, 4, SIX), Some(36));
     let pushed = Some("After step 4, 36 h or more after winding".to_string());
-    assert_eq!(row_before_start(&plan, 4).map(words::row_state), pushed);
     assert_eq!(
-        words::holds_line(&plan, 4).as_deref(),
-        Some("Starts 36 h or more after winding: the holds before it last 36 h")
+        row_before_start(&plan, 4, SIX).map(words::row_state),
+        pushed
+    );
+    assert_eq!(
+        words::holds_line(&plan, 4, SIX).as_deref(),
+        Some("Starts 36 h or more after winding: the steps before it last 36 h")
     );
     // Running, until the step starts: the same words, never "Due".
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0, 12.0]);
     assert_eq!(
-        row_state(&run, 4, at(13.0)).map(words::row_state_utc),
+        row_state(&run, 4, at(13.0), SIX).map(words::row_state_utc),
         pushed
     );
     // The other steps keep their words, and the sheet has no line for them.
-    assert_eq!(set_hold_before_h(&plan, 3), None);
-    assert_eq!(words::holds_line(&plan, 3), None);
+    assert_eq!(set_before_h(&plan, 3, SIX), None);
+    assert_eq!(words::holds_line(&plan, 3, SIX), None);
     // Whole hours, rounded down, keep "or more" true.
-    let odd = held_three([12.0, 12.0, 12.9]);
-    assert_eq!(set_hold_before_h(&odd, 4), Some(36));
+    let odd = held_three([12.0, 12.0, 12.8]);
+    assert_eq!(set_before_h(&odd, 4, SIX), Some(36));
 
-    // Exactly 24 h of holds: today's words.
+    // Exactly 24 h of holds, after the Full Wind test's 8 min.
     let level = held_three([12.0, 12.0, 0.0]);
     let level = Plan {
         steps: [&level.steps[..3], &level.steps[4..]].concat(),
         ..level
     };
-    assert_eq!(set_hold_before_h(&level, 3), None);
+    assert_eq!(set_before_h(&level, 3, SIX), Some(24));
     assert_eq!(
-        row_before_start(&level, 3).map(words::row_state).as_deref(),
-        Some("Due 24 h after winding")
+        row_before_start(&level, 3, SIX)
+            .map(words::row_state)
+            .as_deref(),
+        Some("After step 3, 24 h or more after winding")
     );
-    assert_eq!(words::holds_line(&level, 3), None);
+    assert_eq!(
+        words::holds_line(&level, 3, SIX).as_deref(),
+        Some("Starts 24 h or more after winding: the steps before it last 24 h")
+    );
 
-    // A hold until 24 h after winding adds nothing to the sum.
+    // A hold until 24 h after winding, begun after that, ends at once.
     let mut until = held_three([12.0, 12.0, 12.0]);
     until.steps[3] = Step::hold("CL", None);
-    assert_eq!(set_hold_before_s(&until, 4), 24.0 * H);
-    assert_eq!(set_hold_before_h(&until, 4), None);
+    assert_eq!(set_before_s(&until, 4, SIX), 24.0 * H + 480.0);
+    assert_eq!(set_before_h(&until, 4, SIX), Some(24));
 
     // A Run Down before it: it never starts, whatever the holds.
     let mut down = held_three([12.0, 12.0, 12.0]);
     down.steps
         .insert(4, Step::cycle(RunDownPositions::Current, Until::Stops));
     assert_eq!(
-        row_before_start(&down, 5).map(words::row_state).as_deref(),
+        row_before_start(&down, 5, SIX)
+            .map(words::row_state)
+            .as_deref(),
         Some("Never starts: the plan ends when the watch stops")
     );
+}
+
+/// A test's length counts before a 24 Hours After step (#3429): a Cycle
+/// for 24 h after a 36 min 40 s Full Wind test ends 24.6 h after the
+/// wind, and the step starts then, so its row never gives 24 h as its
+/// time. The same Cycle until 24 h after winding ends at 24 h, and the
+/// step is due then.
+#[test]
+fn a_test_before_a_day_long_cycle_pushes_a_24_h_step_later() {
+    let plan = |until: Until| Plan {
+        name: "Two Days".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind).timed(66.0, 300.0 + 2.0 / 3.0),
+            Step::cycle(RunDownPositions::CycleSix, until),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    let test_h = 6.0 * (66.0 + 300.0 + 2.0 / 3.0) / H;
+    let rows = |plan: &Plan| {
+        let mut run = run_of(plan, None);
+        ran(&mut run, &[test_h]);
+        run.begin(1, &utc(test_h), &[]).unwrap();
+        [
+            row_before_start(plan, 2, SIX).map(words::row_state_utc),
+            row_state(&run, 2, at(12.0), SIX).map(words::row_state_utc),
+        ]
+        .map(Option::unwrap)
+    };
+    // When the step after the Cycle starts, hours after the wind.
+    let starts_h = |plan: &Plan| {
+        let mut run = run_of(plan, None);
+        ran(&mut run, &[test_h]);
+        run.begin(1, &utc(test_h), &[]).unwrap();
+        let mut h = test_h;
+        loop {
+            match next(&run, at(h), &[]) {
+                Next::End(1) => run.end(1, &utc(h), None).unwrap(),
+                Next::Start(2) => return h,
+                _ => h += 0.01,
+            }
+        }
+    };
+    let long = plan(Until::ForH { h: 24.0 });
+    assert_eq!(rows(&long), ["After step 2, 24 h or more after winding"; 2]);
+    assert!(
+        (starts_h(&long) - 24.61).abs() < 0.02,
+        "{}",
+        starts_h(&long)
+    );
+
+    let level = plan(Until::HoursAfterWind { h: 24.0 });
+    assert_eq!(
+        rows(&level),
+        [
+            "Due 24 h after winding",
+            "Due 09:00 Thu, 24 h after winding"
+        ]
+    );
+    assert!((starts_h(&level) - 24.0).abs() < 0.02);
+
+    // The list's length counts: 23.5 h of Cycle passes 24 h with six
+    // stops, not with one.
+    let near = plan(Until::ForH { h: 23.5 });
+    assert_eq!(set_before_h(&near, 2, SIX), Some(24));
+    assert_eq!(set_before_h(&near, 2, 1), None);
+    // A Cycle for a time after one until 24 h after winding adds to it.
+    let mut after = level.clone();
+    after.steps.insert(
+        2,
+        Step::cycle(RunDownPositions::CycleSix, Until::ForH { h: 12.0 }),
+    );
+    assert_eq!(set_before_h(&after, 3, SIX), Some(36));
 }
 
 /// Stop Plan keeps the take the step running was making, and that step
@@ -806,7 +898,7 @@ fn stop_plan_keeps_the_running_steps_take() {
     assert_eq!(run.steps[1].take.as_deref(), Some("2026-12-09 10.00"));
     assert_eq!(run.steps[1].ended, None);
     assert_eq!(
-        row_state(&run, 1, at(2.0))
+        row_state(&run, 1, at(2.0), SIX)
             .map(words::row_state_utc)
             .as_deref(),
         Some("Stopped 10:30 · 30:00")
@@ -864,12 +956,12 @@ fn a_24_h_step_pairs_only_with_this_runs_full_wind_and_counts_from_the_wind() {
     assert_eq!(first_unpaired(&unpaired), Some(1));
     let needs = "Needs a Full Wind Positions Test before it in the plan";
     assert_eq!(
-        row_before_start(&unpaired, 1)
+        row_before_start(&unpaired, 1, SIX)
             .map(words::row_state)
             .as_deref(),
         Some(needs)
     );
-    assert_eq!(words::holds_line(&unpaired, 1).as_deref(), Some(needs));
+    assert_eq!(words::holds_line(&unpaired, 1, SIX).as_deref(), Some(needs));
     assert_eq!(
         words::needs_full_wind_hover(1),
         "Step 2 needs a Full Wind Positions Test before it in the plan"
@@ -881,12 +973,12 @@ fn a_24_h_step_pairs_only_with_this_runs_full_wind_and_counts_from_the_wind() {
     );
     // Only that line, though its holds would push it past 24 h too.
     let both = plan(vec![hold(13.0), hold(13.0), day_after.clone()]);
-    assert_eq!(words::holds_line(&both, 2).as_deref(), Some(needs));
+    assert_eq!(words::holds_line(&both, 2, SIX).as_deref(), Some(needs));
     // After a Full Wind step: today's words.
     let paired = plan(vec![full.clone(), day_after.clone()]);
     assert_eq!(first_unpaired(&paired), None);
     assert_eq!(
-        row_before_start(&paired, 1)
+        row_before_start(&paired, 1, SIX)
             .map(words::row_state)
             .as_deref(),
         Some("Due 24 h after winding")
@@ -897,7 +989,9 @@ fn a_24_h_step_pairs_only_with_this_runs_full_wind_and_counts_from_the_wind() {
         day_after.clone(),
     ]);
     assert_eq!(
-        row_before_start(&down, 1).map(words::row_state).as_deref(),
+        row_before_start(&down, 1, SIX)
+            .map(words::row_state)
+            .as_deref(),
         Some("Never starts: the plan ends when the watch stops")
     );
     // Hold 12 h, then the Full Wind test, then 24 Hours After at 24.0 h:
@@ -1067,7 +1161,7 @@ fn s(secs: f64) -> f64 {
 fn a_hold_for_a_time_gets_the_held_stretch_back() {
     // Norm 245's test 1: an E-STOP at 1 h, held 5 min, then a 30 s settle.
     let mut run = begun(Step::hold("CL", Some(8.0 * H)));
-    let left = |run: &Run, h: f64| words::row_state_utc(row_state(run, 0, at(h)).unwrap());
+    let left = |run: &Run, h: f64| words::row_state_utc(row_state(run, 0, at(h), SIX).unwrap());
     let before = left(&run, 1.0);
     run.hold(&utc(1.0));
     assert_eq!(next(&run, at(9.0), &[]), Next::Running(0));
@@ -1079,7 +1173,7 @@ fn a_hold_for_a_time_gets_the_held_stretch_back() {
     let end = 8.0 + s(330.0);
     assert_eq!(next(&run, at(end - s(0.02)), &[]), Next::Running(0));
     assert_eq!(next(&run, at(end), &[]), Next::End(0));
-    let Some(RowState::Now { elapsed_s, .. }) = row_state(&run, 0, at(end)) else {
+    let Some(RowState::Now { elapsed_s, .. }) = row_state(&run, 0, at(end), SIX) else {
         panic!("running");
     };
     assert!((elapsed_s - 8.0 * H).abs() < 0.02, "{elapsed_s}");

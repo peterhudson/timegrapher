@@ -231,12 +231,21 @@ impl TimegrapherApp {
     /// or not: read each position as it is measured, and keep what the
     /// strip marks.
     pub(super) fn guided_tick(&mut self, ctx: &egui::Context) {
+        if self.guided_follow() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    /// [`Self::guided_tick`] with no window to draw, as the listening
+    /// thread follows a plan's test ([`Self::pump`]). Whether its phase
+    /// counts, so shows a new time soon.
+    pub(super) fn guided_follow(&mut self) -> bool {
         self.note_take_carries_on();
         let Some(now) = self.bench.recording.live.as_ref().map(|l| l.duration_s()) else {
-            return;
+            return false;
         };
         let Some(test) = self.bench.test.guided.as_mut() else {
-            return;
+            return false;
         };
         let phase = test.tick(now);
         let live = self.bench.recording.live.as_ref();
@@ -259,21 +268,11 @@ impl TimegrapherApp {
             }
         }
         let Some(test) = self.bench.test.guided.as_mut() else {
-            return;
+            return false;
         };
         self.bench.test.guided_unused = test.unused(now);
         self.bench.test.guided_measured = test.measured(now);
         let began = test.began_s();
-        if matches!(
-            phase,
-            guided::Phase::Settling(_)
-                | guided::Phase::Measuring(_)
-                | guided::Phase::Paused
-                | guided::Phase::Held
-                | guided::Phase::Moving
-        ) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
-        }
         // The sixth position measured and read: the test ends by itself,
         // stops listening and keeps its take, as Stop does.
         let done =
@@ -284,6 +283,14 @@ impl TimegrapherApp {
         if done && self.running() {
             self.end_guided(now, true);
         }
+        matches!(
+            phase,
+            guided::Phase::Settling(_)
+                | guided::Phase::Measuring(_)
+                | guided::Phase::Paused
+                | guided::Phase::Held
+                | guided::Phase::Moving
+        )
     }
 
     /// The Positions Test ended at `now`, all six measured (`whole`) or
@@ -452,6 +459,15 @@ impl TimegrapherApp {
         theme::bar_gap(ui);
         self.positions_lengths(ui, running, ("Each Position", guided::Kind::Positions));
         self.positions_results(ui);
+    }
+
+    /// How many stops the Positions Test's list has, My List's unnamed
+    /// ones too: what a plan step's planned length counts.
+    pub(super) fn positions_list_n(&self) -> usize {
+        match self.bench.test.positions_list {
+            guided::List::Mine => self.my_list.stops.len(),
+            l => l.order().len(),
+        }
     }
 
     /// The list the next Positions Test runs, and whether it is a 24

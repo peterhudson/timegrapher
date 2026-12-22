@@ -53,6 +53,7 @@ fn cx(readings: &TakeReadings) -> TakesContext<'_> {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
+        list_n: 6,
     }
 }
 

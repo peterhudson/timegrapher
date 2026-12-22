@@ -150,9 +150,9 @@ impl TimegrapherApp {
                 hint,
                 |ui| theme::switch(ui, &mut self.listen_at_open).on_hover_text(hint),
             );
-            let mut hint = "While listening, stop the computer going to sleep on its own, so \
-                            a long take isn't cut short. The screen can still lock and switch \
-                            off."
+            let mut hint = "While listening or running a test plan, stop the computer going \
+                            to sleep on its own, so a long take isn't cut short. The screen \
+                            can still lock and switch off."
                 .to_string();
             if let Some((_, said)) = &awake {
                 hint = format!("{hint}\n\n{said}");

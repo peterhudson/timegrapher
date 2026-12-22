@@ -272,11 +272,12 @@ impl TimegrapherApp {
                     .wrap(),
                 );
                 ui.add_space(8.0);
+                let list_n = self.positions_list_n();
                 let rows: Vec<StepRow> = (0..p.steps.len())
                     .map(|i| StepRow {
                         name: words::step_name(&p.steps[i]).to_string(),
                         settings: words::settings_line(&p.steps[i], names),
-                        state: plan::row_before_start(p, i).map(words::row_state),
+                        state: plan::row_before_start(p, i, list_n).map(words::row_state),
                         mark: None,
                         progress: None,
                     })
@@ -326,9 +327,10 @@ impl TimegrapherApp {
         let r = self.bench.test.plan_run.as_ref()?;
         let names = self.position_names;
         let steps = &r.run.plan.steps;
+        let list_n = self.positions_list_n();
         let rows = (0..steps.len())
             .map(|i| {
-                let state = plan::row_state(&r.run, i, now).map(|s| match s {
+                let state = plan::row_state(&r.run, i, now, list_n).map(|s| match s {
                     // A test's length is the app's: its positions, settled
                     // and measured.
                     plan::RowState::Now {
@@ -403,9 +405,6 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
     }
     ui.add_space(8.0);
     step_rows(ui, &rows.rows, window_w);
-    // Its times move on by the second.
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs(1));
     pressed
 }
 

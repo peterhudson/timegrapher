@@ -158,6 +158,7 @@ fn painted(e: &WatchEntry, w: f32) -> Vec<(String, egui::Rect)> {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
+        list_n: 6,
     };
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);

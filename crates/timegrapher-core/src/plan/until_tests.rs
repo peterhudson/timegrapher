@@ -164,7 +164,7 @@ fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
     // A skipped step reads as such, and the plan goes on past it.
     run.skip(1, &utc(30.0), 149.9).unwrap();
     assert_eq!(
-        row_state(&run, 1, now),
+        row_state(&run, 1, now, 6),
         Some(RowState::Skipped { mean_deg: 149.9 })
     );
     assert_eq!(
@@ -322,13 +322,13 @@ fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
     run.end_stopped(1, &utc(41.2 + STOP_H), &utc(41.2), None)
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &[]), Next::Done);
-    let state = row_state(&run, 1, T0 + 42.0 * H).unwrap();
+    let state = row_state(&run, 1, T0 + 42.0 * H, 6).unwrap();
     assert_eq!(
         words::row_state_utc(state),
         "Stopped at 41.2 h, before the verticals averaged 190°"
     );
     assert_eq!(
-        row_state(&run, 2, T0 + 42.0 * H),
+        row_state(&run, 2, T0 + 42.0 * H, 6),
         Some(RowState::NeverStarts)
     );
 }
@@ -435,6 +435,23 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         words::needs_reference(p("DU"), PositionNames::Crown),
         "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU."
     );
+}
+
+/// A Cycle at the current position as the first step reads its fall
+/// against its own first visits, so the plan can start; after a step that
+/// leaves no visit there in time it can't, as the position held then
+/// isn't known (#3423).
+#[test]
+fn a_first_cycle_at_the_current_position_is_its_own_reference() {
+    let here = |until: Until| Step::cycle(RunDownPositions::Current, until);
+    let plan = |steps: Vec<Step>| Plan {
+        name: "x".into(),
+        steps,
+    };
+    let fallen = here(Until::FallenBy { deg: 70.0 });
+    assert_eq!(needs_reference(&plan(vec![fallen.clone()]), 0, &[]), None);
+    let late = plan(vec![here(Until::ForH { h: 30.0 }), fallen]);
+    assert!(needs_reference(&late, 1, &[]).is_some());
 }
 
 #[test]
@@ -609,7 +626,7 @@ fn a_fall_with_no_reference_runs_until_the_watch_stops() {
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &late), Next::Done);
     assert_eq!(
-        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H).unwrap()),
+        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H, 6).unwrap()),
         "Stopped at 41.2 h, before it had fallen 40°"
     );
 }

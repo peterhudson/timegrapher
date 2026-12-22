@@ -165,7 +165,7 @@ pub fn plan_row(
     let date_w = text_width(ui.ctx(), &cells[0], 12.5, pal.text);
     started_tags(ui, rect, date_w, widths[0] - 28.0 - date_w, &tags);
     let names = crate::app::position::names(ui.ctx());
-    let r = r.on_hover_text(words::group_hover(run, cx.now_unix, names));
+    let r = r.on_hover_text(words::group_hover(run, cx.now_unix, names, cx.list_n));
     if !r.clicked() || r.double_clicked() || kept_open(e, g, cx) {
         return None;
     }

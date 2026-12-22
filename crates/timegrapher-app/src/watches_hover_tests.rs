@@ -53,6 +53,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
+            list_n: 6,
         };
         take_hover(&take, &cx, &dir, None, readings.reading(&dir))
     };
@@ -115,6 +116,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
+            list_n: 6,
         };
         take_hover(t, &cx, &dir, None, readings.reading(&dir))
     };
@@ -163,6 +165,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
+        list_n: 6,
     };
     let h = take_hover(&take, &cx, &dir, Some(2), readings.reading(&dir));
     assert!(!h.contains("after settling"), "{h}");
@@ -294,6 +297,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
+            list_n: 6,
         };
         let take = Take {
             name: "test".into(),
@@ -387,6 +391,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
+            list_n: 6,
         };
         let take = Take {
             name: "test".into(),
@@ -459,6 +464,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
+        list_n: 6,
     };
     for (on_show, held) in [(Some(dir.as_path()), None), (None, Some(dir.as_path()))] {
         let cx = cx(on_show, held);
@@ -517,6 +523,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
+        list_n: 6,
     };
     let rec = cx(Some(dir.as_path()));
     assert_eq!(take_tags(&e, &take, &rec), "Recording");
@@ -701,6 +708,7 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
+        list_n: 6,
     };
     let (cells, dim) = row_cells(take, dir, &cx);
     (cells, dim, take_hover(take, &cx, dir, None, None))

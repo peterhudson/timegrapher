@@ -5,7 +5,8 @@
 //! ([`plan::next`]); nothing here compares a figure with a number.
 
 use super::*;
-use timegrapher_core::plan::{until, Step};
+use timegrapher_core::plan::{until, RunDownPositions, Step};
+use timegrapher_core::power_reserve::cycle::Cycle;
 use timegrapher_core::session::Position as CorePosition;
 
 /// What the Cycle under way's reads were made from: its step, how many
@@ -13,6 +14,17 @@ use timegrapher_core::session::Position as CorePosition;
 /// changes a closed visit's figure, so the reads are made again (Vernon
 /// 357).
 pub(super) type LiveKey = (usize, usize, Vec<(f64, f64)>);
+
+/// The Cycle step under way, as its visits are read.
+struct CycleStep {
+    i: usize,
+    /// Its Settle and Each Position, seconds.
+    timings: (f64, f64),
+    /// The positions a round visits.
+    positions: Vec<CorePosition>,
+    /// Whether it stays at the position the watch was in as it began.
+    current: bool,
+}
 
 impl TimegrapherApp {
     /// The reads of the plan running on this bench at `now`: those of the
@@ -29,15 +41,26 @@ impl TimegrapherApp {
     /// The Cycle under way's reads made again where its run has closed a
     /// span since they were last made.
     fn refresh_live_reads(&mut self, now: f64) {
-        let Some((i, each_s, k)) = self.cycle_under_way() else {
+        let Some(CycleStep {
+            i,
+            timings: (settle_s, each_s),
+            positions,
+            current,
+        }) = self.cycle_under_way()
+        else {
             return;
         };
         let Some(t) = self.bench.test.reserve.as_ref() else {
             return;
         };
-        let Some(c) = t.cycle.as_ref() else {
+        // At the current position no stand turns the watch, so the run
+        // keeps no visits: it is one, from where it began (#3423).
+        let whole_run =
+            (current.then(|| Cycle::start(&positions, settle_s, each_s, t.began_s))).flatten();
+        let Some(c) = t.cycle.as_ref().or(whole_run.as_ref()) else {
             return;
         };
+        let k = positions.len();
         let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, t.now_s);
         let key: LiveKey = (i, spans.len(), self.bench.take.masked.clone());
         let made = (self.bench.test.plan_run.as_ref())
@@ -72,9 +95,8 @@ impl TimegrapherApp {
         }
     }
 
-    /// The Cycle step run as the Power Reserve Test now, its Each
-    /// Position and how many positions a round visits.
-    fn cycle_under_way(&self) -> Option<(usize, f64, usize)> {
+    /// The Cycle step run as the Power Reserve Test now.
+    fn cycle_under_way(&self) -> Option<CycleStep> {
         let r = self.bench.test.plan_run.as_ref()?;
         let i = r
             .run
@@ -82,10 +104,15 @@ impl TimegrapherApp {
             .iter()
             .position(|s| s.began.is_some() && s.ended.is_none())?;
         let step = r.run.plan.steps.get(i)?;
-        if !matches!(step, Step::Cycle { .. }) || step.holds() {
+        let Step::Cycle { positions, .. } = step else {
             return None;
-        }
-        Some((i, step.timings().1, r.run.positions(i).len()))
+        };
+        (!step.holds()).then(|| CycleStep {
+            i,
+            timings: step.timings(),
+            positions: r.run.positions(i),
+            current: *positions == RunDownPositions::Current,
+        })
     }
 
     /// Step `i` ended: its reads kept for the steps after it, a Cycle's

@@ -449,6 +449,7 @@ impl TimegrapherApp {
             plans_open: &self.watches_view.plans_open,
             plans_running: &plans_running,
             now_unix,
+            list_n: self.positions_list_n(),
         };
         let mut act = None;
         watches::title_row(ui, "Takes", Some(e.takes.len()), |ui| {

@@ -891,7 +891,7 @@ window shows everything heard as soon as it is back. The exceptions are a
 file dialog (Open, Save, choosing a folder) and Save, Save Again or Save
 As copying the take: meanwhile the sound waits in memory, and is saved and
 read once they finish. With **Keep Awake** on (in Settings, under
-General; it is on unless switched off), the app asks the computer not to go to sleep on its own while it listens;
+General; it is on unless switched off), the app asks the computer not to go to sleep on its own while it listens or runs a test plan;
 the screen can still lock and switch off as usual. Off, its caption reads "Off: the computer can sleep while listening, except in a Power Reserve Test." If the system refuses while the app asks (Keep Awake on, or a Power Reserve Test running), the caption says so in its place. When the sound's own timestamps jump by
 more than 5 seconds (as when the computer sleeps: a laptop's lid closed,
 Sleep chosen from a menu, or Keep Awake off), the app leaves the jump out
@@ -943,7 +943,8 @@ then its "?". The body is the plan's title line ("Morning Check · 5
 steps") and a row per step, its kind and setting, its state at the right
 at 2560 and 1000 points wide and under the settings line below 1000:
 "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h
-after winding", "Never starts: the plan ends when the watch stops", "Not
+after winding" ("After step 2, 24 h or more after winding" where the steps
+before it last longer, #3429), "Never starts: the plan ends when the watch stops", "Not
 run", with ✓ for a step done and ▶ for the one under way; before the start
 it says "Wind the watch fully, put it in the clamp, then Start Plan on the
 Listen card.". A step waiting on its Until says so under its row, with
@@ -986,8 +987,12 @@ no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a hold by
 the stand turning the watch there, torque off, and a take listening until
 its time is up; a 24 Hours After step waiting for its time. Each step
-keeps its own take in the watch, its session file naming the run, and
-the run file in the watch's folder notes when each step began and ended
+keeps its own take in the watch, its session file naming the run. The
+listening thread follows the plan too, so a step starts and ends when
+due with the window hidden (#3424). A plan stops, saying why, when a
+step's input or recording fails or a Cycle ends at the Power Reserve
+Test's time limit with its Until not met (#3421), its takes kept. The
+run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat (`power_reserve::Results::wind_s`,
 left out of the file at 0), and its power reserve, title and library line
