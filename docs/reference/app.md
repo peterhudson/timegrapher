@@ -994,7 +994,10 @@ left out of the file at 0), and its power reserve, title and library line
 count from the wind (`Results::reserve_s`), the pane saying so
 (`Results::measured`; #3272). **Stop Plan…** asks "Stop the Test Plan?", Keep
 Measuring the default (Keep Waiting while no take is being made); stopping
-keeps every step's take and starts no more. The plan runs only while the
+keeps every step's take and starts no more. From its start to its end,
+between its steps too, the Position card shows where the plan has the
+watch and is greyed, and so is New Test in every test's pane, each hover
+saying why. The plan runs only while the
 app is open. **After a cut** (#3198: no Resume): at launch the app ends
 every run it stopped in, as Stop Plan would have (core
 `plan::interrupted`: the step under way, ending or due; when it stopped,

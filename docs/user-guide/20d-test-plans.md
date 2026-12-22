@@ -125,6 +125,8 @@ change them on its card.
   the watch, the input stops, or a 24 Hours After step has no Full Wind
   Positions Test from this run to compare with. The takes made so far
   are kept.
+- **The Position card and New Test are greyed** until the plan ends or
+  you stop it: the plan sets the position and starts the tests.
 - **Keep the app open** until the plan ends: the plan runs only while
   the app does.
 - **If the app stops while a plan runs** (the computer loses power, or
