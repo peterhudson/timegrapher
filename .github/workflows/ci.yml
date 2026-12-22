@@ -744,11 +744,9 @@ jobs:
       # take_context's a_corpus_take_read_at_once_reads_as_each_entry_alone
       # (#1958) reads the example take datejust41_3235_multipos_105min,
       # which regress neither fetches nor reads: its audio, its poise30.toml
-      # and poise60.toml, and its positions from raw/session.toml. The corpus
-      # keeps that file as raw/app_session.toml.txt, since regress would read
-      # a raw/session.toml as a session of raw/; it is copied to the test's
-      # name here, after regress has run. A corpus revision without the take
-      # has nothing to fetch, and the test skips there.
+      # and poise60.toml, and its positions from raw/app_session.toml.txt.
+      # A corpus revision without the take has nothing to fetch, and the
+      # test skips there.
       - name: Fetch the multi-position example take for take_context
         if: matrix.check == 'engine' && steps.changes.outputs.full != 'false'
         run: |
@@ -756,7 +754,6 @@ jobs:
           if [ -d "corpus/takes/$take" ]; then
             python3 corpus/scripts/fetch.py "$RUNNER_TEMP/example" "$take"
             mv "$RUNNER_TEMP/example/$take"/*.flac "corpus/takes/$take/"
-            cp "corpus/takes/$take/raw/app_session.toml.txt" "corpus/takes/$take/raw/session.toml"
           else
             echo "corpus $CORPUS_REVISION has no $take"
           fi
