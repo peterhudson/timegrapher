@@ -280,6 +280,13 @@ impl TimegrapherApp {
             .is_some_and(|r| r.runs_at(now))
     }
 
+    /// Why a test's pane can't set a New Test up: a plan runs, between its
+    /// steps too, and its takes are its own (#3487).
+    pub(super) fn new_test_why_not(&self) -> Option<&'static str> {
+        self.plan_running()
+            .then_some("A test plan is running: Stop Plan… on the Listen card ends it.")
+    }
+
     /// The runs some bench runs at `now`, by id: the Takes table says
     /// Running on their rows (A8).
     pub(super) fn plans_running(&self, now: f64) -> Vec<String> {

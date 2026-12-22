@@ -313,7 +313,7 @@ impl TimegrapherApp {
                 "New Test",
                 &poise_new_test_hint(self.position_names),
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::Poise, false);
             }

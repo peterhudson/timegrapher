@@ -2535,3 +2535,105 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     assert!(b.app.running(), "its whole hour");
     b.until(cleared + H, "the hold ended", step_kept);
 }
+
+/// From a plan's start to its end, between its steps too, the plan sets the
+/// position and no other test is set up: while a Cycle holds one position
+/// the Position card is greyed (#3486), and while a 24 Hours After step
+/// waits, every New Test is greyed and a press on it does nothing (#3487).
+/// Stopped, both are live again.
+#[test]
+fn a_running_plan_locks_the_position_card_and_every_new_test() {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        Step::hold("CL", Some(H)),
+        Step::positions_test(Wind::DayAfter),
+    ];
+    let mut b = bench(
+        "locks",
+        &[Plan {
+            name: "Locks".into(),
+            steps,
+        }],
+    );
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 600.0);
+    b.until(T0 + 600.0, "listening in CL", |a| a.running());
+    assert!(!b.app.position_editable(), "held in CL");
+    assert_eq!(b.app.shown_position(), Position::CrownLeft);
+    assert_eq!(
+        b.app.position_lock_words(),
+        "The test plan sets the position."
+    );
+    let after = T0 + 600.0 + H;
+    b.until(after, "the hold ended", |a| {
+        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+        r.steps[1].take.is_some()
+    });
+    b.input = None;
+    assert!(b.app.plan_running() && !b.app.running(), "waiting");
+    assert!(!b.app.position_editable(), "waiting");
+    assert_eq!(b.app.shown_position(), Position::CrownLeft);
+    let s = b.app.shown_station().expect("a station");
+    let busy = b.app.station_busy(s).expect("busy between steps");
+    assert!(busy.ends_with(" is running a test plan."), "{busy}");
+
+    type Toolbar = fn(&mut TimegrapherApp, &mut egui::Ui);
+    let toolbars: [(NewTake, Toolbar); 4] = [
+        (NewTake::Positions, |a, ui| a.positions_settings(ui)),
+        (NewTake::Poise, |a, ui| a.poise_settings(ui)),
+        (NewTake::Complication, |a, ui| a.complication_settings(ui)),
+        (NewTake::PowerReserve, |a, ui| a.reserve_settings(ui)),
+    ];
+    for (kind, bar) in toolbars {
+        press_new_test(&mut b.app, bar);
+        assert_eq!(b.app.ready_test(), None, "{kind:?}");
+        assert_eq!(b.app.confirm, None, "{kind:?}");
+    }
+    assert!(b.app.plan_running(), "still waiting");
+
+    b.app.stop_plan_at(after);
+    assert!(!b.app.plan_running() && b.app.position_editable());
+    assert_eq!(b.app.station_busy(s), None);
+    press_new_test(&mut b.app, |a, ui| a.positions_settings(ui));
+    assert_eq!(b.app.ready_test(), Some(NewTake::Positions));
+}
+
+/// Click New Test on the toolbar `bar` draws.
+fn press_new_test(app: &mut TimegrapherApp, bar: fn(&mut TimegrapherApp, &mut egui::Ui)) {
+    let ctx = crate::app::tests::themed();
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(2560.0, 300.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                theme::pane_toolbar(ui, "Test", &[], |ui| bar(app, ui))
+            });
+        })
+    };
+    let _ = frame(Vec::new());
+    let out = frame(Vec::new());
+    let at = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "New Test" => {
+                Some(c.shape.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .expect("New Test");
+    assert!(at.x < 2560.0 && at.y < 300.0, "on screen: {at:?}");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = frame(vec![egui::Event::PointerMoved(at)]);
+    let _ = frame(vec![button(true)]);
+    let _ = frame(vec![button(false)]);
+}

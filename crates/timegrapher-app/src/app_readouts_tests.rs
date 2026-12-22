@@ -3176,6 +3176,51 @@ fn quick_listen_at_800_holds_three_icons_inside_the_listen_card() {
     assert_eq!(captions, ["Rate", "Amp.", "B.E."]);
 }
 
+/// During a test, and with one set up, the button in words and the
+/// headphones lie inside the Listen card at 1000 and 800 wide (#3488):
+/// "Stop Test…" pushed the headphones over the Rate card's figure.
+#[test]
+fn a_tests_words_and_the_headphones_lie_inside_the_listen_card() {
+    let pad = f32::from(theme::CARD_PADDING);
+    for (words, w) in [
+        ("Stop Test…", 1000.0),
+        ("Stop Test…", 800.0),
+        ("Start Test", 800.0),
+    ] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.panes_view.readings_pinned = true;
+        let _tx = (words == "Stop Test…").then(|| {
+            app.reset_session(48000, "words".into());
+            app.bench.session.listen();
+            app.bench.test.guided = Some(crate::guided::Test::poise());
+            crate::app::tests::queued_capture(&mut app, &std::env::temp_dir())
+        });
+        if words == "Start Test" {
+            app.bench.test.test_ready = Some(NewTake::Poise);
+        }
+        assert!(app.listen_icons().headphones && !app.listen_icons().save);
+        let (left, right, _) = listen_card_at(&mut app, w);
+        let ctx = themed();
+        let mut end = 0.0;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.x = LISTEN_GAP;
+                ui.horizontal(|ui| {
+                    let from = ui.cursor().left();
+                    app.listen_go(ui, None);
+                    end = ui.cursor().left() - from + LISTEN_BUTTON;
+                });
+            });
+        });
+        assert!(end > 2.0 * LISTEN_BUTTON + LISTEN_GAP, "{words}: {end}");
+        assert!(
+            left + pad + end <= right - 8.0,
+            "{words} at {w}: to {}, the card to {right}",
+            left + pad + end
+        );
+    }
+}
+
 /// A watch's take on the microphone at 800, the headphones shown: the
 /// Listen card keeps two icons and main's 126, and the reading captions
 /// stay whole.

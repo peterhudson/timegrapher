@@ -439,7 +439,7 @@ impl TimegrapherApp {
                     self.next_list().0.name().to_lowercase()
                 ),
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::Positions, false);
             }

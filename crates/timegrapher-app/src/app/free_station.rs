@@ -61,9 +61,14 @@ impl TimegrapherApp {
         let title = self.station_title(s);
         let tab = self.tab_of_station(s);
         let set_up = tab.and_then(|i| self.set_up_elsewhere(i));
+        let runs = |r: &plan_run::Running| r.runs_at(plan_run::plan_clock());
         match tab.map(|i| self.bench_at(i)) {
             Some(b) if b.running() => Some(format!("{title} is listening.")),
             Some(b) if b.recording.batch.is_some() => Some(format!("{title} is reading a take.")),
+            // Between its steps too, when it doesn't listen (#3487).
+            Some(b) if b.test.plan_run.as_ref().is_some_and(runs) => {
+                Some(format!("{title} is running a test plan."))
+            }
             _ if set_up.is_some() => {
                 let test = set_up.map_or("", test_name);
                 Some(format!("{title} has a {test} set up."))

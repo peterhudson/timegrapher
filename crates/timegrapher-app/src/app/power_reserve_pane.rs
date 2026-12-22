@@ -188,7 +188,7 @@ impl TimegrapherApp {
                  position on the Position card, then press Start Test on the Listen card. It \
                  runs until the watch stops, keeping the computer awake.",
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::PowerReserve, false);
             }
