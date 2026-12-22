@@ -23,7 +23,8 @@ import urllib.parse
 import urllib.request
 
 
-REPOSITORY = "peterhudson/timegrapher"
+# The repository the workflow runs in, whoever owns it.
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "peterhudson/timegrapher")
 WORKFLOW = ".github/workflows/ci.yml"
 # The first run plus two automatic re-runs.
 MAX_ATTEMPTS = 3
@@ -318,7 +319,7 @@ def sweep(api, now, log=print):
 
 
 def main(argv):
-    api = API(os.environ.get("GITHUB_REPOSITORY", REPOSITORY), os.environ["GITHUB_TOKEN"])
+    api = API(REPOSITORY, os.environ["GITHUB_TOKEN"])
     if len(argv) == 3 and argv[1] == "completed":
         completed(api, int(argv[2]))
     elif len(argv) == 2 and argv[1] == "sweep":
