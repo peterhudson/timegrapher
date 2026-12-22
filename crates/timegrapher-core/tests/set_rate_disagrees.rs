@@ -132,8 +132,35 @@ fn the_rule() {
     }
     assert_eq!(
         disagrees(Some(17_570), (true, false), 21_600, Some(0.0), m),
-        Some(21_600)
+        None
     );
+    // Beats on every place of the set rate's, in reach, rule out a guess
+    // that could not fall so. One beating a whole number of times to each
+    // oscillation of the set rate could, and stands (Norm 262 on #3464); so
+    // does any guess where the beats skip places or are too few to tell.
+    for (set, guess, every_place, want) in [
+        (28_800, 21_600, true, None),
+        (28_800, 14_400, true, Some(14_400)),
+        (14_400, 21_600, true, Some(21_600)),
+        (28_800, 72_000, true, Some(72_000)),
+        (21_600, 28_800, true, None),
+        (14_400, 28_800, true, Some(28_800)),
+        (14_390, 28_800, true, Some(28_800)),
+        (28_800, 21_600, false, Some(21_600)),
+    ] {
+        assert_eq!(
+            disagrees_with(
+                Some(set),
+                (true, false),
+                every_place,
+                Some(guess),
+                Some(0.0),
+                None
+            ),
+            want,
+            "set {set}, guessed {guess}, every place {every_place}"
+        );
+    }
     // (b) before (a) where the beats hold every place: the rate measured,
     // not the guess (Norm 142 on #2904, amending Norm 73; #2918).
     assert_eq!(
@@ -294,4 +321,49 @@ fn auto_off_standard_names_no_set_rate() {
         s.caveats
     );
     assert_eq!((s.bph_heard, named(&s.caveats)), (None, None));
+}
+
+/// Live guesses the rate once, from the few seconds it locks on in. With
+/// another watch's sound over a 28,800 watch's in them alone, as a hand or a
+/// stand's turn can leave there, the guess is wrong; the beats after it fall
+/// on every place of the 28,800 set, so nothing else is named.
+#[test]
+fn a_wrong_guess_at_the_lock_is_not_named() {
+    let mut audio = watch(28_800, 0.0);
+    let cfg = SynthConfig {
+        bph: 21_600,
+        duration_s: 3.0,
+        seed: 2,
+        ..Default::default()
+    };
+    let other = generate(&cfg, |_| 280.0, |_| 0.0);
+    let n = 3 * audio.sample_rate as usize;
+    for (a, b) in audio.samples[..n].iter_mut().zip(&other.samples) {
+        *a += 3.0 * b;
+    }
+    for secs in [12.0, 40.0] {
+        let r = live_to(&audio, 28_800, secs).reading(10.0);
+        assert!(r.watch_heard, "{secs} s: {:?}", r.caveats);
+        assert_eq!(named(&r.caveats), None, "{secs} s: {:?}", r.caveats);
+    }
+}
+
+/// A rate set wrong is still named where the watch's beats, or noise
+/// beside them, fill every place of it, through `analyze`: 21,600 beats 3
+/// times to each oscillation of 14,400 (Norm 262 on #3464), and 18,000 once
+/// to each of 36,000, noise filling the side it leaves empty (Vernon 415).
+#[test]
+fn a_rate_set_wrong_is_named_though_every_place_is_filled() {
+    for (bph, set, snr_db) in [(21_600, 14_400, 30.0), (18_000, 36_000, 13.0)] {
+        let cfg = SynthConfig {
+            bph,
+            snr_db,
+            duration_s: 30.0,
+            seed: 1,
+            ..Default::default()
+        };
+        let s = at(&generate(&cfg, |_| 280.0, |_| 0.0), set);
+        assert!(s.watch_heard, "{bph} set {set}: {:?}", s.caveats);
+        assert_eq!(s.bph_heard, Some(bph), "{bph} set {set}: {:?}", s.caveats);
+    }
 }
