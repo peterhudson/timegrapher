@@ -350,11 +350,6 @@ pub fn all() -> &'static [Calibre] {
     TABLE.get_or_init(|| serde_json::from_str(DATA).expect("data/train-wheels.json parses"))
 }
 
-/// The calibres in the short list, common and modern ones.
-pub fn common() -> impl Iterator<Item = &'static Calibre> {
-    all().iter().filter(|c| c.common)
-}
-
 /// Every maker with other names.
 pub fn makers() -> &'static [Maker] {
     static TABLE: OnceLock<Vec<Maker>> = OnceLock::new();
@@ -468,16 +463,6 @@ pub fn renamed(name: &str) -> Option<&'static str> {
         .map(|c| c.calibre.as_str())
 }
 
-/// Calibres in the table that answer `query`, best first: see [`rank`].
-pub fn search(query: &str) -> Vec<&'static Calibre> {
-    let mut hits: Vec<(u32, &'static Calibre)> = all()
-        .iter()
-        .filter_map(|c| rank(query, &c.calibre, &c.maker, &c.family, c.common).map(|s| (s, c)))
-        .collect();
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.calibre.cmp(&b.1.calibre)));
-    hits.into_iter().map(|h| h.1).collect()
-}
-
 /// How well `query` names a calibre called `name` by `maker`, with other
 /// names `family`; `None` when it does not. Every word of the query must
 /// match the calibre's name, one of its other names, or its maker under
@@ -542,6 +527,20 @@ impl Calibre {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table's calibres the product's search gives for `query`
+    /// ([`crate::calibre_store::Catalog::search`]), with no custom ones.
+    fn search(query: &str) -> Vec<&'static Calibre> {
+        use crate::calibre_store::{Catalog, Entry, UserCalibres};
+        Catalog::new(&UserCalibres::default())
+            .search(query)
+            .into_iter()
+            .map(|e| match e {
+                Entry::Table(c) => c,
+                Entry::Custom(c) => unreachable!("no custom calibre: {}", c.name),
+            })
+            .collect()
+    }
 
     /// A photo's folder `source.json` gives its address and whose
     /// copyright it is (#3240).
