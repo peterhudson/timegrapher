@@ -199,6 +199,9 @@ struct State {
     /// Tick and Tock told apart across each jump by their sound, as live
     /// listening tells them.
     sides: beats::SideCheck,
+    /// Listed breaks ([`feed_parts`]) no beat has been kept after yet,
+    /// seconds, oldest first: each is a jump for `sides`.
+    listed: std::collections::VecDeque<f64>,
     jumps: Vec<f64>,
     bph: u32,
     beats: Vec<Beat>,
@@ -287,6 +290,7 @@ impl State {
     /// its own sound gives ([`State::first_beats`]).
     fn read_chunk(&mut self, c: &Prepared) -> Option<AmpJob> {
         self.chunks += 1;
+        self.listed.extend(&c.breaks);
         let (x, x0, core_a, core_b, env) = (&c.x[..], c.x0, c.core_a, c.core_b, &c.env[..]);
         let fs = self.fs;
         let (local, heard_first) = match &self.template {
@@ -341,6 +345,13 @@ impl State {
         for k in anchor..end {
             let b = numbered[k];
             let t = b.time + off;
+            // A listed break is a jump for the sides whatever the timing
+            // shows: beats that happen to fall in step with those before
+            // it may still be a side out (#3391).
+            while let Some(&at) = self.listed.front().filter(|&&at| at <= t) {
+                self.sides.jump(at);
+                self.listed.pop_front();
+            }
             // Seen again from the next chunk: the same jump. Where the
             // watch is first heard after noise, its first beat is one too.
             let cut = cuts.contains(&k) || (heard_first && k == anchor);
@@ -656,8 +667,9 @@ pub fn analyze_files_peak(
 /// The sound of `paths`, a take's files in order, passed to `push` block
 /// by block as one recording, with an empty block at each break the take
 /// lists ([`crate::breaks::listed_cuts`]): where the USB whine canceller
-/// starts again ([`crate::whine::Canceller::cut_here`]), the one rule
-/// every reader of a take follows. A file start alone is no break: the
+/// starts again ([`crate::whine::Canceller::cut_here`]) and Tick and Tock
+/// are told apart afresh ([`beats::SideCheck::jump`]), the one rule every
+/// reader of a take follows. A file start alone is no break: the
 /// recorder starts a new file each hour of unbroken sound, and lists a
 /// pause as a break (Vernon 225 on #3024). Each file is decoded to its end, but
 /// no further file once `push` has said no more is wanted. With the
@@ -1016,6 +1028,8 @@ struct Prepared {
     env: Vec<f32>,
     /// Indices into `x` of its clipped samples.
     clipped: Vec<usize>,
+    /// The listed breaks in its own stretch, seconds.
+    breaks: Vec<f64>,
     /// The same stretch as it came, where `x` was filtered
     /// ([`AnalysisConfig::usb_whine`]): clipping is judged on it.
     raw: Option<Vec<f32>>,
@@ -1048,6 +1062,8 @@ struct Cutter {
     buf0: usize,
     next: usize,
     total: usize,
+    /// The listed breaks from `next` on, samples.
+    breaks: Vec<usize>,
     /// The filter `buf` was run through from the first sample, and `buf`
     /// as it came, while one is set ([`AnalysisConfig::usb_whine`]): the
     /// engine's one intake, ahead of every chunk (Norm on #3015).
@@ -1064,6 +1080,7 @@ impl Cutter {
             buf0: 0,
             next: 0,
             total: 0,
+            breaks: Vec::new(),
             whine: (cfg.analysis.usb_whine.canceller(fs)).map(|n| (n, Vec::new())),
         }
     }
@@ -1076,6 +1093,9 @@ impl Cutter {
             core_b,
             env: Vec::new(),
             clipped: Vec::new(),
+            breaks: (self.breaks.iter().map(|&c| c as f64 / self.fs))
+                .filter(|&c| c < core_b)
+                .collect(),
             raw: (self.whine.as_ref())
                 .map(|(_, raw)| raw[from - self.buf0..to - self.buf0].to_vec()),
         }
@@ -1084,6 +1104,7 @@ impl Cutter {
     fn push(&mut self, block: &[f32], out: &mut impl FnMut(Prepared)) {
         if block.is_empty() {
             // A listed break ([`feed_parts`]).
+            self.breaks.push(self.total);
             if let Some((c, _)) = &mut self.whine {
                 c.cut_here();
             }
@@ -1106,6 +1127,7 @@ impl Cutter {
                 (self.next + core) as f64 / self.fs,
             ));
             self.next += core;
+            self.breaks.retain(|&c| c >= self.next);
             let keep_from = self.next.saturating_sub(margin);
             self.buf.drain(..keep_from - self.buf0);
             if let Some((_, raw)) = &mut self.whine {
@@ -1138,6 +1160,7 @@ impl State {
             level: None,
             line: None,
             sides: beats::SideCheck::default(),
+            listed: Default::default(),
             jumps: Vec::new(),
             bph: cfg.analysis.bph.unwrap_or(0),
             beats: Vec::new(),

@@ -1087,6 +1087,10 @@ impl LiveAnalyzer {
         self.buf0 = self.total;
         self.next_pass = self.total;
         self.settled_to = self.duration_s();
+        // The count across the pause is a guess, whether or not the beats
+        // after it show a step: the sides are checked, as a saved take's
+        // are at the break it lists ([`crate::stream::feed_parts`], #3391).
+        self.check_sides_from(self.settled_to);
         self.next_amp_s = None;
         self.quiet_passes = 0;
         self.lost_passes = 0;
@@ -2591,6 +2595,8 @@ pub use unheard::{heard_seconds, heard_spans, in_spans, unheard_spans};
 
 #[cfg(test)]
 mod jump_tests;
+#[cfg(test)]
+mod pause_sides_tests;
 #[cfg(test)]
 mod silence_tests;
 
