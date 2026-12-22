@@ -975,15 +975,7 @@ fn the_run_after_a_short_pause_follows_a_long_one_and_stays_heard() {
 /// window says so, as no regular beat ([`NoWatchReason::StopsEarly`]).
 #[test]
 fn a_watch_that_stops_reads_no_regular_beat_never_a_bare_unit() {
-    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
-    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
-    s.truncate(30 * FS as usize);
-    let mut seed = 1u32;
-    s.extend((0..30 * FS as usize).map(|_| {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) as f32 * 1e-3
-    }));
+    let s = clip_then_hiss(30, 30);
     let ends: Vec<f64> = (60..=100).map(|k| 0.5 * f64::from(k)).collect();
     let mut live = LiveAnalyzer::new(FS, cfg_at(None));
     let mut as_file = LiveAnalyzer::new(FS, cfg_at(None)).with_figures_as_file();
@@ -1036,4 +1028,84 @@ fn a_watch_that_stops_reads_no_regular_beat_never_a_bare_unit() {
     for who in ["live", "as a file", "stopped"] {
         assert!(stops.contains(who), "{who}: {stops:?}");
     }
+}
+
+/// The guide clip's first `watch_s` seconds, then a faint hiss for
+/// `hiss_s`: the input of the #3375 tests.
+fn clip_then_hiss(watch_s: usize, hiss_s: usize) -> Vec<f32> {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    s.truncate(watch_s * FS as usize);
+    let mut seed = 1u32;
+    s.extend((0..hiss_s * FS as usize).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) as f32 * 1e-3
+    }));
+    s
+}
+
+/// Vernon 406's mutant M2 on #3397: a reading withheld by the fit-span
+/// rule whose beats are a watch arriving, back after a short dropout of
+/// hiss, is a beat being found, never [`NoWatchReason::StopsEarly`]
+/// (Norm 261 on #3375, item 1: only the arriving case is Finding the
+/// Beat).
+#[test]
+fn a_watch_arriving_on_a_short_fit_is_found_not_stopped() {
+    let mut found = 0;
+    for gap in [1, 2, 3] {
+        let mut s = clip_then_hiss(30, gap);
+        let back = s[..15 * FS as usize].to_vec();
+        s.extend(back);
+        let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+        for c in s.chunks(FS as usize / 10) {
+            live.push(c);
+        }
+        live.settle();
+        let from = (30 + gap) as f64;
+        for k in 0..=32 {
+            let t = from + 0.25 * f64::from(k);
+            let r = live.reading_at(t, 10.0);
+            let reason = measure::no_watch_reason_in(&r.caveats);
+            assert_ne!(
+                reason,
+                Some(NoWatchReason::StopsEarly),
+                "{gap} s gap, {t} s: {r:?}"
+            );
+            found += usize::from(r.fit_waiting && r.finding_beat);
+        }
+    }
+    assert!(found > 0, "no reading arrived on a short fit");
+}
+
+/// Vernon 406's mutant M3 on #3397: hiss alone, no watch from the start,
+/// is no watch for its own reason, never a watch whose beats stop early:
+/// no reading carries [`NoWatchReason::StopsEarly`], and none carries two
+/// no-watch reasons.
+#[test]
+fn hiss_alone_is_no_watch_for_its_own_reason_only() {
+    let s = clip_then_hiss(0, 30);
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+    }
+    live.settle();
+    let mut unheard = 0;
+    for k in 0..=36 {
+        let t = 12.0 + 0.5 * f64::from(k);
+        let r = live.reading_at(t, 10.0);
+        let reasons: Vec<_> = (r.caveats.iter())
+            .filter_map(|c| match c {
+                Caveat::NoWatch { reason } => Some(*reason),
+                _ => None,
+            })
+            .collect();
+        assert!(reasons.len() <= 1, "{t} s: {r:?}");
+        assert!(
+            !reasons.contains(&NoWatchReason::StopsEarly),
+            "{t} s: {r:?}"
+        );
+        unheard += usize::from(!r.watch_heard && !r.finding_beat);
+    }
+    assert!(unheard > 0, "the hiss was heard as a watch");
 }
