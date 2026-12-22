@@ -2635,7 +2635,8 @@ fn a_waiting_plan_shows_its_position_and_an_opened_take_its_own() {
     );
 }
 
-/// A bench whose plan waits between its steps, for its 24 Hours After.
+/// A bench whose plan waits between its steps, for its 24 Hours After,
+/// the first step's take read, so its cards show no wait.
 pub(in crate::app) fn waiting_plan() -> Bench {
     let steps = vec![
         Step::positions_test(Wind::FullWind),
@@ -2645,6 +2646,9 @@ pub(in crate::app) fn waiting_plan() -> Bench {
     let mut b = bench("waiting", &[Plan { name, steps }]);
     b.app.start_plan_at(T0);
     b.end_test(0, T0 + 60.0);
+    b.until(T0 + 60.0, "the step's take read", |a| {
+        a.stop_read_waits().is_none()
+    });
     assert!(b.app.plan_running() && !b.app.running(), "waiting");
     b
 }
