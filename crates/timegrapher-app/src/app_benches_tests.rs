@@ -766,6 +766,11 @@ fn each_stations_sparklines_are_its_own() {
     send_watch_at(&tx1, 28800, 40.0, -60.0);
     for i in 0..app.bench_count() {
         while app.pump_bench(i).unwrap() > 0 {}
+        // Until the first chunk is read again the figures come from reads in the background,
+        // which end where they may: read to the end here, as a stop does.
+        app.with_bench(i, |a| {
+            a.bench.recording.live.as_mut().unwrap().read_as_file_now();
+        });
     }
     // The counters start alike on every bench and move with its own take,
     // so two stations' can stand at the same counts.
@@ -793,7 +798,8 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
     let mut app = two_benches();
     let tx = listening(&mut app, 0, &b);
     let c = SynthConfig {
-        duration_s: 60.0,
+        // Past the first chunk read again, which takes over about a minute in.
+        duration_s: 70.0,
         ..Default::default()
     };
     let watch = generate(&c, |_| 270.0, |_| 0.0).samples;
@@ -818,14 +824,6 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
             .unwrap()
     };
     hear(&mut app, &watch);
-    // The first chunk is read again on a thread of its own, and takes over at a later push.
-    for part in watch.chunks(48000) {
-        if seen(&mut app).is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-        hear(&mut app, part);
-    }
     assert!(seen(&mut app).is_some(), "no template took over");
     // A mark on the first point: a fresh read of the run would lose it.
     app.with_bench(0, |a| a.bench.results.trend[0].t = -1.0);
