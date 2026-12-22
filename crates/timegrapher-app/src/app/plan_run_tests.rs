@@ -2633,6 +2633,32 @@ fn a_cycle_past_the_time_limit_stops_the_plan() {
     );
 }
 
+/// A Cycle for exactly as long as a Power Reserve Test lasts: the time
+/// limit ends the run as its Until is met, so the step is done and the
+/// next one begins (Vernon 405 on #3469).
+#[test]
+fn a_cycle_whose_until_is_met_at_the_time_limit_goes_on() {
+    let mut b = bench("met-at-limit", &[six_for(80.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    let t = b.app.bench.test.reserve.as_mut().unwrap();
+    t.began_s -= core_reserve::LIMIT_S;
+    // The run ends by its own limit before the plan next looks.
+    b.app.bench.test.reserve_read_s = 0.0;
+    b.app.reserve_follow();
+    let ending = |b: &Bench| b.app.bench.test.reserve.as_ref().and_then(|t| t.ending);
+    assert_eq!(ending(&b), Some(Ending::Limit));
+    let now = T0 + 80.0 * H;
+    b.until_within(now, "the next step began", 60, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
+            .began
+            .is_some()
+    });
+    assert!(b.run().steps[0].take.is_some(), "its take kept");
+    assert!(b.app.plan_running_at(now));
+}
+
 /// The microphone unplugged part way through a Positions Test: the plan
 /// stops as for a Cycle, naming the input, not the stand (#3421).
 #[test]
