@@ -440,7 +440,7 @@ the beats (a watch's take on show is put away first; other readings on
 show keep the settings they were measured with, and these apply from
 the next Listen), and shows the
 takes Quick Listen kept. Those takes have the same menu as a watch's, with **File Under a Watch** (into
-the watch picked from it) in place of Move to Another Watch, so a take
+the watch picked from it) in place of Move To, so a take
 waits there until it is filed or deleted. No watch can be called
 Unsorted. **New Watch…** opens a form:
 only the **Name** is needed. Name, Calibre, Lift Angle, Beat Rate and
@@ -587,7 +587,9 @@ Right-clicking a take, or **…**, offers **Open**, **Open in a New Tab**
 its sound is being removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
+**Keep Analysis Only…**, **Move To** (the other watches, then
+**Unsorted Takes**, where the take names no watch and keeps the calibre,
+lift angle and beat rate it had, #3506), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). **Note…** opens **Take Note**:

@@ -50,7 +50,7 @@ pub const HELP: &[&str] = &[
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
      it on the Bench, and the take already on show is not read again.",
     "- Right-clicking it, or …, offers Keep Analysis Only… (keeping what was measured and \
-     deleting the sound, to save space), Move to Another Watch, Set Wind, Note… and Delete….",
+     deleting the sound, to save space), Move To, Set Wind, Note… and Delete….",
     "- Note… keeps a note of your own with the take, such as work done on the watch. It shows \
      under the take's figures; saving it empty removes it.",
     "## Adding a Recording",
@@ -1188,6 +1188,52 @@ pub fn take_menu_words(t: &Take, dir: &Path) -> String {
     }
 }
 
+/// A take's menu's Move To: the other watches, then Unsorted Takes
+/// (#3506); in Unsorted Takes, File Under a Watch.
+fn move_menu(
+    ui: &mut egui::Ui,
+    dir: &Path,
+    cx: &TakesContext,
+    (changes, why): (bool, &str),
+) -> Option<TakeAction> {
+    let mut to = None;
+    let no_watch = cx.unsorted && cx.others.is_empty();
+    let (words, hint) = match cx.unsorted {
+        true => ("File Under a Watch", "Move the take into a watch's takes"),
+        false => (
+            "Move To",
+            "Move the take into another watch's takes, or back to Unsorted Takes",
+        ),
+    };
+    ui.add_enabled_ui(changes && !no_watch, |ui| {
+        ui.menu_button(words, |ui| {
+            for (id, name) in cx.others {
+                if ui.button(name).clicked() {
+                    to = Some(id.clone());
+                    ui.close();
+                }
+            }
+            if !cx.unsorted {
+                if !cx.others.is_empty() {
+                    ui.separator();
+                }
+                // Its entry's id (core `Library::unsorted`).
+                if ui.button("Unsorted Takes").clicked() {
+                    to = Some(String::new());
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text(hint)
+        .on_disabled_hover_text(match no_watch {
+            true => "There is no watch yet: New Watch… adds one",
+            false => why,
+        });
+    });
+    to.map(|id| TakeAction::MoveTo(dir.to_path_buf(), id))
+}
+
 /// A take's menu, for its right click and the Takes row's "…".
 fn take_menu(
     ui: &mut egui::Ui,
@@ -1242,32 +1288,7 @@ fn take_menu(
     {
         act = Some(TakeAction::KeepAnalysis(dir.clone()));
     }
-    let (move_words, move_hint, no_watch) = if cx.unsorted {
-        (
-            "File Under a Watch",
-            "Move the take into a watch's takes",
-            "There is no watch yet: New Watch… adds one",
-        )
-    } else {
-        (
-            "Move to Another Watch",
-            "Move the take into another watch's takes",
-            "There is no other watch to move it to",
-        )
-    };
-    ui.add_enabled_ui(changes && !cx.others.is_empty(), |ui| {
-        ui.menu_button(move_words, |ui| {
-            for (id, name) in cx.others {
-                if ui.button(name).clicked() {
-                    act = Some(TakeAction::MoveTo(dir.clone(), id.clone()));
-                    ui.close();
-                }
-            }
-        })
-        .response
-        .on_hover_text(move_hint)
-        .on_disabled_hover_text(if cx.others.is_empty() { no_watch } else { why });
-    });
+    act = move_menu(ui, &dir, cx, (changes, why)).or(act);
     let wind = crate::take_wind::set_wind_menu(ui, t, &dir, (changes, cx.held));
     let recording = cx.writing == Some(dir.as_path());
     let note = crate::take_note::note_menu_item(ui, &dir, (changes, recording), why);
@@ -2708,6 +2729,84 @@ mod tests {
         };
         assert_eq!(take_cells(&t, None, None)[2], "1:53");
         assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
+    }
+
+    /// A watch's take can go to the other watches, then a line, then
+    /// Unsorted Takes, last: live with no other watch too. In Unsorted
+    /// Takes the menu files it under a watch, as before (#3506).
+    #[test]
+    fn move_to_offers_the_other_watches_then_unsorted_takes() {
+        let readings = TakeReadings::default();
+        let dir = Path::new("/nowhere/a take");
+        let kermit = [("k".to_string(), "Kermit".to_string())];
+        // The menu opened, what it lists, and what a click on `item` does.
+        let pick = |others: &[(String, String)], unsorted: bool, name: &str, item: &str| {
+            let cx = TakesContext {
+                others,
+                writable: true,
+                keeping: None,
+                unsorted,
+                picked: None,
+                on_show: None,
+                held: None,
+                writing: None,
+                readings: &readings,
+                plans_open: &crate::watches::NO_PLANS_OPEN,
+                plans_running: &[],
+                now_unix: 0.0,
+            };
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut act = None;
+            let mut frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    events,
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        act = move_menu(ui, dir, &cx, (true, "")).or(act.take());
+                    });
+                });
+                let words = |c: &egui::epaint::ClippedShape| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_string(),
+                        t.galley.rect.translate(t.pos.to_vec2()).center(),
+                    )),
+                    _ => None,
+                };
+                out.shapes.iter().filter_map(words).collect::<Vec<_>>()
+            };
+            let press = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let mut listed = Vec::new();
+            for target in [name, item] {
+                frame(Vec::new());
+                let seen = frame(Vec::new());
+                let at = seen.iter().find(|t| t.0.starts_with(target));
+                let at = at.unwrap_or_else(|| panic!("{target}: {seen:?}")).1;
+                frame(vec![egui::Event::PointerMoved(at)]);
+                frame(vec![press(at, true)]);
+                frame(vec![press(at, false)]);
+                listed = seen.into_iter().map(|t| t.0).skip(1).collect();
+            }
+            (listed, act)
+        };
+        let moved = |id: &str| Some(TakeAction::MoveTo(dir.to_path_buf(), id.to_string()));
+        let (listed, act) = pick(&kermit, false, "Move To", "Unsorted Takes");
+        assert_eq!(listed, ["Kermit", "Unsorted Takes"]);
+        assert_eq!(act, moved(""));
+        assert_eq!(pick(&kermit, false, "Move To", "Kermit").1, moved("k"));
+        let (listed, act) = pick(&[], false, "Move To", "Unsorted Takes");
+        assert_eq!(listed, ["Unsorted Takes"]);
+        assert_eq!(act, moved(""));
+        let (listed, act) = pick(&kermit, true, "File Under a Watch", "Kermit");
+        assert_eq!(listed, ["Kermit"]);
+        assert_eq!(act, moved("k"));
     }
 
     /// A table narrower than its columns keeps every one inside it: the

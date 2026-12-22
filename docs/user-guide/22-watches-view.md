@@ -120,7 +120,8 @@ Right-clicking a take, or **…** over the table, opens its menu. Chapter
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings.
-- **Move to Another Watch**: in Unsorted Takes, **File Under a Watch**.
+- **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted
+  Takes it reads **File Under a Watch**.
 - **Set Wind**: the take's hours from full wind to its start. Type
   them in "Full wind [ ] h before it began" and press **Set**, greyed
   until the field holds a number of 0 or more; or press **Not Given**.

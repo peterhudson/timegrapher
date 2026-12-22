@@ -575,7 +575,7 @@ Watches is a view of its own, filling the window ([App Structure](app-structure.
   1. Open
   2. Show in Finder
   3. Keep Analysis Only…
-  4. Move to Another Watch ▸ (File Under a Watch ▸ in Unsorted Takes)
+  4. Move To ▸, the other watches then Unsorted Takes (File Under a Watch ▸ in Unsorted Takes)
   5. Delete…
 - **(37)** A take's state is a small tag after its date, and each tag is a plain fact. **Showing** marks the take open on the Bench now (today's wording is "On Show"). The Bench holds one take, so at most one take in the library is Showing, and none while a Quick Listen take is live. **Analysis Only** marks a take kept without its sound. **Files Missing** marks a take whose sound or analysis files aren't in its folder, for example after a half-finished copy or sync (today's wording is "Incomplete"). While Keep Analysis Only… runs, its progress and Cancel take that take's tag slot, so the row keeps its height.
 

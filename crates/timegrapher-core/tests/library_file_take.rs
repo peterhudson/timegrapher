@@ -4,7 +4,7 @@
 //! its `session.json` marked with the watch's rate (#2450).
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
-use timegrapher_core::library::{file_take_under, Watch};
+use timegrapher_core::library::{file_take_under, unname_take, Library, Watch, TAKES};
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
 
@@ -150,4 +150,35 @@ fn a_user_calibres_wheels_go_with_the_take() {
         ]
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take moved back to Unsorted Takes names no watch, and keeps the rest
+/// of its session file (#3506); filed again, it takes that watch's name
+/// and rate. One already there stays where it is.
+#[test]
+fn a_take_goes_back_to_unsorted_with_no_watchs_name() {
+    let root = scratch("unfile").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    lib.add(&own(28_800)).unwrap();
+    let w = lib.find("Own").unwrap().clone();
+    let at = w.dir.join(TAKES).join("a take");
+    std::fs::create_dir_all(&at).unwrap();
+    take(
+        &at,
+        "watch = \"Own\"\n# kept\nbph = 28800\nlift = 55\n",
+        "{}",
+    );
+    lib.scan();
+    let to = lib.unfile_take(&at).unwrap();
+    assert!(lib.is_unsorted(&to) && !at.exists());
+    assert_eq!(lib.unfile_take(&to), Ok(to.clone()));
+    let text = || std::fs::read_to_string(to.join(MANIFEST)).unwrap();
+    assert!(text().contains("watch = \"Own\""));
+    unname_take(&to).unwrap();
+    assert_eq!(text(), "# kept\nbph = 28800\nlift = 55\n");
+    unname_take(&to).unwrap();
+    // No session file: nothing to change.
+    std::fs::remove_file(to.join(MANIFEST)).unwrap();
+    assert_eq!(unname_take(&to), Ok(()));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

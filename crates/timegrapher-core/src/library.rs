@@ -1402,6 +1402,18 @@ impl Library {
             .find(|w| w.watch.id == watch_id)
             .ok_or("That watch is no longer in your watches")?;
         let takes = to_watch.dir.join(TAKES);
+        self.move_into(take, takes)
+    }
+
+    /// Move a take back to Unsorted Takes (#3506). Returns the folder; its
+    /// session file still names the watch until [`unname_take`].
+    pub fn unfile_take(&mut self, take: &Path) -> Result<PathBuf, String> {
+        self.take_in_library(take)?;
+        let takes = self.unsorted_dir()?;
+        self.move_into(take, takes)
+    }
+
+    fn move_into(&mut self, take: &Path, takes: PathBuf) -> Result<PathBuf, String> {
         if take.parent() == Some(takes.as_path()) {
             return Ok(take.to_path_buf());
         }
@@ -2406,14 +2418,9 @@ pub fn file_take_under(
     user: &crate::calibre_store::UserCalibres,
 ) -> Result<bool, String> {
     let file = take.join(take::MANIFEST);
-    let text = match crate::recorder::read_settled(&file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{}: {e}", file.display())),
+    let Some((text, mut doc)) = session_doc(&file)? else {
+        return Ok(false);
     };
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
     if !w.name.is_empty() {
         doc["watch"] = toml_edit::value(w.name.as_str());
     }
@@ -2426,6 +2433,31 @@ pub fn file_take_under(
         changed |= crate::set_rate::mark_watch_rate(take)?;
     }
     Ok(changed)
+}
+
+/// The take in `take`, moved to Unsorted Takes, names no watch in its
+/// session file (#3506). It keeps the calibre, lift angle and beat rate it
+/// was read with, until it is filed under a watch again.
+pub fn unname_take(take: &Path) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((_, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    match doc.remove("watch") {
+        Some(_) => write_atomic(&file, doc.to_string().as_bytes()),
+        None => Ok(()),
+    }
+}
+
+/// A take's session file, as written and to edit; none where it has none.
+fn session_doc(file: &Path) -> Result<Option<(String, toml_edit::DocumentMut)>, String> {
+    let text = match crate::recorder::read_settled(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let doc = (text.parse()).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    Ok(Some((text, doc)))
 }
 
 /// [`file_take_under`]'s settings: the watch's calibre (with its own

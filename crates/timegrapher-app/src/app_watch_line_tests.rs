@@ -426,6 +426,48 @@ fn a_take_from_outside_keeps_its_own_watchs_name() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A take on show moved back to Unsorted Takes goes there with the bench:
+/// it names no watch, on the card, in the status bar or in its session
+/// file, and the next Listen is a Quick Listen (#3506).
+#[test]
+fn a_take_on_show_moved_to_unsorted_takes_names_no_watch() {
+    let base = std::env::temp_dir().join(format!("tg-app-unfile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let dir = lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    drop(lib);
+    let take = dir.join(library::TAKES).join("a take");
+    let mut app = super::tests::opened_recording(&take, "take_part01-001.wav", 20.0);
+    std::fs::write(take.join(MANIFEST), "watch = \"Pepsi\"\nbph = 28800\n").unwrap();
+    app.bench.keeping.opened_path = take.display().to_string();
+    app.bench.take.watch = "Pepsi".into();
+    app.use_library(Some(root.clone()));
+    app.watches_view
+        .pick_again(watches_view::Picked::watch(pepsi));
+    assert_eq!(app.named_watch(), Some(("Pepsi".into(), true)));
+    app.move_take(&take, "");
+    let to = root
+        .join(library::UNSORTED)
+        .join(library::TAKES)
+        .join("a take");
+    assert!(to.is_dir() && !take.exists(), "{:?}", app.message);
+    assert_eq!(app.take_on_show(), Some(to.clone()));
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+    assert_eq!(app.named_watch(), None);
+    assert!(app.watches_view.quick_defaults);
+    assert_eq!(
+        std::fs::read_to_string(to.join(MANIFEST)).unwrap(),
+        "bph = 28800\n"
+    );
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some("Moved \"a take\" to Unsorted Takes.")
+    );
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// List Shows is in the Watches toolbar only once a watch has a field
 /// added: before that the calibre is its one choice, and a drop-down of
 /// one says nothing (#2342).
