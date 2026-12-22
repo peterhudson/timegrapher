@@ -244,7 +244,7 @@ given), `session_file`, `position`, `wind_h`,
 regular beat is heard and no rate was set), `beats_found` (0 where no
 regular beat is heard), `beats_expected` (null where no beats are counted), `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
 `clipping`, `caveats[]`: where no watch is heard, `no_watch` with its
-`reason`, and `set_rate_disagrees` with the rate `heard` where the take
+`reason` (none for `no_beat_sound`), and `set_rate_disagrees` with the rate `heard` where the take
 beats at another rate than the one set), and `input.settings.lift_from` says where the lift angle
 came from: `given`, `take` (the session file's, for a later take),
 `calibre` or `default`. When no regular beat was found or the ticks clipped, record

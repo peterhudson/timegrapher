@@ -48,7 +48,7 @@ use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
-use timegrapher_core::measure::{self, Caveat};
+use timegrapher_core::measure::{self, Caveat, NoWatchReason};
 use timegrapher_core::power_reserve;
 use timegrapher_core::recorder::{self, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
@@ -119,7 +119,8 @@ struct Check {
     clipping: Clipping,
     /// Why no regular beat is heard: `no_watch` with its reason, and the
     /// beat rate heard where the one set disagrees with it (#3472). Empty
-    /// where one is heard.
+    /// where one is heard, and where the reason is the beats' own sound
+    /// (`no_beat_sound`), for which the check states its scatter.
     caveats: Vec<Caveat>,
 }
 
@@ -1225,12 +1226,17 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         let given =
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
                 .then_some(bph);
-        // Why no watch is heard, from whichever the scatter is from.
+        // Why no watch is heard, from whichever the scatter is from. Where
+        // it is the beats' own sound, the check states its scatter instead.
         let said = m
             .filter(|m| m.jitter_us.is_some() || names_rate(m) || whole.watch_heard)
             .unwrap_or(&whole);
         let why = |c: &&Caveat| {
-            !watch_heard && matches!(c, Caveat::NoWatch { .. } | Caveat::SetRateDisagrees { .. })
+            !watch_heard
+                && match c {
+                    Caveat::NoWatch { reason } => *reason != NoWatchReason::NoBeatSound,
+                    c => matches!(c, Caveat::SetRateDisagrees { .. }),
+                }
         };
         let caveats = said.caveats.iter().filter(why).cloned().collect();
         let m = m.filter(|_| heard);
