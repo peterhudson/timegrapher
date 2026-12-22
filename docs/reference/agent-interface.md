@@ -281,8 +281,9 @@ takes the error from a recording's clock log, fitted with the breaks the
 `session.json` beside the recording lists for the whole take, as `long`
 fits it, so sound the take lost is not read as a clock error (#3405). It
 refuses a recording whose `session.json` can't be read, lists a break with
-no place or gap, or doesn't list that recording. Neither stores anything
-without `--save`.
+no place (or a gap that isn't a number), or doesn't list that recording; a
+break with no gap given is fitted as one of unknown length. Neither stores
+anything without `--save`.
 
 An input is told apart by its endpoint id (#2406): two inputs of one name
 (two of the same USB adapter) each keep their own entry, and an entry kept
