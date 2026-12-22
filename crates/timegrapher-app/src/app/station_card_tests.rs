@@ -442,14 +442,12 @@ fn faded_in(app: &mut TimegrapherApp, ctx: &egui::Context, (w, h): (f32, f32)) -
     out.unwrap()
 }
 
-/// Every headphones button drawn lit: a 22 by 20 pt rect filled in the
+/// Every headphones button drawn lit: an [`EARS`] square filled in the
 /// accent.
 fn lit_buttons(out: &egui::FullOutput, accent: egui::Color32) -> Vec<egui::Rect> {
     (out.shapes.iter())
         .filter_map(|c| match &c.shape {
-            egui::Shape::Rect(r)
-                if r.fill == accent && r.rect.size() == Vec2::new(EARS_W, EARS_H) =>
-            {
+            egui::Shape::Rect(r) if r.fill == accent && r.rect.size() == Vec2::splat(EARS) => {
                 Some(r.rect)
             }
             _ => None,
@@ -482,12 +480,11 @@ fn the_selected_card_starts_on_the_tab_on_show_and_follows_a_click() {
     let out = faded_in(&mut app, &ctx, size);
     assert_eq!(app.selected_card(), Some(1));
     let state = placed(&out, "Not listening");
-    // Lit on the selected card alone, in its header's top row, right of
-    // its state words.
+    // Lit on the selected card alone, right of its state words.
     let lit = lit_buttons(&out, accent);
     assert_eq!(lit.len(), 1, "{lit:?}");
     let pitch = state[1].left() - state[0].left();
-    assert!(lit[0].left() > state[1].right() && lit[0].bottom() < state[1].top());
+    assert!(lit[0].left() > state[1].right());
     assert!(
         lit[0].right() < state[1].left() + pitch,
         "{lit:?} {state:?}"
@@ -515,6 +512,78 @@ fn the_selected_card_starts_on_the_tab_on_show_and_follows_a_click() {
     app.settings_tab = Some(Tab::Stations);
     settled(&mut app, &ctx, size.0, size.1);
     assert_eq!(app.selected_card(), Some(1));
+}
+
+/// Each card's headphones button is as tall as the station's icon and
+/// centred up and down on its title bar, at the right end, right of the
+/// colour dots where they are beside the name; the name and its state
+/// stay clear of it, and it makes no title bar taller (#3529).
+#[test]
+fn each_cards_headphones_button_is_centred_in_its_title_bar() {
+    let ctx = themed();
+    let (accent, _) = accent_and_grey();
+    for (w, n) in [2560.0, 1000.0, 800.0]
+        .into_iter()
+        .flat_map(|w| [1, 2, 3].map(|n| (w, n)))
+    {
+        let mut app = three();
+        while app.stations.len() < n {
+            app.add_station();
+        }
+        app.bench.recording.hearing.on = true;
+        let out = faded_in(&mut app, &ctx, (w, 1440.0));
+        let lit = lit_buttons(&out, accent);
+        assert_eq!(lit.len(), 1, "{w}, {n} stations: {lit:?}");
+        let b = lit[0];
+        assert_eq!(b.size(), Vec2::splat(32.0));
+        // The title bar: rounded at its top corners alone.
+        let bar = (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.contains_rect(b)
+                        && r.corner_radius.nw == theme::CARD_RADIUS
+                        && r.corner_radius.sw == 0 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("the title bar");
+        let dots: Vec<egui::Pos2> = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Circle(d) if bar.contains(d.center) && d.radius > 4.0 => {
+                    Some(d.center)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            dots.len() >= crate::settings::Tape::ALL.len(),
+            "{w}, {n}: {dots:?}"
+        );
+        let at = format!("{w}, {n} stations: {b:?} in {bar:?}, dots {dots:?}");
+        assert!(
+            (bar.right() - settings_cards::CARD_PAD - b.right()).abs() < 1.0,
+            "{at}"
+        );
+        let (name, state) = (
+            placed(&out, "Station 1")[0],
+            placed(&out, "Not listening")[0],
+        );
+        assert!(name.right() < b.left() && state.right() < b.left(), "{at}");
+        // The row the name and its state fill, which the button doesn't
+        // stretch.
+        let row = (name.top() + state.bottom()) / 2.0;
+        assert!((b.center().y - row).abs() < 2.0, "{at}, row {row}");
+        if bar.width() >= DOTS_BESIDE_W {
+            assert!((b.center().y - bar.center().y).abs() < 1.0, "{at}");
+            for d in &dots {
+                assert!((d.y - b.center().y).abs() < 1.0 && d.x < b.left(), "{at}");
+            }
+        } else {
+            assert!(dots.iter().all(|d| d.y > state.bottom()), "{at}");
+        }
+    }
 }
 
 /// A dim headphones button selects its card and hears it, the

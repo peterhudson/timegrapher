@@ -30,7 +30,7 @@ menu, hidden until you show it.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 4 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." |
+| 4 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." While **Start Plan** is greyed, the line says why instead. |
 | 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
 | 6 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. Greyed here, because no watch is picked. |
 
@@ -109,7 +109,8 @@ change them on its card.
    first beat: a Cycle that began 24 h after Start Plan and stopped 17 h
    later reads a power reserve of 41 h.
 
-- **Start Plan** is greyed, its hover saying why, with no stand picked
+- **Start Plan** is greyed, the line under the plan's title and its hover
+  saying why, with no plan kept, no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
   it, a Cycle until it has fallen with no visit to its position within
   2 h of the wind before it, a Cycle through My List with no

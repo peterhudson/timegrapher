@@ -967,7 +967,9 @@ after winding" ("After step 2, 24 h or more after winding" where the steps
 before it last longer, #3429), "Never starts: the plan ends when the watch stops", "Not
 run", with ✓ for a step done and ▶ for the one under way; before the start
 it says "Wind the watch fully, put it in the clamp, then Start Plan on the
-Listen card.". A step waiting on its Until says so under its row, with
+Listen card.", or, while Start Plan is greyed, why, after a warning mark, in
+the words of its hover ("Pick the watch in Watches first: a plan keeps each
+step's take with it."; #3530). A step waiting on its Until says so under its row, with
 **Continue** for Until Continue (also on the status bar). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
@@ -2705,18 +2707,19 @@ name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
 whole name to type over and hides while the name is edited, "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
-(the reason its microphone didn't open in the hover), a **headphones
-button** at the right of the name's row (#3341), and its seven colour dots (under the name on a card
-below 540 points wide). One card is **selected** (#3258): opening
+(the reason its microphone didn't open in the hover), its seven colour
+dots (under the name on a card below 540 points wide), and a **headphones
+button** (#3341), 32 points square, at the right end, centred on the title
+bar (#3529). One card is **selected** (#3258): opening
 Stations selects the card of the station whose tab is on show (on a
 take's own tab, the first station's), and a click anywhere on a card,
 its controls too, selects it. No card has an outline for it: the
 selected card's headphones button is lit, white on the accent, while the
 headphones are on ("You hear this station's microphone. Click to
 stop.", a click stopping them, as the Listen card's headphones button
-does); every other is dim ("Click to hear this station's microphone in
+does); every other is in the text colour ("Click to hear this station's microphone in
 the headphones.", a click selecting that card and turning the
-headphones on); greyed, "Choose this station's microphone first", on a
+headphones on); dim, "Choose this station's microphone first", on a
 station with none. While Stations is open the headphones play the
 selected card's microphone: its bench's sound while its station listens,
 else its card's own listen. Nothing is recorded or kept. Done, or

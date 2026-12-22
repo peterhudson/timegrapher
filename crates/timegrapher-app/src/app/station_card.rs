@@ -105,9 +105,9 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s header, tinted in its colour: its icon, its name to
-    /// edit with a pencil after it, and what it is doing, its headphones
-    /// button, and its colour dots, beside the name on a wide card, under
-    /// it on a narrow one. Where its headphones button is.
+    /// edit with a pencil after it, and what it is doing, its colour
+    /// dots, beside them on a wide card, under them on a narrow one, and
+    /// its headphones button at the right end. Where that button is.
     fn card_header(&mut self, ui: &mut egui::Ui, i: usize, w: f32) -> egui::Rect {
         let c = self.station_colour(ui, i);
         let beside = w >= DOTS_BESIDE_W;
@@ -122,29 +122,27 @@ impl TimegrapherApp {
                 // not the station's, which fades into the tint (Hugh 205).
                 self.kind_icon(ui, i, theme::pal(ui).text);
                 let dots_w = stations::swatches_w(ui);
-                let name_w = match beside {
-                    true => ui.available_width() - dots_w - 12.0,
-                    false => ui.available_width(),
+                let beside_w = match beside {
+                    true => dots_w + 12.0,
+                    false => 0.0,
                 };
+                let name_w = ui.available_width() - beside_w - EARS - 12.0;
                 ui.vertical(|ui| {
                     ui.set_width(name_w);
                     ui.horizontal(|ui| {
-                        self.card_name(ui, i, name_w - HEARD_TAG_W - EARS_W);
+                        self.card_name(ui, i, name_w - HEARD_TAG_W);
                         if heard {
                             heard_tag(ui, c);
                         }
-                        // At the right end of the name's row (#3341).
-                        let size = Vec2::new(ui.available_width(), EARS_H);
-                        let rtl = egui::Layout::right_to_left(egui::Align::Center);
-                        ui.allocate_ui_with_layout(size, rtl, |ui| {
-                            ears = self.card_headphones(ui, i);
-                        });
                     });
                     self.card_state(ui, i);
                 });
                 if beside {
                     self.station_swatches(ui, i);
                 }
+                // Centred on the title bar, as the dots are, which stay
+                // next to the name they colour (Hugh 211 on #3529).
+                ears = self.card_headphones(ui, i);
             });
             if !beside {
                 ui.horizontal(|ui| {
@@ -206,14 +204,15 @@ impl TimegrapherApp {
 
     /// Station `i`'s headphones button (#3341): lit, the accent behind a
     /// white glyph, on the card you hear (selected, the headphones on),
-    /// a click stopping them; dim on the rest, a click selecting the card
-    /// and hearing it. Greyed on a station with no microphone. Where it is.
+    /// a click stopping them; in the text colour on the rest, a click
+    /// selecting the card and hearing it. Greyed on a station with no
+    /// microphone. Where it is.
     fn card_headphones(&mut self, ui: &mut egui::Ui, i: usize) -> egui::Rect {
         let pal = theme::pal(ui);
         let mic = self.station_mic(i).is_some();
         let selected = self.selected_card() == Some(i);
         let (rect, r) = ui.allocate_exact_size(
-            Vec2::new(EARS_W, EARS_H),
+            Vec2::splat(EARS),
             match mic {
                 true => egui::Sense::click(),
                 false => egui::Sense::hover(),
@@ -224,9 +223,10 @@ impl TimegrapherApp {
             ui.painter()
                 .rect_filled(rect, theme::CONTROL_RADIUS, pal.accent);
         }
-        let ink = match lit {
-            true => Color32::WHITE,
-            false => pal.text_tertiary,
+        let ink = match (mic, lit) {
+            (_, true) => Color32::WHITE,
+            (true, false) => pal.text,
+            (false, false) => pal.text_tertiary,
         };
         let glyph = egui::Rect::from_center_size(rect.center(), Vec2::splat(EARS_GLYPH));
         crate::icons::draw(ui.painter(), glyph, theme::Icon::Headphones, ink);
@@ -748,10 +748,10 @@ const NAME_HINT: &str = "What this station is called, and its colour on its tab.
 const PAIRED_HINT: &str = "A paired servo stand: this station's watch is on it.";
 const UNPAIRED_HINT: &str =
     "This station's microphone. Once a servo stand is paired here, the icon shows it.";
-/// Each card's headphones button, across and down, and its glyph (#3341).
-const EARS_W: f32 = 22.0;
-const EARS_H: f32 = 20.0;
-const EARS_GLYPH: f32 = 14.0;
+/// Each card's headphones button, across and down, as tall as the station's
+/// icon, and its glyph (#3529).
+const EARS: f32 = HEAD_ICON;
+const EARS_GLYPH: f32 = 20.0;
 pub(super) const HEADPHONES_ON_HINT: &str = "You hear this station's microphone. Click to stop.";
 pub(super) const HEADPHONES_OFF_HINT: &str =
     "Click to hear this station's microphone in the headphones.";

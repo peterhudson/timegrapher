@@ -248,6 +248,7 @@ impl TimegrapherApp {
                     }
                     return;
                 }
+                let cant = self.start_plan_why_not();
                 let Some(p) = self.plan_picked() else {
                     ui.add(
                         egui::Label::new(RichText::new(NO_PLANS_KEPT).color(pal.text_secondary))
@@ -263,14 +264,23 @@ impl TimegrapherApp {
                     )
                     .wrap(),
                 );
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(words::BEFORE_START)
-                            .size(SMALL_PT)
-                            .color(pal.text_secondary),
-                    )
-                    .wrap(),
-                );
+                // What to do next, or why Start Plan can't yet: in plain
+                // sight, not in its hover alone (#3530).
+                match &cant {
+                    Some(why) => {
+                        theme::alert_label(ui, theme::Alert::Warning, why, true);
+                    }
+                    None => {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(words::BEFORE_START)
+                                    .size(SMALL_PT)
+                                    .color(pal.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                    }
+                }
                 ui.add_space(8.0);
                 let list_n = self.positions_list_n();
                 let rows: Vec<StepRow> = (0..p.steps.len())

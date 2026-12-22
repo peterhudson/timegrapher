@@ -450,6 +450,59 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
     assert_eq!(b.run().steps[1].began, None);
 }
 
+/// The Test Plan pane says why Start Plan is greyed, in its hover's words,
+/// where it otherwise says to wind the watch and start: with no watch
+/// picked and with no stand (#3530, #3502). With no plan kept Start Plan is
+/// greyed too, before any other reason (#3170).
+#[test]
+fn the_pane_says_why_start_plan_is_greyed() {
+    use timegrapher_core::plan::words;
+    let mut b = bench("why-pane", &[four_steps()]);
+    let lines = |app: &mut TimegrapherApp| -> Vec<String> {
+        let ctx = crate::app::tests::themed();
+        let out = ctx.run(crate::app::tests::screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.plan_pane(ui));
+        });
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    let says = |app: &mut TimegrapherApp, line: &str| {
+        let all = lines(app);
+        let either = [words::BEFORE_START, words::NEEDS_WATCH, words::NEEDS_STAND];
+        let said: Vec<&String> = all
+            .iter()
+            .filter(|l| either.contains(&l.as_str()))
+            .collect();
+        assert_eq!(said, [line], "{all:?}");
+    };
+    says(&mut b.app, words::BEFORE_START);
+    let watch = b.app.watches_view.watch_open.take();
+    says(
+        &mut b.app,
+        "Pick the watch in Watches first: a plan keeps each step's take with it.",
+    );
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(words::NEEDS_WATCH)
+    );
+    b.app.watches_view.watch_open = watch;
+    says(&mut b.app, words::BEFORE_START);
+    b.app.station_mut().stand = None;
+    says(
+        &mut b.app,
+        "A plan turns the watch: set up a stand on this station first",
+    );
+    b.app.plans = test_plan_pane::Plans::default();
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some("Choose a plan first")
+    );
+}
+
 /// Start Plan is greyed, saying why: with no stand, and with no watch
 /// picked to keep the takes with.
 #[test]
@@ -459,7 +512,7 @@ fn start_plan_says_why_it_cant_start() {
     b.app.watches_view.watch_open = None;
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
-        Some(plan_run::NEEDS_WATCH)
+        Some(plan::words::NEEDS_WATCH)
     );
     b.app.station_mut().stand = None;
     assert_eq!(
