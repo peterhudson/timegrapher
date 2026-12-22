@@ -431,6 +431,21 @@ pub enum Unlisted {
     NotTheTake,
 }
 
+impl Unlisted {
+    /// It in words, to open a sentence.
+    pub fn what(&self) -> &'static str {
+        match self {
+            Unlisted::Unreadable => "This take's session.json could not be read",
+            Unlisted::EntriesSkipped => {
+                "Some of the breaks this take's session.json lists give no place or gap"
+            }
+            Unlisted::NotTheTake => {
+                "These files are not the whole of the take its session.json describes"
+            }
+        }
+    }
+}
+
 /// A take's breaks, and why they are not all its own list's.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Found {
@@ -579,6 +594,30 @@ pub fn of_files_on_clock(
     Found {
         breaks: on_clock(found.breaks, clock),
         ..found
+    }
+}
+
+/// The files of the whole take that `file` belongs to, in order, as the
+/// `session.json` beside it lists them; `file` alone when none there lists
+/// it. A take's clock log and its breaks run over all of them, so a reader
+/// given one file with the log takes its breaks from these (#3405). They
+/// are names from the list, and need not all still be there.
+pub fn whole_take(file: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let dir = file.parent().unwrap_or(std::path::Path::new(""));
+    let json = read_session(&dir.join(crate::take::RECORD)).ok().flatten();
+    let listed: Vec<std::path::PathBuf> = json
+        .as_ref()
+        .and_then(|v| v.get("segments")?.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str())
+        .map(|s| dir.join(s))
+        .collect();
+    let same = |f: &std::path::PathBuf| crate::flac::kept_name(f) == crate::flac::kept_name(file);
+    if listed.iter().any(same) {
+        listed
+    } else {
+        vec![file.to_path_buf()]
     }
 }
 

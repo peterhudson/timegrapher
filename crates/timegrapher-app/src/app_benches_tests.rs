@@ -678,3 +678,79 @@ fn the_headphones_follow_the_station_on_show() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A kept clock forgotten in Settings stops correcting every bench on its
+/// input, not only the one on show; another input's stays, and so does a
+/// clock measured from the recording's own USB lines (#3428). Run in a
+/// child process for its own settings folder.
+#[test]
+fn a_forgotten_clock_corrects_no_bench() {
+    const MARKER: &str = "TIMEGRAPHER_BENCHES_FORGET_TEST_CHILD";
+    if std::env::var_os(MARKER).is_none() {
+        let root = base("forget");
+        std::fs::create_dir_all(&root).unwrap();
+        let test = module_path!().split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{test}::a_forgotten_clock_corrects_no_bench"),
+            ])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && out.contains("1 passed"), "{out}");
+        return;
+    }
+    let kept = |id: &str| clockstore::DeviceClock {
+        device: "USB Audio".into(),
+        id: Some(id.into()),
+        ppm: 20.0,
+        ppm_sd: Some(0.2),
+        span_s: 1200.0,
+        measured_utc: "2026-12-20T00:00:00Z".into(),
+        source: "measure".into(),
+    };
+    let (gone, other) = (kept("alsa:hw:A"), kept("alsa:hw:B"));
+    // The clock each bench's rate is on, as its frame leaves it.
+    let ppm = |app: &mut TimegrapherApp| {
+        [0, 1].map(|i| {
+            app.with_bench(i, |a| {
+                a.follow_live_usb();
+                a.bench.take.take_clock.as_ref().map(|c| c.ppm)
+            })
+            .unwrap()
+        })
+    };
+    // Station 1 reads on the clock forgotten; station 2, on show, on
+    // another input's, then on the same one.
+    for (shown, after) in [(&other, Some(20.0)), (&gone, None)] {
+        let mut app = two_benches();
+        for (i, clock) in [(0, &gone), (1, shown)] {
+            app.with_bench(i, |a| {
+                a.reset_session(48000, "test".into());
+                a.bench.recording.live_usb = Some(live_usb::LiveUsb::new(48000));
+                a.put_input_clock(Some(clock.clone()));
+            });
+        }
+        app.show_bench(1);
+        assert_eq!(ppm(&mut app), [Some(20.0); 2]);
+        app.forget_clock(&gone);
+        assert_eq!(ppm(&mut app), [None, after]);
+    }
+    // A hidden bench already on its USB lines' clock, with nothing new to
+    // follow, stays on it.
+    let mut app = two_benches();
+    app.reset_session(48000, "test".into());
+    app.bench.recording.live_usb = None;
+    app.put_input_clock(Some(gone.clone()));
+    app.put_take_clock(
+        timegrapher_core::take::clock(None, 0, 0, Some(-12.0), Some(20.0), 60.0).unwrap(),
+        None,
+    );
+    app.show_bench(1);
+    app.forget_clock(&gone);
+    assert_eq!(ppm(&mut app), [Some(-12.0), None]);
+}
