@@ -1,32 +1,13 @@
 # Soak runs: several stations for hours
 
 How many stations the app can record at once, and for how long, comes
-from soak runs on real machines (#1862 acceptance 3, #1678). A run has
-two halves:
+from soak runs on real machines (#1862 acceptance 3, #1678): the app with
+real inputs, the window and the listening thread, and the soak log on. A
+run shows what a user gets: whether every take keeps the sound heard, how
+far behind the sound comes in, and how long the window takes to draw while
+several stations listen.
 
-- **Headless:** `core/tests/station_soak.rs` runs N synthetic stations
-  through the same capture queue and drain the app uses, with no window.
-  It fails a run that drops sound, glitches, falls more than 2 s behind or
-  keeps less sound than it was sent. It finds the station count the core
-  can carry.
-- **The app:** real inputs, the window and the listening thread, with the
-  soak log on. It shows what a user gets: whether every take keeps the
-  sound heard, how far behind the sound comes in, and how long the window
-  takes to draw while several stations listen.
-
-## The headless half
-
-Eight stations, each read live, for an hour, in a release build:
-
-```sh
-OTG_SOAK_STATIONS=8 OTG_SOAK_S=3600 OTG_SOAK_READ=1 OTG_SOAK_REPORT=soak-headless.jsonl cargo test --release -p timegrapher-core --test station_soak -- --nocapture
-```
-
-The header of `station_soak.rs` lists every `OTG_SOAK_*` setting. Raise
-`OTG_SOAK_STATIONS` until a run fails: the last count that passed is the
-headless limit on that machine.
-
-## The app half
+## A run
 
 Start the app with `OTG_SOAK_LOG` naming a file. The app then adds one
 JSON line to that file every minute while it runs, and says so in its log
@@ -68,7 +49,7 @@ A station count is claimed for a machine when, over the whole run:
 - every bench's `recovered` stays at 1.0, give or take its breaks;
 - `breaks` stays 0, or each break has a cause outside the app (a sleep the
   log shows, an input unplugged);
-- `most_behind_s` stays under 2 s, as the headless run requires;
+- `most_behind_s` stays under 2 s;
 - `frame_ms_p95` stays under 50 ms (20 frames a second; a first figure,
   to be set from the first runs) while every station listens;
 - `rss_bytes` levels off rather than growing with the hours.

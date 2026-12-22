@@ -716,12 +716,10 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
     rec.write(&block(2, 26)).unwrap();
     app.stop_listening();
     // As the frames run: the end save written, then the sound let go.
-    for _ in 0..500 {
+    let t = std::time::Instant::now();
+    while app.bench.keeping.take_keep.is_none() && t.elapsed().as_secs() < 120 {
         app.poll_saving();
         app.reserve_saved();
-        if app.bench.keeping.take_keep.is_some() {
-            break;
-        }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(
@@ -735,13 +733,13 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
         app.repaint_every().is_some(),
         "an idle window draws again to collect the keep"
     );
-    for _ in 0..1000 {
+    // The keep reads the whole take again: over 10 s in a debug build.
+    let t = std::time::Instant::now();
+    while app.bench.keeping.take_keep.is_some() && t.elapsed().as_secs() < 120 {
         app.poll_take_keep();
-        if app.bench.keeping.take_keep.is_none() {
-            break;
-        }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    assert!(app.bench.keeping.take_keep.is_none(), "the keep finished");
     let left: Vec<_> = std::fs::read_dir(&take)
         .unwrap()
         .map(|e| e.unwrap().file_name())

@@ -1520,6 +1520,14 @@ fn mask_before_kept(app: &mut TimegrapherApp, from: f64) -> (f64, (f64, f64)) {
 /// The take in `dir` opened as File > Open Recording opens it, masked
 /// over `mask`, at Average Over 10 s.
 fn opened_masked(dir: &Path, mask: (f64, f64)) -> TimegrapherApp {
+    let mut file = opened(dir);
+    file.set_masked(vec![mask]);
+    file
+}
+
+/// The take in `dir` opened as File > Open Recording opens it, at
+/// Average Over 10 s.
+fn opened(dir: &Path) -> TimegrapherApp {
     let mut file = TimegrapherApp::with_devices(Vec::new(), None);
     file.set_average(10.0);
     file.bench.recording.input = Input::File;
@@ -1530,7 +1538,6 @@ fn opened_masked(dir: &Path, mask: (f64, f64)) -> TimegrapherApp {
         file.poll();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    file.set_masked(vec![mask]);
     file
 }
 
@@ -1736,5 +1743,36 @@ fn a_take_carried_on_after_its_save_then_masked_draws_its_profile() {
     }
     assert!(drawn > 4, "{drawn} drawn");
     drop((tx, tx2));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Walter 289's #3374: the quick-listen guide clip with 6 s of silence
+/// put in at 40 s, heard live, stopped, no mask. Read whole, the stopped
+/// take's Tick Tock Profile is its file's to the bit at every moment from
+/// 1:00 to 1:19, every 0.5 s, worked out from its sound as the file's is,
+/// never the profile kept while listening (Norm 261).
+#[test]
+fn a_stopped_take_reads_its_profile_as_its_file_does_at_every_moment() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let rate = audio.sample_rate as usize;
+    audio
+        .samples
+        .splice(40 * rate..40 * rate, vec![0.0; 6 * rate]);
+    let base = std::env::temp_dir().join(format!("otg-stopped-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = stopped_listened(&base, &audio, |a| a.set_average(10.0));
+    assert!(app.latest_s() > 79.0, "{}", app.latest_s());
+    let mut file = opened(&base.join("live"));
+    for k in 0..39 {
+        let end = 60.0 + 0.5 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        file.bench.panes_view.strip_end = Some(end);
+        let stopped = profile_shown_at(&mut app, end);
+        assert!(stopped.is_ok(), "at {end}: {stopped:?}");
+        assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
