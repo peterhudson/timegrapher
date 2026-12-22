@@ -509,8 +509,9 @@ pub fn no_watch_text(
 /// The sentence said where the figures would be for a reading with no
 /// watch heard, from its `caveats`: where a rate set disagrees with the
 /// beat rate heard ([`Caveat::SetRateDisagrees`], which a reading with no
-/// watch carries only where its beats skip places,
-/// [`crate::set_rate::judged`]), that rate (Hugh 120 on #2904): "Heard at
+/// watch carries where its beats skip places, [`crate::set_rate::judged`],
+/// and a take read alone wherever its sound read at that rate hears a
+/// watch, [`crate::take::measure_opened`]), that rate (Hugh 120 on #2904): "Heard at
 /// 21600 bph, not at the beat rate set"; otherwise [`no_watch_text`] for
 /// its reason ([`NoWatchReason::Scatter`] where it gives none).
 pub fn no_watch_said(caveats: &[Caveat], jitter_us: Option<f64>, bph_set: Option<u32>) -> String {

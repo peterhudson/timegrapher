@@ -588,10 +588,11 @@ fn the_analyze_document_names_the_rate_heard() {
 }
 
 /// A take read alone at a wrong beat rate, with no watch heard, names the
-/// rate heard as `analyze` does (#3472), however long the take: a 21,600
+/// rate heard (#3472), however long the take: a 21,600
 /// bph watch at a set 28,800, over the whole take and over the 15 s left
 /// after settling. At its own rate, on Auto, and with noise alone it names
-/// none.
+/// none; nor does a 28,800 watch too quiet to read at its own rate, though
+/// listening locks on to another in the noise (Norm 262 on #3516).
 #[test]
 fn a_take_read_alone_at_a_wrong_rate_names_the_rate_heard() {
     let read = |audio: &timegrapher_core::audio::Audio, bph: Option<u32>, settle_s: f64| {
@@ -640,7 +641,10 @@ fn a_take_read_alone_at_a_wrong_rate_names_the_rate_heard() {
         samples: timegrapher_core::edge_takes::silence(40.0, 1),
         sample_rate: 48_000,
     };
-    let m = read(&noise, Some(28_800), 20.0);
-    assert!(!m.watch_heard);
-    assert_eq!(named(&m), None, "{:?}", m.caveats);
+    let faint = watch(28_800, 4.0, 1, 30.0, 0.0);
+    for (audio, settle_s) in [(&noise, 20.0), (&faint, 0.0)] {
+        let m = read(audio, Some(28_800), settle_s);
+        assert!(!m.watch_heard);
+        assert_eq!(named(&m), None, "{:?}", m.caveats);
+    }
 }
