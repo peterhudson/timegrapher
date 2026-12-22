@@ -756,3 +756,211 @@ fn a_takes_first_second_is_under_ten_seconds_heard_not_a_beat_being_found() {
         }
     }
 }
+
+/// The quick-listen guide clip with `gap_s` of digital silence put in at
+/// 40 s, cut to `len_s` (Walter 288 on #3371).
+fn guide_clip_paused(gap_s: f64, len_s: f64) -> Vec<f32> {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    let at = 40 * FS as usize;
+    s.splice(
+        at..at,
+        std::iter::repeat_n(0.0f32, (gap_s * FS as f64) as usize),
+    );
+    s.truncate((len_s * FS as f64) as usize);
+    s
+}
+
+/// Readings at Average Over `average_s` ending at `ends`: live as it came
+/// (`push`), each read once its beats had settled to its end, then the
+/// same analyzer stopped, and the take opened (`from_log`).
+fn three_readers(
+    s: &[f32],
+    ends: &[f64],
+    average_s: f64,
+) -> [(&'static str, Vec<LiveReading>, Vec<Beat>); 3] {
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    let mut came = Vec::new();
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+        while came.len() < ends.len() && live.settled_s() >= ends[came.len()] {
+            came.push(live.reading_at(ends[came.len()], average_s));
+        }
+    }
+    live.settle();
+    let log = crate::stream::analyze_samples(s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    let read = |a: &LiveAnalyzer| ends.iter().map(|&t| a.reading_at(t, average_s)).collect();
+    [
+        ("live", came, live.beats().to_vec()),
+        ("stopped", read(&live), live.beats().to_vec()),
+        ("opened", read(&opened), opened.beats().to_vec()),
+    ]
+}
+
+/// Walter 288's input on #3371, the guide clip with a pause of digital
+/// silence at 40 s and no mask, with pauses of 6 (his), 8, 10 and 12 s
+/// (Norm 261 on #3377), read at Average Over 10 s every 0.5 s from 44 to
+/// 75 s, stopped and opened, and live as it came for the 6 s pause. Once
+/// the beats are back, no reader says the run is too short; each finds
+/// the beat until it gives a rate, and once it gives one, every later
+/// reading gives one too. On main opened read "too short" from 50 to 54.5 s after
+/// the 6 s pause, once the last beat before it left the look back; with
+/// the verdict borrowed only within the reading's look back, the 8 s pause
+/// still gave figures, then "too short" at 55 s (Norm 261's ruling, as
+/// amended). Stopped and opened give a rate from the same step after the
+/// 6 s pause; after the longer ones live's re-lock is a jump, and the
+/// bare stopped analyzer reads its own way there (Norm 261 on #3377).
+#[test]
+fn figures_after_a_pause_stay_while_the_run_since_is_regular() {
+    let ends: Vec<f64> = (0..=62).map(|k| 44.0 + 0.5 * f64::from(k)).collect();
+    for gap in [6.0, 8.0, 10.0, 12.0] {
+        let s = guide_clip_paused(gap, 77.0);
+        let mut first_rate = Vec::new();
+        for (who, readings, beats) in three_readers(&s, &ends, 10.0) {
+            if who == "live" && gap > 6.0 {
+                continue;
+            }
+            assert_eq!(readings.len(), ends.len(), "{who} {gap} s");
+            // The first beat back after the pause.
+            let back = beats
+                .iter()
+                .find(|b| b.is_good() && b.time > 41.0)
+                .unwrap()
+                .time;
+            let mut rated = None;
+            for (&t, r) in ends.iter().zip(&readings).filter(|(&t, _)| t > back) {
+                let too_short = (r.caveats.iter()).any(|c| {
+                    matches!(
+                        c,
+                        Caveat::NoWatch {
+                            reason: NoWatchReason::TooShort
+                        }
+                    )
+                });
+                assert!(!too_short, "{who} {gap} s pause at {t} s: {r:?}");
+                match (r.rate_s_per_day, rated) {
+                    (Some(_), None) => rated = Some(t),
+                    (Some(_), Some(_)) => {}
+                    (None, Some(from)) => {
+                        panic!("{who} {gap} s pause at {t} s, rated from {from} s: {r:?}")
+                    }
+                    // No figures yet: a beat being found. With no fit at
+                    // all yet, its state is #3363's.
+                    (None, None) => assert!(
+                        r.finding_beat || r.beats_used == 0,
+                        "{who} {gap} s pause at {t} s: {r:?}"
+                    ),
+                }
+            }
+            let rated = rated.unwrap_or_else(|| panic!("{who} {gap} s: no rate after the pause"));
+            // After Walter's 6 s pause, before the run's own window fits.
+            if gap == 6.0 {
+                assert!(rated < 55.0, "{who}: rated only from {rated} s");
+            }
+            first_rate.push(rated);
+        }
+        if gap == 6.0 {
+            assert_eq!(first_rate[1], first_rate[2], "stopped and opened");
+        }
+    }
+}
+
+/// The other side of Norm 261's ruling on #3371: the guide clip's first
+/// 30 s, then the corpus's empty stand (`ym42_DU_65h_excerpt_emptystand`),
+/// read at Average Over 10 s every 0.5 s from 30 to 60 s, live, stopped
+/// and opened. Once the watch's last beat is over 1 s before a reading's
+/// end, no reader finds the beat in the stand's noise, and none gives a
+/// rate once under 4 s of the watch's beats are left in its window, or
+/// hears a watch once they are all gone from it. It reads the same on
+/// main: the noise's run is no regular run, so it gets today's verdict.
+#[test]
+fn noise_after_the_watch_is_never_a_beat_found() {
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(std::path::PathBuf::from) else {
+        assert!(
+            std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_none(),
+            "TIMEGRAPHER_CORPUS is not set"
+        );
+        eprintln!("SKIP noise after the watch: TIMEGRAPHER_CORPUS not set");
+        return;
+    };
+    let mut s = guide_clip_paused(0.0, 30.0);
+    let stand = root.join("takes/ym42_DU_65h_excerpt_emptystand/take_part01-001.flac");
+    let stand = crate::audio::load(&stand).expect("the empty stand").samples;
+    s.extend_from_slice(&stand[..30 * FS as usize]);
+    let ends: Vec<f64> = (0..=60).map(|k| 30.0 + 0.5 * f64::from(k)).collect();
+    for (who, readings, beats) in three_readers(&s, &ends, 10.0) {
+        let last = beats
+            .iter()
+            .rfind(|b| b.is_good() && b.time <= 30.0)
+            .unwrap()
+            .time;
+        for (&t, r) in ends.iter().zip(&readings).filter(|(&t, _)| t - last > 1.0) {
+            assert!(!r.finding_beat, "{who} at {t} s: {r:?}");
+            // Under 4 s of the watch's beats left in the window, no fit
+            // gives figures: the rest is the stand's noise.
+            if t - last > 10.0 - measure::fit_span::LEAST_FIT_SPAN_S {
+                assert!(r.rate_s_per_day.is_none(), "{who} at {t} s: {r:?}");
+            }
+            // The watch's beats gone from the window: no watch is heard.
+            if t - last > 10.0 {
+                assert!(!r.watch_heard, "{who} at {t} s: {r:?}");
+            }
+        }
+    }
+}
+
+/// A pause longer than the look back still starts the count again (Norm
+/// 261's ruling on #3371, item 4): after the guide clip's 16 s pause at
+/// 40 s, opened, at Average Over 10 s, no window before the run ends
+/// within [`SCATTER_LOOKBACK_S`] of its first beat (about 56 s), so from
+/// 57 to 63 s, before the run's own window fits, its regular beats are
+/// too short, with no rate (Vernon 401 on #3377).
+#[test]
+fn after_a_pause_longer_than_the_look_back_the_run_is_too_short() {
+    let s = guide_clip_paused(16.0, 70.0);
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    for k in 0..=12 {
+        let t = 57.0 + 0.5 * f64::from(k);
+        let r = opened.reading_at(t, 10.0);
+        let too_short = Caveat::NoWatch {
+            reason: NoWatchReason::TooShort,
+        };
+        assert!(r.caveats.contains(&too_short), "{t} s: {r:?}");
+        assert!(r.rate_s_per_day.is_none(), "{t} s: {r:?}");
+    }
+}
+
+/// The run's own pause is the latest one (Vernon 401 on #3377): the guide
+/// clip with 20 s of silence at 10 s, longer than the look back, and 6 s
+/// at its 40 s, so the second pause is at 60 to 66 s. Opened, at Average
+/// Over 10 s, ends every 0.5 s from 66 to 80 s: the run after the short
+/// pause stays heard, as the watch was heard just before it, so no
+/// reading says too short, a rate comes by 70.5 s, and every later one
+/// gives one. Read from the first pause, nothing before it was heard,
+/// and it said too short from 70 to 74.5 s.
+#[test]
+fn the_run_after_a_short_pause_follows_a_long_one_and_stays_heard() {
+    let mut s = guide_clip_paused(6.0, 76.0);
+    let at = 10 * FS as usize;
+    s.splice(at..at, std::iter::repeat_n(0.0f32, 20 * FS as usize));
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    let mut rated = None;
+    for k in 0..=28 {
+        let t = 66.0 + 0.5 * f64::from(k);
+        let r = opened.reading_at(t, 10.0);
+        let too_short = Caveat::NoWatch {
+            reason: NoWatchReason::TooShort,
+        };
+        assert!(!r.caveats.contains(&too_short), "{t} s: {r:?}");
+        match (r.rate_s_per_day, rated) {
+            (Some(_), None) => rated = Some(t),
+            (None, Some(from)) => panic!("{t} s, rated from {from} s: {r:?}"),
+            _ => {}
+        }
+    }
+    assert!(rated.is_some_and(|t| t <= 70.5), "rated from {rated:?}");
+}
