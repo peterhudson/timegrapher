@@ -18,7 +18,7 @@
 //! and what the app believes each should read, beside or under the
 //! drawing; or, On Drawing, a column of the values that change at each of
 //! its edges. A value whose words change sits on blue until
-//! [`LIT_S`] after. While the stand turns they come from the turn's
+//! [`MARKED_S`] after. While the stand turns they come from the turn's
 //! checks too; still, they are read as Details opens, after each turn
 //! ends, and as often as Read Every says; never while Details is off or
 //! the pane hidden. A stand a test, a plan or the card holds open is read
@@ -128,9 +128,11 @@ pub(super) const SET_UP: &str = "Set Up…";
 const ON_DRAWING: &str = "On Drawing";
 const READ_EVERY: &str = "Read Every";
 pub(super) const COPY_DETAILS: &str = "Copy Details";
-/// Copy Details' word once pressed, for [`COPIED_S`].
+/// Copy Details' word once pressed, for [`MARKED_S`].
 pub(super) const COPIED: &str = "Copied";
-const COPIED_S: f64 = 1.5;
+/// How long the pane marks what just happened, seconds: a value lit after
+/// its words last changed, and [`COPIED`].
+const MARKED_S: f64 = 1.0;
 /// Why On Drawing waits while Details is off.
 const DETAILS_OFF: &str = "Show Details first";
 /// Why Copy Details waits.
@@ -204,11 +206,6 @@ const CHANGING: [&str; 9] = [
 const ON_THE_DRAWING: [&str; 5] = ["Speed", "Load", "Current", "Voltage", "Temperature"];
 const FAULTS: &str = "Faults";
 const NO_FAULTS: &str = "none";
-/// How long a value stays lit after its words last changed, seconds.
-const LIT_S: f64 = 1.0;
-/// How often the pane looks again while the stand turns, or a read is
-/// under way.
-const LOOK_AGAIN: Duration = Duration::from_millis(40);
 
 /// The Stand pane's Details: what was read last, and a read under way.
 #[derive(Default)]
@@ -253,7 +250,7 @@ impl Lit {
             (*was, *changed) = (words.to_string(), Some(now));
         }
         changed
-            .map(|t| LIT_S - (now - t))
+            .map(|t| MARKED_S - (now - t))
             .filter(|left| *left > 0.0)
     }
 }
@@ -689,7 +686,7 @@ impl TimegrapherApp {
             self.read_stand_details(now);
         }
         if turning || wanted || self.stands.details.reading.is_some() {
-            ctx.request_repaint_after(LOOK_AGAIN);
+            ctx.request_repaint_after(Duration::from_millis(50));
         } else if let Some(s) = every {
             ctx.request_repaint_after(Duration::from_secs_f64((s - since).max(0.0)));
         }
@@ -712,7 +709,7 @@ impl TimegrapherApp {
         let was = self.stands.details_open;
         let (mut open, mut over) = (was, self.stands.details_on_drawing);
         let mut every = self.stands.read_every;
-        let copied = (self.stands.details.copied_at).is_some_and(|t| now - t < COPIED_S);
+        let copied = (self.stands.details.copied_at).is_some_and(|t| now - t < MARKED_S);
         let ok = matches!(&self.stands.details.got, Some((Ok(_), _)));
         let (mut set_up, mut copy) = (false, false);
         let help = HELP;
@@ -915,7 +912,7 @@ impl TimegrapherApp {
             .filter(|_| matches!(doing, Some(StandDoing::Turning | StandDoing::Held)));
         let drawn = self.stand_drawn_at(doing, pose);
         if doing == Some(StandDoing::Turning) {
-            ui.ctx().request_repaint_after(LOOK_AGAIN);
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         let status = self.stand_pane_status(doing, pose);
         // No position named where the card names none (Hugh 211 on #3449).

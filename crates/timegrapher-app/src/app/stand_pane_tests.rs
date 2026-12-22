@@ -1482,3 +1482,34 @@ fn on_drawing_moves_details_onto_the_drawing() {
     assert!(!words.iter().any(|t| t == SET_UP), "{words:?}");
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
+
+/// Hovering over a value on the drawing names it, on either servo's
+/// column (#3510).
+#[test]
+fn hovering_a_value_on_the_drawing_names_it() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    app.stands.details_open = true;
+    app.stands.details_on_drawing = true;
+    frame(&mut app, &ctx, Vec::new());
+    let (texts, _) = frame(&mut app, &ctx, Vec::new());
+    assert!(!has(&texts, "Voltage"), "{texts:?}");
+    let volts: Vec<_> = texts.iter().filter(|t| t.0 == "7.4 V").collect();
+    assert_eq!(volts.len(), 2, "one on each servo's column: {texts:?}");
+    for (_, at) in volts {
+        // The hover is found, then laid out, before it shows.
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(*at)]);
+        }
+        let (texts, _) = frame(&mut app, &ctx, Vec::new());
+        assert!(has(&texts, "Voltage"), "{texts:?}");
+        assert!(!has(&texts, "Current"), "only its own name: {texts:?}");
+    }
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}

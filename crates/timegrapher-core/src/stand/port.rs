@@ -264,17 +264,19 @@ impl<T: ByteStream + ?Sized> ByteStream for Box<T> {
 /// Open `info`'s port at [`BUS_BAUD`]. A simulated controller is opened
 /// only while `OTG_SIM_STAND` still lists it.
 pub(crate) fn open(info: &ControllerInfo) -> Result<Stream, PortError> {
-    open_with(info, sim_count(std::env::var(SIM_ENV).ok().as_deref()))
+    let sims = sim_count(std::env::var(SIM_ENV).ok().as_deref());
+    let paced = std::env::var_os(SIM_PACED_ENV).is_some_and(|v| !v.is_empty());
+    open_with(info, sims, paced)
 }
 
-/// [`open`] with `sims` simulated controllers listed.
-fn open_with(info: &ControllerInfo, sims: usize) -> Result<Stream, PortError> {
+/// [`open`] with `sims` simulated controllers listed, `paced` or not.
+fn open_with(info: &ControllerInfo, sims: usize, paced: bool) -> Result<Stream, PortError> {
     match info.key {
         ControllerKey::Sim(n) => {
             if n == 0 || n > sims {
                 return Err(PortError::NoSim(n));
             }
-            Ok(Box::new(sim_stream(n)))
+            Ok(Box::new(sim_stream(n, paced)))
         }
         _ => {
             let port = serialport::new(&info.port, BUS_BAUD)
@@ -311,8 +313,9 @@ impl ByteStream for SerialStream {
 }
 
 /// Simulated controller `n`'s bus, one per process, so a stand moved
-/// through one opening is still there at the next.
-fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
+/// through one opening is still there at the next; its first opening says
+/// whether it is `paced`.
+fn sim_bus(n: usize, paced: bool) -> Arc<Mutex<SimBus>> {
     static BUSES: OnceLock<Mutex<HashMap<usize, Arc<Mutex<SimBus>>>>> = OnceLock::new();
     let mut buses = BUSES
         .get_or_init(Mutex::default)
@@ -325,7 +328,6 @@ fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
                 SimServo::new(SIM_TILT_ID, MID_POSITION),
                 SimServo::new(SIM_ROTATION_ID, MID_POSITION),
             ]);
-            let paced = std::env::var_os(SIM_PACED_ENV).is_some_and(|v| !v.is_empty());
             let bus = if paced { bus.paced() } else { bus };
             Arc::new(Mutex::new(bus))
         })
@@ -333,8 +335,8 @@ fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
 }
 
 /// A stream to simulated controller `n`'s bus.
-pub(crate) fn sim_stream(n: usize) -> SharedSim {
-    SharedSim(sim_bus(n))
+pub(crate) fn sim_stream(n: usize, paced: bool) -> SharedSim {
+    SharedSim(sim_bus(n, paced))
 }
 
 /// A simulated bus shared between openings, and with a test that looks
