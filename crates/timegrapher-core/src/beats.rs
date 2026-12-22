@@ -2140,10 +2140,9 @@ mod tests {
     }
 
     /// A quiet watch, 10 to 11 dB, guesses its own rate: each rate's
-    /// evidence is averaged over 4 s of oscillations ([`GUESS_FOLD_S`]).
-    /// On one oscillation the noise outscored the watch, and most of
-    /// these guessed another rate, 43,200 for a 21,600 watch among them
-    /// (#2902, #2907, #2914).
+    /// evidence is averaged over 4 s of oscillations ([`averaged::guess`]).
+    /// On one oscillation noise can outscore the watch, as it did for
+    /// 18,000 bph at 10 dB, seed 2 (#2902, #2907, #2914).
     #[test]
     fn a_quiet_watch_guesses_its_own_rate() {
         for bph in [18_000, 21_600, 28_800, 36_000] {
@@ -2173,6 +2172,25 @@ mod tests {
                     ..Default::default()
                 };
                 assert_eq!(guess_of(c), bph, "{bph} bph, {rate_s_per_day} s/d");
+            }
+        }
+    }
+
+    /// A watch whose one side is much quieter guesses its own rate, not
+    /// half of it, though what falls half way between the louder side's
+    /// beats scores under half as much as they do (#2897).
+    #[test]
+    fn a_watch_with_one_much_quieter_side_is_not_halved() {
+        for bph in [28_800, 36_000] {
+            for seed in 1..=6 {
+                let mut c = crate::synth::SynthConfig {
+                    bph,
+                    snr_db: 20.0,
+                    seed,
+                    ..Default::default()
+                };
+                c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.45));
+                assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
             }
         }
     }

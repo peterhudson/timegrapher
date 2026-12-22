@@ -26,7 +26,8 @@ const CLEAR_SHARE: f64 = 0.02;
 /// their rate scores only noise there; a watch whose one side is much
 /// quieter scores there by its quieter side: 0.40 to 0.62 of its louder
 /// side's in a recorded run-down, which guessed 14,400 for 28,800
-/// (#2897). Lower, and noise doubles a quiet watch's rate. Rates not one
+/// (#2897). Twice the rate must be clear of noise itself
+/// ([`CLEAR_SHARE`]), or noise doubles a quiet watch's rate. Rates not one
 /// twice the other share up to a third of their beats, so those keep
 /// [`GUESS_SCORE_SHARE`].
 const DOUBLE_SHARE: f64 = 0.4;
@@ -54,7 +55,8 @@ pub(super) fn guess(ac: &[f64], n: usize, fs: f64) -> Option<u32> {
     let top = scores.iter().map(|s| s.1).fold(0.0, f64::max);
     // Noise averages down with the sound and the lags it is averaged over.
     let less = (super::GUESS_SPAN_S * REACH_S / (span_s * sound.reach_s)).sqrt();
-    if top <= CLEAR_SHARE * less * ac[0] {
+    let clear = CLEAR_SHARE * less * ac[0];
+    if top <= clear {
         return None;
     }
     let fastest = 7200.0 / f64::from(STANDARD_BPH[STANDARD_BPH.len() - 1]);
@@ -69,7 +71,8 @@ pub(super) fn guess(ac: &[f64], n: usize, fs: f64) -> Option<u32> {
     if !holds(guess) {
         return None;
     }
-    while holds(2 * guess) && score(2 * guess) >= DOUBLE_SHARE * score(guess) {
+    let doubles = |bph: u32| score(2 * bph) >= DOUBLE_SHARE * score(bph) && score(2 * bph) > clear;
+    while holds(2 * guess) && doubles(guess) {
         guess *= 2;
     }
     Some(guess)
