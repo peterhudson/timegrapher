@@ -121,7 +121,12 @@ fn a_buzz_drifting_past_one_sides_unlock_gives_no_beat_error() {
             return beat();
         }
         let from = 0.0155 + 0.0002 * (i - 3) as f64;
-        bumped(side, (from, from - 0.002, 0.05))
+        // Every 8.3 ms, so one lies across the long template's floor.
+        let mut s = bumped(side, (from, from - 0.002, 0.05));
+        if side == 1 {
+            s.extend([1.0, 2.0].map(|n| (from + n / 120.0, from + n / 120.0 - 0.002, 0.05)));
+        }
+        s
     });
     for (i, w) in w.iter().enumerate() {
         match w.beat_error_unlock_ms {

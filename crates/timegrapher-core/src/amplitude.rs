@@ -92,6 +92,12 @@ pub fn edges(template: &[f32], fs: f64, origin: usize, onset_fraction: f32) -> O
     edges_after(template, fs, origin, onset_fraction, 0)
 }
 
+/// The noise floor of a template: the median of its first [`FLOOR_S`].
+fn floor_of(t: &[f32], fs: f64) -> f32 {
+    let quiet = (FLOOR_S * fs) as usize;
+    median_f32(&mut t[..quiet.min(t.len())].to_vec())
+}
+
 /// [`edges`], with sound 1 looked for no earlier than sample `from`.
 fn edges_after(
     template: &[f32],
@@ -108,8 +114,7 @@ fn edges_after(
     let peak = drop_peak(&t, origin.saturating_sub(snap), origin + snap + 1)?;
     let peak_v = t[peak];
     let quiet = (FLOOR_S * fs) as usize;
-    let mut floor_v = t[..quiet.min(t.len())].to_vec();
-    let floor = median_f32(&mut floor_v);
+    let floor = floor_of(&t, fs);
     let height = peak_v - floor;
     if height <= 0.0 {
         return None;
@@ -1188,7 +1193,7 @@ pub fn windows_between_at(
             let t = [times[0].as_slice(), times[1].as_slice()];
             let osc = (osc_period_s, long_pre_s);
             sides = look_back(sides, env, fs, (t, guides), osc, cfg);
-        } else if let Some(k) = faint_before_unlock(&sides, env, fs, &times, long_pre_s, cfg) {
+        } else if let Some(k) = faint_before_unlock(&sides, env, fs, &times, long_pre_s) {
             sides[k] = None;
         }
         reads.push((start, lo..hi, sides));
@@ -1468,7 +1473,9 @@ fn side_edges(
 /// after it. The times alone can't tell this from a healthy watch whose
 /// sides differ ([`SIDES_DISAGREE_RATIO`]); the second sound can. That side
 /// is withheld, edges and sound 1 and all, and not timed again from the
-/// louder sound, as a late one is not ([`later_sound`]).
+/// louder sound, as a late one is not ([`later_sound`]). An
+/// [`earlier_sound`] taken over the unlock its guide found is no such
+/// faint one: it stands at least half as high.
 ///
 /// Where the other side's faint unlock was lost and its impulse read, the
 /// louder sound is this side's impulse, and this side was right: the two
@@ -1480,29 +1487,24 @@ fn faint_before_unlock(
     fs: f64,
     times: &[Vec<f64>; 2],
     long_pre_s: f64,
-    cfg: &AmplitudeConfig,
 ) -> Option<usize> {
-    let edges = |k: usize| sides[k].as_ref()?.edges;
-    let to_drop = |(unlock, drop, _): (f64, f64, bool)| drop - unlock;
-    let (e, o) = (to_drop(edges(0)?), to_drop(edges(1)?));
+    let to_drop = |k: usize| {
+        let (unlock, drop, _) = sides[k].as_ref()?.edges?;
+        Some(drop - unlock)
+    };
+    let (e, o) = (to_drop(0)?, to_drop(1)?);
     if sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE) {
         return None;
     }
     let (k, other) = if e > o { (0, o) } else { (1, e) };
-    let (unlock, drop, _) = edges(k)?;
+    let side = sides[k].as_ref()?;
     let tmpl = trimmed_template_from(env, fs, &times[k], long_pre_s)?;
-    let origin = (long_pre_s * fs).round() as usize;
-    let at = |t: f64| (origin as f64 + t * fs).max(0.0) as usize;
-    // The sound it read, found again from its own edge for its height.
-    let read = edges_after(&tmpl, fs, origin, cfg.onset_fraction, at(unlock))?;
     let t = moving_average(&tmpl, ((0.0002 * fs) as usize).max(1));
-    let near = |share: f64| at(drop - other * (1.0 + share));
-    let (from, to) = (
-        near(SIDES_UNLOCK_AGREE_SHARE),
-        near(-SIDES_UNLOCK_AGREE_SHARE),
-    );
+    let drop_at = long_pre_s + side.edges?.1;
+    let at = |share: f64| ((drop_at - other * (1.0 + share)) * fs).max(0.0) as usize;
+    let (from, to) = (at(SIDES_UNLOCK_AGREE_SHARE), at(-SIDES_UNLOCK_AGREE_SHARE));
     let (_, top) = crate::dsp::argmax(&t, from, to)?;
-    (read.unlock_level - read.floor < EARLIER_SOUND_MIN * (top - read.floor)).then_some(k)
+    (side.sound_1 < EARLIER_SOUND_MIN * (top - floor_of(&t, fs))).then_some(k)
 }
 
 /// Seconds before the drop the look-back for an unlock before the search
