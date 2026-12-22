@@ -1919,6 +1919,18 @@ mod tests {
         // so the burst's run counts, and it alone.
         assert!(!too_short(None, &beats, 9.0, 28_800));
         assert!(!too_short(Some(100.0), &beats, f64::NEG_INFINITY, 28_800));
+        // Poor beats up to the start don't make the run after them one cut
+        // by the reader: the last good beat before it, at 5 s, is a pause
+        // away.
+        let run: Vec<_> = (0..145)
+            .filter(|i| *i <= 71 || *i >= 73)
+            .map(|i| crate::beats::Beat {
+                quality: if (41..=71).contains(&i) { 0.0 } else { 1.0 },
+                ..beat(i, f64::from(i as i32) * 0.125)
+            })
+            .collect();
+        assert!(!run[41].is_good() && run[40].time == 5.0);
+        assert!(too_short(None, &run, 9.0, 28_800));
     }
     /// The Finding the Beat hover names the wait for the Average Over in
     /// use, in the Measure field's words (Hugh on #2187, #2178).
