@@ -1518,7 +1518,12 @@ facts row too, as core's short form ("Still needed: none clear of the noise",
 "Still needed: trial not seen", "Still needed: can't say"), its sentence in
 the drawing's hover and Info. Where the newest trial kept can't be read, there
 is no answer and the app says "The trial kept with … can't be read", never
-setting the test against an older trial. A kept test's watch is its take's:
+setting the test against an older trial. A change to anything the answer
+rests on takes it away until it is worked out again (#3427): either test's
+wind, masks, positions or figures and their ±, the trial, the lift on show,
+the user's calibres. A test whose upright positions span more than one state
+of wind gives no answer, and the app says why, as the CLI does (core
+`poise_balance::take_winds_mixed`). A kept test's watch is its take's:
 a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
 is greyed; nor can it be pressed while the Watches folder is read-only (another
 copy of the app, Move Watches). The Balance view's on or off is kept in the
