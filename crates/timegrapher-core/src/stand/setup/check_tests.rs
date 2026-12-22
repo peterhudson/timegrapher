@@ -1091,3 +1091,50 @@ fn match_turns_a_known_stand_to_6_down_first() {
     // Not confirmed now, so the next Set Up matches by eye.
     assert_eq!(s.turn_to_drawing(stop()), Ok(false));
 }
+
+/// Vernon 416: Esc as Finish brings the stand back to 6 Down moves
+/// neither servo on, their torque off, by the controller's stop
+/// (`stop_part_way_leaves_the_stand_where_it_is_torque_off`). The app
+/// loses track of the stand; the stop is the turn's only; and Finish
+/// asked again brings it there.
+#[test]
+fn finish_stops_when_asked_and_can_be_asked_again() {
+    let p = scratch("finish-stop");
+    // Its own controller, so no other test shares its confirmation.
+    let (bus, _) = set_up([2048, 2048], &p);
+    let key = ControllerKey::Sim(44);
+    let sid = StandId::new(key.clone(), LOW, HIGH);
+    let info = ControllerInfo {
+        port: "sim:44".into(),
+        key,
+        product: None,
+        usb_ids: None,
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    let mut s = SetUp::on(bench, sid.clone(), p.clone());
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    s.go_to(try_poses()[0]).unwrap();
+    s.go_to(try_poses()[1]).unwrap();
+    crate::stand::turn::confirm(&sid);
+    let at = |bus: &SharedSim| [LOW, HIGH].map(|id| position(bus, id));
+    let before = at(&bus);
+    let stop = Arc::new(AtomicBool::new(true));
+    let finish = |s: &mut SetUp| {
+        let names = PositionNames::Crown;
+        s.finish_until(StandLimits::REFERENCE, names, Arc::clone(&stop))
+    };
+    let e = finish(&mut s).unwrap_err();
+    assert!(e.contains("was stopped before it arrived"), "{e}");
+    assert_eq!(at(&bus), before, "neither servo moved");
+    assert!(torque_off(&bus));
+    assert!(!crate::stand::turn::confirmed(&sid), "track lost");
+    assert!(s.jog(Role::Tilt, 1.0).unwrap(), "the stop was Finish's");
+    // Cleared, as the person presses Yes again.
+    stop.store(false, Ordering::Relaxed);
+    finish(&mut s).unwrap();
+    let k = kept(&p);
+    assert_eq!(Some(position(&bus, LOW)), k.tilt.zero);
+    assert_eq!(Some(position(&bus, HIGH)), k.rotation.zero);
+    assert!(torque_off(&bus));
+}

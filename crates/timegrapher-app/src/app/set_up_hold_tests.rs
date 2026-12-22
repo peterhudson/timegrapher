@@ -623,6 +623,100 @@ fn all_clear_after_esc_in_set_up_turns_the_lent_stand_back_first() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
+/// Vernon 416: Esc while a test's stand turns back after Set Up closed,
+/// or after an All Clear, then All Clear: it finishes the turn back and
+/// only then resumes, the whole stretch one mask. Nothing resumes while
+/// the E-STOP holds it, and it isn't held for good.
+#[test]
+fn esc_as_the_stand_turns_back_waits_for_all_clear_and_finishes() {
+    for after_all_clear in [false, true] {
+        let log = Arc::new(Bus::default());
+        let cut = Arc::new(AtomicBool::new(false));
+        // The turn there; the turn back, which Esc cuts; then the turn
+        // back again, on the same port.
+        exclusive_opener(&log, vec![None, Some((Arc::clone(&cut), true))]);
+        let (mut app, _gone) = listening("set-up-esc-turning-back");
+        connected(&mut app);
+        let first = test_stand_turning(&mut app);
+        arrived(&mut app, "the first turn never arrived");
+        let ctx = egui::Context::default();
+        let pressed = heard(&app);
+        set_up_opened(&mut app, &ctx);
+        if after_all_clear {
+            press_esc(&mut app);
+        }
+        hear(&mut app, 2);
+        app.stands.setup = None;
+        app.set_up_hold_follow(&ctx);
+        if after_all_clear {
+            app.all_clear();
+        }
+        let turns = |n: usize| port_log(&log).iter().filter(|l| **l == first).count() == n;
+        wait("it never turned back", || turns(2));
+        press_esc(&mut app);
+        cut.store(true, Ordering::SeqCst);
+        wait("the turn back went on", || {
+            port_log(&log).last().is_some_and(|l| l == "stopped")
+        });
+        hear(&mut app, 3);
+        for _ in 0..20 {
+            app.set_up_hold_follow(&ctx);
+            app.follow_stand();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(turns(2) && app.held_here(), "held until All Clear");
+        assert_eq!(app.bench.take.masked, [], "nothing resumed");
+        let row = app.row_words(0).unwrap();
+        let name = guided::Test::new().this_stop().words_in(app.position_names);
+        assert_eq!(row.at, format!("Not yet at {name}"));
+        assert!(row.known, "read back by its bench");
+        app.all_clear();
+        assert!(app.held_here(), "held while it turns back");
+        wait("held for good after All Clear", || {
+            app.set_up_hold_follow(&ctx);
+            app.follow_stand();
+            !app.held_here()
+        });
+        assert!(turns(3), "the turn back finished: {:?}", port_log(&log));
+        assert_eq!(app.bench.take.masked, [(pressed, heard(&app) + 0.5)]);
+        app.bench.test.stand = None;
+        OPENER.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// Vernon 416: Esc just as the stand has turned back, before the frame
+/// that resumes it: nothing resumes until All Clear, and then at once.
+#[test]
+fn esc_as_the_stand_has_turned_back_waits_for_all_clear() {
+    let log = Arc::new(Bus::default());
+    let back = Arc::new(AtomicBool::new(false));
+    exclusive_opener(&log, vec![None, Some((Arc::clone(&back), false))]);
+    let (mut app, _gone) = listening("set-up-esc-turned-back");
+    connected(&mut app);
+    test_stand_turning(&mut app);
+    arrived(&mut app, "the first turn never arrived");
+    let ctx = egui::Context::default();
+    let pressed = heard(&app);
+    set_up_opened(&mut app, &ctx);
+    app.stands.setup = None;
+    app.set_up_hold_follow(&ctx);
+    assert!(app.stands.hold.is_some(), "turning back");
+    back.store(true, Ordering::SeqCst);
+    wait("it never turned back", || {
+        !app.bench_stands().iter().any(|s| s.returning())
+    });
+    press_esc(&mut app);
+    hear(&mut app, 2);
+    app.set_up_hold_follow(&ctx);
+    assert_eq!(app.bench.take.masked, [], "resumed while held");
+    app.all_clear();
+    app.set_up_hold_follow(&ctx);
+    assert!(!app.held_here());
+    assert_eq!(app.bench.take.masked, [(pressed, heard(&app) + 0.5)]);
+    app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// Vernon 388 on #3351: Set Up closed while its thread still has its end
 /// of the changed flag (finishing its last move, its port still open):
 /// the stand isn't released or opened again until that thread has ended.

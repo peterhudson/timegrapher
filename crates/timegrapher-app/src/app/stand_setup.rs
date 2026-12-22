@@ -272,7 +272,10 @@ fn run(
                 Answer::Done(s.go_to_seen(pose, &stop, &mut seen))
             }
             Ask::Copy(from) => Answer::Copied(s.copy_from(&from)),
-            Ask::Finish(names) => Answer::Finished(s.finish(StandLimits::REFERENCE, names)),
+            Ask::Finish(names) => {
+                let stop = Arc::clone(&stop);
+                Answer::Finished(s.finish_until(StandLimits::REFERENCE, names, stop))
+            }
             Ask::Outside => Answer::Outside(s.outside(&name)),
             Ask::BuiltDifferently => Answer::Done(s.built_differently()),
             Ask::Teach(p) => Answer::Done(s.teach(p)),
@@ -542,6 +545,14 @@ impl StandSetup {
         self.ask(Ask::Try(n), Busy::Trying(n));
     }
 
+    /// Yes, the Same Way: Finish, as the person asked, which the E-STOP
+    /// stops as it does any move.
+    pub(super) fn finish(&mut self, names: PositionNames) {
+        self.e_stopped = false;
+        self.stop.store(false, Ordering::Relaxed);
+        self.ask(Ask::Finish(names), Busy::Finishing);
+    }
+
     /// The person tapped picture `saw` for servo `n`.
     fn picked(&mut self, n: usize, saw: Saw) {
         let (Some(ids), Some(way)) = (self.servos, self.ways[n]) else {
@@ -736,7 +747,9 @@ impl TimegrapherApp {
     /// held; the sheet reads it back as Set Up closes (Hugh 200 on #3290).
     pub(super) fn set_up_held_stand(&mut self, ctx: &egui::Context, i: usize) {
         let refused = self.set_up_refused(i);
-        if refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
+        // Or one stopped as it turned back from the last Set Up.
+        let back = self.e_stop_holds(i) && self.set_up_turns_back(i);
+        if back || refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
             self.set_up_on(ctx, i, false);
         }
     }

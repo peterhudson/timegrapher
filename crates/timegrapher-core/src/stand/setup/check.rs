@@ -483,10 +483,23 @@ impl SetUp {
     /// gap, and bring the stand back to 6 Down. Refused, with nothing kept,
     /// when the limits can't be kept or a servo now lies outside them.
     /// Gives the reach check's words for what the limits miss.
-    pub fn finish(
+    #[cfg(test)]
+    pub(crate) fn finish(
         &mut self,
         limits: StandLimits,
         names: PositionNames,
+    ) -> Result<Vec<String>, String> {
+        self.finish_until(limits, names, Arc::default())
+    }
+
+    /// [`SetUp::finish`]. Set `stop` and the stand stops on its way to
+    /// 6 Down, torque off, and turns no further: the limits stay kept, and
+    /// Finish asked again brings it there.
+    pub fn finish_until(
+        &mut self,
+        limits: StandLimits,
+        names: PositionNames,
+        stop: Arc<AtomicBool>,
     ) -> Result<Vec<String>, String> {
         let missed = reach(&limits, names)?;
         let s = self.roles_kept()?;
@@ -518,11 +531,22 @@ impl SetUp {
             rotation_deg: None,
         };
         self.bench.centre(s.tilt.bus_id)?;
-        self.bench.move_to(level, Some(s.tilt.bus_id))?;
+        self.finish_move(level, s.tilt.bus_id, &stop)?;
         self.bench.centre(s.rotation.bus_id)?;
-        self.bench
-            .move_to(Target::Position(REST.code()), Some(s.rotation.bus_id))?;
+        self.finish_move(Target::Position(REST.code()), s.rotation.bus_id, &stop)?;
         Ok(missed)
+    }
+
+    /// One of Finish's moves, ended part way once `stop` is set. One that
+    /// fails loses the app's track of the stand, as any turn does.
+    fn finish_move(&mut self, to: Target, id: u8, stop: &Arc<AtomicBool>) -> Result<(), String> {
+        self.bench.controller().stop_on(Some(Arc::clone(stop)));
+        let moved = self.bench.move_to(to, Some(id));
+        self.bench.controller().stop_on(None);
+        if moved.is_err() {
+            crate::stand::turn::forget(&self.id);
+        }
+        moved.map(|_| ())
     }
 
     /// The other stands kept on this computer that are set up, for

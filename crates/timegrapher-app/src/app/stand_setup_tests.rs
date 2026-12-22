@@ -493,6 +493,31 @@ fn after_the_e_stop_which_motor_waits_and_picks_go_on() {
     assert!(!s.stop.load(Ordering::Relaxed), "the turn can move");
 }
 
+/// Vernon 416: the E-STOP pressed while Yes, the Same Way finishes stops
+/// that move too: Set Up stays open, says why, and Yes pressed again,
+/// the person's own move, isn't stopped by the press before it.
+#[test]
+fn the_e_stop_stops_finish_and_yes_goes_on() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, asked, answer) = at_match();
+    s.step = Step::TryIt(setup::TRY_MOVES);
+    s.finish(PositionNames::HourDown);
+    assert_eq!(asks(&asked), vec![Ask::Finish(PositionNames::HourDown)]);
+    assert!(!s.stop.load(Ordering::Relaxed), "the move can start");
+    app.stands.setup = Some(s);
+    app.e_stop();
+    let mut s = app.stands.setup.take().unwrap();
+    assert!(s.stop.load(Ordering::Relaxed), "stopped");
+    let why = "servo on bus ID 1 was stopped before it arrived";
+    answer.send(Answer::Finished(Err(why.into()))).unwrap();
+    s.poll();
+    assert_eq!((s.busy, s.finished.clone()), (None, None));
+    assert!(s.fault.as_ref().is_some_and(|f| f.contains("stopped")));
+    s.finish(PositionNames::HourDown);
+    assert_eq!(asks(&asked), vec![Ask::Finish(PositionNames::HourDown)]);
+    assert!(!s.stop.load(Ordering::Relaxed) && !s.e_stopped);
+}
+
 #[test]
 fn space_stops_a_held_jog() {
     let ctx = themed();

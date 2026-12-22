@@ -50,6 +50,11 @@ impl TimegrapherApp {
         (self.stands.hold.as_ref()).is_some_and(|h| h.station == i)
     }
 
+    /// Whether station `i`'s stand turns back after Set Up closed.
+    pub(super) fn set_up_turns_back(&self, i: usize) -> bool {
+        (self.stands.hold.as_ref()).is_some_and(|h| h.station == i && h.back.is_some())
+    }
+
     /// The E-STOP while Set Up waits for a stand to be lent: it doesn't
     /// open, so it moves nothing after (#3416). All Clear takes a stand
     /// already lent back.
@@ -126,6 +131,11 @@ impl TimegrapherApp {
                 .unwrap_or(false)
         };
         let repaint = Duration::from_millis(50);
+        // Esc while it turned back: the turn waits for All Clear, which
+        // lets it finish ([`Self::all_clear_after_set_up`]).
+        if back.is_some() && self.e_stop_holds(i) {
+            return;
+        }
         if let Some(at_match) = opening {
             if on_bench(self, &mut |a| a.bench_stands().iter().any(|s| !s.lent())) {
                 return ctx.request_repaint_after(repaint);
@@ -183,14 +193,24 @@ impl TimegrapherApp {
 
     /// All Clear for station `i`, whose stand was lent to Set Up while
     /// the E-STOP held it: it turns back before it resumes, as after Set
-    /// Up. False when it wasn't lent, or another stand is held for Set Up.
+    /// Up. So does one the E-STOP stopped as it turned back. False when it
+    /// wasn't lent, or another stand is held for Set Up.
     pub(super) fn all_clear_after_set_up(&mut self, i: usize) -> bool {
-        if self.stands.hold.is_some() {
+        let stopped = self.set_up_turns_back(i);
+        if self.stands.hold.is_some() && !stopped {
             return false;
         }
         let Some(b) = self.bench_index_of(i) else {
+            // Its bench listens no more: nothing waits for the turn back.
+            if stopped {
+                self.stands.hold = None;
+            }
             return false;
         };
+        if stopped {
+            self.with_bench(b, |a| a.release_bench());
+            return true;
+        }
         let lent = self.with_bench(b, |a| a.bench_stands().iter().any(|s| s.lent()));
         if lent != Some(true) {
             return false;

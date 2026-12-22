@@ -426,6 +426,17 @@ fn a_tests_stand_plugged_in_again_is_read_on_a_fresh_port() {
     UNPLUGGED.with(|u| u.set(false));
     app.e_stop.as_mut().unwrap().listed = None;
     wait("never read again", || words(&mut app).known);
+    // Unplugged again at the next press: the read before it says nothing
+    // of where the stand is now (Vernon 416).
+    open_reads(Some("the port is gone again"));
+    UNPLUGGED.with(|u| u.set(true));
+    press_esc(&mut app);
+    assert!(app.bench_stands().iter().all(|s| s.lent()));
+    wait("never read since the press", || {
+        let w = words(&mut app);
+        assert!(!w.known, "known from before the press: {w:?}");
+        w.unplugged
+    });
     app.bench.test.stand = None;
 }
 

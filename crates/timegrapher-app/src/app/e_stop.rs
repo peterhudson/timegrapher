@@ -25,6 +25,7 @@
 //! time back is the next step of #3285; this one starts the position's
 //! settle and measure again.
 
+use super::set_up_hold::SetUpHold;
 use super::stand_turn::{HeldAt, TestStand};
 use super::*;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -427,10 +428,8 @@ impl TimegrapherApp {
     /// bench's that has its port open; or none, as Set Up had its port,
     /// or nothing has it open: it is read back on its own.
     fn bench_reads(&mut self) -> Option<Option<Result<(), String>>> {
-        let at = self.bench_held_at().map(|h| h.read);
         let open = self.bench_stands().iter().any(|s| !s.lent());
-        // One lent is read again as it is taken back and turns.
-        (open || at == Some(Ok(()))).then_some(at)
+        open.then(|| self.bench_held_at().map(|h| h.read))
     }
 
     /// A stand opened for this bench's test, run or plan: while Set Up
@@ -621,9 +620,11 @@ impl TimegrapherApp {
         if list {
             e.listed = Some(Instant::now());
         }
-        // One port, one user: Set Up, Find or a look may have it.
+        // One port, one user: Set Up, Find or a look may have it. Not a
+        // stand turning back after Set Up: its own bench reads it.
+        let turns_back = |h: &SetUpHold| self.set_up_turns_back(h.station);
         let busy = set_up
-            || self.stands.hold.is_some()
+            || (self.stands.hold.as_ref()).is_some_and(|h| !turns_back(h))
             || self.stands.find.running()
             || self.stands.finding.is_some();
         let names = self.position_names;
@@ -713,7 +714,7 @@ impl TimegrapherApp {
 
     /// Row `row`'s words, from what station's bench does and where its
     /// stand was read back.
-    fn row_words(&mut self, row: usize) -> Option<RowWords> {
+    pub(super) fn row_words(&mut self, row: usize) -> Option<RowWords> {
         let names = self.position_names;
         let e = self.e_stop.as_ref()?;
         let r = e.rows.get(row)?;
@@ -742,6 +743,9 @@ impl TimegrapherApp {
                     // A test begun while held, at the position the card
                     // already shows (#3458).
                     (None, Some(to)) if !began && *to == here => not_yet_at(to),
+                    // Stopped as it turned back after Set Up, to where it
+                    // was before it.
+                    (Some(from), Some(to)) if from == *to => not_yet_at(to),
                     (from, Some(to)) => between(from.as_deref().unwrap_or(&here), to),
                     (from, None) => from.unwrap_or(here),
                 };
