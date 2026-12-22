@@ -29,7 +29,7 @@
 use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -724,11 +724,14 @@ fn run_port(
 /// was last asked: from launch (nothing in the app knows where a stand
 /// is until it turns, Vernon 360 on #3290), or since a turn failed, was
 /// stopped part way, or a pick found it unplugged or not set up. A turn
-/// that arrives, or Set Up finished, makes it known.
+/// that arrives, or Set Up finished, makes it known. And how many turns
+/// have ended, so the Stand pane reads again after a turn it wasn't drawn
+/// for (#3384).
 #[derive(Debug)]
 pub(crate) struct Motion {
     pub(crate) moving: AtomicBool,
     pub(crate) lost: AtomicBool,
+    turns: AtomicUsize,
 }
 
 impl Default for Motion {
@@ -736,6 +739,7 @@ impl Default for Motion {
         Motion {
             moving: AtomicBool::new(false),
             lost: AtomicBool::new(true),
+            turns: AtomicUsize::new(0),
         }
     }
 }
@@ -753,9 +757,15 @@ impl Motion {
         self.lost.store(lost, Ordering::Relaxed);
     }
 
+    /// How many turns have ended since the app started.
+    pub(crate) fn turns(&self) -> usize {
+        self.turns.load(Ordering::Relaxed)
+    }
+
     /// A turn ended: there (`arrived`), or not known where.
-    fn ended(&self, arrived: bool) {
+    pub(super) fn ended(&self, arrived: bool) {
         self.set_lost(!arrived);
+        self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
     }
 }
@@ -1206,7 +1216,7 @@ impl TimegrapherApp {
     /// turn.
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
         if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
-            test.pause(now);
+            test.reading_refused(now);
         }
         self.stand_failed(why);
     }
@@ -1230,9 +1240,9 @@ impl TimegrapherApp {
     /// The stand couldn't be opened or failed to turn the watch: its torque
     /// is off, nothing more moves, and the test stops, saying why (Hugh
     /// 179 on #3146): nobody turns a watch held in the stand by hand.
-    /// Before a position is measured it stops before it began and keeps
-    /// nothing; after, it ends as Stop Test ends it, keeping the positions
-    /// measured. Under a plan, the plan stops it, saying why.
+    /// Before a position is measured whole it keeps nothing, and says it
+    /// stopped before it began only where nothing was measured; after, it
+    /// ends as Stop Test ends it, keeping the positions measured. Under a plan, the plan stops it, saying why.
     fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {
@@ -1252,8 +1262,12 @@ impl TimegrapherApp {
         if why == LISTENING_STOPPED {
             return self.stop_test();
         }
+        // Nothing is kept before a position is measured whole; only a test
+        // that measured nothing stopped before it began (Hugh 211 on
+        // #3357).
         if test.stretches().is_empty() {
-            return self.stopped_before_begun(name, &why);
+            let measured = test.measured_any();
+            return self.stopped_before_begun(name, &why, measured);
         }
         self.stop_test();
         self.error(format!(

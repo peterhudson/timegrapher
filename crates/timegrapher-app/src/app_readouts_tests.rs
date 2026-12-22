@@ -1154,10 +1154,9 @@ fn a_recent_gap_in_the_sound_kept_shows_none() {
 /// seconds it kept gives the same (Reading Card Sparklines).
 #[test]
 fn a_cards_sparkline_is_its_figure_over_the_last_minute() {
-    let ctx = themed();
     let app = synthetic(90.0, 20.0);
     let r = app.reading().expect("a reading");
-    let pts = app.spark_trend(&ctx, &r);
+    let pts = app.spark_trend(&r);
     let last = pts.last().expect("points");
     assert_eq!(last.t, r.time_s);
     assert_eq!(last.rate_s_per_day, r.rate_s_per_day);
@@ -1171,7 +1170,7 @@ fn a_cards_sparkline_is_its_figure_over_the_last_minute() {
     assert!(rates.len() > 40, "{rates:?}");
     assert!(rates.iter().all(|v| (v - 20.0).abs() < 2.0), "{rates:?}");
     // Read again, the kept seconds give the same points.
-    assert_eq!(app.spark_trend(&ctx, &r), pts);
+    assert_eq!(app.spark_trend(&r), pts);
 }
 
 /// With the strip's newest edge in a masked stretch, the Scope says

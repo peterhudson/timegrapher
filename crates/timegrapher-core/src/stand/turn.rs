@@ -81,8 +81,22 @@ fn confirmed_stands() -> MutexGuard<'static, Vec<StandId>> {
     CONFIRMED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the person has said stand `id` matches its drawing since the
+/// app last lost track of it ([`Turner::confirmed`]).
+pub(crate) fn confirmed(id: &StandId) -> bool {
+    confirmed_stands().contains(id)
+}
+
+/// The person has said stand `id` matches its drawing.
+pub(crate) fn confirm(id: &StandId) {
+    let mut c = confirmed_stands();
+    if !c.contains(id) {
+        c.push(id.clone());
+    }
+}
+
 /// The app has lost track of stand `id`: it asks again before it moves.
-fn forget(id: &StandId) {
+pub(crate) fn forget(id: &StandId) {
     confirmed_stands().retain(|c| c != id);
 }
 
@@ -476,7 +490,7 @@ impl Turner {
         let (_, store, unreadable) = load_store();
         let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;
         let mut bench = Bench::open(Some(&info.port))?;
-        bench.controller().stop_on(stop);
+        bench.controller().stop_on(Some(stop));
         Ok(Turner {
             names,
             id: Some(id.clone()),
@@ -503,10 +517,7 @@ impl Turner {
     /// running free: it turns from now until the app loses track of it.
     pub fn confirm(&mut self) {
         if let Some(id) = &self.id {
-            let mut c = confirmed_stands();
-            if !c.contains(id) {
-                c.push(id.clone());
-            }
+            confirm(id);
         }
     }
 
