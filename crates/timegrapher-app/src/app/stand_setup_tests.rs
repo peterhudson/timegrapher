@@ -442,6 +442,57 @@ fn after_the_e_stop_set_up_moves_nothing_by_itself() {
     assert!(!seen.iter().any(|t| t == stopped), "{seen:?}");
 }
 
+/// Vernon 404 on #3386: the E-STOP pressed as Set Up opens the stand's
+/// controller, or before a twin's copy fails, leaves Which Motor waiting
+/// at the first motor, with no move until Move It Again. And picks made
+/// after an E-STOP are the person's own: the turn to 6 Down follows them
+/// as usual.
+#[test]
+fn after_the_e_stop_which_motor_waits_and_picks_go_on() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let e_stopped = |app: &mut TimegrapherApp, s: StandSetup| {
+        app.stands.setup = Some(s);
+        app.e_stop();
+        app.stands.setup.take().unwrap()
+    };
+    // Stopped while the controller opens.
+    let (s, asked, answer) = StandSetup::new("t".into());
+    assert_eq!(s.busy, Some(Busy::Opening));
+    let mut s = e_stopped(&mut app, s);
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::WhichMotor(0), None));
+    assert!(asks(&asked).is_empty(), "no Which Motor move");
+    s.move_again(0);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+
+    // Stopped while a twin's motors are copied, and the copy fails.
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.id = Some(sim_stand(1));
+    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!(asks(&asked), vec![Ask::Copy(sim_stand(2))]);
+    let mut s = e_stopped(&mut app, s);
+    answer.send(Answer::Copied(Err("no".into()))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::WhichMotor(0), None));
+    assert!(asks(&asked).is_empty(), "no Which Motor move");
+
+    // Stopped at Which Motor, then both pictures picked.
+    let (s, asked, answer) = opened();
+    let mut s = e_stopped(&mut app, s);
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampToward);
+    shown(&mut s, &answer, 1);
+    s.picked(1, Saw::Clockwise);
+    asks(&asked);
+    done(&mut s, &answer);
+    assert_eq!(asks(&asked), vec![Ask::ToDrawing], "6 Down first, as usual");
+    assert_eq!((s.step, s.busy), (Step::Match, Some(Busy::Turning)));
+    assert!(!s.stop.load(Ordering::Relaxed), "the turn can move");
+}
+
 #[test]
 fn space_stops_a_held_jog() {
     let ctx = themed();
