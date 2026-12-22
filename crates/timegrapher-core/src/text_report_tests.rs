@@ -236,7 +236,13 @@ fn the_note_covers_every_beat_error_figure_that_leaves_a_row_out() {
         f(Position::H3, 0.50, U),
         f(Position::CB, 0.90, D),
     ];
-    let text = positions_of(&Header::default(), &figures, None, &Position::ALL, &[]);
+    let text = positions_listed(
+        &Header::default(),
+        &figures,
+        None,
+        (&Position::ALL, &Position::ALL),
+        &[],
+    );
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let largest = "Largest beat error 0.70 ms in Crown Left (CL, 6H)";
     let note = "The Beat Error figures across positions use only the 3 positions read \
@@ -323,7 +329,13 @@ fn a_positions_figures_and_the_largest_carry_their_pms() {
         f(Position::CH, 4.0, 0.20, FigureSes::NONE),
         f(Position::H6, -2.0, 0.70, pms),
     ];
-    let text = positions_of(&Header::default(), &figures, None, &Position::ALL, &[]);
+    let text = positions_listed(
+        &Header::default(),
+        &figures,
+        None,
+        (&Position::ALL, &Position::ALL),
+        &[],
+    );
     let row = |name: &str| {
         text.lines()
             .find(|l| l.starts_with(name))
