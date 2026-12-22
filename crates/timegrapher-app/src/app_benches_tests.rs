@@ -152,7 +152,9 @@ fn a_take_recorded_on_a_bench_not_on_show_is_busy() {
     assert_eq!(ends, Some(false));
     assert_eq!(
         busy,
-        [0, 1].map(|_| Some(crate::take_note::RECORDING.to_string()))
+        [0, 1].map(|_| Some(
+            "Station 2 is still recording this take. Press Stop there first.".to_string()
+        ))
     );
     assert!(
         moving.is_some_and(|m| m.contains("being recorded")),
@@ -185,7 +187,7 @@ fn no_question_is_asked_about_a_take_recorded_on_a_bench_not_on_show() {
     let stopped = [Delete(take.clone()), KeepAnalysis(take.clone())].map(|a| ask(&mut app, a));
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
-    let why = Some(crate::take_note::RECORDING.to_string());
+    let why = Some("Station 2 is still recording this take. Press Stop there first.".to_string());
     assert_eq!(recording, [(false, why.clone()), (false, why)]);
     assert_eq!(stopped, [(true, None), (true, None)]);
 }

@@ -789,21 +789,30 @@ impl TimegrapherApp {
     /// for any bench ([`Self::bench_take_busy`]): a take recorded on a
     /// bench not on show is as busy (#1862).
     pub(super) fn take_refusal(&mut self, take: &Path, keep: bool) -> Option<Busy> {
-        self.any_bench(|a| a.bench_take_busy(take, keep))
+        let shown = self.shown_station();
+        self.any_bench(|a| a.bench_take_busy(take, keep, shown))
     }
 
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
     /// as its analysis) for the bench, if it can't: it is being recorded
     /// or read, or its analysis is being kept. A stopped session saved
-    /// into it is let go of first, by [`Self::answer_take_ask`].
-    fn bench_take_busy(&self, take: &Path, keep: bool) -> Option<Busy> {
+    /// into it is let go of first, by [`Self::answer_take_ask`]. Recorded
+    /// on a station other than the one `shown`, it names the station whose
+    /// Stop ends it (Hugh 211 on #3441).
+    fn bench_take_busy(&self, take: &Path, keep: bool, shown: Option<usize>) -> Option<Busy> {
         let inside = |p: &Path| p.starts_with(take);
         // Only the person ends these: a move waiting for them is dropped.
         let person = |why: String| Some(Busy { why, ends: false });
         // These end by themselves: a move waits for them.
         let ends = |why: String| Some(Busy { why, ends: true });
         if self.running() && self.bench.session.saved_to().is_some_and(inside) {
-            return person(crate::take_note::RECORDING.into());
+            return person(match self.shown_station() == shown {
+                true => crate::take_note::RECORDING.into(),
+                false => format!(
+                    "{} is still recording this take. Press Stop there first.",
+                    self.station_title(self.bench.station)
+                ),
+            });
         }
         if self.playing_in(take) {
             return person("This take is being played. Press Stop first.".into());

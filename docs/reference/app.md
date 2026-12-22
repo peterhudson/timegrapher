@@ -591,8 +591,9 @@ Linux),
 first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only…, Move to
 Another Watch and Delete… are greyed out on the take the Bench is
-recording into; on one another bench is recording, or one being played,
-the status bar says to press Stop first, with no question asked (#2870).
+recording into. On one another station is recording, the status bar
+names the station to press Stop on, and on one being played says to
+press Stop first, with no question asked (#2870).
 **Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level
