@@ -1,5 +1,5 @@
-//! A faint sound before the unlock is never read as it (#1704, #1707,
-//! #1788), and healthy sides that differ are kept (#1709).
+//! A faint sound before the unlock gives no figure (#1704, #1707, #1788),
+//! and healthy sides that differ are kept (#1709).
 
 use super::*;
 use crate::escapement::Escapement;
@@ -10,13 +10,15 @@ type Sound = (f64, f64, f32);
 const LIFT: f64 = 53.0;
 const OSC_S: f64 = 0.25;
 
-/// 2 s windows over 30 s of a 28,800 bph watch at a 53° lift, as the stream
-/// reads them (one chunk, screened for a Swiss lever): each beat's `sounds`
-/// for its side (0 Tick, 1 Tock) and window, and its drop at 1, over a
-/// floor of 0.016 ± 0.002 of seeded noise. The envelope and the generator
-/// are #1704's and #1707's, fixed there before their one run.
-fn windows(seed: u64, sounds: impl Fn(usize, usize) -> Vec<Sound>) -> Vec<AmplitudeWindow> {
-    let (fs, period, secs) = (48_000.0, OSC_S / 2.0, 30.0);
+const FS: f64 = 48_000.0;
+const SECS: f64 = 30.0;
+
+/// The envelope and beats of 30 s of a 28,800 bph watch: each beat's
+/// `sounds` for its side (0 Tick, 1 Tock) and 2 s window, and its drop at
+/// 1, over a floor of 0.016 ± 0.002 of seeded noise. The envelope and the
+/// generator are #1704's and #1707's, fixed there before their one run.
+fn watch(seed: u64, sounds: impl Fn(usize, usize) -> Vec<Sound>) -> (Vec<f32>, Vec<Beat>) {
+    let (fs, period, secs) = (FS, OSC_S / 2.0, SECS);
     let mut state = seed;
     let mut env: Vec<f32> = (0..((secs + 0.5) * fs) as usize)
         .map(|_| {
@@ -40,16 +42,33 @@ fn windows(seed: u64, sounds: impl Fn(usize, usize) -> Vec<Sound>) -> Vec<Amplit
             quality: 1.0,
         });
     }
+    (env, beats)
+}
+
+/// [`watch`]'s 2 s windows at a 53° lift, as the stream reads them for
+/// `escapement`: one chunk, screened.
+fn windows_for(
+    escapement: Escapement,
+    seed: u64,
+    sounds: impl Fn(usize, usize) -> Vec<Sound>,
+) -> Vec<AmplitudeWindow> {
+    let (env, beats) = watch(seed, sounds);
     let cfg = AmplitudeConfig {
         lift_deg: LIFT,
+        escapement,
         ..Default::default()
     };
-    let span = (2.0, 0.0, secs - 0.5);
-    let mut w = windows_between_at(&env, fs, &beats, [OSC_S; 2], span, &cfg);
+    let span = (2.0, 0.0, SECS - 0.5);
+    let mut w = windows_between_at(&env, FS, &beats, [OSC_S; 2], span, &cfg);
     withhold_faint_by_chunk(&mut w, |_| 0);
-    reject_side_outliers(&mut w, OUTLIER_SPAN_S, Escapement::SwissLever);
+    reject_side_outliers(&mut w, OUTLIER_SPAN_S, escapement);
     assert!(w.len() >= 13, "{} windows", w.len());
     w
+}
+
+/// [`windows_for`] a Swiss lever.
+fn windows(seed: u64, sounds: impl Fn(usize, usize) -> Vec<Sound>) -> Vec<AmplitudeWindow> {
+    windows_for(Escapement::SwissLever, seed, sounds)
 }
 
 /// A sound 0.3 ms long starting `ms` before the drop.
@@ -71,6 +90,33 @@ fn bumped(side: usize, bump: Sound) -> Vec<Sound> {
     s
 }
 
+/// Each side reads its unlock at `ms` before its drop, within 3°.
+fn both_read(w: &AmplitudeWindow, ms: [f64; 2]) {
+    for (a, ms) in [w.even_deg, w.odd_deg].into_iter().zip(ms) {
+        let want = amplitude_deg(ms / 1000.0, OSC_S, LIFT);
+        assert!(a.is_some_and(|a| (a - want).abs() < 3.0), "{ms} ms: {w:?}");
+    }
+    assert!(w.mean().is_some() && !w.side_misread(), "{w:?}");
+}
+
+/// Both sides are withheld whole: no amplitude, no edges kept to read
+/// again, no sound 1 for the chunk's median, and no unlock beat error.
+fn both_withheld(w: &AmplitudeWindow) {
+    assert_eq!(
+        (w.even_deg, w.odd_deg, w.mean()),
+        (None, None, None),
+        "{w:?}"
+    );
+    assert_eq!(edges_found(w), [None, None], "{w:?}");
+    assert_eq!([w.sound_1_of(0), w.sound_1_of(1)], [None, None], "{w:?}");
+    assert_eq!(
+        (w.outliers(), w.beat_error_unlock_ms),
+        ([None; 2], None),
+        "{w:?}"
+    );
+    assert!(w.side_misread(), "{w:?}");
+}
+
 /// The Tick reads its unlock 13 ms before the drop, within 3°, and the
 /// Tock is withheld whole: no amplitude, no edges kept to read again and no
 /// unlock beat error.
@@ -90,11 +136,19 @@ fn tock_withheld(w: &AmplitudeWindow) {
 /// it on the Tock alone, was read as the Tock's unlock: 129° against 163°
 /// and a 3.5 ms unlock beat error, their times' ratio (1.27) inside what a
 /// healthy watch shows. The unlock after it is five times as loud and lies
-/// where the Tick's does.
+/// where the Tick's does. Neither side is given: the same evidence fits
+/// either being wrong ([`an_unlock_lost_on_one_side_gives_neither_side`]),
+/// and the reason is that the sides disagree, not that no unlock was found.
 #[test]
 fn a_faint_bump_before_one_sides_unlock_is_not_read_as_it() {
-    for w in windows(1704, |side, _| bumped(side, (0.0165, 0.0145, 0.05))) {
-        tock_withheld(&w);
+    for on in [0, 1] {
+        let w = windows(1704, |side, _| {
+            bumped(usize::from(side == on), (0.0165, 0.0145, 0.05))
+        });
+        w.iter().for_each(both_withheld);
+        let refs: Vec<&AmplitudeWindow> = w.iter().collect();
+        let why = crate::session::window_figures(&refs, false).drop_why();
+        assert_eq!(why, crate::measure::DropWhy::SidesDisagree);
     }
 }
 
@@ -105,6 +159,61 @@ fn a_faint_bump_before_one_sides_unlock_is_not_read_as_it() {
 fn a_sound_already_up_where_the_search_starts_has_no_edge() {
     for w in windows(1703, |side, _| bumped(side, (0.0184, 0.016, 0.05))) {
         tock_withheld(&w);
+    }
+}
+
+/// #1704's setup in the Tick Tock Profile: the Tock has no unlock and no
+/// amplitude, and keeps its drop, its peak and sound 3.
+#[test]
+fn a_profile_keeps_the_drop_where_the_unlocks_rise_is_not_seen() {
+    let (env, beats) = watch(1703, |side, _| bumped(side, (0.0184, 0.016, 0.05)));
+    let cfg = AmplitudeConfig {
+        lift_deg: LIFT,
+        ..Default::default()
+    };
+    let w = UnlockWindow::SHORT;
+    let [tick, tock] = crate::profile::profiles(&env, FS, &beats, OSC_S, 0.0, 28.0, &cfg, w)
+        .map(|p| p.expect("a profile"));
+    assert!((tick.unlock_ms.unwrap() + 13.0).abs() < 0.1, "{tick:?}");
+    assert_eq!((tock.unlock_ms, tock.amplitude_deg), (None, None));
+    assert_eq!((tock.sound1_ms, tock.sound2_ms), (None, None));
+    for (a, b) in [
+        (tick.drop_ms, tock.drop_ms),
+        (tick.peak_ms, tock.peak_ms),
+        (tick.sound3_ms, tock.sound3_ms),
+    ] {
+        assert!((a.unwrap() - b.unwrap()).abs() < 0.05, "{a:?} {b:?}");
+    }
+}
+
+/// The unlock's rise is seen where only one of the two samples at the
+/// start of its search is over half its height: a sound that rises right
+/// there, and one that ends there before the unlock rises.
+#[test]
+fn an_unlock_that_rises_as_the_search_starts_is_seen() {
+    let quiet = (FLOOR_S * FS) as usize;
+    let origin = 960;
+    let read = |sounds: &[(usize, usize)]| {
+        let mut t = vec![0.0f32; 1200];
+        for &(from, to) in sounds {
+            t[from..to].fill(0.3);
+        }
+        t[origin..origin + 15].fill(1.0);
+        edges(&t, FS, origin, 0.02).expect("edges")
+    };
+    for (sounds, seen, rise) in [
+        (&[(quiet, quiet + 15)][..], true, quiet),
+        (&[(quiet - 1, quiet + 15)][..], false, quiet),
+        (
+            &[(quiet - 15, quiet), (quiet + 30, quiet + 45)][..],
+            true,
+            quiet + 30,
+        ),
+    ] {
+        let e = read(sounds);
+        assert_eq!(e.unlock_seen, seen, "{sounds:?}: {e:?}");
+        assert!((e.unlock - rise as f64).abs() <= 1.0, "{sounds:?}: {e:?}");
+        assert!((e.drop - origin as f64).abs() <= 1.0, "{sounds:?}: {e:?}");
     }
 }
 
@@ -155,29 +264,99 @@ fn sides_that_differ_are_kept_unless_the_unlock_is_faint() {
             s
         });
         for w in &w {
-            for (a, ms) in [w.even_deg, w.odd_deg].into_iter().zip(ms) {
-                let want = amplitude_deg(ms / 1000.0, OSC_S, LIFT);
-                assert!((a.unwrap() - want).abs() < 3.0, "{between}: {w:?}");
-            }
+            both_read(w, ms);
             assert!(w.beat_error_unlock_ms.is_some(), "{between}: {w:?}");
         }
     }
 }
 
-/// The other way it can happen: the Tock's faint unlock is lost and its
-/// loud impulse read for it, so the louder sound where the Tock's edge lies
-/// is the Tick's impulse too. Which side is wrong can't be told, and the
-/// window gives no beat error and no amplitude rather than 2.2 ms.
+/// A side at 13 ms whose unlock is faint, against one at `other` ms, and a
+/// louder sound at `at` ms on the first: the window is withheld only where
+/// the two lie over 15% apart and the louder sound where the other side
+/// unlocked, within 15% either way, stands over 1/0.28 times as high above
+/// the floor.
 #[test]
-fn an_unlock_lost_on_one_side_gives_no_beat_error() {
-    for w in windows(1790, |side, _| {
-        let impulse = sound(0.72 * 8.0, 0.26);
-        match side {
-            0 => vec![sound(8.0, 0.06), impulse],
-            _ => vec![impulse],
+fn a_faint_unlock_is_judged_by_a_louder_sound_at_the_other_sides() {
+    let faint = 0.06;
+    for (other, faint, louder, withheld) in [
+        // 10% apart, then 20%.
+        (11.8, faint, vec![sound(11.8, 0.28)], false),
+        (10.6, faint, vec![sound(10.6, 0.28)], true),
+        // The louder sound 10% before the other side's unlock, and after.
+        (10.0, faint, vec![sound(11.0, 0.28)], true),
+        (10.0, faint, vec![sound(9.0, 0.28)], true),
+        // Its impulse, well after the other side's unlock; and nothing
+        // there but the other side's own unlock.
+        (10.0, faint, vec![sound(7.0, 0.4)], false),
+        (10.0, faint, vec![], false),
+        // 0.285 as high over the floor of 0.016, 0.27 with it left on.
+        (10.0, 0.097, vec![sound(10.0, 0.3)], false),
+    ] {
+        for long in [0, 1] {
+            let w = windows(1791, |side, _| {
+                if side != long {
+                    return vec![sound(other, 0.28)];
+                }
+                let mut s = vec![sound(13.0, faint)];
+                s.extend(louder.clone());
+                s
+            });
+            let ms = if long == 0 {
+                [13.0, other]
+            } else {
+                [other, 13.0]
+            };
+            for w in &w {
+                match withheld {
+                    true => both_withheld(w),
+                    false => both_read(w, ms),
+                }
+            }
         }
-    }) {
-        assert_eq!((w.mean(), w.beat_error_unlock_ms), (None, None), "{w:?}");
+    }
+}
+
+/// A co-axial's sides end on different events, so where one unlocks says
+/// nothing about the other: sides 20% apart, the longer one faint with a
+/// louder sound at the other's place, are both kept.
+#[test]
+fn a_co_axials_sides_are_not_judged_by_each_other() {
+    let w = windows_for(Escapement::CoAxial, 1791, |side, _| match side {
+        0 => vec![sound(13.0, 0.06), sound(10.6, 0.28)],
+        _ => vec![sound(10.6, 0.28)],
+    });
+    for w in &w {
+        assert!(!w.side_misread() && w.found_both(), "{w:?}");
+        both_read(w, [13.0, 10.6]);
+    }
+}
+
+/// The other way it can happen: the Tock's faint unlock is lost in four
+/// windows and its loud impulse read for it, so the louder sound where the
+/// Tock's edge lies is the Tick's impulse too. Both sides are at 264°; the
+/// Tock would read 367° there. Which side is wrong can't be told, so
+/// neither is given (Norm's case on #3517).
+#[test]
+fn an_unlock_lost_on_one_side_gives_neither_side() {
+    let lost = |i: usize| (4..8).contains(&i);
+    let w = windows(1790, |side, i| {
+        let impulse = sound(0.72 * 8.0, 0.26);
+        if side == 1 && lost(i) {
+            return vec![impulse];
+        }
+        vec![sound(8.0, 0.06), impulse]
+    });
+    for (i, w) in w.iter().enumerate() {
+        if lost(i) {
+            assert_eq!(
+                (w.even_deg, w.odd_deg, w.mean()),
+                (None, None, None),
+                "{i}: {w:?}"
+            );
+            assert_eq!(w.beat_error_unlock_ms, None, "{i}: {w:?}");
+        } else {
+            both_read(w, [8.0, 8.0]);
+        }
     }
 }
 
@@ -193,12 +372,7 @@ fn sides_that_straddle_the_short_reach_are_both_read() {
             let w = windows(1709, |side, _| {
                 vec![sound(ms[side], unlock), sound(0.72 * ms[side], impulse)]
             });
-            for w in &w {
-                for (a, ms) in [w.even_deg, w.odd_deg].into_iter().zip(ms) {
-                    let want = amplitude_deg(ms / 1000.0, OSC_S, LIFT);
-                    assert!((a.unwrap() - want).abs() < 3.0, "{ms} ms: {w:?}");
-                }
-            }
+            w.iter().for_each(|w| both_read(w, ms));
         }
     }
 }

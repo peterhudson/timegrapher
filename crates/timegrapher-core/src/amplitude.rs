@@ -709,10 +709,9 @@ pub struct Extra {
     /// the right sound. It gives no amplitude at any lift, and is not
     /// culled over range. None for every other side.
     pub not_apart_ms: Culled,
-    /// The two sides' times disagreed because one side's unlock was read on
-    /// a faint sound before the real one ([`faint_before_unlock`], #1788).
-    /// That side is withheld with no edges, so [`Extra::sides_disagree`]
-    /// can't judge it; both give the drop the same reason
+    /// The two sides' times disagreed and one side read the wrong sound
+    /// ([`one_side_misread`], #1788). Both are withheld with no edges, so
+    /// [`Extra::sides_disagree`] can't judge them; both give the same reason
     /// ([`crate::measure::DropWhy::SidesDisagree`]).
     pub side_misread: bool,
 }
@@ -801,8 +800,8 @@ impl AmplitudeWindow {
         self.extra().sides_disagree
     }
 
-    /// Whether one side's unlock was read on a faint sound before the real
-    /// one, and withheld ([`Extra::side_misread`]).
+    /// Whether both sides were withheld as one of them read the wrong sound
+    /// ([`Extra::side_misread`]).
     pub fn side_misread(&self) -> bool {
         self.extra().side_misread
     }
@@ -1213,8 +1212,10 @@ pub fn windows_between_at(
             let t = [times[0].as_slice(), times[1].as_slice()];
             let osc = (osc_period_s, long_pre_s);
             sides = look_back(sides, env, fs, (t, guides), osc, cfg);
-        } else if let Some(k) = faint_before_unlock(&sides, env, fs, &times, long_pre_s) {
-            sides[k] = None;
+        } else if cfg.escapement.is_swiss_lever()
+            && one_side_misread(&sides, env, fs, &times, long_pre_s)
+        {
+            sides = [None, None];
             misread = true;
         }
         reads.push((start, lo..hi, sides, misread));
@@ -1487,57 +1488,62 @@ fn side_edges(
     })
 }
 
-/// The side of a window (0 even, 1 odd) whose unlock was read on a faint
-/// sound before the real one (#1707, #1788): the two sides' unlock-to-drop
-/// times lie further apart than [`SIDES_UNLOCK_AGREE_SHARE`], and on the
-/// side with the longer one, where the other side unlocked (within that
-/// share), stands a sound that what it read is under
-/// [`FAINT_SOUND_MAX_SHARE`] of. The balance swings the same arc each way,
-/// so the louder sound is where this side's unlock belongs, and what was
-/// read is too faint to be it: a mains buzz (8.3 ms apart) drifted through
-/// the Tock's search so for 24 s on a Submariner, 0.06 to 0.24 as loud as
-/// the unlock after it. The faint rule's own reference, the chunk's median,
-/// can't see that where the buzz is most of the chunk. The times alone
-/// can't tell it from a healthy watch whose sides differ
-/// ([`SIDES_DISAGREE_RATIO`]); the second sound can. That side is withheld,
-/// edges and sound 1 and all, and not timed again from the louder sound, as
-/// a late one is not ([`later_sound`]).
+/// Whether a window's two sides disagree because one of them was read on
+/// the wrong sound (#1707, #1788): their unlock-to-drop times lie further
+/// apart than [`SIDES_UNLOCK_AGREE_SHARE`], and on the side with the longer
+/// one, where the other side unlocked (within that share), stands a sound
+/// that what it read is under [`FAINT_SOUND_MAX_SHARE`] of. The balance
+/// swings the same arc each way, so both sides unlock at one time before the
+/// drop, and one of the two is wrong. Either the longer side read a faint
+/// sound before its unlock: a mains buzz (8.3 ms apart) drifted through the
+/// Tock's search so for 24 s on a Submariner, 0.06 to 0.24 as loud as the
+/// unlock after it. Or the shorter side lost a faint unlock and read its
+/// impulse. This can't tell which, so both are withheld, edges and sound 1
+/// and all, and neither is timed again: cull, never fill (Norm's ruling on
+/// #3517), as [`SIDES_DISAGREE_RATIO`] does where the times alone say so.
 ///
-/// Judged alike on a co-axial, whose sides differ by design: there the
-/// times alone say nothing, but what is withheld is still a sound under
-/// that share of one after it. A log kept for one escapement can so be read
-/// for the other ([`kept_for`]).
+/// The faint rule's own reference, the chunk's median, can't see the buzz
+/// where it is most of the chunk. Not [`EARLIER_SOUND_MIN`]'s half: a
+/// healthy unlock often stands at 0.25 to 0.5 of the impulse 1.5 ms after
+/// it (eta2824_holder_DU_30min).
 ///
-/// Not [`EARLIER_SOUND_MIN`]'s half: a healthy unlock often stands at 0.25
-/// to 0.5 of the impulse 1.5 ms after it, and where the other side's
-/// unlock was lost and its impulse read, that would withhold the side that
-/// was right (eta2824_holder_DU_30min). Under this share the two still look
-/// alike, and the window gives no mean amplitude and no unlock beat error
-/// either way.
-fn faint_before_unlock(
+/// Only on a Swiss lever: a co-axial's sides end on different events, so
+/// where one unlocks says nothing about the other. Read at the first read
+/// of the sound, so [`kept_for`] neither judges a window afresh for it nor
+/// brings one back.
+fn one_side_misread(
     sides: &[Option<SideEdges>; 2],
     env: &[f32],
     fs: f64,
     times: &[Vec<f64>; 2],
     long_pre_s: f64,
-) -> Option<usize> {
+) -> bool {
     let to_drop = |k: usize| {
         let (unlock, drop, _) = sides[k].as_ref()?.edges?;
-        Some(drop - unlock)
+        Some((drop - unlock, drop))
     };
-    let (e, o) = (to_drop(0)?, to_drop(1)?);
-    if sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE) {
-        return None;
+    let (Some(e), Some(o)) = (to_drop(0), to_drop(1)) else {
+        return false;
+    };
+    if sides_agree(e.0, o.0, 1.0, SIDES_UNLOCK_AGREE_SHARE) {
+        return false;
     }
-    let (k, other) = if e > o { (0, o) } else { (1, e) };
-    let side = sides[k].as_ref()?;
-    let tmpl = trimmed_template_from(env, fs, &times[k], long_pre_s)?;
+    let (k, drop, other) = if e.0 > o.0 {
+        (0, e.1, o.0)
+    } else {
+        (1, o.1, e.0)
+    };
+    let (Some(side), Some(tmpl)) = (
+        &sides[k],
+        trimmed_template_from(env, fs, &times[k], long_pre_s),
+    ) else {
+        return false;
+    };
     let t = moving_average(&tmpl, ((0.0002 * fs) as usize).max(1));
-    let drop_at = long_pre_s + side.edges?.1;
-    let at = |share: f64| ((drop_at - other * (1.0 + share)) * fs).max(0.0) as usize;
+    let at = |share: f64| ((long_pre_s + drop - other * (1.0 + share)) * fs).max(0.0) as usize;
     let (from, to) = (at(SIDES_UNLOCK_AGREE_SHARE), at(-SIDES_UNLOCK_AGREE_SHARE));
-    let (_, top) = crate::dsp::argmax(&t, from, to)?;
-    (side.sound_1 < FAINT_SOUND_MAX_SHARE * (top - floor_of(&t, fs))).then_some(k)
+    crate::dsp::argmax(&t, from, to)
+        .is_some_and(|(_, top)| side.sound_1 < FAINT_SOUND_MAX_SHARE * (top - floor_of(&t, fs)))
 }
 
 /// Seconds before the drop the look-back for an unlock before the search

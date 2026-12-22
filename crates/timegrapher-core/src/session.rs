@@ -821,8 +821,8 @@ pub fn window_figures(wins: &[&AmplitudeWindow], turned: bool) -> WindowFigures 
 
 /// Whether no window of `wins` gives an unlock beat error and more than
 /// half of those that found both sides' edges were withheld for their
-/// sides ([`WindowFigures::sides_disagree`]), or one of them for a faint
-/// sound read before its unlock ([`AmplitudeWindow::side_misread`]).
+/// sides ([`WindowFigures::sides_disagree`]), on their times or on the
+/// sounds they read ([`AmplitudeWindow::side_misread`]).
 fn sides_disagree_most(wins: &[&AmplitudeWindow]) -> bool {
     let count = |f: fn(&AmplitudeWindow) -> bool| wins.iter().filter(|w| f(w)).count();
     let misread = count(AmplitudeWindow::side_misread);
