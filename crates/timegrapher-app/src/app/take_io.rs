@@ -459,15 +459,7 @@ impl TimegrapherApp {
         }
         // An input still opening counts: its session is the one cleared.
         let listening = (self.running() && self.bench.session.mic()) || self.opening_input();
-        self.message = None;
-        self.stop();
-        // A failed close leaves files behind: say so, and don't start
-        // listening again over it.
-        let close_error = self
-            .bench
-            .session
-            .recording_fault()
-            .and_then(|_| self.message.clone());
+        let close_error = self.stop_to_let_go();
         self.take_thrown_away();
         self.bench.session.discard_recording();
         self.bench.session.clear();
@@ -1807,8 +1799,9 @@ impl TimegrapherApp {
     pub(super) fn analyse_whole(&mut self, path: &Path, carried: Option<WatchSetup>) -> bool {
         // The take still being recorded is closed first, to be read whole.
         let held = self.take_held().filter(|_| self.running());
+        let mut close_error = None;
         if held.is_some_and(|h| take_folder(path).is_ok_and(|p| p.starts_with(h))) {
-            self.stop();
+            close_error = self.stop_to_let_go();
         }
         // Refused before anything on show is stopped or changed (#3422).
         let take = match to_open(path) {
@@ -1818,9 +1811,13 @@ impl TimegrapherApp {
                 return false;
             }
         };
+        let close_error = close_error.or_else(|| self.stop_to_let_go());
         let outer = std::mem::replace(&mut self.bench.recording.opening, true);
         self.open_whole(take, carried);
         self.bench.recording.opening = outer;
+        if close_error.is_some() {
+            self.message = close_error;
+        }
         true
     }
 
@@ -1905,11 +1902,10 @@ impl TimegrapherApp {
         });
     }
 
-    /// Stop what is on show and clear what the take before marked, before
-    /// opening another. Masks carried with the settings (`carried`) come
-    /// back once it opens; they are returned.
+    /// Clear what the take before marked, before opening another. Masks
+    /// carried with the settings (`carried`) come back once it opens; they
+    /// are returned.
     fn clear_for_open(&mut self, carried: bool) -> Option<Vec<(f64, f64)>> {
-        self.stop();
         if self.bench.take.reread_with.is_none() {
             self.bench.take.carried_positions = None;
             // Nor are its saved positions the next take's, should that
@@ -2047,6 +2043,18 @@ impl TimegrapherApp {
         self.drop_opening();
         self.release_capture();
         self.bench.recording.batch = None;
+    }
+
+    /// [`Self::stop`] what is about to be let go. A failed close leaves
+    /// files behind: what it says is given back, to be shown once what
+    /// comes next is in place (#3522); none where the recording had failed
+    /// before, and said so then.
+    pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
+        let failed = |a: &Self| a.bench.session.recording_fault().is_some();
+        let before = failed(self);
+        self.message = None;
+        self.stop();
+        self.message.clone().filter(|_| !before && failed(self))
     }
 
     /// Cancel the opening under way: nothing is opened, and the window no
@@ -2667,7 +2675,11 @@ impl TimegrapherApp {
             Some(n) => format!("{n} {done}"),
             None => done.to_string(),
         };
-        self.info_msg(m);
+        // An error said as it opened stays until it is read (#3522).
+        match self.message {
+            Some((_, true)) => applog::info(&m),
+            _ => self.info_msg(m),
+        }
     }
 }
 

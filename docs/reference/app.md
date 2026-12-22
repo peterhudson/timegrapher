@@ -671,7 +671,9 @@ leaves the window empty, as at the start). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
-press Stop first, with no question asked (#2870).
+press Stop first, with no question asked (#2870). On one still being
+saved, Move To waits, saying "… moves to … once it is saved.", and Delete…
+changes nothing and says to wait (#3663).
 **Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level

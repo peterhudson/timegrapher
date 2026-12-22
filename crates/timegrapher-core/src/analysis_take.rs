@@ -301,7 +301,7 @@ pub fn plan_keep(
 }
 
 /// Where Keep Analysis Only writes the take `take` kept as its analysis,
-/// beside it, before [`crate::library::Library::replace_take`] puts it in
+/// beside it, before [`crate::library::Library::put_kept`] puts it in
 /// the take's place: a hidden folder the library's scan passes over.
 pub fn kept_beside(take: &Path) -> PathBuf {
     let name = take
@@ -315,7 +315,7 @@ pub fn kept_beside(take: &Path) -> PathBuf {
 /// ([`measure`], `progress` as there), and kept as its analysis alone in
 /// a new folder beside it ([`kept_beside`], any left from an earlier try
 /// cleared first, [`save`] writing it whole). Nothing of the take itself
-/// is touched: [`crate::library::Library::replace_take`] then puts the
+/// is touched: [`crate::library::Library::put_kept`] then puts the
 /// returned folder in its place, and only that deletes the sound.
 pub fn write_kept(
     take: &Path,
