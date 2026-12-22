@@ -294,6 +294,15 @@ pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>
 /// 18,288, whose neighbours are 18,000 and 19,800). A watch at 17,571 set
 /// to 18,000, guessed 17,280, is named 17,571 on every surface, never the
 /// guess it would read +1,370 s/d at.
+///
+/// The guess is not named where the beats themselves rule it out: they fall
+/// on every place of the set rate's and its rate over the lock is in
+/// reach. A watch at another rate skips places there, unless it beats a
+/// whole number of times to each of the set rate's beats (28,800 set to
+/// 14,400), so only a guess that does ([`beats_whole_times`]) stands. The
+/// guess is made once a lock, live from its first few seconds, which a
+/// stand's turn or a hand can fill: a 28,800 watch read right was named
+/// 21,600 for the whole take.
 pub fn disagrees_with(
     set: Option<u32>,
     (watch_heard, awaiting): (bool, bool),
@@ -303,7 +312,10 @@ pub fn disagrees_with(
     measured_bph: Option<f64>,
 ) -> Option<u32> {
     let set = set.filter(|_| watch_heard && !awaiting)?;
-    let off = lock_rate.is_some_and(|r| r.is_finite() && !crate::timing::in_standard_reach(r));
+    let in_reach = lock_rate
+        .filter(|r| r.is_finite())
+        .map(crate::timing::in_standard_reach);
+    let off = in_reach == Some(false);
     let beside = |m: u32| {
         guessed.is_none_or(|g| {
             let (low, high) = neighbours(m);
@@ -315,7 +327,22 @@ pub fn disagrees_with(
         .map(|b| b.round_ties_even() as u32)
         .filter(|&m| beside(m));
     let (below, above) = neighbours(set);
-    measured.or_else(|| guessed.filter(|&g| Some(g) != below && Some(g) != above))
+    let held = every_place && in_reach == Some(true);
+    measured.or_else(|| {
+        guessed
+            .filter(|&g| Some(g) != below && Some(g) != above)
+            .filter(|&g| !held || beats_whole_times(g, set))
+    })
+}
+
+/// Whether a watch at `bph` beats a whole number of times, 2 or more, to
+/// each beat of the rate `set`, to within
+/// [`crate::timing::in_standard_reach`]: only then does it fall on every
+/// place of a rate that is not its own.
+fn beats_whole_times(bph: u32, set: u32) -> bool {
+    let times = f64::from(bph) / f64::from(set);
+    let whole = times.round();
+    whole >= 2.0 && crate::timing::in_standard_reach((times / whole - 1.0) * 86_400.0)
 }
 
 #[cfg(test)]

@@ -1485,16 +1485,16 @@ fn a_stopped_takes_whole_take_and_sparklines_are_its_saved_takes() {
     // Sparklines read while it waits are not kept past it.
     stopped.set_average(10.0);
     let waiting = stopped.card_reading().expect("live reads while it waits");
-    let waited = format!("{:?}", stopped.spark_trend(&ctx, &waiting));
+    let waited = format!("{:?}", stopped.spark_trend(&waiting));
     stop_read_in(&mut stopped);
     let r = stopped.card_reading().expect("a reading");
-    let landed = format!("{:?}", stopped.spark_trend(&ctx, &r));
+    let landed = format!("{:?}", stopped.spark_trend(&r));
     assert_ne!(landed, waited, "the sparklines read live's, not the take's");
     stopped.set_average(60.0);
-    let _ = stopped.spark_trend(&ctx, &r);
+    let _ = stopped.spark_trend(&r);
     stopped.set_average(10.0);
     assert_eq!(
-        format!("{:?}", stopped.spark_trend(&ctx, &r)),
+        format!("{:?}", stopped.spark_trend(&r)),
         landed,
         "the sparklines kept from the wait"
     );
@@ -1511,7 +1511,7 @@ fn a_stopped_takes_whole_take_and_sparklines_are_its_saved_takes() {
         (
             card_bits(&r),
             format!("{:?} {:?}", whole.m, whole.span.to_bits()),
-            format!("{:?}", app.spark_trend(ctx, &r)),
+            format!("{:?}", app.spark_trend(&r)),
         )
     };
     let mut seen = vec![shown(&mut stopped, &ctx)];
