@@ -37,6 +37,7 @@ use timegrapher_core::stand::bench::{Details, ServoRow};
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{angle_words, Pose as StandPose};
 use timegrapher_core::stand::turn::Turner;
+use timegrapher_core::stand::PICK_TURNS_IT;
 use timegrapher_core::stop::Stop;
 
 /// Why the pane is greyed in the pane menus and the icon bar.
@@ -851,6 +852,32 @@ impl TimegrapherApp {
         at
     }
 
+    /// Whether the stand on show is listed and set up.
+    fn shown_stand_set_up(&self) -> bool {
+        let id = self.station().stand.as_ref();
+        id.and_then(|id| self.found_stand(id))
+            .is_some_and(|s| s.set_up)
+    }
+
+    /// Whether nobody knows the position of the stand on show, set up and
+    /// connected: until its first turn this run arrives, and since one
+    /// that stopped short, by itself or by the E-STOP (Hugh 211 on #3449).
+    fn stand_position_lost(&self, doing: Option<position_card::StandDoing>) -> bool {
+        use position_card::StandDoing;
+        let arrived = || {
+            let id = self.station().stand.as_ref();
+            id.and_then(|id| self.stands.motions.get(id))
+                .is_some_and(|m| !m.lost())
+        };
+        match doing {
+            Some(StandDoing::NotKnown) => self.shown_stand_set_up(),
+            Some(StandDoing::Turning | StandDoing::EStopped) => {
+                self.shown_stand_set_up() && !arrived()
+            }
+            _ => false,
+        }
+    }
+
     /// The pane's line under the position: how the stand holds.
     fn stand_pane_status(
         &self,
@@ -870,11 +897,9 @@ impl TimegrapherApp {
                 angle_words(p.tilt_deg)
             ),
             _ => {
-                let id = self.station().stand.as_ref();
-                match id
-                    .and_then(|id| self.found_stand(id))
-                    .is_some_and(|s| s.set_up)
-                {
+                let drawn = self.stands.pane_drawn.is_some();
+                match self.shown_stand_set_up() {
+                    true if drawn && self.position_editable() => PICK_TURNS_IT.to_string(),
                     true => NOT_TURNED.to_string(),
                     false => NOT_KNOWN.to_string(),
                 }
@@ -915,15 +940,13 @@ impl TimegrapherApp {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         let status = self.stand_pane_status(doing, pose);
-        // No position named where the card names none (Hugh 211 on #3449).
-        let name = (status != NOT_TURNED).then(|| {
-            self.shown_position()
-                .name_in(self.position_names)
-                .to_string()
-        });
+        let name = match self.stand_position_lost(doing) {
+            true => e_stop::NOT_KNOWN,
+            false => self.shown_position().name_in(self.position_names),
+        };
         let words = Words {
             title: format!("{}'s stand", self.station_title(self.bench.station)),
-            name,
+            name: name.to_string(),
             status,
             line: self.looks_different(self.bench.station),
         };
@@ -1020,10 +1043,9 @@ impl TimegrapherApp {
         let inside = (room.x - 2.0 * OVER_GAP).max(0.0);
         let line = lay(&words.line, body.clone(), pal.text_secondary, room.x);
         let name = [
-            (words.name.as_ref()).map(|n| lay(n, theme::semibold(24.0), pal.text, inside)),
-            Some(lay(&words.status, body.clone(), pal.text_secondary, inside)),
+            lay(&words.name, theme::semibold(24.0), pal.text, inside),
+            lay(&words.status, body.clone(), pal.text_secondary, inside),
         ];
-        let name: Vec<_> = name.into_iter().flatten().collect();
         let name_size = name.iter().fold(Vec2::ZERO, |s, g| {
             Vec2::new(s.x.max(g.size().x), s.y + g.size().y)
         });
@@ -1063,11 +1085,11 @@ impl TimegrapherApp {
     }
 }
 
-/// The pane's words: the station's stand, its position where it is known,
-/// how it holds, and what to do where the real one looks different.
+/// The pane's words: the station's stand, its position or "Not known", how
+/// it holds, and what to do where the real one looks different.
 struct Words {
     title: String,
-    name: Option<String>,
+    name: String,
     status: String,
     line: String,
 }
@@ -1079,10 +1101,8 @@ impl Words {
         let pal = theme::pal(ui);
         let top = ui.cursor().top();
         ui.label(RichText::new(&self.title).color(pal.text_secondary));
-        if let Some(n) = &self.name {
-            let big = RichText::new(n).font(theme::semibold(24.0));
-            ui.label(big.color(pal.text));
-        }
+        let big = RichText::new(&self.name).font(theme::semibold(24.0));
+        ui.label(big.color(pal.text));
         ui.label(RichText::new(&self.status).color(pal.text_secondary));
         if drawn {
             let line = RichText::new(&self.line).color(pal.text_secondary);

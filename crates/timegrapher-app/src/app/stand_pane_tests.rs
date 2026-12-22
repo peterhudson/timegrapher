@@ -339,6 +339,8 @@ fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
         texts.iter().any(|t| t == "Not known until it turns"),
         "{texts:?}"
     );
+    assert!(texts.iter().any(|t| t == "Not known"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Dial Up"), "{texts:?}");
     assert!(!texts.iter().any(|t| t == NOT_KNOWN), "{texts:?}");
     assert!(!texts.iter().any(|t| t.starts_with("Still")), "{texts:?}");
 }
@@ -1234,7 +1236,8 @@ fn turn_to(app: &mut TimegrapherApp, to: f64) {
 /// During a turn, before it ends, Details' values and the drawing follow
 /// the servos, whatever Read Every says, Details on the drawing or not;
 /// what changes sits on blue, which nothing did as it was first read. The
-/// drawing follows with Details off too (#3510).
+/// drawing follows with Details off too (#3510). The first turn of a run:
+/// the name is "Not known" until it arrives (Hugh 211 on #3449).
 #[test]
 fn details_and_the_drawing_follow_the_stand_as_it_turns() {
     DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
@@ -1255,6 +1258,7 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
             assert_eq!(lit_plates(&ctx, &out), 0, "{every:?}: lit as first read");
             wait();
         }
+        motion.set_lost(true);
         turn_to(&mut app, -80.0);
         let (mut angles, mut drawn, mut lit) = (Vec::new(), Vec::new(), 0);
         for _ in 0..2000 {
@@ -1263,6 +1267,8 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
                 break;
             }
             lit = lit.max(lit_plates(&ctx, &out));
+            let named = has(&texts, "Dial Down");
+            assert!(has(&texts, "Not known") && !named, "{texts:?}");
             let got = app.stands.details.got.as_ref();
             let pose = got.and_then(|(d, _)| d.as_ref().unwrap().pose());
             if let Some(p) = pose {
@@ -1274,6 +1280,8 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
             wait();
         }
         assert!(!motion.moving(), "{every:?}: the turn ended");
+        let (texts, _) = frame(&mut app, &ctx, Vec::new());
+        assert!(has(&texts, "Dial Down"), "arrived: {texts:?}");
         let on_the_way = |v: &mut Vec<f64>| {
             v.retain(|d| (-89.9..-80.1).contains(d));
             v.dedup();
@@ -1290,8 +1298,8 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
 }
 
 /// A turn that stops part way: the drawing stays at the last angles read,
-/// while the state line says the position isn't known and none is named,
-/// as the card's (#3510).
+/// under "Not known" and what a pick does, no position named; so too held
+/// by the E-STOP, its own line under the name (#3510, Hugh 211 on #3449).
 #[test]
 fn the_drawing_stays_where_a_turn_stalled() {
     let ctx = themed();
@@ -1317,8 +1325,19 @@ fn the_drawing_stays_where_a_turn_stalled() {
     let last = motion.live.last().unwrap().1.pose().unwrap();
     assert!((-85.0..0.0).contains(&last.rotation_deg), "{last:?}");
     assert_eq!(app.stands.pane_drawn.as_ref().map(|d| d.1), Some(last));
-    assert!(has(&texts, NOT_TURNED), "{texts:?}");
+    let pick = "Pick a position on the Current Position card to turn the stand there.";
+    assert!(has(&texts, "Not known") && has(&texts, pick), "{texts:?}");
     assert!(!has(&texts, "Dial Down"), "{texts:?}");
+    // Held by the E-STOP part way: the pick waits for All Clear.
+    app.e_stop();
+    let (texts, _) = frame(&mut app, &ctx, Vec::new());
+    assert!(app.stands.pane_drawn.is_some());
+    assert!(
+        has(&texts, "Not known") && has(&texts, "Held by E-STOP"),
+        "{texts:?}"
+    );
+    assert!(!has(&texts, pick), "{texts:?}");
+    app.all_clear();
     // Set Up moves it: those angles say nothing any more.
     motion.live.clear();
     frame(&mut app, &ctx, Vec::new());

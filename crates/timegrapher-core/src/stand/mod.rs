@@ -32,6 +32,11 @@
 // steps drops this allow.
 #![cfg_attr(not(test), allow(dead_code))]
 
+/// Under the name "Not known", where the stand is still drawn at the
+/// angles its servos last read: what a pick does (Hugh 211 on #3449).
+pub const PICK_TURNS_IT: &str =
+    "Pick a position on the Current Position card to turn the stand there.";
+
 pub mod bench;
 pub(crate) mod controller;
 pub(crate) mod feetech;
