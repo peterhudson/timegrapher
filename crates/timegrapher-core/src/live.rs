@@ -431,6 +431,10 @@ impl LiveReading {
 
 #[derive(Debug, Clone)]
 pub struct LiveAnalyzer {
+    /// The newest reading and the time averaged over (its bits), kept as
+    /// a window asks for it some twenty times a frame (#3494). Every
+    /// `pub` method that changes the analyzer drops it.
+    newest: std::sync::OnceLock<(u64, LiveReading)>,
     fs: f64,
     cfg: LiveConfig,
     /// The filter the beats are read through (#3015,
@@ -608,6 +612,7 @@ const RELOCK_S: f64 = 3.0;
 impl LiveAnalyzer {
     pub fn new(sample_rate: u32, cfg: LiveConfig) -> Self {
         LiveAnalyzer {
+            newest: Default::default(),
             fs: sample_rate as f64,
             bph: cfg.analysis.bph,
             found_bph: false,
@@ -780,6 +785,7 @@ impl LiveAnalyzer {
     /// Beats already kept are reused, so a longer span fills in as beats
     /// arrive and a shorter one applies on the next pass.
     pub fn set_profile_span(&mut self, seconds: f64) {
+        self.newest = Default::default();
         self.cfg.profile_s = seconds;
         self.in_shadow(|l| l.set_profile_span(seconds));
         self.in_view(|l| l.set_profile_span(seconds));
@@ -841,6 +847,7 @@ impl LiveAnalyzer {
     /// Forget the beats and the template, keeping the audio clock running
     /// (for a new watch or a new position).
     pub fn restart(&mut self) {
+        self.newest = Default::default();
         self.held = Default::default();
         self.start_again();
     }
@@ -891,6 +898,7 @@ impl LiveAnalyzer {
     /// reading the first chunk again, at this time, and the read as a
     /// file already landed.
     pub fn new_stretch(&mut self) {
+        self.newest = Default::default();
         self.in_held(LiveAnalyzer::new_stretch);
         let now = self.duration_s();
         self.in_shadow(|l| l.break_at(now));
@@ -1017,6 +1025,7 @@ impl LiveAnalyzer {
     /// jumps from the imported beat log. Distinct timestamps remain distinct;
     /// a position boundary is not evidence that a nearby jump is the same cut.
     pub fn set_breaks(&mut self, mut breaks: Vec<f64>) {
+        self.newest = Default::default();
         self.in_held(|l| l.set_breaks(breaks.clone()));
         self.in_view(|l| l.set_breaks(breaks.clone()));
         self.give_up_rebuild("breaks were set first");
@@ -1035,6 +1044,7 @@ impl LiveAnalyzer {
     /// overlapping ones are joined). The beats in them are kept, for the
     /// strip, but no reading uses them or reaches across one.
     pub fn set_masked(&mut self, spans: &[(f64, f64)]) {
+        self.newest = Default::default();
         let pairs: Vec<[f64; 2]> = spans.iter().map(|&(a, b)| [a, b]).collect();
         self.masked = crate::session::masked_spans(&pairs);
         self.in_shadow(|l| l.set_masked(spans));
@@ -1070,6 +1080,7 @@ impl LiveAnalyzer {
     /// buffer starts afresh, and the beats after the pause carry on in time
     /// after a gap (which the readings don't fit across).
     pub fn skip(&mut self, seconds: f64) {
+        self.newest = Default::default();
         let n = (seconds.max(0.0) * self.fs).round() as u64;
         self.let_go_held_at(self.total + n);
         self.in_held(|l| l.skip(seconds));
@@ -1101,6 +1112,7 @@ impl LiveAnalyzer {
     /// unless the beats are read at that rate already (or it is `None` and
     /// Auto found that rate). True when beats were heard and stand.
     pub fn set_bph(&mut self, bph: Option<u32>) -> bool {
+        self.newest = Default::default();
         let heard = self.bph.is_some();
         if bph != self.cfg.analysis.bph {
             let was = std::mem::replace(&mut self.cfg.analysis.bph, bph);
@@ -1137,6 +1149,10 @@ impl LiveAnalyzer {
     /// Say whether the lift angle is the calibre's and the sound card's
     /// clock is corrected: each unknown is a caveat.
     pub fn set_known(&mut self, lift_known: bool, clock_known: bool) {
+        // Said every frame, so the reading goes only where it changes.
+        if (self.cfg.analysis.lift_known, self.clock_known) != (lift_known, clock_known) {
+            self.newest = Default::default();
+        }
         self.cfg.analysis.lift_known = lift_known;
         self.clock_known = clock_known;
         self.in_shadow(|l| l.set_known(lift_known, clock_known));
@@ -1161,7 +1177,10 @@ impl LiveAnalyzer {
         match (&self.rate_clock, clock) {
             (Some(a), Some(b)) if same(a, b) => {}
             (None, None) => {}
-            _ => self.rate_clock = clock.cloned(),
+            _ => {
+                self.newest = Default::default();
+                self.rate_clock = clock.cloned();
+            }
         }
         self.in_shadow(|l| l.set_rate_clock(clock));
         self.in_view(|l| l.set_rate_clock(clock));
@@ -1179,6 +1198,7 @@ impl LiveAnalyzer {
 
     /// Change the lift angle: windows read again at it as a kept take's ([`amplitude::relift`]).
     pub fn set_lift(&mut self, lift_deg: f64) {
+        self.newest = Default::default();
         let old = self.cfg.analysis.amplitude.lift_deg;
         if lift_deg > 0.0 && lift_deg != old {
             if let Some(bph) = self.numbered_bph() {
@@ -1206,6 +1226,7 @@ impl LiveAnalyzer {
     /// change too, is the new escapement's. Nothing moves when it is the
     /// one already read for.
     pub fn set_escapement(&mut self, escapement: crate::escapement::Escapement) {
+        self.newest = Default::default();
         if escapement == self.cfg.analysis.amplitude.escapement {
             return;
         }
@@ -1218,6 +1239,7 @@ impl LiveAnalyzer {
 
     /// Keep up to `n` beats from now on, the oldest dropped beyond them.
     pub fn set_max_beats(&mut self, n: usize) {
+        self.newest = Default::default();
         self.cfg.max_beats = n;
         self.in_shadow(|l| l.set_max_beats(n));
         self.in_view(|l| l.set_max_beats(n));
@@ -1264,6 +1286,7 @@ impl LiveAnalyzer {
     }
 
     fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
+        self.newest = Default::default();
         let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
         if let Some(f) = &mut self.whine_finder {
             f.push(raw);
@@ -1942,6 +1965,7 @@ impl LiveAnalyzer {
     /// watch longest, not one a quiet stand's noise was locked on to
     /// after it (#2112, #2114).
     pub fn settle(&mut self) {
+        self.newest = Default::default();
         self.read_as_file_now();
         self.profiles_from_read();
         let w = self.cfg.analysis.amplitude_window_s;
@@ -1994,6 +2018,23 @@ impl LiveAnalyzer {
 
     /// Readings over the last `average_s` seconds of settled beats.
     pub fn reading(&self, average_s: f64) -> LiveReading {
+        let key = average_s.to_bits();
+        let (of, r) = (self.newest).get_or_init(|| (key, self.read_newest(average_s)));
+        if *of == key {
+            // Every test that reads twice looks for a change that kept it.
+            #[cfg(test)]
+            assert_eq!(
+                format!("{r:?}"),
+                format!("{:?}", self.read_newest(average_s)),
+                "a stale newest reading"
+            );
+            return r.clone();
+        }
+        self.read_newest(average_s)
+    }
+
+    /// [`Self::reading`], worked out.
+    fn read_newest(&self, average_s: f64) -> LiveReading {
         // Read as a file, to the end of the sound the newest read covered.
         if let Some(mut r) = self.reading_as_file(self.settled_to, f64::INFINITY, average_s) {
             if self.lock_off_standard(self.settled_to) {
@@ -2596,6 +2637,8 @@ pub use unheard::{heard_seconds, heard_spans, in_spans, unheard_spans};
 
 #[cfg(test)]
 mod jump_tests;
+#[cfg(test)]
+mod newest_tests;
 #[cfg(test)]
 mod silence_tests;
 
