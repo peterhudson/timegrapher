@@ -197,3 +197,21 @@ fn a_quiet_watch_is_never_named_at_twice_its_rate() {
         );
     }
 }
+
+/// Nor does a stretch of a quiet watch whose 10 s guess once named twice
+/// its rate (#2914): each names the watch's rate or none, wherever it
+/// starts.
+#[test]
+fn a_quiet_stretch_is_named_at_its_rate_or_none() {
+    for (bph, snr_db, seed) in [(21_600, 10.0, 2), (18_000, 11.0, 1), (21_600, 10.0, 3)] {
+        let a = watch(bph, snr_db, seed, 40.0);
+        for from in [0.0, 10.0, 20.0] {
+            let tag = format!("stretch-{bph}-{snr_db}-{seed}-{from}");
+            let r = locked(&a, (from, 40.0), &[], &tag);
+            assert!(
+                r.is_none() || r == Some(bph),
+                "{bph} bph at {snr_db} dB, seed {seed}, from {from} s: {r:?}"
+            );
+        }
+    }
+}

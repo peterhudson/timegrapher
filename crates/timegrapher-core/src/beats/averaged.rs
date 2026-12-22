@@ -1,0 +1,131 @@
+//! The beat rate guessed on evidence averaged over many oscillations
+//! ([`guess`]), so a watch quieter than the noise on any one is heard.
+
+use super::{GUESS_BEAT_ERROR_S, GUESS_SCORE_SHARE, STANDARD_BPH, STANDARD_REACH_S_PER_DAY};
+
+/// The longest lag evidence is averaged to, s: every whole oscillation up
+/// to it. Noise is not alike from one oscillation to the next and averages
+/// away, while a watch's beats add up. Tried at 1, 2, 4, 5 and 8 s on the
+/// synth watch at every standard rate, 6 to 20 dB: wrong guesses fall up
+/// to 4 s and no further.
+const REACH_S: f64 = 4.0;
+
+/// The step an oscillation is looked for in, and a beat's two intervals
+/// are split by, s, at the longest lag: a fraction of the 2 ms the sound
+/// is smoothed over.
+const STEP_S: f64 = 0.0005;
+
+/// The least evidence told from noise, as a share of the sound's own
+/// power, over [`super::GUESS_SPAN_S`] of sound. The best of any standard
+/// rate reached 0.015 on 230 stretches of white noise and of an empty
+/// stand; a 10 dB watch gives 0.021 and more.
+const CLEAR_SHARE: f64 = 0.02;
+
+/// The share of a rate's score at which twice it is the guess instead.
+/// Beats at one side only leave nothing half way between them, so twice
+/// their rate scores only noise there; a watch whose one side is much
+/// quieter scores there by its quieter side: 0.40 to 0.62 of its louder
+/// side's in a recorded run-down, which guessed 14,400 for 28,800
+/// (#2897). Lower, and noise doubles a quiet watch's rate. Rates not one
+/// twice the other share up to a third of their beats, so those keep
+/// [`GUESS_SCORE_SHARE`].
+const DOUBLE_SHARE: f64 = 0.4;
+
+/// The rate the autocorrelation `ac` of `n` samples at `fs` tells, its
+/// evidence averaged over the oscillations in [`REACH_S`]; none where
+/// - the evidence is not clear of noise ([`CLEAR_SHARE`]);
+/// - an oscillation at no standard rate has over twice the evidence, as
+///   for a watch off every one of them; or
+/// - the rates supported are not all subharmonics of one, as for two
+///   watches at once.
+pub(super) fn guess(ac: &[f64], n: usize, fs: f64) -> Option<u32> {
+    let span_s = n as f64 / fs;
+    // No further than half the sound, past which few beats overlap.
+    let sound = Averaged {
+        ac,
+        fs,
+        reach_s: REACH_S.min(span_s / 2.0),
+    };
+    let slowest = 7200.0 / f64::from(STANDARD_BPH[0]);
+    if sound.reach_s < slowest {
+        return None;
+    }
+    let scores = STANDARD_BPH.map(|b| (b, sound.score(7200.0 / f64::from(b))));
+    let top = scores.iter().map(|s| s.1).fold(0.0, f64::max);
+    // Noise averages down with the sound and the lags it is averaged over.
+    let less = (super::GUESS_SPAN_S * REACH_S / (span_s * sound.reach_s)).sqrt();
+    if top <= CLEAR_SHARE * less * ac[0] {
+        return None;
+    }
+    let fastest = 7200.0 / f64::from(STANDARD_BPH[STANDARD_BPH.len() - 1]);
+    if top < GUESS_SCORE_SHARE * sound.oscillation(fastest, slowest).1 {
+        return None;
+    }
+    let supported = |s: &&(u32, f64)| s.1 >= GUESS_SCORE_SHARE * top;
+    // Whether every rate supported is one of `bph`'s subharmonics.
+    let holds = |bph: u32| scores.iter().filter(supported).all(|s| bph % s.0 == 0);
+    let score = |bph: u32| scores.iter().find(|s| s.0 == bph).map_or(0.0, |s| s.1);
+    let mut guess = scores.iter().filter(supported).map(|s| s.0).max()?;
+    if !holds(guess) {
+        return None;
+    }
+    while holds(2 * guess) && score(2 * guess) >= DOUBLE_SHARE * score(guess) {
+        guess *= 2;
+    }
+    Some(guess)
+}
+
+/// An autocorrelation `ac` at `fs`, averaged over the whole oscillations
+/// in `reach_s`.
+struct Averaged<'a> {
+    ac: &'a [f64],
+    fs: f64,
+    reach_s: f64,
+}
+
+impl Averaged<'_> {
+    /// How many oscillations of `full` s are averaged.
+    fn turns(&self, full: f64) -> usize {
+        ((self.reach_s / full) as usize).max(1)
+    }
+
+    /// The mean at `lag` s past each oscillation of `full` s from the
+    /// `first`.
+    fn mean(&self, full: f64, first: usize, lag: f64) -> f64 {
+        let turns = self.turns(full);
+        let at = |i: usize| {
+            let t = (i as f64 * full + lag) * self.fs;
+            self.ac.get(t.round() as usize)
+        };
+        (first..first + turns).filter_map(at).sum::<f64>() / turns as f64
+    }
+
+    /// The oscillation between `from` and `to` s with the most evidence,
+    /// and its evidence.
+    fn oscillation(&self, from: f64, to: f64) -> (f64, f64) {
+        let (mut full, mut most) = (from, (from, f64::NEG_INFINITY));
+        while full <= to {
+            let v = self.mean(full, 1, 0.0);
+            if v > most.1 {
+                most = (full, v);
+            }
+            full += STEP_S / self.turns(full) as f64;
+        }
+        most
+    }
+
+    /// Evidence for a watch whose oscillation is `full` s, as far off it
+    /// as Auto reaches: for the oscillation and for the beat's two
+    /// alternating intervals, as [`super::alternating_score`] weighs them
+    /// on one oscillation.
+    fn score(&self, full: f64) -> f64 {
+        let off = STANDARD_REACH_S_PER_DAY / 86_400.0;
+        let (full, whole) = self.oscillation(full * (1.0 - off), full * (1.0 + off));
+        let half = |split: f64| self.mean(full, 0, full / 2.0 + split);
+        let pair = (0..=(GUESS_BEAT_ERROR_S / STEP_S) as i64)
+            .map(|i| i as f64 * STEP_S)
+            .map(|split| half(split).min(half(-split)))
+            .fold(f64::NEG_INFINITY, f64::max);
+        (2.0 * pair - half(0.0)).min(whole)
+    }
+}

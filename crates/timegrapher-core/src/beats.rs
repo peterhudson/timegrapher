@@ -14,6 +14,8 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex};
 
+#[path = "beats/averaged.rs"]
+mod averaged;
 #[path = "beats/slide.rs"]
 mod slide;
 pub(crate) use slide::Carried;
@@ -114,6 +116,10 @@ pub fn beats_on(dt_s: f64, beat_s: f64) -> i64 {
 /// mean, so a watch fading in as it is set down guesses its own rate
 /// (#2937).
 ///
+/// That is one oscillation's evidence, and noise often outscores a quiet
+/// watch in it. So the evidence averaged over many is asked first
+/// ([`averaged::guess`]), and this only where that tells no rate.
+///
 /// The 10 s looked at start where sound does ([`sound_onset`]), and hold
 /// no digital silence ([`guess_stretch`]): silence before a watch is
 /// placed holds no beat, and a rate with no beat energy behind it (a
@@ -140,6 +146,9 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
         *c = realfft::num_complex::Complex::new(c.norm_sqr(), 0.0);
     }
     inv.process(&mut spec, &mut buf).expect("ifft");
+    if let Some(bph) = averaged::guess(&buf, n, fs) {
+        return bph;
+    }
     let ac = |lag: f64| -> f64 {
         // Allow a little slack around the nominal lag for a fast or slow
         // watch, and for beat error, which moves the tick-to-toc lag by
@@ -2113,6 +2122,78 @@ mod tests {
             }
             let env = crate::dsp::envelope(&x, fs, &e);
             assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, 12 dB, 0.5 s fade");
+        }
+    }
+
+    /// The guess of 10.5 s of the synth watch of `c`.
+    fn guess_of(c: crate::synth::SynthConfig) -> u32 {
+        let c = crate::synth::SynthConfig {
+            duration_s: 10.5,
+            ..c
+        };
+        let x = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
+        let fs = f64::from(c.sample_rate);
+        guess_bph(
+            &crate::dsp::envelope(&x, fs, &crate::dsp::EnvelopeConfig::default()),
+            fs,
+        )
+    }
+
+    /// A quiet watch, 10 to 11 dB, guesses its own rate: each rate's
+    /// evidence is averaged over 4 s of oscillations ([`GUESS_FOLD_S`]).
+    /// On one oscillation the noise outscored the watch, and most of
+    /// these guessed another rate, 43,200 for a 21,600 watch among them
+    /// (#2902, #2907, #2914).
+    #[test]
+    fn a_quiet_watch_guesses_its_own_rate() {
+        for bph in [18_000, 21_600, 28_800, 36_000] {
+            for (snr_db, seed) in [(10.0, 1), (10.0, 2), (10.0, 3), (11.0, 4), (11.0, 5)] {
+                let c = crate::synth::SynthConfig {
+                    bph,
+                    snr_db,
+                    seed,
+                    ..Default::default()
+                };
+                assert_eq!(guess_of(c), bph, "{bph} bph, {snr_db} dB, seed {seed}");
+            }
+        }
+    }
+
+    /// A watch at the end of Auto's reach guesses the standard rate it is
+    /// in reach of: the oscillation is looked for that far off the rate.
+    /// A 17,280 watch gaining 990 s/d guessed 18,000 (#2867).
+    #[test]
+    fn a_watch_far_off_its_rate_guesses_its_own() {
+        for bph in [17_280, 18_000, 19_800, 28_800] {
+            for rate_s_per_day in [-990.0, 990.0] {
+                let c = crate::synth::SynthConfig {
+                    bph,
+                    rate_s_per_day,
+                    snr_db: 12.0,
+                    ..Default::default()
+                };
+                assert_eq!(guess_of(c), bph, "{bph} bph, {rate_s_per_day} s/d");
+            }
+        }
+    }
+
+    /// Where the rates supported are not all subharmonics of the fastest,
+    /// the best scored is the guess. A 12,000 watch whose Tock is half as
+    /// loud as its Tick also scores about half at 18,000, every third beat
+    /// of which falls on a Tick.
+    #[test]
+    fn the_best_scored_of_unrelated_rates_is_the_guess() {
+        for bph in [12_000, 14_400] {
+            for seed in 1..=6 {
+                let mut c = crate::synth::SynthConfig {
+                    bph,
+                    snr_db: 20.0,
+                    seed,
+                    ..Default::default()
+                };
+                c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.5));
+                assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
+            }
         }
     }
 
