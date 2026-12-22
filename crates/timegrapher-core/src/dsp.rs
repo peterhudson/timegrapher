@@ -398,6 +398,23 @@ pub fn far_fences(sorted: &[f64]) -> Option<(f64, f64)> {
     Some((q1 - FAR_FENCE_IQR * iqr, q3 + FAR_FENCE_IQR * iqr))
 }
 
+/// Put in their sorted places the only values of `v` [`far_fences`] reads,
+/// so it gives what it would of `v` sorted, for much less work on a long
+/// take.
+pub(crate) fn sort_for_far_fences(v: &mut [f64]) {
+    let mut from = 0;
+    for q in [0.25, 0.75] {
+        let i = (q * v.len().saturating_sub(1) as f64).floor() as usize;
+        for i in [i, i + 1] {
+            // Only what lies above the places already filled is reordered.
+            if (from..v.len()).contains(&i) {
+                v[from..].select_nth_unstable_by(i - from, f64::total_cmp);
+                from = i + 1;
+            }
+        }
+    }
+}
+
 /// The reach of Tukey's far fences, in interquartile ranges; also the gap
 /// that parts a value beyond them from the body in [`joined_range`]
 /// (#1971, Norm).
@@ -1040,5 +1057,26 @@ mod tests {
         assert_eq!(solve([[1.0, 2.0], [2.0, 4.0]], [1.0, 2.0], 1e-12), None);
         let flat = (0..5).map(|_| ([1.0, 3.0, 9.0], 1.0, 1.0));
         assert_eq!(least_squares(flat, 1e-12), None);
+    }
+
+    /// The far fences of values in any order are those of the values
+    /// sorted, bit for bit, at every count and with values that repeat.
+    #[test]
+    fn values_put_in_place_give_the_far_fences_of_the_sorted_ones() {
+        let mut r = 88_172_645_463_325_252u64;
+        for n in 0..200 {
+            let mut v: Vec<f64> = (0..n)
+                .map(|_| {
+                    r ^= r << 13;
+                    r ^= r >> 7;
+                    r ^= r << 17;
+                    (r % 50) as f64 * 0.37 - 4.0
+                })
+                .collect();
+            let mut sorted = v.clone();
+            sorted.sort_by(f64::total_cmp);
+            sort_for_far_fences(&mut v);
+            assert_eq!(far_fences(&v), far_fences(&sorted), "{n} values");
+        }
     }
 }

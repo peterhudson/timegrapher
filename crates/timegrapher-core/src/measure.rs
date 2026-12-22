@@ -630,7 +630,14 @@ pub fn too_short(
     if jitter_us.is_some() {
         return false;
     }
-    let good: Vec<crate::beats::Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
+    // The beats are in time order, so only those from `from_s` are copied,
+    // and the last good one before it, which says whether a run was cut.
+    let first = beats.partition_point(|b| b.time < from_s);
+    let before = beats[..first].iter().rfind(|b| b.is_good());
+    let good: Vec<crate::beats::Beat> = (before.into_iter())
+        .chain(beats[first..].iter().filter(|b| b.is_good()))
+        .copied()
+        .collect();
     let mut runs = Vec::new();
     let mut lo = 0;
     for c in crate::clean::beat_pauses(&good) {
@@ -1908,6 +1915,9 @@ mod tests {
         }));
         assert!(too_short(None, &beats, f64::NEG_INFINITY, 28_800));
         assert!(!too_short(None, &beats, 1.0, 28_800));
+        // From just past the 9 s run too: its last beat is before a pause,
+        // so the burst's run counts, and it alone.
+        assert!(!too_short(None, &beats, 9.0, 28_800));
         assert!(!too_short(Some(100.0), &beats, f64::NEG_INFINITY, 28_800));
     }
     /// The Finding the Beat hover names the wait for the Average Over in
