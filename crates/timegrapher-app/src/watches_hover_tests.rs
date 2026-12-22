@@ -1016,4 +1016,16 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     assert_eq!(act, Some(TakeAction::Delete(dir.clone())));
     let (_, texts) = menu_after(&e, &stopped, "Move to Another Watch", true);
     assert!(has(&texts, "Reverso"), "{texts:?}");
+    // With nowhere to move it, Stop wouldn't help, so the hover doesn't
+    // say to press it.
+    let alone = TakesContext {
+        others: &[],
+        ..cx(Some(dir.as_path()))
+    };
+    let (_, texts) = menu_after(&e, &alone, "Move to Another Watch", false);
+    assert!(
+        has(&texts, "There is no other watch to move it to"),
+        "{texts:?}"
+    );
+    assert!(!has(&texts, crate::take_note::RECORDING), "{texts:?}");
 }
