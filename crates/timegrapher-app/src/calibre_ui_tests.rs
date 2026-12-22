@@ -447,7 +447,7 @@ fn a_cut_period_gives_its_full_value_in_the_hover() {
 #[test]
 fn wheels_typed_for_a_listed_calibre_name_its_cycles() {
     let mut c = Calibres::in_memory();
-    let name = &calibres::common().next().unwrap().calibre;
+    let name = &calibres::all().iter().find(|c| c.common).unwrap().calibre;
     let before = c.wheels(name).unwrap().len();
     c.user.set_wheel(name, "third wheel", 450.0, None);
     let after = c.wheels(name).unwrap();
@@ -461,7 +461,7 @@ fn wheels_typed_for_a_listed_calibre_name_its_cycles() {
 #[test]
 fn the_short_list_starts_common_and_follows_the_ticks() {
     let mut c = Calibres::in_memory();
-    let common = calibres::common().next().unwrap();
+    let common = calibres::all().iter().find(|c| c.common).unwrap();
     let rare = calibres::all().iter().find(|x| !x.common).unwrap();
     assert!(c.in_short(common) && !c.in_short(rare));
     c.set_short(&common.calibre, false);
