@@ -294,6 +294,16 @@ pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>
 /// 18,288, whose neighbours are 18,000 and 19,800). A watch at 17,571 set
 /// to 18,000, guessed 17,280, is named 17,571 on every surface, never the
 /// guess it would read +1,370 s/d at.
+///
+/// The guess is not named where the beats themselves rule it out: they
+/// fall on every place of the set rate's, their rate over the lock is in
+/// reach, and a watch at the guess could not fall so. One that beats a
+/// whole number of times to each oscillation of the set rate could
+/// ([`beats_whole_an_oscillation`]): 28,800 or 21,600 set to 14,400, and
+/// 14,400 set to 28,800 once noise fills the side it leaves empty. Such a
+/// guess stands (Norm 262 on #3464). The guess is made once a lock, live
+/// from its first few seconds, which a stand's turn or a hand can fill: a
+/// 28,800 watch read right was named 21,600 for the whole take (#3438).
 pub fn disagrees_with(
     set: Option<u32>,
     (watch_heard, awaiting): (bool, bool),
@@ -303,7 +313,10 @@ pub fn disagrees_with(
     measured_bph: Option<f64>,
 ) -> Option<u32> {
     let set = set.filter(|_| watch_heard && !awaiting)?;
-    let off = lock_rate.is_some_and(|r| r.is_finite() && !crate::timing::in_standard_reach(r));
+    let in_reach = lock_rate
+        .filter(|r| r.is_finite())
+        .map(crate::timing::in_standard_reach);
+    let off = in_reach == Some(false);
     let beside = |m: u32| {
         guessed.is_none_or(|g| {
             let (low, high) = neighbours(m);
@@ -315,7 +328,24 @@ pub fn disagrees_with(
         .map(|b| b.round_ties_even() as u32)
         .filter(|&m| beside(m));
     let (below, above) = neighbours(set);
-    measured.or_else(|| guessed.filter(|&g| Some(g) != below && Some(g) != above))
+    let held = every_place && in_reach == Some(true);
+    measured.or_else(|| {
+        guessed
+            .filter(|&g| Some(g) != below && Some(g) != above)
+            .filter(|&g| !held || beats_whole_an_oscillation(g, set))
+    })
+}
+
+/// Whether a watch at `bph` beats a whole number of times, 1 or more, to
+/// each oscillation (2 beats) of the rate `set`, to within
+/// [`crate::timing::in_standard_reach`]: then every oscillation holds its
+/// beats alike, and [`crate::measure::skipped_places::holds_every_place`],
+/// which judges each side by its oscillations, can't tell it from a watch
+/// at `set`.
+fn beats_whole_an_oscillation(bph: u32, set: u32) -> bool {
+    let times = 2.0 * f64::from(bph) / f64::from(set);
+    let whole = times.round();
+    whole >= 1.0 && crate::timing::in_standard_reach((times / whole - 1.0) * 86_400.0)
 }
 
 #[cfg(test)]
