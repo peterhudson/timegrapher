@@ -501,21 +501,25 @@ fn the_e_stop_stops_finish_and_yes_goes_on() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let (mut s, asked, answer) = at_match();
     s.step = Step::TryIt(setup::TRY_MOVES);
-    s.finish(PositionNames::HourDown);
+    s.finish(Ask::Finish(PositionNames::HourDown));
     assert_eq!(asks(&asked), vec![Ask::Finish(PositionNames::HourDown)]);
-    assert!(!s.stop.load(Ordering::Relaxed), "the move can start");
+    assert!(!s.e_stopped(), "the move can start");
     app.stands.setup = Some(s);
     app.e_stop();
     let mut s = app.stands.setup.take().unwrap();
-    assert!(s.stop.load(Ordering::Relaxed), "stopped");
+    assert!(s.e_stopped(), "stopped");
     let why = "servo on bus ID 1 was stopped before it arrived";
     answer.send(Answer::Finished(Err(why.into()))).unwrap();
     s.poll();
     assert_eq!((s.busy, s.finished.clone()), (None, None));
     assert!(s.fault.as_ref().is_some_and(|f| f.contains("stopped")));
-    s.finish(PositionNames::HourDown);
+    s.finish(Ask::Finish(PositionNames::HourDown));
     assert_eq!(asks(&asked), vec![Ask::Finish(PositionNames::HourDown)]);
-    assert!(!s.stop.load(Ordering::Relaxed) && !s.e_stopped);
+    assert!(!s.e_stopped());
+    // Set Up closed: its thread's last move stops, as Esc can't reach it.
+    let flag = Arc::clone(&s.e_stopped);
+    drop(s);
+    assert!(flag.load(Ordering::Relaxed));
 }
 
 #[test]

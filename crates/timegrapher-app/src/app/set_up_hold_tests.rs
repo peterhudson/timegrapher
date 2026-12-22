@@ -717,6 +717,87 @@ fn esc_as_the_stand_has_turned_back_waits_for_all_clear() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
+/// Two stations' stands, each lent to Set Up under one E-STOP, then
+/// cleared together: each measurement stays held, its mask open, until
+/// its own stand has turned back, whichever is back first.
+#[test]
+fn two_stands_cleared_together_each_wait_for_their_own_turn_back() {
+    for first_back in [0, 1] {
+        let logs = [Arc::new(Bus::default()), Arc::new(Bus::default())];
+        let back = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
+        let (mut app, _gone) = listening("set-up-two-lent");
+        let (mut other, _other_gone) = listening("set-up-two-lent-other");
+        other.bench.station = 1;
+        app.stations.push(crate::settings::Station::named(2));
+        app.stations[1].stand = Some(sim_stand(2));
+        app.hidden.push(std::mem::replace(
+            &mut other.bench,
+            TimegrapherApp::with_devices(Vec::new(), None).bench,
+        ));
+        connected(&mut app);
+        for b in 0..2 {
+            // Each bench's stand keeps the opener it was opened with.
+            let slow = vec![None, Some((Arc::clone(&back[b]), false))];
+            exclusive_opener(&logs[b], slow);
+            app.with_bench(b, |a| {
+                test_stand_turning(a);
+                arrived(a, "the first turn never arrived");
+            });
+        }
+        open_reads(None);
+        let ctx = egui::Context::default();
+        press_esc(&mut app);
+        for i in 0..2 {
+            app.set_up_held_stand(&ctx, i);
+            wait("Set Up never opened", || {
+                app.set_up_hold_follow(&ctx);
+                app.stands.setup.is_some()
+            });
+            app.stands.setup = None;
+            app.set_up_hold_follow(&ctx);
+        }
+        app.all_clear();
+        let held = |a: &mut TimegrapherApp, b: usize| {
+            for _ in 0..20 {
+                a.set_up_hold_follow(&ctx);
+                for b in 0..2 {
+                    a.with_bench(b, |a| a.follow_stand());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            a.with_bench(b, |a| (a.held_here(), a.bench.take.masked.len()))
+        };
+        for b in 0..2 {
+            wait("a stand never turned back", || {
+                port_log(&logs[b]).len() == 5
+            });
+            assert_eq!(
+                held(&mut app, b),
+                Some((true, 0)),
+                "station {b} still turns"
+            );
+        }
+        let last = 1 - first_back;
+        back[first_back].store(true, Ordering::SeqCst);
+        wait("the first back never resumed", || {
+            held(&mut app, first_back) == Some((false, 1))
+        });
+        assert_eq!(
+            held(&mut app, last),
+            Some((true, 0)),
+            "resumed with the other"
+        );
+        back[last].store(true, Ordering::SeqCst);
+        wait("the last never resumed", || {
+            held(&mut app, last) == Some((false, 1))
+        });
+        for b in 0..2 {
+            app.with_bench(b, |a| a.bench.test.stand = None);
+        }
+        OPENER.with(|o| *o.borrow_mut() = None);
+    }
+}
+
 /// Vernon 388 on #3351: Set Up closed while its thread still has its end
 /// of the changed flag (finishing its last move, its port still open):
 /// the stand isn't released or opened again until that thread has ended.

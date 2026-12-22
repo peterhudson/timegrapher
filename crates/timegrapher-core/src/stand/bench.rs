@@ -1378,6 +1378,10 @@ impl Bench {
         if shift != 0 {
             self.shift_kept(id, shift)?;
         }
+        // Stopped between recentrings, each answered: its counts hold.
+        if let Err(e @ ControlError::Stopped { .. }) = centred {
+            return Err(control(e));
+        }
         // A failed step may have come after a recentring the servo made but
         // never answered: its counts can't be trusted, so they are dropped.
         if let Err(e) = centred {

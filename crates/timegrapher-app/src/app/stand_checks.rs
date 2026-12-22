@@ -95,7 +95,7 @@ fn try_words_column(ui: &mut egui::Ui, s: &mut StandSetup, n: usize, w: f32, nam
         ))
         .clicked()
     {
-        s.finish(names);
+        s.finish(Ask::Finish(names));
     }
     let no = theme::secondary(ui, "No").min_size(Vec2::new(w, 32.0));
     if ui

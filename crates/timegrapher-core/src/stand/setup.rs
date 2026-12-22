@@ -265,6 +265,8 @@ pub struct SetUp {
     /// Any jog, tap, Which Motor move or keep, Try It move or recentre
     /// clears it.
     at_drawing: bool,
+    /// The E-STOP ([`SetUp::stop_on`]).
+    e_stop: Arc<AtomicBool>,
 }
 
 /// The last tap: its role, its signed step, its servo's bus ID and the
@@ -280,8 +282,9 @@ struct TapOwed {
 impl SetUp {
     /// Open the controller of stand `id`, wherever it is plugged in now.
     /// Refused when the stands' settings can't be read (they would be
-    /// written over) or there is no settings folder.
-    pub fn open(id: &StandId) -> Result<SetUp, String> {
+    /// written over) or there is no settings folder. Every move it makes
+    /// stops at `e_stop` ([`SetUp::stop_on`]).
+    pub fn open(id: &StandId, e_stop: Arc<AtomicBool>) -> Result<SetUp, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = (infos.iter())
             .find(|i| i.has(&id.controller))
@@ -292,7 +295,9 @@ impl SetUp {
         }
         let store = p.ok_or("there is no settings folder")?;
         let bench = Bench::open(Some(&info.port))?;
-        Ok(SetUp::on(bench, id.clone(), store))
+        let mut s = SetUp::on(bench, id.clone(), store);
+        s.stop_on(e_stop);
+        Ok(s)
     }
 
     fn on(mut bench: Bench, id: StandId, store: PathBuf) -> SetUp {
@@ -307,7 +312,20 @@ impl SetUp {
             tap_owed: None,
             changed: false,
             at_drawing: false,
+            e_stop: Arc::default(),
         }
+    }
+
+    /// From now on every move Set Up makes stops where the servo is, its
+    /// torque off, once `e_stop` is set, and none starts while it is.
+    fn stop_on(&mut self, e_stop: Arc<AtomicBool>) {
+        self.bench.controller().stop_on(Some(Arc::clone(&e_stop)));
+        self.e_stop = e_stop;
+    }
+
+    /// Whether the E-STOP is on.
+    fn stopped(&self) -> bool {
+        self.e_stop.load(Ordering::Relaxed)
     }
 
     /// Whether this Set Up changed the stand's set-up: Which Motor's
@@ -646,6 +664,9 @@ impl SetUp {
                 // A zero forgotten on the way leaves nothing to count
                 // from: Set Up goes back to Match.
                 self.matched = false;
+                // Stopped, the zeros still hold: Match pressed again, with
+                // nothing moved since, brings the stand back to them.
+                self.at_drawing = self.stopped();
                 return Err(e);
             }
         }
@@ -674,7 +695,8 @@ impl SetUp {
         let rest = REST.code();
         self.bench.controller().stop_on(Some(stop));
         let turned = (self.bench).move_to(Target::Position(rest), Some(kept.rotation.bus_id));
-        self.bench.controller().stop_on(None);
+        let e_stop = Some(Arc::clone(&self.e_stop));
+        self.bench.controller().stop_on(e_stop);
         if turned.is_err() {
             super::turn::forget(&self.id);
         }

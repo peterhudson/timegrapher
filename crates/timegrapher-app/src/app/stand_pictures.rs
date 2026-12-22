@@ -99,7 +99,7 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
         _ => WHICH_AGAIN_WORDS,
     };
     ui.label(RichText::new(headline).font(theme::semibold(20.0)));
-    let watch = match s.e_stopped {
+    let watch = match s.e_stopped() {
         true => STOPPED_WORDS,
         false => WATCH_WORDS,
     };
@@ -364,7 +364,7 @@ fn match_keep(
         ))
         .clicked()
     {
-        s.e_stopped = false;
+        s.goes_on();
         s.ask(Ask::Match, Busy::Matching);
     }
 }

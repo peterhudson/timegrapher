@@ -25,7 +25,6 @@
 //! time back is the next step of #3285; this one starts the position's
 //! settle and measure again.
 
-use super::set_up_hold::SetUpHold;
 use super::stand_turn::{HeldAt, TestStand};
 use super::*;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -284,7 +283,7 @@ impl TimegrapherApp {
         if std::mem::take(&mut self.esc_pressed) {
             self.e_stop();
         }
-        if self.e_stop.is_some() || self.stands.hold.is_some() {
+        if self.e_stop.is_some() || self.stands.hold.is_some() || !self.stands.backs.is_empty() {
             for b in 0..self.bench_count() {
                 self.with_bench(b, |a| a.held_span());
             }
@@ -622,9 +621,8 @@ impl TimegrapherApp {
         }
         // One port, one user: Set Up, Find or a look may have it. Not a
         // stand turning back after Set Up: its own bench reads it.
-        let turns_back = |h: &SetUpHold| self.set_up_turns_back(h.station);
         let busy = set_up
-            || (self.stands.hold.as_ref()).is_some_and(|h| !turns_back(h))
+            || (self.stands.hold.as_ref()).is_some_and(|h| !h.turns_back_on(h.station))
             || self.stands.find.running()
             || self.stands.finding.is_some();
         let names = self.position_names;

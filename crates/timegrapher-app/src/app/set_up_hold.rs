@@ -44,15 +44,22 @@ pub(crate) struct SetUpHold {
     back: Option<bool>,
 }
 
+impl SetUpHold {
+    /// Whether it is station `i`'s stand, turning back.
+    pub(super) fn turns_back_on(&self, i: usize) -> bool {
+        self.station == i && self.back.is_some()
+    }
+}
+
 impl TimegrapherApp {
     /// Whether Set Up holds station `i`'s stand while its take goes on.
     pub(super) fn set_up_holds(&self, i: usize) -> bool {
-        (self.stands.hold.as_ref()).is_some_and(|h| h.station == i)
+        (self.stands.hold.iter().chain(&self.stands.backs)).any(|h| h.station == i)
     }
 
     /// Whether station `i`'s stand turns back after Set Up closed.
     pub(super) fn set_up_turns_back(&self, i: usize) -> bool {
-        (self.stands.hold.as_ref()).is_some_and(|h| h.station == i && h.back.is_some())
+        (self.stands.hold.iter().chain(&self.stands.backs)).any(|h| h.turns_back_on(i))
     }
 
     /// The E-STOP while Set Up waits for a stand to be lent: it doesn't
@@ -73,7 +80,7 @@ impl TimegrapherApp {
     /// Why Set Up can't open while one holds a stand: it waits for that
     /// stand to be lent, or to turn back.
     pub(super) fn set_up_hold_refused(&self) -> Option<String> {
-        let h = self.stands.hold.as_ref()?;
+        let h = (self.stands.hold.as_ref()).or(self.stands.backs.first())?;
         Some(match h.back {
             Some(_) => format!("Wait for {} to turn back", self.stand_called(h.station)),
             None => "Wait for Set Up to close".into(),
@@ -92,6 +99,7 @@ impl TimegrapherApp {
     /// with it open lends it, and Set Up opens once all have.
     pub(super) fn hold_for_set_up(&mut self, ctx: &egui::Context, i: usize, at_match: bool) {
         let stopped = self.e_stop_holds(i);
+        self.stands.backs.retain(|h| h.station != i);
         self.stands.hold = Some(SetUpHold {
             station: i,
             opening: Some(at_match),
@@ -120,6 +128,11 @@ impl TimegrapherApp {
     /// is lent; once Set Up has closed, the stand turns back, and then
     /// resumes as All Clear resumes it.
     pub(super) fn set_up_hold_follow(&mut self, ctx: &egui::Context) {
+        for h in std::mem::take(&mut self.stands.backs) {
+            if let Some(h) = self.turned_back(ctx, h) {
+                self.stands.backs.push(h);
+            }
+        }
         let Some(h) = self.stands.hold.as_ref() else {
             return;
         };
@@ -131,11 +144,6 @@ impl TimegrapherApp {
                 .unwrap_or(false)
         };
         let repaint = Duration::from_millis(50);
-        // Esc while it turned back: the turn waits for All Clear, which
-        // lets it finish ([`Self::all_clear_after_set_up`]).
-        if back.is_some() && self.e_stop_holds(i) {
-            return;
-        }
         if let Some(at_match) = opening {
             if on_bench(self, &mut |a| a.bench_stands().iter().any(|s| !s.lent())) {
                 return ctx.request_repaint_after(repaint);
@@ -147,64 +155,76 @@ impl TimegrapherApp {
             }
             return;
         }
-        let turning = match back {
-            Some(t) => t,
-            None if self.stands.setup.is_some() => return,
+        if back.is_none() {
+            if self.stands.setup.is_some() {
+                return;
+            }
             // Set Up has closed. Its thread lets go of the flag as it
             // ends, its last keep made and the port closed.
-            None => {
-                let flag = self.stands.hold.as_ref().and_then(|h| h.changed.as_ref());
-                if flag.is_some_and(|f| Arc::strong_count(f) > 1) {
-                    return ctx.request_repaint_after(repaint);
-                }
-                let changed = flag.is_some_and(|f| f.load(Ordering::Relaxed));
-                on_bench(self, &mut |a| {
-                    a.bench.test.set_up_changed |= changed;
-                    true
-                });
-                // The E-STOP holds it still: All Clear resumes it.
-                if self.e_stop_holds(i) {
-                    self.stands.hold = None;
-                    return;
-                }
-                let turning = on_bench(self, &mut |a| {
-                    let t = a.bench_turning();
-                    a.release_bench();
-                    t
-                });
-                if let Some(h) = self.stands.hold.as_mut() {
-                    h.back = Some(turning);
-                }
-                turning
+            let flag = self.stands.hold.as_ref().and_then(|h| h.changed.as_ref());
+            if flag.is_some_and(|f| Arc::strong_count(f) > 1) {
+                return ctx.request_repaint_after(repaint);
             }
-        };
-        if on_bench(self, &mut |a| {
-            a.bench_stands().iter().any(|s| s.returning())
-        }) {
-            return ctx.request_repaint_after(repaint);
+            let changed = flag.is_some_and(|f| f.load(Ordering::Relaxed));
+            on_bench(self, &mut |a| {
+                a.bench.test.set_up_changed |= changed;
+                true
+            });
+            // The E-STOP holds it still: All Clear resumes it.
+            if self.e_stop_holds(i) {
+                self.stands.hold = None;
+                return;
+            }
+            let turning = on_bench(self, &mut |a| {
+                let t = a.bench_turning();
+                a.release_bench();
+                t
+            });
+            if let Some(h) = self.stands.hold.as_mut() {
+                h.back = Some(turning);
+            }
         }
-        self.stands.hold = None;
-        on_bench(self, &mut |a| {
-            a.resume_bench(turning);
-            a.card_turns_back();
-            true
-        });
+        if let Some(h) = self.stands.hold.take() {
+            self.stands.hold = self.turned_back(ctx, h);
+        }
+    }
+
+    /// `h`, taken from the stands held, its stand turning back: given
+    /// back while it still turns, and else its measurement resumes. Esc
+    /// while it turned back: the turn waits for All Clear, which lets it
+    /// finish ([`Self::all_clear_after_set_up`]).
+    fn turned_back(&mut self, ctx: &egui::Context, h: SetUpHold) -> Option<SetUpHold> {
+        if self.e_stop_holds(h.station) {
+            return Some(h);
+        }
+        let bench = self.bench_index_of(h.station);
+        let returning = |a: &mut Self| a.bench_stands().iter().any(|s| s.returning());
+        if bench.and_then(|b| self.with_bench(b, returning)) == Some(true) {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return Some(h);
+        }
+        if let Some(b) = bench {
+            self.with_bench(b, |a| {
+                a.resume_bench(h.back == Some(true));
+                a.card_turns_back();
+            });
+        }
+        None
     }
 
     /// All Clear for station `i`, whose stand was lent to Set Up while
     /// the E-STOP held it: it turns back before it resumes, as after Set
     /// Up. So does one the E-STOP stopped as it turned back. False when it
-    /// wasn't lent, or another stand is held for Set Up.
+    /// wasn't lent, or Set Up holds it still.
     pub(super) fn all_clear_after_set_up(&mut self, i: usize) -> bool {
         let stopped = self.set_up_turns_back(i);
-        if self.stands.hold.is_some() && !stopped {
+        if self.set_up_holds(i) && !stopped {
             return false;
         }
         let Some(b) = self.bench_index_of(i) else {
             // Its bench listens no more: nothing waits for the turn back.
-            if stopped {
-                self.stands.hold = None;
-            }
+            self.stands.hold.take_if(|h| h.turns_back_on(i));
+            self.stands.backs.retain(|h| h.station != i);
             return false;
         };
         if stopped {
@@ -220,12 +240,16 @@ impl TimegrapherApp {
             a.release_bench();
             t
         });
-        self.stands.hold = Some(SetUpHold {
+        let back = SetUpHold {
             station: i,
             opening: None,
             changed: None,
             back: turning,
-        });
+        };
+        match self.stands.hold {
+            None => self.stands.hold = Some(back),
+            Some(_) => self.stands.backs.push(back),
+        }
         true
     }
 }

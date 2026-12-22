@@ -1095,8 +1095,7 @@ fn match_turns_a_known_stand_to_6_down_first() {
 /// Vernon 416: Esc as Finish brings the stand back to 6 Down moves
 /// neither servo on, their torque off, by the controller's stop
 /// (`stop_part_way_leaves_the_stand_where_it_is_torque_off`). The app
-/// loses track of the stand; the stop is the turn's only; and Finish
-/// asked again brings it there.
+/// loses track of the stand, and Finish asked again brings it there.
 #[test]
 fn finish_stops_when_asked_and_can_be_asked_again() {
     let p = scratch("finish-stop");
@@ -1120,16 +1119,13 @@ fn finish_stops_when_asked_and_can_be_asked_again() {
     let at = |bus: &SharedSim| [LOW, HIGH].map(|id| position(bus, id));
     let before = at(&bus);
     let stop = Arc::new(AtomicBool::new(true));
-    let finish = |s: &mut SetUp| {
-        let names = PositionNames::Crown;
-        s.finish_until(StandLimits::REFERENCE, names, Arc::clone(&stop))
-    };
+    s.stop_on(Arc::clone(&stop));
+    let finish = |s: &mut SetUp| s.finish(StandLimits::REFERENCE, PositionNames::Crown);
     let e = finish(&mut s).unwrap_err();
     assert!(e.contains("was stopped before it arrived"), "{e}");
     assert_eq!(at(&bus), before, "neither servo moved");
     assert!(torque_off(&bus));
     assert!(!crate::stand::turn::confirmed(&sid), "track lost");
-    assert!(s.jog(Role::Tilt, 1.0).unwrap(), "the stop was Finish's");
     // Cleared, as the person presses Yes again.
     stop.store(false, Ordering::Relaxed);
     finish(&mut s).unwrap();
@@ -1137,4 +1133,59 @@ fn finish_stops_when_asked_and_can_be_asked_again() {
     assert_eq!(Some(position(&bus, LOW)), k.tilt.zero);
     assert_eq!(Some(position(&bus, HIGH)), k.rotation.zero);
     assert!(torque_off(&bus));
+}
+
+/// Every other move of Set Up's stops at the E-STOP too: Which Motor's,
+/// a jog, Try It's, and the turn to 6 Down's own stop leaves it on.
+#[test]
+fn no_move_of_set_up_starts_while_the_e_stop_is_on() {
+    let p = scratch("e-stop-moves");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    let e_stop = Arc::new(AtomicBool::new(false));
+    s.stop_on(Arc::clone(&e_stop));
+    assert_eq!(s.turn_to_drawing(Arc::default()), Ok(false));
+    e_stop.store(true, Ordering::Relaxed);
+    let before = [LOW, HIGH].map(|id| position(&bus, id));
+    let stopped = |r: Result<(), String>| {
+        let e = r.expect_err("it moved");
+        assert!(e.contains("was stopped before it arrived"), "{e}");
+    };
+    stopped(s.show(LOW).map(|_| ()));
+    stopped(s.show(HIGH).map(|_| ()));
+    stopped(s.jog(Role::Rotation, 10.0).map(|_| ()));
+    stopped(s.go_to(try_poses()[0]));
+    assert_eq!([LOW, HIGH].map(|id| position(&bus, id)), before);
+    assert!(torque_off(&bus));
+    e_stop.store(false, Ordering::Relaxed);
+    s.show(LOW).unwrap();
+    s.go_to(try_poses()[0]).unwrap();
+}
+
+/// The E-STOP as Match centres a servo's seam: the servo isn't turned,
+/// its zero still is where the person matched it, and Match pressed
+/// again, with nothing moved since, finishes and brings it back there.
+#[test]
+fn match_stopped_keeps_where_it_was_matched() {
+    let p = scratch("match-stop");
+    let (bus, mut s) = set_up([2048, 300], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    // The rotation's count from its kept zero, whatever recentring did.
+    let off = |bus: &SharedSim| {
+        let zero = kept(&p).rotation.zero.expect("the zero is kept");
+        i32::from(position(bus, HIGH)) - i32::from(zero)
+    };
+    let e_stop = Arc::new(AtomicBool::new(true));
+    s.stop_on(Arc::clone(&e_stop));
+    let e = s.matched().unwrap_err();
+    assert!(e.contains("was stopped before it arrived"), "{e}");
+    assert_eq!(off(&bus), 0, "not turned, and its zero is there");
+    assert!(torque_off(&bus));
+    // As if it had been stopped part way to the middle of its limits.
+    let there = position(&bus, HIGH) + 100;
+    assert!(bus.bus().turn_by_hand(HIGH, there));
+    e_stop.store(false, Ordering::Relaxed);
+    s.matched().unwrap();
+    assert_eq!(off(&bus), 0, "back where it was matched");
+    let [r, t] = s.angles().unwrap();
+    assert!(r.abs() < 0.1 && t.abs() < 0.1, "{r}, {t}");
 }
