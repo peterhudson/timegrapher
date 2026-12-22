@@ -284,6 +284,35 @@ class Plan(unittest.TestCase):
         self.assertLessEqual(len(gates.describe(["x" * 200], "note")), 140)
 
 
+class RepositoryOfAnOrganization(unittest.TestCase):
+    """evaluate() counts the agents' verdicts whoever owns the repository."""
+
+    def status(self, login):
+        posted = []
+
+        class Api:
+            def get(self, path):
+                return [] if "/statuses" in path else dict(pr(draft=True), state="open")
+
+            def pages(self, path, **_):
+                if path.endswith("/files"):
+                    return [{"filename": "README.md"}]
+                return [comment("**Code review at 543c8b6: CLEAR** (Trevor 1)", "2026-12-22T00:00:00Z", login)]
+
+            def call(self, method, path, body=None):
+                posted.append(body["state"])
+
+        gates.evaluate(Api(), "some-org/timegrapher", 1, ["quick"], "off", None, [])
+        return posted
+
+    def test_the_agents_account_counts(self):
+        self.assertEqual(self.status("peterhudson"), ["success"])
+
+    def test_the_organization_and_others_do_not(self):
+        for login in ("some-org", "someone"):
+            self.assertEqual(self.status(login), ["pending"], login)
+
+
 class AppJwt(unittest.TestCase):
     def test_signed_with_the_key_and_names_the_app(self):
         import base64, json, shutil, subprocess, tempfile

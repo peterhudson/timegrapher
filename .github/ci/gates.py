@@ -10,7 +10,7 @@
 
 Run by .github/workflows/gates.yml. It reads only the API: it never checks
 out, builds or runs a pull request's code, and reads no pull request text but
-the comments of the repository owner's account, which the agents post from.
+the comments of AGENT_ACCOUNT, which the agents post from.
 
 For each open pull request to main it works out:
 
@@ -56,6 +56,9 @@ import urllib.request
 
 API = "https://api.github.com"
 SLOT = "slot"
+# The account the agents post verdicts from. Named, not read from the
+# repository's owner, which can be an organization.
+AGENT_ACCOUNT = "peterhudson"
 
 # Role names, as gates sign their verdicts, and the gate each one is.
 ROLES = {
@@ -184,11 +187,11 @@ def named_gates(text):
     return {gate for name, gate in ROLES.items() if re.search(rf"\b{name}\b", text)}
 
 
-def trusted_verdicts(comments, owner):
-    """Verdicts from the owner's account, oldest first."""
+def trusted_verdicts(comments, account):
+    """Verdicts from the agents' account, oldest first."""
     out = []
     for comment in sorted(comments, key=lambda c: (c["created_at"], c.get("id", 0))):
-        if (comment.get("user") or {}).get("login") != owner:
+        if (comment.get("user") or {}).get("login") != account:
             continue
         verdict = parse_verdict(comment.get("body"))
         if verdict:
@@ -478,7 +481,7 @@ def comment(api, repo, number, text):
     api.call("POST", f"/repos/{repo}/issues/{number}/comments", {"body": text})
 
 
-def evaluate(api, repo, owner, number, required, auto, log, summary):
+def evaluate(api, repo, number, required, auto, log, summary):
     pr = api.get(f"/repos/{repo}/pulls/{number}")
     if pr["state"] != "open" or pr["base"]["ref"] != "main":
         return
@@ -486,7 +489,7 @@ def evaluate(api, repo, owner, number, required, auto, log, summary):
     labels = {l["name"] for l in pr["labels"]}
     files = [f["filename"] for f in api.pages(f"/repos/{repo}/pulls/{number}/files", limit=30)]
     comments = api.pages(f"/repos/{repo}/issues/{number}/comments", limit=30)
-    verdicts = trusted_verdicts(comments, owner)
+    verdicts = trusted_verdicts(comments, AGENT_ACCOUNT)
     at_head, posted = gates_at_head(verdicts, head)
     need = required_gates(labels, posted, files)
     state, parts = gate_state(need, at_head)
@@ -595,7 +598,7 @@ def main():
     failed = False
     for number in sorted(numbers):
         try:
-            evaluate(api, repo, owner, number, required, auto, log, summary)
+            evaluate(api, repo, number, required, auto, log, summary)
         except Exception as err:  # one pull request's trouble never stops the others
             failed = True
             summary.append(f"#{number}: error {err}")
