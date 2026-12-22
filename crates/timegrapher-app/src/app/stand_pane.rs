@@ -136,6 +136,10 @@ pub(crate) struct PaneDetails {
     /// Whether the stand was turning when last looked at: a read follows
     /// the end of each turn.
     was_turning: bool,
+    /// How many of the stand's turns had ended when the last read began
+    /// ([`super::stand_turn::Motion::turns`]): a turn that ended while
+    /// the pane was hidden is read after too (#3384).
+    turns_read: usize,
     /// When Copy Details was pressed, egui time.
     copied_at: Option<f64>,
 }
@@ -262,6 +266,7 @@ impl TimegrapherApp {
             self.stands.details.got = None;
         }
         self.stands.details.of = Some(id.clone());
+        self.stands.details.turns_read = self.stand_turns(&id);
         let asked = self.bench_stands().into_iter().any(|s| s.ask_details());
         self.stands.details.reading = Some(match asked {
             true => Reading::Asked,
@@ -276,6 +281,7 @@ impl TimegrapherApp {
         let id = self.station().stand.clone();
         let turning = (id.as_ref())
             .is_some_and(|id| (self.stands.motions.get(id)).is_some_and(|m| m.moving()));
+        let turns = id.as_ref().map_or(0, |id| self.stand_turns(id));
         let came = match self.stands.details.reading.take() {
             Some(Reading::Own(rx)) => match rx.try_recv() {
                 Ok(d) => Some(d),
@@ -313,11 +319,19 @@ impl TimegrapherApp {
             self.stands.details.got = Some((d, local_now()));
         }
         let d = &mut self.stands.details;
-        let ended = std::mem::replace(&mut d.was_turning, turning) && !turning;
+        // A turn ended now, or since the last read began while the pane
+        // was hidden.
+        let edge = std::mem::replace(&mut d.was_turning, turning) && !turning;
+        let ended = edge || (!turning && d.turns_read != turns);
         let other = d.of != id;
-        if ended || (other && d.reading.is_none()) {
+        if (ended || other) && d.reading.is_none() {
             self.read_stand_details();
         }
+    }
+
+    /// How many of stand `id`'s turns have ended.
+    fn stand_turns(&self, id: &StandId) -> usize {
+        (self.stands.motions.get(id)).map_or(0, |m| m.turns())
     }
 
     /// The Details fold: closed, its heading; open, the stand's two

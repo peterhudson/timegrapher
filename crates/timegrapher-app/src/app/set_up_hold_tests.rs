@@ -783,6 +783,102 @@ fn a_take_held_by_a_set_up_that_changed_the_stand_reads_the_same_opened() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A stand that turns at once, for [`a_test_whose_stand_set_up_left_not_set_up_stopped`];
+/// one that refuses every reading's start, when `refuses`.
+struct Turns {
+    refuses: bool,
+}
+
+/// Why [`Turns`] refuses a reading's start, as core words it.
+const NOT_THERE: &str = "the stand's tilt servo is at +2.5°, more than 2° from 0° where this \
+                         position holds it, so no reading starts";
+
+impl Drive for Turns {
+    fn turn(&mut self, _to: Stop) -> Result<(), String> {
+        Ok(())
+    }
+    fn reading_starts(&mut self) -> Result<(), String> {
+        match self.refuses {
+            true => Err(NOT_THERE.into()),
+            false => Ok(()),
+        }
+    }
+    fn reading_ends(&mut self, _label: &str) -> Option<String> {
+        None
+    }
+    fn confirmed(&self) -> bool {
+        true
+    }
+    fn pose(&mut self) -> Result<setup::Pose, String> {
+        Ok(setup::rest_pose())
+    }
+    fn confirm(&mut self) {}
+}
+
+/// Hugh 211 on #3357 (Walter 278's walk of #3351): Which Motor answered
+/// another way and Set Up closed at Match leaves the stand not set up, so
+/// the Positions Test it held part way through its first position stops
+/// by the stand-failed rule, keeping nothing. Part of a position was
+/// measured, so it says it stopped, not that it stopped before it began.
+/// (One that measured nothing still says "before it began":
+/// `stand_turn_tests::a_reading_the_stand_refuses_to_start_keeps_nothing`.)
+#[test]
+fn a_test_whose_stand_set_up_left_not_set_up_stopped() {
+    let why = "the stand isn't set up yet: Set Up gives both its servos their zeros and limits";
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            match counted.fetch_add(1, Ordering::SeqCst) {
+                0 => Ok(Box::new(Turns { refuses: false }) as Box<dyn Drive>),
+                _ => Err(why.into()),
+            }
+        }))
+    });
+    let (mut app, _gone) = listening("set-up-not-set-up");
+    connected(&mut app);
+    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 60.0));
+    let stand = TestStand::open(sim_stand(1), app.position_names, Default::default());
+    app.test_stand_turns(stand);
+    wait("the first turn never arrived", || {
+        app.follow_stand();
+        !app.bench.test.guided.as_ref().unwrap().stand_moving
+    });
+    hear(&mut app, 3);
+    app.follow_stand();
+    let now = heard(&app);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(
+        matches!(t.tick(now), guided::Phase::Measuring(s) if s > 1.0),
+        "measuring its first position"
+    );
+    assert!(t.stretches().is_empty() && t.measured_any());
+    let ctx = egui::Context::default();
+    set_up(&mut app, &ctx);
+    wait("Set Up never opened", || {
+        app.set_up_hold_follow(&ctx);
+        app.stands.setup.is_some()
+    });
+    hear(&mut app, 2);
+    app.stands.setup = None;
+    wait("the test never stopped", || {
+        app.set_up_hold_follow(&ctx);
+        app.follow_stand();
+        app.bench.test.guided.is_none()
+    });
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.clone()),
+        Some(format!(
+            "The Positions Test stopped\nThe stand couldn't turn the watch: {why}."
+        ))
+    );
+    assert!(
+        opens.load(Ordering::SeqCst) >= 2,
+        "opened afresh at the close"
+    );
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// The Stand pane's Details (#3342) of a stand still lent after Set Up
 /// closed under the E-STOP: its port is free, so the read opens it just
 /// for that and closes it, never "Set Up has it".
@@ -811,5 +907,66 @@ fn details_of_a_stand_lent_under_the_e_stop_open_it_for_the_read() {
     assert_eq!(log.open_now(), 0, "closed again after the read");
     assert_eq!(&port_log(&log)[2..], ["close", "open", "close"]);
     app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Hugh 211 on #3386: the first position measures about 2.5 s, a Set Up
+/// that changed the stand gives that time up (it measures again from the
+/// settle), and then the stand refuses the reading's start. Time was
+/// measured, so the test says it stopped, not that it stopped before it
+/// began, though nothing is kept.
+#[test]
+fn a_test_measured_then_given_up_then_refused_stopped() {
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let refuses = counted.fetch_add(1, Ordering::SeqCst) > 0;
+            Ok(Box::new(Turns { refuses }) as Box<dyn Drive>)
+        }))
+    });
+    let (mut app, _gone) = listening("set-up-given-up-refused");
+    connected(&mut app);
+    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 60.0));
+    let stand = TestStand::open(sim_stand(1), app.position_names, Default::default());
+    app.test_stand_turns(stand);
+    wait("the first turn never arrived", || {
+        app.follow_stand();
+        !app.bench.test.guided.as_ref().unwrap().stand_moving
+    });
+    hear(&mut app, 3);
+    app.follow_stand();
+    let now = heard(&app);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(
+        matches!(t.tick(now), guided::Phase::Measuring(s) if s > 1.0),
+        "measuring its first position"
+    );
+    let ctx = egui::Context::default();
+    set_up(&mut app, &ctx);
+    wait("Set Up never opened", || {
+        app.set_up_hold_follow(&ctx);
+        app.stands.setup.is_some()
+    });
+    // Matched again 1° away: the time measured is given up.
+    set_up_kept(&app);
+    hear(&mut app, 2);
+    app.stands.setup = None;
+    let mut heard_s = 0;
+    wait("the test never stopped", || {
+        if heard_s < 20 {
+            hear(&mut app, 1);
+            heard_s += 1;
+        }
+        app.set_up_hold_follow(&ctx);
+        app.follow_stand();
+        app.bench.test.guided.is_none()
+    });
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.clone()),
+        Some(format!(
+            "The Positions Test stopped\nThe stand couldn't turn the watch: {NOT_THERE}."
+        ))
+    );
     OPENER.with(|o| *o.borrow_mut() = None);
 }
