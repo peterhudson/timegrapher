@@ -28,10 +28,11 @@ type in. The picture holds two watches and one unsorted take.
 | 6 | A watch's row | Its first photo or its initial (when any watch in the list has a photo), its name, its calibre, how many takes and the date of the last, and the space they use from 1 MB (megabyte), or "—" while a take is being recorded into it. The row picked is shaded. | Pick a watch to see its takes. |
 
 With the view under 900 points wide the list and the watch take turns:
-picking a watch shows it, and **‹ All Watches** goes back. While a watch's
-take is listening on the bench, picking another watch puts it on a free
-station instead (see [Several Stations](#several-stations)); with one
-station, or none free, it is refused until the take stops.
+picking a watch shows it, and **‹ All Watches** goes back. While the bench
+listens, picking a watch only shows its page: the bench goes on with its
+own watch, or its Quick Listen, and nothing is filed in the watch you look
+at. To keep a Quick Listen in a watch, use **Keep in a Watch** ([chapter
+2](02-your-first-take.md)).
 
 ## A Watch
 
@@ -57,7 +58,7 @@ is still being timed.
 
 | Mark | Part | What it does or shows | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | The tabs | Station 1 listens to the Diver (its dot). A click on the Steel Sports Watch while it listens only shows that watch's page. | The listening bench goes on with its own watch, and looking files nothing. |
+| 1 | The tabs | Station 1 listens to the Diver (its dot), and Station 2 is free. A click on the Steel Sports Watch while it listens only shows that watch's page. | The listening bench goes on with its own watch, and looking files nothing. |
 | 2 | Where New Take starts | The station and its microphone: here "On Station 2 · Stand Mic 2 (alsa:stand2)", the microphone named as its menu names it. | To check which microphone the watch must sit on before you start. |
 | 3 | **New Take** | Starts there, and that station's tab shows. | |
 

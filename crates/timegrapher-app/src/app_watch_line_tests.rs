@@ -349,6 +349,11 @@ fn a_watch_picked_or_added_over_a_quick_listen_keeps_it_listening() {
     // The title's New Watch… keeps a Quick Listen in the watch added.
     app.bench.recording.capture = None;
     let _tx = listen(&mut app, "second");
+    app.list_pick(seiko);
+    app.bench.recording.capture = None;
+    // Another Quick Listen: the list shows, not the page looked at.
+    let _tx = listen(&mut app, "third");
+    assert!(app.list_shown());
     app.watches_view.new_watch_on_mic = true;
     form(&mut app, "Explorer");
     kept_in(&app, "Explorer");
@@ -374,8 +379,14 @@ fn new_take_after_a_stop_is_of_the_watch_whose_page_shows() {
     assert_eq!(app.ready_test(), Some(NewTake::Positions));
     assert_eq!(app.watches_view.watch_open, Some(seiko.clone()));
     assert_eq!(app.bench.take.watch, "Seiko");
-    // Open on that page is of it too.
+    // Open on that page is of it too; a click on the watch heard, once
+    // stopped, shows that one again.
     app.list_pick(pepsi.clone());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.list_pick(seiko.clone());
+    app.bench.recording.capture = None;
+    app.list_pick(pepsi.clone());
+    assert_eq!(app.open_group().unwrap().watch.name, "Pepsi");
     let _tx = super::tests::queued_capture(&mut app, &base);
     app.list_pick(seiko.clone());
     app.bench.recording.capture = None;
