@@ -67,6 +67,12 @@ impl Bench {
         self.recording.capture.is_some()
     }
 
+    /// Whether a plan runs on this bench at `now`: started, not stopped,
+    /// with a step to come or under way.
+    pub(super) fn plan_running_at(&self, now: f64) -> bool {
+        (self.test.plan_run.as_ref()).is_some_and(|r| r.runs_at(now))
+    }
+
     /// The take this bench shows, opened from disk and read whole
     /// ([`TimegrapherApp::take_on_show`]).
     pub(super) fn take_on_show(&self) -> Option<PathBuf> {

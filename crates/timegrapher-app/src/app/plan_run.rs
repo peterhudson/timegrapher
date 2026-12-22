@@ -273,11 +273,7 @@ impl TimegrapherApp {
     }
 
     pub(super) fn plan_running_at(&self, now: f64) -> bool {
-        self.bench
-            .test
-            .plan_run
-            .as_ref()
-            .is_some_and(|r| r.runs_at(now))
+        self.bench.plan_running_at(now)
     }
 
     /// Why a test's pane can't set a New Test up: a plan runs, between its

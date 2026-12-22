@@ -2576,6 +2576,7 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     let s = b.app.shown_station().expect("a station");
     let busy = b.app.station_busy(s).expect("busy between steps");
     assert!(busy.ends_with(" is running a test plan."), "{busy}");
+    assert_eq!(b.app.new_take_why(), Some(busy), "beside New Take");
 
     type Toolbar = fn(&mut TimegrapherApp, &mut egui::Ui);
     let toolbars: [(NewTake, Toolbar); 4] = [
@@ -2594,6 +2595,7 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     b.app.stop_plan_at(after);
     assert!(!b.app.plan_running() && b.app.position_editable());
     assert_eq!(b.app.station_busy(s), None);
+    assert_eq!(b.app.new_take_why(), None);
     press_new_test(&mut b.app, |a, ui| a.positions_settings(ui));
     assert_eq!(b.app.ready_test(), Some(NewTake::Positions));
 }
