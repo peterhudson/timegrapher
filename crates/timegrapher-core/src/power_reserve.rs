@@ -1072,8 +1072,13 @@ pub fn sentence(
     )
 }
 
-/// [`sentence`] from the run and its ending already in words.
+/// [`sentence`] from the run and its ending already in words. A run whose
+/// every visit was left out has no `position` to name (#3415).
 fn worded(run: &str, ended: &str, source: Source, position: &str) -> String {
+    let position = match position {
+        "" => "no named position",
+        p => p,
+    };
     match source.text() {
         None => format!("Power reserve {run} in {position}. {ended}."),
         Some(from) => format!("Ran {run} in {position} from the take's start. {ended}. {from}."),

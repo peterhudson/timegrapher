@@ -136,7 +136,8 @@ impl TimegrapherApp {
 
     /// The Paper Strip's position track for a cycled run, running, ended
     /// or opened: one stretch per visit, from its arrival to the start of
-    /// the turn away (the last to the strip's end), and none over a turn.
+    /// the turn away (the last to the strip's end), and none over a turn
+    /// or a visit left out, where the watch was in no position to name (#3415).
     /// `None` for a run in one position, whose track is the session's
     /// (Walter 203 on #3114).
     pub(super) fn reserve_cycle_track(&self) -> Option<Vec<(f64, f64, Position)>> {
@@ -144,6 +145,7 @@ impl TimegrapherApp {
         let end = self.latest_s();
         let track = visits
             .iter()
+            .filter(|v| v.counts())
             .filter_map(|v| {
                 let p = Position::from_name(&v.position)?;
                 Some((v.from_s, v.to_s.unwrap_or(end).max(v.from_s), p))
@@ -510,13 +512,14 @@ impl TimegrapherApp {
         // more, as the grid is of true hours.
         let before = (from - t.heard.first_s.unwrap_or(from)) / 3600.0 - 1.0;
         t.so_far.truncate(before.max(0.0) as usize);
-        self.plan_leaves_out(&position, why);
         let names = self.position_names;
         if on {
             self.info_msg(cycle::goes_on_text(&position, why, names));
         } else {
             applog::info(&cycle::left_out_text(&position, why, names));
         }
+        // Last, so a note that couldn't be written is what is shown.
+        self.plan_leaves_out(&position, why);
     }
 
     /// The stand couldn't turn the watch: its torque is off and it turns

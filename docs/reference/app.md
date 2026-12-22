@@ -1746,7 +1746,7 @@ in "no named position, where the stand stopped turning it", and the
 record names no position from there. Use Positions with the six in their
 order is the "Cycle DU DD CD CL CU CR" item. The turns are kept in the run's record, not as moves
 in the take's session; the Paper Strip's position band follows the
-visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
+visits, a band per visit and none over a turn or a visit left out. A plan's Run Down step runs the same way with the
 step's own choice.
 
 A take opened whole that isn't a Power Reserve Test, in one position, with

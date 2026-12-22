@@ -87,6 +87,10 @@ fn a_slip_in_a_visit_leaves_it_out_and_the_run_goes_on() {
         "read back before each turn"
     );
     assert_eq!(b.app.shown_position().core(), CorePosition::H9);
+    // The Paper Strip names no position over it (Norm 262 on #3523).
+    let track = b.app.reserve_cycle_track().unwrap();
+    let named: Vec<_> = track.iter().map(|t| t.2.core()).collect();
+    assert_eq!(named, [CorePosition::CH, CorePosition::H9]);
     b.app.stop_plan_at(T0 + 600.0);
     stopped(&mut b);
     // Kept with the step, and in the run's results.
@@ -289,4 +293,20 @@ fn a_visit_the_e_stop_held_is_read_at_its_end() {
     hear(&mut b, 22);
     assert_eq!(asked(&b), ["turn CH", "starts CH", "ends CH", "turn CB"]);
     assert!(row_lines(&b).is_empty());
+}
+
+/// A visit left out that the plan's file can't take is said, not covered
+/// by "The run goes on." (Felix 80 on #3523).
+#[test]
+fn a_visit_that_cant_be_noted_in_the_plan_is_said() {
+    let mut b = run("noted", cycle(HOURS), &[Fault::Slip("ends CB")], 40);
+    let path = b.app.bench.test.plan_run.as_ref().unwrap().path.clone();
+    std::fs::write(&path, "{").unwrap();
+    hear(&mut b, 28);
+    let said = message(&b);
+    assert!(
+        said.starts_with("Couldn't note the plan's step 1: "),
+        "{said}"
+    );
+    assert!(b.app.reserve_running(), "the run goes on");
 }

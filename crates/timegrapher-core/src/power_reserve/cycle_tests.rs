@@ -535,3 +535,16 @@ fn one_position_keeps_what_came_before_its_last_good_read() {
     // The new visit is read from its own start.
     assert!(!c.read_due(283.0) && c.read_due(284.0));
 }
+
+/// Every visit left out: the run is in no position, and its sentence says
+/// so rather than leave the name blank (Felix 80 on #3523).
+#[test]
+fn a_run_with_every_visit_left_out_names_no_position() {
+    let mut c = six(0.0);
+    c.leave_out(LeftOut::NotRead);
+    let mut r = results(17.0, Ending::ByHand, &[]);
+    c.keep(&mut r);
+    assert_eq!(r.position, "");
+    let said = r.sentence(&codes_in(&r.position, PositionNames::HourDown));
+    assert!(said.contains(" in no named position. "), "{said}");
+}
