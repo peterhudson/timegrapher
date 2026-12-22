@@ -800,10 +800,7 @@ mod tests {
         );
         let mut saved_cfg = crate::stream::StreamConfig::default();
         saved_cfg.analysis.usb_whine = UsbWhine::V2;
-        let saved = format!(
-            "{:?}",
-            crate::stream::analyze_files(&[&path], &saved_cfg, |_| {}).unwrap()
-        );
+        let mut saved = crate::stream::analyze_files(&[&path], &saved_cfg, |_| {}).unwrap();
         let mut cfg = LiveConfig::default();
         cfg.analysis.usb_whine = UsbWhine::V2;
         let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
@@ -819,6 +816,10 @@ mod tests {
             .iter()
             .zip(&cut[half..half + 48_000])
             .all(|(a, b)| a.to_bits() == b.to_bits()));
+        // The saved take's sides are also checked at the break it lists (#3391), which
+        // the sound alone doesn't tell of.
+        assert_eq!(std::mem::take(&mut saved.sided), [30.0]);
+        let saved = format!("{saved:?}");
         // The saved take's beats are those of the sound cut there (it is
         // not clipped, so the sound as it came adds nothing), not of the
         // sound filtered straight through.
