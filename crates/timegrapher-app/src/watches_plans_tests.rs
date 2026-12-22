@@ -42,6 +42,11 @@ fn lib(tag: &str) -> Lib {
 
 /// [`lib`] with the plan named `name`.
 fn lib_named(tag: &str, name: &str) -> Lib {
+    lib_of(tag, name, Step::positions_test(Wind::FullWind))
+}
+
+/// [`lib_named`] with each of the plan's three steps `step`.
+fn lib_of(tag: &str, name: &str, step: Step) -> Lib {
     let root = std::env::temp_dir().join(format!("otg-watches-plans-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut lib = Library::create(&root).unwrap();
@@ -52,7 +57,7 @@ fn lib_named(tag: &str, name: &str) -> Lib {
     take(&takes.join("c"), "2026-12-10T08:00:00Z", None);
     let plan = Plan {
         name: name.into(),
-        steps: vec![Step::positions_test(Wind::FullWind); 3],
+        steps: vec![step; 3],
     };
     let mut run = Run::new(RUN.into(), "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
     run.begin(0, "2026-12-11T08:00:00Z", &[]).unwrap();
@@ -88,13 +93,19 @@ impl Shown {
 struct Table {
     ctx: egui::Context,
     width: f32,
+    /// Why nothing can be opened, if the Bench is busy.
+    busy: Option<String>,
 }
 
 impl Table {
     fn new() -> Self {
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        Table { ctx, width: 1000.0 }
+        Table {
+            ctx,
+            width: 1000.0,
+            busy: None,
+        }
     }
 
     fn frame(&self, e: &WatchEntry, cx: &TakesContext, events: Vec<egui::Event>) -> Shown {
@@ -109,7 +120,7 @@ impl Table {
         };
         let out = self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                act = takes_table(ui, e, cx, None);
+                act = takes_table(ui, e, cx, self.busy.as_deref());
             });
         });
         let texts = (out.shapes.iter())
@@ -174,8 +185,8 @@ fn started(utc: &str) -> String {
 /// Closed, the run is one row: ⏵ and when it started, its tags, the
 /// plan's name whole in Position, dim dashes for its figures and its
 /// takes' size; its takes are hidden, the take of no plan shown as ever.
-/// A click opens it; open, its takes go under it in step order, each
-/// tagged with its step.
+/// A click picks it and shows its takes (#3437); shown, they go under it
+/// in step order, each tagged with its step.
 #[test]
 fn a_runs_takes_sit_under_one_row_that_a_click_shows() {
     let l = lib("rows");
@@ -208,8 +219,7 @@ fn a_runs_takes_sit_under_one_row_that_a_click_shows() {
         act,
         Some(TakeAction::ShowPlan {
             run: RUN.into(),
-            open: true,
-            drop_pick: false
+            pick: Some(run_file(e))
         })
     );
     let open: BTreeSet<String> = [RUN.to_string()].into();
@@ -230,95 +240,187 @@ fn a_runs_takes_sit_under_one_row_that_a_click_shows() {
     assert!(shown.at(&a).x > shown.at(&started("2026-12-10T08:00:00Z")).x);
 }
 
-/// Closing a run holding the picked take drops the pick; a run holding
-/// the take on the Bench, or the one recording, stays open and a click
-/// does nothing; a right-click and a double click each do one thing at
-/// most (Hugh 166).
+/// The file the run's row is picked by.
+fn run_file(e: &WatchEntry) -> PathBuf {
+    store::run_path(&e.dir, RUN).unwrap()
+}
+
+/// What a click on the run's row gives when it picks it.
+fn picks(e: &WatchEntry) -> Option<TakeAction> {
+    Some(TakeAction::ShowPlan {
+        run: RUN.into(),
+        pick: Some(run_file(e)),
+    })
+}
+
+/// A click on the run's row picks it, even open, a take under it picked
+/// before let go; a click on it picked hides its takes and drops the
+/// pick. A run holding the take on the Bench, or the one recording, stays
+/// open, and a click picks it; picked, a click does nothing. A
+/// right-click does nothing (Hugh 166, Hugh 213 on #3437).
 #[test]
-fn closing_drops_the_pick_and_the_take_on_show_keeps_its_run_open() {
+fn a_click_picks_the_run_and_a_second_hides_its_takes() {
     let l = lib("close");
     let e = l.lib.find("W").unwrap();
     let readings = TakeReadings::default();
     let open: BTreeSet<String> = [RUN.to_string()].into();
     let none = BTreeSet::new();
     let a = e.take_dir(e.takes.iter().find(|t| t.name == "a").unwrap());
-    let t = Table::new();
-    // Picked: shown open even though not opened, and a click closes it
-    // dropping the pick.
+    let file = run_file(e);
+    // (A new window for each click: two in one would make a double click.)
+    let click = |c: &TakesContext| {
+        let t = Table::new();
+        let at = t.frame(e, c, Vec::new()).at("Morning Check");
+        t.click(e, c, at, egui::PointerButton::Primary)
+    };
+    // A take under it picked from outside the list: shown open, and a
+    // click picks the run in its place.
     let mut picked = cx(e, &none, &readings);
     picked.picked = Some(&a);
-    let shown = t.frame(e, &picked, Vec::new());
+    let shown = Table::new().frame(e, &picked, Vec::new());
     assert!(shown.has("Step 1"), "a picked take's run shows it");
-    let act = t.click(
-        e,
-        &picked,
-        shown.at("Morning Check"),
-        egui::PointerButton::Primary,
-    );
+    assert_eq!(click(&picked), picks(e));
+    // Open with nothing picked: picked, and still open.
+    let mut plain = cx(e, &open, &readings);
+    assert_eq!(click(&plain), picks(e));
+    // Picked: hidden, the pick dropped.
+    plain.picked = Some(&file);
     assert_eq!(
-        act,
+        click(&plain),
         Some(TakeAction::ShowPlan {
             run: RUN.into(),
-            open: false,
-            drop_pick: true
+            pick: None
         })
     );
-    // Open with nothing picked: closing keeps no pick to drop. (A new
-    // window each time: two clicks in one would make a double click.)
-    let t = Table::new();
-    let plain = cx(e, &open, &readings);
-    let shown = t.frame(e, &plain, Vec::new());
-    let act = t.click(
-        e,
-        &plain,
-        shown.at("Morning Check"),
-        egui::PointerButton::Primary,
-    );
-    assert_eq!(
-        act,
-        Some(TakeAction::ShowPlan {
-            run: RUN.into(),
-            open: false,
-            drop_pick: false
-        })
-    );
-    // On show, held or recording: open, and a click does nothing.
+    // On show, held or recording: open, a click picks it and never hides.
     for which in 0..3 {
-        let t = Table::new();
         let mut kept = cx(e, &none, &readings);
         match which {
             0 => kept.on_show = Some(&a),
             1 => kept.held = Some(&a),
             _ => kept.writing = Some(&a),
         }
-        let shown = t.frame(e, &kept, Vec::new());
+        let shown = Table::new().frame(e, &kept, Vec::new());
         let tag = ["Step 1 · On Show", "Step 1 · On Show", "Step 1 · Recording"][which];
         assert!(shown.has(tag), "{which}: open, {:?}", shown.texts);
-        let at = shown.at("Morning Check");
-        assert_eq!(
-            t.click(e, &kept, at, egui::PointerButton::Primary),
-            None,
-            "{which}"
-        );
+        assert_eq!(click(&kept), picks(e), "{which}");
+        kept.picked = Some(&file);
+        assert_eq!(click(&kept), None, "{which}");
     }
     // A right-click on the run's row: nothing.
     let t = Table::new();
     let closed = cx(e, &none, &readings);
-    let shown = t.frame(e, &closed, Vec::new());
-    let at = shown.at("Morning Check");
+    let at = t.frame(e, &closed, Vec::new()).at("Morning Check");
     assert_eq!(
         t.click(e, &closed, at, egui::PointerButton::Secondary),
         None
     );
-    // A double click: the first click opens, the second does nothing.
-    let t = Table::new();
-    t.frame(e, &closed, Vec::new());
-    let first = t.click(e, &closed, at, egui::PointerButton::Primary);
-    assert!(matches!(
-        first,
-        Some(TakeAction::ShowPlan { open: true, .. })
-    ));
-    assert_eq!(t.click(e, &closed, at, egui::PointerButton::Primary), None);
+}
+
+/// Two Cycles, each with a take: the run opens.
+fn two_cycles(tag: &str) -> Lib {
+    let cycle = Step::cycle(
+        timegrapher_core::plan::RunDownPositions::CycleSix,
+        timegrapher_core::plan::Until::Stops,
+    );
+    lib_of(tag, "Morning Check", cycle)
+}
+
+/// Why the Takes title row's Open is greyed, and what a double click on
+/// the run's row does: on a run that can be opened, both open it, its row
+/// picked; else each reason in its order, and the double click is the
+/// first click alone (Hugh 213 on #3437).
+#[test]
+fn a_picked_run_opens_or_says_why_not() {
+    const BUSY: &str = "Stop the take on the Bench first.";
+    let readings = TakeReadings::default();
+    let none = BTreeSet::new();
+    let running = [RUN.to_string()];
+    let cycles = two_cycles("opens");
+    let tests = lib("tests-only");
+    let check = |l: &Lib, runs: bool, busy: Option<&str>, why: Option<&str>| {
+        let e = l.lib.find("W").unwrap();
+        let file = run_file(e);
+        let mut c = cx(e, &none, &readings);
+        if runs {
+            c.plans_running = &running;
+        }
+        assert!(plans::picked_run(e, &c).is_none());
+        // The first click of two picks it; the second opens it, or not.
+        let mut t = Table::new();
+        t.busy = busy.map(str::to_string);
+        let at = t.frame(e, &c, Vec::new()).at("Morning Check");
+        assert_eq!(t.click(e, &c, at, egui::PointerButton::Primary), picks(e));
+        c.picked = Some(&file);
+        let g = plans::picked_run(e, &c).expect("the run picked");
+        assert!(picked_take(e, &c).is_none(), "one pick at a time");
+        assert_eq!(plans::run_why(e, &g, &c, busy), why);
+        let opens = why.is_none().then(|| TakeAction::OpenRun {
+            run: RUN.into(),
+            pick: Some(file.clone()),
+        });
+        assert_eq!(t.click(e, &c, at, egui::PointerButton::Primary), opens);
+    };
+    check(&cycles, false, None, None);
+    check(&cycles, false, Some(BUSY), Some(BUSY));
+    check(&cycles, true, Some(BUSY), Some(plans::STILL_RUNNING));
+    check(&tests, false, Some(BUSY), Some(plans::TOO_FEW_CYCLES));
+    check(&tests, true, None, Some(plans::STILL_RUNNING));
+}
+
+/// The title row's Open on a picked run opens the run; "…" stays greyed.
+#[test]
+fn the_title_rows_open_opens_the_picked_run() {
+    let l = two_cycles("title");
+    let e = l.lib.find("W").unwrap();
+    let (readings, none) = (TakeReadings::default(), BTreeSet::new());
+    let file = run_file(e);
+    let mut c = cx(e, &none, &readings);
+    c.picked = Some(&file);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let frame = |events: Vec<egui::Event>| {
+        let mut act = None;
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                act = ui.horizontal(|ui| takes_buttons(ui, e, &c, None)).inner;
+            });
+        });
+        let at = |word: &str| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == word => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+        };
+        (act, at("Open"), at("…"))
+    };
+    let (_, open, more) = frame(Vec::new());
+    let press = |at: egui::Pos2| {
+        let ev = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at)]);
+        frame(vec![ev(true)]);
+        frame(vec![ev(false)]).0
+    };
+    assert_eq!(press(more.unwrap()), None);
+    assert!(!egui::Popup::is_any_open(&ctx), "no menu on a run");
+    assert_eq!(
+        press(open.unwrap()),
+        Some(TakeAction::OpenRun {
+            run: RUN.into(),
+            pick: Some(file.clone()),
+        })
+    );
 }
 
 /// Running on a bench, the run's row says so.
@@ -338,7 +440,8 @@ fn a_run_a_bench_runs_says_running() {
         shown.texts
     );
     // Between steps, nothing recording or on show while the stand turns:
-    // still open, its takes shown, and a click does nothing (Walter 202).
+    // still open, its takes shown (Walter 202), and a click picks it and
+    // never hides them (Hugh 213 on #3437).
     let g = plans::groups(e).next().unwrap();
     assert!(plans::kept_open(e, &g, &c));
     assert!(shown.has(&format!("⏷ {}", started("2026-12-11T08:00:00Z"))));
@@ -349,7 +452,7 @@ fn a_run_a_bench_runs_says_running() {
     );
     let t = Table::new();
     let row = t.frame(e, &c, Vec::new()).at("Running · 2 of 3 steps done");
-    assert_eq!(t.click(e, &c, row, egui::PointerButton::Primary), None);
+    assert_eq!(t.click(e, &c, row, egui::PointerButton::Primary), picks(e));
 }
 
 /// While a step records, the run's Size is a dim "—", as that take's own

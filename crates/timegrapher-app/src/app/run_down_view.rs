@@ -1,17 +1,23 @@
-//! Open Run-Down (#3272 step 3, Hugh 199): an ended plan run's takes read
-//! as one run-down off the window's thread (core [`run_down::read`]),
-//! then shown in the Power Reserve pane, its hours placed from the wind,
-//! and in the Isochronism pane, position by position.
+//! An ended plan run's Cycle takes read as one run-down off the window's
+//! thread (core [`run_down::read`]), then shown in the Power Reserve pane,
+//! its hours placed from the wind, and in the Isochronism pane, position
+//! by position (#3272 step 3, Hugh 199). Opened by Open Run-Down in the
+//! Test Plan pane, or Open on the run's row in Watches (#3437).
 
-use super::{Pane, TimegrapherApp};
+use super::{Confirm, Pane, TimegrapherApp};
 use crate::reserve;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use timegrapher_core::plan::run_down::{self, RunDown};
+use timegrapher_core::plan::Run;
 
 /// Why a take the run-down is reading can't be moved or deleted.
 pub(super) const RUN_DOWN_READING: &str =
     "This take is being read for the run-down. Wait for it to finish, then try again.";
+
+/// Why a run can't be opened while a Cycle's results can't be written.
+const RESULTS_UNWRITTEN: &str = "The run can't be opened yet: the last Power Reserve results \
+     couldn't be written into their take. Check the disk, then try again.";
 
 /// The run-down asked for: being read, or read.
 pub(super) enum RunDownView {
@@ -19,9 +25,20 @@ pub(super) enum RunDownView {
     Shown(Box<Shown>),
 }
 
+impl RunDownView {
+    /// The plan run, by name: a take's own tab showing it is named for it.
+    pub(super) fn plan(&self) -> &str {
+        match self {
+            RunDownView::Reading(r) => &r.plan,
+            RunDownView::Shown(s) => &s.plan,
+        }
+    }
+}
+
 /// A run-down being read off the window's thread.
 pub(super) struct Reading {
     rx: Receiver<Result<RunDown, String>>,
+    plan: String,
     /// What the Power Reserve pane says meanwhile ([`run_down::reading`]).
     pub(super) line: String,
     /// The takes it holds open till it is read ([`run_down::take_dirs`]).
@@ -34,19 +51,21 @@ pub(super) struct Reading {
 
 /// A run-down read, as the Power Reserve pane draws it.
 pub(super) struct Shown {
+    plan: String,
     pub(super) read: RunDown,
     pub(super) hours: Vec<timegrapher_core::power_reserve::Hour>,
     pub(super) placed: reserve::Placed,
 }
 
 impl Shown {
-    fn of(read: RunDown) -> Shown {
+    fn of(plan: String, read: RunDown) -> Shown {
         let hours = read.hours.iter().map(|p| p.hour.clone()).collect();
         let placed = reserve::Placed {
             spans: read.hours.iter().map(|p| (p.from_h, p.to_h)).collect(),
             labels: read.hours.iter().map(run_down::Placed::label).collect(),
         };
         Shown {
+            plan,
             read,
             hours,
             placed,
@@ -56,15 +75,12 @@ impl Shown {
 
 impl TimegrapherApp {
     /// Whether the Test Plan pane's run offers Open Run-Down: ended, with
-    /// two or more takes the run-down reads.
+    /// two or more Cycle takes.
     pub(super) fn run_down_offered(&self) -> bool {
         let Some(r) = self.bench.test.plan_run.as_ref() else {
             return false;
         };
-        // A Cycle's results still waiting to be written (#2718) would
-        // read as no Cycle: it waits for them (Felix 66 on #3295).
-        let unwritten = (self.bench.test.reserve.as_ref()).is_some_and(|t| t.unwritten.is_some());
-        !self.plan_running() && !unwritten && run_down::offered(&r.run.plan, &r.run)
+        !self.plan_running() && run_down::offered(&r.run.plan, &r.run)
     }
 
     /// Whether a run-down being read holds a take at or under `root` open
@@ -76,40 +92,81 @@ impl TimegrapherApp {
         }
     }
 
-    /// Open Run-Down: read the run's takes off the window's thread, the
+    /// Open Run-Down in the Test Plan pane: the run it shows.
+    pub(super) fn open_run_down(&mut self) {
+        if let Some(r) = self.bench.test.plan_run.as_ref() {
+            let (dir, run) = (r.watch_dir().to_path_buf(), r.run.clone());
+            self.open_run(dir, run, true);
+        }
+    }
+
+    /// Open the ended run `run`, kept in the watch folder `dir`, as one
+    /// run-down: the Bench cleared as opening a take clears it, so no pane
+    /// shows an older take beside it, with `ask` its unsaved sound asked
+    /// about first; then the run's takes read off the window's thread, the
     /// Power Reserve pane brought into view on the next frame to say so
     /// (Hugh 199 on #3295; [`Self::run_down_follow`]).
-    pub(super) fn open_run_down(&mut self, ctx: &eframe::egui::Context) {
-        let Some(r) = self.bench.test.plan_run.as_ref() else {
+    pub(super) fn open_run(&mut self, dir: PathBuf, run: Run, ask: bool) {
+        let (d, r) = (dir.clone(), run.clone());
+        if self.behind_save(move |a| a.open_run(d, r, ask))
+            || self.analysis_save_busy()
+            || self.saving_busy()
+            || self.opening_input()
+        {
             return;
-        };
-        let (dir, run) = (r.watch_dir().to_path_buf(), r.run.clone());
-        let line = run_down::reading(&run.plan.name);
+        }
+        if ask
+            && (self.bench.session.mic() || self.marks_unsaved())
+            && self.needs_save_confirmation()
+        {
+            let run = Box::new(run);
+            self.confirm = Some(Confirm::OpenRun { dir, run });
+            return;
+        }
+        // A Cycle's results still waiting to be written (#2718) would be
+        // let go with the Bench, and its take read without them (Felix 66
+        // on #3295).
+        if !self.reserve_written_now() {
+            return self.error(RESULTS_UNWRITTEN.into());
+        }
+        self.leave_ready_test();
+        self.bench.recording.quick_listen = false;
+        self.new_session();
+        let plan = run.plan.name.clone();
+        let line = run_down::reading(&plan);
         let takes = run_down::take_dirs(&dir, &run.plan, &run);
         let (tx, rx) = channel();
-        let ctx = ctx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(run_down::read(&dir, &run.plan, &run));
-            ctx.request_repaint();
         });
         self.bench.test.run_down = Some(RunDownView::Reading(Reading {
             rx,
+            plan,
             line,
             takes,
             reveal: true,
         }));
     }
 
+    /// Whether a run-down is being read.
+    pub(super) fn run_down_reading(&self) -> bool {
+        matches!(self.bench.test.run_down, Some(RunDownView::Reading(_)))
+    }
+
     /// Each frame, before the panes draw: the Power Reserve pane brought
-    /// into view once Open Run-Down is pressed, and the read taken in
-    /// whichever pane is in front, so its takes are let go once read.
+    /// into view once a run is opened, and the read taken in whichever
+    /// pane is in front, so its takes are let go once read; then the
+    /// Isochronism pane, the plot asked for (#3437).
     pub(super) fn run_down_follow(&mut self) {
         if let Some(RunDownView::Reading(r)) = &mut self.bench.test.run_down {
             if std::mem::take(&mut r.reveal) {
                 self.reveal_pane(Pane::PowerReserve);
             }
         }
-        self.run_down_shown();
+        let reading = self.run_down_reading();
+        if self.run_down_shown().is_some() && reading {
+            self.reveal_pane(Pane::Isochronism);
+        }
     }
 
     /// The run-down on show, once read; a read that failed is said once.
@@ -117,7 +174,9 @@ impl TimegrapherApp {
         if let Some(RunDownView::Reading(r)) = &self.bench.test.run_down {
             match r.rx.try_recv() {
                 Ok(Ok(read)) => {
-                    self.bench.test.run_down = Some(RunDownView::Shown(Box::new(Shown::of(read))));
+                    let plan = r.plan.clone();
+                    self.bench.test.run_down =
+                        Some(RunDownView::Shown(Box::new(Shown::of(plan, read))));
                 }
                 Ok(Err(e)) => {
                     self.bench.test.run_down = None;
@@ -142,8 +201,7 @@ impl TimegrapherApp {
 
     /// The Power Reserve pane's caption while a run-down is open: core's
     /// reading line until it is read, then its caption.
-    pub(super) fn run_down_caption(&mut self) -> Option<&str> {
-        self.run_down_shown();
+    pub(super) fn run_down_caption(&self) -> Option<&str> {
         match self.bench.test.run_down.as_ref()? {
             RunDownView::Reading(r) => Some(&r.line),
             RunDownView::Shown(s) => Some(&s.read.caption),

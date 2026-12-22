@@ -45,7 +45,8 @@ pub const HELP: &[&str] = &[
     "- Each take is a row of the Takes table: when it started, its positions, its length, its \
      own reading as the command line reads it, and the space it uses.",
     "- A test plan's takes are grouped under one row: when it started, the plan's name and how \
-     many steps are done. Click the row to show or hide them.",
+     many steps are done. Click the row to show or hide them. With the row picked, Open \
+     reads an ended plan's Cycle takes as one run-down.",
     "- The reading is worked out the first time it is shown, then kept.",
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
      it on the Bench, and the take already on show is not read again.",
@@ -591,13 +592,16 @@ pub enum TakeAction {
     SetWind(PathBuf, Option<f64>),
     /// Note…: open the Take Note window on this take (#2222).
     Note(PathBuf),
-    /// Show (`open`) or hide a plan run's takes under its row (A8); hiding
-    /// the picked take drops the pick (`drop_pick`), so Open never acts on
-    /// a row out of sight.
+    /// Pick a plan run's row (`pick`, the run's file) and show its takes
+    /// under it (A8, #3437); with no pick, hide them and drop the pick.
     ShowPlan {
         run: String,
-        open: bool,
-        drop_pick: bool,
+        pick: Option<PathBuf>,
+    },
+    /// Open a plan run as one run-down, its row picked.
+    OpenRun {
+        run: String,
+        pick: Option<PathBuf>,
     },
 }
 
@@ -610,8 +614,8 @@ pub struct TakesContext<'a> {
     pub writable: bool,
     pub keeping: Option<(&'a std::path::Path, f32)>,
     pub unsorted: bool,
-    /// The take picked in the list, the one on show (open, or opening),
-    /// and the one the session on the Bench writes (on show, or recording).
+    /// The take picked in the list, or a plan run's file where its row is;
+    /// the one on show (open, or opening), and the one the session on the Bench writes (on show, or recording).
     pub picked: Option<&'a std::path::Path>,
     pub on_show: Option<&'a std::path::Path>,
     pub held: Option<&'a std::path::Path>,
@@ -1315,7 +1319,7 @@ pub fn takes_table(
                 TakesRow::Take(i) => take_row(ui, e, &e.takes[i], cx, busy, &widths, None),
                 TakesRow::Plan(g) => {
                     let open = plans::shown_open(e, &g, cx);
-                    let mut a = plans::plan_row(ui, e, &g, cx, &widths, open);
+                    let mut a = plans::plan_row(ui, e, &g, cx, busy, &widths);
                     for &i in g.takes.iter().filter(|_| open) {
                         let t = &e.takes[i];
                         let step = t.plan_run.as_ref().map(|l| l.step);

@@ -802,6 +802,18 @@ impl TimegrapherApp {
         }
     }
 
+    /// Write now, on every bench, the results whose write failed: whether
+    /// none waits any more.
+    pub(super) fn reserve_written_now(&mut self) -> bool {
+        self.any_bench(|a| {
+            let waiting = |a: &Self| a.bench.test.reserve.as_ref()?.unwritten.clone();
+            let (take, _) = waiting(a)?;
+            a.write_reserve_into(take);
+            waiting(a)
+        })
+        .is_none()
+    }
+
     /// How long until the next try at results whose write failed, for
     /// the window to draw then on its own.
     pub(super) fn reserve_retry_in(&self) -> Option<std::time::Duration> {

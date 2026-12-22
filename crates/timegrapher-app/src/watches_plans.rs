@@ -1,7 +1,8 @@
 //! A plan run's row in the Takes table (A8, #3062; Hugh 166's rulings):
 //! when it started, the plan's name in Position, dim dashes for the
 //! figures (each step's take has its own), the size of its takes; its
-//! takes shown or hidden under it. Which takes go together is core's
+//! takes shown or hidden under it; Open reads the run picked as one
+//! run-down (#3437). Which takes go together is core's
 //! ([`timegrapher_core::plan::takes::rows`]).
 
 use super::*;
@@ -25,12 +26,65 @@ fn holds(e: &WatchEntry, g: &PlanGroup, dir: Option<&Path>) -> bool {
     dir.is_some_and(|d| g.takes.iter().any(|&i| e.take_dir(&e.takes[i]) == d))
 }
 
+/// `g`'s run file, by which its row is picked.
+fn run_file(e: &WatchEntry, g: &PlanGroup) -> Option<PathBuf> {
+    timegrapher_core::plan::store::run_path(&e.dir, g.run(e).id()).ok()
+}
+
+/// Whether `g`'s row is the one picked.
+fn is_picked(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
+    cx.picked.is_some() && cx.picked == run_file(e, g).as_deref()
+}
+
+/// The plan run picked in `e`'s takes, if its row is there.
+pub fn picked_run(e: &WatchEntry, cx: &TakesContext) -> Option<PlanGroup> {
+    cx.picked?;
+    groups(e).find(|g| is_picked(e, g, cx))
+}
+
+/// Why Open is greyed on a run a bench runs, and on one with fewer than
+/// two Cycle takes (Hugh 213).
+pub const STILL_RUNNING: &str = "This plan is still running: open it once it has ended";
+pub const TOO_FEW_CYCLES: &str =
+    "Only a plan run with two or more Cycle takes opens as one: pick a take under it instead";
+
+/// Whether a bench runs `g`'s plan now.
+fn running(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
+    cx.plans_running.iter().any(|id| id == g.run(e).id())
+}
+
+/// Why `g`'s run can't be opened now, if it can't: its own reason before
+/// the Bench's `busy`.
+pub fn run_why<'a>(
+    e: &WatchEntry,
+    g: &PlanGroup,
+    cx: &TakesContext,
+    busy: Option<&'a str>,
+) -> Option<&'a str> {
+    let run = g.run(e);
+    if running(e, g, cx) {
+        Some(STILL_RUNNING)
+    } else if !timegrapher_core::plan::run_down::offered(&run.plan, run) {
+        Some(TOO_FEW_CYCLES)
+    } else {
+        busy
+    }
+}
+
+/// Open `g`'s run, its row picked.
+pub fn open_run(e: &WatchEntry, g: &PlanGroup) -> TakeAction {
+    TakeAction::OpenRun {
+        run: g.run(e).id().to_string(),
+        pick: run_file(e, g),
+    }
+}
+
 /// Whether `g` stays open whatever is clicked: a bench runs it (so it
 /// stays open between steps, while the stand turns: Walter 202), or it
 /// holds the take being recorded or the one on the Bench, whose tags
 /// must never be hidden.
 pub fn kept_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
-    cx.plans_running.iter().any(|id| id == g.run(e).id())
+    running(e, g, cx)
         || [cx.writing, cx.on_show, cx.held]
             .into_iter()
             .any(|d| holds(e, g, d))
@@ -38,7 +92,7 @@ pub fn kept_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
 
 /// Whether `g`'s takes show under its row: opened by a click, kept open
 /// ([`kept_open`]), or holding the picked take (picked from outside the
-/// list, as the Bench's take is: closing a group drops its pick).
+/// list, as the Bench's take is).
 pub fn shown_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
     cx.plans_open.contains(g.run(e).id()) || kept_open(e, g, cx) || holds(e, g, cx.picked)
 }
@@ -80,8 +134,7 @@ fn name(e: &WatchEntry, g: &PlanGroup) -> String {
 pub fn started_parts(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> (String, String) {
     let run = g.run(e);
     let mark = if shown_open(e, g, cx) { "⏷" } else { "⏵" };
-    let running = cx.plans_running.iter().any(|id| id == run.id());
-    let mut tags = words::group_tags(run, running, cx.now_unix);
+    let mut tags = words::group_tags(run, running(e, g, cx), cx.now_unix);
     // Closed, its takes are hidden: a flagged one shows on the run (#3053,
     // Hugh 186).
     let flagged = g.takes.iter().any(|&i| !e.takes[i].stand_notes.is_empty());
@@ -114,16 +167,17 @@ pub fn indented(rect: egui::Rect, widths: &[f32], indent: f32) -> (egui::Rect, V
     (r, w)
 }
 
-/// A plan run's row, `open` or not: a click shows or hides its takes,
-/// except while [`kept_open`]; a double click is one click; a right-click
-/// does nothing. It picks no take: Open and "…" are for takes.
+/// A plan run's row: a click picks it and shows its takes, and a click on
+/// it picked hides them and drops the pick, except while [`kept_open`]; a
+/// double click opens the run as Open does (unless [`run_why`] says why
+/// not); a right-click does nothing, and "…" is for takes (#3437).
 pub fn plan_row(
     ui: &mut egui::Ui,
     e: &WatchEntry,
     g: &PlanGroup,
     cx: &TakesContext,
+    busy: Option<&str>,
     widths: &[f32],
-    open: bool,
 ) -> Option<TakeAction> {
     let pal = theme::pal(ui);
     let run = g.run(e);
@@ -139,7 +193,10 @@ pub fn plan_row(
     let h = TAKE_ROW_H.max(name.size().y + 10.0);
     let (whole, r) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let rect = egui::Rect::from_min_size(whole.min, Vec2::new(w, TAKE_ROW_H));
-    if r.hovered() {
+    let picked = is_picked(e, g, cx);
+    if picked {
+        ui.painter().rect_filled(whole, 4.0, pal.control_active);
+    } else if r.hovered() {
         ui.painter().rect_filled(whole, 4.0, pal.control_hover);
     }
     let at = egui::pos2(
@@ -166,13 +223,16 @@ pub fn plan_row(
     started_tags(ui, rect, date_w, widths[0] - 28.0 - date_w, &tags);
     let names = crate::app::position::names(ui.ctx());
     let r = r.on_hover_text(words::group_hover(run, cx.now_unix, names));
-    if !r.clicked() || r.double_clicked() || kept_open(e, g, cx) {
+    if r.double_clicked() {
+        return run_why(e, g, cx, busy).is_none().then(|| open_run(e, g));
+    }
+    if !r.clicked() || (picked && kept_open(e, g, cx)) {
         return None;
     }
+    let hide = picked && shown_open(e, g, cx);
     Some(TakeAction::ShowPlan {
         run: run.id().to_string(),
-        open: !open,
-        drop_pick: open && holds(e, g, cx.picked),
+        pick: run_file(e, g).filter(|_| !hide),
     })
 }
 

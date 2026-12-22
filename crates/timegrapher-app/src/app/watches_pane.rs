@@ -464,18 +464,24 @@ impl TimegrapherApp {
     pub(super) fn take_action(&mut self, act: Option<watches::TakeAction>) {
         match act {
             Some(watches::TakeAction::Pick(dir)) => self.bench.keeping.take_picked = Some(dir),
-            Some(watches::TakeAction::ShowPlan {
-                run,
-                open,
-                drop_pick,
-            }) => {
-                if drop_pick {
-                    self.bench.keeping.take_picked = None;
-                }
-                if open {
+            Some(watches::TakeAction::ShowPlan { run, pick }) => {
+                if pick.is_some() {
                     self.watches_view.plans_open.insert(run);
                 } else {
                     self.watches_view.plans_open.remove(&run);
+                }
+                self.bench.keeping.take_picked = pick;
+            }
+            Some(watches::TakeAction::OpenRun { run, pick }) => {
+                let found = self.open_watch().and_then(|e| {
+                    let kept = e.plan_runs.iter().find(|r| r.id() == run)?;
+                    Some((e.dir.clone(), kept.clone()))
+                });
+                if let Some((dir, kept)) = found {
+                    self.watches_view.view = View::Bench;
+                    self.watches_view.plans_open.insert(run);
+                    self.bench.keeping.take_picked = pick;
+                    self.open_run(dir, kept, true);
                 }
             }
             // The take on show is not read again.

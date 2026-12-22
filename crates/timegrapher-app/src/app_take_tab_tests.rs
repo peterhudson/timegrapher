@@ -430,6 +430,35 @@ fn a_take_tab_waits_on_a_question_asked_on_it() {
     assert_eq!((app.bench_count(), app.shown_at), (1, 0));
 }
 
+/// A plan run opened from Watches with a take's own tab on show takes the
+/// take's place there: the tab stays, named for the plan, and goes as a
+/// take's does once the run-down is let go (#3437).
+#[test]
+fn a_run_opened_over_a_take_tab_keeps_the_tab() {
+    use timegrapher_core::plan::{Plan, Run, RunDownPositions, Step, Until};
+    let mut app = two();
+    let take = a_take("run", "Beside");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    let plan = Plan {
+        name: "Morning Check".into(),
+        steps: vec![Step::cycle(RunDownPositions::CycleSix, Until::Stops)],
+    };
+    let id = "0123456789abcdef".to_string();
+    let run = Run::new(id, "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
+    app.open_run(take, run, true);
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.tab_name(1), "Morning Check");
+    assert_eq!(
+        app.tab_hint(1),
+        "Morning Check is a run-down in a tab of its own. It doesn't listen."
+    );
+    app.new_session();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+}
+
 /// Stop while a take is still being read whole keeps nothing of it, on
 /// a station's tab as on a take's (Vernon 259 asked): the read is called
 /// off, so a take's tab goes and the tab and view before it come back,

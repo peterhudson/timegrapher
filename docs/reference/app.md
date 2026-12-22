@@ -564,11 +564,16 @@ under it its calibre, beat rate, lift angle and added fields, with
   of its takes has it (#3053); its tags give way whole as a take's do; the plan's name in Position, whole (wrapped when
   long); dim dashes for Length and the figures, which are each step's
   own; and the size of its takes ("—" while a step records). Its hover gives each step as the Test
-  Plan pane words it. A click shows its takes under it (⏷), in step
-  order, indented, each tagged "Step <n>", or hides them; closing it
-  drops a take picked there. It stays open while a bench runs the
-  plan, between steps too, and while it holds the take on show or
-  recording. Which takes go together is core's
+  Plan pane words it. A click picks the row, dropping any take picked,
+  and shows its takes under it (⏷), in step order, indented, each tagged
+  "Step <n>"; a click on the picked row hides them and drops the pick. It
+  stays open while a bench runs the plan, between steps too, and while it
+  holds the take on show or recording; a click then only picks it. With
+  the row picked, **Open**, or a double click on the row, opens the run
+  as one run-down (Open Run-Down, below; #3437). Open is greyed out while
+  a bench runs the plan, then on a run with fewer than two Cycle takes,
+  then while a take runs on the Bench, its hover saying which; **…** is
+  for takes. Which takes go together is core's
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
   watch, or added) is listed on its own.
@@ -1006,23 +1011,34 @@ hover gives the step it reached as "Stopped 03:00 · 41:00". A copy that only re
 (another copy holds its lock) ends none; the next launch that holds the
 lock does.
 
-**Open Run-Down** (#3272 step 3, Hugh 199, Norm 246): under an ended
-run's rows, where two or more of its steps have a take other than a
-Dynamic Poise's (`plan::run_down::offered`), hover
-`run_down::OPEN_RUN_DOWN_HINT`. It reads the takes off the window's
-thread (`plan::run_down::read`: each opened whole as every surface opens a
-take; a Cycle's visits from its results, a Positions Test's from its
-session file), bringing the Power Reserve pane into view, which says
-`run_down::reading` ("Reading the run-down of Morning Check…") and
-nothing else until the read ends. The pane then shows the caption
-(`run_down::caption`: the true seconds from the wind, `run_down::run_s`, the last Cycle's own power reserve where it has one, worded by `power_reserve::run_text`) and each Cycle's hours placed at their hours since
-the wind (`placed_hours`, by `hours_since_wind`; a take with no wind given
-is left out), rows named "20.3–21.3 h" and gaps between takes left as
-gaps. The Isochronism pane shows the same caption, then any take left
-out at another beat rate (`left_out_words`), then each position's curve over the takes
-joined, each on its own clock with every seam a cut
-(`joined::join_parts`), read at the run's last Cycle's rate, with no walk.
-A new take or plan set up lets it go.
+**Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
+ended run's rows, where two or more of its Cycle steps have a take
+(`plan::run_down::offered`), hover `run_down::OPEN_RUN_DOWN_HINT`, greyed out
+while a take runs on the Bench. **Open** on the run's row in Watches does the
+same from the run's file in the watch's folder, so a run opens after another
+plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`),
+never a Positions Test or a Dynamic Poise. It clears the Bench as opening a
+take does, asking first about sound not saved, and writes a Cycle's results
+still waiting for the disk first, opening nothing while they can't be written.
+It reads the takes off the window's thread (`plan::run_down::read`: each opened
+whole as every surface opens a take, its visits from its results or, for a
+Cycle in one position cut before they were written, from its session file),
+bringing the Power Reserve pane into view, which says `run_down::reading`
+("Reading the run-down of Morning Check…") and nothing else until the read
+ends. The pane then shows the caption (`run_down::caption`: the true seconds
+from the wind, `run_down::run_s`, the last Cycle's own power reserve where it
+has one, worded by `power_reserve::run_text`) and each Cycle's hours placed at
+their hours since the wind (`placed_hours`, by `hours_since_wind`; a take with
+no wind given is left out), rows named "20.3–21.3 h" and gaps between takes
+left as gaps. Once the run is read the Isochronism pane comes into view. It
+shows the same caption, which counts the takes read, then any step left out:
+its take no longer in the watch's folder, a Cycle through several positions cut
+before its results were written (its session file names only the first), or at
+another beat rate (`RunDown::notes`); then each position's curve over the takes
+joined, each on its own clock with every seam a cut (`joined::join_parts`),
+read at the run's last Cycle's rate, with no walk. A new take or plan set up
+lets it go. Over a take in a tab of its own, the tab is then named for the
+plan.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for
