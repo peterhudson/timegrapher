@@ -117,20 +117,29 @@ pub struct Bin {
 /// clock log, all of them) is added after it (a negative gap counts as
 /// none).
 pub fn true_time(clock: Option<&ClockFit>, breaks: &[Break], t: f64) -> f64 {
-    clock.map_or(t, |c| c.map(t))
-        + breaks
-            .iter()
-            .filter(|b| b.audio_s <= t && clock.is_none_or(|c| !c.witnesses(b.audio_s)))
-            .map(|b| b.gap_s.max(0.0))
-            .sum::<f64>()
+    let gaps = breaks.iter().filter(|b| b.audio_s <= t);
+    clock.map_or(t, |c| c.map(t)) + gaps.map(|b| unwitnessed(clock, b)).sum::<f64>()
+}
+
+/// The gap at `b` that true time adds itself: none where the clock
+/// witnesses the pause.
+fn unwitnessed(clock: Option<&ClockFit>, b: &Break) -> f64 {
+    match clock.is_some_and(|c| c.witnesses(b.audio_s)) {
+        true => 0.0,
+        false => b.gap_s.max(0.0),
+    }
 }
 
 /// Every cut in a take, and the answers that follow from them.
 #[derive(Debug, Clone)]
 pub struct Cuts<'a> {
     clock: Option<&'a ClockFit>,
-    /// The breaks, with a negative gap taken as none.
+    /// The breaks, sorted, with a negative gap taken as none.
     breaks: Vec<Break>,
+    /// For each break, the gaps true time adds up to it, its own in: a
+    /// reading asks for true time at every break, and adding them up afresh
+    /// for each made one of a take with 5,000 breaks take 30 ms.
+    gaps: Vec<f64>,
     /// Masked stretches, audio seconds, cleaned.
     masked: Vec<(f64, f64)>,
     /// On true time, sorted by start.
@@ -143,6 +152,7 @@ impl<'a> Cuts<'a> {
         Cuts {
             clock: None,
             breaks: Vec::new(),
+            gaps: Vec::new(),
             masked: Vec::new(),
             holes: Vec::new(),
         }
@@ -166,9 +176,17 @@ impl<'a> Cuts<'a> {
         breaks.sort_by(|a, b| a.audio_s.total_cmp(&b.audio_s));
         let pairs: Vec<[f64; 2]> = masked.iter().map(|&(a, b)| [a, b]).collect();
         let masked = crate::session::masked_spans(&pairs);
+        let gaps = breaks
+            .iter()
+            .scan(0.0, |sum, b| {
+                *sum += unwitnessed(clock, b);
+                Some(*sum)
+            })
+            .collect();
         let mut cuts = Cuts {
             clock,
             breaks,
+            gaps,
             masked,
             holes: Vec::new(),
         };
@@ -236,7 +254,9 @@ impl<'a> Cuts<'a> {
     /// True seconds from the start of the take for audio second `t`
     /// ([`true_time`]).
     pub fn true_time(&self, t: f64) -> f64 {
-        true_time(self.clock, &self.breaks, t)
+        let passed = self.breaks.partition_point(|b| b.audio_s <= t);
+        let gaps = passed.checked_sub(1).map_or(0.0, |i| self.gaps[i]);
+        self.clock.map_or(t, |c| c.map(t)) + gaps
     }
 
     /// The first audio second in `from..=to` at which [`Self::true_time`]
@@ -661,6 +681,50 @@ mod tests {
 
     fn brk(audio_s: f64, gap_s: f64) -> Break {
         Break { audio_s, gap_s }
+    }
+
+    /// True time from the sums [`Cuts`] keeps is the one added up afresh,
+    /// to the bit, before, at and after each break, whatever the clock
+    /// witnesses.
+    #[test]
+    fn the_gaps_kept_give_true_time_to_the_bit() {
+        let breaks: Vec<Break> = (0..200)
+            .map(|i| brk(7.3 * f64::from(200 - i), 0.1 * f64::from(i % 5) - 0.1))
+            .collect();
+        let mut paused: Vec<(f64, f64)> = (0..2000).map(|i| (f64::from(i), f64::from(i))).collect();
+        for p in &mut paused[731..] {
+            p.1 += 0.3;
+        }
+        let clock = ClockFit::new(&paused).unwrap();
+        for clock in [None, Some(&clock)] {
+            let cuts = Cuts::new(clock, &breaks, &[]);
+            for b in cuts.breaks() {
+                for t in [b.audio_s - 1e-6, b.audio_s, b.audio_s + 3.0] {
+                    let afresh = true_time(clock, cuts.breaks(), t);
+                    assert_eq!(cuts.true_time(t).to_bits(), afresh.to_bits(), "{t}");
+                }
+            }
+        }
+    }
+
+    /// Ten times the breaks take about ten times as long to cut at, not a
+    /// hundred: every reading of a long take builds its cuts again.
+    #[test]
+    fn cuts_cost_no_more_a_break_in_a_take_with_many() {
+        let least = |n: u32| {
+            let breaks: Vec<Break> = (0..n).map(|i| brk(f64::from(i), 0.0)).collect();
+            let time = |_| {
+                let since = std::time::Instant::now();
+                std::hint::black_box(Cuts::new(None, &breaks, &[]));
+                since.elapsed().as_secs_f64()
+            };
+            (0..5).map(time).fold(f64::INFINITY, f64::min)
+        };
+        let ratio = least(20_000) / least(2_000);
+        assert!(
+            ratio < 40.0,
+            "ten times the breaks took {ratio:.0} times as long"
+        );
     }
 
     /// A window belongs to a stretch on true time by its middle, half-open,
