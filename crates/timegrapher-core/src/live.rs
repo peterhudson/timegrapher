@@ -824,9 +824,11 @@ impl LiveAnalyzer {
     }
 
     /// Where Tick's and Tock's unlock sat, ms from the beat time, in the
-    /// latest amplitude window to end by `t` seconds that read it (or the
-    /// first after, before any has): the guide for a profile of the sound
-    /// up to `t` ([`profile::from_snippets`]).
+    /// latest amplitude window to end by `t` seconds that read that side's
+    /// amplitude (or the first after, before any has): the guide for a
+    /// profile of the sound up to `t` ([`profile::from_snippets`]). A
+    /// window that withheld a side's amplitude has said its unlock is not
+    /// one to read from, so it guides nothing (Norm 261, #3383).
     pub fn profile_guides_at(&self, t: f64) -> [Option<f64>; 2] {
         // The watch's own windows, none of one heard at another rate (#3450).
         let amp = &self.amp[self.windows_in(self.rate_stretch_at(t))];
@@ -838,7 +840,10 @@ impl LiveAnalyzer {
                 .find_map(side)
                 .or_else(|| amp[by..].iter().find_map(side))
         };
-        [at(|w| w.even_unlock_ms), at(|w| w.odd_unlock_ms)]
+        [
+            at(|w| w.even_deg.and(w.even_unlock_ms)),
+            at(|w| w.odd_deg.and(w.odd_unlock_ms)),
+        ]
     }
 
     /// The template a profile of the sound up to `t` is cut on: the one
