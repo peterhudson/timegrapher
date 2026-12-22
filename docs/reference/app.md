@@ -3568,9 +3568,10 @@ Regular Beat", which is about beats that are there); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
 included, on a stopped take, an opened recording or with the strip moved
 back, as the Tick Tock Profile says it; while listening at the newest
-moment the settle's count shows instead (#3300); and "Position Not
+moment the settle's count shows instead (#3300); "Position Not
 Known" where it was heard before the station's stand had turned the watch
-to a position (#3449). A card that says "No
+to a position (#3449); and "21600 bph Heard"
+where it is in another watch's part of the take, at that beat rate (#3450). A card that says "No
 Beats", "No Beats Heard", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
@@ -3718,6 +3719,15 @@ heard at once (Steadiness, Distributions, Isochronism and the readings by
 position) then reads only the watch at the beat rate held now. Two watches
 at the same beat rate can't be told apart this way: press **New Session**
 between them.
+
+A stopped, saved or opened take is read at one beat rate, on Auto that of
+the watch heard the longest. A part of 10 s or more where another watch is
+heard at another beat rate is left out of the readings, as a mask is, and
+named with its times. A card there says that beat rate where a figure would
+be ("21600 bph Heard"). To read the other watch, set the beat rate to its
+own: then the first one's part is left out and named. A watch at twice or
+half the take's beat rate can't be told apart. A take kept as its analysis
+only while it was recorded names none.
 
 ## Recording stopped: recovery files retained
 

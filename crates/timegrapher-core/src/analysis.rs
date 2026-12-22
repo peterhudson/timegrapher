@@ -610,12 +610,7 @@ fn analyze_read(
         f.floor_confidence(c);
     }
     let mut caveats = assessment.caveats;
-    if log.lock_template_kept {
-        crate::measure::add(&mut caveats, crate::measure::Caveat::LockTemplateKept);
-    }
-    for &o in &log.other_rates {
-        crate::measure::add(&mut caveats, o.into());
-    }
+    say_of_log(&mut caveats, log.lock_template_kept, &log.other_rates);
     let shape = (watch_heard && !heard.awaiting).then(|| take_shape(env, fs, &beats, &fits, bph));
     let mut summary = Summary {
         bph_set: cfg.bph,
@@ -671,6 +666,21 @@ fn analyze_read(
         rate_windows: fits.rate_windows,
         amplitude_windows,
         lock_rate,
+    }
+}
+
+/// Adds to `caveats` what a take's beats say of themselves: the lock's
+/// template kept, and each other watch left out.
+fn say_of_log(
+    caveats: &mut Vec<crate::measure::Caveat>,
+    template_kept: bool,
+    others: &[crate::other_rate::OtherRate],
+) {
+    if template_kept {
+        crate::measure::add(caveats, crate::measure::Caveat::LockTemplateKept);
+    }
+    for &o in others {
+        crate::measure::add(caveats, o.into());
     }
 }
 

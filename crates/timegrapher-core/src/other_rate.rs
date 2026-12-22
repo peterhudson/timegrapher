@@ -13,11 +13,11 @@ use crate::audio::AudioError;
 use crate::beats::{Beat, RETURN_MIN_BEATS};
 use crate::measure::SHORT_SPAN_S;
 use crate::stream::{self, BeatLog, StreamConfig};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A stretch of a take where a watch is heard at another beat rate than
 /// the take's: from its first beat to its last, seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct OtherRate {
     pub bph: u32,
     pub from_s: f64,

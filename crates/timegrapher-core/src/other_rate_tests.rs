@@ -185,6 +185,47 @@ fn an_18000_take_names_the_28800_watch_in_it() {
     each_named_in_the_others_reading((18_000, 28_800));
 }
 
+/// Acceptance 5: heard live on Auto for longer than the first, the second
+/// is the watch the stopped take keeps the rate of, and the file read at it
+/// gives its figures, with the first named.
+#[test]
+fn a_stopped_take_keeps_the_rate_heard_longest_and_names_the_other() {
+    let sound = swapped((28_800, 21_600), 90.0);
+    let mut live = crate::live::LiveAnalyzer::new(FS, Default::default());
+    for c in sound.chunks(4800) {
+        live.push(c);
+    }
+    live.settle();
+    assert_eq!(live.bph(), Some(21_600));
+    let (_, m) = read("longest", sound, live.bph(), &[]);
+    reads(&m, B, 28_800, (0.0, A_TO));
+}
+
+/// What is named of a take is kept with its beats, and read back the same.
+#[test]
+fn the_other_watch_is_kept_with_the_beats() {
+    let sound = swapped((28_800, 21_600), 60.0);
+    let log = stream::analyze_samples(&sound, FS, &StreamConfig::default());
+    assert_eq!(log.other_rates.len(), 1);
+    let kept = crate::beat_cache::decode(&crate::beat_cache::encode(&log, 1.0)).unwrap();
+    assert_eq!(kept.0.other_rates, log.other_rates);
+    // As its analysis alone, with no sound to find it in again.
+    let dir = std::env::temp_dir().join(format!("tg-other-kept-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let others = log.other_rates.clone();
+    let stored =
+        crate::analysis_take::from_log(log, &StreamConfig::default(), 4, serde_json::json!({}));
+    crate::analysis_take::save(&dir, &[], &stored).unwrap();
+    let read = crate::analysis_take::read(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let (&[a], &[b]) = (&read.log.other_rates[..], &others[..]) else {
+        panic!("{:?}", read.log.other_rates);
+    };
+    assert_eq!(a.bph, b.bph);
+    // Written as text: to a nanosecond.
+    assert!((a.from_s - b.from_s).abs() < 1e-9 && (a.to_s - b.to_s).abs() < 1e-9);
+}
+
 /// Put on with no pause, the second starts where the first ends.
 #[test]
 fn a_watch_put_on_at_once_is_named_from_its_first_beat() {

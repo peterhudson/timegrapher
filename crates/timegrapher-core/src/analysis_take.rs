@@ -141,6 +141,10 @@ pub struct Header {
     /// every take kept before it was.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rate_guessed: bool,
+    /// The beat log's `other_rates` (#3450): left out when empty, as in
+    /// every take kept before it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_rates: Vec<crate::other_rate::OtherRate>,
 }
 
 /// [`crate::usbclock::UsbClock`], as kept.
@@ -780,6 +784,7 @@ pub fn from_log(
         shape: Vec::new(),
         lock_template_kept: log.lock_template_kept,
         rate_guessed: log.rate_guessed,
+        other_rates: log.other_rates.clone(),
     };
     log.snippets.clear();
     Stored {
@@ -908,7 +913,7 @@ pub(crate) fn stored_from(
     let log = BeatLog {
         lock_template_kept: header.lock_template_kept,
         rate_guessed: header.rate_guessed,
-        other_rates: Vec::new(),
+        other_rates: header.other_rates.clone(),
         sample_rate: header.sample_rate,
         duration_s: header.duration_s,
         bph: header.bph,
@@ -984,6 +989,13 @@ pub(crate) fn check_header(h: &Header) -> Result<(), String> {
     for (i, sh) in h.shape.iter().enumerate() {
         let what = |f: &str| format!("shape {} {f}", i + 1);
         if finite(&what("from_s"), sh.from_s)? > finite(&what("to_s"), sh.to_s)? {
+            return Err(format!("{} ends before it starts", what("stretch")));
+        }
+    }
+    for (i, o) in h.other_rates.iter().enumerate() {
+        let what = |f: &str| format!("other rate {} {f}", i + 1);
+        above_0(&what("bph"), o.bph as f64)?;
+        if finite(&what("from_s"), o.from_s)? > finite(&what("to_s"), o.to_s)? {
             return Err(format!("{} ends before it starts", what("stretch")));
         }
     }

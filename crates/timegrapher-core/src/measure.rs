@@ -904,6 +904,18 @@ pub fn say_out_of_range(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
     }
 }
 
+/// The long words of [`Caveat::OtherRateHeard`]: where the beats at
+/// `heard` begin and end, and how to read them.
+fn other_rate_text(heard: u32, (from_s, to_s): (f64, f64)) -> String {
+    format!(
+        "From {} to {} beats were heard at {heard} bph, not at the beat rate the take \
+         is read at, so they are left out of the readings. To read them, set the beat \
+         rate to {heard}.",
+        crate::figure_text::duration_text(from_s),
+        crate::figure_text::duration_text(to_s)
+    )
+}
+
 /// [`Caveat::OffStandardRate`] as a sentence: that no rate in s/d is
 /// given because the lock was judged off every standard rate, then this
 /// reading's beat rate heard and how far it is from the standard rate on
@@ -1364,13 +1376,7 @@ impl Caveat {
             Caveat::DropNotApart { sides, windows } => side_caveats::not_apart_text(*sides, *windows),
             Caveat::AmplitudeOutOfRange(c) => out_of_range_text(*c, lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("The beat rate set differs from the {heard} bph heard."),
-            Caveat::OtherRateHeard { heard, from_s, to_s } => format!(
-                "From {} to {} beats were heard at {heard} bph, not at the beat rate the take \
-                 is read at, so they are left out of the readings. To read them, set the beat \
-                 rate to {heard}.",
-                crate::figure_text::duration_text(*from_s),
-                crate::figure_text::duration_text(*to_s)
-            ),
+            Caveat::OtherRateHeard { heard, from_s, to_s } => other_rate_text(*heard, (*from_s, *to_s)),
             Caveat::OffStandardRate(o) => off_standard_text(o),
             Caveat::ShortSpan { span_s } => format!(
                 "The beats span {span_s:.0} s, under the {SHORT_SPAN_S:.0} s needed to judge \
