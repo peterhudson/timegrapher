@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Which runner the heavy Linux jobs of ci.yml use (agents#48): the
 # self-hosted runners labelled otg-linux on Peter's workstation, or GitHub's
-# ubuntu-24.04. Writes test=, regress=, heavy= and quick= to $GITHUB_OUTPUT,
+# ubuntu-24.04. Writes test=, regress=, heavy= and summary= to $GITHUB_OUTPUT,
 # each JSON for runs-on: test for the two Linux test halves, regress for the
-# MCP regress check, heavy for the engine and app regress checks, quick for
-# a draft's quick job.
+# MCP regress check, heavy for the engine and app regress checks, summary for
+# the halves' summary checks, which take seconds.
 #
 # Repository variable SELF_HOSTED_REGRESS picks one of two arms (agents#47,
 # Otto 10's trial, 29 Nov):
@@ -32,7 +32,7 @@
 #   corpus audio is kept on the machine; on GitHub it restores 7 GB).
 #   arm A: idle >= 5: the three regress checks and the test halves; 3 or 4:
 #   the regress checks; 2: the test halves.
-#   Either arm: quick (a draft's only job) needs 1.
+#   Either arm: a summary check needs 1.
 # Two runs deciding at once can both count the same idle runners; one then
 # waits a job's length, as it would for a busy hosted runner.
 # Runners installed before #2606 carry the label tg-linux instead. A job
@@ -81,7 +81,7 @@ else
 fi
 echo "idle $label runners: $idle"
 self="[\"self-hosted\",\"$label\"]"
-regress="$hosted" heavy="$hosted" test="$hosted" quick="$hosted"
+regress="$hosted" heavy="$hosted" test="$hosted" summary="$hosted"
 if [ "${REGRESS:-}" = all ]; then
   echo "SELF_HOSTED_REGRESS is all: the three regress checks together (arm A)."
   if [ "$idle" -ge 5 ]; then
@@ -98,8 +98,8 @@ elif [ "$idle" -ge 2 ]; then
 elif [ "$idle" -ge 1 ]; then
   regress="$self"
 fi
-if [ "$idle" -ge 1 ]; then quick="$self"; fi
-for pair in "test=$test" "regress=$regress" "heavy=$heavy" "quick=$quick"; do
+if [ "$idle" -ge 1 ]; then summary="$self"; fi
+for pair in "test=$test" "regress=$regress" "heavy=$heavy" "summary=$summary"; do
   echo "$pair"
   echo "$pair" >> "$GITHUB_OUTPUT"
 done
