@@ -2222,7 +2222,8 @@ runs, which keeps one position.
   the entries for what was opened, each keeping everything else the entry
   it came from said, such as its wind and notes (each later position
   starting after its settling, with `settle_s = 0`, as a saved take's
-  do), and the positions recorded under any painting. An entry whose
+  do), and the positions recorded under any painting. What
+  shows before Save shows when the take is opened again. An entry whose
   stretch wasn't painted is written as it was, and paint over two entries
   that say different things is a stretch from each, on the strip and in
   the readings as soon as it is painted, then in the file. It is

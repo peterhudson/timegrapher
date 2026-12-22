@@ -278,16 +278,19 @@ fn paint_over_two_entries_keeps_what_both_say() {
 /// What a take shows: each stretch, and the settling.
 type Shown = (Vec<(f64, f64, Position)>, Vec<(f64, f64)>);
 
+/// Each entry saved: position, start, end, settling and wind.
+type Saved = Vec<(String, f64, Option<f64>, f64, f64)>;
+
 /// Change by `edit` the positions of the take of `end` seconds whose
 /// session file lists `entries` (position, start, end, settling, wind), and
 /// save it: what it showed before Save, what it shows opened again, and
-/// each entry saved (position, start, end, settling, wind).
+/// each entry saved.
 fn changed_and_opened(
     tag: &str,
     entries: &[(&str, f64, Option<f64>, f64, f64)],
     end: f64,
     edit: impl FnOnce(&mut Session, Position) -> Position,
-) -> (Shown, Shown, Vec<(String, f64, Option<f64>, f64, f64)>) {
+) -> (Shown, Shown, Saved) {
     let dir = std::env::temp_dir().join(format!("otg-shown-saved-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -428,6 +431,9 @@ fn what_is_painted_opens_again_as_it_showed() {
             });
         assert_eq!(before, after, "{i}: {saved:?}");
         assert_eq!(before.1, settles, "{i}");
+        // The sound's end is still in the last stretch.
+        let last = saved.iter().max_by(|a, b| a.1.total_cmp(&b.1));
+        assert_eq!(last.unwrap().2, None, "{i}: {saved:?}");
         // Each stretch says the wind of the entry it came from.
         for (p, start, _, _, wind) in &saved {
             let from = (entries.iter())
@@ -444,17 +450,24 @@ fn what_is_painted_opens_again_as_it_showed() {
     assert_eq!(saved.last(), Some(&second));
 }
 
-/// A change of position dragged back over the end of an entry takes its
-/// settling with it, half in each entry's stretch, as it is saved.
+/// A change of position dragged over the end of an entry takes its
+/// settling with it, a part in each entry's stretch, as it is saved; one
+/// dragged up to where the watch settled again ends there.
 #[test]
 fn a_settling_dragged_over_a_join_opens_again_as_it_showed() {
     let entries = [
         ("DU", 0.0, Some(20.0), 0.0, 0.0),
-        ("DD", 20.0, None, 10.0, 24.0),
+        ("DD", 20.0, Some(40.0), 10.0, 24.0),
+        ("DD", 40.0, None, 5.0, 24.0),
     ];
-    let (before, after, saved) = changed_and_opened("move", &entries, 40.0, |s, now| {
-        s.move_change(20.0, 15.0, now, 40.0)
-    });
-    assert_eq!(before, after, "{saved:?}");
-    assert_eq!(before.1, [(15.0, 20.0), (20.0, 25.0)]);
+    for (to, settles) in [
+        (15.0, [(15.0, 20.0), (20.0, 25.0), (40.0, 45.0)].as_slice()),
+        (39.0, &[(39.0, 40.0), (40.0, 45.0)]),
+    ] {
+        let (before, after, saved) = changed_and_opened("move", &entries, 60.0, |s, now| {
+            s.move_change(20.0, to, now, 60.0)
+        });
+        assert_eq!(before, after, "{to}: {saved:?}");
+        assert_eq!(before.1, settles, "{to}");
+    }
 }
