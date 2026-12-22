@@ -13,7 +13,7 @@ name: Gates
 #   started. A push, a label or marking ready is picked up by the next
 #   comment, finished CI run or the 10-minute schedule; every run looks at
 #   every pull request with the slot label.
-# - It reads verdicts only from the repository owner's account, and puts no
+# - It reads verdicts only from the agents' account, and puts no
 #   event text into a shell command.
 # - It acts with the repository's GitHub App (GATES_APP_ID and
 #   GATES_APP_KEY), because what the built-in token does starts no other

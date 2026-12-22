@@ -1420,7 +1420,6 @@ mod device {
     /// sound and the holding of it.
     pub struct Hearing {
         ear: Ear,
-        output: OutputDevice,
         _stream: Held,
     }
 
@@ -1429,11 +1428,6 @@ mod device {
         pub fn set_volume(&self, volume: f32) {
             self.ear.set_volume(volume);
         }
-
-        /// The output it plays on, as the system names it.
-        pub fn output(&self) -> &OutputDevice {
-            &self.output
-        }
     }
 
     /// Play what `ear` hears on the output whose id is `output`, or the
@@ -1441,12 +1435,11 @@ mod device {
     /// is, at the ear's volume. Opening the output can take up to
     /// [`START_WAIT_S`], so call it off a window's frame.
     pub fn hear(ear: Ear, output: Option<&str>) -> Result<Hearing, String> {
-        let (dev, info) = find_output(output)?;
+        let (dev, _) = find_output(output)?;
         let supported = output_config(&dev, ear.rate())?;
         let stream = start_output(dev, &supported, |out_rate| ear.heard(out_rate))?;
         Ok(Hearing {
             ear,
-            output: info,
             _stream: stream,
         })
     }
