@@ -1064,6 +1064,7 @@ fn a_watch_another_station_listens_to_can_be_picked_with_nothing_heard() {
             let (mut app, base) = two("idle-title");
             let tx = pepsi_listening(&mut app, &base);
             let seiko = watch_id(&app, "Seiko");
+            app.show_station(1);
             app.list_pick(seiko);
             (app, base, vec![tx])
         } else {
