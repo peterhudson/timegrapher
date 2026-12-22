@@ -11,6 +11,10 @@
 //! servo under way holds where it is, its torque on, once the window has
 //! been [`UNANSWERED`] long in a frame, and then goes on.
 //!
+//! What is counted is the app's own part of a frame: from the input
+//! coming in to the end of the app's drawing. The painting after it isn't,
+//! as a hidden window can wait there for as long as it is hidden.
+//!
 //! A window no frame is asked of (hidden, or the screen locked) isn't
 //! being waited for: nothing holds. Nor does the command line, which has
 //! no window.
@@ -49,11 +53,16 @@ fn now_ms() -> u64 {
 }
 
 impl Window {
-    /// The window's thread is busy, and hears no key, until this is
-    /// dropped.
-    pub fn busy(&self) -> Busy<'_> {
-        self.since.store(now_ms() + 1, Ordering::SeqCst);
-        Busy(self)
+    /// A frame begins, or goes on: the window hears no key until
+    /// [`Self::frame_ends`].
+    pub fn frame_begins(&self) {
+        // It fails where the frame began before: it goes on from then.
+        let _ = (self.since).compare_exchange(0, now_ms() + 1, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// The window can hear keys again.
+    pub fn frame_ends(&self) {
+        self.since.store(0, Ordering::SeqCst);
     }
 
     /// An Esc was heard: whatever moves stops, its torque off, and nothing
@@ -89,14 +98,5 @@ impl Window {
     pub fn unanswered(&self) -> bool {
         let since = self.since.load(Ordering::SeqCst);
         since != 0 && Duration::from_millis((now_ms() + 1).saturating_sub(since)) >= UNANSWERED
-    }
-}
-
-/// The window's thread busy, while it lives.
-pub struct Busy<'a>(&'a Window);
-
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0.since.store(0, Ordering::SeqCst);
     }
 }

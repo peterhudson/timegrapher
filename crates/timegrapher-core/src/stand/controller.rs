@@ -206,6 +206,9 @@ pub(crate) struct Controller {
     stop: Option<Arc<AtomicBool>>,
     /// The app's window: a move holds while it can't hear Esc.
     window: &'static Window,
+    /// How long a move, a hold, or the wait for either may take:
+    /// [`MOVE_TIMEOUT`].
+    limit: Duration,
     /// Where this controller last left each servo it drove or recentred,
     /// with its turns known: the count read then.
     left: Vec<(u8, u16)>,
@@ -222,6 +225,7 @@ impl Controller {
             touched: Vec::new(),
             stop: None,
             window: window(),
+            limit: MOVE_TIMEOUT,
             left: Vec::new(),
             kept: Vec::new(),
         }
@@ -251,14 +255,41 @@ impl Controller {
             .is_some_and(|s| s.load(Ordering::Relaxed))
     }
 
-    /// An Esc heard is about to stop the move: wait for the E-STOP to run,
-    /// at most [`MOVE_TIMEOUT`], so that whoever asked for the move knows
-    /// it held when the move ends.
-    fn await_e_stop(&self) {
+    /// An Esc was heard: the torque of the servo on `id` goes off, tried
+    /// again until it has, and the move ends once the E-STOP has run, so
+    /// that whoever asked for the move knows it held when it ends.
+    fn end_for_esc(&mut self, id: u8) -> ControlError {
         let heard = Instant::now();
-        while self.window.esc_waits() && !self.stopped() && heard.elapsed() < MOVE_TIMEOUT {
+        loop {
+            let off = self.again(|b| b.set_torque(id, Torque::Off));
+            let waits = self.window.esc_waits() && !self.stopped();
+            if !waits || heard.elapsed() > self.limit {
+                return match off {
+                    Ok(_) => ControlError::Stopped { id },
+                    Err(e) => e.into(),
+                };
+            }
             std::thread::sleep(ARRIVAL_POLL);
         }
+    }
+
+    /// Wait until the servo on `id` may start: the window can hear an Esc,
+    /// none is heard, and no stop is set.
+    fn may_start(&mut self, id: u8) -> Result<()> {
+        let asked = Instant::now();
+        while self.window.unanswered() && !self.stopped() && !self.window.esc_waits() {
+            if asked.elapsed() > self.limit {
+                return Err(ControlError::NotArrived { id });
+            }
+            std::thread::sleep(ARRIVAL_POLL);
+        }
+        if self.stopped() {
+            return Err(ControlError::Stopped { id });
+        }
+        if self.window.esc_waits() {
+            return Err(self.end_for_esc(id));
+        }
+        Ok(())
     }
 
     /// Open the controller `info` lists.
@@ -424,20 +455,7 @@ impl Controller {
     /// Drive the servo on `id` to `goal` and wait for it to stop: gives
     /// the count it read as it stopped, its torque still on.
     fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
-        let asked = Instant::now();
-        while self.window.unanswered() && !self.stopped() && !self.window.esc_waits() {
-            if asked.elapsed() > MOVE_TIMEOUT {
-                return Err(ControlError::NotArrived { id });
-            }
-            std::thread::sleep(ARRIVAL_POLL);
-        }
-        if self.window.esc_waits() {
-            self.await_e_stop();
-            return Err(ControlError::Stopped { id });
-        }
-        if self.stopped() {
-            return Err(ControlError::Stopped { id });
-        }
+        self.may_start(id)?;
         let present = self.turns_known(id)?;
         let unit = self.again(|b| b.speed_unit(id))?.value;
         let speed = match pace {
@@ -446,6 +464,8 @@ impl Controller {
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
         self.again(|b| b.set_goal_position(id, present))?;
+        // Again: reading the turns, or forgetting them, takes its time.
+        self.may_start(id)?;
         self.again(|b| b.set_torque(id, Torque::On))?;
         self.again(|b| b.set_goal_position(id, goal))?;
         self.arrive(id, goal)
@@ -472,10 +492,7 @@ impl Controller {
             }
             last = Some(now);
             if self.window.esc_waits() {
-                let off = self.again(|b| b.set_torque(id, Torque::Off));
-                self.await_e_stop();
-                off?;
-                return Err(ControlError::Stopped { id });
+                return Err(self.end_for_esc(id));
             }
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
@@ -490,7 +507,7 @@ impl Controller {
                     started += since.elapsed();
                     (held, last) = (None, None);
                 }
-                (_, since) if since.unwrap_or(started).elapsed() > MOVE_TIMEOUT => {
+                (_, since) if since.unwrap_or(started).elapsed() > self.limit => {
                     return Err(ControlError::NotArrived { id });
                 }
                 (true, Some(since)) => self.window.note_held(since.elapsed()),

@@ -71,6 +71,10 @@ impl Shell {
             app,
             stop,
             thread,
+            // A test's own: its Esc holds no other test's stand.
+            #[cfg(test)]
+            window: Box::leak(Box::default()),
+            #[cfg(not(test))]
             window: window::window(),
             _end: EndAfterApp,
         }
@@ -78,6 +82,21 @@ impl Shell {
 
     pub(crate) fn app(&self) -> MutexGuard<'_, TimegrapherApp> {
         lock(&self.app)
+    }
+
+    /// Build the frame with `build`, and gives how long it waited for the
+    /// app. The window is busy until it ends, and an Esc heard for it is
+    /// taken: its E-STOP ran in it.
+    fn in_frame(&self, build: impl FnOnce(&mut TimegrapherApp)) -> Duration {
+        self.window.frame_begins();
+        let asked = Instant::now();
+        let mut app = self.app();
+        let waited = asked.elapsed();
+        build(&mut app);
+        drop(app);
+        self.window.esc_taken();
+        self.window.frame_ends();
+        waited
     }
 
     fn finish(&mut self) {
@@ -251,19 +270,14 @@ impl eframe::App for Shell {
         if crate::app::e_stop::esc_in(raw_input) {
             self.window.esc_heard();
         }
-        let _busy = self.window.busy();
+        // Until update ends: egui calls the two in one.
+        self.window.frame_begins();
         eframe::App::raw_input_hook(&mut *self.app(), ctx, raw_input);
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let asked = Instant::now();
-        let busy = self.window.busy();
-        let mut app = self.app();
-        let waited = asked.elapsed();
-        app.update(ctx, frame);
-        drop(app);
-        self.window.esc_taken();
-        drop(busy);
+        let waited = self.in_frame(|app| app.update(ctx, frame));
         if let Some(held) = self.window.take_held() {
             applog::info(&format!(
                 "a stand held part way through a turn for {:.1} s: the window didn't answer",
@@ -285,13 +299,16 @@ impl eframe::App for Shell {
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        let _busy = self.window.busy();
-        self.app().clear_color(visuals)
+        self.window.frame_begins();
+        let color = self.app().clear_color(visuals);
+        self.window.frame_ends();
+        color
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        let _busy = self.window.busy();
+        self.window.frame_begins();
         self.app().save(storage);
+        self.window.frame_ends();
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
@@ -372,8 +389,7 @@ mod tests {
     #[test]
     fn esc_reaches_the_stands_while_the_app_is_held() {
         let mut shell = Shell::new(TimegrapherApp::with_devices(Vec::new(), None));
-        let window: &'static Window = Box::leak(Box::default());
-        shell.window = window;
+        let window = shell.window;
         let app = Arc::clone(&shell.app);
         let mut raw = egui::RawInput::default();
         raw.events.push(egui::Event::Key {
@@ -398,7 +414,18 @@ mod tests {
             assert!(window.unanswered(), "a window waiting for the app");
             drop(held);
         });
-        assert!(!window.unanswered(), "the window answers");
+        assert!(window.unanswered(), "one frame, to the end of update");
         assert!(window.esc_waits(), "until the frame's E-STOP has run");
+        shell.in_frame(|_| {
+            assert!(window.unanswered(), "still the same frame");
+            assert!(window.esc_waits(), "its E-STOP runs in here");
+        });
+        assert!(!window.unanswered(), "the window answers");
+        assert!(!window.esc_waits(), "stands can move again after All Clear");
+        // A frame with no input: it is the window's too.
+        shell.in_frame(|_| {
+            std::thread::sleep(window::UNANSWERED + Duration::from_millis(20));
+            assert!(window.unanswered());
+        });
     }
 }
