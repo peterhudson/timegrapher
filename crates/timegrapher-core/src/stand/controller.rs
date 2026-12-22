@@ -235,9 +235,10 @@ impl Controller {
 
     /// From now on, a move stops where the servo is, its torque off, once
     /// `stop` is set: a test's Stop, or the app quitting, while the stand
-    /// turns the watch. Each move is refused while it stays set.
-    pub(crate) fn stop_on(&mut self, stop: Arc<AtomicBool>) {
-        self.stop = Some(stop);
+    /// turns the watch. Each move is refused while it stays set. None:
+    /// nothing stops a move part way.
+    pub(crate) fn stop_on(&mut self, stop: Option<Arc<AtomicBool>>) {
+        self.stop = stop;
     }
 
     fn stopped(&self) -> bool {
