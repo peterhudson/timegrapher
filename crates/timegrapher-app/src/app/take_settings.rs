@@ -56,6 +56,9 @@ pub(super) struct TakeSettings {
     /// The positions as recorded under the painting, from the session file
     /// of the recording being opened, to load with the positions shown.
     pub(super) pending_recorded: Option<Positions>,
+    /// Where entries of that session file that say different things meet
+    /// ([`super::session_marks::joins`]), to load with them.
+    pub(super) pending_joins: Vec<f64>,
     /// The sound card's clock for the take on show, as core's
     /// `take::open_entry` reads it for every surface: from its clock log,
     /// USB lines or the correction stored for the input it was recorded
@@ -124,6 +127,7 @@ impl Default for TakeSettings {
             opened_positions: None,
             carried_positions: None,
             pending_recorded: None,
+            pending_joins: Vec::new(),
             take_clock: None,
             take_clock_source: None,
             take_usb_not_used: None,

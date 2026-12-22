@@ -177,7 +177,7 @@ impl Marks<'_> {
                 continue;
             }
             let mut used = vec![false; from.len()];
-            for s in self.opened.stretches(&from, positions) {
+            for s in self.opened.stretches(positions) {
                 let mut e = from[s.from].clone();
                 // A comment stays on the first copy alone.
                 if std::mem::replace(&mut used[s.from], true) {
@@ -230,7 +230,7 @@ impl Marks<'_> {
             if changed > 1 {
                 continue;
             }
-            for s in self.opened.stretches(&from, positions) {
+            for s in self.opened.stretches(positions) {
                 let mut e = from[s.from].clone();
                 self.place(&mut e, &s, &flagged);
                 out.push(e);
@@ -251,6 +251,8 @@ struct Listed {
     /// Each as [`entries_of`] gives a stretch, to tell one not painted.
     /// Empty where an entry names no position.
     was: Entries,
+    /// What each says besides, as the file lists them.
+    said: Vec<String>,
 }
 
 /// One entry to write.
@@ -267,12 +269,14 @@ impl Listed {
         let start = |i: &usize| entries[*i].start_s.unwrap_or(0.0);
         let mut order: Vec<usize> = (0..entries.len()).collect();
         order.sort_by(|a, b| start(a).total_cmp(&start(b)));
+        let said = entries.iter().map(said).collect();
         let shown = manifest_positions(m, entries, None, layout);
         if shown.0.len() == entries.len() {
             Listed {
                 order,
                 began: shown.0.iter().map(|s| s.0).collect(),
                 was: entries_in(&shown),
+                said,
             }
         } else {
             let began = order.iter().map(start).collect();
@@ -280,19 +284,16 @@ impl Listed {
                 order,
                 began,
                 was: Vec::new(),
+                said,
             }
         }
     }
 
-    /// The entries to write for `positions` in place of `entries`: each
+    /// The entries to write for `positions` in place of those listed: each
     /// stretch from the entry whose sound it is, cut where it runs on into
     /// one that says something else, so each keeps its own wind, notes,
     /// clock and reference (#3425).
-    fn stretches<T: toml_edit::TableLike>(
-        &self,
-        entries: &[&T],
-        positions: &Entries,
-    ) -> Vec<Stretch> {
+    fn stretches(&self, positions: &Entries) -> Vec<Stretch> {
         let mut out: Vec<Stretch> = Vec::new();
         for (start, end, code) in positions {
             let (a, b) = times(start, end);
@@ -321,7 +322,7 @@ impl Listed {
                 match out[first..].last_mut() {
                     Some(last)
                         if !(last.as_it_was && as_it_was)
-                            && says_the_same(entries[last.from], entries[from]) =>
+                            && self.said[last.from] == self.said[from] =>
                     {
                         last.at.1 = at.1;
                         last.as_it_was = false;
@@ -346,29 +347,33 @@ fn times(start: &Option<f64>, end: &Option<f64>) -> (f64, f64) {
     )
 }
 
-/// Whether two entries say the same but for what Save places itself.
-fn says_the_same(a: &impl toml_edit::TableLike, b: &impl toml_edit::TableLike) -> bool {
-    let placed = [
-        "position",
-        "start_s",
-        "end_s",
-        "settle_s",
-        "masked",
-        "stand_note",
-    ];
-    let said = |t: &dyn toml_edit::TableLike| -> std::collections::BTreeMap<String, String> {
-        t.iter()
-            .filter(|(k, _)| !placed.contains(k))
-            .map(|(k, item)| {
-                let mut item = item.clone();
-                if let Some(v) = item.as_value_mut() {
-                    v.decor_mut().clear();
-                }
-                (k.to_string(), item.to_string().trim().to_string())
-            })
-            .collect()
+/// Where the sound of a take's file runs from one of its `entries` into one
+/// that says something else: Save keeps a stretch from each there, so what
+/// is painted over it shows as two.
+pub(super) fn joins(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    layout: Option<&[EntryWindow]>,
+) -> Vec<f64> {
+    let l = Listed::of(m, entries, layout);
+    (1..l.order.len())
+        .filter(|&k| l.said[l.order[k - 1]] != l.said[l.order[k]])
+        .map(|k| l.began[k])
+        .collect()
+}
+
+/// What an entry says besides what Save places itself.
+fn said(e: &RecordingEntry) -> String {
+    let e = RecordingEntry {
+        position: None,
+        start_s: None,
+        end_s: None,
+        settle_s: None,
+        masked: Vec::new(),
+        stand_note: None,
+        ..e.clone()
     };
-    said(a) == said(b)
+    format!("{e:?}")
 }
 
 /// Keep the tables under an entry, such as `[recording.reference]`, right

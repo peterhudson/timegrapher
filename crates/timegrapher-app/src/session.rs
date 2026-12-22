@@ -184,6 +184,10 @@ pub struct Session {
     /// Position Brush painted over them: `None` while nothing painted
     /// shows, when they are the positions in `events`.
     recorded: Option<Vec<Event>>,
+    /// Where an opened take's sound runs from one entry of its session file
+    /// into one that says something else, such as another wind: Save keeps
+    /// them apart, so painting does too, one position or not.
+    joins: Vec<f64>,
     audio_timeline: Vec<AudioAnchor>,
     saved_metadata: Option<MetadataSnapshot>,
     notes_revision: u64,
@@ -213,6 +217,7 @@ impl Session {
         self.settle_to = None;
         self.events.clear();
         self.recorded = None;
+        self.joins.clear();
         self.audio_timeline.clear();
         self.saved_metadata = None;
         self.notes_revision = 0;
@@ -598,7 +603,9 @@ impl Session {
     /// either side of it, its settling with it; the take reaches `end`.
     /// Returns the position at the end.
     pub fn move_change(&mut self, was: f64, to: f64, now: Position, end: f64) -> Position {
-        let old = self.changes(now);
+        let mut old = self.changes(now);
+        // A join that changes no position is no neighbour.
+        old.dedup_by(|b, a| a.1 == b.1 && self.is_join(b.0));
         let Some(i) = (1..old.len()).find(|&i| (old[i].0 - was).abs() < 1e-6) else {
             return old.last().map_or(now, |c| c.1);
         };
@@ -786,10 +793,16 @@ impl Session {
     /// Make `changes` the positions shown over what was recorded, the take
     /// reaching `end`: a change to the position already in place goes, and
     /// the settling is what [`Session::compose`] keeps of the recorded
-    /// settling. Returns the position at the end.
+    /// settling. A stretch over one of the `joins` is cut there. Returns the position at the end.
     fn set_changes(&mut self, mut changes: Vec<(f64, Position)>, end: f64) -> Position {
         changes.sort_by(|a, b| a.0.total_cmp(&b.0));
         changes.dedup_by(|b, a| a.1 == b.1);
+        for &j in &self.joins {
+            if !changes.iter().any(|c| (c.0 - j).abs() < 1e-6) {
+                changes.push((j, position_at(&changes, j)));
+                changes.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+        }
         let audio = |s: &Self, t: f64| s.recorder.as_ref().and_then(|_| s.audio_of(t));
         let positions: Vec<Event> = changes
             .iter()
@@ -869,6 +882,15 @@ impl Session {
         if same(shown) == same(stretches.to_vec()) && settles == self.settles() {
             self.recorded = None;
         }
+    }
+
+    /// Where the entries of the take opened that say different things meet.
+    pub fn set_joins(&mut self, joins: Vec<f64>) {
+        self.joins = joins;
+    }
+
+    fn is_join(&self, t: f64) -> bool {
+        self.joins.iter().any(|j| (j - t).abs() < 1e-6)
     }
 
     /// A replay's positions came from its manifest, rather than manual moves.

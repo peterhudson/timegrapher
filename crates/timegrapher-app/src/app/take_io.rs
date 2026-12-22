@@ -1463,6 +1463,7 @@ impl TimegrapherApp {
         let (out, settles) = manifest_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.
         self.bench.take.pending_recorded = recorded_of(m);
+        self.bench.take.pending_joins = session_marks::joins(m, entries, layout);
         if let Some(&(_, p)) = out.first() {
             self.bench.take.position = p;
         }
@@ -1850,6 +1851,7 @@ impl TimegrapherApp {
             self.bench.take.opened_positions = None;
         }
         self.bench.take.pending_recorded = None;
+        self.bench.take.pending_joins.clear();
         // Masks carried with the settings stay; anything else opened
         // starts with what its session file masks.
         let carried_masks = carried.then(|| self.bench.take.masked.clone());
@@ -2555,6 +2557,8 @@ impl TimegrapherApp {
             recorded,
             self.bench.take.position,
         );
+        let joins = std::mem::take(&mut self.bench.take.pending_joins);
+        self.bench.session.set_joins(joins);
         self.reserve_cycle_card();
         self.bench.take.opened_positions = Some(self.positions_now());
         // An opened take is never listened to again (only a paused
