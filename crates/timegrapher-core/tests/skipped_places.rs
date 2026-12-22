@@ -587,64 +587,143 @@ fn the_analyze_document_names_the_rate_heard() {
     );
 }
 
+/// `audio` read as the first of a take's `entries` positions, set to
+/// `bph` and settling `settle_s`: the measurement `session` and `record`
+/// give it.
+fn read_entry(
+    audio: &Audio,
+    bph: Option<u32>,
+    settle_s: f64,
+    entries: usize,
+) -> session::Measurement {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = folder(&format!("entry-{n}"));
+    write_wav(&dir.join("take.wav"), audio).unwrap();
+    let entry = RecordingEntry {
+        file: "take.wav".into(),
+        ..Default::default()
+    };
+    let m = Manifest {
+        bph,
+        recordings: vec![entry; entries],
+        ..Default::default()
+    };
+    let s = EntrySettings {
+        stream: take::stream_settings(&m, None, Given::default()),
+        card_clock: false,
+        settle_s: Some(settle_s),
+    };
+    let e = &m.recordings[0];
+    let read = take::measure_entry(&dir, &m, e, &s, |_| Ok(None), |_| Ok(None)).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    read.measurement
+}
+
+/// The beat rate `m`'s caveat `set_rate_disagrees` names.
+fn rate_named(m: &session::Measurement) -> Option<u32> {
+    m.caveats.iter().find_map(|c| match c {
+        Caveat::SetRateDisagrees { heard } => Some(*heard),
+        _ => None,
+    })
+}
+
+/// A take of `samples` at 48 kHz.
+fn take_of(samples: Vec<f32>) -> Audio {
+    Audio {
+        samples,
+        sample_rate: 48_000,
+    }
+}
+
 /// A take read alone at a wrong beat rate, with no watch heard, names the
-/// rate heard (#3472), however long the take: a 21,600
-/// bph watch at a set 28,800, over the whole take and over the 15 s left
-/// after settling. At its own rate, on Auto, and with noise alone it names
-/// none; nor does a 28,800 watch too quiet to read at its own rate, though
-/// listening locks on to another in the noise (Norm 262 on #3516).
+/// rate heard (#3472): a 21,600 bph watch at a set 28,800, over the whole
+/// take and over the 15 s left after settling. At its own rate and on
+/// Auto it names none, nor where a watch is heard at the rate set.
 #[test]
 fn a_take_read_alone_at_a_wrong_rate_names_the_rate_heard() {
-    let read = |audio: &timegrapher_core::audio::Audio, bph: Option<u32>, settle_s: f64| {
-        let dir = folder(&format!("alone-{bph:?}-{settle_s}-{}", audio.samples.len()));
-        write_wav(&dir.join("take.wav"), audio).unwrap();
-        let m = Manifest {
-            bph,
-            recordings: vec![RecordingEntry {
-                file: "take.wav".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let s = EntrySettings {
-            stream: take::stream_settings(&m, None, Given::default()),
-            card_clock: false,
-            settle_s: Some(settle_s),
-        };
-        let e = &m.recordings[0];
-        let read = take::measure_entry(&dir, &m, e, &s, |_| Ok(None), |_| Ok(None)).unwrap();
-        std::fs::remove_dir_all(&dir).ok();
-        read.measurement
-    };
-    let named = |m: &session::Measurement| {
-        m.caveats.iter().find_map(|c| match c {
-            Caveat::SetRateDisagrees { heard } => Some(*heard),
-            _ => None,
-        })
-    };
     let w = watch(21_600, 26.0, 1, 35.0, 5.0);
     for settle_s in [0.0, 20.0] {
-        let m = read(&w, Some(28_800), settle_s);
+        let m = read_entry(&w, Some(28_800), settle_s, 1);
         assert!(!m.watch_heard, "{settle_s}");
-        assert_eq!(named(&m), Some(21_600), "{settle_s}: {:?}", m.caveats);
+        assert_eq!(rate_named(&m), Some(21_600), "{settle_s}: {:?}", m.caveats);
         assert_eq!(
             session::no_regular_beat_in(&m, Some(28_800)),
             "Heard at 21600 bph, not at the beat rate set"
         );
         for bph in [Some(21_600), None] {
-            let m = read(&w, bph, settle_s);
+            let m = read_entry(&w, bph, settle_s, 1);
             assert!(m.watch_heard, "{bph:?}");
-            assert_eq!(named(&m), None, "{bph:?}");
+            assert_eq!(rate_named(&m), None, "{bph:?}");
         }
     }
-    let noise = timegrapher_core::audio::Audio {
-        samples: timegrapher_core::edge_takes::silence(40.0, 1),
-        sample_rate: 48_000,
+    let m = read_entry(&watch(28_800, 26.0, 1, 35.0, 0.0), Some(14_400), 0.0, 1);
+    assert!(m.watch_heard);
+    assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
+}
+
+/// The rate named is heard in the first 60 s of the stretch read, not
+/// before it and not later, and only for a take read alone: one of
+/// several positions says it was heard at another rate than its test's
+/// (Vernon 412 on #3516).
+#[test]
+fn the_rate_named_is_heard_in_the_stretch_read() {
+    let w = watch(21_600, 26.0, 1, 30.0, 0.0);
+    let mut two = watch(18_000, 26.0, 1, 28.0, 0.0).samples;
+    two.extend(&w.samples[..15 * 48_000]);
+    let m = read_entry(&take_of(two), Some(28_800), 30.0, 1);
+    assert_eq!(rate_named(&m), Some(21_600), "{:?}", m.caveats);
+    let mut late = timegrapher_core::edge_takes::silence(65.0, 1);
+    late.extend(&w.samples);
+    let m = read_entry(&take_of(late), Some(28_800), 0.0, 1);
+    assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
+    let m = read_entry(&w, Some(28_800), 0.0, 2);
+    assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
+    let other = Caveat::OtherRateHeard { heard: 21_600 };
+    assert!(m.caveats.contains(&other), "{:?}", m.caveats);
+}
+
+/// With no watch to read, no rate is named, though listening locks on to
+/// one now and then: hiss, a watch too quiet to read at its own rate
+/// (Norm 262 on #3516), and hiss with taps at random times, 5 and 10 a
+/// second, as from tools on the bench (Max 100 on #3516).
+#[test]
+fn a_take_with_no_watch_to_read_names_no_rate() {
+    let hiss = || timegrapher_core::edge_takes::silence(40.0, 1);
+    let taps = |a_second: f64, seed: u64| {
+        let mut samples = hiss();
+        let mut rng = timegrapher_core::synth::Rng::new(seed);
+        let mut t = 0.0;
+        loop {
+            t -= rng.next_f64().max(1e-9).ln() / a_second;
+            let from = (t * 48_000.0) as usize;
+            if from >= samples.len() {
+                return samples;
+            }
+            for (k, s) in samples[from..].iter_mut().take(480).enumerate() {
+                let t = k as f64 / 48_000.0;
+                let tap = (-t / 0.001).exp() * (std::f64::consts::TAU * 3000.0 * t).sin();
+                *s += (0.2 * tap) as f32;
+            }
+        }
     };
-    let faint = watch(28_800, 4.0, 1, 30.0, 0.0);
-    for (audio, settle_s) in [(&noise, 20.0), (&faint, 0.0)] {
-        let m = read(audio, Some(28_800), settle_s);
-        assert!(!m.watch_heard);
-        assert_eq!(named(&m), None, "{:?}", m.caveats);
+    let mut takes = vec![
+        ("hiss".to_string(), take_of(hiss())),
+        ("faint".to_string(), watch(28_800, 4.0, 1, 30.0, 0.0)),
+    ];
+    for a_second in [5.0, 10.0] {
+        for seed in 1..4 {
+            takes.push((
+                format!("{a_second} taps, {seed}"),
+                take_of(taps(a_second, seed)),
+            ));
+        }
     }
+    let mut wrong = Vec::new();
+    for (at, audio) in &takes {
+        let m = read_entry(audio, Some(28_800), 0.0, 1);
+        assert!(!m.watch_heard, "{at}");
+        wrong.extend(rate_named(&m).map(|n| format!("{at}: {n}")));
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

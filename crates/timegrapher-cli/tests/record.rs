@@ -438,3 +438,40 @@ fn a_take_at_a_wrong_beat_rate_names_the_rate_heard() {
     }
     let _ = fs::remove_dir_all(&d);
 }
+
+/// A watch heard for 26 s and then silence to 45 s: the stretch read after
+/// settling hears no watch while the whole take does, so the check gives
+/// the reason and never the watch's own scatter, 0.0% of a beat (#3472).
+#[test]
+fn a_watch_lost_after_settling_is_not_told_its_scatter() {
+    let d = scratch("lost");
+    let wav = d.join("w.wav");
+    let mut audio = timegrapher_core::synth::generate(
+        &timegrapher_core::synth::SynthConfig {
+            bph: 28_800,
+            duration_s: 26.0,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    let len = 45 * audio.sample_rate as usize;
+    audio.samples.resize(len, 0.0);
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    let sess = d.join("sess");
+    let j = doc(&record(
+        &sess,
+        &wav,
+        &["--position", "DU", "--bph", "28800"],
+    ));
+    let check = &j["check"];
+    assert_eq!(check["watch_heard"], false, "{check}");
+    assert!(check["timing_scatter_ms"].is_null(), "{check}");
+    assert_eq!(check["caveats"][0]["code"], "no_watch", "{check}");
+    let toml = fs::read_to_string(sess.join("session.toml")).unwrap();
+    assert!(
+        toml.contains("# No regular beat found (too few beats to time)\n"),
+        "{toml}"
+    );
+    let _ = fs::remove_dir_all(&d);
+}

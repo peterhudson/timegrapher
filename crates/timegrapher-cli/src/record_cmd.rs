@@ -1226,11 +1226,8 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         let given =
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
                 .then_some(bph);
-        // Why no watch is heard, from whichever the scatter is from. Where
-        // it is the beats' own sound, the check states its scatter instead.
-        let said = m
-            .filter(|m| m.jitter_us.is_some() || names_rate(m) || whole.watch_heard)
-            .unwrap_or(&whole);
+        // Why no watch is heard, from the stretch read. Where it is the
+        // beats' own sound, the check states its scatter instead.
         let why = |c: &&Caveat| {
             !watch_heard
                 && match c {
@@ -1238,7 +1235,7 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
                     c => matches!(c, Caveat::SetRateDisagrees { .. }),
                 }
         };
-        let caveats = said.caveats.iter().filter(why).cloned().collect();
+        let caveats = r.caveats.iter().filter(why).cloned().collect();
         let m = m.filter(|_| heard);
         Check {
             caveats,
@@ -1275,12 +1272,6 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         Err(take::EntryError::NoReading(_)) => Ok(check(whole_s, whole_s, whole_bph, None)),
         Err(take::EntryError::Failed(why)) => Err(why),
     }
-}
-
-/// Whether `m` names a beat rate heard other than the one set.
-fn names_rate(m: &session::Measurement) -> bool {
-    let named = |c: &Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
-    m.caveats.iter().any(named)
 }
 
 /// A TOML string literal.
