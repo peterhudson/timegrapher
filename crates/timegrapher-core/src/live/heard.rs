@@ -608,7 +608,7 @@ impl LiveAnalyzer {
         let reason = match bph {
             // Its runs from the latest break, counted from its look back:
             // a run the look back cuts is no short run (Norm on #2311).
-            Some(b) => measure::no_watch_reason_of(
+            Some(b) => match measure::no_watch_reason_of(
                 jitter_us,
                 b,
                 (assessed, beat_sound),
@@ -616,7 +616,16 @@ impl LiveAnalyzer {
                     &self.beats[crate::session::stretch_beats(&self.beats, heard_since, end_s)],
                     scatter_from,
                 ),
-            ),
+            ) {
+                // A regular run since a pause, with the watch heard just
+                // before it, is the watch still heard (Norm 261 on #3371).
+                Some(NoWatchReason::TooShort)
+                    if self.heard_before_pause(holes, b, end_s, heard_since) =>
+                {
+                    None
+                }
+                r => r,
+            },
             // No beat rate found: judged on the sound it would have been
             // judged over, its look back too, as a 10 s average is (#1965).
             None => {
@@ -637,6 +646,41 @@ impl LiveAnalyzer {
             assessed,
             beat_sound,
         }
+    }
+
+    /// Whether the watch was heard just before the run of good beats a
+    /// reading ending at `end_s` is in began after a pause: a whole scatter
+    /// window since `heard_since` (the latest heard break) heard it and
+    /// ended within [`SCATTER_LOOKBACK_S`] before the run's first good beat,
+    /// a pause shorter than the look back. It is asked only where no window
+    /// fits over the run and the run is regular ([`NoWatchReason::TooShort`]),
+    /// so the run keeps the watch heard while it stays unbroken and
+    /// regular, until its own windows judge it: whether it is heard does
+    /// not turn on whether the beats before the pause are still in the
+    /// reading's look back. Its figures wait for 4 s of fitted beats
+    /// ([`measure::fit_span`]), as after a mask (Norm 261 on #3371, as
+    /// amended). A run that isn't regular is never asked: it is noise, as
+    /// after a jump (#2720).
+    fn heard_before_pause(&self, holes: &Cuts, bph: u32, end_s: f64, heard_since: f64) -> bool {
+        let beats = &self.beats[crate::session::stretch_beats(&self.beats, heard_since, end_s)];
+        let good: Vec<Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
+        let Some(pause) = crate::clean::beat_pauses(&good).next_back() else {
+            return false;
+        };
+        let Some(run) = good.iter().find(|b| b.time >= pause).map(|b| b.time) else {
+            return false;
+        };
+        // The windows starting from here end within the look back of it.
+        let from = (run - SCATTER_LOOKBACK_S - measure::RATE_WINDOW_S).max(heard_since);
+        let windows = crate::session::scatter_windows(
+            holes,
+            &self.heard_peaks(from, run, bph),
+            bph,
+            from,
+            run,
+            crate::session::window_part_s(&self.amp),
+        );
+        crate::beats::watch_heard(crate::session::scatter_jitter_us(&windows), bph)
     }
 
     /// Where the watch heard by `end_s` is arriving from, after a pause of
