@@ -1101,6 +1101,7 @@ fn the_tab_rows_arrows_stay_put_and_grey_at_its_ends() {
 
 /// Opening Power Reserve leaves the rows' heights as they were: the panes
 /// beside it, a running test's results among them, keep theirs (#3501).
+/// Opened with a run already read, a short row grows to show its charts.
 #[test]
 fn opening_power_reserve_leaves_the_rows_as_they_were() {
     let ctx = egui::Context::default();
@@ -1168,7 +1169,38 @@ fn opening_power_reserve_leaves_the_rows_as_they_were() {
         let now = (strip(&app), row(&app));
         assert!((now.0 - before).abs() < 0.5, "{w}: {before} {now:?}");
         assert!((now.1 - was).abs() < 0.5, "{w}: {was} {now:?}");
+        // With a run read before it shows, a short row grows for its charts.
+        set_pane_visible(
+            &mut app.bench.panes_view.panes.tiles,
+            Pane::PowerReserve,
+            false,
+        );
+        drag_strip_tall(&mut app);
+        for _ in 0..3 {
+            pass(&mut app);
+        }
+        let least = row(&app);
+        app.bench.test.reserve = Some(reserve::finished_run(3));
+        app.reveal_pane(Pane::PowerReserve);
+        for _ in 0..3 {
+            pass(&mut app);
+        }
+        assert!(row(&app) > least + 40.0, "{w}: {least} {}", row(&app));
     }
+}
+
+/// The Paper Strip dragged so tall that the rows under it are at their
+/// least.
+fn drag_strip_tall(app: &mut TimegrapherApp) {
+    let tiles = &mut app.bench.panes_view.panes.tiles;
+    let strip = tiles.find_pane(&Pane::Strip).unwrap();
+    let strip = tiles.parent_of(strip).unwrap();
+    let rows = tiles.parent_of(strip).unwrap();
+    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) = tiles.get_mut(rows)
+    else {
+        panic!("the rows");
+    };
+    l.shares.set_share(strip, 100.0);
 }
 
 /// A finished run in a Power Reserve pane at its least, as when a run's
@@ -1203,17 +1235,7 @@ fn a_finished_runs_pane_is_never_a_sliver() {
             pass(&mut app);
         }
         app.reveal_pane(Pane::PowerReserve);
-        // The Paper Strip dragged tall over it.
-        let tiles = &mut app.bench.panes_view.panes.tiles;
-        let strip = tiles.find_pane(&Pane::Strip).unwrap();
-        let strip = tiles.parent_of(strip).unwrap();
-        let rows = tiles.parent_of(strip).unwrap();
-        let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) =
-            tiles.get_mut(rows)
-        else {
-            panic!("the rows");
-        };
-        l.shares.set_share(strip, 100.0);
+        drag_strip_tall(&mut app);
         for _ in 0..3 {
             pass(&mut app);
         }
