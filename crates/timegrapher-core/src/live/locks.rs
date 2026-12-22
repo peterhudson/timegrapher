@@ -29,12 +29,14 @@ struct Lock {
     before: Box<Sided>,
 }
 
-/// How the Tick and Tock stood at a moment ([`Lock::before`]).
+/// How the Tick and Tock, and the silence, stood at a moment ([`Lock::before`]).
 #[derive(Debug, Clone)]
 struct Sided {
     sides: beats::SideCheck,
     profiles: [Option<TickProfile>; 2],
     snippets: VecDeque<(f64, bool, UnlockWindow, Vec<f32>)>,
+    /// Where the latest digital silence ended, seconds.
+    silence_to: Option<f64>,
 }
 
 /// Auto's locks so far, oldest first.
@@ -142,6 +144,24 @@ impl LiveAnalyzer {
         self.rate_stretches().into_iter().skip(1).map(cut)
     }
 
+    /// Where the sound of the watch heard at `t` starts, a cut in the
+    /// sound where another one was read before it at another rate: where
+    /// its stretch at one beat rate does, or at the end of a digital
+    /// silence since the other watch's last beat, all the sound after it
+    /// being the new watch's before its lock too (#2801). Its 10 s verdict
+    /// is counted from there. None in the first stretch.
+    pub(super) fn other_watch_to(&self, t: f64) -> Option<Break> {
+        let (from, _) = self.rate_stretch_at(t);
+        let lock = self.locks.0.iter().find(|l| l.from_s == from)?;
+        let before = &self.beats[..self.beats.partition_point(|b| b.time < from)];
+        let silence_to = (lock.before.silence_to)
+            .filter(|&s| beats::last_watch_beat_s(before).is_some_and(|b| b < s));
+        Some(Break {
+            audio_s: silence_to.map_or(from, |s| s.min(from)),
+            gap_s: 0.0,
+        })
+    }
+
     /// The stretches heard at another beat rate than the latest lock's,
     /// start and end in seconds: another watch's, which whatever reads all
     /// that is heard at one rate leaves out as a mask is (Norm on #3450).
@@ -237,7 +257,7 @@ impl LiveAnalyzer {
         // figure give one number however the rate moves (Norm 149 on
         // #2941, as `off_standard_rate` keeps it, Hugh 24 on #2316).
         let measured = crate::timing::MeasuredRate::of(set, reading_rate, None).map(|m| m.bph);
-        let awaiting = measure::awaiting_verdict(self.heard_cuts().heard_s(t));
+        let awaiting = measure::awaiting_verdict(self.heard_cuts(t).heard_s(t));
         let verdict = (
             crate::set_rate::judged(no_watch.is_none(), no_watch),
             awaiting,
@@ -313,6 +333,7 @@ impl LiveAnalyzer {
             sides: self.sides.clone(),
             profiles: self.profiles.clone(),
             snippets: self.snippets.clone(),
+            silence_to: self.silence_to,
         })
     }
 

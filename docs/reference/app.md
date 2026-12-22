@@ -3507,6 +3507,14 @@ If nothing is heard for 5 s with the beat rate on Auto, the template is
 dropped and the next watch is picked up from scratch, even at a different
 beat rate.
 
+While you listen, each reading is read at the beat rate heard when it was
+made, so a second watch at another beat rate never changes the first one's
+readings, and nothing is averaged across the change. What reads everything
+heard at once (Steadiness, Distributions, Isochronism and the readings by
+position) then reads only the watch at the beat rate held now. Two watches
+at the same beat rate can't be told apart this way: press **New Session**
+between them.
+
 ## Recording stopped: recovery files retained
 
 If keeping the sound or closing a recording fails, capture stops and the

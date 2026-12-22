@@ -713,6 +713,59 @@ fn silence_between_two_stretches_of_the_watch_is_a_cut() {
     }
 }
 
+/// Two watches at different beat rates in one Quick Listen (#3450): what
+/// reads all that is heard at once (Steadiness, the Distributions, the
+/// table by position) reads only the second, at whose rate it is numbered.
+#[test]
+fn a_first_watch_at_another_beat_rate_is_left_out_of_what_reads_it_all() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "swapped".into());
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for (bph, rate_s_per_day) in [(28_800, 43.0), (0, 0.0), (21_600, 4.0)] {
+        let cfg = SynthConfig {
+            bph,
+            rate_s_per_day,
+            duration_s: 60.0,
+            ..Default::default()
+        };
+        let sound = if bph == 0 {
+            vec![0.0; 48000 * 20]
+        } else {
+            generate(&cfg, |_| 270.0, |_| 0.0).samples
+        };
+        for b in sound.chunks(4800) {
+            live.push(b);
+        }
+    }
+    assert_eq!(live.bph(), Some(21_600));
+    app.poll();
+    app.refresh_trend();
+    let second = 75.0;
+    let runs = app.heard_runs();
+    assert!(!runs.read.is_empty(), "the second is heard");
+    assert!(runs.read.iter().all(|r| r.0 > second), "{:?}", runs.read);
+    let (log, _) = app.steady_read(&runs, None).unwrap();
+    assert!(log.beats.iter().all(|b| b.time > second));
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let log = steady::log_of(live).unwrap();
+    assert!(!log.beats.is_empty() && log.beats.iter().all(|b| b.time > second));
+    let (_, masked) = app.heard_as_read();
+    assert!(
+        masked.iter().any(|m| m.0 == 0.0 && m.1 > second),
+        "{masked:?}"
+    );
+    // Every rate in the Distributions is the second's, at both sizes.
+    let pal = crate::theme::palette(false);
+    app.update_dist_readings(None);
+    app.refresh_rate_2s();
+    for fine in [false, true] {
+        let (rates, ..) = app.hist_values(SeriesKind::Rate, fine, pal);
+        assert!(!rates.is_empty(), "2 s: {fine}");
+        assert!(rates.iter().all(|r| r.abs() < 40.0), "{fine}: {rates:?}");
+    }
+}
+
 /// Silence after an answer reads nothing again: the tests step on beats
 /// heard, not sound (Norm on #2451). The reading just after the watch
 /// stops still hears it over its look back, so a little silence may read

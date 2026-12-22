@@ -188,6 +188,8 @@ fn the_same_rate_found_again_is_no_cut() {
     assert_eq!(live.locks.len(), 2);
     assert_eq!(live.rate_cuts().count(), 0);
     assert!(live.other_rate_spans().is_empty());
-    let r = live.reading(60.0);
-    assert!(r.rate_noise_values >= 25, "noise from both: {r:?}");
+    let all = (f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(live.rate_stretch_at(20.0), all);
+    assert_eq!(live.rate_stretch_at(90.0), all);
+    assert_eq!(live.windows_in(all), 0..live.amp.len());
 }

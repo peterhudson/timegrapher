@@ -491,6 +491,8 @@ pub struct LiveAnalyzer {
     snr: Option<f32>,
     /// Passes in a row with no signal.
     quiet_passes: u32,
+    /// Where the latest digital silence a pass read ended, seconds.
+    silence_to: Option<f64>,
     /// Quiet passes since Auto's lock last took beats on its count, or
     /// beats the timing bore out. A pass that takes beats by their signal
     /// figure only with a jump does not end them: another watch put on
@@ -641,6 +643,7 @@ impl LiveAnalyzer {
             numbering: Default::default(),
             snr: None,
             quiet_passes: 0,
+            silence_to: None,
             lost_passes: 0,
             held_guess: HeldGuess::default(),
             by_timing: Vec::new(),
@@ -888,6 +891,7 @@ impl LiveAnalyzer {
         self.sample.clear();
         self.settled_to = self.duration_s();
         self.quiet_passes = 0;
+        self.silence_to = None;
         self.lost_passes = 0;
         self.held_guess = HeldGuess::default();
         self.candidates.clear();
@@ -1387,6 +1391,7 @@ impl LiveAnalyzer {
         if heard > 0 {
             let back_s = (self.buf0 + (buf.len() - win + heard) as u64) as f64 / fs;
             self.let_go_after_silence(back_s);
+            self.silence_to = Some(back_s);
         }
         let need_s = sound_needed_s(self.cfg.window_s, self.template.is_some());
         if ((win - heard) as f64) < need_s * fs {
@@ -1670,7 +1675,7 @@ impl LiveAnalyzer {
         if bph_set.is_some() {
             return found;
         }
-        let since = self.heard_cuts().look_back_from(to).max(0.0);
+        let since = self.heard_cuts(to).look_back_from(to).max(0.0);
         let (buf0, fs, a) = (self.buf0, self.fs, &self.cfg.analysis);
         let guess = self
             .held_guess
@@ -1694,7 +1699,7 @@ impl LiveAnalyzer {
     /// `bph`, hears a watch at ([`by_timing::timing_heard_rate`]): `bph`,
     /// or half of it where they fill one side's slots only (#2846).
     fn timing_rate_at(&self, bph: u32, end_s: f64) -> Option<u32> {
-        let holes = self.heard_cuts();
+        let holes = self.heard_cuts(end_s);
         let from = (end_s - measure::SHORT_SPAN_S).max(holes.look_back_from(end_s));
         let peaks = self.heard_peaks(from, end_s, bph);
         by_timing::timing_heard_rate(&peaks, bph, end_s, &holes)
@@ -2058,7 +2063,7 @@ impl LiveAnalyzer {
     /// What the sound heard up to `end_s` is heard since: the take's
     /// start, or the latest break ([`Cuts::heard_from`]).
     fn heard_since_kind(&self, end_s: f64) -> measure::HeardSince {
-        if self.heard_cuts().heard_from(end_s) <= 0.0 {
+        if self.heard_cuts(end_s).heard_from(end_s) <= 0.0 {
             measure::HeardSince::Start
         } else {
             measure::HeardSince::Break

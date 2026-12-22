@@ -6,11 +6,12 @@
 use super::*;
 
 impl LiveAnalyzer {
-    /// The cuts in the sound itself: every break that is not a jump in
-    /// the beats, every change of the beat rate heard, another watch's
-    /// ([`Self::rate_cuts`]), and every masked stretch. The watch verdict
-    /// looks back to the latest of them.
-    pub(super) fn heard_cuts(&self) -> Cuts<'static> {
+    /// The cuts in the sound itself, for what is heard at `t` seconds:
+    /// every break that is not a jump in the beats, every masked stretch,
+    /// and where the watch read then starts after another one at another
+    /// rate ([`Self::other_watch_to`]). The watch verdict looks back to
+    /// the latest of them.
+    pub(super) fn heard_cuts(&self, t: f64) -> Cuts<'static> {
         let breaks: Vec<Break> = self
             .breaks
             .iter()
@@ -19,7 +20,7 @@ impl LiveAnalyzer {
                 audio_s,
                 gap_s: 0.0,
             })
-            .chain(self.rate_cuts())
+            .chain(self.other_watch_to(t))
             .collect();
         Cuts::new(None, &breaks, &self.masked)
     }
@@ -531,7 +532,7 @@ impl LiveAnalyzer {
         end_s: f64,
         listened_s: f64,
     ) -> Verdict {
-        let heard_since = self.heard_cuts().look_back_from(end_s).max(0.0);
+        let heard_since = self.heard_cuts(end_s).look_back_from(end_s).max(0.0);
         self.verdict_since(holes, bph, (window_from, end_s), listened_s, heard_since)
     }
 
@@ -640,7 +641,8 @@ impl LiveAnalyzer {
                     .then_some(NoWatchReason::Scatter)
             }
         };
-        let (no_watch, awaiting) = measure::verdict_heard(self.heard_cuts().heard_s(end_s), reason);
+        let (no_watch, awaiting) =
+            measure::verdict_heard(self.heard_cuts(end_s).heard_s(end_s), reason);
         Verdict {
             jitter_us,
             timing_scatter_fraction,

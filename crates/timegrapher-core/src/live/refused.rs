@@ -26,7 +26,7 @@ impl LiveAnalyzer {
     /// filled.
     pub(super) fn refused_to_fill(&self, from: f64, to: f64, beat: f64) -> Option<f64> {
         let last = self.beats.last()?;
-        let judged_from = self.heard_cuts().look_back_from(to).max(0.0) + measure::SHORT_SPAN_S;
+        let judged_from = self.heard_cuts(to).look_back_from(to).max(0.0) + measure::SHORT_SPAN_S;
         let fill = self.quiet_passes > 0
             && !self.by_timing.last().is_some_and(|s| s.1 >= last.time)
             && self.settled_to < judged_from;
