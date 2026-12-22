@@ -6,6 +6,37 @@
 
 use std::path::{Path, PathBuf};
 
+/// The icon's name in the menu entry, and its files' name. Not
+/// "timegrapher", the name until 1.2: KDE's panel keeps the picture it drew
+/// for a name until it restarts, so the old logo would stay.
+const ICON_NAME: &str = "open-timegrapher";
+
+/// The brand's icon for each `hicolor` folder; 16 and 32 px are its small
+/// drawing (`brand/GUIDE.md`, section 2).
+const ICONS: &[(&str, &[u8])] = &[
+    (
+        "16x16",
+        include_bytes!("../../../brand/logo/png/app-icon-16.png"),
+    ),
+    (
+        "32x32",
+        include_bytes!("../../../brand/logo/png/app-icon-32.png"),
+    ),
+    (
+        "64x64",
+        include_bytes!("../../../brand/logo/png/app-icon-64.png"),
+    ),
+    (
+        "128x128",
+        include_bytes!("../../../brand/logo/png/app-icon-128.png"),
+    ),
+    (
+        "256x256",
+        include_bytes!("../../../brand/logo/png/app-icon-256.png"),
+    ),
+    ("512x512", crate::ICON),
+];
+
 /// Write `timegrapher.desktop` and the icon under the user's data folder
 /// (`$XDG_DATA_HOME`, or `~/.local/share`), pointing at this executable,
 /// or at the AppImage it runs from. Returns the entry's path.
@@ -22,23 +53,26 @@ pub fn install() -> std::io::Result<PathBuf> {
     write_entry(&data, &exe)
 }
 
-/// Write the entry for `exe` and its icon under the data folder `data`.
-/// The icon's file is not `timegrapher.png`, its name until 1.2: KDE's
-/// panel keeps the picture it drew for a path until it restarts, so the
-/// old logo would stay. That old file is removed.
+/// Write the entry for `exe` and its icon under the data folder `data`,
+/// each size in the `hicolor` theme so the desktop takes the one it needs.
+/// KDE reads which theme folders exist only when it starts, so on a first
+/// add its window title bar would find none of them and draw Wayland's
+/// generic icon; it does find the copy straight under `icons`. The old
+/// logo's file, `timegrapher.png`, is removed.
 fn write_entry(data: &Path, exe: &Path) -> std::io::Result<PathBuf> {
-    let icons = data.join("icons/hicolor/512x512/apps");
-    std::fs::create_dir_all(&icons)?;
-    let icon = icons.join("open-timegrapher.png");
-    std::fs::write(&icon, crate::ICON)?;
+    let icons = data.join("icons");
+    let file = format!("{ICON_NAME}.png");
+    for (size, png) in ICONS {
+        let folder = icons.join(format!("hicolor/{size}/apps"));
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join(&file), png)?;
+    }
+    std::fs::write(icons.join(&file), crate::ICON)?;
     let apps = data.join("applications");
     std::fs::create_dir_all(&apps)?;
     let entry = apps.join("timegrapher.desktop");
-    std::fs::write(
-        &entry,
-        entry_text(&exe.display().to_string(), &icon.display().to_string()),
-    )?;
-    let _ = std::fs::remove_file(icons.join("timegrapher.png"));
+    std::fs::write(&entry, entry_text(&exe.display().to_string(), ICON_NAME))?;
+    let _ = std::fs::remove_file(icons.join("hicolor/512x512/apps/timegrapher.png"));
     Ok(entry)
 }
 
@@ -63,10 +97,7 @@ fn appimage(
         .filter(|p| p.is_absolute() && p.is_file())
 }
 
-/// The menu entry for an executable at `exe`, with its icon at `icon`.
-/// The icon is named by its full path rather than looked up by name: the
-/// task bar found it by name, but KDE's window title bar didn't, and drew
-/// Wayland's generic icon there.
+/// The menu entry for an executable at `exe`, with the icon `icon`.
 fn entry_text(exe: &str, icon: &str) -> String {
     // Exec quotes the path, so spaces in it are kept.
     let quoted = format!("\"{}\"", exe.replace('\\', "\\\\").replace('"', "\\\""));
@@ -102,25 +133,29 @@ mod tests {
     }
 
     /// Someone who added the app before the new logo (#3531) and does it
-    /// again: the entry names the brand's icon at a path no desktop has
-    /// drawn the old one from, and the old file is gone.
+    /// again: the entry names the icon by a name no desktop has drawn the
+    /// old logo for, every size is the brand's file, a copy sits where KDE
+    /// finds it at once, and the old file is gone.
     #[test]
     fn adding_again_replaces_the_old_logo() {
         let data = std::env::temp_dir().join(format!("otg-desktop-{}", std::process::id()));
-        let icons = data.join("icons/hicolor/512x512/apps");
-        std::fs::create_dir_all(&icons).unwrap();
-        let old = icons.join("timegrapher.png");
+        let icons = data.join("icons");
+        let old = icons.join("hicolor/512x512/apps/timegrapher.png");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::write(&old, b"the old logo").unwrap();
+        let brand = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../brand/logo/png");
         for _ in 0..2 {
             let entry = write_entry(&data, Path::new("/opt/timegrapher-app")).unwrap();
             let text = std::fs::read_to_string(entry).unwrap();
-            let icon = text.lines().find_map(|l| l.strip_prefix("Icon=")).unwrap();
-            assert_ne!(Path::new(icon), old);
-            let brand = concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../brand/logo/png/app-icon-512.png"
-            );
-            assert_eq!(std::fs::read(icon).unwrap(), std::fs::read(brand).unwrap());
+            assert!(text.contains("\nIcon=open-timegrapher\n"), "{text}");
+            for size in [16, 32, 64, 128, 256, 512] {
+                let png = std::fs::read(brand.join(format!("app-icon-{size}.png"))).unwrap();
+                let at = format!("hicolor/{size}x{size}/apps/open-timegrapher.png");
+                assert!(std::fs::read(icons.join(at)).unwrap() == png, "{size}");
+                if size == 512 {
+                    assert!(std::fs::read(icons.join("open-timegrapher.png")).unwrap() == png);
+                }
+            }
             assert!(!old.exists());
         }
         std::fs::remove_dir_all(&data).unwrap();

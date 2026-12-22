@@ -508,7 +508,7 @@ impl TimegrapherApp {
                 .on_hover_text(
                     "Add Open Timegrapher to this computer's applications menu, with its icon, \
                      so the desktop shows the icon on the window and in the task bar. It \
-                     writes one entry and one icon in your home folder.",
+                     writes one entry and its icon in your home folder.",
                 )
                 .clicked()
             {
