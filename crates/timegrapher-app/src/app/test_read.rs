@@ -327,13 +327,13 @@ impl TimegrapherApp {
             && self.bench.results.bg.opened_marks.as_ref() == Some(&self.bench.test.guided_unused)
     }
 
-    /// Every settling the engine culls ([`super::masks::settlings`]). On a
+    /// Every settling the engine culls ([`Self::settlings`]). On a
     /// test's take opened, whose marks say what each stretch was, the gaps
     /// the session file leaves between its entries are settling only where
     /// the test settled (#1957).
     pub(super) fn settlings_marked(&self) -> Vec<(f64, f64)> {
         let unused = &self.bench.test.guided_unused;
-        let settling = super::masks::settlings(&self.bench.session, unused);
+        let settling = self.settlings(self.latest_s());
         if !self.marks_opened() {
             return settling;
         }

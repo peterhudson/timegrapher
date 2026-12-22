@@ -980,6 +980,19 @@ fn viewer_latest_piece_is_distinct_from_the_retained_whole_recording() {
     );
 }
 
+/// A boundary named after its sound was heard joins the others in time
+/// order, once, and takes nothing of what was heard away.
+#[test]
+fn a_cut_named_late_joins_the_breaks_in_order() {
+    let mut a = LiveAnalyzer::from_log(viewer_phase_log(0.0, 0.0), LiveConfig::default());
+    let beats = a.beats().len();
+    a.set_breaks(vec![30.0, 90.0]);
+    a.cut_at(75.0);
+    a.cut_at(75.0);
+    assert_eq!(a.breaks(), &[30.0, 60.03, 75.0, 90.0]);
+    assert_eq!(a.beats().len(), beats);
+}
+
 #[test]
 fn viewer_external_cuts_cannot_replace_intrinsic_jumps() {
     let mut log = viewer_phase_log(0.0, 0.0);

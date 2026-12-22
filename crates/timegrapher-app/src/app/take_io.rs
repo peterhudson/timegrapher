@@ -27,12 +27,14 @@ impl TimegrapherApp {
     }
 
     /// What a take opening now rests on, its positions beginning at
-    /// `stretches` with `settles` before their readings.
+    /// `stretches` with `settles` before their readings, a cycled run's
+    /// own settling with them.
     pub(super) fn open_inputs(
         &self,
         stretches: &[(f64, Position)],
         settles: &[(f64, f64)],
     ) -> OpenInputs {
+        let cycled = self.cycle_settles(f64::MAX);
         OpenInputs {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
@@ -41,8 +43,10 @@ impl TimegrapherApp {
             usb_whine: self.bench.take.usb_whine,
             average_s: self.bench.take.average_s,
             masked: self.bench.take.masked.clone(),
-            changes: stretches.iter().map(|s| s.0).collect(),
-            settles: settles.to_vec(),
+            changes: (stretches.iter().map(|s| s.0))
+                .chain(cycled.iter().map(|s| s.0))
+                .collect(),
+            settles: [settles, &cycled].concat(),
         }
     }
 
@@ -2155,15 +2159,11 @@ impl TimegrapherApp {
                     self.bench.recording.kept_live.cut();
                     live.skip(gap);
                     self.bench.session.resumed_at(live.duration_s());
-                    live.set_masked(&super::masks::engine_masks(
-                        &self.bench.take.masked,
-                        &self.bench.session,
-                        &self.bench.test.guided_unused,
-                    ));
                 }
                 if let Some(t) = self.bench.recording.clock_track.as_mut() {
                     t.restart(live.sample_rate());
                 }
+                self.mask_engine();
                 if let Some(m) = said {
                     applog::warn(&m);
                     self.message = Some((m, false));

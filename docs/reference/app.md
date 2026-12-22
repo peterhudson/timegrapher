@@ -1285,6 +1285,13 @@ positions test:
   figures; only its Duration counts down. A 45° stop is listed from its
   mark. Stopped or opened there is no countdown, and a guided test's row
   keeps its own "Settling…" (#2966).
+- **A run turned through positions on a stand** settles after each turn as
+  a move does (#3484): from the turn's start to the end of the Settle the
+  cards say "Settling, 5 s", the strip has its Settling band, and no
+  reading or trend point uses those beats or reaches back across them
+  (core `power_reserve::cycle::settlings`). After a turn that failed they
+  settle once more, then read on; the take keeps that stretch as
+  `cycle.lost_s` in `power-reserve.json`.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.

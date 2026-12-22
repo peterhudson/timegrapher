@@ -775,9 +775,10 @@ impl TimegrapherApp {
     }
 
     /// Seconds of settling still to come at `at`: after a move, as the
-    /// session keeps them, or a guided test's opening settle in its first
-    /// position, which no move starts (Walter on #2036). On a test's take
-    /// opened, to the end of the strip's own Settling band (#3392).
+    /// session keeps them, a guided test's opening settle in its first
+    /// position, which no move starts (Walter on #2036), or a cycled run's.
+    /// On a test's take opened, to the end of the strip's own Settling band
+    /// (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
         if self.marks_opened() {
             return (self.settlings_marked().iter())
@@ -788,6 +789,7 @@ impl TimegrapherApp {
             .session
             .settling_left(at)
             .or_else(|| self.test_settle_left(at))
+            .or_else(|| self.cycle_settle_left(at))
     }
 
     /// Seconds of settling still to come now, as every countdown says

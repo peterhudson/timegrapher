@@ -271,7 +271,7 @@ impl TimegrapherApp {
 
     /// The stretches the strip draws faintly, each with what the ticker
     /// says over it: every settling, as the engine culls it
-    /// ([`super::masks::settlings`]), and during and after a Positions
+    /// ([`Self::settlings`]), and during and after a Positions
     /// Test the rest of the time it didn't use. Settling wins where the
     /// two overlap: what is shaded as settling is not read, and what is
     /// culled is shaded (Hugh).
@@ -689,7 +689,7 @@ impl TimegrapherApp {
             self.bench.results.trend.first().map_or(from, |p| p.t),
             self.bench.results.trend.last().map_or(end, |p| p.t),
         );
-        let quiet = super::masks::settlings(&self.bench.session, &self.bench.test.guided_unused);
+        let quiet = self.settlings(f64::MAX);
         if spacing <= 2.0 * step && widest_hole(&kept, from, end, around, &quiet) <= 2.0 * step {
             return (kept, spacing);
         }

@@ -404,6 +404,7 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.wind_s = wind_s;
         }
+        self.cut_cycle();
         self.reserve_cycle_turn(now, beat_s);
         self.keep_cycle_so_far();
         // The hours so far, about once a minute: the settled hours kept,

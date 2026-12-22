@@ -199,9 +199,63 @@ impl TimegrapherApp {
     /// pane's This Take: the visit a turn is leaving ends where the turn
     /// began. `None` for any other take.
     pub(super) fn reserve_stretches(&self) -> Option<Vec<(CorePosition, f64, f64)>> {
-        let turning = (self.bench.test.reserve_stand.as_ref()).and_then(|r| r.turning_from);
-        let end = turning.unwrap_or(f64::INFINITY);
+        let end = self.cycle_turning().unwrap_or(f64::INFINITY);
         Some(cycle::measured_in(self.reserve_visits()?, end))
+    }
+
+    /// When the turn under way of a cycled run began: one that missed its
+    /// position goes on into the next (#3415).
+    pub(super) fn cycle_turning(&self) -> Option<f64> {
+        let c = (self.bench.test.reserve.as_ref()).and_then(|t| t.cycle.as_ref());
+        (c.and_then(Cycle::away)).or_else(|| (self.bench.test.reserve_stand.as_ref())?.turning_from)
+    }
+
+    /// The settling of a cycled run on the bench, its turns with it
+    /// ([`cycle::settlings`]), the turn under way running to `open_to`.
+    /// Empty for any other take.
+    pub(super) fn cycle_settles(&self, open_to: f64) -> Vec<(f64, f64)> {
+        let mut out = self
+            .reserve_visits()
+            .map_or_else(Vec::new, cycle::settlings);
+        out.extend(self.cycle_lost());
+        out.extend(self.cycle_turning().map(|from| (from, open_to)));
+        out
+    }
+
+    /// The turn that failed in a cycled run, and the Settle after it
+    /// ([`cycle::Cycled::lost_s`]).
+    fn cycle_lost(&self) -> Option<(f64, f64)> {
+        let t = self.bench.test.reserve.as_ref()?;
+        match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
+            Some(c) => c.lost_s,
+            None => t.cycle.as_ref()?.lost_s(),
+        }
+    }
+
+    /// Cut the engine's readings at each turn's start and where each visit
+    /// begins to be read, once heard: a mask alone is a watch not moved,
+    /// which a long average and the watch verdict read back through.
+    pub(super) fn cut_cycle(&mut self) {
+        let settles = self.cycle_settles(f64::MAX);
+        if let Some(live) = self.bench.recording.live.as_mut() {
+            let heard = live.duration_s();
+            // The older ones are cut already.
+            for &(a, b) in settles.iter().rev().take(4) {
+                for t in [a, b].into_iter().filter(|&t| t <= heard) {
+                    live.cut_at(t);
+                }
+            }
+        }
+    }
+
+    /// Seconds of a cycled run's settling still to come at `at`: the whole
+    /// Settle while the stand turns, as a turn by the card counts it.
+    pub(super) fn cycle_settle_left(&self, at: f64) -> Option<f64> {
+        if self.cycle_turning().is_some_and(|from| at >= from) {
+            return Some(self.bench.session.settle_len());
+        }
+        let settles = self.cycle_settles(at);
+        (settles.iter().find(|s| at >= s.0 && at < s.1)).map(|s| s.1 - at)
     }
 
     /// The position the stand turns the watch to before a run begins, in
@@ -506,6 +560,7 @@ impl TimegrapherApp {
             if let (Some(from), Some(c)) = (from, t.cycle.as_mut()) {
                 c.turned(from, now);
             }
+            self.mask_engine();
             return;
         };
         // Beats before the watch is there don't count.
@@ -520,6 +575,7 @@ impl TimegrapherApp {
             self.set_position(p);
         }
         self.bench.test.reserve_read_s = f64::NEG_INFINITY;
+        self.mask_engine();
     }
 
     /// The turn under way missed its position and the run carries on: the
@@ -531,6 +587,7 @@ impl TimegrapherApp {
         };
         c.missed(from.unwrap_or(now));
         self.reserve_leaves_out(LeftOut::Moved, true);
+        self.mask_engine();
     }
 
     /// The stand was read in place: in one position, the visit is good to
@@ -593,8 +650,10 @@ impl TimegrapherApp {
         let from = rs.turning_from.take().unwrap_or(now);
         if let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) {
             c.lost(from);
+            c.lost_at(now);
         }
         self.bench.test.reserve_fault = Some(said.clone());
+        self.mask_engine();
         if first {
             // A run that never began keeps no take: its 0 s are thrown
             // away as Throw Away would, with no question, and the stand's
@@ -649,6 +708,7 @@ impl TimegrapherApp {
             rs.started = false;
             rs.turning_from = Some(now);
             stand.turn(p.into());
+            self.mask_engine();
         }
     }
 
@@ -737,8 +797,8 @@ impl TimegrapherApp {
         let Some(mut rs) = self.bench.test.reserve_stand.take() else {
             return;
         };
+        let now = (self.bench.recording.live.as_ref()).map_or(0.0, |l| l.duration_s());
         if let Some(s) = rs.stand.as_mut() {
-            let now = (self.bench.recording.live.as_ref()).map_or(0.0, |l| l.duration_s());
             let c = (self.bench.test.reserve.as_ref()).and_then(|t| t.cycle.as_ref());
             let mut unread = rs.turning_from.is_none() && c.is_some_and(|c| c.measuring(now));
             if unread {
@@ -767,12 +827,14 @@ impl TimegrapherApp {
         if let Some(from) = rs.turning_from {
             c.lost(from);
         }
+        c.lost_at(now);
         // The card, and the next take, name where the stand last held the
         // watch, not where the cycle began (Vernon 274 on #3114): kept for
         // what follows, never a move in the ended take's session.
         if let Some(p) = Position::from_name(c.last_held()) {
             self.bench.take.position = p;
         }
+        self.mask_engine();
     }
 
     /// Where the stand last held the running cycled run's watch, for the

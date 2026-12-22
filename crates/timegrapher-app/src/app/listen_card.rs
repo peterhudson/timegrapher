@@ -1903,6 +1903,7 @@ impl TimegrapherApp {
             .session
             .settles()
             .into_iter()
+            .chain(self.cycle_settles(f64::MAX))
             .find(|s| t >= s.0 && t < s.1)
             .map(|s| s.0)
     }
