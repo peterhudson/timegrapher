@@ -212,6 +212,10 @@ pub(crate) struct Controller {
     kept: Vec<(u8, u16)>,
 }
 
+/// h212 prototype.
+pub(crate) static LIVE: std::sync::Mutex<Vec<(u8, u16, feetech::Report, bool)>> =
+    std::sync::Mutex::new(Vec::new());
+
 impl Controller {
     pub(crate) fn new(stream: Stream) -> Self {
         Controller {
@@ -425,6 +429,17 @@ impl Controller {
         self.arrive(id)
     }
 
+    /// h212 prototype: what the move's own poll reads, kept for the pane.
+    fn tell(&mut self, id: u8) {
+        for i in [id, 3 - id] {
+            if let Ok((raw, r)) = self.report(i) {
+                let mut l = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+                l.retain(|x| x.0 != i);
+                l.push((i, raw, r, i == id));
+            }
+        }
+    }
+
     /// Poll the servo on `id` until it stops, the move is stopped or
     /// [`MOVE_TIMEOUT`] passes. Gives the count it stopped on: stopped is not
     /// arrived, which [`Controller::run_arriving`] checks.
@@ -436,6 +451,7 @@ impl Controller {
             // so a flag read before the servo starts isn't taken for arrival.
             let moving = self.again(|b| b.is_moving(id))?.value;
             let now = self.read(id)?;
+            self.tell(id);
             if !moving && last == Some(now) {
                 return Ok(now);
             }

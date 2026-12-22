@@ -358,6 +358,11 @@ impl ServoRow {
         }
     }
 
+    /// h212 prototype: its angle.
+    pub fn angle(&self) -> Option<f64> {
+        self.angle_deg
+    }
+
     /// Its limits in words ("−163.75° to +186.25°"), when set up.
     pub fn limits(&self) -> Option<String> {
         let [low, high] = self.limits_deg?;
@@ -510,6 +515,26 @@ pub struct Details {
 }
 
 impl Details {
+    /// h212 prototype: these with what the move's poll read last.
+    pub fn take_live(&mut self) {
+        let l = super::controller::LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        for s in &mut self.read.servos {
+            let Some((_, raw, r, on)) = l.iter().find(|x| x.0 == s.bus_id) else { continue };
+            let k = 360.0 / f64::from(geometry::COUNTS_PER_TURN);
+            if let Some(a) = &mut s.angle_deg {
+                *a += (f64::from(*raw) - f64::from(s.raw)) * k;
+            }
+            s.raw = *raw;
+            s.torque_on = *on;
+            s.speed_deg_per_s = r.speed_counts_per_s * k;
+            s.load_pct = r.load_pct;
+            s.voltage_v = r.voltage_v;
+            s.temperature_c = r.temperature_c;
+            s.current_ma = r.current_ma;
+            s.moving = r.moving;
+        }
+    }
+
     /// Both servos as read, as `timegrapher stand read` reads them.
     pub fn read(&self) -> &Read {
         &self.read

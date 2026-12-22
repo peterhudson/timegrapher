@@ -101,6 +101,8 @@ pub(crate) struct SimServo {
     /// A raw count its shaft can't turn past, as one blocked by a part
     /// in the way: a move to a goal beyond it stops there.
     block: Option<u16>,
+    /// h212 prototype: a timed move under way: start, from, to.
+    run: Option<(std::time::Instant, f64, f64)>,
 }
 
 /// A simulated servo's firmware and servo versions, as it reports them.
@@ -112,6 +114,10 @@ pub(crate) const SIM_TEMPERATURE_C: u8 = 25;
 
 /// Phase bit 3 (the ST table, section 2.4): a speed of 0 is the top speed.
 const ZERO_IS_TOP: u8 = 0x08;
+
+fn live() -> bool {
+    std::env::var_os("OTG_SIM_LIVE").is_some()
+}
 
 impl SimServo {
     /// A servo as it comes from the factory with ID `id`, its shaft at raw
@@ -136,8 +142,9 @@ impl SimServo {
             stuck: false,
             short: 0,
             block: None,
+            run: None,
         };
-        servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
+        servo.registers[usize::from(register::PHASE)] = if live() { 0x0C } else { ZERO_IS_TOP };
         // What it reports of itself (Stand pane Details, #3342): made-up
         // values of the kind an STS3215 gives, so a walk shows each one.
         for (r, v) in [
@@ -152,6 +159,11 @@ impl SimServo {
             (register::PRESENT_TEMPERATURE, SIM_TEMPERATURE_C),
         ] {
             servo.registers[usize::from(r)] = v;
+        }
+        if live() {
+            servo.registers[usize::from(register::PRESENT_VOLTAGE)] = 123;
+            servo.registers[usize::from(register::MAX_VOLTAGE)] = 140;
+            servo.registers[usize::from(register::PRESENT_TEMPERATURE)] = 35;
         }
         servo.set_word(register::MAX_TORQUE, 1000);
         servo.set_word(register::PRESENT_POSITION, position);
@@ -237,9 +249,36 @@ impl SimServo {
         );
     }
 
+    /// h212 prototype: a timed move, 30°/s with a 0.3 s ramp.
+    fn tick(&mut self) {
+        let Some((t0, from, to)) = self.run else { return };
+        let t = t0.elapsed().as_secs_f64();
+        let v = 341.3_f64;
+        let d = (to - from).abs();
+        let gone = (v * (t - 0.15).max(0.0)).min(d);
+        let done = gone >= d;
+        let at = from + (to - from).signum() * gone;
+        self.set_word(register::PRESENT_POSITION, at.round() as u16);
+        let wob = (t * 7.3).sin() * 0.6 + (t * 17.0).sin() * 0.4;
+        let (sp, load, cur, volt) = if done {
+            (0.0, 0.0, 0.0, 123)
+        } else {
+            (v + 5.0 * wob, 212.0 + 24.0 * wob, 21.0 + 4.0 * wob, 121)
+        };
+        self.set_word(register::PRESENT_SPEED, sp as u16);
+        self.set_word(register::PRESENT_LOAD, load as u16);
+        self.set_word(register::PRESENT_CURRENT, cur as u16);
+        self.registers[usize::from(register::PRESENT_VOLTAGE)] = volt;
+        self.registers[usize::from(register::MOVING)] = u8::from(!done);
+        if done {
+            self.run = None;
+        }
+    }
+
     /// Before a read of its position, a servo still sagging sags its next
     /// few counts.
     fn sag_on(&mut self, address: u8, len: u8) {
+        self.tick();
         let start = usize::from(address);
         let reads_position =
             (start..start + usize::from(len)).contains(&usize::from(register::PRESENT_POSITION));
@@ -302,6 +341,11 @@ impl SimServo {
                 }
                 _ => goal,
             };
+            if live() && goal != present {
+                self.run = Some((std::time::Instant::now(), f64::from(present), f64::from(goal)));
+                self.registers[usize::from(register::MOVING)] = 1;
+                return;
+            }
             self.set_word(register::PRESENT_POSITION, goal);
             self.registers[usize::from(register::MOVING)] = 0;
         } else {

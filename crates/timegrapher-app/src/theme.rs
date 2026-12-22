@@ -2711,6 +2711,8 @@ pub enum Icon {
     Wheel,
     Mesh,
     Copy,
+    /// h212: words over a picture.
+    OnDrawing,
     SaveTable,
     Calipers,
     Tape,

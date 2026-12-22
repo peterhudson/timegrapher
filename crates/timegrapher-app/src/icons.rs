@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 93] = [
+const ALL: [Icon; 94] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -52,6 +52,7 @@ const ALL: [Icon; 93] = [
     Icon::Wheel,
     Icon::Mesh,
     Icon::Copy,
+    Icon::OnDrawing,
     Icon::SaveTable,
     Icon::Calipers,
     Icon::Tape,
@@ -274,6 +275,10 @@ fn drawing(icon: Icon) -> &'static str {
         // Two sheets, one over the other: Copy.
         Icon::Copy => {
             r#"<rect x="8.5" y="8.5" width="12" height="12.5" rx="2"/><path d="M15.5 8.5V5a2 2 0 0 0-2-2H5.5a2 2 0 0 0-2 2v9.5a2 2 0 0 0 2 2h3"/>"#
+        }
+        // A picture frame with lines of words over it: Details on the drawing.
+        Icon::OnDrawing => {
+            r#"<rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M6 11.2h7M6 14.2h5M6 17.2h7"/><circle cx="16.8" cy="8.2" r="1.7"/>"#
         }
         // A table with an arrow down: A table saved for a spreadsheet.
         Icon::SaveTable => {
