@@ -75,8 +75,8 @@ jobs:
       # Whether the code is ours (TRUSTED below), for the test halves'
       # summary-runner step.
       trusted: ${{ steps.runner.outputs.trusted }}
-      # On a push to main: the merged pull request's head, when its full
-      # run passed at this same tree, so macOS's test jobs skip (below).
+      # On a push to main: the commit whose macOS tests stand for this one,
+      # so macOS's test jobs skip (Already tested, below).
       macos_tested_at: ${{ steps.tested.outputs.macos_tested_at }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
@@ -124,7 +124,10 @@ jobs:
       # Macs were main's longest wait. Linux, Windows and regress still run
       # in full, so main still runs the pure-maths tests that pull requests
       # leave out on macOS, on Windows and Linux. A later push to main that
-      # is not skipped runs them on macOS. Never on a pull request or a run
+      # is not skipped runs them on macOS. They skip too when main's macOS
+      # halves last passed less than MACOS_HOURS ago (tested_at.py): on
+      # 22 Dec main took a quarter of the five Macs' time while pull requests
+      # waited for one. Never on a pull request or a run
       # started by hand, which test everything. Any doubt runs everything.
       - name: Already tested
         id: tested
@@ -418,8 +421,8 @@ jobs:
         os: [macos-latest]
         part: [1/2, 2/2]
     needs: mode
-    # Not when this push's tree already passed in full (the mode job's
-    # Already tested step); test-macos-result then says where.
+    # Not when an earlier pass stands for this push (the mode job's Already
+    # tested step); test-macos-result then says where.
     if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
     runs-on: ${{ matrix.os }}
     # 60 minutes, not 45 (#3130), as the Windows halves: on 11 Dec #3132's
@@ -458,7 +461,7 @@ jobs:
         run: |
           if [ -n "$TESTED_AT" ] && [ "$RESULT" = skipped ]; then
             echo "skipped: tested at $TESTED_AT"
-            echo "macOS tests skipped: tested at $TESTED_AT, whose tree this is" >> "$GITHUB_STEP_SUMMARY"
+            echo "macOS tests skipped: tested at $TESTED_AT (the mode job's Already tested step says why that stands)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "macOS tests, both halves: $RESULT"

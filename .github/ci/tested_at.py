@@ -1,6 +1,11 @@
-"""Whether main's newest commit was already tested in full: the `mode` job of
-ci.yml asks this on each push to main, and macOS's test jobs skip when the
-answer is a commit.
+"""Whether a push to main can skip macOS's test jobs: the `mode` job of ci.yml
+asks this on each push to main, and they skip when the answer is a commit.
+The answer is the merged pull request's head when it was tested in full
+(below), or else main's commit where both of macOS's test halves last ran,
+when they started under MACOS_HOURS ago and passed. GitHub gives this account
+five Macs at once, and every pull request runs its own macOS tests before it
+merges. A half that failed or was cancelled on main is run again at the next
+push.
 
 A push to main from merging a pull request was tested in full when:
   - exactly one merged pull request names this commit as its merge commit;
@@ -19,6 +24,7 @@ a run by hand on main tests everything. Inputs: EVENT, SHA, REPO, GH_TOKEN.
 Offline tests: test_tested_at.py.
 """
 
+import datetime
 import json
 import os
 import pathlib
@@ -26,7 +32,10 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
-from release_ci_gate import REQUIRED_JOBS  # noqa: E402
+from release_ci_gate import MACOS_HALVES, REQUIRED_JOBS  # noqa: E402
+
+# How long a pass of macOS's test halves on main stands for later pushes.
+MACOS_HOURS = 4
 
 
 class Api:
@@ -96,12 +105,44 @@ def tested_at(api, sha, log=print):
     return head
 
 
+def macos_passed_at(api, now, log=print):
+    """The main commit where macOS's test halves last ran, when both started
+    under MACOS_HOURS before `now` and passed; else None, with the reason
+    logged."""
+    since = now - datetime.timedelta(hours=MACOS_HOURS)
+    # A run can wait behind main's one before, so look back further than its
+    # tests may have started. Newest first.
+    created = (since - datetime.timedelta(hours=MACOS_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    runs = api.get("/actions/workflows/ci.yml/runs?branch=main&per_page=100"
+                   f"&created=%3E%3D{created}")["workflow_runs"]
+    for run in sorted(runs, key=lambda r: r["id"], reverse=True):
+        if run["event"] not in ("push", "workflow_dispatch"):
+            continue
+        jobs = api.get(f"/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+        halves = [j for j in jobs if j["name"] in MACOS_HALVES and j["conclusion"] != "skipped"]
+        if not halves:
+            continue
+        passed = sorted(j["name"] for j in halves if j["conclusion"] == "success")
+        if passed != sorted(MACOS_HALVES):
+            log(f"macOS's halves did not both pass in main's run {run['id']}")
+            return None
+        started = min(datetime.datetime.fromisoformat(j["started_at"].replace("Z", "+00:00"))
+                      for j in halves)
+        if started <= since:
+            break
+        log(f"macOS's halves passed on main at {run['head_sha']}, started {started}")
+        return run["head_sha"]
+    log(f"macOS's halves have not run on main in the last {MACOS_HOURS} hours")
+    return None
+
+
 def main():
     answer = None
     if os.environ.get("EVENT") == "push":
         try:
-            answer = tested_at(Api(os.environ["REPO"], os.environ["GH_TOKEN"]),
-                               os.environ["SHA"])
+            api = Api(os.environ["REPO"], os.environ["GH_TOKEN"])
+            answer = (tested_at(api, os.environ["SHA"])
+                      or macos_passed_at(api, datetime.datetime.now(datetime.timezone.utc)))
         except Exception as error:  # a question about history never fails CI
             print(f"Could not tell ({error!r}); everything runs.")
             answer = None

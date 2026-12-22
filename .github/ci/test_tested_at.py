@@ -2,13 +2,14 @@
 push to main whose tree a pull request's full run already tested; and of
 ci.yml's wiring of it. No network or git."""
 
+import datetime
 import pathlib
 import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import tested_at  # noqa: E402
-from tested_at import REQUIRED_JOBS  # noqa: E402
+from tested_at import MACOS_HALVES, REQUIRED_JOBS  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -86,6 +87,67 @@ class Rule(unittest.TestCase):
         for env in ({"EVENT": "pull_request"}, {"EVENT": "workflow_dispatch"},
                     {"EVENT": "push", "REPO": "x/y", "GH_TOKEN": "", "SHA": "bad"}):
             self.assertEqual(run_main(env, unreachable), "macos_tested_at=\n", env)
+
+
+NOW = datetime.datetime(2026, 12, 22, 12, tzinfo=datetime.timezone.utc)
+
+
+def halves(hours_ago, *conclusions):
+    """Main's two macOS halves, started hours_ago before NOW."""
+    at = (NOW - datetime.timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [{"name": n, "conclusion": c, "started_at": at}
+            for n, c in zip(MACOS_HALVES, conclusions or ("success", "success"))]
+
+
+class MainRuns:
+    """Main's CI runs, oldest first: (event, jobs); run N is at sha `N`."""
+
+    def __init__(self, *runs):
+        self.runs = runs
+
+    def get(self, path):
+        if path.startswith("/actions/workflows/ci.yml/runs?branch=main&"):
+            return {"workflow_runs": [{"id": i, "event": event, "head_sha": str(i)}
+                                      for i, (event, _) in enumerate(self.runs)]}
+        return {"jobs": self.runs[int(path.split("/")[3])][1]}
+
+
+class RecentPass(unittest.TestCase):
+    def ask(self, *runs):
+        return tested_at.macos_passed_at(MainRuns(*runs), NOW, log=lambda _: None)
+
+    def test_a_pass_stands_for_four_hours(self):
+        self.assertEqual(tested_at.MACOS_HOURS, 4)
+        self.assertEqual(self.ask(("push", halves(3.9))), "0")
+        self.assertEqual(self.ask(("workflow_dispatch", halves(1))), "0")
+        self.assertIsNone(self.ask(("push", halves(4))))
+        self.assertIsNone(self.ask())
+
+    def test_skipped_halves_do_not_extend_it(self):
+        skipped = halves(1, "skipped", "skipped")
+        self.assertEqual(self.ask(("push", halves(3)), ("push", skipped), ("push", [])), "0")
+        self.assertIsNone(self.ask(("push", halves(5)), ("push", skipped)))
+
+    def test_a_half_that_did_not_pass_last_runs_them_again(self):
+        for last in ("failure", "cancelled", "timed_out", "skipped", None):
+            self.assertIsNone(self.ask(("push", halves(2)), ("push", halves(1, "success", last))), last)
+        self.assertEqual(self.ask(("push", halves(2, "failure", "success")), ("push", halves(1))), "1")
+
+    def test_a_pull_request_from_a_branch_named_main_does_not_count(self):
+        self.assertIsNone(self.ask(("pull_request", halves(1))))
+        self.assertEqual(self.ask(("push", halves(2)), ("pull_request", halves(1, "failure", "failure"))), "0")
+
+    def test_a_push_uses_it_only_when_the_pull_request_was_not_enough(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        jobs = [dict(j, started_at=now.strftime("%Y-%m-%dT%H:%M:%SZ")) for j in halves(0)]
+
+        def get(self, path):
+            api = MainRuns(("push", jobs)) if path.startswith("/actions/") else FakeApi(compare="diverged")
+            return api.get(path)
+        env = {"REPO": "x/y", "GH_TOKEN": "", "SHA": MAIN}
+        self.assertEqual(run_main(dict(env, EVENT="push"), get), "macos_tested_at=0\n")
+        for event in ("pull_request", "workflow_dispatch"):
+            self.assertEqual(run_main(dict(env, EVENT=event), get), "macos_tested_at=\n", event)
 
 
 def run_main(env, get):
