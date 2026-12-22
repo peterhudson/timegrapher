@@ -289,6 +289,8 @@ fn a_faint_unlock_is_judged_by_a_louder_sound_at_the_other_sides() {
         // there but the other side's own unlock.
         (10.0, faint, vec![sound(7.0, 0.4)], false),
         (10.0, faint, vec![], false),
+        // A loud click ahead of the search, on the template's floor.
+        (10.0, faint, vec![sound(32.0, 0.4)], false),
         // 0.285 as high over the floor of 0.016, 0.27 with it left on.
         (10.0, 0.097, vec![sound(10.0, 0.3)], false),
     ] {
