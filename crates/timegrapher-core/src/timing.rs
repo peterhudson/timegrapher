@@ -535,31 +535,6 @@ pub struct WindowFit {
     pub fit: TimingFit,
 }
 
-pub fn windows(beats: &[Beat], bph: u32, window_s: f64, step_s: f64) -> Vec<WindowFit> {
-    let mut out = Vec::new();
-    let Some(last) = beats.last() else { return out };
-    let mut start = beats[0].time;
-    let mut lo = 0usize;
-    while start + window_s <= last.time + 1e-9 {
-        while lo < beats.len() && beats[lo].time < start {
-            lo += 1;
-        }
-        let mut hi = lo;
-        while hi < beats.len() && beats[hi].time < start + window_s {
-            hi += 1;
-        }
-        if let Some(fit) = fit(&beats[lo..hi], bph) {
-            out.push(WindowFit {
-                start_s: start,
-                end_s: start + window_s,
-                fit,
-            });
-        }
-        start += step_s;
-    }
-    out
-}
-
 /// The beat rate, bph, of a beat period of `period_s` seconds: `3600 / P`.
 /// For a Swiss lever, bph and vph are the same number. The one rule for
 /// the beat rate heard (Norm on #2223, point 1).

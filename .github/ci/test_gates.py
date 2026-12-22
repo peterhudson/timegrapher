@@ -2,11 +2,15 @@
 lines from merged pull requests' comments."""
 
 import os
+import pathlib
 import sys
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / ".github/ci"), str(ROOT / "packaging")]
 
+import changes  # noqa: E402
+import docs_html  # noqa: E402
 import gates  # noqa: E402
 
 HEAD = "543c8b6aa0f6a2f1d0b2c3e4f5a6b7c8d9e0f1a2"
@@ -251,6 +255,44 @@ class BehindMain(unittest.TestCase):
             [".github/ci/literal_baseline.json"],
         )
         self.assertTrue(gates.behind_main_problems([], [], True))
+
+    def test_a_shared_plain_doc_does_not_stop_it(self):
+        docs = ["docs/reference/app.md", "docs/developer/math-standards.md"]
+        self.assertEqual(gates.behind_main_problems(docs + ["a.rs"], docs + ["b.rs"], False), [])
+        self.assertEqual(gates.behind_main_problems(docs + ["a.rs"], docs + ["a.rs"], False), ["a.rs"])
+        baseline = ".github/ci/literal_baseline.json"
+        self.assertEqual(gates.behind_main_problems(docs, docs + [baseline], False), [baseline])
+        self.assertTrue(gates.behind_main_problems(docs, docs, True))
+
+    def test_every_other_shared_file_still_stops_it(self):
+        for path in sorted(changes.MCP_DOCS) + [
+            "README.md",
+            "skills/watchmaker/SKILL.md",
+            "crates/timegrapher-core/data/README.md",
+            "docs/research/validation.md",
+            "docs/reference/install.md",
+            "docs/user-guide/20-positions-test.md",
+            "docs/developer/picture.png",
+            ".github/ci/gates.py",
+        ]:
+            self.assertEqual(gates.behind_main_problems([path], [path], False), [path])
+
+    def test_no_check_reads_a_plain_doc(self):
+        # A page joins changes.py's lists when a test reads it, and
+        # docs_html.py's when the link check renders it.
+        rendered = {path for name in docs_html.PLATFORMS for path in docs_html.outputs(name)}
+        pages = [p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").rglob("*.md")]
+        plain = [p for p in pages if gates.plain_doc(p)]
+        self.assertGreater(len(plain), 5)
+        for path in plain:
+            self.assertTrue(changes.light([("M", path)]), path)
+            self.assertNotIn(path, rendered)
+
+    def test_a_conflict_in_a_plain_doc_still_stops_the_merge(self):
+        behind = gates.behind_main_problems(["docs/reference/app.md"], ["docs/reference/app.md"], False)
+        for state in ("dirty", "unknown"):
+            self.assertIsNone(gates.plan(pr(False, ["slot"]), "success", True, [], behind, state, "on")[0], state)
+        self.assertEqual(gates.plan(pr(False, ["slot"]), "success", True, [], behind, "clean", "on")[0], "merge")
 
 
 class Plan(unittest.TestCase):

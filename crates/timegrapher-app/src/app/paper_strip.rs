@@ -220,16 +220,25 @@ impl TimegrapherApp {
     /// Stopped or opened: the strip's end, the watch's last beat or a later
     /// return after a dropout (core's one rule,
     /// [`timegrapher_core::beats::last_strip_beat_s`], #2861), else the
-    /// sound's end. The cards' readings end at the watch's last beat
-    /// ([`timegrapher_core::beats::last_watch_beat_s`]), which is that
-    /// beat but for such a return (Walter and Vernon on #2373).
+    /// sound's end. Just stopped, once its Stop read is done, that read's
+    /// end, where the take's file opens: live leaves the last part-second
+    /// to a pass that never comes (#3390). The cards' readings end at the
+    /// watch's last beat ([`timegrapher_core::beats::last_watch_beat_s`]),
+    /// which is that beat but for such a return (Walter and Vernon on
+    /// #2373).
     pub(super) fn paper_latest_s(&self) -> f64 {
         let Some(live) = &self.bench.recording.live else {
             return 0.0;
         };
         if !self.running() {
-            return timegrapher_core::beats::last_strip_beat_s(live.beats())
-                .unwrap_or_else(|| live.duration_s());
+            let end_of = |l: &LiveAnalyzer| {
+                timegrapher_core::beats::last_strip_beat_s(l.beats())
+                    .unwrap_or_else(|| l.duration_s())
+            };
+            return self
+                .stopped_take()
+                .and_then(|s| self.bench.session.elapsed_of(end_of(&s.live)))
+                .unwrap_or_else(|| end_of(live));
         }
         live.settled_s().max(self.latest_s())
     }

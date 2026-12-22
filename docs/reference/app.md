@@ -379,7 +379,10 @@ until it is saved. While it is still listening, **Keep in a Watch** in
 the Save menu, or a watch on the Watch line, makes it that watch's take
 without stopping: the readings take the watch's calibre, lift angle and
 beat rate from then (a beat rate already heard stays), and Stop saves it
-into the watch as any take of it is. Once it has stopped, **Keep in a
+into the watch as any take of it is. A watch another station listens to,
+or has a test set up for, can't be picked for it: greyed in both menus,
+with "Station 1 is listening to this watch." in its hover, and refused
+with the same words from the Watches list (#3451). Once it has stopped, **Keep in a
 Watch** saves it into the watch picked from the Save menu (or **New Watch…** there adds one
 first, and the take is kept in it when the form's button is pressed),
 with the watch's calibre, lift angle and beat rate (a beat rate heard
@@ -572,8 +575,10 @@ under it its calibre, beat rate, lift angle and added fields, with
   Fault always first. Tags that don't fit after the date are left out
   whole, from the last, never cut with "…"; Stand Fault is never left
   out, as the date is cut first to show it (Hugh 186). A Stand Fault
-  take's hover gives the stand's notes after its Beat Error lines, a
-  Dynamic Poise Test's too. A take still being
+  take's hover gives the stand's notes in a paragraph of their own after
+  its Beat Error lines, one to a line, a Dynamic Poise Test's too. A
+  take's hover leads with its whole start where known, which a narrow
+  row cuts short (#3202). A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after
   Started, as its library entry holds only its first write; its hover
   says they come once it stops, and it is read then (#2027). Nothing is inserted
@@ -612,7 +617,12 @@ Linux),
 **Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). **Note…** opens **Take Note**:
+leaves the window empty, as at the start). Keep Analysis Only…, Move to
+Another Watch and Delete… are greyed out on the take the Bench is
+recording into. On one another station is recording, the status bar
+names the station to press Stop on, and on one being played says to
+press Stop first, with no question asked (#2870).
+**Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level
 `notes` of the take's `session.toml` (core `take_note::set_take_notes`,
@@ -1531,7 +1541,12 @@ facts row too, as core's short form ("Still needed: none clear of the noise",
 "Still needed: trial not seen", "Still needed: can't say"), its sentence in
 the drawing's hover and Info. Where the newest trial kept can't be read, there
 is no answer and the app says "The trial kept with … can't be read", never
-setting the test against an older trial. A kept test's watch is its take's:
+setting the test against an older trial. A change to anything the answer
+rests on takes it away until it is worked out again (#3427): either test's
+wind, masks, positions or figures and their ±, the trial, the lift on show,
+the user's calibres. A test whose upright positions span more than one state
+of wind gives no answer, and the app says why, as the CLI does (core
+`poise_balance::take_winds_mixed`). A kept test's watch is its take's:
 a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
 is greyed; nor can it be pressed while the Watches folder is read-only (another
 copy of the app, Move Watches). The Balance view's on or off is kept in the
