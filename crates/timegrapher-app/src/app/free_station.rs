@@ -134,10 +134,9 @@ impl TimegrapherApp {
             .map(|(i, b)| (b.station, self.set_up_elsewhere(i)))
     }
 
-    /// The words for the watch picked when a station listens to it, or
-    /// has a test of it set up ([`Self::listening_to`]).
-    fn listening_words(&self, others: bool) -> Option<String> {
-        let id = self.watches_view.watch_open.as_deref()?;
+    /// The words for the watch `id` when a station listens to it, or has
+    /// a test of it set up ([`Self::listening_to`]).
+    fn listening_words(&self, id: &str, others: bool) -> Option<String> {
         self.listening_to(id, others).map(|(s, set_up)| {
             let title = self.station_title(s);
             match set_up {
@@ -151,7 +150,13 @@ impl TimegrapherApp {
     /// another station listens to it, or has a test of it set up, in the
     /// Watches page's words. One watch, one station listening (#3109).
     pub(super) fn watch_taken_why(&self) -> Option<String> {
-        self.listening_words(true)
+        self.taken_why(self.watches_view.watch_open.as_deref()?)
+    }
+
+    /// [`Self::watch_taken_why`] for the watch `id`: why a Quick Listen
+    /// still heard here can't be kept in it (#3451).
+    pub(super) fn taken_why(&self, id: &str) -> Option<String> {
+        self.listening_words(id, true)
     }
 
     /// The Unsorted Takes row clicked in the Watches list. Already picked
@@ -185,7 +190,7 @@ impl TimegrapherApp {
                 .unwrap_or(EVERY_STATION_BUSY);
             return Some(why.to_string());
         }
-        self.listening_words(false)
+        self.listening_words(self.watches_view.watch_open.as_deref()?, false)
     }
 
     /// With several stations, the station New Take starts on, said beside

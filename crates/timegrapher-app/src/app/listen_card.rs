@@ -491,17 +491,30 @@ impl TimegrapherApp {
             && self.watch_takes_dir().is_some()
     }
 
+    /// Keep in a Watch's rows, the watch with the newest take first. A Quick
+    /// Listen still heard can't go into a watch another station listens to.
+    fn keep_rows(&self) -> Vec<KeepRow> {
+        let heard = self.running() && self.bench.recording.quick_listen;
+        match &self.library {
+            Ok(Some(l)) if l.read_only.is_none() => self.recent_watches(),
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .map(|(id, name)| KeepRow {
+            taken: self.taken_why(&id).filter(|_| heard),
+            id,
+            name,
+        })
+        .collect()
+    }
+
     pub(super) fn save_menu(&mut self, ui: &mut egui::Ui, size: f32) {
         let pal = theme::pal(ui);
         let can = self.bench.session.allows(Action::Save) && !self.saving_asked();
         // A take recording into its folder: the icon says where, and there
         // is no Save Again.
         let recording_in = self.streams().then(|| self.kept_place());
-        // The watch with the newest take first.
-        let watches: Vec<(String, String)> = match &self.library {
-            Ok(Some(l)) if l.read_only.is_none() => self.recent_watches(),
-            _ => Vec::new(),
-        };
+        let watches = self.keep_rows();
         let into_watch = self.addable_take().is_some() || self.bench.recording.quick_listen;
         let into_unsorted = can && self.saves_into_unsorted();
         let listening = self.running();
@@ -693,6 +706,47 @@ impl TimegrapherApp {
         )
     }
 
+    /// The beat rates that head the title's menu where the Beat Rate field
+    /// is hidden for width.
+    fn title_rates(&mut self, ui: &mut egui::Ui) {
+        let pal = theme::pal(ui);
+        ui.label(
+            RichText::new("Beat Rate (hidden at this width)")
+                .small()
+                .color(pal.text_tertiary),
+        )
+        .on_hover_text(format!(
+            "{} Widen the window to type a rate.",
+            self.bph_hint()
+        ));
+        // Short, as the menu is the watch's: the rate set, Auto, and
+        // the other standard rates one level down.
+        let mut bph = self.bench.take.bph;
+        let item = |ui: &mut egui::Ui, bph: &mut Option<u32>, v: Option<u32>, words: &str| {
+            let r = theme::menu_item(ui, v == self.bench.take.bph, words);
+            if r.clicked() {
+                *bph = v;
+            }
+            r
+        };
+        if let Some(b) = self.bench.take.bph {
+            item(ui, &mut bph, Some(b), &format!("{b} bph"));
+        }
+        item(ui, &mut bph, None, "Auto").on_hover_text("Found from the first seconds of beats");
+        ui.menu_button("Other Rates", |ui| {
+            for b in STANDARD_BPH
+                .into_iter()
+                .filter(|&b| Some(b) != self.bench.take.bph)
+            {
+                item(ui, &mut bph, Some(b), &format!("{b} bph"));
+            }
+        });
+        if bph != self.bench.take.bph {
+            self.change_bph(bph);
+            self.save_card_to_watch();
+        }
+    }
+
     /// The Watch line's menu: No Watch (Quick Listen), up to five recent
     /// watches, Add to Watches… for a take's own watch not in them, New
     /// Watch… and Find in Watches…. Another watch can't be
@@ -702,41 +756,7 @@ impl TimegrapherApp {
         // As wide as its longest line, not the title's button.
         ui.set_min_width(WATCH_MENU_W);
         if rates_here {
-            ui.label(
-                RichText::new("Beat Rate (hidden at this width)")
-                    .small()
-                    .color(pal.text_tertiary),
-            )
-            .on_hover_text(format!(
-                "{} Widen the window to type a rate.",
-                self.bph_hint()
-            ));
-            // Short, as the menu is the watch's: the rate set, Auto, and
-            // the other standard rates one level down.
-            let mut bph = self.bench.take.bph;
-            let item = |ui: &mut egui::Ui, bph: &mut Option<u32>, v: Option<u32>, words: &str| {
-                let r = theme::menu_item(ui, v == self.bench.take.bph, words);
-                if r.clicked() {
-                    *bph = v;
-                }
-                r
-            };
-            if let Some(b) = self.bench.take.bph {
-                item(ui, &mut bph, Some(b), &format!("{b} bph"));
-            }
-            item(ui, &mut bph, None, "Auto").on_hover_text("Found from the first seconds of beats");
-            ui.menu_button("Other Rates", |ui| {
-                for b in STANDARD_BPH
-                    .into_iter()
-                    .filter(|&b| Some(b) != self.bench.take.bph)
-                {
-                    item(ui, &mut bph, Some(b), &format!("{b} bph"));
-                }
-            });
-            if bph != self.bench.take.bph {
-                self.change_bph(bph);
-                self.save_card_to_watch();
-            }
+            self.title_rates(ui);
             ui.separator();
         }
         let free = !self.running();
@@ -771,16 +791,24 @@ impl TimegrapherApp {
         }
         for (id, name) in recent.into_iter().take(RECENT_WATCHES) {
             let on = self.watches_view.watch_open.as_deref() == Some(id.as_str());
-            if ui
-                .add_enabled_ui(keeps, |ui| theme::menu_item(ui, on, &name))
+            // Another station listens to it: a take still heard can't be
+            // kept in it. With none heard it can be picked, not listened to.
+            let taken = self.taken_why(&id);
+            let can = keeps && (free || taken.is_none());
+            let hover = taken.as_deref().unwrap_or(if free {
+                "Listen and the tests take this watch, saved into it"
+            } else {
+                KEEP_HEARD_HINT
+            });
+            let item = ui
+                .add_enabled_ui(can, |ui| theme::menu_item(ui, on, &name))
                 .inner
-                .on_hover_text(if free {
-                    "Listen and the tests take this watch, saved into it"
-                } else {
-                    KEEP_HEARD_HINT
-                })
-                .clicked()
-            {
+                .on_hover_text(hover);
+            let item = match taken.as_deref().filter(|_| keeps) {
+                Some(why) => item.on_disabled_hover_text(why),
+                None => item,
+            };
+            if item.clicked() {
                 self.line_pick(Some(id), false);
             }
         }
@@ -1523,6 +1551,10 @@ impl TimegrapherApp {
         if heard && !self.bench.recording.quick_listen {
             return;
         }
+        // One watch, one station listening (#3109, #3451).
+        if let Some(why) = self.taken_why(id).filter(|_| heard) {
+            return self.info_msg(why);
+        }
         // Its earlier hours gone with its take: nothing can be kept, so the
         // session isn't made the watch's either (Walter 7 on #2046).
         if self.refuse_hours_gone() {
@@ -2208,6 +2240,14 @@ fn save_icon_hover(button: egui::Response, recording_in: Option<&str>) -> egui::
     }
 }
 
+/// A watch in the Save menu's Keep in a Watch.
+struct KeepRow {
+    id: String,
+    name: String,
+    /// Why the take can't be kept in it now, if it can't: greyed.
+    taken: Option<String>,
+}
+
 /// The Save menu's Keep in a Watch: each of `watches`, then New Watch…,
 /// greyed unless the take `keeps` (it has ended, or is a Quick Listen,
 /// which goes on as the watch's take), and a line under them
@@ -2215,7 +2255,7 @@ fn save_icon_hover(button: egui::Response, recording_in: Option<&str>) -> egui::
 /// while a Quick Listen still heard is kept in one. Sets `picked` or `new`.
 fn save_menu_watches(
     ui: &mut egui::Ui,
-    watches: &[(String, String)],
+    watches: &[KeepRow],
     keeps: bool,
     heard: Option<&str>,
     can: bool,
@@ -2230,13 +2270,14 @@ fn save_menu_watches(
     );
     // A recording played goes into a watch once it ends: greyed, saying
     // so, while it is heard.
-    for (id, name) in watches {
-        let b = ui.add_enabled(keeps, egui::Button::new(name));
+    for KeepRow { id, name, taken } in watches {
+        let b = ui.add_enabled(keeps && taken.is_none(), egui::Button::new(name));
         let b = match heard {
             Some(h) => b.on_hover_text(h),
             None => b,
         };
-        if b.on_disabled_hover_text(KEEP_AFTER_STOP).clicked() {
+        let why = taken.as_deref().unwrap_or(KEEP_AFTER_STOP);
+        if b.on_disabled_hover_text(why).clicked() {
             *picked = Some(id.clone());
         }
     }
