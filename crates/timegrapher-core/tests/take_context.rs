@@ -752,7 +752,7 @@ fn a_corpus_take_read_at_once_reads_as_each_entry_alone() {
     }
     let s = settings(None);
     for (what, m) in [
-        ("positions", read("raw/session.toml")),
+        ("positions", read("raw/app_session.toml.txt")),
         ("poise 30 s", read("poise30.toml")),
         ("poise 60 s", read("poise60.toml")),
         ("poise 30 s masked", masked),
