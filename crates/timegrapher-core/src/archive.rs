@@ -155,6 +155,24 @@ pub fn write_zip_new(
     stem: &str,
     entries: &[(String, Vec<u8>)],
 ) -> Result<std::path::PathBuf, String> {
+    write_zip_new_with(dir, stem, entries, |path| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+    })
+}
+
+/// [`write_zip_new`] with `create` making the new file, so a test can have
+/// it denied. While one writer puts its ZIP in place, Windows can deny
+/// another access to that name rather than say it is taken, so a denied
+/// name is waited for (#2964).
+fn write_zip_new_with(
+    dir: &Path,
+    stem: &str,
+    entries: &[(String, Vec<u8>)],
+    mut create: impl FnMut(&Path) -> io::Result<std::fs::File>,
+) -> Result<std::path::PathBuf, String> {
     const TRIES: u32 = 1000;
     for n in 1..=TRIES {
         let name = if n == 1 {
@@ -163,11 +181,7 @@ pub fn write_zip_new(
             format!("{stem}-{n}.zip")
         };
         let path = dir.join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        match crate::recorder::once_let_go(|| create(&path)) {
             Ok(held) => {
                 drop(held);
                 return write_zip(&path, entries)
@@ -288,6 +302,44 @@ mod tests {
         }
         let held = std::fs::read_dir(&dir).unwrap().count();
         assert_eq!(held, 9, "only the zips and the file already there");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A name Windows denies for a moment, as while another writer's ZIP is
+    /// moved onto it, is waited for and then found taken, so the ZIP goes
+    /// to the next one. Elsewhere a denial is an error at once, with
+    /// nothing left behind (#2964).
+    #[test]
+    fn zip_new_waits_for_a_name_windows_denies_for_a_moment() {
+        let dir = std::env::temp_dir().join(format!("tg-zip-new-denied-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tries = 0;
+        let made = write_zip_new_with(&dir, "r", &sample(), |path| {
+            tries += 1;
+            match tries {
+                // Windows' "Access is denied".
+                1 | 2 => return Err(io::Error::from_raw_os_error(5)),
+                3 => std::fs::write(path, b"another writer's").unwrap(),
+                _ => {}
+            }
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+        });
+        if cfg!(windows) {
+            assert_eq!(made.unwrap(), dir.join("r-2.zip"));
+            assert_eq!(read_zip(&dir.join("r-2.zip")).unwrap(), sample());
+            assert_eq!(
+                std::fs::read(dir.join("r.zip")).unwrap(),
+                b"another writer's"
+            );
+        } else {
+            assert!(made.is_err());
+            assert_eq!(tries, 1);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

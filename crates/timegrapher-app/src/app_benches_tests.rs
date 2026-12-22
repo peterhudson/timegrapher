@@ -158,12 +158,79 @@ fn a_take_recorded_on_a_bench_not_on_show_is_busy() {
     assert_eq!(ends, Some(false));
     assert_eq!(
         busy,
-        [0, 1].map(|_| Some(crate::take_note::RECORDING.to_string()))
+        [0, 1].map(|_| Some(
+            "Station 2 is still recording this take. Press Stop there first.".to_string()
+        ))
     );
     assert!(
         moving.is_some_and(|m| m.contains("being recorded")),
         "{moving:?}"
     );
+}
+
+/// Whether the menu's `act` on a take opens its question, and what the
+/// status bar then says.
+fn ask(app: &mut TimegrapherApp, act: watches::TakeAction) -> (bool, Option<String>) {
+    app.message = None;
+    app.take_action(Some(act));
+    let asked = app.watches_view.take_ask.take().is_some();
+    (asked, app.message.take().map(|m| m.0))
+}
+
+/// Delete… and Keep Analysis Only… on a take a bench not on show is
+/// recording say so at once, with no question first; once it stops, each
+/// asks (#2870).
+#[test]
+fn no_question_is_asked_about_a_take_recorded_on_a_bench_not_on_show() {
+    use watches::TakeAction::{Delete, KeepAnalysis};
+    let b = base("ask");
+    let take = b.join("Takes").join("2026-12-22 08.00");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 1, &b);
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+    });
+    let recording = [Delete(take.clone()), KeepAnalysis(take.clone())].map(|a| ask(&mut app, a));
+    app.with_bench(1, |a| a.bench.recording.capture = None);
+    let stopped = [Delete(take.clone()), KeepAnalysis(take.clone())].map(|a| ask(&mut app, a));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    let why = Some("Station 2 is still recording this take. Press Stop there first.".to_string());
+    assert_eq!(recording, [(false, why.clone()), (false, why)]);
+    assert_eq!(stopped, [(true, None), (true, None)]);
+}
+
+/// A take busy with what ends by itself, a read for the list, still gets
+/// each question: it may have ended by the answer (#2870).
+#[test]
+fn a_take_being_read_for_the_list_still_gets_its_question() {
+    use watches::TakeAction::{Delete, KeepAnalysis};
+    let mut app = two_benches();
+    let take = std::env::temp_dir().join("Takes").join("2026-12-22 08.10");
+    app.watches_view.take_readings.set_now(Some(take.clone()));
+    let read = app.take_refusal(&take, false).map(|r| r.ends);
+    assert_eq!(read, Some(true), "it is being read");
+    for act in [Delete(take.clone()), KeepAnalysis(take.clone())] {
+        assert_eq!(ask(&mut app, act), (true, None));
+    }
+}
+
+/// A take recorded on the station on show is refused without naming the
+/// station: its Stop is the one in view (Hugh 211 on #3441).
+#[test]
+fn a_take_recorded_on_the_station_on_show_names_no_station() {
+    let b = base("shown");
+    let take = b.join("Takes").join("2026-12-22 08.20");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 0, &b);
+    let m = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, take.clone(), m);
+    let busy = [false, true].map(|keep| app.take_busy(&take, keep));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    let why = Some("This take is still being recorded. Press Stop first.".to_string());
+    assert_eq!(busy, [why.clone(), why]);
 }
 
 /// Benches keep their tab order however they are shown, and each keeps
