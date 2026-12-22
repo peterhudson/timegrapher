@@ -8,8 +8,7 @@
 //! input, whether it listens, the sound its take
 //! holds against the time it has listened (the sound recovered), and its
 //! input's breaks, the sound they lost and how far behind its sound came
-//! in. Nothing is shown in the window; the headless half of a run is
-//! `core/tests/station_soak.rs`.
+//! in. Nothing is shown in the window.
 //!
 //! The lines are written by the listening thread ([`crate::pump`]), which
 //! runs whether the window draws or not; with no frames between two lines
