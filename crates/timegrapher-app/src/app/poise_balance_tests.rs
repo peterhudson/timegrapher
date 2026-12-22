@@ -1862,3 +1862,190 @@ fn a_count_picked_in_the_toolbar_is_drawn_at_once() {
     assert_eq!(screws(&shapes).len(), 8, "the frame of the press");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Two kept tests, the older read as a clear heavy spot and the newer's
+/// readings on show as a smaller one, so core's answer is a share to take
+/// off; the readings, and that answer.
+fn with_a_share(tag: &str, ctx: &egui::Context) -> (Kept, Vec<Reading>, Correction) {
+    let mut k = two_kept_tests(tag);
+    let rows = k.app.free_table(ctx).expect("the opened test").upright.0;
+    answered(&mut k.app, ctx, &rows).correction.expect("read");
+    let st = &mut k.app.bench.test.poise_trial;
+    (st.read, st.answer) = (Some(Ok(vec![state(20.0, 0.0)])), None);
+    let shown = with_wave(&rows, 6.0, 0.0);
+    let c = answered(&mut k.app, ctx, &shown).correction.expect("shown");
+    assert!(matches!(c.outcome, Outcome::Share(_)), "{c:?}");
+    (k, shown, c)
+}
+
+fn older_of(k: &Kept) -> PathBuf {
+    k.newer.parent().unwrap().join("2026-11-01 10.00")
+}
+
+fn cleared(k: Kept) {
+    drop(k.app);
+    let _ = (
+        std::fs::remove_dir_all(&k.base),
+        std::fs::remove_dir_all(&k.made),
+    );
+}
+
+/// A change to the test on show that makes core refuse the correction
+/// takes the old removal away at once: its wind edited, and only its
+/// amplitude's ± changed; the change undone, the answer is back (#3427).
+#[test]
+fn the_answer_follows_the_wind_and_the_amplitudes_error_of_the_test_on_show() {
+    use timegrapher_core::poise_correction::NoShare;
+    let ctx = egui::Context::default();
+    let (mut k, mut shown, first) = with_a_share("3427on", &ctx);
+    let newer = k.newer.clone();
+    let now = |app: &mut TimegrapherApp, shown: &[Reading]| {
+        app.poise_balance_in(&ctx, shown, Some(180.0))
+            .correction
+            .expect("an answer at once")
+            .outcome
+    };
+    k.app.set_take_wind(&newer, Some(24.0));
+    let why = NoShare::WindStates;
+    assert_eq!(now(&mut k.app, &shown), Outcome::NoShare { why });
+    k.app.set_take_wind(&newer, None);
+    assert_eq!(now(&mut k.app, &shown), first.outcome);
+    let pm = &mut shown[0].measurement.confidence.as_mut().unwrap().amplitude;
+    pm.se = Some(60.0);
+    let got = now(&mut k.app, &shown);
+    assert!(
+        matches!(
+            got,
+            Outcome::NoShare {
+                why: NoShare::NullBand { .. }
+            }
+        ),
+        "{got:?}"
+    );
+    cleared(k);
+}
+
+/// A change to the kept test the trial was made after, to the trial, or
+/// to the lift on show takes the answer away at once, and the kept test
+/// is read again as it now is (#3427).
+#[test]
+fn a_change_to_the_kept_test_the_trial_or_the_lift_takes_the_answer_away() {
+    let ctx = egui::Context::default();
+    let (mut k, shown, first) = with_a_share("3427kept", &ctx);
+    let older = older_of(&k);
+    let file = older.join(MANIFEST);
+    let masked = |_: &mut Kept| {
+        // As another bench's save writes it.
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut doc: toml_edit::DocumentMut = text.parse().unwrap();
+        let first = doc["recording"].as_array_of_tables_mut().unwrap();
+        let mut span = toml_edit::Array::new();
+        span.push(toml_edit::Array::from_iter([0.0, 1.0]));
+        first.get_mut(0).unwrap()["masked"] = toml_edit::value(span);
+        std::fs::write(&file, doc.to_string()).unwrap();
+    };
+    let wind = |k: &mut Kept| k.app.set_take_wind(&older, Some(24.0));
+    let trial = |k: &mut Kept| {
+        // Another place, written over the first.
+        let t = KeptTrial::new(90.5, Act::Removed, &k.rim).unwrap();
+        match &k.app.library {
+            Ok(Some(lib)) => lib.keep_trial(&older, &t).unwrap(),
+            _ => panic!("no library"),
+        }
+    };
+    let lift = |k: &mut Kept| k.app.bench.take.lift_deg += 1.0;
+    type Edit<'a> = (&'a str, &'a dyn Fn(&mut Kept));
+    let edits: [Edit; 4] = [
+        ("wind", &wind),
+        ("masks", &masked),
+        ("trial", &trial),
+        ("lift", &lift),
+    ];
+    for (what, edit) in edits {
+        // The share back on show, as before the edit.
+        let st = &mut k.app.bench.test.poise_trial;
+        (st.read, st.answer) = (Some(Ok(vec![state(20.0, 0.0)])), None);
+        let got = answered(&mut k.app, &ctx, &shown).correction.unwrap();
+        assert!(matches!(got.outcome, Outcome::Share(_)), "{what}: {got:?}");
+        edit(&mut k);
+        let got = k.app.poise_balance_in(&ctx, &shown, Some(180.0));
+        assert_eq!(got.correction, None, "{what}: the old answer is gone");
+        let again = answered(&mut k.app, &ctx, &shown);
+        assert_ne!(again.correction.expect(what).outcome, first.outcome);
+        let read = k.app.bench.test.poise_trial.read.clone();
+        let kept = read.expect("read").expect("the kept test read");
+        assert_eq!(kept[0].wind_h, Some(24.0), "{what}: as its file now is");
+        if what == "trial" {
+            assert_ne!(again.trial.as_ref(), Some(&k.trial));
+        }
+    }
+    cleared(k);
+}
+
+/// A trial recorded on one bench is looked for on every bench (#3427).
+#[test]
+fn a_trial_recorded_on_one_bench_is_looked_for_on_every_bench() {
+    let (mut app, base, w) = with_library("3427bench");
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    let take = w.join(library::TAKES).join("2026-11-01 10.00");
+    std::fs::create_dir_all(&take).unwrap();
+    std::fs::write(take.join(MANIFEST), "").unwrap();
+    app.record_trial(&TrialDialog {
+        take,
+        balance: Balance::new(Kind::PlainRim),
+        heavy_deg: 180.0,
+        back_deg: 0.0,
+        act: Act::Removed,
+    });
+    let revs: Vec<u64> = app.benches().map(|b| b.test.poise_trial.rev).collect();
+    assert_eq!(revs, [1, 1]);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Give the take in `dir` upright positions at two winds, as a session
+/// file written outside the app can.
+fn two_winds(dir: &Path) {
+    let file = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut doc: toml_edit::DocumentMut = text.parse().unwrap();
+    let entries = doc["recording"].as_array_of_tables_mut().unwrap();
+    for (i, e) in entries.iter_mut().enumerate() {
+        e["wind_h"] = toml_edit::value(if i < 4 { 0.0 } else { 24.0 });
+    }
+    std::fs::write(&file, doc.to_string()).unwrap();
+}
+
+/// The status bar's message.
+fn said(app: &TimegrapherApp) -> &str {
+    app.message.as_ref().map_or("", |m| m.0.as_str())
+}
+
+/// A test whose upright positions were measured at two winds gives no
+/// correction, on show or kept, in the words the command line gives; its
+/// wind set, the answer comes (#3427, Norm 109 on #2760).
+#[test]
+fn a_test_at_two_winds_gives_no_answer_until_its_wind_is_set() {
+    let ctx = egui::Context::default();
+    let (mut k, shown, _) = with_a_share("3427mixed", &ctx);
+    let (older, newer) = (older_of(&k), k.newer.clone());
+    k.app.set_take_wind(&older, Some(0.0));
+    k.app.set_take_wind(&newer, Some(0.0));
+    answered(&mut k.app, &ctx, &shown)
+        .correction
+        .expect("one wind");
+    for (dir, test) in [(&newer, "after"), (&older, "before")] {
+        two_winds(dir);
+        let t = std::time::Instant::now();
+        while !said(&k.app).contains(&format!("the test {test} the trial")) {
+            let got = k.app.poise_balance_in(&ctx, &shown, Some(180.0));
+            assert_eq!(got.correction, None, "{test}");
+            assert!(t.elapsed().as_secs() < 120, "{test}: why is said");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(said(&k.app).starts_with("Can't say how much to correct"));
+        k.app.set_take_wind(dir, Some(0.0));
+        answered(&mut k.app, &ctx, &shown).correction.expect(test);
+    }
+    cleared(k);
+}

@@ -911,3 +911,30 @@ fn only_upright_positions_decide_whether_a_test_spans_two_winds() {
         )
     );
 }
+
+/// A take read as one table says its winds by its session file's entries:
+/// those at the upright positions read, and no others (#3427).
+#[test]
+fn a_takes_winds_are_its_entries_at_the_upright_positions_read() {
+    use crate::poise_correction::Test;
+    use crate::session::Position as P;
+    let read: Vec<_> = [P::H12, P::H3, P::H6]
+        .iter()
+        .map(|&p| wind_reading(p, None))
+        .collect();
+    let take = |entries: &[(&str, f64)]| -> crate::session::Manifest {
+        let text: String = entries
+            .iter()
+            .map(|(p, h)| {
+                format!("[[recording]]\nfile = \"a.flac\"\nposition = \"{p}\"\nwind_h = {h:?}\n")
+            })
+            .collect();
+        toml::from_str(&text).unwrap()
+    };
+    let mixed = |e: &[(&str, f64)]| super::take_winds_mixed(&read, &take(e), Test::Later);
+    assert_eq!(mixed(&[("12H", 5.0), ("3H", 5.0), ("6H", 5.0)]), None);
+    // The dial's, and an upright one with no reading, don't count.
+    assert_eq!(mixed(&[("12H", 5.0), ("CH", 24.0), ("9H", 24.0)]), None);
+    let why = mixed(&[("12H", 5.0), ("3H", 5.0), ("6H", 24.0)]).expect("two winds");
+    assert!(why.contains("more than one state of wind"), "{why}");
+}
