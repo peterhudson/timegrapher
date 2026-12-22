@@ -2777,7 +2777,7 @@ mod tests {
                 };
                 let out = ctx.run(input, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        act = move_menu(ui, dir, &cx, (true, "")).or(act.take());
+                        act = move_menu(ui, dir, &cx, None).or(act.take());
                     });
                 });
                 let words = |c: &egui::epaint::ClippedShape| match &c.shape {
