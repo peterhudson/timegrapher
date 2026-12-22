@@ -1963,7 +1963,8 @@ gives its name and time. The edges and the sounds are two different
 measurements of the same averaged sound, not single beats, so they sit
 near but not exactly on each other. A sound is missing when it can't be
 told apart from its neighbour (a soft unlock merged into the impulse,
-say). Each plot carries its side's facts in its top-left corner, over
+say). The Unlock Sound and Impulse Sound are found from the Unlock, so
+where a side has no Unlock, it has neither. Each plot carries its side's facts in its top-left corner, over
 the quiet lead-in before the unlock: Beats, Unlock, Drop and Unlock to
 Drop, a row each, the values with their units. The amplitude isn't
 there: the Amplitude card reads the same moment, with its ±. The box is the
