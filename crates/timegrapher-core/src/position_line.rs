@@ -347,22 +347,12 @@ pub fn position_line(
     full_wind: Option<&StateIndices>,
     kind: SeriesKind,
 ) -> PositionLine {
-    position_line_over(state, state, full_wind, kind)
+    position_line_listed(state, state, full_wind, kind, None)
 }
 
 /// [`position_line`] with a lane for each position `every` measured, the
 /// ten where a session took them, while the averages stay over `state`'s
-/// positions, the six (Peter, 11-12).
-pub fn position_line_over(
-    state: &StateIndices,
-    every: &StateIndices,
-    full_wind: Option<&StateIndices>,
-    kind: SeriesKind,
-) -> PositionLine {
-    position_line_listed(state, every, full_wind, kind, None)
-}
-
-/// [`position_line_over`] for a test of `list`, its averages its table's
+/// positions, the six; for a test of `list`, its averages its table's
 /// where that is a list other than the six ([`average_lines`]).
 fn position_line_listed(
     state: &StateIndices,

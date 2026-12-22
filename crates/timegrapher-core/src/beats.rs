@@ -972,30 +972,12 @@ pub(crate) fn drop_looking_back(
 /// noise's peaks (#609). The sound starts `off` seconds into the take, so
 /// that each beat is put on its drop on the take's own grid of
 /// [`DROP_BLOCK_S`] ([`onto_the_drop`]), the same however the sound is
-/// cut into reads; with a co-axial's `sides`, on the sound its own side's
+/// cut into reads; with a co-axial's sides, on the sound its own side's
 /// template puts its drop instead ([`crate::templates::onto_own_side`]).
-pub fn detect_after_at(
-    env: &[f32],
-    fs: f64,
-    bph: u32,
-    template: &[f32],
-    sides: Option<&crate::templates::Sides>,
-    level: Option<f32>,
-    off: f64,
-) -> (Vec<Beat>, Option<f32>) {
-    let template = crate::templates::Template {
-        shared: template.to_vec(),
-        sides: sides.cloned(),
-        late: Vec::new(),
-        track: None,
-    };
-    let (beats, level, _) = detect_carried(env, fs, bph, &template, level, off, None);
-    (beats, level)
-}
-
-/// [`detect_after_at`] with the watch's line `carried` from an earlier
-/// read of the take, on the take's clock ([`Carried`]), and the line this
-/// read leaves on it, for the next: on `templates`, its shared one and a
+///
+/// The watch's line comes `carried` from an earlier read of the take, on
+/// the take's clock ([`Carried`]); the line this read leaves is given back
+/// for the next. It is read on `templates`: its shared one and a
 /// co-axial's sides'.
 pub(crate) fn detect_carried(
     env: &[f32],
@@ -1143,7 +1125,7 @@ fn off_the_watch(slid: &[bool], from_line: &[Option<f64>], sides: &[usize]) -> V
 }
 
 /// Beats either side of a slid one ([`Slide`]) where a beat moved onto
-/// its drop off the line is not good ([`detect_after_at`]): those the
+/// its drop off the line is not good ([`detect_carried`]): those the
 /// track found as it came out of the noise.
 const NEAR_SLIDE: usize = 8;
 
