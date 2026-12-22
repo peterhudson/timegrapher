@@ -130,7 +130,8 @@ change them on its card.
 - **If the app stops while a plan runs** (the computer loses power, or
   the app is closed or crashes), the plan can't be taken up again. The
   next launch ends it where it got to, as Stop Plan would have: every
-  take made so far is kept, the take under way too, and the plan's row
+  take made so far is kept, the take under way too (a Cycle's with each
+  position it had reached), and the plan's row
   says how far it got, for example "Stopped · 2 of 5 steps done". Hold
   the pointer over the row to see when the step it reached stopped, for
   example "Stopped 03:00 · 41:00".

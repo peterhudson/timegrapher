@@ -1261,6 +1261,81 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
     assert_eq!(cycle.stopped_in, None);
 }
 
+/// The files of `from` as a crash leaves them, in the new folder `to`,
+/// opened as a take.
+fn opened_after_a_crash(from: &Path, to: &Path) -> TimegrapherApp {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        if e.file_type().unwrap().is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(to);
+    let began = Instant::now();
+    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app
+}
+
+/// A crash part way through a Cycle leaves each position's sound under
+/// that position (#3483), in the take recording into its watch and in the
+/// sound kept beside it: the visits so far, the run at least as long as
+/// heard, never all of it under the first position.
+#[test]
+fn a_crash_during_a_cycle_leaves_each_visit_under_its_position() {
+    let mut b = bench("cycle-crash", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let third = |a: &TimegrapherApp| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 3 && a.heard_s() > v[2].measure_from_s + 12.0)
+    };
+    assert!(hear_until(&mut b, 120, T0, third), "DU, DD, then in CD");
+    b.app.wait_for_save();
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    for (from, name) in [(take, "in the watch"), (kept, "kept beside it")] {
+        let app = opened_after_a_crash(&from, &b.base.join(name));
+        assert_eq!(app.reserve_visits(), Some(&visits[..]), "{name}");
+        let r = (app.bench.test.reserve.as_ref())
+            .and_then(|t| t.results.as_ref())
+            .unwrap();
+        assert_eq!(r.ending, core_reserve::Ending::RecordingFailed, "{name}");
+        assert_eq!(r.position, "DU DD CD", "{name}");
+    }
+}
+
+/// A crash while the stand turns the watch: the visit it was leaving ends
+/// where the turn began, and no position is named after it (#3483).
+#[test]
+fn a_crash_during_a_cycles_turn_ends_the_visit_it_left() {
+    let mut b = bench("cycle-crash-turning", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    b.app.wait_for_save();
+    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    let app = opened_after_a_crash(&take, &b.base.join("crashed"));
+    let [v] = app.reserve_visits().expect("a cycled run") else {
+        panic!("Dial Up alone: {:?}", app.reserve_visits());
+    };
+    let to = v.to_s.expect("the visit left ends");
+    assert!((20.0..23.0).contains(&(to - v.measure_from_s)), "{v:?}");
+    assert!(to < app.latest_s() - 5.0, "nothing named over the turn");
+    release.store(true, Ordering::Relaxed);
+}
+
 /// A plan's Run Down cycling the Positions Test's List, My List picked
 /// with no named position: Start Plan is greyed, saying why (Hugh 167 on
 /// #3114).

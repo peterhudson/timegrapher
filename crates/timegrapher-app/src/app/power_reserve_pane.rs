@@ -403,6 +403,7 @@ impl TimegrapherApp {
             t.wind_s = wind_s;
         }
         self.reserve_cycle_turn(now, beat_s);
+        self.keep_cycle_so_far();
         // The hours so far, about once a minute: the whole hours kept,
         // the newest measured again.
         if now - self.bench.test.reserve_hours_s < power_reserve::READ_AGAIN_S {

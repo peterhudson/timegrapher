@@ -847,6 +847,7 @@ impl TimegrapherApp {
         {
             return;
         }
+        self.wait_for_so_far();
         let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
         // Prepare all required metadata before starting the saved-copy update.
         let prepared = (|| -> Result<_, String> {
@@ -858,7 +859,9 @@ impl TimegrapherApp {
             let manifest = toml::to_string_pretty(&self.take_manifest())
                 .map_err(|e| format!("Couldn't prepare {MANIFEST}: {e}"))?;
             // A test's results are written as it ends, never part way:
-            // a take recording into its folder holds none until then.
+            // a take recording into its folder holds none until then, but
+            // a cycled run's so far (`keep_cycle_so_far`), copied with
+            // its sound.
             let kept = match streamed {
                 Streamed::No => self.results_files()?,
                 Streamed::Yes => Vec::new(),
@@ -875,6 +878,10 @@ impl TimegrapherApp {
             return;
         };
         let secs = r.duration_s();
+        // An ended run's results, in place of its run so far.
+        if kept.iter().any(|(n, _)| *n == power_reserve::FILE) {
+            let _ = std::fs::remove_file(r.dir().join(power_reserve::FILE));
+        }
         let mut files = vec![(MANIFEST, manifest.as_bytes())];
         files.extend(kept.iter().map(|(n, b)| (*n, b.as_slice())));
         // With no new full-wind result (including a 24-hour half), preserve

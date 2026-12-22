@@ -1751,7 +1751,11 @@ position now: Stop Test to end the run.", the Info panel says the run is
 in "no named position, where the stand stopped turning it", and the
 record names no position from there. Use Positions with the six in their
 order is the "Cycle DU DD CD CL CU CR" item. The turns are kept in the run's record, not as moves
-in the take's session; the Paper Strip's position band follows the
+in the take's session. While the run goes on, that record is written so
+far beside the take's sound (at each turn, and once a minute as the hours are read),
+so a take left by a crash or a power cut opens with each visit under its
+own position, its hours up to the last minute kept, and the run
+`recording_failed`, "at least" as long as heard (#3483). The Paper Strip's position band follows the
 visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
 step's own choice.
 

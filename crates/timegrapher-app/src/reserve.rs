@@ -182,20 +182,51 @@ impl Test {
     pub fn finish(&mut self, to_true: impl Fn(f64) -> f64) -> Option<&Results> {
         let ending = power_reserve::confirmed(self.ending?, &self.heard, self.now_s);
         self.ending = Some(ending);
-        self.results = Results::of(
+        self.results = self.results_as(ending, self.cycle.as_ref(), to_true);
+        self.results.as_ref()
+    }
+
+    /// A running cycled run's results so far, as a crash now would leave
+    /// it (#3483): ended [`Ending::RecordingFailed`], at least as long as
+    /// heard, as core ends a test whose save never finished
+    /// ([`power_reserve::from_parts`]), with its hours so far. A turn
+    /// under way since `turning_from` ends the visit it left. `None` for a
+    /// run in one position, or before its first beat.
+    pub fn cycle_so_far(
+        &self,
+        turning_from: Option<f64>,
+        to_true: impl Fn(f64) -> f64,
+    ) -> Option<Results> {
+        let mut c = self.cycle.clone()?;
+        if let Some(from) = turning_from {
+            c.lost(from);
+        }
+        let mut r = self.results_as(Ending::RecordingFailed, Some(&c), to_true)?;
+        r.hours = self.so_far.clone();
+        r.wind_s = self.wind_s;
+        Some(r)
+    }
+
+    /// Its results ended `ending`. A cycled run names every position it
+    /// was in, each pause's and the stop's (core's record).
+    fn results_as(
+        &self,
+        ending: Ending,
+        cycle: Option<&power_reserve::cycle::Cycle>,
+        to_true: impl Fn(f64) -> f64,
+    ) -> Option<Results> {
+        let mut r = Results::of(
             &self.heard,
             ending,
             &self.started_utc,
             self.position.code(),
             self.keep_sound,
             to_true,
-        );
-        // A cycled run names every position it was in, each pause's and
-        // the stop's (core's record).
-        if let (Some(c), Some(r)) = (&self.cycle, self.results.as_mut()) {
-            c.keep(r);
+        )?;
+        if let Some(c) = cycle {
+            c.keep(&mut r);
         }
-        self.results.as_ref()
+        Some(r)
     }
 
     /// Seconds from the first beat heard to now, or to the last beat once

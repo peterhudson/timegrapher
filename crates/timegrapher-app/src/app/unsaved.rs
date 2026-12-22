@@ -135,6 +135,7 @@ impl TimegrapherApp {
     pub(super) fn stream_tick(&mut self) {
         if self.bench.keeping.saving.is_some()
             || !self.streams()
+            || self.so_far_writing()
             || self.bench.session.unsaved_s() < STREAM_EVERY_S
         {
             return;
