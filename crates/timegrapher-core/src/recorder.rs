@@ -55,6 +55,7 @@ pub use on_disk::{mend_stopped, sound_on_disk_s};
 pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
+pub(crate) use settle::once_let_go;
 use settle::{held_open, settled};
 pub use settle::{read_settled, rename_settled, sync_file, sync_folder};
 
@@ -325,7 +326,12 @@ fn lock_path(dir: &Path) -> PathBuf {
 /// lock when its holder quits or is killed, so a folder left behind reads
 /// as not in use.
 pub fn in_use(dir: &Path) -> bool {
-    match File::open(lock_path(dir)) {
+    lock_held(&lock_path(dir))
+}
+
+/// Whether a recording holds the lock file `lock` now.
+fn lock_held(lock: &Path) -> bool {
+    match File::open(lock) {
         Ok(f) => matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock)),
         Err(_) => false,
     }
@@ -337,6 +343,15 @@ pub fn remove_stale_lock(dir: &Path) {
     if !in_use(dir) {
         let _ = fs::remove_file(lock_path(dir));
     }
+}
+
+/// Whether the file `p` is a lock a recording left behind ([`lock_path`]):
+/// an empty `.lock` file nothing holds. One with anything in it is not
+/// the recorder's.
+pub(crate) fn is_stale_lock(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e == "lock")
+        && fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == 0)
+        && !lock_held(p)
 }
 
 fn io_err(e: hound::Error) -> io::Error {
