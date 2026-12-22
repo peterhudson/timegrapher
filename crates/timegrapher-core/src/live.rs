@@ -708,6 +708,8 @@ impl LiveAnalyzer {
         a.amp.sort_by(|x, y| amp_mid(x).total_cmp(&amp_mid(y)));
         a.clipped = log.clipped_beats;
         a.intrinsic_breaks = log.jumps;
+        // As listening keeps them: they are looked up by halving.
+        a.intrinsic_breaks.sort_by(f64::total_cmp);
         a.by_count = log.by_count;
         a.set_breaks(Vec::new());
         // A watch its verdict hears, read whole, is heard at the rate its
