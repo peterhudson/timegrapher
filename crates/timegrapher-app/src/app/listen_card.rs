@@ -55,6 +55,12 @@ impl TimegrapherApp {
         !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
     }
 
+    /// Whether the position on the card is a running plan's: never a
+    /// recording's opened while the plan waits, which is its history.
+    fn plan_holds_position(&self) -> bool {
+        self.plan_running() && (self.bench.session.mic() || self.bench.recording.live.is_none())
+    }
+
     /// Why the Position card's buttons can't be pressed now.
     pub(super) fn position_lock_words(&self) -> &'static str {
         if self.reserve_cycled() {
@@ -63,7 +69,7 @@ impl TimegrapherApp {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
         } else if self.guided_running() {
             "The test sets the position."
-        } else if self.plan_running() {
+        } else if self.plan_holds_position() {
             "The test plan sets the position."
         } else {
             "Shown, not set here: an opened take's positions are kept as they were."
@@ -81,7 +87,7 @@ impl TimegrapherApp {
         if let Some(p) = self.bench.take.next_position {
             return p;
         }
-        if self.position_editable() || self.running() || self.plan_running() {
+        if self.position_editable() || self.running() || self.plan_holds_position() {
             return self.bench.take.position;
         }
         // An ended cycled run: where the stand left the watch.

@@ -2600,6 +2600,55 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     assert_eq!(b.app.ready_test(), Some(NewTake::Positions));
 }
 
+/// While a plan waits, the Position card shows where the plan has the
+/// watch, though the last turn came after the take's last beat (Vernon 407
+/// on #3486); a take opened meanwhile shows its own last position heard.
+#[test]
+fn a_waiting_plan_shows_its_position_and_an_opened_take_its_own() {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        Step::positions_test(Wind::DayAfter),
+    ];
+    let name = "Waits".into();
+    let mut b = bench("waits-at", &[Plan { name, steps }]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.guided_running() && a.running());
+    hear_run(&mut b, 4, 0, T0);
+    b.app.set_position(Position::DialDown);
+    hear_run(&mut b, 4, 0, T0);
+    b.app.set_position(Position::CrownDown);
+    b.end_test(0, T0 + 60.0);
+    assert!(b.app.plan_running() && !b.app.running(), "waiting");
+    assert_eq!(b.app.shown_position(), Position::CrownDown);
+
+    let take = b.run().steps[0].take.clone().expect("a take kept");
+    let kept = b.watch_dir.join(library::TAKES).join(take);
+    b.app.open_recording(&kept, false);
+    b.until(T0 + 60.0, "opened", |a| {
+        a.bench.recording.live.is_some() && a.bench.session.stretches().len() > 1
+    });
+    assert!(b.app.plan_running() && !b.app.position_editable());
+    assert_eq!(b.app.shown_position(), Position::DialDown);
+    assert_eq!(
+        b.app.position_lock_words(),
+        "Shown, not set here: an opened take's positions are kept as they were."
+    );
+}
+
+/// A bench whose plan waits between its steps, for its 24 Hours After.
+pub(in crate::app) fn waiting_plan() -> Bench {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        Step::positions_test(Wind::DayAfter),
+    ];
+    let name = "Waiting".into();
+    let mut b = bench("waiting", &[Plan { name, steps }]);
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 60.0);
+    assert!(b.app.plan_running() && !b.app.running(), "waiting");
+    b
+}
+
 /// Click New Test on the toolbar `bar` draws.
 fn press_new_test(app: &mut TimegrapherApp, bar: fn(&mut TimegrapherApp, &mut egui::Ui)) {
     let ctx = crate::app::tests::themed();

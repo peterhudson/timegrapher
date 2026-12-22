@@ -3176,7 +3176,8 @@ fn quick_listen_at_800_holds_three_icons_inside_the_listen_card() {
     assert_eq!(captions, ["Rate", "Amp.", "B.E."]);
 }
 
-/// During a test, and with one set up, the button in words and the
+/// During a test, with one set up, and while a plan waits between its
+/// steps ("Stop Plan…", Vernon 407), the button in words and the
 /// headphones lie inside the Listen card at 1000 and 800 wide (#3488):
 /// "Stop Test…" pushed the headphones over the Rate card's figure.
 #[test]
@@ -3186,20 +3187,23 @@ fn a_tests_words_and_the_headphones_lie_inside_the_listen_card() {
         ("Stop Test…", 1000.0),
         ("Stop Test…", 800.0),
         ("Start Test", 800.0),
+        ("Stop Plan…", 1000.0),
     ] {
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let mut waiting = (words == "Stop Plan…").then(crate::app::plan_run::tests::waiting_plan);
+        let mut own = TimegrapherApp::with_devices(Vec::new(), None);
+        let app = waiting.as_mut().map_or(&mut own, |b| &mut b.app);
         app.bench.panes_view.readings_pinned = true;
         let _tx = (words == "Stop Test…").then(|| {
             app.reset_session(48000, "words".into());
             app.bench.session.listen();
             app.bench.test.guided = Some(crate::guided::Test::poise());
-            crate::app::tests::queued_capture(&mut app, &std::env::temp_dir())
+            crate::app::tests::queued_capture(app, &std::env::temp_dir())
         });
         if words == "Start Test" {
             app.bench.test.test_ready = Some(NewTake::Poise);
         }
         assert!(app.listen_icons().headphones && !app.listen_icons().save);
-        let (left, right, _) = listen_card_at(&mut app, w);
+        let (left, right, _) = listen_card_at(app, w);
         let ctx = themed();
         let mut end = 0.0;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
