@@ -949,7 +949,8 @@ impl From<ControlError> for Refused {
 /// [`READBACK_DEG`] of where it is to go isn't driven. Each move waits
 /// for its servo to stop, checks it arrived and switches its torque off
 /// ([`Controller::run_arriving`]); the rotation turns only once the tilt
-/// reads within [`REST_DEG`] of level (Norm 200 on #3182). Turner and
+/// reads within [`REST_DEG`] of level (Norm 200 on #3182), and once every
+/// move is made both servos must rest within [`REST_DEG`] of `to`. Turner and
 /// `timegrapher stand move` both move this way.
 pub(crate) fn ordered_move(
     ctl: &mut Controller,
@@ -1037,6 +1038,20 @@ pub(crate) fn ordered_move(
             to_raw,
             driven,
         });
+    }
+    // Every leg arrived, but the rotation is limp while the tilt moves
+    // after it, and can slip then: both must rest at `to` (#3415).
+    for (axis, deg) in [(tilt_axis, to.tilt_deg), (rot_axis, to.rotation_deg)] {
+        let at_deg = inside(axis, ctl.read(ids.of(axis.role()))?);
+        let goal_deg = axis.limits().place(deg).unwrap_or(deg);
+        if at_deg.is_none_or(|d| (d - goal_deg).abs() > REST_DEG) {
+            return Err(Refused::Missed(Miss {
+                role: axis.role(),
+                at_deg,
+                goal_deg,
+                check: Check::Rest,
+            }));
+        }
     }
     Ok(legs)
 }

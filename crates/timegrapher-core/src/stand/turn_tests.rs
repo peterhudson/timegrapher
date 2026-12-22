@@ -1090,6 +1090,74 @@ fn a_tilt_off_level_refuses_the_rotation_leg() {
     }
 }
 
+/// A stream that turns the limp rotation servo `by` counts back once the
+/// tilt is sent to dial down: it slips while the tilt moves.
+struct SlipRotation {
+    inner: Watched,
+    down: u16,
+    by: u16,
+}
+
+impl ByteStream for SlipRotation {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write_all(bytes)?;
+        let mut b = self.inner.bus.bus();
+        if self.by > 0 && b.position(TILT) == Some(self.down) {
+            let at = b.position(ROTATION).unwrap();
+            assert!(b.turn_by_hand(ROTATION, at - self.by));
+            self.by = 0;
+        }
+        Ok(())
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+/// The rotation arrives, then slips 28° while the tilt goes on to dial
+/// down (#3415): the turn fails, naming the rotation, so nothing is
+/// measured as dial down there. A slip of 22 counts (1.9°), inside
+/// `REST_DEG`, arrives.
+#[test]
+fn a_rotation_that_slips_while_the_tilt_moves_fails_the_turn() {
+    for (by, refused) in [(319u16, true), (22, false)] {
+        let (_, w, stand) = wide();
+        let to = stand.angles(Position::CB).unwrap();
+        let mv = |r: Role, d: f64| {
+            let raw = w
+                .bus
+                .bus()
+                .position(if r == Role::Tilt { TILT } else { ROTATION });
+            stand.axis(r).plan(raw.unwrap(), d).unwrap().goal
+        };
+        let c = Controller::new(Box::new(SlipRotation {
+            inner: w.clone(),
+            down: mv(Role::Tilt, to.tilt_deg),
+            by,
+        }));
+        let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
+        let turned = t.turn_to(Position::CB);
+        let raw = w.bus.bus().position(ROTATION).unwrap();
+        assert_eq!(raw, mv(Role::Rotation, to.rotation_deg) - by, "it slipped");
+        if !refused {
+            turned.unwrap();
+            continue;
+        }
+        let Err(TurnError::Missed(miss)) = turned else {
+            panic!("{turned:?}");
+        };
+        assert_eq!((miss.role, miss.check), (Role::Rotation, Check::Rest));
+        assert!((miss.at_deg.unwrap() - to.rotation_deg + 28.0).abs() < 0.1);
+        for id in [TILT, ROTATION] {
+            assert_eq!(w.bus.bus().torque_on(id), Some(false));
+        }
+        assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
+    }
+}
+
 /// Norm 200 on #3182, check 4: a reading starts only with both servos
 /// within `REST_DEG` of the stop's planned angles. Moved 29 counts (2.5°)
 /// after the turn, no reading starts and the refusal names the servo.
