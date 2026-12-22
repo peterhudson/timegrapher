@@ -796,6 +796,132 @@ fn two_stands_cleared_together_each_wait_for_their_own_turn_back() {
     }
 }
 
+/// Vernon 416: two stands, each lent to Set Up under one E-STOP and
+/// cleared together, Esc pressed as both turn back, then only one
+/// cleared. The other's Set Up… opens though the first still turns back,
+/// whichever it is; the first resumes by itself meanwhile, and the other
+/// at its own All Clear. No station goes, and no other Set Up opens,
+/// while a stand turns back.
+#[test]
+fn a_held_stand_can_be_set_up_while_another_turns_back() {
+    for first in [0, 1] {
+        let last = 1 - first;
+        let logs = [Arc::new(Bus::default()), Arc::new(Bus::default())];
+        let cut = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
+        let (mut app, _gone) = listening("set-up-one-cleared");
+        let (mut other, _other_gone) = listening("set-up-one-cleared-other");
+        other.bench.station = 1;
+        app.stations.push(crate::settings::Station::named(2));
+        app.stations[1].stand = Some(sim_stand(2));
+        app.hidden.push(std::mem::replace(
+            &mut other.bench,
+            TimegrapherApp::with_devices(Vec::new(), None).bench,
+        ));
+        connected(&mut app);
+        for b in 0..2 {
+            // There; then the turn back, which Esc cuts.
+            exclusive_opener(&logs[b], vec![None, Some((Arc::clone(&cut[b]), true))]);
+            app.with_bench(b, |a| {
+                test_stand_turning(a);
+                arrived(a, "the first turn never arrived");
+            });
+        }
+        open_reads(None);
+        let ctx = egui::Context::default();
+        let set_up_opens = |app: &mut TimegrapherApp, i: usize| {
+            app.set_up_held_stand(&ctx, i);
+            wait("Set Up never opened", || {
+                app.set_up_hold_follow(&ctx);
+                app.stands.setup.is_some()
+            });
+        };
+        let follow = |app: &mut TimegrapherApp| {
+            app.set_up_hold_follow(&ctx);
+            for b in 0..2 {
+                app.with_bench(b, |a| a.follow_stand());
+            }
+        };
+        press_esc(&mut app);
+        for i in 0..2 {
+            set_up_opens(&mut app, i);
+            app.stands.setup = None;
+            app.set_up_hold_follow(&ctx);
+        }
+        app.all_clear();
+        for log in &logs {
+            wait("a stand never turned back", || port_log(log).len() == 5);
+        }
+        press_esc(&mut app);
+        for (cut, log) in cut.iter().zip(&logs) {
+            cut.store(true, Ordering::SeqCst);
+            wait("a turn back went on", || {
+                port_log(log).last().is_some_and(|l| l == "stopped")
+            });
+        }
+        // Only the first is cleared: it turns back again.
+        app.e_stop.as_mut().unwrap().rows[last].tick = false;
+        app.all_clear();
+        assert!(app.e_stop_holds(last) && !app.e_stop_holds(first));
+        assert!(app.set_up_turns_back(first), "it turns back again");
+        set_up_opens(&mut app, last);
+        // Not held, its held stretch masked: its measurement goes on.
+        let resumed = |a: &mut TimegrapherApp, b| {
+            a.with_bench(b, |a| !a.held_here() && a.bench.take.masked.len() == 1) == Some(true)
+        };
+        wait("the first never resumed", || {
+            follow(&mut app);
+            resumed(&mut app, first)
+        });
+        assert!(app.stands.setup.is_some(), "Set Up stays open");
+        app.stands.setup = None;
+        app.set_up_hold_follow(&ctx);
+        app.e_stop.as_mut().unwrap().rows[0].tick = true;
+        app.all_clear();
+        assert!(app.e_stop.is_none());
+        wait("the last never resumed", || {
+            follow(&mut app);
+            resumed(&mut app, last)
+        });
+        for b in 0..2 {
+            app.with_bench(b, |a| a.bench.test.stand = None);
+        }
+        OPENER.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// #3420: no station goes while Set Up holds a stand, or while one turns
+/// back after it, kept by its station's place; nor does another Set Up
+/// open. And the held span opens for one turning back beside another.
+#[test]
+fn a_stand_set_up_holds_or_turns_back_keeps_every_station() {
+    open_reads(None);
+    let (mut app, _gone) = listening("set-up-keeps-stations");
+    app.stations.push(crate::settings::Station::named(2));
+    connected(&mut app);
+    let ctx = egui::Context::default();
+    set_up(&mut app, &ctx);
+    app.stands.setup = None;
+    let kept = |app: &mut TimegrapherApp, why: &str| {
+        assert_eq!(app.remove_refused().as_deref(), Some(why));
+        assert_eq!(app.set_up_refused(0).as_deref(), Some(why));
+        app.remove_station(1);
+        assert_eq!(app.stations.len(), 2, "{why}");
+    };
+    kept(&mut app, "Wait for Set Up to close");
+    let mut h = app.stands.hold.take().unwrap();
+    h.back = Some(false);
+    app.stands.backs.push(h);
+    kept(&mut app, "Wait for Station 1's stand to turn back");
+    // Listening began again meanwhile.
+    app.bench.test.e_stop_from = None;
+    app.e_stop_if_pressed();
+    assert!(app.bench.test.e_stop_from.is_some(), "the held span");
+    app.stands.backs.clear();
+    app.remove_station(1);
+    assert_eq!(app.stations.len(), 1);
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// Vernon 388 on #3351: Set Up closed while its thread still has its end
 /// of the changed flag (finishing its last move, its port still open):
 /// the stand isn't released or opened again until that thread has ended.

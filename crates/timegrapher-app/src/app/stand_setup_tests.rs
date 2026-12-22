@@ -522,6 +522,54 @@ fn the_e_stop_stops_finish_and_yes_goes_on() {
     assert!(flag.load(Ordering::Relaxed));
 }
 
+/// Vernon 416: the E-STOP reaches the controller Set Up's own thread
+/// opens, a simulated one, in a process of its own so its variables reach
+/// no other test: a move asked while it is on is stopped, and one asked
+/// after it moves.
+#[test]
+fn the_e_stop_reaches_the_controller_set_up_opens() {
+    const MARKER: &str = "TIMEGRAPHER_SET_UP_STOP_TEST_CHILD";
+    if std::env::var_os(MARKER).is_none() {
+        let name = "the_e_stop_reaches_the_controller_set_up_opens";
+        let root = std::env::temp_dir().join(format!("tg-app-set-up-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = format!("{}::{name}", module_path!().split_once("::").unwrap().1);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &path, "--nocapture"])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .env("OTG_SIM_STAND", "1")
+            .env("OTG_STAND_NO_USB", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{said}\n{err}");
+        assert!(said.contains("1 passed"), "{said}");
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut s = StandSetup::open(&ctx, sim_stand(1), "Station 1".into(), "Stand A".into());
+    let idle = |s: &mut StandSetup| {
+        crate::app::e_stop::tests::wait("Set Up's thread never answered", || {
+            s.poll();
+            s.busy.is_none()
+        });
+    };
+    // On before the controller opens, so no move is asked by itself.
+    s.e_stop();
+    idle(&mut s);
+    assert_eq!((s.servos, s.fault.clone()), (Some([1, 2]), None));
+    s.ask(Ask::Show(1), Busy::Showing(1));
+    idle(&mut s);
+    let why = s.fault.clone().unwrap_or_default();
+    assert!(why.contains("was stopped before it arrived"), "{why}");
+    s.move_again(0);
+    idle(&mut s);
+    assert_eq!(s.fault, None, "it moves again");
+}
+
 /// A click that starts a move, taken in the same frame as Esc (a slow
 /// frame): Esc wins, so nothing moves.
 #[test]
