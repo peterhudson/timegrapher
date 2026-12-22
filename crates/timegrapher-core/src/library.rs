@@ -1365,10 +1365,19 @@ impl Library {
         Ok(entry)
     }
 
+    /// [`Library::take_in_library`] for a change that takes the folder from
+    /// its name: the lock file a recording that never finished left beside
+    /// it goes first, so none is left with no take next to it (#2580).
+    fn take_to_change(&self, take: &Path) -> Result<(), String> {
+        self.take_in_library(take)?;
+        crate::recorder::remove_stale_lock(take);
+        Ok(())
+    }
+
     /// Rename a take's folder to `name` (cleaned for every system, as a
     /// watch's is). Returns the folder.
     pub fn rename_take(&mut self, take: &Path, name: &str) -> Result<PathBuf, String> {
-        self.take_in_library(take)?;
+        self.take_to_change(take)?;
         let name = name.trim();
         if name.is_empty() {
             return Err("A take needs a name".into());
@@ -1395,7 +1404,7 @@ impl Library {
     /// with a number added where that watch has a take of that name. A
     /// take in Unsorted is filed under a watch this way.
     pub fn move_take(&mut self, take: &Path, watch_id: &str) -> Result<PathBuf, String> {
-        self.take_in_library(take)?;
+        self.take_to_change(take)?;
         let to_watch = self
             .watches
             .iter()
@@ -1491,7 +1500,7 @@ impl Library {
 
     /// Delete a take's folder and everything in it.
     pub fn delete_take(&mut self, take: &Path) -> Result<(), String> {
-        self.take_in_library(take)?;
+        self.take_to_change(take)?;
         let gone = fs::remove_dir_all(take);
         self.scan();
         gone.map_err(|e| format!("Deleting {}: {e}", take.display()))
@@ -1508,8 +1517,9 @@ impl Library {
             .find(|w| w.watch.id == id)
             .ok_or("That watch is no longer in your watches")?;
         // Only a folder not there is empty: one unreadable may hold anything.
+        // A lock file left by a recording whose take is gone is nothing (#2580).
         let empty = |d: PathBuf| match fs::read_dir(d) {
-            Ok(mut e) => e.next().is_none(),
+            Ok(mut e) => e.all(|f| f.is_ok_and(|f| crate::recorder::is_stale_lock(&f.path()))),
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
         if !empty(w.dir.join(TAKES)) || !empty(w.dir.join(PHOTOS)) {
@@ -1555,7 +1565,7 @@ impl Library {
                 take.display()
             ));
         }
-        self.take_in_library(take)?;
+        self.take_to_change(take)?;
         if kept.parent() != take.parent() || !crate::analysis_take::is_analysis_only(kept) {
             return Err(format!("{} is not a kept take beside it", kept.display()));
         }

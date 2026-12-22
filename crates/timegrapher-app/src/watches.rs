@@ -983,6 +983,8 @@ pub fn row_test(dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
     }
 }
 
+/// A Positions Test take's count of positions, its Mean row, and its hover's lines
+/// under them: the Beat Error lines, then the stand's notes.
 fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], String)> {
     type Means = (usize, [Option<f64>; 3], String);
     type Cache = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, Means)>;
@@ -1003,15 +1005,17 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
             .and_then(|t| crate::guided::FullWind::from_json(&t).ok())
             .map(|f| {
                 let t = crate::guided::kept_table(&f);
-                // The stand's notes on readings it flagged follow (#3053).
-                let lines = (t.beat_error_lines.iter())
-                    .cloned()
-                    .chain(crate::guided::kept_notes(&f))
-                    .collect::<Vec<_>>();
+                // The stand's notes on readings it flagged follow in a
+                // paragraph of their own, one to a line (#3053, #3202).
+                let lines = [
+                    t.beat_error_lines.join(" "),
+                    crate::guided::kept_notes(&f).join("\n"),
+                ];
+                let lines = lines.into_iter().filter(|p| !p.is_empty());
                 (
                     t.rows.len(),
                     [t.mean_rate, t.mean_amplitude, t.mean_beat_error],
-                    lines.join(" "),
+                    lines.collect::<Vec<_>>().join("\n\n"),
                 )
             })
             .unwrap_or_default();
@@ -1189,12 +1193,13 @@ pub fn take_menu_words(t: &Take, dir: &Path) -> String {
 }
 
 /// A take's menu's Move To: the other watches, then Unsorted Takes
-/// (#3506); in Unsorted Takes, File Under a Watch.
+/// (#3506); in Unsorted Takes, File Under a Watch. Greyed while the take
+/// can't be changed, with why in `fixed`.
 fn move_menu(
     ui: &mut egui::Ui,
     dir: &Path,
     cx: &TakesContext,
-    (changes, why): (bool, &str),
+    fixed: Option<&str>,
 ) -> Option<TakeAction> {
     let mut to = None;
     let no_watch = cx.unsorted && cx.others.is_empty();
@@ -1202,7 +1207,7 @@ fn move_menu(
         true => "File Under a Watch",
         false => "Move To",
     };
-    ui.add_enabled_ui(changes && !no_watch, |ui| {
+    ui.add_enabled_ui(fixed.is_none() && !no_watch, |ui| {
         ui.menu_button(words, |ui| {
             for (id, name) in cx.others {
                 if ui.button(name).clicked() {
@@ -1224,7 +1229,7 @@ fn move_menu(
         .response
         .on_disabled_hover_text(match no_watch {
             true => "There is no watch yet: New Watch… adds one",
-            false => why,
+            false => fixed.unwrap_or_default(),
         });
     });
     to.map(|id| TakeAction::MoveTo(dir.to_path_buf(), id))
@@ -1272,7 +1277,14 @@ fn take_menu(
         act = Some(TakeAction::Show(dir.clone()));
     }
     ui.separator();
-    let refused = keep_refused(t, &dir, (changes, cx.keeping.is_some()), why);
+    // The take being recorded refuses these up front, not once confirmed
+    // (#2870).
+    let recording = cx.being_written(&dir);
+    let refused = if recording {
+        Some(crate::take_note::RECORDING.to_string())
+    } else {
+        keep_refused(t, &dir, (changes, cx.keeping.is_some()), why)
+    };
     if ui
         .add_enabled(refused.is_none(), egui::Button::new("Keep Analysis Only…"))
         .on_hover_text(
@@ -1284,14 +1296,14 @@ fn take_menu(
     {
         act = Some(TakeAction::KeepAnalysis(dir.clone()));
     }
-    act = move_menu(ui, &dir, cx, (changes, why)).or(act);
+    let fixed = crate::take_note::note_refused((changes, recording), why);
+    act = move_menu(ui, &dir, cx, fixed).or(act);
     let wind = crate::take_wind::set_wind_menu(ui, t, &dir, (changes, cx.held));
-    let recording = cx.writing == Some(dir.as_path());
     let note = crate::take_note::note_menu_item(ui, &dir, (changes, recording), why);
     let delete = ui
-        .add_enabled(changes, theme::destructive(ui, "Delete…"))
+        .add_enabled(fixed.is_none(), theme::destructive(ui, "Delete…"))
         .on_hover_text("Delete the take and its sound. It asks first.")
-        .on_disabled_hover_text(why)
+        .on_disabled_hover_text(fixed.unwrap_or_default())
         .clicked()
         .then(|| TakeAction::Delete(dir.clone()));
     wind.or(note).or(delete).or(act)
@@ -1567,8 +1579,7 @@ fn fit_text(
 /// "Read by Open Timegrapher 1.0.1, engine 3fa2b9c1". Core reads a reading
 /// kept by another engine again, so a kept reading is always this one's.
 fn engine_line() -> String {
-    let (version, source) = timegrapher_core::library::engine();
-    format!("Read by Open Timegrapher {version}, engine {source}")
+    format!("Read by {}", timegrapher_core::text_report::software())
 }
 
 /// Why the cards' figures at Stop can differ from a take's own, on the
@@ -1654,11 +1665,11 @@ fn take_hover(
         // The stand's notes its take kept, after its Beat Error lines, as
         // a Positions Test's follow its own (#3053, Hugh 186).
         if !t.stand_notes.is_empty() {
-            figures.push_str(&format!("\n\n{}", t.stand_notes.join(" ")));
+            figures.push_str(&format!("\n\n{}", t.stand_notes.join("\n")));
         }
     }
-    if let Some((_, _, summary)) = positions_summary(dir).filter(|s| !s.2.is_empty()) {
-        figures.push_str(&format!("\n\n{summary}"));
+    if let Some((_, _, lines)) = positions_summary(dir).filter(|s| !s.2.is_empty()) {
+        figures.push_str(&format!("\n\n{lines}"));
     }
     match cx.readings.of(dir) {
         Some(TakeReading::Reading) => figures
@@ -1675,8 +1686,13 @@ fn take_hover(
         (None, Some(_)) => "\n\nStart time from the take folder's name.",
         (None, None) => "\n\nStart time not recorded.",
     };
+    // Whole here, as a narrow row cuts it short (#3202).
+    let started = match (&t.started_utc, &t.named_start) {
+        (None, None) => String::new(),
+        _ => format!("Started {}\n", started_words(t)),
+    };
     format!(
-        "{}{}\n{}{start}{figures}\n\n{}",
+        "{started}{}{}\n{}{start}{figures}\n\n{}",
         take_line(t, test, None),
         read_line(t, test, reading),
         timegrapher_core::reading_text::wind_before_take_words(t.wind_h),

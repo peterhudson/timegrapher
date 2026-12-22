@@ -109,7 +109,8 @@ fn reading_key(take_dir: &Path) -> String {
 }
 
 /// The reading kept for the take in `take_dir`, when it was worked out
-/// since the take last changed; quick, it reads no sound.
+/// since the take last changed; quick, it reads at most 1 MiB of each
+/// sound file ([`crate::beat_cache::SPANS`]).
 pub fn kept_reading(take_dir: &Path) -> Option<Reading> {
     let k = readings_kept().remove(&reading_key(take_dir))?;
     (k.stamp == reading_stamp(take_dir)
@@ -514,7 +515,7 @@ fn leads_out(p: &Path) -> bool {
 /// take in `dir`'s session file `m` names outside its folder (by a path
 /// leading out of it, or from the root), in the order named: `None` for
 /// one that isn't there. What is inside is the take's own stamp's
-/// ([`reading_stamp`]). Quick, it reads no sound.
+/// ([`reading_stamp`]).
 fn linked(dir: &Path, m: &Manifest) -> Vec<(PathBuf, Option<String>)> {
     m.recordings
         .iter()
@@ -533,27 +534,34 @@ fn linked(dir: &Path, m: &Manifest) -> Vec<(PathBuf, Option<String>)> {
 pub(super) fn path_stamp(p: &Path) -> Option<String> {
     let m = fs::metadata(p).ok()?;
     if m.is_dir() {
-        return Some(stamp_digest(&files_stamp(p, |_| true)));
+        return Some(stamp_digest(&files_stamp(p, u64::MAX, |_| true)));
     }
-    Some(stamp_digest(&[file_stamp(p, p, &m)]))
+    Some(stamp_digest(&[file_stamp(p, p, &m, u64::MAX)]))
 }
 
 /// The fingerprint of what a take's reading reads: everything in the take
 /// (its session file, its sound wherever its entries name it, its clock
 /// log and kept analysis) but the report `timegrapher session` writes into
-/// it ([`crate::take::REPORT_DIR`]).
+/// it ([`crate::take::REPORT_DIR`]). Sound written over with other sound of
+/// the same size and time changes it, as it does the beats kept
+/// ([`crate::beat_cache::held_sound`], #2742).
 pub(super) fn reading_stamp(dir: &Path) -> String {
+    stamp_hashing(dir, u64::MAX)
+}
+
+/// [`reading_stamp`], looking into files of up to `hashed_up_to` bytes.
+fn stamp_hashing(dir: &Path, hashed_up_to: u64) -> String {
     let report = dir.join(crate::take::REPORT_DIR);
-    stamp_digest(&files_stamp(dir, |sub| sub != report))
+    stamp_digest(&files_stamp(dir, hashed_up_to, |sub| sub != report))
 }
 
 /// [`reading_stamp`] for a surface that keeps a figure it reads from a
 /// take in memory (the app's Dynamic Poise rows, #2010): what changes
 /// when the take does, so it reads the take again then and only then.
-/// Quick next to a reading: it reads no sound, only the files' sizes and
-/// times.
+/// Asked while the app draws, so it reads no sound: a file over
+/// [`HASHED_UP_TO`] is told by its size and time alone.
 pub fn take_stamp(dir: &Path) -> String {
-    reading_stamp(dir)
+    stamp_hashing(dir, HASHED_UP_TO)
 }
 
 /// The SHA-256 of `files` ([`FileStamp`]s in path order), kept in place
@@ -569,8 +577,8 @@ fn stamp_digest(files: &[FileStamp]) -> String {
 
 /// One file or folder a kept reading was read from: its path in the
 /// take's folder (`/`-separated), and for a file its bytes, last change
-/// and, when it is small ([`HASHED_UP_TO`]), the SHA-256 of what it
-/// holds. Kept file by file, not summed, so two files that swap names,
+/// and, unless it is too big for the stamp asked for, the SHA-256 of what
+/// it holds ([`crate::beat_cache::held_sound`]). Kept file by file, not summed, so two files that swap names,
 /// or a named file renamed away, change it; the hash sees an edit to the
 /// session file that keeps its size and time (#2409).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -581,14 +589,13 @@ struct FileStamp {
     sha256: Option<String>,
 }
 
-/// The largest file a [`FileStamp`] hashes: the session file, session.json
-/// and clock logs of short takes are read in whole, never a take's sound,
-/// so checking a kept reading stays quick.
+/// The largest file [`take_stamp`] hashes: the session file, session.json
+/// and clock logs of short takes, never a take's sound.
 pub(super) const HASHED_UP_TO: u64 = 64 * 1024;
 
 /// The [`FileStamp`] of each file and folder in `dir`, looking into each
-/// folder in it that `into` takes.
-fn files_stamp(dir: &Path, into: impl Fn(&Path) -> bool) -> Vec<FileStamp> {
+/// folder in it that `into` takes and files of up to `hashed_up_to` bytes.
+fn files_stamp(dir: &Path, hashed_up_to: u64, into: impl Fn(&Path) -> bool) -> Vec<FileStamp> {
     let mut files = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -601,15 +608,16 @@ fn files_stamp(dir: &Path, into: impl Fn(&Path) -> bool) -> Vec<FileStamp> {
                 }
                 stack.push(p.clone());
             }
-            files.push(file_stamp(dir, &p, &m));
+            files.push(file_stamp(dir, &p, &m, hashed_up_to));
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     files
 }
 
-/// The [`FileStamp`] of `p`, described by `m`, its path from `dir`.
-fn file_stamp(dir: &Path, p: &Path, m: &fs::Metadata) -> FileStamp {
+/// The [`FileStamp`] of `p`, described by `m`, its path from `dir`, hashed
+/// when it is of up to `hashed_up_to` bytes.
+fn file_stamp(dir: &Path, p: &Path, m: &fs::Metadata, hashed_up_to: u64) -> FileStamp {
     let path = p
         .strip_prefix(dir)
         .unwrap_or(p)
@@ -625,13 +633,14 @@ fn file_stamp(dir: &Path, p: &Path, m: &fs::Metadata) -> FileStamp {
             sha256: None,
         };
     }
-    let sha256 = (m.len() <= HASHED_UP_TO)
-        .then(|| fs::read(p).ok())
-        .flatten()
-        .map(|b| {
+    let sha256 = (m.len() <= hashed_up_to)
+        .then(|| {
             use sha2::{Digest, Sha256};
-            format!("{:x}", Sha256::digest(b))
-        });
+            let mut h = Sha256::new();
+            crate::beat_cache::held_sound(&mut h, p, m.len())?;
+            Some(format!("{:x}", h.finalize()))
+        })
+        .flatten();
     FileStamp {
         path,
         bytes: m.len(),
