@@ -338,14 +338,14 @@ fn an_export_to_a_named_pipe_reaches_its_reader() {
         .spawn()
         .unwrap();
     let limit = Instant::now() + Duration::from_secs(120);
-    let mut ended = None;
-    while ended.is_none() && Instant::now() < limit {
+    while shape.try_wait().unwrap().is_none() && Instant::now() < limit {
         std::thread::sleep(Duration::from_millis(50));
-        ended = shape.try_wait().unwrap();
     }
-    if !ended.is_some_and(|s| s.success()) {
-        let _ = (shape.kill(), shape.wait(), reader.kill(), reader.wait());
-        panic!("shape did not write to the pipe in 120 s: {ended:?}");
+    let _ = shape.kill();
+    let ended = shape.wait().unwrap();
+    if !ended.success() {
+        let _ = (reader.kill(), reader.wait());
+        panic!("shape did not write to the pipe within 120 s: {ended:?}");
     }
     assert!(reader.wait().unwrap().success());
     let text = std::fs::read_to_string(&got).unwrap();
