@@ -252,13 +252,17 @@ impl Cycle {
     /// the list that isn't the position held now. A turn to the position
     /// held is no turn, so the list skips it and the visit goes on with no
     /// new Settle (Norm 193 on #3114). `None` when every position in the
-    /// list is the one held. After a visit left out the stand holds none.
+    /// list is the one held; left out, the stand is turned back there. A
+    /// visit left out changes no other turn, as one may be asked for before
+    /// its end read says so (Vernon 415 on #3523): in DU DU DD a slip in the
+    /// first DU goes on to DD, not to the second.
     fn target(&self) -> Option<usize> {
         let here = self.visits.last()?;
         let n = self.positions.len();
         (0..n)
             .map(|k| (self.next + k) % n)
-            .find(|&i| !here.counts() || self.positions[i].common() != here.position)
+            .find(|&i| self.positions[i].common() != here.position)
+            .or_else(|| (!here.counts()).then_some(self.next))
     }
 
     /// The turn [`Cycle::next`] asked for started at audio second

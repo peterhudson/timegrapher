@@ -4,7 +4,7 @@
 //! unless its step runs until the watch stops (Hugh 211).
 
 use super::*;
-use crate::app::stand_turn::tests::{open_fakes_with, Fault, SLIPPED};
+use crate::app::stand_turn::tests::{open_fakes_asking_again, open_fakes_with, Fault, SLIPPED};
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::power_reserve::LeftOut;
 
@@ -325,4 +325,59 @@ fn a_visit_that_cant_be_noted_in_the_plan_is_said() {
         "{said}"
     );
     assert!(b.app.reserve_running(), "the run goes on");
+}
+
+/// The run's hours read nothing of a visit left out, and the hours so far
+/// that did are dropped, to be measured again (Norm 262 on #3415).
+#[test]
+fn the_hours_are_measured_again_without_a_visit_left_out() {
+    let run_of = |tag: &str, faults: &[Fault], read: Option<&str>| {
+        let mut b = run(tag, cycle(HOURS), faults, 40);
+        let so_far = |b: &mut Bench| -> usize {
+            let t = b.app.bench.test.reserve.as_mut().unwrap();
+            t.so_far.iter().filter(|h| h.whole()).count()
+        };
+        if let Some(json) = read {
+            let t = b.app.bench.test.reserve.as_mut().unwrap();
+            t.so_far = vec![serde_json::from_str(json).unwrap()];
+        }
+        hear(&mut b, 28);
+        let whole = so_far(&mut b);
+        b.app.stop_plan_at(T0 + 600.0);
+        stopped(&mut b);
+        (whole, run_down_results(&b, 0).hours[0].read_s)
+    };
+    // An hour read whole before the slip in it was known.
+    let hour = r#"{"hour":0,"span_s":3600.0,"read_s":3600.0}"#;
+    let slip = [Fault::Slip("ends CB")];
+    assert_eq!(run_of("whole-held", &[], Some(hour)).0, 1);
+    assert_eq!(run_of("whole-slip", &slip, Some(hour)).0, 0);
+    let held = run_of("read-held", &[], None).1;
+    let slipped = run_of("read-slip", &slip, None).1;
+    assert!(slipped < held, "{slipped} s of {held} s");
+}
+
+/// Stopped while the stand, back from Set Up, still asks whether it
+/// matches its drawing: its thread ends with the visit's end read never
+/// made, which counts as a stand that couldn't be read (Norm 262, point 3).
+#[test]
+fn an_end_read_never_answered_leaves_the_visit_out() {
+    let mut b = bench("no-answer", &[cycle(HOURS)]);
+    b.app.position_names = PositionNames::HourDown;
+    open_fakes_asking_again(&b.log);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear(&mut b, 15);
+    let ctx = set_up_at(&mut b, T0 + 15.0);
+    CLOCK.with(|c| c.set(Some(T0 + 20.0)));
+    b.app.stands.setup = None;
+    b.app.set_up_hold_follow(&ctx);
+    b.app.stop_plan_at(T0 + 21.0);
+    stopped(&mut b);
+    assert_eq!(asked(&b), ["turn CH", "starts CH"], "no read at its end");
+    assert_eq!(
+        row_lines(&b),
+        ["Left out a Dial Up visit: the stand couldn't be read"]
+    );
 }

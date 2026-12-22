@@ -548,3 +548,32 @@ fn a_run_with_every_visit_left_out_names_no_position() {
     let said = r.sentence(&codes_in(&r.position, PositionNames::HourDown));
     assert!(said.contains(" in no named position. "), "{said}");
 }
+
+/// A list that names a position twice, next to each other or at its two
+/// ends: the turn asked for before the slip was read is the turn after it
+/// too, and the next visit is kept in the position the stand was sent to
+/// (Vernon 415 on #3523).
+#[test]
+fn a_slip_in_a_position_listed_twice_keeps_the_turn_asked_for() {
+    let (du, dd) = (Position::CH, Position::CB);
+    for (list, turns) in [
+        ([du, dd, du], 2),
+        ([du, dd, dd], 1),
+        ([du, du, dd], 0),
+        ([du, du, dd], 1),
+    ] {
+        let mut c = Cycle::start(&list, 10.0, 60.0, 0.0).unwrap();
+        for k in 1..=turns {
+            let at = 75.0 * f64::from(k);
+            c.turned(at - 5.0, at);
+        }
+        let t = 75.0 * f64::from(turns) + 70.0;
+        let h = heard(&beats(&[(0.0, t)]), BEAT_S);
+        let asked = c.next(&h, t, BEAT_S);
+        c.leave_out(LeftOut::Moved);
+        assert_eq!(c.next(&h, t, BEAT_S), asked, "{list:?} after {turns}");
+        c.turned(t, t + 5.0);
+        let kept = Position::parse(&c.visits().last().unwrap().position);
+        assert_eq!(kept.map(Next::Turn), Some(asked), "{list:?} after {turns}");
+    }
+}

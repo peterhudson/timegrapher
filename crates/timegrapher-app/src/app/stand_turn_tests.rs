@@ -78,6 +78,20 @@ pub(crate) fn open_fakes_holding(log: &Log, at: StandPosition, release: &Arc<Ato
     });
 }
 
+/// Stands opened on this thread are `fake`s noting to `log`, confirmed
+/// when first opened; opened again, as after Set Up, each asks first.
+pub(crate) fn open_fakes_asking_again(log: &Log) {
+    let log = Arc::clone(log);
+    let opened = AtomicBool::new(false);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.confirmed = !opened.swap(true, Ordering::SeqCst);
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// What a [`Fake`] does once, as it is asked `when` ("turn CB", "starts
 /// CB", "ends CB").
 #[derive(Clone)]
@@ -1307,4 +1321,38 @@ fn a_refused_reading_start_leaves_the_stand_not_known() {
     assert_eq!(app.stand_doing(), Some(StandDoing::NotKnown));
     assert_eq!(app.position_sub_line(), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A visit whose first read finds a slip as its end read is already asked
+/// for (its run stopping just then) is left out once: the end read isn't
+/// made, so it isn't counted as a second slip in a row (#3415).
+#[test]
+fn a_visit_left_out_at_its_first_read_is_not_read_again() {
+    let log = Log::default();
+    let mut stand = fake(&log);
+    stand.faults = vec![Fault::Slip("starts CB"), Fault::Slip("ends CB")].into();
+    let (ask, asks) = mpsc::channel();
+    let (answer, answers) = mpsc::channel();
+    for a in [
+        Ask::Turn(StandPosition::CB.into()),
+        Ask::VisitStarts,
+        Ask::VisitEnds,
+        Ask::Turn(StandPosition::H9.into()),
+    ] {
+        ask.send(a).unwrap();
+    }
+    drop(ask);
+    let flags = Flags::default();
+    flags.cycling.store(true, Ordering::SeqCst);
+    let open = move || Ok(Box::new(stand) as Box<dyn Drive>);
+    run(open, &flags, asks, answer, &Motion::default());
+    assert_eq!(*log.lock().unwrap(), ["turn CB", "starts CB", "turn 9H"]);
+    assert_eq!(
+        answers.iter().collect::<Vec<_>>(),
+        [
+            Answer::Arrived,
+            Answer::LeftOut(LeftOut::Moved, true),
+            Answer::Arrived
+        ]
+    );
 }
