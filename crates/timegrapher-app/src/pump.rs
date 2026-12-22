@@ -326,21 +326,29 @@ mod tests {
     }
 
     /// A slow window that wants the app all the time and holds it for ten
-    /// turns' length: the listening gets about as long after each, not a
-    /// turn or two, so no station falls behind for the window's sake.
+    /// turns' length: the listening keeps it about as long after each, not
+    /// a turn or two, so no station falls behind for the window's sake.
+    /// Both sides are timed, as a busy computer sleeps past what was asked.
     #[test]
     fn a_slow_window_leaves_the_listening_as_long_as_it_took() {
-        let mut had = 0;
-        beside_a_backlog(|app, wanted, turns| {
-            for _ in 0..5 {
-                let a = lock_saying(app, wanted);
+        let (mut held, mut away) = (Duration::ZERO, Duration::ZERO);
+        beside_a_backlog(|app, wanted, _| {
+            let mut a = lock_saying(app, wanted);
+            for _ in 0..4 {
+                let got = Instant::now();
                 std::thread::sleep(TURN * 10);
+                held += got.elapsed();
                 drop(a);
+                let left = Instant::now();
                 // The window paints the frame without the app.
                 std::thread::sleep(TURN / 4);
+                a = lock_saying(app, wanted);
+                away += left.elapsed();
             }
-            had = turns.load(Ordering::SeqCst);
         });
-        assert!(had >= 20, "the listening had {had} turns in 4 waits");
+        assert!(
+            away >= held / 2,
+            "the listening had the app {away:?} beside the window's {held:?}"
+        );
     }
 }
