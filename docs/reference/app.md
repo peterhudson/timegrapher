@@ -1107,6 +1107,13 @@ positions test:
   one ("+2.1 ± 0.3", as the table under a test writes it).
 - **Duration** is the time marked in the position, less the Settle at
   the start of each stretch and less masked time.
+- **A run turned through positions on a stand** (a Power Reserve Test, or
+  a test plan's Cycle step) reads each position over its own visits, each
+  from the end of its Settle to the next turn's start, as its record keeps
+  them (core `power_reserve::cycle::measured_in`, #3414), since its session
+  names only the first position. So do Compare With and the take opened
+  again. While it runs, the row the stand holds the watch in is the one
+  lit and, at each visit, the one counting its Settle down.
 - **The opening stretch,** before the first move, has no Settle cut from
   its start. If the take then moves on and that stretch lasted no longer
   than the Settle, it is the watch being handled: nothing of it is read,

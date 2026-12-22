@@ -20,7 +20,7 @@
 
 use super::*;
 use timegrapher_core::plan::{words, RunDownPositions};
-use timegrapher_core::power_reserve::cycle::{Cycle, Next};
+use timegrapher_core::power_reserve::cycle::{self, Cycle, Next};
 use timegrapher_core::session::Position as CorePosition;
 
 /// The Positions menu's hover.
@@ -147,6 +147,16 @@ impl TimegrapherApp {
             Some(c) => Some(&c.visits[..]),
             None => Some(t.cycle.as_ref()?.visits()),
         }
+    }
+
+    /// The stretches a cycled run's positions are read over, each visit's
+    /// after its Settle ([`cycle::measured_in`]), for the Positions Test
+    /// pane's This Take: the visit a turn is leaving ends where the turn
+    /// began. `None` for any other take.
+    pub(super) fn reserve_stretches(&self) -> Option<Vec<(CorePosition, f64, f64)>> {
+        let turning = (self.bench.test.reserve_stand.as_ref()).and_then(|r| r.turning_from);
+        let end = turning.unwrap_or(f64::INFINITY);
+        Some(cycle::measured_in(self.reserve_visits()?, end))
     }
 
     /// The position the stand turns the watch to before a run begins, in

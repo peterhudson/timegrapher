@@ -407,3 +407,28 @@ fn an_e_stop_during_a_turn_measures_nothing_of_the_turn() {
     c.turned(70.0, 95.0);
     assert_eq!(measured(c.visits(), 200.0), [(10.0, 70.0), (105.0, 200.0)]);
 }
+
+/// [`measured_in`] gives [`measured`]'s own stretches, each under its
+/// visit's position: a position come round to twice has both, one held by
+/// the E-STOP its two parts, and the visit under way runs to the end asked.
+#[test]
+fn each_measured_stretch_is_in_its_visits_position() {
+    let (du, dd) = (Position::CH, Position::CB);
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    c.turned(70.0, 73.0);
+    c.hold(100.0);
+    c.unhold(120.0);
+    c.turned(163.0, 166.0);
+    let read = measured_in(c.visits(), 200.0);
+    assert_eq!(
+        read,
+        [
+            (du, 10.0, 70.0),
+            (dd, 83.0, 100.0),
+            (dd, 120.0, 163.0),
+            (du, 176.0, 200.0)
+        ]
+    );
+    let spans: Vec<(f64, f64)> = read.iter().map(|&(_, a, b)| (a, b)).collect();
+    assert_eq!(spans, measured(c.visits(), 200.0));
+}

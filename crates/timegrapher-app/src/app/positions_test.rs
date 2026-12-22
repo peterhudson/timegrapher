@@ -959,7 +959,7 @@ impl TimegrapherApp {
             .guided
             .as_ref()
             .map(|t| (t.position().core(), phase));
-        let free = self.bench.take.position.core();
+        let free = self.shown_position().core();
         let now = crate::position_lanes::worked_on(self.running(), test, free);
         crate::position_lanes::set_now(ctx, now);
     }

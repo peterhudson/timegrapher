@@ -425,7 +425,14 @@ impl TimegrapherApp {
     /// those the watch was moved on from; once stopped, also one the take
     /// stopped in, at the end of its sound.
     pub(super) fn ended_in_settle(&self) -> Vec<(f64, f64, Position)> {
-        let stopped = (!self.running()).then(|| {
+        self.bench
+            .session
+            .ended_in_settle(self.bench.take.position, self.stopped_at())
+    }
+
+    /// Once stopped, the end of the take's sound.
+    fn stopped_at(&self) -> Option<f64> {
+        (!self.running()).then(|| {
             let sound = self
                 .bench
                 .recording
@@ -433,10 +440,24 @@ impl TimegrapherApp {
                 .as_ref()
                 .map_or(0.0, |l| l.duration_s());
             self.latest_s().max(sound)
-        });
-        self.bench
-            .session
-            .ended_in_settle(self.bench.take.position, stopped)
+        })
+    }
+
+    /// [`Self::ended_in_settle`] for the tables: of a run turned through
+    /// positions on a stand, the visit that ended within its Settle, as
+    /// its session names only the first position.
+    fn rows_ended_in_settle(&self) -> Vec<(f64, f64, Position)> {
+        let Some(visits) = self.reserve_visits() else {
+            return self.ended_in_settle();
+        };
+        let stopped = self.stopped_at();
+        (visits.iter())
+            .filter_map(|v| {
+                let end = v.to_s.or(stopped)?;
+                let p = Position::from_name(&v.position)?;
+                (end <= v.measure_from_s).then_some((v.from_s, end, p))
+            })
+            .collect()
     }
 
     /// `t` with each position marked whose every stretch ended within its
@@ -444,7 +465,7 @@ impl TimegrapherApp {
     /// #2159).
     fn with_ended_in_settle(&self, mut t: guided::FreeTable) -> guided::FreeTable {
         let ended: Vec<(f64, f64, String)> = self
-            .ended_in_settle()
+            .rows_ended_in_settle()
             .into_iter()
             .map(|(a, b, p)| (a, b, guided::position_label(p.core())))
             .collect();
@@ -460,7 +481,7 @@ impl TimegrapherApp {
         guided::FreeMarks {
             settling: self.row_settle(t),
             ended: self
-                .ended_in_settle()
+                .rows_ended_in_settle()
                 .into_iter()
                 .map(|(a, b, p)| (a, b, p.core()))
                 .collect(),
@@ -480,11 +501,22 @@ impl TimegrapherApp {
         if !self.running() || self.bench.test.guided.is_some() {
             return None;
         }
-        let p = self.bench.take.position.core();
+        let p = self.shown_position().core();
         if let Some(left) = self.settle_count() {
             return Some((p, left));
         }
-        let (from, to) = *self.bench.session.settles().last()?;
+        let (from, to) = match self.reserve_visits() {
+            // The visit the stand holds the watch in now.
+            Some(visits) => {
+                let v = visits.last().filter(|v| v.to_s.is_none())?;
+                let left = v.measure_from_s - self.heard_s();
+                if left > 0.0 {
+                    return Some((p, left));
+                }
+                (v.from_s, v.measure_from_s)
+            }
+            None => *self.bench.session.settles().last()?,
+        };
         // The settle was of this stretch: no move since it began.
         let ours = self
             .bench
@@ -515,8 +547,12 @@ impl TimegrapherApp {
         !self.running() && self.bench.results.free_job.borrow().is_some()
     }
 
-    /// Each position's settled stretches, in the table's order.
+    /// Each position's settled stretches: a run's turned through positions
+    /// on a stand from its visits, as its session names only the first.
     fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
+        if let Some(visits) = self.reserve_stretches() {
+            return visits;
+        }
         stretches_in(&self.bench.session, self.bench.take.position)
     }
 

@@ -322,18 +322,36 @@ fn visit(p: Position, at_s: f64, settle_s: f64) -> Visit {
 /// `end_s`), less what the E-STOP held, in order. What [`left_out`]
 /// leaves is the rest.
 pub fn measured(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
+    (visits.iter())
+        .flat_map(|v| measured_visit(v, end_s))
+        .collect()
+}
+
+/// [`measured`], each stretch with the position its visit held the watch
+/// in: what a table of the take's positions reads of a cycled run.
+pub fn measured_in(visits: &[Visit], end_s: f64) -> Vec<(Position, f64, f64)> {
+    (visits.iter())
+        .filter_map(|v| Some((Position::parse(&v.position)?, v)))
+        .flat_map(|(p, v)| {
+            measured_visit(v, end_s)
+                .into_iter()
+                .map(move |(a, b)| (p, a, b))
+        })
+        .collect()
+}
+
+/// One visit's part of [`measured`].
+fn measured_visit(v: &Visit, end_s: f64) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
-    for v in visits {
-        let mut at = v.measure_from_s;
-        let end = v.to_s.unwrap_or(end_s).min(end_s);
-        for &(a, b) in &v.held {
-            if a > at {
-                out.push((at, a.min(end)));
-            }
-            at = at.max(b);
+    let mut at = v.measure_from_s;
+    let end = v.to_s.unwrap_or(end_s).min(end_s);
+    for &(a, b) in &v.held {
+        if a > at {
+            out.push((at, a.min(end)));
         }
-        out.push((at, end));
+        at = at.max(b);
     }
+    out.push((at, end));
     out.retain(|(a, b)| b > a);
     out
 }

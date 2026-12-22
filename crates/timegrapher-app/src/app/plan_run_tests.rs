@@ -1261,6 +1261,137 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
     assert_eq!(cycle.stopped_in, None);
 }
 
+/// The Positions Test pane's This Take over a Cycle step: each position
+/// the stand turned the watch to has its own measured seconds, none all in
+/// the first, while it runs, stopped, opened again and read for Compare
+/// With; the position the stand holds is the one worked on.
+#[test]
+fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
+    let mut b = bench("cycle-this-take", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let fourth = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 4);
+    let there = hear_until(&mut b, 120, T0, fourth);
+    assert!(there, "DU, DD, CD, then settling in CL");
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    // Each whole visit's measured seconds, from its record.
+    let whole: Vec<(Position, f64)> = visits[..3]
+        .iter()
+        .map(|v| {
+            let p = Position::from_name(&v.position).unwrap();
+            (p, v.to_s.unwrap() - v.measure_from_s)
+        })
+        .collect();
+    let check = |t: &guided::FreeTable, when: &str| {
+        for (p, s) in &whole {
+            let label = guided::position_label(p.core());
+            let row = t.rows.iter().find(|r| r.0 == label).unwrap();
+            assert!(
+                (row.1 - s).abs() < 0.1,
+                "{when}: {label} {} of {s} s",
+                row.1
+            );
+            assert!(
+                matches!(row.2, guided::FreeCell::Read(..)),
+                "{when}: {label} is read"
+            );
+        }
+    };
+    let ctx = egui::Context::default();
+    let began = std::time::Instant::now();
+    let live = loop {
+        let t = b.app.free_table(&ctx);
+        if let Some(t) = t.filter(|_| !b.app.bench.results.free_job.borrow().is_some()) {
+            break t;
+        }
+        assert!(began.elapsed().as_secs() < 60, "never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    check(&live, "live");
+    // Crown Left settles now, counted from the stand's arrival there.
+    let held = Position::from_name(&visits[3].position).unwrap();
+    let left = visits[3].measure_from_s - b.app.heard_s();
+    assert!(left > 0.0, "settling, {left}");
+    let marks = b.app.free_marks(&live);
+    assert_eq!(marks.settling, Some((held.core(), left)));
+    b.app.note_worked_on(&ctx, None);
+    assert_eq!(crate::position_lanes::now(&ctx), Some(held.core()));
+
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    let stopped = b.app.free_table(&ctx).unwrap();
+    check(&stopped, "stopped");
+    let label = guided::position_label(held.core());
+    let cell = &stopped.rows.iter().find(|r| r.0 == label).unwrap().2;
+    assert!(
+        matches!(cell, guided::FreeCell::EndedInSettle(..)),
+        "stopped while Crown Left settled: {cell:?}"
+    );
+
+    let take = b.run().steps[0].take.clone().unwrap();
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.start_batch(&dir);
+    let began = std::time::Instant::now();
+    while opened.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        opened.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let shown = opened.free_table(&ctx).unwrap();
+    check(&shown, "opened");
+
+    // Compare With reads the take's rows as its own table shows them.
+    opened.read_compare_take(dir);
+    let began = std::time::Instant::now();
+    while opened.bench.test.compare_take.is_some() && began.elapsed().as_secs() < 120 {
+        opened.poll_compare_take();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let full = opened.bench.test.guided_earlier.as_ref();
+    let rows = &full
+        .unwrap_or_else(|| panic!("{:?}", opened.message))
+        .positions;
+    for (p, _) in &whole {
+        assert!(
+            rows.iter().any(|r| r.position == p.code()),
+            "compared: {} in {:?}",
+            p.code(),
+            rows.iter().map(|r| &r.position).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// A turn under way isn't read as the position it left: that position's
+/// seconds end where the turn began.
+#[test]
+fn a_cycles_turn_under_way_adds_nothing_to_the_position_it_left() {
+    let mut b = bench("cycle-turning", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    let read = b.app.reserve_stretches().unwrap();
+    let [(p, from, to)] = read[..] else {
+        panic!("Dial Up alone: {read:?}");
+    };
+    assert_eq!(p, CorePosition::CH);
+    assert!((20.0..22.0).contains(&(to - from)), "{from} to {to}");
+    release.store(true, Ordering::Relaxed);
+}
+
 /// A plan's Run Down cycling the Positions Test's List, My List picked
 /// with no named position: Start Plan is greyed, saying why (Hugh 167 on
 /// #3114).
