@@ -1,7 +1,7 @@
 //! The Power Reserve test, headless: where it runs, what it keeps and
 //! how its take is filed.
 
-use super::tests::{painted_text, queued_capture};
+use super::tests::{painted_text, queued_capture, screen};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -1585,6 +1585,7 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     );
     let _tx = queued_capture(&mut app, &base);
     assert!(app.running());
+    app.show_pane(Pane::PowerReserve, true);
     settle(&mut app);
     assert!(
         app.bench.test.reserve.is_none(),
@@ -1595,7 +1596,20 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.land_log(long_log(run), "long".into(), vec![], vec![]);
     let _tx = queued_capture(&mut app, &base);
+    // Its pane hidden, no reading of it is made (#3494).
+    app.take_reads_shown(&ctx);
+    assert!(app.bench.results.bg.reserve_live.is_none());
+    app.show_pane(Pane::PowerReserve, true);
+    // While it is first read, that is said, never the words for no run.
+    app.take_reads_shown(&ctx);
+    let words = |app: &mut TimegrapherApp| {
+        painted_text(&ctx.run(screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.reserve_pane(ui));
+        }))
+    };
+    assert_eq!(words(&mut app), "Reading the run so far…");
     settle(&mut app);
+    assert!(!words(&mut app).contains("Reading the run"));
     assert!(!app.reserve_running());
     assert!(!app.reserve_is_test());
     let r = app
@@ -1616,26 +1630,12 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     assert!(!r.sentence("DU").contains("The take ended"));
     let mut here = TimegrapherApp::with_devices(Vec::new(), None);
     here.show_log(long_log(run), "long".into(), vec![], vec![]);
-    let text = |a: &TimegrapherApp| {
-        let r = a
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-            .unwrap();
-        reserve::results_text(r, "", ',')
+    let run = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref();
+        t.and_then(|t| t.results.clone()).unwrap()
     };
-    let so_far = |a: &TimegrapherApp| {
-        let r = a
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-            .unwrap();
-        reserve::results_text(&r.clone().still_listening(), "", ',')
-    };
+    let text = |a: &TimegrapherApp| reserve::results_text(&run(a), "", ',');
+    let so_far = |a: &TimegrapherApp| reserve::results_text(&run(a).still_listening(), "", ',');
     assert_eq!(text(&app), so_far(&here), "as the opened take reads it");
     // Nothing of it goes into the take.
     assert!(app.results_files().unwrap().is_empty());
