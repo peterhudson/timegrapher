@@ -159,6 +159,16 @@ impl TimegrapherApp {
         self.listening_words(id, true)
     }
 
+    /// Whether the status bar still gives [`Self::taken_why`]'s words for
+    /// a watch: they answered a pick refused, so go once one is taken or
+    /// another bench shows.
+    pub(super) fn says_taken(&self) -> bool {
+        let (Ok(Some(l)), Some((m, _))) = (&self.library, &self.message) else {
+            return false;
+        };
+        (l.watches.iter()).any(|e| self.taken_why(&e.watch.id).as_ref() == Some(m))
+    }
+
     /// The Unsorted Takes row clicked in the Watches list. Already picked
     /// on the bench on show while it listens (a Quick Listen), its page
     /// shows and nothing moves, as a watch's own row does in

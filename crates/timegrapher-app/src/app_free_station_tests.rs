@@ -878,6 +878,10 @@ fn a_quick_listen_is_not_kept_in_a_watch_another_station_listens_to() {
         assert_eq!(app.watches_view.watch_open, None, "{way}");
         assert_eq!(app.bench.take.watch, "", "{way}");
     }
+    // The words answered that press: not said on the other station's tab.
+    app.show_bench(0);
+    assert_eq!(app.message, None);
+    app.show_bench(1);
     app.with_bench(0, |a| a.bench.recording.capture = None);
     assert!(!app.bench_at(0).running());
     app.line_pick(Some(pepsi.clone()), false);
@@ -888,7 +892,10 @@ fn a_quick_listen_is_not_kept_in_a_watch_another_station_listens_to() {
     let _ = std::fs::remove_dir_all(&base);
 
     let (mut app, base, _tx) = quick_listen_beside_pepsi("keep-free");
+    app.line_pick(Some(watch_id(&app, "Pepsi")), false);
+    assert!(app.message.is_some());
     app.line_pick(Some(watch_id(&app, "Seiko")), false);
+    assert_eq!(app.message, None, "Pepsi's refusal isn't said over Seiko");
     assert!(app.running() && !app.bench.recording.quick_listen);
     assert_eq!(app.bench.take.watch, "Seiko");
     drop((app, _tx));

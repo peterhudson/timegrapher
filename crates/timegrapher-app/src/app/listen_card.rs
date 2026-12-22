@@ -1555,6 +1555,9 @@ impl TimegrapherApp {
         if let Some(why) = self.taken_why(id).filter(|_| heard) {
             return self.info_msg(why);
         }
+        if self.says_taken() {
+            self.message = None;
+        }
         // Its earlier hours gone with its take: nothing can be kept, so the
         // session isn't made the watch's either (Walter 7 on #2046).
         if self.refuse_hours_gone() {
