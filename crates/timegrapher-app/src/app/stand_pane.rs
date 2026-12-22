@@ -76,6 +76,7 @@ pub(crate) const HELP: &[&str] = &[
     "- While the stand turns, the drawing turns with it.",
     "- Where it is in words, and its two angles while it is still.",
     "- Details: what its two servos report. A value on blue has just changed.",
+    "- Only for a station with a servo stand: otherwise the pane is greyed.",
     "## Controls",
     "- Set Up… opens the stand's Set Up, as on its station's card.",
     "- On Drawing puts Details over the drawing, for a small pane: hover over a value for its \
@@ -85,7 +86,6 @@ pub(crate) const HELP: &[&str] = &[
     "- Copy Details copies them for a bug report.",
     "- Details, the “i”, shows them.",
     "- The Current Position card moves the stand. Esc stops every stand (E-STOP).",
-    "- Only for a station with a servo stand: otherwise the pane is greyed.",
 ];
 
 /// The words' column, points (Hugh 211 on #3347).
@@ -715,8 +715,9 @@ impl TimegrapherApp {
         let copied = (self.stands.details.copied_at).is_some_and(|t| now - t < COPIED_S);
         let ok = matches!(&self.stands.details.got, Some((Ok(_), _)));
         let (mut set_up, mut copy) = (false, false);
+        let help = HELP;
         let details = (&mut open, "Details: what the stand's two servos report");
-        theme::pane_toolbar_info(ui, title, HELP, details, |ui| {
+        theme::pane_toolbar_info(ui, title, help, details, |ui| {
             let hint = "Match the stand to its drawing again, or set it up afresh";
             set_up |= theme::tool_words_button(ui, SET_UP, hint, off.as_deref());
             theme::bar_gap(ui);
