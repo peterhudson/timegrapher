@@ -1073,6 +1073,8 @@ fn a_run_opened_behind_a_save_stops_the_take_resumed_meanwhile() {
     assert!(!h.app.run_down_reading());
     let _tx = queued_capture(&mut h.app, &h.base);
     h.release();
+    // An input opened again would stay opening, to be seen.
+    recording::opening::HOLD_OPEN.with(|h| h.set(true));
     h.app.run_after_save();
     assert!(h.app.run_down_reading(), "{:?}", h.app.message);
     assert!(!h.app.running() && !h.app.opening_input());
