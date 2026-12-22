@@ -308,9 +308,11 @@ fn a_take_picked_opens_or_shows_its_tab() {
 
     app.take_picked(TakePick::Watch(alpha.clone()));
     assert_eq!(app.watches_view.view, View::Watches);
-    assert_eq!(app.watches_view.watch_open.as_deref(), Some(alpha.as_str()));
+    // Station 2, on show, listens: only the page shows (#3489).
+    let page = |app: &TimegrapherApp| app.watches_view.shown();
+    assert_eq!(page(&app), watches_view::Picked::watch(alpha));
     app.take_picked(TakePick::Watch(String::new()));
-    assert!(app.watches_view.unsorted_open && app.watches_view.watch_open.is_none());
+    assert_eq!(page(&app), watches_view::Picked::UNSORTED);
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
 }
