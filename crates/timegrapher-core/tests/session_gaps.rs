@@ -73,6 +73,7 @@ fn log(beats: Vec<Beat>) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: beats.last().unwrap().time + 0.125,
         bph: 28_800,

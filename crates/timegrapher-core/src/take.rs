@@ -1123,6 +1123,11 @@ fn trimmed(log: &BeatLog, holes: &Cuts, from_s: f64, to_s: f64) -> BeatLog {
         w.start_s -= from_s;
         w.end_s -= from_s;
     }
+    l.other_rates.retain(|o| o.to_s > from_s && o.from_s < to_s);
+    for o in &mut l.other_rates {
+        o.from_s = (o.from_s - from_s).max(0.0);
+        o.to_s -= from_s;
+    }
     l.snippets.retain(|s| s.0 >= from_s && s.0 < to_s);
     for s in &mut l.snippets {
         s.0 -= from_s;
@@ -1650,13 +1655,16 @@ pub fn measure_opened(
     measurement.judge_lock(bph_set, &log);
     // Its sound is read again only where no watch was heard, a position's
     // over its whole stretch: its watch may start late, or be the second
-    // heard there (Norm 262 on #3518).
+    // heard there (Norm 262 on #3518). Not where the whole take's read
+    // named the rate ([`crate::other_rate`]).
+    let named = (measurement.caveats.iter())
+        .any(|c| matches!(c, crate::measure::Caveat::OtherRateHeard { .. }));
     let locked = || {
         let span = (settle_s, end_s);
         other_rate_heard(&files, span, &masked, &s.stream, |n| n != log.bph)
     };
     let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
-    let sound = kept.is_none();
+    let sound = kept.is_none() && !named;
     if let Some(n) = crate::stream::rate_heard_instead(entries, heard, sound, log.bph, locked) {
         measurement.heard_at_another_rate(n);
     }
@@ -1844,6 +1852,7 @@ mod tests {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -1962,6 +1971,7 @@ mod tests {
         BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s,
             bph: 28800,
@@ -2358,6 +2368,7 @@ mod tests {
         let kept = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -3043,6 +3054,7 @@ mod tests {
             let mut log = BeatLog {
                 lock_template_kept: false,
                 rate_guessed: false,
+                other_rates: Vec::new(),
                 sample_rate: 48_000,
                 duration_s: 120.0,
                 bph: 28_800,

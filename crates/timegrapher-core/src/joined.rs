@@ -100,6 +100,7 @@ fn empty_like(log: &BeatLog) -> BeatLog {
     BeatLog {
         lock_template_kept: log.lock_template_kept,
         rate_guessed: log.rate_guessed,
+        other_rates: Vec::new(),
         sample_rate: log.sample_rate,
         duration_s: 0.0,
         bph: log.bph,
@@ -307,6 +308,7 @@ mod tests {
         BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 200.0,
             bph: 18_000,

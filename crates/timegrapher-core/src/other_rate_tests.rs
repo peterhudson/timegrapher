@@ -1,0 +1,282 @@
+//! Two watches at different beat rates in one saved take (Norm's ruling on
+//! #3450, acceptance 3, 4, 6 and 7): the take is read at one rate, and the
+//! other watch's part is left out and named.
+
+use super::*;
+use crate::measure::Caveat;
+use crate::session::{Manifest, Measurement, RecordingEntry};
+use crate::synth::{generate, SynthConfig};
+use crate::take::EntrySettings;
+use crate::take_context::{Masks, TakeContext};
+
+const FS: u32 = 48_000;
+/// The first watch's rate, s/d, and amplitude, and the second's.
+const A: (f64, f64) = (43.0, 270.0);
+const B: (f64, f64) = (4.0, 245.0);
+/// Where the first ends and the second is put on, seconds.
+const A_TO: f64 = 45.0;
+const B_FROM: f64 = 65.0;
+
+/// `seconds` of a watch at `bph` and (rate, amplitude) `of`, 20 dB.
+fn watch(bph: u32, seconds: f64, of: (f64, f64), seed: u64) -> Vec<f32> {
+    let cfg = SynthConfig {
+        sample_rate: FS,
+        bph,
+        duration_s: seconds,
+        rate_s_per_day: of.0,
+        snr_db: 20.0,
+        seed,
+        ..Default::default()
+    };
+    generate(&cfg, |_| of.1, |_| 0.0).samples
+}
+
+/// `seconds` of an empty stand: a watch's take with its sounds silent.
+fn stand(seconds: f64) -> Vec<f32> {
+    let mut cfg = SynthConfig {
+        sample_rate: FS,
+        duration_s: seconds,
+        snr_db: 20.0,
+        seed: 9,
+        ..Default::default()
+    };
+    cfg.sounds.iter_mut().for_each(|s| s.gain = 0.0);
+    generate(&cfg, |_| 270.0, |_| 0.0).samples
+}
+
+/// The first watch for 45 s, 20 s of the empty stand, then the second for
+/// `b_s`.
+fn swapped((a, b): (u32, u32), b_s: f64) -> Vec<f32> {
+    let mut x = watch(a, A_TO, A, 1);
+    x.extend(stand(B_FROM - A_TO));
+    x.extend(watch(b, b_s, B, 2));
+    x
+}
+
+/// `sound` opened as a take of one recording read at `bph` (None: Auto),
+/// `masked` by hand, and its whole reading.
+fn read(
+    name: &str,
+    sound: Vec<f32>,
+    bph: Option<u32>,
+    masked: &[[f64; 2]],
+) -> (BeatLog, Measurement) {
+    let dir = std::env::temp_dir().join(format!("tg-other-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let audio = crate::audio::Audio {
+        sample_rate: FS,
+        samples: sound,
+    };
+    crate::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
+    let m = Manifest {
+        recordings: vec![RecordingEntry {
+            file: "take.wav".into(),
+            masked: masked.to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut settings = EntrySettings {
+        stream: StreamConfig::default(),
+        card_clock: false,
+        settle_s: None,
+    };
+    settings.stream.analysis.bph = bph;
+    let (ctx, log) = TakeContext::open(
+        &dir,
+        &m,
+        settings,
+        Masks::Cut,
+        |_| Ok(None),
+        |_| Ok(None),
+        |_, _| {},
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let whole = (0.0, log.duration_s);
+    let read =
+        crate::session::measure_from_lead(&log, None, &ctx.breaks, &ctx.masked, whole, &[], 0.0);
+    (log, read)
+}
+
+/// The other rates a reading names, with their seconds.
+fn named(m: &Measurement) -> Vec<(u32, f64, f64)> {
+    let other = |c: &Caveat| match *c {
+        Caveat::OtherRateHeard {
+            heard,
+            from_s,
+            to_s,
+        } => Some((heard, from_s, to_s)),
+        _ => None,
+    };
+    m.caveats.iter().filter_map(other).collect()
+}
+
+/// The figures of the watch `of`, and none but the part from `from` to
+/// `to` named, at `bph`.
+#[track_caller]
+fn reads(m: &Measurement, of: (f64, f64), bph: u32, (from, to): (f64, f64)) {
+    let (rate, amp) = (m.rate_s_per_day.unwrap(), m.amplitude_deg.unwrap());
+    assert!((rate - of.0).abs() < 0.5, "{rate}");
+    assert!((amp - of.1).abs() < 3.0, "{amp}");
+    let &[(heard, a, b)] = &named(m)[..] else {
+        panic!("{:?}", m.caveats);
+    };
+    assert_eq!(heard, bph);
+    assert!((a - from).abs() < 2.0 && (b - to).abs() < 2.0, "{a} to {b}");
+    // Left out as a mask is, but not said to be masked by hand.
+    assert!((m.masked_s - (b - a)).abs() < 1e-9, "{}", m.masked_s);
+    let hand = |c: &Caveat| matches!(c, Caveat::Masked { .. });
+    assert!(!m.caveats.iter().any(hand), "{:?}", m.caveats);
+}
+
+/// Acceptance 3 and 4: the take on Auto is the first watch's, and read at
+/// the second's rate it is the second's, the other named in each.
+fn each_named_in_the_others_reading((a, b): (u32, u32)) {
+    let sound = swapped((a, b), 60.0);
+    let name = format!("{a}-{b}");
+    let end = B_FROM + 60.0;
+    let (log, first) = read(&name, sound.clone(), None, &[]);
+    assert_eq!(log.bph, a);
+    reads(&first, A, b, (B_FROM, end));
+    // The beats found of the first watch's own 45 s.
+    let own = crate::session::measure(&log, None, 0.0, A_TO);
+    let expected = crate::beats::expected_beats(A_TO, a);
+    assert!(own.beats as f64 >= 0.95 * expected, "{}", own.beats);
+    // A reading inside the second's part: no figures, and never "no
+    // regular beat".
+    let inside = crate::session::measure(&log, None, 80.0, 110.0);
+    assert!(!inside.watch_heard && inside.rate_s_per_day.is_none());
+    assert_eq!(named(&inside).len(), 1);
+    assert_eq!(crate::measure::no_watch_reason_in(&inside.caveats), None);
+    let live = crate::live::LiveAnalyzer::from_log(log, Default::default());
+    let at = |t: f64| live.reading_at(t, 10.0);
+    assert!(at(40.0).rate_s_per_day.is_some() && at(40.0).other_rate().is_none());
+    let r = at(100.0);
+    assert_eq!((r.rate_s_per_day, r.amplitude_deg), (None, None));
+    let says = crate::measure::Wait::OtherRate {
+        heard: b,
+        read_at: a,
+    };
+    assert_eq!((r.no_beat(), r.other_rate()), (true, Some(says)));
+
+    let (log, second) = read(&name, sound, Some(b), &[]);
+    assert_eq!(log.bph, b);
+    reads(&second, B, a, (0.0, A_TO));
+}
+
+#[test]
+fn a_28800_take_names_the_21600_watch_in_it() {
+    each_named_in_the_others_reading((28_800, 21_600));
+}
+
+#[test]
+fn a_21600_take_names_the_28800_watch_in_it() {
+    each_named_in_the_others_reading((21_600, 28_800));
+}
+
+#[test]
+fn a_28800_take_names_the_18000_watch_in_it() {
+    each_named_in_the_others_reading((28_800, 18_000));
+}
+
+#[test]
+fn an_18000_take_names_the_28800_watch_in_it() {
+    each_named_in_the_others_reading((18_000, 28_800));
+}
+
+/// Put on with no pause, the second starts where the first ends.
+#[test]
+fn a_watch_put_on_at_once_is_named_from_its_first_beat() {
+    let mut x = watch(28_800, A_TO, A, 1);
+    x.extend(watch(21_600, 60.0, B, 2));
+    let (_, m) = read("at-once", x, None, &[]);
+    reads(&m, A, 21_600, (A_TO, A_TO + 60.0));
+}
+
+/// Acceptance 7: heard for 6 s, the second is not named and moves no
+/// figure of the first's.
+#[test]
+fn a_second_watch_heard_for_6_s_is_not_named_and_gives_no_figure() {
+    let (_, m) = read("short", swapped((28_800, 21_600), 6.0), None, &[]);
+    assert_eq!(named(&m), []);
+    let rate = m.rate_s_per_day.unwrap();
+    assert!((rate - A.0).abs() < 0.5, "{rate}");
+    assert!((m.amplitude_deg.unwrap() - A.1).abs() < 3.0);
+}
+
+/// Masked by hand, the second's part is masked, not named.
+#[test]
+fn a_second_watch_masked_by_hand_is_not_named() {
+    let sound = swapped((28_800, 21_600), 60.0);
+    let (_, m) = read("masked", sound, None, &[[60.0, 130.0]]);
+    assert_eq!(named(&m), []);
+    let hand = |c: &Caveat| matches!(c, Caveat::Masked { .. });
+    assert!(m.caveats.iter().any(hand), "{:?}", m.caveats);
+}
+
+/// Acceptance 6: nothing is named where one watch, or none, is heard.
+#[test]
+fn one_watch_alone_names_no_other() {
+    let mut emptied = watch(28_800, A_TO, A, 1);
+    emptied.extend(stand(60.0));
+    let mut dropout = watch(28_800, 60.0, A, 1);
+    dropout[25 * FS as usize..30 * FS as usize].copy_from_slice(&stand(5.0));
+    // One side 12 dB quieter: every second beat's sound turned down.
+    let mut lame = watch(28_800, 60.0, (0.0, 270.0), 1);
+    for (i, v) in lame.iter_mut().enumerate() {
+        if (i as f64 / f64::from(FS) / 0.125) as usize % 2 == 1 {
+            *v *= 0.25;
+        }
+    }
+    let stops = SynthConfig {
+        sample_rate: FS,
+        duration_s: 90.0,
+        rate_s_per_day: A.0,
+        snr_db: 20.0,
+        ..Default::default()
+    };
+    // Its amplitude falls to a stop at 60 s, then the stand.
+    let mut run_down = generate(&stops, |t| 270.0 - 3.0 * t, |_| 0.0).samples;
+    run_down.truncate(60 * FS as usize);
+    run_down.extend(stand(60.0));
+    let alone = [
+        ("emptied", emptied),
+        ("dropout", dropout),
+        ("lame", lame),
+        ("run-down", run_down),
+        ("stand", stand(60.0)),
+    ];
+    for (name, sound) in alone {
+        for bph in [None, Some(28_800)] {
+            let (log, m) = read(name, sound.clone(), bph, &[]);
+            assert_eq!((log.other_rates, named(&m)), (vec![], vec![]), "{name}");
+        }
+    }
+}
+
+/// Set to a rate no watch in it beats at, the take names no part: the set
+/// rate is said to disagree with it whole.
+#[test]
+fn a_rate_no_watch_beats_at_names_no_part() {
+    let (log, _) = read("set", watch(21_600, 60.0, B, 2), Some(28_800), &[]);
+    assert_eq!(log.other_rates, []);
+}
+
+/// `analyze` reads the sound of a recording as its opened take reads: the
+/// same watch, the other named and out of the beats expected.
+#[test]
+fn analyze_names_the_other_watch_too() {
+    let audio = crate::audio::Audio {
+        sample_rate: FS,
+        samples: swapped((28_800, 21_600), 60.0),
+    };
+    let s = crate::analysis::analyze(&audio, &Default::default()).summary;
+    assert!((s.rate_s_per_day.unwrap() - A.0).abs() < 0.5, "{s:?}");
+    assert!((s.amplitude_deg.unwrap() - A.1).abs() < 3.0, "{s:?}");
+    let named = |c: &&Caveat| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. });
+    assert_eq!(s.caveats.iter().filter(named).count(), 1, "{:?}", s.caveats);
+    let held = crate::beats::expected_beats(B_FROM, 28_800);
+    let expected = s.beats_found as f64 / s.beats_found_fraction;
+    assert!((expected / held - 1.0).abs() < 0.02, "{expected} of {held}");
+}

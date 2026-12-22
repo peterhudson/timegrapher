@@ -259,7 +259,8 @@ fn a_position_at_another_rate_names_the_rate_heard() {
         );
         assert!(
             cu.caveats
-                .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+                .iter()
+                .any(|c| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. })),
             "{snr_db} dB: {:?}",
             cu.caveats
         );

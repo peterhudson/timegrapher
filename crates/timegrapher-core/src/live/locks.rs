@@ -159,6 +159,7 @@ impl LiveAnalyzer {
     /// The stretches heard at another beat rate than the latest lock's,
     /// start and end in seconds: another watch's, which whatever reads all
     /// that is heard at one rate leaves out as a mask is (Norm on #3450).
+    /// An opened take's log names its own ([`Self::log_other_rates`]).
     pub fn other_rate_spans(&self) -> Vec<(f64, f64)> {
         let mut stretches = self.rate_stretches();
         let Some((.., held)) = stretches.pop() else {

@@ -28,6 +28,7 @@ fn whole_take_beat_error_keeps_its_size_across_a_turn() {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 120.0,
             bph: 28_800,

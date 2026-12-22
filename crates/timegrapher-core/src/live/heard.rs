@@ -90,6 +90,15 @@ impl LiveAnalyzer {
         if self.lock_off_standard(end_s) {
             r.read_off_standard();
         }
+        // Inside an opened take's other watch no beat is read at the
+        // take's rate: that watch's rate is named, never "no regular beat"
+        // (Norm on #3450).
+        let other = |o: &&crate::other_rate::OtherRate| o.from_s <= end_s && end_s <= o.to_s;
+        if let Some(o) = self.log_other_rates.iter().find(other) {
+            (r.watch_heard, r.listening) = (false, None);
+            (r.caveats).retain(|c| !matches!(c, Caveat::NoWatch { .. }));
+            measure::add(&mut r.caveats, (*o).into());
+        }
         r
     }
 

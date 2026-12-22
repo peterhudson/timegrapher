@@ -1819,6 +1819,7 @@ mod tests {
         crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 5.0 + run_s + after_s,
             bph: 18_000,
@@ -2225,6 +2226,7 @@ mod tests {
         let log = crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 5400.0,
             bph: 28_800,
@@ -2257,6 +2259,7 @@ mod tests {
         crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s,
             bph: 28_800,

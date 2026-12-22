@@ -907,6 +907,7 @@ fn the_live_hours_match_a_fresh_read_after_each_refresh() {
     let log = |duration_s: f64| BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s,
         bph: 28_800,
@@ -981,6 +982,7 @@ fn long_log(run_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: run_s + 60.0,
         bph: 3600,

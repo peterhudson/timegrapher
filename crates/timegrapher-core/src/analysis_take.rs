@@ -908,6 +908,7 @@ pub(crate) fn stored_from(
     let log = BeatLog {
         lock_template_kept: header.lock_template_kept,
         rate_guessed: header.rate_guessed,
+        other_rates: Vec::new(),
         sample_rate: header.sample_rate,
         duration_s: header.duration_s,
         bph: header.bph,
