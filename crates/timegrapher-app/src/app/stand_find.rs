@@ -17,6 +17,7 @@
 
 use super::input_meter::InputMeter;
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use timegrapher_core::stand::find::Detail;
@@ -25,7 +26,14 @@ use timegrapher_core::stand::pairing::StandId;
 
 /// Which of the microphones (input ids, in order) hears a stand: core's
 /// [`find_run::find_stand`], another in tests. It keeps each
-/// microphone's level on its meter in [`Peaks`] as it hears.
+/// microphone's level on its meter in [`Peaks`] as it hears, and ends
+/// once the flag is set (the E-STOP).
+type Finding = dyn Fn(&StandId, &[String], &Peaks, &Arc<AtomicBool>) -> Result<Answer, FindFault>
+    + Send
+    + Sync;
+
+/// A test's own [`Finding`], which hears no stop.
+#[cfg(test)]
 pub(super) type Finder = fn(&StandId, &[String], &Peaks) -> Result<Answer, FindFault>;
 
 /// Each microphone's meter while Find listens, in the order Find listens
@@ -33,8 +41,13 @@ pub(super) type Finder = fn(&StandId, &[String], &Peaks) -> Result<Answer, FindF
 pub(super) type Peaks = Arc<Mutex<Vec<InputMeter>>>;
 
 /// Core's Find on this computer's microphones.
-fn find_stand(id: &StandId, mics: &[String], peaks: &Peaks) -> Result<Answer, FindFault> {
-    find_stand_with(id, mics, peaks, |m| {
+fn find_stand(
+    id: &StandId,
+    mics: &[String],
+    peaks: &Peaks,
+    stop: &Arc<AtomicBool>,
+) -> Result<Answer, FindFault> {
+    find_stand_with(id, mics, peaks, stop, |m| {
         recording::inputs::open_input(Some(m), None)
     })
 }
@@ -46,10 +59,11 @@ pub(super) fn find_stand_with(
     id: &StandId,
     mics: &[String],
     peaks: &Peaks,
+    stop: &Arc<AtomicBool>,
     open: impl Fn(&str) -> Result<capture::Capture, String>,
 ) -> Result<Answer, FindFault> {
     let refs: Vec<&str> = mics.iter().map(String::as_str).collect();
-    find_run::find_stand(id, &refs, |m| {
+    find_run::find_stand(id, &refs, stop, |m| {
         let k = mics.iter().position(|x| x == m).unwrap_or(usize::MAX);
         Ok(metered(open(m)?, peaks.clone(), k))
     })
@@ -117,14 +131,14 @@ pub(super) enum Heard {
 
 /// Find: running, and the stand it is moving.
 pub(crate) struct Finds {
-    finder: Finder,
+    finder: Arc<Finding>,
     running: Option<Running>,
 }
 
 impl Default for Finds {
     fn default() -> Finds {
         Finds {
-            finder: find_stand,
+            finder: Arc::new(find_stand),
             running: None,
         }
     }
@@ -142,6 +156,8 @@ struct Running {
     names: Vec<String>,
     peaks: Peaks,
     got: Vec<Option<Result<Answer, FindFault>>>,
+    /// Set by the E-STOP: the stand moving stops, and no other moves.
+    stop: Arc<AtomicBool>,
 }
 
 impl Finds {
@@ -162,6 +178,7 @@ impl Finds {
             names: Vec::new(),
             peaks: Peaks::default(),
             got: Vec::new(),
+            stop: Default::default(),
         };
         Finds {
             running: Some(running),
@@ -169,9 +186,24 @@ impl Finds {
         }
     }
 
-    /// The stand Find is moving now, if it is running.
+    /// The E-STOP (#3417): the stand Find is moving stops where it is,
+    /// torque off, and no other moves. That stand, if Find was running.
+    pub(super) fn e_stop(&mut self) -> Option<StandId> {
+        let moving = self.moving().cloned();
+        if let Some(run) = &self.running {
+            run.stop.store(true, Ordering::SeqCst);
+        }
+        moving
+    }
+
+    /// Whether the E-STOP stopped the Find still ending.
+    pub(super) fn stopping(&self) -> bool {
+        (self.running.as_ref()).is_some_and(|r| r.stop.load(Ordering::SeqCst))
+    }
+
+    /// The stand Find is moving now, if it is running and not stopped.
     pub(super) fn moving(&self) -> Option<&StandId> {
-        let run = self.running.as_ref()?;
+        let run = self.running.as_ref().filter(|_| !self.stopping())?;
         let k = run.got.iter().take_while(|g| g.is_some()).count();
         run.stands.get(k)
     }
@@ -201,10 +233,24 @@ impl Finds {
         k.and_then(|k| run.got.get(k)).is_some_and(Option::is_some)
     }
 
+    /// A test's own Find, which the E-STOP can stop.
+    #[cfg(test)]
+    pub(super) fn stoppable(
+        finder: impl Fn(&StandId, &[String], &Peaks, &Arc<AtomicBool>) -> Result<Answer, FindFault>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Finds {
+        Finds {
+            finder: Arc::new(finder),
+            running: None,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn with(finder: Finder) -> Finds {
         Finds {
-            finder,
+            finder: Arc::new(move |id, mics, peaks, _| finder(id, mics, peaks)),
             running: None,
         }
     }
@@ -260,7 +306,9 @@ impl TimegrapherApp {
             ids.join(", ")
         ));
         let (tx, rx) = mpsc::channel();
-        let finder = self.stands.find.finder;
+        let finder = Arc::clone(&self.stands.find.finder);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
         let asked = stands.clone();
         let heard_on = ids.clone();
         let peaks: Peaks = Arc::new(Mutex::new(
@@ -269,7 +317,9 @@ impl TimegrapherApp {
         let peaks2 = peaks.clone();
         std::thread::spawn(move || {
             for (k, id) in asked.iter().enumerate() {
-                if tx.send((k, finder(id, &heard_on, &peaks2))).is_err() {
+                if stopped.load(Ordering::SeqCst)
+                    || (tx.send((k, finder(id, &heard_on, &peaks2, &stopped)))).is_err()
+                {
                     return;
                 }
             }
@@ -282,12 +332,13 @@ impl TimegrapherApp {
             ids,
             names,
             peaks,
+            stop,
         });
     }
 
     /// Take in each stand's answer as it comes; once every stand has
     /// answered, or the thread ended, give the answers to the pairing
-    /// screen.
+    /// screen; none of them where the E-STOP stopped it (#3417).
     pub(super) fn poll_find(&mut self, ctx: &egui::Context) {
         let Some(run) = &mut self.stands.find.running else {
             return;
@@ -306,7 +357,11 @@ impl TimegrapherApp {
                 Err(TryRecvError::Disconnected) => break,
             }
         }
+        let stopped = self.stands.find.stopping();
         if let Some(run) = self.stands.find.running.take() {
+            if stopped {
+                return self.pairing_stopped();
+            }
             let heard = self.found_microphones(&run);
             for (id, (h, left_out)) in run.stands.iter().zip(heard) {
                 self.pairing_heard_without(id, h, left_out);

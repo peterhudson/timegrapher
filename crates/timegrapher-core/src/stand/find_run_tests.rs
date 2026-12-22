@@ -441,7 +441,9 @@ fn a_microphone_that_wont_open_is_left_out() {
         f => panic!("{f:?}"),
     }
     let id = StandId::new(crate::stand::port::ControllerKey::Sim(1), 1, 2);
-    let got = find_stand(&id, &["a", "b"], |m| Err(format!("{m} is busy")));
+    let got = find_stand(&id, &["a", "b"], &Default::default(), |m| {
+        Err(format!("{m} is busy"))
+    });
     assert_eq!(
         got,
         Err(FindFault::Listen {

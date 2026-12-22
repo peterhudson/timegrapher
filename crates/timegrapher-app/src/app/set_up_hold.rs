@@ -50,6 +50,15 @@ impl TimegrapherApp {
         (self.stands.hold.as_ref()).is_some_and(|h| h.station == i)
     }
 
+    /// The E-STOP while Set Up waits for a stand to be lent: it doesn't
+    /// open, so it moves nothing after (#3416). All Clear takes a stand
+    /// already lent back.
+    pub(super) fn e_stop_set_up_opening(&mut self) {
+        if (self.stands.hold.as_ref()).is_some_and(|h| h.opening.is_some()) {
+            self.stands.hold = None;
+        }
+    }
+
     /// Whether Set Up on station `i` holds its stand: its station listens,
     /// or the E-STOP holds the stand, which a test may hold open.
     pub(super) fn set_up_must_hold(&self, i: usize) -> bool {
@@ -67,7 +76,7 @@ impl TimegrapherApp {
     }
 
     /// The bench listening for station `i`, by its place in tab order.
-    fn bench_index_of(&mut self, i: usize) -> Option<usize> {
+    pub(super) fn bench_index_of(&mut self, i: usize) -> Option<usize> {
         (0..self.bench_count())
             .find(|&b| self.with_bench(b, |a| a.bench.listens_for(i)) == Some(true))
     }

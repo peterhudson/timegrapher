@@ -1322,6 +1322,11 @@ impl TimegrapherApp {
 
     /// Why Start Test can't start the test set up, if it can't.
     pub(super) fn start_test_why_not(&self) -> Option<String> {
+        // Held by the E-STOP: nothing is measured or turned before All
+        // Clear, as for a position picked (#3458).
+        if (self.shown_station()).is_some_and(|i| self.e_stop_holds(i)) {
+            return Some(stand_row::HELD_FIRST.into());
+        }
         // A take still being read to compare with: Start waits for its
         // result, never taking the one it replaces (#2411).
         if let Some(r) = self

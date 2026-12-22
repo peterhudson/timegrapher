@@ -212,17 +212,27 @@ and reads **Copied** for 1.5 s. An open Details wider than the 300 pt
 column widens it, and the drawing beside it gives way.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
-torque off, and holds it: no move starts until All Clear. Each held stand
-is read back. Takes keep recording; what is heard from the stop until All
+torque off, and holds it: no move starts until All Clear. It stops every
+stand the app has open, whatever its station's Stand menu says now, on
+every tab, before anything is logged or written (#3416), and Find Pairs,
+which pairs nothing it heard (#3417). While any stand is held, Find
+Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
+greyed, saying why, and so is Start Test on a held station (#3458); a
+Stand menu is greyed too while a test, plan or turn has its stand. Each
+held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
 E-STOP**.
 The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
 and a held station's card says **Held by E-STOP**, its buttons replaced
 by a red **All Clear…**; either opens **All Clear**: a row per held
-station, ticked, with where its stand is and what resumes. A stand that
-couldn't be read back is **Not known**, can't be ticked, and offers
-**Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's
+station, ticked, with where its stand is and what resumes. Until its
+stand is read back since the last press, a row says **Reading where it
+stopped…** and can't be ticked (#3419). A stand that couldn't be read
+back is **Not known**, can't be ticked, and offers **Set Up…**; one whose
+controller isn't plugged in is **Not connected**, and Resume lets it go;
+the ports are listed every 2 s while one can't be read, and a stand
+plugged in again is read again (#3444). **Resume N Stands** (Return) finishes each ticked stand's
 interrupted turn, asking first whether it matches its drawing where the
 app lost track of it. A test or cycled visit held part way settles for
 its own Settle, then measures the time it had left: the held stretch, to
@@ -236,7 +246,7 @@ due while held starts once the settle after All Clear is over. A
 Cycle's other Untils are judged only on what is heard outside the held
 stretch. If the watch stops while held, the step ends at the stop heard
 and the plan ends, as at any time; the stand stays held. With no stand
-paired, Esc does nothing. With a take
+paired and none open, Esc stops only a Find Pairs under way. With a take
 opened from Watches or a folder, and during a test not yet ended (stopped
 too) or a Power Reserve Test, the picker only shows the position, the
 take's latest or the one the test set: an opened take's positions can't

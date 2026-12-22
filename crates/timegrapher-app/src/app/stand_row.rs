@@ -93,6 +93,9 @@ impl Default for Stands {
 /// Why a stand the E-STOP holds can't be moved or set up (#3293).
 pub(super) const HELD_FIRST: &str = "Held by E-STOP: All Clear first";
 
+/// Why a station's Stand menu can't be changed while its stand is in use.
+const IN_USE: &str = "In use: stop the test or plan, or wait for the stand to stop turning";
+
 /// The width of the Stand menu.
 const STAND_MENU_W: f32 = 200.0;
 
@@ -298,9 +301,12 @@ impl TimegrapherApp {
     }
 
     /// Why a look can't start now, if it can't: one look at a time, and
-    /// none while a stand moves (its port is open).
+    /// none while a stand moves (its port is open), nor while the E-STOP
+    /// holds one, as Find moves stands (#3417).
     pub(super) fn look_refused(&self) -> Refusal {
-        if self.stands.finding.is_some() {
+        if self.e_stop.is_some() {
+            Some(HELD_FIRST.into())
+        } else if self.stands.finding.is_some() {
             Some("Looking for stands now".into())
         } else if let Some(w) = self.card_turning_words() {
             Some(w.into())
@@ -308,6 +314,22 @@ impl TimegrapherApp {
             Some("Wait for Set Up to close".into())
         } else if self.stands.find.running() {
             Some("Wait for Find to finish".into())
+        } else {
+            None
+        }
+    }
+
+    /// Why station `i`'s Stand menu can't be changed now, if it can't: the
+    /// E-STOP holds a stand, or a test, plan or turn has this one (#3416).
+    pub(super) fn stand_pick_refused(&mut self, i: usize) -> Refusal {
+        let in_use = |a: &mut Self| {
+            let b = a.bench_index_of(i)?;
+            a.with_bench(b, |a| !a.bench_stands().is_empty())
+        };
+        if self.e_stop.is_some() {
+            Some(HELD_FIRST.into())
+        } else if self.set_up_holds(i) || in_use(self) == Some(true) {
+            Some(IN_USE.into())
         } else {
             None
         }
@@ -352,15 +374,17 @@ impl TimegrapherApp {
         let label = self.stand_label(i);
         let mut pick = self.stations[i].stand.clone();
         let set_up_off = self.set_up_refused(i);
+        let pick_off = self.stand_pick_refused(i);
         let names = self.position_names;
         let mut set_up = None;
         g.row_under("Stand", caption, STAND_HINT, |ui| {
             ui.horizontal(|ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                egui::ComboBox::from_id_salt(("stand", i))
-                    .selected_text(&label)
-                    .width(STAND_MENU_W)
-                    .show_ui(ui, |ui| {
+                ui.add_enabled_ui(pick_off.is_none(), |ui| {
+                    let menu = egui::ComboBox::from_id_salt(("stand", i))
+                        .selected_text(&label)
+                        .width(STAND_MENU_W);
+                    let menu = menu.show_ui(ui, |ui| {
                         ui.selectable_value(&mut pick, None, "No Stand");
                         for (s, named, held) in &choices {
                             let r = ui.add_enabled_ui(held.is_none(), |ui| {
@@ -373,9 +397,10 @@ impl TimegrapherApp {
                                 None => r.inner.on_hover_text(&s.detail),
                             };
                         }
-                    })
-                    .response
-                    .on_hover_text(STAND_HINT);
+                    });
+                    (menu.response.on_hover_text(STAND_HINT))
+                        .on_disabled_hover_text(pick_off.as_deref().unwrap_or(STAND_HINT));
+                });
                 let hint = set_up_hint(&timegrapher_core::stand::setup::rest_name(names));
                 if ui
                     .add_enabled(set_up_off.is_none(), egui::Button::new("Set Up…"))
@@ -387,7 +412,7 @@ impl TimegrapherApp {
                 }
             });
         });
-        if pick != self.stations[i].stand {
+        if pick != self.stations[i].stand && pick_off.is_none() {
             applog::info(&format!(
                 "{}: stand {}",
                 self.station_title(i),

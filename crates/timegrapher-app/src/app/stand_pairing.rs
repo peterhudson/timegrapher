@@ -48,6 +48,8 @@ pub(crate) struct Pairing {
     checks: Vec<StandId>,
     /// One tile for each stand to pair, once the look has found them.
     pub(super) tiles: Vec<Tile>,
+    /// The E-STOP stopped the last Find: said until the next.
+    stopped: bool,
     /// The stands Pair and Set Up still has to set up, in turn.
     set_up_next: Vec<StandId>,
     /// The microphones as the settings kept them, while no Check or sure
@@ -84,6 +86,7 @@ impl Default for Pairing {
             asked: false,
             checks: Vec::new(),
             tiles: Vec::new(),
+            stopped: false,
             set_up_next: Vec::new(),
             read_mics: Vec::new(),
         }
@@ -163,6 +166,10 @@ const PAIR_SET_UP_HINT: &str =
 const PICK_HINT: &str =
     "Keep the stands heard, then pick this stand's station by hand in Settings › Stations";
 const NO_MIC: &str = "No free microphone to listen on. Plug one in, or stop a watch's take.";
+/// Under the question once the E-STOP stopped Find Pairs.
+const STOPPED: &str = "The E-STOP stopped Find Pairs. Nothing was paired.";
+/// Under the question while the E-STOP holds a stand.
+const HELD: &str = "Held by E-STOP: click Not Now, then All Clear…, before Find Pairs.";
 
 impl TimegrapherApp {
     /// List the ports every [`LIST_EVERY_S`], and open the pairing screen
@@ -303,6 +310,7 @@ impl TimegrapherApp {
         let p = &mut self.stands.pairing;
         p.open = true;
         p.checks = checks;
+        p.stopped = false;
         p.tiles.clear();
         self.relist_inputs();
         self.look_for_stands();
@@ -351,7 +359,11 @@ impl TimegrapherApp {
     }
 
     /// Find Pairs, Wiggle Again: Find moves the stands of tiles `which`.
+    /// None while the E-STOP holds a stand (#3417).
     pub(super) fn find_pairs(&mut self, which: &[usize]) {
+        if self.e_stop.is_some() {
+            return;
+        }
         let tiles = &self.stands.pairing.tiles;
         let stands: Vec<StandId> = which
             .iter()
@@ -369,6 +381,7 @@ impl TimegrapherApp {
                 self.stop_listening_for(i);
             }
         }
+        self.stands.pairing.stopped = false;
         for &k in which {
             self.stands.pairing.tiles[k].state = State::Finding;
             self.stands.pairing.tiles[k].left_out.clear();
@@ -439,6 +452,18 @@ impl TimegrapherApp {
         if let Some(t) = (self.stands.pairing.tiles.iter_mut()).find(|t| t.id == *id) {
             t.state = State::Heard(heard);
             t.left_out = left_out;
+        }
+    }
+
+    /// The E-STOP stopped Find (#3417): nothing it heard is kept, and its
+    /// stands wait for Find Pairs again.
+    pub(super) fn pairing_stopped(&mut self) {
+        applog::info("find: stopped by the E-STOP");
+        self.stands.pairing.stopped = true;
+        for t in &mut self.stands.pairing.tiles {
+            if t.state == State::Finding {
+                t.state = State::Ready;
+            }
         }
     }
 
@@ -576,6 +601,16 @@ impl TimegrapherApp {
         }
     }
 
+    /// The line under the question: why Find Pairs is greyed, `no_mic` if
+    /// none is free, or that the E-STOP stopped it.
+    fn find_line(&self, no_mic: bool) -> Option<&'static str> {
+        match (self.e_stop.is_some(), no_mic) {
+            (true, _) => Some(HELD),
+            (false, true) => Some(NO_MIC),
+            (false, false) => self.stands.pairing.stopped.then_some(STOPPED),
+        }
+    }
+
     /// The screen's page, `w` wide: what the person pressed, if anything.
     fn pairing_page(&mut self, ui: &mut egui::Ui, w: f32) -> Option<Act> {
         let pal = *theme::pal(ui);
@@ -602,7 +637,10 @@ impl TimegrapherApp {
         let headline = |ui: &mut egui::Ui, words: &str| {
             ui.label(RichText::new(words).size(17.0));
         };
-        if finding {
+        let held = self.e_stop.as_ref().map(|_| stand_row::HELD_FIRST);
+        if self.stands.find.stopping() {
+            headline(ui, "Stopping…");
+        } else if finding {
             headline(ui, "Finding which microphone hears each stand…");
             let sub = "One stand wiggles at a time while every free microphone listens.";
             ui.label(RichText::new(sub).size(13.0).color(pal.text_secondary));
@@ -618,16 +656,16 @@ impl TimegrapherApp {
             ui.horizontal(|ui| {
                 headline(ui, &ask);
                 if ui
-                    .add_enabled(!no_mic, theme::primary(ui, "Find Pairs"))
+                    .add_enabled(!no_mic && held.is_none(), theme::primary(ui, "Find Pairs"))
                     .on_hover_text(FIND_PAIRS_HINT)
-                    .on_disabled_hover_text(NO_MIC)
+                    .on_disabled_hover_text(held.unwrap_or(NO_MIC))
                     .clicked()
                 {
                     act = Some(Act::FindPairs(ready.clone()));
                 }
             });
-            if no_mic {
-                ui.label(RichText::new(NO_MIC).size(13.0).color(pal.text_secondary));
+            if let Some(line) = self.find_line(no_mic) {
+                ui.label(RichText::new(line).size(13.0).color(pal.text_secondary));
             }
         }
         let grid_h = ui.available_height() - 60.0;
@@ -653,10 +691,11 @@ impl TimegrapherApp {
                         .color(pal.text_secondary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can = heard > 0 && !finding;
+                    let can = heard > 0 && !finding && held.is_none();
                     if ui
                         .add_enabled(can, theme::primary(ui, "Pair and Set Up"))
                         .on_hover_text(PAIR_SET_UP_HINT)
+                        .on_disabled_hover_text(held.unwrap_or(PAIR_SET_UP_HINT))
                         .clicked()
                     {
                         act = Some(Act::Pair { set_up: true });
@@ -664,6 +703,7 @@ impl TimegrapherApp {
                     if ui
                         .add_enabled(can, theme::secondary(ui, "Pair Only"))
                         .on_hover_text(PAIR_HINT)
+                        .on_disabled_hover_text(held.unwrap_or(PAIR_HINT))
                         .clicked()
                     {
                         act = Some(Act::Pair { set_up: false });
@@ -786,6 +826,7 @@ impl TimegrapherApp {
                     .on_hover_text(why);
             }
         };
+        let held = self.e_stop.as_ref().map(|_| stand_row::HELD_FIRST);
         let mut act = None;
         match &t.state {
             State::Ready => match t.check {
@@ -799,6 +840,7 @@ impl TimegrapherApp {
                 }
                 None => quiet(ui, "Not paired yet."),
             },
+            State::Finding if self.stands.find.stopping() => quiet(ui, "Stopped"),
             State::Finding if moving => quiet(ui, "Wiggling…"),
             State::Finding if self.stands.find.answered(&t.id) => quiet(ui, "Wiggled"),
             State::Finding => quiet(ui, "Waiting"),
@@ -807,7 +849,11 @@ impl TimegrapherApp {
                     super::stations::mark(ui, self.station_mark(*i));
                     quiet(ui, &format!("{} is listening.", self.station_title(*i)));
                 });
-                if ui.add(theme::secondary(ui, "Stop and Find")).clicked() {
+                if ui
+                    .add_enabled(held.is_none(), theme::secondary(ui, "Stop and Find"))
+                    .on_disabled_hover_text(held.unwrap_or_default())
+                    .clicked()
+                {
                     act = Some(Act::StopAndFind(*i, k));
                 }
             }
@@ -842,18 +888,19 @@ impl TimegrapherApp {
                     left_out(ui);
                 }
                 ui.horizontal(|ui| {
-                    let can = !self.pairing_mics().is_empty();
+                    let can = held.is_none() && !self.pairing_mics().is_empty();
                     if ui
                         .add_enabled(can, theme::secondary(ui, "Wiggle Again"))
                         .on_hover_text(FIND_PAIRS_HINT)
-                        .on_disabled_hover_text(NO_MIC)
+                        .on_disabled_hover_text(held.unwrap_or(NO_MIC))
                         .clicked()
                     {
                         act = Some(Act::FindPairs(vec![k]));
                     }
                     if ui
-                        .add(theme::secondary(ui, "Pick by Hand"))
+                        .add_enabled(held.is_none(), theme::secondary(ui, "Pick by Hand"))
                         .on_hover_text(PICK_HINT)
+                        .on_disabled_hover_text(held.unwrap_or(PICK_HINT))
                         .clicked()
                     {
                         act = Some(Act::PickByHand);

@@ -13,8 +13,10 @@ in a test is in [chapter 20](20-positions-test.md#on-a-motorised-stand),
 [chapter 20b](20b-dynamic-poise-test.md#on-a-motorised-stand) and
 [chapter 20d](20d-test-plans.md).
 
-**Not yet:** a stand is paired with its microphone by menus. The app
-doesn't yet find which microphone hears which stand.
+**Find Stands**, in **Settings > Stations**, finds the stands, and its
+**Find Pairs** finds which microphone hears which: it wiggles one stand
+at a time while the free microphones listen, and pairs nothing until you
+press **Pair Only** or **Pair and Set Up**.
 
 ## The Words
 
@@ -256,8 +258,20 @@ then measures the time it had left, so it still gets its whole time.
 In a test plan, a Cycle **for a time…** gets the held time back too. A
 time counted from Start Plan doesn't move: a Cycle **until hours after
 winding…** that falls due while held ends at All Clear, and a 24 Hours
-After step starts once the stand has settled after it. A stand the app couldn't read back says **Not known**:
-open **Set Up…** for it first.
+After step starts once the stand has settled after it.
+
+A row can be ticked once the app has read back where its stand stopped:
+
+| The row says | What it means | What to do |
+| --- | --- | --- |
+| **Reading where it stopped…** | The app is reading the stand's servos. | Wait a moment. |
+| **Not known** | The stand couldn't be read back. | Open **Set Up…** first. |
+| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or **Resume** to go on listening without it. |
+
+Esc also stops **Find Pairs**: the stand wiggling stops, no other stand
+moves, and nothing is paired. While any stand is held, Find Pairs, a
+station's **Stand** menu, Start Test on that station and Remove Station
+wait for All Clear.
 
 ## Why the Stand Never Turns a Full Turn
 

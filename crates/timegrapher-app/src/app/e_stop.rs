@@ -29,7 +29,7 @@ use super::stand_turn::{HeldAt, TestStand};
 use super::*;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use timegrapher_core::plan;
-use timegrapher_core::stand::pairing::StandId;
+use timegrapher_core::stand::pairing::{self, StandId};
 
 /// The held station's Current Position card, under its name, and the
 /// Stand pane's state line.
@@ -49,6 +49,12 @@ pub(crate) const FREE: &str = "Free listen: nothing to resume";
 pub(crate) const NOT_KNOWN: &str = "Not known";
 /// The sheet's buttons.
 pub(crate) const KEEP_ALL: &str = "Keep All Held";
+/// A row whose stand is being read back: it can't be ticked yet.
+pub(crate) const READING: &str = "Reading where it stopped…";
+/// Where a stand is that isn't plugged in, and what Resume does then.
+pub(crate) const NOT_CONNECTED: &str = "Not connected";
+pub(crate) const LET_GO: &str =
+    "It can't turn. Plug it in, or Resume to go on listening without it.";
 /// Set Up, on a row whose stand isn't known.
 pub(crate) const SET_UP: &str = "Set Up…";
 
@@ -82,6 +88,11 @@ pub(crate) fn resume_button(n: usize) -> String {
 /// words.
 pub(crate) fn unknown_line(why: &str) -> String {
     format!("The stand couldn't be read back ({why}). Set Up first")
+}
+
+/// Where a stand is that has yet to make its first turn, to `to`.
+pub(crate) fn not_yet_at(to: &str) -> String {
+    format!("Not yet at {to}")
 }
 
 /// Where a stand stopped part way: "Between 6 Down and 9 Down".
@@ -121,6 +132,9 @@ pub(crate) struct EStop {
     /// Set Up was open last frame: as it closes, each stand not known is
     /// read back again (Walter 253 on #3289).
     set_up_open: bool,
+    /// When the ports were last listed for a stand that couldn't be read
+    /// (#3444): every [`pairing::LIST_EVERY_S`].
+    listed: Option<Instant>,
 }
 
 /// A held station on the All Clear sheet.
@@ -131,12 +145,55 @@ pub(crate) struct Row {
     /// Its stand read back where it stopped, when nothing of a test's
     /// held it open: under way, or done (`Err` with why it couldn't be).
     read: Option<Read>,
+    /// Its stand's controller isn't plugged in: it can't turn, so it can
+    /// be let go (#3444). None until a read of it fails.
+    unplugged: Option<bool>,
+}
+
+impl Row {
+    fn new(station: usize) -> Row {
+        Row {
+            station,
+            tick: true,
+            read: None,
+            unplugged: None,
+        }
+    }
 }
 
 /// A stand's read-back when no test had it open.
 enum Read {
     Reading(Receiver<Result<(), String>>),
+    /// Under way when the E-STOP was pressed again: its answer isn't
+    /// taken, and the stand is read afresh once it ends, as its port
+    /// opens for one at a time (#3419).
+    Stale(Receiver<Result<(), String>>),
     Done(Result<(), String>),
+}
+
+impl Read {
+    /// Take in the answer, if it has come; none to be read afresh.
+    fn follow(self) -> Option<Read> {
+        let (rx, stale) = match &self {
+            Read::Reading(rx) => (rx, false),
+            Read::Stale(rx) => (rx, true),
+            Read::Done(_) => return Some(self),
+        };
+        let done = match rx.try_recv() {
+            Ok(done) => done,
+            Err(TryRecvError::Empty) => return Some(self),
+            Err(TryRecvError::Disconnected) => Err("it stopped answering".into()),
+        };
+        (!stale).then_some(Read::Done(done))
+    }
+
+    /// This read once the E-STOP is pressed again.
+    fn again(self) -> Option<Read> {
+        match self {
+            Read::Reading(rx) | Read::Stale(rx) => Some(Read::Stale(rx)),
+            Read::Done(_) => None,
+        }
+    }
 }
 
 /// What a row says, worked out from what the station's bench does.
@@ -149,8 +206,36 @@ pub(crate) struct RowWords {
     pub(crate) at: String,
     /// What resumes, or the red line when the stand isn't known.
     pub(crate) resumes: String,
-    /// False when the stand isn't known: it can't be ticked.
+    /// False when the stand isn't known: it can't be ticked, unless it
+    /// isn't plugged in.
     pub(crate) known: bool,
+    /// Its read-back is under way (#3419).
+    pub(crate) reading: bool,
+    /// It isn't known and isn't plugged in (#3444).
+    pub(crate) unplugged: bool,
+}
+
+impl RowWords {
+    /// Whether the row can be ticked: its stand was read back, or can't
+    /// turn as it isn't plugged in.
+    fn can_go(&self) -> bool {
+        self.known || self.unplugged
+    }
+
+    /// Whether its stand was read and couldn't be: Set Up first.
+    fn unknown(&self) -> bool {
+        !self.can_go() && !self.reading
+    }
+}
+
+/// Whether stand `id`'s controller is plugged in now: lists the ports
+/// and opens none.
+fn plugged_in(id: &StandId) -> bool {
+    #[cfg(test)]
+    if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
+        return !tests::UNPLUGGED.with(std::cell::Cell::get);
+    }
+    !pairing::connected(std::slice::from_ref(id)).is_empty()
 }
 
 /// Read stand `id`'s servos back where it is, on a thread of its own: it
@@ -255,69 +340,64 @@ impl TimegrapherApp {
         self.e_stop_by(BY_BUTTON);
     }
 
-    /// The E-STOP, by `by`, which the All Clear sheet names.
+    /// The E-STOP, by `by`, which the All Clear sheet names. Every stand
+    /// the app has open is told to stop before anything is logged or
+    /// written, whatever its station's menu says now, on every bench
+    /// (#3416), and so are Set Up's and the one Find Pairs moves (#3417).
     fn e_stop_by(&mut self, by: &'static str) {
-        let paired: Vec<usize> = (0..self.stations.len())
-            .filter(|&i| self.stations[i].stand.is_some())
-            .collect();
-        // A step the cursor waits on never lands on a held stand (Hugh
-        // 200 on #3290).
+        let mut held: Vec<usize> = Vec::new();
         for b in 0..self.bench_count() {
-            self.with_bench(b, |a| a.bench.test.cursor = None);
+            held.extend(self.with_bench(b, |a| a.stop_bench()).flatten());
         }
         // Set Up's jog or Try It move stops too, and it moves nothing by
         // itself after.
         if let Some(s) = self.stands.setup.as_mut() {
             s.e_stop();
         }
-        if paired.is_empty() {
+        self.e_stop_set_up_opening();
+        if let Some(id) = self.stands.find.e_stop() {
+            self.stand_motion(&id).set_lost(true);
+        }
+        // A step the cursor waits on never lands on a held stand (Hugh
+        // 200 on #3290).
+        for b in 0..self.bench_count() {
+            self.with_bench(b, |a| a.bench.test.cursor = None);
+        }
+        held.extend((0..self.stations.len()).filter(|&i| self.stations[i].stand.is_some()));
+        held.sort_unstable();
+        held.dedup();
+        if held.is_empty() {
             return;
         }
         applog::info("E-STOP: every stand stopped and held");
         for b in 0..self.bench_count() {
-            self.with_bench(b, |a| a.hold_bench());
+            self.with_bench(b, |a| {
+                if !a.bench.take_only && held.contains(&a.bench.station) {
+                    a.pause_bench();
+                }
+            });
         }
-        let names = self.position_names;
         let e = self.e_stop.get_or_insert_with(|| EStop {
             at: local_now(),
             by,
             rows: Vec::new(),
             open: false,
             set_up_open: false,
+            listed: None,
         });
-        for i in paired {
-            if e.rows.iter().any(|r| r.station == i) {
-                continue;
+        // Read afresh: nothing read before this press says where a stand
+        // is now (#3419).
+        for r in &mut e.rows {
+            r.read = r.read.take().and_then(Read::again);
+            r.unplugged = None;
+        }
+        for i in held {
+            if !e.rows.iter().any(|r| r.station == i) {
+                e.rows.push(Row::new(i));
             }
-            e.rows.push(Row {
-                station: i,
-                tick: true,
-                read: None,
-            });
         }
         e.rows.sort_by_key(|r| r.station);
-        // A stand no test holds open is read back on its own.
-        let open: Vec<usize> = (0..self.bench_count())
-            .filter_map(|b| {
-                self.with_bench(b, |a| (a.held_stand_open()).then_some(a.bench.station))
-            })
-            .flatten()
-            .collect();
-        let stations: Vec<(usize, StandId)> = (self.e_stop.iter())
-            .flat_map(|e| &e.rows)
-            .filter(|r| r.read.is_none() && !open.contains(&r.station))
-            .filter_map(|r| Some((r.station, self.stations[r.station].stand.clone()?)))
-            .collect();
-        for (i, id) in stations {
-            let rx = read_back(id, names);
-            if let Some(r) = self.e_stop_row_mut(i) {
-                r.read = Some(Read::Reading(rx));
-            }
-        }
-    }
-
-    fn e_stop_row_mut(&mut self, station: usize) -> Option<&mut Row> {
-        (self.e_stop.as_mut()?.rows.iter_mut()).find(|r| r.station == station)
+        self.e_stop_follow();
     }
 
     /// Whether the E-STOP holds station `i`'s stand.
@@ -343,10 +423,14 @@ impl TimegrapherApp {
         v
     }
 
-    /// Whether a stand of this bench's is open, the E-STOP's read-back
-    /// coming from its thread.
-    fn held_stand_open(&mut self) -> bool {
-        !self.bench_stands().is_empty()
+    /// Where the stand of bench `b`'s station is read, by a thread of the
+    /// bench's that has its port open; or none, as Set Up had its port,
+    /// or nothing has it open: it is read back on its own.
+    fn bench_reads(&mut self) -> Option<Option<Result<(), String>>> {
+        let at = self.bench_held_at().map(|h| h.read);
+        let open = self.bench_stands().iter().any(|s| !s.lent());
+        // One lent is read again as it is taken back and turns.
+        (open || at == Some(Ok(()))).then_some(at)
     }
 
     /// A stand opened for this bench's test, run or plan: while Set Up
@@ -375,12 +459,22 @@ impl TimegrapherApp {
     /// held; a test measuring pauses. The held span opens the same frame
     /// ([`Self::held_span`]).
     pub(super) fn hold_bench(&mut self) {
-        if self.bench.take_only || self.stations[self.bench.station].stand.is_none() {
-            return;
-        }
-        for s in self.bench_stands() {
+        self.stop_bench();
+        self.pause_bench();
+    }
+
+    /// Each stand this bench holds open stops and is held: its station,
+    /// if it holds any.
+    fn stop_bench(&mut self) -> Option<usize> {
+        let mut stands = self.bench_stands();
+        for s in &mut stands {
             s.hold();
         }
+        (!stands.is_empty()).then_some(self.bench.station)
+    }
+
+    /// What this bench runs pauses, its stand held.
+    fn pause_bench(&mut self) {
         self.plan_hold(plan_run::plan_clock());
         // The card's turn no longer goes on: the status bar says so
         // (Walter 253 on #3289).
@@ -505,34 +599,66 @@ impl TimegrapherApp {
         (now > from).then_some((from, now))
     }
 
-    /// Take in the read-backs that have come.
+    /// Whether `row`'s stand is read by its bench, and what it read
+    /// ([`Self::bench_reads`]).
+    fn row_bench_reads(&mut self, station: usize) -> Option<Option<Result<(), String>>> {
+        let b = self.bench_index_of(station)?;
+        self.with_bench(b, |a| a.bench_reads())?
+    }
+
+    /// Take in the read-backs that have come, and read each stand that
+    /// nothing has open and that hasn't been read since the E-STOP.
     fn e_stop_follow(&mut self) {
-        let names = self.position_names;
         let set_up = self.stands.setup.is_some();
-        let stands: Vec<Option<StandId>> =
-            (self.stations.iter()).map(|s| s.stand.clone()).collect();
         let Some(e) = self.e_stop.as_mut() else {
             return;
         };
         let closed = std::mem::replace(&mut e.set_up_open, set_up) && !set_up;
-        for r in &mut e.rows {
+        // Which stands are plugged in, now and then: one plugged in again
+        // is read again, and one that isn't can be let go (#3444).
+        let every = Duration::from_secs_f64(pairing::LIST_EVERY_S);
+        let list = e.listed.is_none_or(|t| t.elapsed() >= every);
+        if list {
+            e.listed = Some(Instant::now());
+        }
+        // One port, one user: Set Up, Find or a look may have it.
+        let busy = set_up
+            || self.stands.hold.is_some()
+            || self.stands.find.running()
+            || self.stands.finding.is_some();
+        let names = self.position_names;
+        for k in 0..self.e_stop.as_ref().map_or(0, |e| e.rows.len()) {
+            let Some(station) = (self.e_stop.as_ref()).map(|e| e.rows[k].station) else {
+                return;
+            };
+            let id = self.stations.get(station).and_then(|s| s.stand.clone());
+            let by_bench = self.row_bench_reads(station);
+            let Some(r) = self.e_stop.as_mut().map(|e| &mut e.rows[k]) else {
+                return;
+            };
+            r.read = r.read.take().and_then(Read::follow);
+            let failed = match &by_bench {
+                Some(at) => matches!(at, Some(Err(_))),
+                None => matches!(r.read, Some(Read::Done(Err(_)))),
+            };
             // Set Up closed: a stand not known is read back again
             // (Walter 253 on #3289).
-            let unknown = matches!(r.read, Some(Read::Done(Err(_))));
-            if closed && unknown {
-                if let Some(Some(id)) = stands.get(r.station) {
-                    r.read = Some(Read::Reading(read_back(id.clone(), names)));
-                    r.tick = true;
-                }
+            let mut again = closed && failed;
+            if let (true, true, Some(id)) = (list || r.unplugged.is_none(), failed, &id) {
+                let was = r.unplugged.replace(!plugged_in(id));
+                again |= was == Some(true) && r.unplugged == Some(false);
             }
-            if let Some(Read::Reading(rx)) = &r.read {
-                match rx.try_recv() {
-                    Ok(done) => r.read = Some(Read::Done(done)),
-                    Err(TryRecvError::Empty) => {}
-                    Err(TryRecvError::Disconnected) => {
-                        r.read = Some(Read::Done(Err("it stopped answering".into())))
-                    }
-                }
+            if again {
+                (r.read, r.tick, r.unplugged) = (None, true, None);
+            }
+            if let (None, None, false, Some(id)) = (&r.read, &by_bench, busy, id) {
+                r.read = Some(Read::Reading(read_back(id, names)));
+                r.read = r.read.take().and_then(Read::follow);
+            }
+            if let (true, Some(b)) = (again, self.bench_index_of(station)) {
+                // Its thread's own port failed: closed, so the stand is
+                // read on a fresh one.
+                self.with_bench(b, |a| a.bench_stands().iter_mut().for_each(|s| s.lend()));
             }
         }
     }
@@ -592,65 +718,70 @@ impl TimegrapherApp {
         let e = self.e_stop.as_ref()?;
         let r = e.rows.get(row)?;
         let station = r.station;
-        let read = match &r.read {
+        let unplugged = r.unplugged == Some(true);
+        // A row whose station has no stand now has nothing to read.
+        let own = match &r.read {
+            _ if self.stations.get(station)?.stand.is_none() => Some(Ok(())),
             Some(Read::Done(d)) => Some(d.clone()),
             _ => None,
         };
+        let read = self.row_bench_reads(station).unwrap_or(own);
         let name = self.station_title(station);
-        let bench = (0..self.bench_count())
-            .find(|&b| self.with_bench(b, |a| a.bench.listens_for(station)) == Some(true));
-        let words = |a: &mut Self| {
-            let held = a.bench_held_at();
-            // A card's turn opens its stand afresh, the card already at
-            // the turn's end: it began where the card's turn last was.
-            let was =
-                (a.bench.test.card_turn.as_ref()).map_or_else(|| a.shown_position(), |t| t.at());
-            let here = was.name_in(names).to_string();
-            let read = held.as_ref().map(|h| h.read.clone()).or(read.clone());
-            let to = held
-                .as_ref()
-                .and_then(|h| h.to.as_ref())
-                .map(|s| s.words_in(names));
-            let from = (held.as_ref().and_then(|h| h.from.as_ref())).map(|s| s.words_in(names));
-            let at = match (&read, &to) {
-                (Some(Err(_)), _) => NOT_KNOWN.to_string(),
-                (_, Some(to)) => between(from.as_deref().unwrap_or(&here), to),
-                (_, None) => from.unwrap_or(here),
-            };
-            let resumes = match &read {
-                Some(Err(why)) => unknown_line(why),
-                _ => a.resumes_words(to.as_deref()),
-            };
-            let known = !matches!(read, Some(Err(_)));
-            (at, resumes, known)
+        let (at, resumes) = match self.bench_index_of(station) {
+            Some(b) => self.with_bench(b, |a| {
+                let held = a.bench_held_at();
+                // A card's turn opens its stand afresh, the card already at
+                // the turn's end: it began where the card's turn last was.
+                let was = (a.bench.test.card_turn.as_ref())
+                    .map_or_else(|| a.shown_position(), |t| t.at());
+                let here = was.name_in(names).to_string();
+                let to = (held.as_ref().and_then(|h| h.to.as_ref())).map(|s| s.words_in(names));
+                let from = (held.as_ref().and_then(|h| h.from.as_ref())).map(|s| s.words_in(names));
+                let began = held.as_ref().is_some_and(|h| h.began);
+                let at = match (from, &to) {
+                    // A test begun while held, at the position the card
+                    // already shows (#3458).
+                    (None, Some(to)) if !began && *to == here => not_yet_at(to),
+                    (from, Some(to)) => between(from.as_deref().unwrap_or(&here), to),
+                    (from, None) => from.unwrap_or(here),
+                };
+                (at, a.resumes_words(to.as_deref()))
+            })?,
+            None => (String::new(), FREE.to_string()),
         };
-        let (at, resumes, known) = match bench {
-            Some(b) => self.with_bench(b, words)?,
-            None => match read {
-                Some(Err(why)) => (NOT_KNOWN.to_string(), unknown_line(&why), false),
-                _ => (String::new(), FREE.to_string(), true),
-            },
+        let (at, resumes) = match &read {
+            None => (String::new(), READING.to_string()),
+            Some(Err(_)) if unplugged => (NOT_CONNECTED.to_string(), LET_GO.to_string()),
+            Some(Err(why)) => (NOT_KNOWN.to_string(), unknown_line(why)),
+            Some(Ok(())) => (at, resumes),
         };
         Some(RowWords {
             name,
             mark: self.station_mark(station),
             at,
             resumes,
-            known,
+            known: read == Some(Ok(())),
+            reading: read.is_none(),
+            unplugged: unplugged && matches!(read, Some(Err(_))),
         })
     }
 
-    /// All Clear pressed: each ticked station's stand resumes; unticked
-    /// ones stay held, and so does the chip while any is.
+    /// All Clear with every ticked row read back.
+    #[cfg(test)]
     pub(super) fn all_clear(&mut self) {
+        let ticked = |e: &EStop| (e.rows.iter().filter(|r| r.tick).map(|r| r.station)).collect();
+        let go = self.e_stop.as_ref().map(ticked);
+        self.all_clear_for(go.unwrap_or_default());
+    }
+
+    /// All Clear pressed: the stands of stations `go`, ticked and read
+    /// back or not plugged in, resume; the others stay held, and so does
+    /// the chip while any is.
+    fn all_clear_for(&mut self, go: Vec<usize>) {
         let Some(e) = self.e_stop.as_mut() else {
             return;
         };
-        let go: Vec<usize> = (e.rows.iter())
-            .filter(|r| r.tick)
-            .map(|r| r.station)
-            .collect();
-        e.rows.retain(|r| !r.tick);
+        e.rows.retain(|r| !go.contains(&r.station));
         if e.rows.is_empty() {
             self.e_stop = None;
         } else if let Some(e) = self.e_stop.as_mut() {
@@ -708,6 +839,8 @@ impl TimegrapherApp {
         if !e.open {
             return;
         }
+        // A read-back under way, or a stand plugged in or out, shows.
+        ctx.request_repaint_after(Duration::from_millis(100));
         let (at, by) = (e.at.clone(), e.by);
         let n = e.rows.len();
         let words: Vec<RowWords> = (0..n).filter_map(|r| self.row_words(r)).collect();
@@ -716,8 +849,14 @@ impl TimegrapherApp {
         };
         // A stand not known can't be ticked.
         for (r, w) in e.rows.iter_mut().zip(&words) {
-            r.tick &= w.known;
+            r.tick &= !w.unknown();
         }
+        let going = |rows: &[Row]| -> Vec<usize> {
+            let go = rows.iter().zip(&words);
+            (go.filter(|(r, w)| r.tick && w.can_go()))
+                .map(|(r, _)| r.station)
+                .collect()
+        };
         let mut choice = None;
         let mut set_up = None;
         let modal = theme::sheet(egui::Id::new("all clear")).show(ctx, |ui| {
@@ -727,7 +866,10 @@ impl TimegrapherApp {
             ui.add_space(6.0);
             for (r, w) in e.rows.iter_mut().zip(&words) {
                 ui.horizontal(|ui| {
-                    ui.add_enabled(w.known, egui::Checkbox::without_text(&mut r.tick));
+                    // Not ticked while it is read back: its tick is kept.
+                    let mut off = false;
+                    let tick = if w.can_go() { &mut r.tick } else { &mut off };
+                    ui.add_enabled(w.can_go(), egui::Checkbox::without_text(tick));
                     super::stations::mark(ui, w.mark);
                     ui.label(RichText::new(&w.name).strong());
                     ui.label(&w.at);
@@ -735,11 +877,11 @@ impl TimegrapherApp {
                 ui.indent(("all clear row", r.station), |ui| {
                     let pal = theme::pal(ui);
                     let line = RichText::new(&w.resumes).size(12.0);
-                    match w.known {
-                        true => ui.label(line.color(pal.text_secondary)),
-                        false => ui.label(line.color(pal.bad)),
+                    match w.unknown() {
+                        false => ui.add(egui::Label::new(line.color(pal.text_secondary)).wrap()),
+                        true => ui.label(line.color(pal.bad)),
                     };
-                    if !w.known && ui.button(SET_UP).clicked() {
+                    if w.unknown() && ui.button(SET_UP).clicked() {
                         set_up = Some(r.station);
                     }
                 });
@@ -747,14 +889,13 @@ impl TimegrapherApp {
             ui.add_space(6.0);
             ui.add(egui::Label::new(FOOT).wrap());
             ui.add_space(8.0);
-            let ticked = e.rows.iter().filter(|r| r.tick).count();
-            let resume = resume_button(ticked);
+            let resume = resume_button(going(&e.rows).len());
             choice = theme::dialog_buttons(
                 ui,
                 &[
                     DialogButton::new(theme::Role::Cancel, KEEP_ALL, ""),
                     DialogButton::new(theme::Role::Default, &resume, "")
-                        .enabled_unless(ticked > 0, "Tick a stand to resume"),
+                        .enabled_unless(!going(&e.rows).is_empty(), "Tick a stand to resume"),
                 ],
             );
         });
@@ -763,7 +904,8 @@ impl TimegrapherApp {
             e.open = false;
         }
         if choice == Some(1) {
-            self.all_clear();
+            let go = going(&e.rows);
+            self.all_clear_for(go);
         }
         if let Some(i) = set_up {
             if let Some(e) = self.e_stop.as_mut() {
@@ -792,3 +934,7 @@ pub(crate) fn esc_frame(
 #[cfg(test)]
 #[path = "e_stop_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "e_stop_reach_tests.rs"]
+mod reach_tests;

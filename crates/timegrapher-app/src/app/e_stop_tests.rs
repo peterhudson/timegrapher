@@ -18,6 +18,11 @@ use timegrapher_core::stop::Stop;
 
 type Log = Arc<Mutex<Vec<String>>>;
 
+thread_local! {
+    /// The test's stands aren't plugged in.
+    pub(super) static UNPLUGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A stand in a test: its first turn runs until `stop` is set, as a long
 /// move core stops part way; the rest arrive at once. Its read-back
 /// fails with `unread` when set.
@@ -856,6 +861,7 @@ fn one_known_one_not() -> TimegrapherApp {
         station: 1,
         tick: false,
         read: Some(Read::Done(Ok(()))),
+        unplugged: None,
     });
     open_reads(None);
     app
