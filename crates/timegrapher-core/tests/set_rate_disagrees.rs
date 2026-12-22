@@ -134,13 +134,15 @@ fn the_rule() {
         disagrees(Some(17_570), (true, false), 21_600, Some(0.0), m),
         None
     );
-    // Beats on every place of the set rate's, in reach, are the watch's own:
-    // a guess they rule out is not named. A watch beating twice to each beat
-    // set falls on every place too, so its guess stands; so does any guess
-    // where the beats skip places or are too few to tell.
+    // Beats on every place of the set rate's, in reach, rule out a guess
+    // that could not fall so. One beating a whole number of times to each
+    // oscillation of the set rate could, and stands (Norm 262 on #3464); so
+    // does any guess where the beats skip places or are too few to tell.
     for (set, guess, every_place, want) in [
         (28_800, 21_600, true, None),
-        (28_800, 14_400, true, None),
+        (28_800, 14_400, true, Some(14_400)),
+        (14_400, 21_600, true, Some(21_600)),
+        (28_800, 72_000, true, Some(72_000)),
         (21_600, 28_800, true, None),
         (14_400, 28_800, true, Some(28_800)),
         (14_390, 28_800, true, Some(28_800)),
@@ -343,5 +345,25 @@ fn a_wrong_guess_at_the_lock_is_not_named() {
         let r = live_to(&audio, 28_800, secs).reading(10.0);
         assert!(r.watch_heard, "{secs} s: {:?}", r.caveats);
         assert_eq!(named(&r.caveats), None, "{secs} s: {:?}", r.caveats);
+    }
+}
+
+/// A rate set wrong is still named where the watch's beats, or noise
+/// beside them, fill every place of it, through `analyze`: 21,600 beats 3
+/// times to each oscillation of 14,400 (Norm 262 on #3464), and 18,000 once
+/// to each of 36,000, noise filling the side it leaves empty (Vernon 415).
+#[test]
+fn a_rate_set_wrong_is_named_though_every_place_is_filled() {
+    for (bph, set, snr_db) in [(21_600, 14_400, 30.0), (18_000, 36_000, 13.0)] {
+        let cfg = SynthConfig {
+            bph,
+            snr_db,
+            duration_s: 30.0,
+            seed: 1,
+            ..Default::default()
+        };
+        let s = at(&generate(&cfg, |_| 280.0, |_| 0.0), set);
+        assert!(s.watch_heard, "{bph} set {set}: {:?}", s.caveats);
+        assert_eq!(s.bph_heard, Some(bph), "{bph} set {set}: {:?}", s.caveats);
     }
 }
