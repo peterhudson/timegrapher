@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import changes  # noqa: E402
 import gates  # noqa: E402
 
 HEAD = "543c8b6aa0f6a2f1d0b2c3e4f5a6b7c8d9e0f1a2"
@@ -251,6 +252,40 @@ class BehindMain(unittest.TestCase):
             [".github/ci/literal_baseline.json"],
         )
         self.assertTrue(gates.behind_main_problems([], [], True))
+
+    def test_a_shared_plain_doc_does_not_stop_it(self):
+        docs = ["docs/reference/app.md", "docs/user-guide/20-positions-test.md"]
+        self.assertEqual(gates.behind_main_problems(docs + ["a.rs"], docs + ["b.rs"], False), [])
+        self.assertEqual(gates.behind_main_problems(docs + ["a.rs"], docs + ["a.rs"], False), ["a.rs"])
+        baseline = ".github/ci/literal_baseline.json"
+        self.assertEqual(gates.behind_main_problems(docs, docs + [baseline], False), [baseline])
+        self.assertTrue(gates.behind_main_problems(docs, docs, True))
+
+    def test_every_other_shared_file_still_stops_it(self):
+        for path in sorted(changes.MCP_DOCS) + [
+            "README.md",
+            "skills/watchmaker/SKILL.md",
+            "packaging/macos/start-here.md",
+            "crates/timegrapher-core/data/README.md",
+            "docs/user-guide/images/scope.png",
+            ".github/ci/changes.py",
+            ".github/walkthrough/README.md",
+        ]:
+            self.assertEqual(gates.behind_main_problems([path], [path], False), [path])
+
+    def test_a_conflict_in_a_plain_doc_still_stops_the_merge(self):
+        behind = gates.behind_main_problems(["docs/reference/app.md"], ["docs/reference/app.md"], False)
+        for state in ("dirty", "unknown"):
+            self.assertIsNone(gates.plan(pr(False, ["slot"]), "success", True, [], behind, state, "on")[0], state)
+        self.assertEqual(gates.plan(pr(False, ["slot"]), "success", True, [], behind, "clean", "on")[0], "merge")
+
+    def test_the_workflow_checks_out_what_gates_imports(self):
+        # gates.yml checks out only the files it names.
+        ci = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(ci, "..", "workflows", "gates.yml"), encoding="utf-8") as f:
+            workflow = f.read()
+        for name in ("gates.py", "changes.py"):
+            self.assertIn(f"            .github/ci/{name}\n", workflow)
 
 
 class Plan(unittest.TestCase):
