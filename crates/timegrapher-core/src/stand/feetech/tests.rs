@@ -70,6 +70,9 @@ impl ByteStream for Canned {
     fn clear_input(&mut self) -> io::Result<()> {
         Ok(())
     }
+    fn set_reply_wait(&mut self, _: Duration) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -110,7 +113,7 @@ fn goal_position_moves_a_servo_with_torque_on_and_reads_back() {
         2048,
         "the other servo stays"
     );
-    assert!(!bus.is_moving(2).unwrap().value);
+    assert!(!bus.present(2).unwrap().value.moving);
 }
 
 #[test]
@@ -325,11 +328,11 @@ fn present_position_is_register_56_on_the_wire() {
 }
 
 #[test]
-fn moving_is_register_66_on_the_wire() {
+fn all_a_servo_reads_now_is_registers_56_to_70_in_one_read_on_the_wire() {
     let mut bus = stand();
-    bus.is_moving(1).unwrap();
-    // 01 + 04 + 02 + 42 + 01 = 0x4A, inverted B5.
-    assert_eq!(last_sent(&mut bus), hex("FF FF 01 04 02 42 01 B5"));
+    bus.present(1).unwrap();
+    // 01 + 04 + 02 + 38 + 0F = 0x4E, inverted B1.
+    assert_eq!(last_sent(&mut bus), hex("FF FF 01 04 02 38 0F B1"));
 }
 
 #[test]

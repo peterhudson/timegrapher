@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::*;
 use crate::session::Position;
@@ -677,6 +678,9 @@ impl ByteStream for Failing {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
     }
 }
 

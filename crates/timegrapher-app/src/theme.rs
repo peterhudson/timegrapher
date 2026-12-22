@@ -2767,6 +2767,8 @@ pub enum Icon {
     /// stand with servos once one is paired.
     Cradle,
     ServoStand,
+    /// The Stand pane's Details, over its drawing.
+    OnDrawing,
 }
 
 /// What an alert says about itself: a warning (a triangle in the text

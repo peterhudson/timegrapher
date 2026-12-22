@@ -120,7 +120,7 @@
     "crates/timegrapher-app/src/app/stand_pane.rs": {
      "bounds": 0,
      "comparisons": 0,
-     "constants": 1,
+     "constants": 3,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/station_card.rs": {
@@ -349,7 +349,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 90,
-    "constants": 123,
+    "constants": 125,
     "defaults": 2
    }
   },

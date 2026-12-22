@@ -3,6 +3,7 @@
 //! the profile's scale), not anything about the watch on the
 //! pickup. The window's size and place are kept by eframe itself.
 
+use crate::app::stand_pane::ReadEvery;
 use crate::app::Pane;
 use crate::profiles;
 use crate::scope;
@@ -111,8 +112,11 @@ pub struct Settings {
     pub no_beat_stop_min: u32,
     /// Listen to the microphone as soon as the app opens.
     pub listen_at_open: bool,
-    /// The Stand pane's Details fold is open (#3342).
+    /// The Stand pane shows Details (#3342), over its drawing or not, and
+    /// how often it reads them while the stand is still (#3510).
     pub stand_details_open: bool,
+    pub stand_details_on_drawing: bool,
+    pub stand_read_every: ReadEvery,
     /// The first station's [`Station::mic_set_up`], as builds before
     /// Stations keep it.
     pub mic_set_up: bool,
@@ -450,6 +454,8 @@ impl Default for Settings {
             no_beat_stop_min: timegrapher_core::power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
             listen_at_open: true,
             stand_details_open: false,
+            stand_details_on_drawing: false,
+            stand_read_every: ReadEvery::default(),
             mic_set_up: false,
             setup_declined: false,
             library: None,

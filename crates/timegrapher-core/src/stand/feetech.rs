@@ -25,6 +25,9 @@ mod tests;
 
 use std::fmt;
 use std::io;
+use std::time::Duration;
+
+use super::port::REPLY_TIMEOUT;
 
 /// Two 0xFF bytes start every packet, both ways (the manual, section 1.1).
 const HEADER: [u8; 2] = [0xFF, 0xFF];
@@ -161,10 +164,22 @@ pub(crate) struct Report {
     pub(crate) voltage_range_v: (f64, f64),
     /// The most torque it gives, % of its own top.
     pub(crate) max_torque_pct: f64,
+    /// What its running speed counts in.
+    pub(crate) unit: SpeedUnit,
+    /// What it reads now.
+    pub(crate) present: Present,
+}
+
+/// What a servo reads of itself now: one block read of
+/// [`register::PRESENT_POSITION`] through [`register::PRESENT_CURRENT`]
+/// ([`Bus::present`]), raw save for the units (the ST table).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Present {
     /// The raw count, bit 15 a direction ([`signed_word`]).
     pub(crate) position: i16,
-    /// How fast it turns, counts a second, without its direction.
-    pub(crate) speed_counts_per_s: f64,
+    /// How fast it turns, in steps of its [`SpeedUnit`], without its
+    /// direction.
+    pub(crate) speed_steps: u16,
     /// The duty cycle driving the motor, %, without its direction.
     pub(crate) load_pct: f64,
     /// Its supply voltage, V.
@@ -177,42 +192,54 @@ pub(crate) struct Report {
     pub(crate) current_ma: f64,
 }
 
+/// How many bytes [`Present`] is read from.
+const PRESENT_BYTES: u8 = register::PRESENT_CURRENT + 2 - register::PRESENT_POSITION;
+
+/// A one-byte voltage register, 0.1 V a step.
+fn volts(tenths: u8) -> f64 {
+    f64::from(tenths) / 10.0
+}
+
+impl Present {
+    /// The [`PRESENT_BYTES`] bytes `block` from
+    /// [`register::PRESENT_POSITION`].
+    fn of(block: &[u8]) -> Present {
+        let p = |r: u8| block[usize::from(r - register::PRESENT_POSITION)];
+        let pair = |r: u8| [p(r), p(r + 1)];
+        let [low, high] = pair(register::PRESENT_POSITION);
+        let [slow, fast] = pair(register::PRESENT_SPEED);
+        // Bit 10 is the load's direction: the size is the 10 bits below.
+        let load = u16::from_le_bytes(pair(register::PRESENT_LOAD)) & 0x03FF;
+        let current = u16::from_le_bytes(pair(register::PRESENT_CURRENT));
+        Present {
+            position: signed_word(low, high),
+            speed_steps: signed_word(slow, fast).unsigned_abs(),
+            load_pct: f64::from(load) / 10.0,
+            voltage_v: volts(p(register::PRESENT_VOLTAGE)),
+            temperature_c: p(register::PRESENT_TEMPERATURE),
+            moving: p(register::MOVING) != 0,
+            current_ma: f64::from(current) * CURRENT_MA_PER_STEP,
+        }
+    }
+}
+
 impl Report {
     /// The report in `eprom` (the bytes from [`register::FIRMWARE_MAJOR`]
-    /// through [`register::PHASE`]) and `present` (from
-    /// [`register::PRESENT_POSITION`] through [`register::PRESENT_CURRENT`]).
-    fn of(eprom: &[u8], present: &[u8]) -> Report {
+    /// through [`register::PHASE`]) and what the servo reads now.
+    fn of(eprom: &[u8], present: Present) -> Report {
         let e = |r: u8| eprom[usize::from(r - register::FIRMWARE_MAJOR)];
-        let p = |r: u8| present[usize::from(r - register::PRESENT_POSITION)];
-        let word = |lo: u8, hi: u8| u16::from_le_bytes([lo, hi]);
-        let speed = signed_word(p(register::PRESENT_SPEED), p(register::PRESENT_SPEED + 1));
-        let unit = SpeedUnit::of_phase(e(register::PHASE));
-        // Bit 10 is the load's direction: the size is the 10 bits below.
-        let load = word(p(register::PRESENT_LOAD), p(register::PRESENT_LOAD + 1)) & 0x03FF;
-        let tenths = |v: u8| f64::from(v) / 10.0;
+        let max_torque = u16::from_le_bytes([e(register::MAX_TORQUE), e(register::MAX_TORQUE + 1)]);
         Report {
             firmware: (e(register::FIRMWARE_MAJOR), e(register::FIRMWARE_MAJOR + 1)),
             servo: (e(register::SERVO_MAJOR), e(register::SERVO_MAJOR + 1)),
             max_temperature_c: e(register::MAX_TEMPERATURE),
             voltage_range_v: (
-                tenths(e(register::MIN_VOLTAGE)),
-                tenths(e(register::MAX_VOLTAGE)),
+                volts(e(register::MIN_VOLTAGE)),
+                volts(e(register::MAX_VOLTAGE)),
             ),
-            max_torque_pct: f64::from(word(e(register::MAX_TORQUE), e(register::MAX_TORQUE + 1)))
-                / 10.0,
-            position: signed_word(
-                p(register::PRESENT_POSITION),
-                p(register::PRESENT_POSITION + 1),
-            ),
-            speed_counts_per_s: f64::from(speed.unsigned_abs()) * f64::from(unit.counts_per_s),
-            load_pct: f64::from(load) / 10.0,
-            voltage_v: tenths(p(register::PRESENT_VOLTAGE)),
-            temperature_c: p(register::PRESENT_TEMPERATURE),
-            moving: p(register::MOVING) != 0,
-            current_ma: f64::from(word(
-                p(register::PRESENT_CURRENT),
-                p(register::PRESENT_CURRENT + 1),
-            )) * CURRENT_MA_PER_STEP,
+            max_torque_pct: f64::from(max_torque) / 10.0,
+            unit: SpeedUnit::of_phase(e(register::PHASE)),
+            present,
         }
     }
 }
@@ -403,6 +430,9 @@ pub(crate) trait ByteStream {
     /// Drop any bytes waiting to be read (a late reply to an earlier
     /// command), so the next reply read is the next command's.
     fn clear_input(&mut self) -> io::Result<()>;
+    /// Wait at most `wait` for the next bytes of a reply from now on
+    /// ([`REPLY_TIMEOUT`] as opened).
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()>;
 }
 
 /// The checksum of a packet's body, ID through the last parameter: the low
@@ -579,21 +609,30 @@ impl<S: ByteStream> Bus<S> {
     /// reads; the status is the second reply's. Moves nothing.
     pub(crate) fn report(&mut self, id: u8) -> Result<Answer<Report>> {
         let eprom = self.read(id, register::FIRMWARE_MAJOR, register::PHASE + 1)?;
-        let len = register::PRESENT_CURRENT + 2 - register::PRESENT_POSITION;
-        let present = self.read(id, register::PRESENT_POSITION, len)?;
+        let present = self.present(id)?;
         Ok(Answer {
-            value: Report::of(&eprom.value, &present.value),
+            value: Report::of(&eprom.value, present.value),
             status: present.status,
         })
     }
 
-    /// Whether the servo is still moving toward its goal.
-    pub(crate) fn is_moving(&mut self, id: u8) -> Result<Answer<bool>> {
-        let a = self.read_byte(id, register::MOVING)?;
+    /// What the servo reads of itself now, in one block read ([`Present`]).
+    pub(crate) fn present(&mut self, id: u8) -> Result<Answer<Present>> {
+        let a = self.read(id, register::PRESENT_POSITION, PRESENT_BYTES)?;
         Ok(Answer {
-            value: a.value != 0,
+            value: Present::of(&a.value),
             status: a.status,
         })
+    }
+
+    /// [`Bus::present`], its reply waited for no longer than `wait`: for
+    /// a read nothing depends on, which mustn't hold up what does.
+    pub(crate) fn present_within(&mut self, id: u8, wait: Duration) -> Result<Answer<Present>> {
+        self.stream.set_reply_wait(wait)?;
+        let a = self.present(id);
+        // A port that refuses this fails its next command, and says so.
+        let _ = self.stream.set_reply_wait(REPLY_TIMEOUT);
+        a
     }
 
     /// Give the servo on `id` the bus ID `new_id`, kept through power off:

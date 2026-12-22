@@ -188,28 +188,53 @@ the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
 The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
 servo stand as the app believes it is, as large as the pane allows: its
-words (the station's stand, the position, its state, **Set Up…** and,
-with a drawing, "If the real stand doesn't look like this drawing, click
-Set Up.", and while the station listens, "The take keeps recording.") go in a
-300 pt column beside the drawing or under it, whichever gives the larger
+words (the station's stand, the position, its state and, with a drawing,
+"If the real stand doesn't look like this drawing, click Set Up.", and
+while the station listens, "The take keeps recording.") go in a 300 pt
+column beside the drawing or under it, whichever gives the larger
 drawing. The drawing is never less than 120 pt, the pane scrolling; a
 pane too short for that keeps the words beside it where it is wide
-enough (#3347). It has no stop button: Esc and the card's red button
-are the E-STOP.
-At the foot of the words, **Details** (#3342), closed by default and
-remembered (`stand_details_open`), shows both servos side by side: what
-the app believes each should read, what it reads, its limits, then every
-fact core's `stand::bench::ServoRow::facts` reads (the same values as
-`timegrapher stand read`), the controller's port and when it was read.
-It reads as it opens, after each turn ends, and on **Read Again**; never
-while closed or on a timer. A stand a test, a plan or the card holds open
-is read by that thread (`TestStand::ask_details`), so its port is never
-opened twice; one nobody holds is opened, read and closed on a thread of
-its own; while Set Up holds it, nothing reads it. **Copy Details**
-copies core's `Details::text` (the software line, the read as
-`stand read` prints it, the stand's Set Up settings) for a bug report,
-and reads **Copied** for 1.5 s. An open Details wider than the 300 pt
-column widens it, and the drawing beside it gives way.
+enough (#3347). A set-up stand that hasn't turned anywhere this run, or
+whose last turn didn't arrive, names no position. The pane has no stop
+button: Esc and the card's red button are the E-STOP.
+Its controls are all in its toolbar (#3510): **Set Up…**; **On Drawing**
+and **Read Every** (After Turns, 1 s, 5 s, 30 s or 1 min; 5 s at first);
+**Copy Details**; and at the right **Details**, the "i". Details,
+On Drawing and Read Every are remembered (`stand_details_open`,
+`stand_details_on_drawing`, `stand_read_every`).
+**While the stand turns**, each of the turn's checks of the servo that
+moves, about every 20 ms, reads all it reports in one 15-byte block
+(registers 56 to 70), and the resting servo's the same way after it
+(`Controller::arrive`). Core keeps them in the stand's
+`stand::live::Live`, and the drawing follows their angles, with Details
+on or off; a turn that doesn't arrive leaves it at the last ones. The
+resting servo's read is only for show: it waits for a reply no longer
+than a check, never asks again, and never fails a turn. `timegrapher
+stand` and Set Up don't make it.
+**Details** (#3342) shows both servos side by side: first what can
+change (what the app believes each should read, what it reads, then
+count, torque, moving, faults, speed, load, current, voltage and
+temperature), then its limits and the rest of core's
+`stand::bench::ServoRow::facts` (the same values as `timegrapher stand
+read`), the controller's port and when it was read. A value whose words
+change sits on blue, bold, until 1 s after they last changed; the first
+read lights nothing. An open Details wider than the 300 pt column widens
+it, and the drawing beside it gives way. **On Drawing** puts Details
+over the drawing instead: at its foot a column of values for each servo,
+Rotation at the left edge and Tilt at the right (the angle, speed, load,
+current, voltage and temperature, then faults when there are any), each
+named as the pointer rests on it, with the position and state at the top
+left, or beside the left column in a drawing too short for both.
+Details reads as it opens, after each turn ends, and while the stand is
+still as often as Read Every says; never while it is off or the pane
+hidden. A stand a test, a plan or the card holds open is read by that
+thread (`TestStand::ask_details`), so its port is never opened twice; one
+nobody holds is opened, read and closed on a thread of its own, and a
+turn that starts meanwhile waits for that read; while Set Up holds it,
+nothing reads it. A read that fails says why where the values would be.
+**Copy Details** copies core's `Details::text` (the software line, the
+read as `stand read` prints it, the stand's Set Up settings) for a bug
+report, and reads **Copied** for 1.5 s.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. Each held stand

@@ -36,6 +36,7 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::stand::bench::Details;
+use timegrapher_core::stand::live::Live;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup;
 use timegrapher_core::stand::turn::{Turner, Unready};
@@ -619,12 +620,14 @@ fn run_port(
 /// stopped part way, or a pick found it unplugged or not set up. A turn
 /// that arrives, or Set Up finished, makes it known. And how many turns
 /// have ended, so the Stand pane reads again after a turn it wasn't drawn
-/// for (#3384).
+/// for (#3384); and what both servos read as it turned, which the pane
+/// shows as it comes (#3510).
 #[derive(Debug)]
 pub(crate) struct Motion {
     pub(crate) moving: AtomicBool,
     pub(crate) lost: AtomicBool,
     turns: AtomicUsize,
+    pub(crate) live: Live,
 }
 
 impl Default for Motion {
@@ -633,6 +636,7 @@ impl Default for Motion {
             moving: AtomicBool::new(false),
             lost: AtomicBool::new(true),
             turns: AtomicUsize::new(0),
+            live: Live::default(),
         }
     }
 }
@@ -717,10 +721,13 @@ impl TestStand {
             return TestStand::spawn(stop, motion, lent, Box::new(move || open()));
         }
         let flag = Arc::clone(&stop);
+        let live = motion.live.clone();
         // The one opener, again for each time it is taken back from Set
         // Up: core's, which reads the set-up as kept then.
         let open = move || {
-            Turner::open(&id, Arc::clone(&flag), names).map(|t| Box::new(t) as Box<dyn Drive>)
+            let mut t = Turner::open(&id, Arc::clone(&flag), names)?;
+            t.tell(live.clone());
+            Ok(Box::new(t) as Box<dyn Drive>)
         };
         TestStand::spawn(stop, motion, lent, Box::new(open))
     }
@@ -821,6 +828,12 @@ impl TestStand {
             self.held_at = Some(Box::new(at.clone()));
         }
         matches!(a, Answer::Held(_))
+    }
+
+    /// Whether its thread, let go, still has the stand's port open: no
+    /// one can ask it to read the servos, nor open the stand yet.
+    pub(super) fn closing(&self) -> bool {
+        self.asks.is_none() && !self.ended()
     }
 
     /// Ask its thread to read both servos for the Stand pane's Details

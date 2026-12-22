@@ -226,18 +226,35 @@ or **Turning** while it moves; **Not known until Set Up** before its Set
 Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
-E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
-line "If the real stand doesn't look like this drawing, click Set Up.",
-and while the station listens, "The take keeps recording."
+E-STOP**. A set-up stand's position isn't named while it isn't known.
+Under it, when the stand is drawn, is the line "If the real stand
+doesn't look like this drawing, click Set Up.", and while the station
+listens, "The take keeps recording."
 Drag the drawing to turn the view; double-click for the front.
 
-**Details**, at the foot of the words, shows what the stand's two servos
-report: where the app believes each should be, where each reads, its
-limits, and every value the servo gives (count, torque, faults, speed,
-load, voltage, temperature, current, versions and its own fault limits),
-with the controller and when it was read. It reads when you open it,
-after each turn, and on **Read Again**. **Copy Details** copies it all,
-with the stand's Set Up settings and the app's version, for a bug report.
+While the stand turns, the drawing turns with it, at the angles its
+servos report. If the stand doesn't get there, the drawing stays where
+the servos last were.
+
+The pane's toolbar has, from the left:
+
+- **Set Up…** opens the stand's Set Up.
+- **On Drawing** puts Details over the drawing, which suits a small pane:
+  Rotation's values at the left edge, Tilt's at the right. Rest the
+  pointer on a value for its name.
+- **Read Every** sets how often Details reads the servos while the stand
+  is still: **After Turns**, **1 s**, **5 s** (as it starts out), **30 s**
+  or **1 min**. They are read as the stand turns, and after each turn,
+  whichever you pick.
+- **Copy Details** copies all Details has, with the stand's Set Up
+  settings and the app's version, for a bug report.
+- **Details**, the "i" at the right, shows what the two servos report.
+
+**Details** starts with the values that change: where the app believes
+each servo should be, where it reads, its count, torque, whether it is
+moving, faults, speed, load, current, voltage and temperature. A value on
+blue has just changed. Then come its limits, its bus ID, its versions and
+its own fault limits, with the controller and when it was read.
 
 The pane only shows the stand: the Current Position card moves it.
 Esc, or the card's red button, stops every stand (E-STOP). For a

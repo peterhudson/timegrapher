@@ -756,6 +756,8 @@ impl TimegrapherApp {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
+        // Set Up moves it: where its last turn read it no longer holds.
+        self.stand_motion(&id).live.clear();
         // A test's own stands: Set Up opens no controller of its own.
         #[cfg(test)]
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {

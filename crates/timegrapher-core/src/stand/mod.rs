@@ -14,6 +14,7 @@
 //! - [`store`]: the stands set up on this computer, kept in the settings
 //!   folder.
 //! - [`bench`]: what `timegrapher stand` does with them.
+//! - [`live`]: both servos as a turn's own checks read them, for the app.
 //! - [`setup`]: Set Up's Which Motor, Match and Try It: which servo does
 //!   what, jogs, the rest pose kept as both zeros, and the limits.
 //! - [`find`]: Find, which free microphone hears a stand's wiggle, by a
@@ -37,6 +38,7 @@ pub(crate) mod feetech;
 pub mod find;
 pub mod find_run;
 pub(crate) mod geometry;
+pub mod live;
 pub mod pairing;
 pub(crate) mod port;
 pub mod setup;

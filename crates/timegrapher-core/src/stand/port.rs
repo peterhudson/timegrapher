@@ -38,6 +38,11 @@ pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_millis(100);
 /// 1 to [`MAX_SIM_CONTROLLERS`]; any other value that isn't empty gives one.
 pub(crate) const SIM_ENV: &str = "OTG_SIM_STAND";
 
+/// The environment variable that, set to any value but empty, has the
+/// simulated controllers' servos take as long over a turn as real ones
+/// do, so the Stand pane can be walked while the stand turns.
+pub(crate) const SIM_PACED_ENV: &str = "OTG_SIM_STAND_PACED";
+
 /// The environment variable that, set to any value but empty, leaves real
 /// USB boards out of [`list`]: tests use it so a board plugged into the
 /// computer running them doesn't make "the only controller" ambiguous.
@@ -251,6 +256,9 @@ impl<T: ByteStream + ?Sized> ByteStream for Box<T> {
     fn clear_input(&mut self) -> io::Result<()> {
         (**self).clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        (**self).set_reply_wait(wait)
+    }
 }
 
 /// Open `info`'s port at [`BUS_BAUD`]. A simulated controller is opened
@@ -297,6 +305,9 @@ impl ByteStream for SerialStream {
             .clear(serialport::ClearBuffer::Input)
             .map_err(io::Error::other)
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.0.set_timeout(wait).map_err(io::Error::other)
+    }
 }
 
 /// Simulated controller `n`'s bus, one per process, so a stand moved
@@ -314,6 +325,8 @@ fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
                 SimServo::new(SIM_TILT_ID, MID_POSITION),
                 SimServo::new(SIM_ROTATION_ID, MID_POSITION),
             ]);
+            let paced = std::env::var_os(SIM_PACED_ENV).is_some_and(|v| !v.is_empty());
+            let bus = if paced { bus.paced() } else { bus };
             Arc::new(Mutex::new(bus))
         })
         .clone()
@@ -353,6 +366,9 @@ impl ByteStream for SharedSim {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus().clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus().set_reply_wait(wait)
     }
 }
 

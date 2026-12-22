@@ -51,9 +51,17 @@ pub(crate) struct Stands {
         super::position::Position,
         Option<timegrapher_core::stand::setup::Pose>,
     )>,
-    /// The Stand pane's Details fold is open (#3342), kept in the
-    /// settings.
+    /// The stand and pose the Stand pane last drew, which it keeps while
+    /// a turn under way hasn't read its servos yet.
+    pub(super) pane_drawn: Option<(
+        timegrapher_core::stand::pairing::StandId,
+        timegrapher_core::stand::setup::Pose,
+    )>,
+    /// The Stand pane shows Details (#3342), over its drawing or not, and
+    /// how often it reads them (#3510): kept in the settings.
     pub(super) details_open: bool,
+    pub(super) details_on_drawing: bool,
+    pub(super) read_every: super::stand_pane::ReadEvery,
     /// The Stand pane's Details: what was read last, and a read under way.
     pub(super) details: super::stand_pane::PaneDetails,
     /// What each stand is doing, by its id ([`super::stand_turn::Motion`]).
@@ -82,7 +90,10 @@ impl Default for Stands {
             card_drawings: Vec::new(),
             pane_drawing: None,
             pane_pose: None,
+            pane_drawn: None,
             details_open: false,
+            details_on_drawing: false,
+            read_every: Default::default(),
             details: Default::default(),
             motions: Default::default(),
             missed: Default::default(),
