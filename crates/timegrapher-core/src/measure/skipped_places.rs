@@ -40,6 +40,14 @@ pub const PLACE_WEIGHT_SHARE: f64 = 0.35;
 /// noise at every place alike; a few beats per place differ by chance.
 pub const SHORT_BY_SD: f64 = 2.5;
 
+/// How many of a live lock's newest beats are asked whether they fall on
+/// every place ([`holds_every_place`]), a little over 4 min at 28,800 bph:
+/// at 2,000 no made-up watch at another rate was taken for one at the rate
+/// read at, down to 60% of its beats found among noise, bar 19,800 at
+/// 28,800, which is at any length (Norm 263 on #3553). The newest, since a
+/// lock's first seconds can hold a stand's turn or a hand.
+pub const LIVE_BEATS: usize = 2_000;
+
 /// Whether the beats of `beats` from `from_s` on fall on only some of the
 /// places of the beat rate they were found at: both sides skip a place at
 /// some cycle of 2 to [`LONGEST_CYCLE`] oscillations, or one side skips

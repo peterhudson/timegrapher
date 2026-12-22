@@ -152,22 +152,20 @@ impl LiveAnalyzer {
             )
         };
         // Whether the beats fall on every place is asked only where the
-        // answer turns on it: it goes through every beat since the lock,
-        // and each of a redraw's readings asked it, so a redraw took longer
-        // the longer the take ran (#3494).
+        // answer turns on it, as each of a redraw's readings comes here
+        // (#3494).
         let skips = heard(false);
         if no_watch == Some(measure::NoWatchReason::SkipsPlaces) || heard(true) == skips {
             return skips;
         }
-        // The lock's beats so far, where the reading's own stretch can be
-        // too short to say whether they fall on every place.
-        let lock_beats = {
-            let a = self.beats.partition_point(|b| b.time < lock.from_s);
-            let z = self.beats.partition_point(|b| b.time <= t);
-            &self.beats[a..z.max(a)]
-        };
+        // The lock's newest beats, where the reading's own stretch can be
+        // too short to say whether they fall on every place: not all of
+        // them, or a reading would take longer the longer the take ran
+        // (Norm 263 on #3553).
+        let z = self.beats.partition_point(|b| b.time <= t);
+        let newest = z.saturating_sub(measure::skipped_places::LIVE_BEATS);
         heard(measure::skipped_places::holds_every_place(
-            lock_beats,
+            &self.beats[newest..z],
             lock.from_s,
         ))
     }
@@ -555,12 +553,9 @@ mod tests {
         assert!(points(&l)[0].is_some());
     }
 
-    /// With the beat rate set, as a calibre sets it, a reading costs no more a
-    /// day into the take than an hour in: whether the beats fall on every place
-    /// of the rate, which goes through them all, is asked only where the answer
-    /// turns on it (#3494).
-    #[test]
-    fn a_reading_at_a_set_rate_costs_no_more_a_day_in() {
+    /// A 28,800 watch heard for 30 s at 28,800 set, the rate its lock
+    /// guessed put at `guessed`.
+    fn heard_at_a_set_rate(guessed: Option<u32>) -> LiveAnalyzer {
         let sound = crate::synth::generate(
             &crate::synth::SynthConfig {
                 duration_s: 30.0,
@@ -571,26 +566,101 @@ mod tests {
         );
         let mut cfg = LiveConfig::default();
         cfg.analysis.bph = Some(28_800);
-        let mut live = LiveAnalyzer::new(sound.sample_rate, cfg);
-        live.push(&sound.samples);
-        assert!(live.reading(10.0).rate_s_per_day.is_some());
-        // The same beats going on for `hours`, as if heard all along.
-        let mut quickest_of = |hours: usize| {
-            let mut b = *live.beats.last().unwrap();
-            while live.beats.len() < hours * 28_800 {
-                b.index += 1;
-                b.time += 0.125;
-                live.beats.push(b);
+        let mut l = LiveAnalyzer::new(sound.sample_rate, cfg);
+        l.push(&sound.samples);
+        assert!(l.reading(10.0).rate_s_per_day.is_some());
+        l.locks.0.last_mut().unwrap().guessed = guessed;
+        l
+    }
+
+    /// The lock's beats at 28,800 go on to `to_s`, those kept whose number
+    /// `keeps` says so, as if heard all along.
+    fn go_on(l: &mut LiveAnalyzer, to_s: f64, keeps: impl Fn(i64) -> bool) {
+        let mut b = *l.beats.last().unwrap();
+        while b.time + 0.125 < to_s {
+            b.index += 1;
+            b.time += 0.125;
+            if keeps(b.index) {
+                l.beats.push(b);
             }
-            live.beats_gen = fresh_gen();
-            let once = || {
-                let start = std::time::Instant::now();
-                assert!(live.reading_at(b.time, 10.0).rate_s_per_day.is_some());
-                start.elapsed()
+        }
+        l.beats_gen = fresh_gen();
+    }
+
+    /// The places a 21,600 watch's beats fall at on the 28,800 grid.
+    fn of_21_600(i: i64) -> bool {
+        i % 4 != 0
+    }
+
+    /// The beat rate a reading over the last 10 s before `t` names.
+    fn named_at(l: &LiveAnalyzer, t: f64) -> Option<u32> {
+        l.reading_at(t, 10.0).caveats.iter().find_map(|c| match c {
+            measure::Caveat::SetRateDisagrees { heard } => Some(*heard),
+            _ => None,
+        })
+    }
+
+    /// With the beat rate set, as a calibre sets it, a reading costs no
+    /// more a day into the take than an hour in, whether the rate guessed
+    /// at the lock was the one set or was wrong (#3494, #3553).
+    #[test]
+    fn a_reading_at_a_set_rate_costs_no_more_a_day_in() {
+        for guessed in [28_800, 21_600] {
+            let mut l = heard_at_a_set_rate(Some(guessed));
+            let mut quickest_at = |hours: f64| {
+                let t = hours * 3600.0;
+                go_on(&mut l, t, |_| true);
+                let once = || {
+                    let start = std::time::Instant::now();
+                    assert!(l.reading_at(t, 10.0).rate_s_per_day.is_some());
+                    start.elapsed()
+                };
+                (0..5).map(|_| once()).min().unwrap()
             };
-            (0..5).map(|_| once()).min().unwrap()
-        };
-        let (hour, day) = (quickest_of(1), quickest_of(24));
-        assert!(day < hour * 4, "an hour in {hour:?}, a day in {day:?}");
+            let (hour, day) = (quickest_at(1.0), quickest_at(24.0));
+            assert!(
+                day < hour * 4,
+                "guessed {guessed}: an hour in {hour:?}, a day in {day:?}"
+            );
+        }
+    }
+
+    /// A watch at the rate set names no other rate however long the take,
+    /// though its lock guessed 21,600; one that beats at 21,600 is named
+    /// all along (Norm 263 on #3553).
+    #[test]
+    fn a_long_take_names_the_rate_a_short_one_does() {
+        let mut right = heard_at_a_set_rate(Some(21_600));
+        let mut wrong = heard_at_a_set_rate(Some(21_600));
+        wrong.beats.retain(|b| of_21_600(b.index));
+        for t in [60.0, 3600.0, 86_400.0] {
+            go_on(&mut right, t, |_| true);
+            go_on(&mut wrong, t, of_21_600);
+            assert_eq!(named_at(&right, t), None, "{t} s");
+            assert_eq!(named_at(&wrong, t), Some(21_600), "{t} s");
+        }
+    }
+
+    /// A lock whose first minutes held another watch answers for the watch
+    /// once [`measure::skipped_places::LIVE_BEATS`] of its beats are in,
+    /// however long the other was heard, and a reading back among the
+    /// other's beats keeps its answer (Norm 263 on #3553).
+    #[test]
+    fn the_newest_beats_of_a_lock_answer_for_it() {
+        for other_s in [60.0, 3600.0] {
+            let mut l = heard_at_a_set_rate(Some(21_600));
+            l.beats.retain(|b| of_21_600(b.index));
+            go_on(&mut l, other_s, of_21_600);
+            assert_eq!(named_at(&l, other_s), Some(21_600), "{other_s} s");
+            let t = other_s + 0.125 * measure::skipped_places::LIVE_BEATS as f64 + 1.0;
+            go_on(&mut l, t, |_| true);
+            assert_eq!(named_at(&l, t), None, "{other_s} s");
+            assert_eq!(named_at(&l, other_s), Some(21_600), "back at {other_s} s");
+            // Back where 600 of the watch's beats follow an hour of the
+            // other's: too few of the 2,000 up to then to answer for it.
+            if other_s > 60.0 {
+                assert_eq!(named_at(&l, other_s + 0.125 * 600.0), Some(21_600));
+            }
+        }
     }
 }
