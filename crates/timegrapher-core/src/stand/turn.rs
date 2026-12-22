@@ -280,26 +280,42 @@ impl std::fmt::Display for Miss {
 
 fn missed_words(miss: &Miss) -> String {
     let servo = role_name(miss.role);
-    let at = (miss.at_deg).map_or("outside its limits".to_string(), |d| {
-        format!("at {}", angle_words(d))
-    });
     let goal = angle_words(miss.goal_deg);
+    // Outside its limits it reads no angle, so none is compared (#3415).
+    let Some(at) = miss.at_deg.map(angle_words) else {
+        let then = match miss.check {
+            Check::Held | Check::Rest => {
+                format!("not at {goal} where it was sent, so the stand stopped with its torque off")
+            }
+            Check::Level => format!(
+                "more than {REST_DEG:.0}° from level, so the rotation didn't turn and the stand \
+                 stopped with its torque off"
+            ),
+            Check::Reading => {
+                format!("not at {goal} where this position holds it, so no reading starts")
+            }
+        };
+        return format!(
+            "the stand's {servo} servo is outside its limits, {then}. Jog it back between its \
+             limits"
+        );
+    };
     match miss.check {
         Check::Held => format!(
-            "the stand's {servo} servo stopped {at}, not at {goal} where it was sent: it didn't \
-             get there, so the stand stopped with its torque off"
+            "the stand's {servo} servo stopped at {at}, not at {goal} where it was sent: it \
+             didn't get there, so the stand stopped with its torque off"
         ),
         Check::Rest => format!(
-            "the stand's {servo} servo came to rest {at}, more than {REST_DEG:.0}° from {goal} \
-             where it was sent, so the stand stopped with its torque off"
+            "the stand's {servo} servo came to rest at {at}, more than {REST_DEG:.0}° from \
+             {goal} where it was sent, so the stand stopped with its torque off"
         ),
         Check::Level => format!(
-            "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from level, so the \
+            "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from level, so the \
              rotation didn't turn and the stand stopped with its torque off"
         ),
         Check::Reading => format!(
-            "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from {goal} where this \
-             position holds it, so no reading starts"
+            "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
+             this position holds it, so no reading starts"
         ),
     }
 }
