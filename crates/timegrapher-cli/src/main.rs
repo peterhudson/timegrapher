@@ -985,8 +985,8 @@ enum StandAction {
     },
     /// Move a stand set up to a position, or its servos to angles, one
     /// servo after the other, and switch the torque off. Refused, with
-    /// nothing moved, when a servo reads outside its limits or the target
-    /// is out of reach.
+    /// nothing moved, when a servo reads outside its limits before the
+    /// move or the target is out of reach.
     Move {
         /// The position: DU, DD, "12 down", "3 down", "6 down", "9 down", a
         /// poise stop (1H30...), or Witschi's names.
