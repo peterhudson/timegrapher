@@ -203,10 +203,14 @@ impl Limits {
         }
     }
 
-    /// Whether `deg` itself lies inside the limits, no whole turns taken
-    /// off or added.
-    pub(crate) fn holds(self, deg: f64) -> bool {
-        (self.low_deg..=self.high_deg).contains(&deg)
+    /// An angle typed, `deg` itself: refused outside the limits, no whole
+    /// turns taken off or added.
+    pub(crate) fn typed(self, deg: f64) -> Result<f64, PlanError> {
+        if (self.low_deg..=self.high_deg).contains(&deg) {
+            Ok(deg)
+        } else {
+            Err(PlanError::Unreachable { deg })
+        }
     }
 
     /// The one angle equal to `deg` give or take whole turns that lies

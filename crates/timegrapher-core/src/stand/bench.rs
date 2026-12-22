@@ -1504,10 +1504,7 @@ impl Bench {
                 // either is in its gap, nothing moves).
                 let angle = |role: Role, deg: Option<f64>| match deg {
                     Some(d) if !d.is_finite() => Err("an angle is a number of degrees".to_string()),
-                    Some(d) if !stand.axis(role).limits().holds(d) => {
-                        Err(refusal(role, PlanError::Unreachable { deg: d }))
-                    }
-                    Some(d) => Ok(d),
+                    Some(d) => (stand.axis(role).limits().typed(d)).map_err(|e| refusal(role, e)),
                     None => match stand.axis(role).reading(raw_of(role)) {
                         Reading::Inside { deg } => Ok(deg),
                         Reading::Outside {
