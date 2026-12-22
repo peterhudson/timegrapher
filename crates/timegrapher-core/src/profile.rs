@@ -303,7 +303,8 @@ pub fn from_snippets(
 /// amplitude when it is plausible, sounds 1 to 3 ([`shape::measure`] on
 /// those same edges), and the noise floor (the median of the first 3 ms).
 /// A sound 1 later than the guide by the amplitude windows' margin is a
-/// later sound ([`later_sound`]): no unlock, so no amplitude, as a window
+/// later sound ([`later_sound`]), and one whose rise was not seen
+/// ([`crate::amplitude::Edges::unlock_seen`], #1704) has no edge: no unlock, so no amplitude, as a window
 /// withholds that side (#3376), and no sounds 1 and 2, which are found
 /// from it (#3379); the drop's sound 3 stays. The one way every profile
 /// is marked.
@@ -321,7 +322,9 @@ fn mark(
     let sh = e.and_then(|e| shape::measure(curve, fs, origin, &ShapeConfig::default(), e));
     let from_unlock = |t: Option<f64>| -> Option<f64> { Some(sh.as_ref()?.unlock_at_ms + t?) };
     let late = |u: f64| guide.is_some_and(|g| later_sound(u / fs, g / fs));
-    p.unlock_ms = e.map(|e| e.unlock).filter(|&u| !late(u)).map(to_ms);
+    p.unlock_ms = e
+        .filter(|e| e.unlock_seen && !late(e.unlock))
+        .map(|e| to_ms(e.unlock));
     p.drop_ms = e.map(|e| to_ms(e.drop));
     p.peak_ms = e.map(|e| to_ms(e.peak as f64));
     p.drop_not_apart = e.is_some_and(|e| e.not_apart);
