@@ -4101,6 +4101,7 @@ version = "1.2.0"
 dependencies = [
  "chrono",
  "clap",
+ "same-file",
  "serde",
  "serde_json",
  "timegrapher-core",
