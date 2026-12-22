@@ -70,13 +70,14 @@ fn a_reading_stamp_sees_sound_written_over_at_the_same_size_and_time() {
     fs::write(&sound, vec![1u8; size]).unwrap();
     let when = fs::metadata(&sound).unwrap().modified().unwrap();
     let (kept, drawn) = (reading_stamp(&dir), take_stamp(&dir));
-    let linked = path_stamp(&sound);
+    let (linked, folder) = (path_stamp(&sound), path_stamp(&dir));
     fs::write(&sound, vec![2u8; size]).unwrap();
     let f = fs::File::options().write(true).open(&sound).unwrap();
     f.set_modified(when).unwrap();
     drop(f);
     assert_ne!(reading_stamp(&dir), kept);
     assert_ne!(path_stamp(&sound), linked, "named from outside the take");
+    assert_ne!(path_stamp(&dir), folder, "its folder named from outside");
     assert_eq!(take_stamp(&dir), drawn);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -2668,6 +2669,19 @@ fn a_crashed_recordings_lock_file_goes_with_its_take() {
     lib.delete_take(&t).unwrap();
     assert_eq!(locks(&a), 0, "deleted");
 
+    // One someone wrote in is not the recorder's: it stays (Vernon 411 on
+    // #3442).
+    let one = a.join("One");
+    fs::create_dir_all(&one).unwrap();
+    fs::write(one.join("audio-001.wav"), [0u8; 64]).unwrap();
+    let note = a.join("One.lock");
+    fs::write(&note, "a note of someone's").unwrap();
+    lib.scan();
+    let two = lib.rename_take(&one, "Two").unwrap();
+    assert_eq!(fs::read_to_string(&note).unwrap(), "a note of someone's");
+    fs::remove_file(&note).unwrap();
+    lib.delete_take(&two).unwrap();
+
     // Left by an earlier version, with no take next to it.
     let left = a.join("2026-10-22_Pepsi_DU.lock");
     let refused = |lib: &mut Library| {
@@ -2681,6 +2695,10 @@ fn a_crashed_recordings_lock_file_goes_with_its_take() {
     held.try_lock().unwrap();
     refused(&mut lib);
     drop(held);
+    let notes = a.join("notes.txt");
+    fs::write(&notes, "").unwrap();
+    refused(&mut lib);
+    fs::remove_file(&notes).unwrap();
     lib.remove_empty(&a_id).unwrap();
     assert!(lib.find("Pepsi").is_none() && !left.exists());
     let _ = fs::remove_dir_all(&root);

@@ -337,11 +337,12 @@ fn lock_held(lock: &Path) -> bool {
     }
 }
 
-/// Remove the lock file a recording left beside `dir`, when nothing holds
-/// it.
+/// Remove the lock file a recording left beside `dir`: an empty one nothing
+/// holds, never a file someone wrote in.
 pub fn remove_stale_lock(dir: &Path) {
-    if !in_use(dir) {
-        let _ = fs::remove_file(lock_path(dir));
+    let lock = lock_path(dir);
+    if is_stale_lock(&lock) {
+        let _ = fs::remove_file(lock);
     }
 }
 
