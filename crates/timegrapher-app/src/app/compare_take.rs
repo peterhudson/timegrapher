@@ -220,12 +220,25 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
         .collect()
 }
 
+/// The words while the take `name` is read to compare with.
+fn reading_words(name: &str) -> String {
+    format!("Reading {name}…")
+}
+
 impl TimegrapherApp {
     /// Set the next test against `earlier` (`file`: loaded from a file or
     /// a take), or against none. A take still being read to compare with
     /// is let go, so it can't land over this newer choice (#2411).
     pub(super) fn set_compare_with(&mut self, earlier: Option<guided::FullWind>, file: bool) {
-        self.bench.test.compare_take = None;
+        let reading = self.bench.test.compare_take.take();
+        let said = |r: Reading| {
+            self.message
+                .as_ref()
+                .is_some_and(|m| m.0 == reading_words(&r.name))
+        };
+        if reading.is_some_and(said) {
+            self.message = None;
+        }
         self.bench.test.guided_earlier = earlier;
         self.bench.test.guided_earlier_file = file;
     }
@@ -278,6 +291,10 @@ impl TimegrapherApp {
         // Nothing is set against while it is read: Start waits for it,
         // never taking the choice it replaces (#2411).
         self.set_compare_with(None, false);
+        // With a watch, Compare With says so.
+        if self.open_watch().is_none() {
+            self.info_msg(reading_words(&name));
+        }
         self.bench.test.compare_take = Some(Reading { name, rx });
     }
 
@@ -295,10 +312,23 @@ impl TimegrapherApp {
         let name = r.name.clone();
         self.bench.test.compare_take = None;
         match read {
-            Ok(full) => self.set_compare_with(Some(full), true),
+            Ok(full) => self.full_wind_loaded(full, &name),
             Err(e) => self.error(format!(
                 "Couldn't read the take {name} to compare with: {e}"
             )),
+        }
+    }
+
+    /// The full-wind test loaded from `name`, set against. With no watch
+    /// there is no Compare With to name it, and its table can be below the
+    /// pane's This Take, out of sight: the status bar says where it is
+    /// (#2911).
+    pub(super) fn full_wind_loaded(&mut self, full: guided::FullWind, name: &str) {
+        self.set_compare_with(Some(full), true);
+        if self.open_watch().is_none() {
+            self.info_msg(format!(
+                "Loaded {name} as the Full Wind table, the last in the Positions Test pane."
+            ));
         }
     }
 
@@ -309,7 +339,7 @@ impl TimegrapherApp {
         if let Some(r) = &self.bench.test.compare_take {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
-            return format!("Reading {}…", r.name);
+            return reading_words(&r.name);
         }
         match &self.bench.test.guided_earlier {
             Some(e) if self.bench.test.guided_earlier_file => {

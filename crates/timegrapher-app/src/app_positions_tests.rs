@@ -928,6 +928,52 @@ fn full_wind_named(watch: &str) -> guided::FullWind {
     }
 }
 
+/// With no watch there is no Compare With, and a full-wind table loaded
+/// can be below This Take, out of sight: the status bar says the take is
+/// being read, then where its table is (#2911). A read let go, or a watch
+/// picked, whose Compare With says both, leaves nothing said.
+#[test]
+fn loading_a_full_wind_take_with_no_watch_is_said_in_the_status_bar() {
+    let base = std::env::temp_dir().join(format!("otg-2911-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir = base.join("kept take");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(timegrapher_core::take::MANIFEST), "").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let said = |app: &TimegrapherApp| app.message.as_ref().map(|m| m.0.clone());
+    app.read_compare_take(dir.clone());
+    assert_eq!(said(&app).as_deref(), Some("Reading kept take…"));
+    app.set_compare_with(None, false);
+    assert_eq!(said(&app), None, "let go");
+    let read = |app: &mut TimegrapherApp| {
+        app.read_compare_take(dir.clone());
+        // Stood in for by a read under the test's own hand.
+        let (tx, reading) = super::compare_take::Reading::pending("kept take");
+        app.bench.test.compare_take = Some(reading);
+        tx.send(Ok(full_wind_named("A"))).unwrap();
+        app.poll_compare_take();
+        assert!(app.bench.test.guided_earlier.is_some());
+    };
+    read(&mut app);
+    assert_eq!(
+        said(&app).as_deref(),
+        Some("Loaded kept take as the Full Wind table, the last in the Positions Test pane.")
+    );
+    app.message = None;
+    app.use_library(Some(base.join("Timegrapher Data")));
+    app.watches_view.watch_form = Some(watches::Form {
+        watch: library::Watch::new("Pepsi"),
+        new: true,
+        error: None,
+    });
+    app.save_watch_form();
+    assert!(app.open_watch().is_some());
+    read(&mut app);
+    assert_eq!(said(&app), None);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Compare With is empty, a take being read, or a choice made: a take
 /// still being read when another full-wind test is picked never lands
 /// over it, whichever finishes first, and Start Test waits for a take

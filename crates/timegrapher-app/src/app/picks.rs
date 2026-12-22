@@ -88,7 +88,7 @@ impl TimegrapherApp {
             if let Some(dir) = super::compare_take::take_dir_of(&path).filter(|_| !results) {
                 a.read_compare_take(dir);
             } else if let Some(full) = a.read_full_wind(&path) {
-                a.set_compare_with(Some(full), true);
+                a.full_wind_loaded(full, &file_name(&path));
             }
         }));
     }

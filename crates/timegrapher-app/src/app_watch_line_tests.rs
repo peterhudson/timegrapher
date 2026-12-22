@@ -1662,6 +1662,37 @@ fn a_watch_picked_over_a_recording_from_outside_leaves_the_card_the_takes() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A watch picked in the Watches list over a Quick Listen stopped: the
+/// card shows the Quick Listen's own settings, never "No Calibre" for a
+/// watch that has one, and a lift set on it isn't saved to the watch
+/// (#3317). The next take is the watch's, and the card shows its calibre.
+#[test]
+fn a_watch_picked_over_a_stopped_quick_listen_leaves_the_card_the_takes() {
+    let c = timegrapher_core::calibres::find("2824-2").expect("ETA 2824-2 in the table");
+    let (mut app, base) = line_app("card-quick", &["Pepsi", "Seiko"], Some(&c.calibre));
+    assert!(app.quick_listen_ready(true));
+    app.reset_session(48000, "syn".into());
+    for name in ["Pepsi", "Seiko"] {
+        app.pick_watch(&watch_id(&app, name));
+        assert!(app.bench.recording.live.is_some(), "the take stays on show");
+        let card = card_words(&mut app);
+        assert!(!card.contains("No Calibre"), "{name}: {card}");
+        assert!(card.contains("Not Set"), "{name}: {card}");
+        app.set_lift(55.0);
+        app.save_card_to_watch();
+        assert_eq!(app.open_watch().unwrap().watch.lift, None, "{name}");
+    }
+    // Seiko, with no calibre, is said to have none once it is its take.
+    app.take_setup();
+    assert!(card_words(&mut app).contains("No Calibre"));
+    app.pick_watch(&watch_id(&app, "Pepsi"));
+    app.take_setup();
+    let card = card_words(&mut app);
+    assert!(card.contains(&c.calibre), "{card}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Keep in a Watch > New Watch… starts its form with the take on show's
 /// calibre, beat rate and lift angle, as Open Recording's New Watch…
 /// does: a figure the calibre gives stays the calibre's, and a lift only
