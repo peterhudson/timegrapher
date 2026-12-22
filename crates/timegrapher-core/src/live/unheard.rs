@@ -65,25 +65,31 @@ pub fn heard_spans(
     if trend.is_empty() {
         return Vec::new();
     }
-    let unheard = unheard_spans(trend, average_s, end_s);
-    let mut out = Vec::new();
+    spans_outside(spans, &unheard_spans(trend, average_s, end_s), end_s)
+}
+
+/// The parts of the stretches `spans` up to `end_s` that lie in none of
+/// the stretches `out`, in time order, a stretch of `out` inside one
+/// splitting it.
+pub fn spans_outside(spans: &[(f64, f64)], out: &[(f64, f64)], end_s: f64) -> Vec<(f64, f64)> {
+    let mut left = Vec::new();
     for (a, b) in spans
         .iter()
         .map(|&(a, b)| (a.max(0.0), b.min(end_s)))
         .filter(|(a, b)| b > a)
     {
         let mut from = a;
-        for &(u, v) in unheard.iter().filter(|&&(u, v)| v > a && u < b) {
+        for &(u, v) in out.iter().filter(|&&(u, v)| v > a && u < b) {
             if u > from {
-                out.push((from, u));
+                left.push((from, u));
             }
             from = from.max(v);
         }
         if from < b {
-            out.push((from, b));
+            left.push((from, b));
         }
     }
-    out
+    left
 }
 
 /// How long a watch was heard in the stretches `spans` (start, end; the

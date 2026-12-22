@@ -294,16 +294,20 @@ pub fn log_of(live: &LiveAnalyzer) -> Option<BeatLog> {
     log_masked(live, live.masked())
 }
 
-/// [`log_of`], with only the stretches `masked` left out of it: a long
+/// [`log_of`], with only the stretches `masked` left out of it, and those
+/// heard at another beat rate, another watch's (core
+/// `LiveAnalyzer::other_rate_spans`, #3450): a long
 /// take's run reads its log with the masks by hand alone, so a settling
 /// culled from its hours never moves where it starts (#1233).
 pub fn log_masked(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Option<BeatLog> {
-    log_masked_at(live, masked, live.bph())
+    let out = timegrapher_core::session::with_holes(masked, &live.other_rate_spans());
+    log_masked_at(live, &out, live.bph())
 }
 
 /// [`log_of`] at `bph`, when the session's rate is no longer locked: a
 /// Power Reserve Test reads its hours at the rate it ran at, though the
-/// silence after the watch stopped let an automatic rate go (#1394).
+/// silence after the watch stopped let an automatic rate go (#1394). Every
+/// beat is read at that rate, whatever was locked on to on the way.
 pub fn log_of_at(live: &LiveAnalyzer, bph: Option<u32>) -> Option<BeatLog> {
     log_masked_at(live, live.masked(), bph)
 }

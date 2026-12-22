@@ -7,8 +7,9 @@ use super::*;
 
 impl LiveAnalyzer {
     /// The cuts in the sound itself: every break that is not a jump in
-    /// the beats, and every masked stretch. The watch verdict looks back
-    /// to the latest of them.
+    /// the beats, every change of the beat rate heard, another watch's
+    /// ([`Self::rate_cuts`]), and every masked stretch. The watch verdict
+    /// looks back to the latest of them.
     pub(super) fn heard_cuts(&self) -> Cuts<'static> {
         let breaks: Vec<Break> = self
             .breaks
@@ -18,6 +19,7 @@ impl LiveAnalyzer {
                 audio_s,
                 gap_s: 0.0,
             })
+            .chain(self.rate_cuts())
             .collect();
         Cuts::new(None, &breaks, &self.masked)
     }
@@ -56,7 +58,9 @@ impl LiveAnalyzer {
         peaks
     }
 
-    /// Readings over the `average_s` seconds before `end_s`.
+    /// Readings over the `average_s` seconds before `end_s`, at the beat
+    /// rate of the lock that holds then ([`Self::lock_bph_at`]), whatever
+    /// is locked on to later (Norm on #3450).
     /// On Auto, in a lock off every standard rate, it gives no rate in
     /// s/d ([`LiveReading::read_off_standard`], #2223).
     pub fn reading_at(&self, end_s: f64, average_s: f64) -> LiveReading {
@@ -94,7 +98,7 @@ impl LiveAnalyzer {
             .filter(|b| b.is_good() && b.time > at)
             .copied()
             .collect();
-        if let Some(b) = self.numbered_bph() {
+        if let Some(b) = self.numbered_bph_at(f64::INFINITY) {
             let runs = good.chunk_by(|x, y| !crate::clean::paused(x, y));
             for run in runs.rev() {
                 let [first, .., last] = run else { continue };
@@ -158,7 +162,7 @@ impl LiveAnalyzer {
         let st = self.stretch_at(window_from, end_s);
         let (from, lo, hi, span_s) = (st.from, st.lo, st.hi, st.span_s);
         let holes = &st.holes;
-        let bph = self.numbered_bph();
+        let bph = self.numbered_bph_at(end_s);
         let (wins, amp_beats) = self.amplitude_stretch(&st, end_s, average_s);
         // Fitted as every reading of a stretch is (#512). The latest run
         // holds no cut (`stretch_at` starts it after the latest one), so
@@ -227,7 +231,7 @@ impl LiveAnalyzer {
             time_s: end_s,
             // Never a guess: only a rate heard or set, or the rate of a
             // watch this reading's verdict hears (Norm on #2548).
-            bph: self.bph.or(self.logged_bph).or(self
+            bph: (self.lock_bph_at(end_s).or(self.bph).or(self.logged_bph)).or(self
                 .guessed_bph
                 .filter(|_| watch_heard && listening.is_none())),
             rate_s_per_day: heard(rate),
@@ -374,7 +378,7 @@ impl LiveAnalyzer {
         st: &Stretch,
         fit_span: bool,
     ) -> (bool, bool, bool) {
-        let (bph, at) = (self.numbered_bph(), (end_s, average_s));
+        let (bph, at) = (self.numbered_bph_at(end_s), (end_s, average_s));
         let (heard, found) = self.heard_or_found(verdict, fit, bph, at, &st.holes);
         let beats = &self.beats[st.lo..st.hi];
         // Arriving: its good beats run on to the reading's end, within

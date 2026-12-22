@@ -64,10 +64,16 @@ impl LiveAnalyzer {
     /// pass and could start before a lock found and let go inside them:
     /// a watch with 2 s of zeros 3 s in, at 16 dB, was locked at 3.25 s
     /// and by the timing from 0.25 s, and the span between them ran
-    /// backwards (#2926).
+    /// backwards (#2926). One at another rate starts past the last beat
+    /// settled at the old rate, so that beat stays its own lock's (#3450).
     pub(super) fn note_lock(&mut self, from_s: f64, env: &[f32]) {
-        let from_s = self.locks.0.last().map_or(from_s, |l| from_s.max(l.from_s));
+        let mut from_s = self.locks.0.last().map_or(from_s, |l| from_s.max(l.from_s));
         if let (Some(bph), Some(template)) = (self.bph, &self.template) {
+            if self.locks.0.last().is_some_and(|l| l.bph != bph) {
+                let beat = 3600.0 / f64::from(bph);
+                let past = |b: &Beat| b.time + SAME_BEAT_BEATS * beat;
+                from_s = self.beats.last().map_or(from_s, |b| from_s.max(past(b)));
+            }
             let guessed = self
                 .cfg
                 .analysis
@@ -81,6 +87,101 @@ impl LiveAnalyzer {
                 before: self.sided_now(),
             });
         }
+    }
+
+    /// The stretches heard at one beat rate, in time order: each from where
+    /// it starts to where the next does, seconds, with its rate (Norm on
+    /// #3450). A lock at another rate starts one; a lock found again at the
+    /// same rate runs on in its own. The first reaches back without end and
+    /// the last on without end, so every time lies in one. None with no lock
+    /// of this engine's.
+    fn rate_stretches(&self) -> Vec<(f64, f64, u32)> {
+        let mut out: Vec<(f64, f64, u32)> = Vec::new();
+        for l in &self.locks.0 {
+            match out.last_mut() {
+                Some(last) if last.2 == l.bph => {}
+                Some(last) => {
+                    last.1 = l.from_s;
+                    out.push((l.from_s, f64::INFINITY, l.bph));
+                }
+                None => out.push((f64::NEG_INFINITY, f64::INFINITY, l.bph)),
+            }
+        }
+        out
+    }
+
+    /// The stretch at one beat rate ([`Self::rate_stretches`]) that holds
+    /// `t`, start and end: all time with no lock of this engine's.
+    pub(super) fn rate_stretch_at(&self, t: f64) -> (f64, f64) {
+        (self.rate_stretches().iter().rev())
+            .find(|s| s.0 <= t)
+            .map_or((f64::NEG_INFINITY, f64::INFINITY), |s| (s.0, s.1))
+    }
+
+    /// Where the stretch at the rate held now starts, seconds.
+    pub(super) fn rate_since(&self) -> f64 {
+        self.rate_stretch_at(f64::INFINITY).0
+    }
+
+    /// The beat rate of the lock a reading ending at `t` is read at: the
+    /// one that holds then ([`Self::rate_stretches`]). None with no lock of
+    /// this engine's.
+    pub(super) fn lock_bph_at(&self, t: f64) -> Option<u32> {
+        (self.rate_stretches().iter().rev())
+            .find(|s| s.0 <= t)
+            .map(|s| s.2)
+    }
+
+    /// Where the beat rate heard changed, each a cut no reading, fit or
+    /// window reaches across (Norm on #3450).
+    pub(super) fn rate_cuts(&self) -> impl Iterator<Item = Break> {
+        let cut = |s: (f64, f64, u32)| Break {
+            audio_s: s.0,
+            gap_s: 0.0,
+        };
+        self.rate_stretches().into_iter().skip(1).map(cut)
+    }
+
+    /// The stretches heard at another beat rate than the latest lock's,
+    /// start and end in seconds: another watch's, which whatever reads all
+    /// that is heard at one rate leaves out as a mask is (Norm on #3450).
+    pub fn other_rate_spans(&self) -> Vec<(f64, f64)> {
+        let mut stretches = self.rate_stretches();
+        let Some((.., held)) = stretches.pop() else {
+            return Vec::new();
+        };
+        (stretches.into_iter())
+            .filter(|s| s.2 != held)
+            .map(|(a, b, _)| (a.max(0.0), b))
+            .collect()
+    }
+
+    /// The amplitude windows kept, read again at a lift angle changed from
+    /// `old` ([`amplitude::relift`]): each stretch at one beat rate at its
+    /// own watch's period, a swing being two beats of it (#2228, #3450).
+    pub(super) fn relift_windows(&mut self, old: f64, lift_deg: f64) {
+        let mut stretches = self.rate_stretches();
+        if stretches.is_empty() {
+            let all = |b| (f64::NEG_INFINITY, f64::INFINITY, b);
+            stretches.extend(self.numbered_bph().map(all));
+        }
+        let escapement = self.cfg.analysis.amplitude.escapement;
+        for (from, to, bph) in stretches {
+            let a = self.beats.partition_point(|b| b.time < from);
+            let z = self.beats.partition_point(|b| b.time < to);
+            let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats[a..z], bph);
+            let wins = self.windows_in((from, to));
+            amplitude::relift(&mut self.amp[wins], osc_period_s, old, lift_deg, escapement);
+        }
+    }
+
+    /// The amplitude windows of the stretch at one beat rate `from` to `to`
+    /// ([`Self::rate_stretch_at`]): one over its start is its own, never the
+    /// stretch's before it.
+    pub(super) fn windows_in(&self, (from, to): (f64, f64)) -> std::ops::Range<usize> {
+        let a = self.amp.partition_point(|w| w.end_s <= from);
+        let z = self.amp.partition_point(|w| w.end_s <= to);
+        a..z
     }
 
     /// The lock that holds at `t` (the latest found by then) and its rate

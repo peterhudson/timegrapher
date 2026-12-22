@@ -436,7 +436,7 @@ impl TimegrapherApp {
             return;
         };
         // One Beat follows the watch's beat rate, 28,800 bph until known.
-        let beat_s = 3600.0 / f64::from(live.bph().unwrap_or(28_800).max(1));
+        let beat_s = 3600.0 / f64::from(live.bph_at(end).unwrap_or(28_800).max(1));
         let split = view.zoom.split();
         let specs: Vec<(&'static str, bool, Color32)> = if split {
             vec![("Tick", true, pal.tick), ("Tock", false, pal.tock)]
@@ -667,7 +667,9 @@ impl TimegrapherApp {
         let Some((live, end, kept)) = self.sound_source(shown_at) else {
             return false;
         };
-        let Some(bph) = live.bph() else { return false };
+        let Some(bph) = live.bph_at(end) else {
+            return false;
+        };
         let span = live.config().profile_s.max(0.5);
         let from = (end - span).max(0.0);
         // A little audio either side of the beats for the template windows.
