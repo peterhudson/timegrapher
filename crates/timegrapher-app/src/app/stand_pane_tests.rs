@@ -1233,6 +1233,31 @@ fn turn_to(app: &mut TimegrapherApp, to: f64) {
     });
 }
 
+/// [`turning_stand`] stopped part way through a turn.
+fn stalled_stand(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+) -> std::sync::Arc<stand_turn::Motion> {
+    let motion = turning_stand(app);
+    turn_to(app, 60.0);
+    let turned = |app: &TimegrapherApp| {
+        let d = app.stands.pane_drawn.as_ref();
+        d.map_or(-90.0, |d| d.1.rotation_deg)
+    };
+    for _ in 0..2000 {
+        frame(app, ctx, Vec::new());
+        if (-85.0..0.0).contains(&turned(app)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.bench.test.stand.as_mut().unwrap().let_go();
+    while motion.moving() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    motion
+}
+
 /// During a turn, before it ends, Details' values and the drawing follow
 /// the servos, whatever Read Every says, Details on the drawing or not;
 /// what changes sits on blue, which nothing did as it was first read. The
@@ -1304,23 +1329,7 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
 fn the_drawing_stays_where_a_turn_stalled() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let motion = turning_stand(&mut app);
-    turn_to(&mut app, 60.0);
-    let turned = |app: &TimegrapherApp| {
-        let d = app.stands.pane_drawn.as_ref();
-        d.map_or(-90.0, |d| d.1.rotation_deg)
-    };
-    for _ in 0..2000 {
-        frame(&mut app, &ctx, Vec::new());
-        if (-85.0..0.0).contains(&turned(&app)) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    app.bench.test.stand.as_mut().unwrap().let_go();
-    while motion.moving() {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let motion = stalled_stand(&mut app, &ctx);
     let (texts, _) = frame(&mut app, &ctx, Vec::new());
     let last = motion.live.last().unwrap().1.pose().unwrap();
     assert!((-85.0..0.0).contains(&last.rotation_deg), "{last:?}");
@@ -1417,7 +1426,13 @@ fn faults_are_on_the_drawing_only_when_there_are_any() {
 fn the_name_and_the_columns_on_the_drawing_never_overlap() {
     DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
     let mut beside = 0;
-    for (w, h) in [
+    let pick = "Pick a position on the Current Position card to turn the stand there.";
+    let ctx = themed();
+    let still = &mut TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(still);
+    let stalled = &mut TimegrapherApp::with_devices(Vec::new(), None);
+    stalled_stand(stalled, &ctx);
+    let sizes = [
         (1240.0, 1100.0),
         (1240.0, 520.0),
         (640.0, 300.0),
@@ -1426,34 +1441,35 @@ fn the_name_and_the_columns_on_the_drawing_never_overlap() {
         (380.0, 560.0),
         (380.0, 180.0),
         (260.0, 160.0),
-    ] {
-        let ctx = themed();
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        still_stand(&mut app);
-        app.stands.details_open = true;
-        app.stands.details_on_drawing = true;
-        pane_galleys(&mut app, &ctx, w, h);
-        let texts = pane_galleys(&mut app, &ctx, w, h);
-        let at = |what: &str| {
-            let of = texts.iter().filter(|t| t.0 == what);
-            let v: Vec<egui::Rect> = of.map(|t| t.1).collect();
-            assert!(!v.is_empty(), "{what} at {w} by {h}: {texts:?}");
-            v
-        };
-        let mut blocks = vec![at("Dial Down")[0].union(at("Still")[0])];
-        for (head, x) in [("Rotation", 0), ("Tilt", 1)] {
-            let foot = at("25 °C");
-            blocks.push(at(head)[0].union(foot[x]).expand(PLATE_MARGIN - 0.5));
-        }
-        for (i, a) in blocks.iter().enumerate() {
-            assert!(a.left() >= 0.0 && a.right() <= w, "{a:?} in {w}");
-            for b in &blocks[i + 1..] {
-                assert!(!a.intersects(*b), "{a:?} {b:?} at {w} by {h}");
+    ];
+    let states = [(still, "Dial Down", "Still"), (stalled, "Not known", pick)];
+    for (app, name, state) in states {
+        for (w, h) in sizes {
+            app.stands.details_open = true;
+            app.stands.details_on_drawing = true;
+            pane_galleys(app, &ctx, w, h);
+            let texts = pane_galleys(app, &ctx, w, h);
+            let at = |what: &str| {
+                let of = texts.iter().filter(|t| t.0 == what);
+                let v: Vec<egui::Rect> = of.map(|t| t.1).collect();
+                assert!(!v.is_empty(), "{what} at {w} by {h}: {texts:?}");
+                v
+            };
+            let mut blocks = vec![at(name)[0].union(at(state)[0])];
+            for (head, x) in [("Rotation", 0), ("Tilt", 1)] {
+                let foot = at("25 °C");
+                blocks.push(at(head)[0].union(foot[x]).expand(PLATE_MARGIN - 0.5));
             }
+            for (i, a) in blocks.iter().enumerate() {
+                assert!(a.left() >= 0.0 && a.right() <= w, "{a:?} in {w}");
+                for b in &blocks[i + 1..] {
+                    assert!(!a.intersects(*b), "{a:?} {b:?} at {w} by {h}");
+                }
+            }
+            beside += usize::from(blocks[0].left() > blocks[1].right());
         }
-        beside += usize::from(blocks[0].left() > blocks[1].right());
     }
-    assert!((1..8).contains(&beside), "{beside} beside the column");
+    assert!((1..16).contains(&beside), "{beside} beside the column");
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
 

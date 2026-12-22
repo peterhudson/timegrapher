@@ -226,15 +226,16 @@ or **Turning** while it moves; **Not known until Set Up** before its Set
 Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
-E-STOP**. A set-up stand's position isn't named while it isn't known.
-Under it, when the stand is drawn, is the line "If the real stand
+E-STOP**. A set-up stand's position reads **Not known** until the stand's
+first turn since the app started gets there. Under it, when the stand is drawn, is the line "If the real stand
 doesn't look like this drawing, click Set Up.", and while the station
 listens, "The take keeps recording."
 Drag the drawing to turn the view; double-click for the front.
 
 While the stand turns, the drawing turns with it, at the angles its
 servos report. If the stand doesn't get there, the drawing stays where
-the servos last were.
+the servos last were, its position reads **Not known**, and the pane says
+"Pick a position on the Current Position card to turn the stand there."
 
 The pane's toolbar has, from the left:
 

@@ -194,9 +194,12 @@ while the station listens, "The take keeps recording.") go in a 300 pt
 column beside the drawing or under it, whichever gives the larger
 drawing. The drawing is never less than 120 pt, the pane scrolling; a
 pane too short for that keeps the words beside it where it is wide
-enough (#3347). A set-up stand that hasn't turned anywhere this run, or
-whose last turn didn't arrive, names no position. The pane has no stop
-button: Esc and the card's red button are the E-STOP.
+enough (#3347). Until a set-up stand's first turn this run arrives, and
+after one that didn't, the large name is "Not known". Where such a stand
+is still drawn, at the angles its servos last read, the line under the
+name is core's `stand::PICK_TURNS_IT`: "Pick a position on the Current
+Position card to turn the stand there." The pane has no stop button: Esc
+and the card's red button are the E-STOP.
 Its controls are all in its toolbar (#3510): **Set Up…**; **On Drawing**
 and **Read Every** (After Turns, 1 s, 5 s, 30 s or 1 min; 5 s at first);
 **Copy Details**; and at the right **Details**, the "i". Details,
@@ -234,7 +237,7 @@ turn that starts meanwhile waits for that read; while Set Up holds it,
 nothing reads it. A read that fails says why where the values would be.
 **Copy Details** copies core's `Details::text` (the software line, the
 read as `stand read` prints it, the stand's Set Up settings) for a bug
-report, and reads **Copied** for 1.5 s.
+report, and reads **Copied** for 1 s.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. Each held stand
