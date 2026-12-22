@@ -128,3 +128,148 @@ fn a_stand_note_starting_late_stays_off_the_stretch_before_it() {
     assert_eq!(on, [None, Some("DD moved")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Save `painted` over a take whose session file says `text`, and the
+/// file it leaves.
+fn saved_over(tag: &str, text: &str, painted: &[(Option<f64>, Option<f64>, &str)]) -> String {
+    let dir = std::env::temp_dir().join(format!("otg-own-fields-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let take = dir.join("take.wav");
+    std::fs::write(&take, b"").unwrap();
+    std::fs::write(dir.join(MANIFEST), text).unwrap();
+    let painted: Entries = (painted.iter())
+        .map(|&(a, b, p)| (a, b, p.to_string()))
+        .collect();
+    save_marks_to_take(&take, &[], Some(&painted), &[]).unwrap();
+    let out = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+/// Each stretch keeps what the entry it came from says, its wind, notes,
+/// clock, reference and complication, and an entry not painted is written
+/// as it was, comments and settling too (#3425): in both forms of the
+/// file.
+#[test]
+fn each_stretch_keeps_what_its_own_entry_says() {
+    let first = "wind_h = 0.0\nnotes = \"first\"\nclock = \"clock.tsv\"\ncomplication = \"off\"";
+    let second =
+        "[[recording]]\nfile = \"take.wav\"\nposition = \"DD\" # by hand\nstart_s = 40.0\n\
+                  settle_s = 5.0\nwind_h = 24.0\nnotes = \"second\"\nclock = \"clock.tsv\"\n\
+                  complication = \"on\"\n";
+    let reference = |r: &str| format!("\n[recording.reference]\nrate = {r}\n");
+    let tables = format!(
+        "[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\nend_s = 40.0\nsettle_s = 0.0\n\
+         {first}\n{}\n{second}{}",
+        reference("1.0"),
+        reference("2.0")
+    );
+    let painted = [
+        (Some(0.0), Some(10.0), "DU"),
+        (Some(10.0), Some(20.0), "CU"),
+        (Some(20.0), Some(40.0), "DU"),
+        (Some(45.0), None, "DD"),
+    ];
+    let own = |text: &str| -> Vec<_> {
+        let m: Manifest = toml::from_str(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        (m.recordings.into_iter())
+            .map(|e| {
+                (
+                    (e.position.unwrap(), e.start_s, e.end_s, e.settle_s),
+                    (e.wind_h, e.notes.unwrap(), e.clock.unwrap()),
+                    (
+                        e.complication.unwrap(),
+                        e.reference.unwrap().rate_s_per_day.unwrap(),
+                    ),
+                )
+            })
+            .collect()
+    };
+    let out = saved_over("tables", &tables, &painted);
+    let one = |p: &str, a: f64, b: f64| {
+        (
+            (p.to_string(), Some(a), Some(b), Some(0.0)),
+            (Some(0.0), "first".to_string(), "clock.tsv".to_string()),
+            ("off".to_string(), 1.0),
+        )
+    };
+    let want = vec![
+        one("DU", 0.0, 10.0),
+        one("CU", 10.0, 20.0),
+        one("DU", 20.0, 40.0),
+        (
+            ("DD".to_string(), Some(40.0), None, Some(5.0)),
+            (Some(24.0), "second".to_string(), "clock.tsv".to_string()),
+            ("on".to_string(), 2.0),
+        ),
+    ];
+    assert_eq!(own(&out), want);
+    let as_it_was = format!("{second}{}", reference("2.0"));
+    assert!(out.ends_with(&as_it_was), "{out}");
+    // The same take in inline tables.
+    let inline = |text: &str| {
+        text.trim()
+            .replace(" # by hand", "")
+            .replace("\n\n[recording.reference]\nrate = ", "\nreference.rate = ")
+            .replace("[[recording]]\n", "")
+            .replace('\n', ", ")
+    };
+    let (a, b) = tables.split_once(second).unwrap();
+    let second = format!("{{ {} }}", inline(&format!("{second}{b}")));
+    let text = format!("recording = [{{ {} }}, {second}]\n", inline(a));
+    let out = saved_over("inline", &text, &painted);
+    assert_eq!(own(&out), want);
+    assert!(out.contains(&second), "{out}");
+}
+
+/// Painted over where one entry ends and the next begins, the paint is
+/// written as a stretch from each, so neither one's notes go; and over
+/// the whole of an entry, that one's too. Entries that say the same are
+/// one stretch, as before.
+#[test]
+fn paint_over_two_entries_keeps_what_both_say() {
+    let text = |note: &str| {
+        format!(
+            "[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\nend_s = 40.0\nsettle_s = 0.0\n\
+             notes = \"first\"\n\n[[recording]]\nfile = \"take.wav\"\nposition = \"DD\"\n\
+             start_s = 40.0\nsettle_s = 0.0\nnotes = \"{note}\"\n"
+        )
+    };
+    let own = |text: &str| -> Vec<_> {
+        let m: Manifest = toml::from_str(text).unwrap();
+        (m.recordings.into_iter())
+            .map(|e| (e.position.unwrap(), e.start_s, e.end_s, e.notes.unwrap()))
+            .collect()
+    };
+    let e = |p: &str, a, b, n: &str| (p.to_string(), a, b, n.to_string());
+    let across = [
+        (Some(0.0), Some(30.0), "DU"),
+        (Some(30.0), Some(50.0), "CU"),
+        (Some(50.0), None, "DD"),
+    ];
+    assert_eq!(
+        own(&saved_over("across", &text("second"), &across)),
+        [
+            e("DU", Some(0.0), Some(30.0), "first"),
+            e("CU", Some(30.0), Some(40.0), "first"),
+            e("CU", Some(40.0), Some(50.0), "second"),
+            e("DD", Some(50.0), None, "second"),
+        ]
+    );
+    assert_eq!(
+        own(&saved_over("whole", &text("second"), &[(None, None, "CU")])),
+        [
+            e("CU", None, Some(40.0), "first"),
+            e("CU", Some(40.0), None, "second"),
+        ]
+    );
+    assert_eq!(
+        own(&saved_over("alike", &text("first"), &across)),
+        [
+            e("DU", Some(0.0), Some(30.0), "first"),
+            e("CU", Some(30.0), Some(50.0), "first"),
+            e("DD", Some(50.0), None, "first"),
+        ]
+    );
+}

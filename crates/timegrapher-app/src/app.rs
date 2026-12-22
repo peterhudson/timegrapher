@@ -132,6 +132,7 @@ mod test_plan_pane;
 use take_settings::WatchSetup;
 mod test_body;
 mod test_read;
+mod to_open;
 mod watches_pane;
 mod wind;
 
@@ -3345,6 +3346,18 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
         .collect()
 }
 
+/// [`entries_of`] a layer of positions and their settling.
+fn entries_in((stretches, settles): &Positions) -> Entries {
+    let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
+        .map(|i| {
+            let (a, p) = stretches[i];
+            let b = stretches.get(i + 1).map_or(f64::INFINITY, |s| s.0);
+            (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
+        })
+        .collect();
+    entries_of(&spans, settles)
+}
+
 /// The breaks a whole take is read across, in the caveat's words: a
 /// card's own reading never reaches across one, so the whole take's hover
 /// says them.
@@ -3508,6 +3521,10 @@ mod poise_tests;
 #[cfg(test)]
 #[path = "app_masks_tests.rs"]
 mod masks_tests;
+
+#[cfg(test)]
+#[path = "app_failed_open_tests.rs"]
+mod failed_open_tests;
 
 #[cfg(test)]
 #[path = "app_open_tests.rs"]

@@ -2212,11 +2212,13 @@ runs, which keeps one position.
   readings, here and on the command line, take the positions shown.
 - On a recording opened from disk it is saved as masks are: a change
   marks it unsaved, and **Save** writes one entry per stretch in place of
-  the entries for what was opened, each keeping everything else the first
-  of them said (each later position starting after its settling, with
-  `settle_s = 0`, as a saved take's do), and the positions recorded
-  under any painting. It is refused where those entries list more than
-  one file.
+  the entries for what was opened, each keeping everything else the entry
+  it came from said, such as its wind and notes (each later position
+  starting after its settling, with `settle_s = 0`, as a saved take's
+  do), and the positions recorded under any painting. An entry whose
+  stretch wasn't painted is written as it was, and paint over two entries
+  that say different things is written as a stretch from each. It is
+  refused where those entries list more than one file.
 
 **The track** runs along the top of the strip (down its right side when
 the strip runs down):

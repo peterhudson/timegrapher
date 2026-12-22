@@ -1,7 +1,8 @@
 //! Listening and saving: the microphone, the session and its unsaved state, saving takes and analysis, opening and replaying recordings, the whole-take analysis, and the poll that feeds the live view.
 
-use super::kept_analysis::{kept_header, kept_label};
+use super::kept_analysis::kept_label;
 use super::recording::opening::OpenFor;
+use super::to_open::{to_open, Kept, ToOpen};
 use super::*;
 pub(super) use timegrapher_core::recording_order::order_warning;
 use timegrapher_core::take_context::{EntryWindow, FilePart};
@@ -624,17 +625,10 @@ impl TimegrapherApp {
     /// opened from disk, as [`Self::opened_entries`] lists those shown;
     /// empty while nothing painted shows.
     fn opened_recorded(&self) -> Vec<RecordedPosition> {
-        let Some((stretches, settles)) = self.bench.session.recorded() else {
+        let Some(recorded) = self.bench.session.recorded() else {
             return Vec::new();
         };
-        let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
-            .map(|i| {
-                let (a, p) = stretches[i];
-                let b = stretches.get(i + 1).map_or(f64::INFINITY, |s| s.0);
-                (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
-            })
-            .collect();
-        entries_of(&spans, &settles)
+        entries_in(&recorded)
             .into_iter()
             .map(|(start_s, end_s, position)| RecordedPosition {
                 position,
@@ -1517,7 +1511,7 @@ impl TimegrapherApp {
             });
             return;
         }
-        if no_watch {
+        if self.start_batch(path) && no_watch {
             // Not one of a watch's takes, so no watch stays picked: the
             // bar, the cards and Watches say so alike, and the next
             // Listen is a Quick Listen (Hugh).
@@ -1525,7 +1519,6 @@ impl TimegrapherApp {
             self.watches_view.unsorted_open = false;
             self.bench.take.mic_setup = Some(WatchSetup::default());
         }
-        self.start_batch(path);
     }
 
     /// Play a recording through as if live, at its own speed. The app
@@ -1648,9 +1641,12 @@ impl TimegrapherApp {
     }
 
     /// A recording couldn't be opened: say why, and put the path box back
-    /// to the one still shown.
+    /// to the one still shown, or the microphone's session back on show.
     fn open_failed(&mut self, e: String) {
         self.error(e);
+        if self.bench.session.mic() {
+            self.bench.recording.input = Input::Microphone;
+        }
         if !self.bench.keeping.opened_path.is_empty() {
             self.bench.recording.file_path = self.bench.keeping.opened_path.clone();
         }
@@ -1724,63 +1720,61 @@ impl TimegrapherApp {
         self.bench.take.position = s.position;
     }
 
-    pub(super) fn start_batch(&mut self, path: &Path) {
-        self.analyse_whole(path, None);
+    /// Open `path`, read whole; false, saying why, when it can't be
+    /// opened, with what is on show left as it was.
+    pub(super) fn start_batch(&mut self, path: &Path) -> bool {
+        self.analyse_whole(path, None)
     }
 
-    /// Analyse `path` whole. Without a session file it starts from
-    /// `carried`, else from the defaults. The settings it puts in place
-    /// for it read nothing again, since it is about to be read with them.
-    pub(super) fn analyse_whole(&mut self, path: &Path, carried: Option<WatchSetup>) {
-        let outer = std::mem::replace(&mut self.bench.recording.opening, true);
-        self.open_whole(path, carried);
-        self.bench.recording.opening = outer;
-    }
-
-    fn open_whole(&mut self, path: &Path, carried: Option<WatchSetup>) {
-        // Refused before anything on show is stopped.
-        if let Some(why) = no_analysis_to_read(path).or_else(|| {
-            take_folder(path)
-                .ok()
-                .and_then(|inner| no_analysis_to_read(&inner))
-        }) {
-            return self.open_failed(why);
+    /// Analyse `path` whole, as [`Self::start_batch`] does. Without a
+    /// session file it starts from `carried`, else from the defaults. The
+    /// settings it puts in place for it read nothing again, since it is
+    /// about to be read with them.
+    pub(super) fn analyse_whole(&mut self, path: &Path, carried: Option<WatchSetup>) -> bool {
+        // The take still being recorded is closed first, to be read whole.
+        let held = self.take_held().filter(|_| self.running());
+        if held.is_some_and(|h| take_folder(path).is_ok_and(|p| p.starts_with(h))) {
+            self.stop();
         }
+        // Refused before anything on show is stopped or changed (#3422).
+        let take = match to_open(path) {
+            Ok(t) => t,
+            Err(e) => {
+                self.open_failed(e);
+                return false;
+            }
+        };
+        if take.path != path {
+            self.info_msg(format!(
+                "Opened the take saved inside {}: {}",
+                capture_label(path),
+                capture_label(&take.path)
+            ));
+        }
+        let outer = std::mem::replace(&mut self.bench.recording.opening, true);
+        self.open_whole(take, carried);
+        self.bench.recording.opening = outer;
+        true
+    }
+
+    fn open_whole(&mut self, take: ToOpen, carried: Option<WatchSetup>) {
         let carried_masks = self.clear_for_open(carried.is_some());
-        let inner = match self.take_inside(path) {
-            Ok(p) => p,
-            Err(e) => return self.open_failed(e),
-        };
-        let path = inner.as_path();
-        // Reject a relevant invalid manifest before opening audio or a worker.
-        let manifest = match read_manifest(path) {
-            Ok(manifest) => manifest,
-            Err(e) => return self.open_failed(e),
-        };
+        let path = take.path.as_path();
+        let (manifest, opening) = (take.manifest, take.opening);
         if self.bench.recording.file_path.trim() != path.display().to_string() {
             self.bench.recording.file_path = path.display().to_string();
         }
-        if checkpoint::is_kept(path) {
-            return self.open_analysis_only(path, manifest);
-        }
-        if let Some(why) = no_analysis_to_read(path) {
-            return self.open_failed(why);
-        }
-        let (files, info) = match recordings_info(path) {
-            Ok(f) => f,
-            Err(e) => return self.open_failed(e),
+        let (files, info) = match take.kept {
+            Kept::Sound(files, info) => (files, info),
+            Kept::Analysis(header, note) => {
+                return self.open_analysis_only(path, manifest, opening, *header, note)
+            }
         };
         let order_note = order_warning(&files);
         // What the take's session file says: the watch, calibre, lift
         // angle, beat rate and positions, before the analysis uses them.
         // Nothing carries over from the take before.
         self.open_setup(manifest.is_some(), carried, path, &files);
-        // What core opens: the whole recording, as the command line reads
-        // it whole.
-        let opening = match take_entry(path, manifest.as_ref()) {
-            Ok(o) => o,
-            Err(e) => return self.open_failed(e),
-        };
         let (stretches, settles) = match manifest {
             Some((m, entries)) => {
                 let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
@@ -1851,6 +1845,9 @@ impl TimegrapherApp {
         self.stop();
         if self.bench.take.reread_with.is_none() {
             self.bench.take.carried_positions = None;
+            // Nor are its saved positions the next take's, should that
+            // one fail while it is read.
+            self.bench.take.opened_positions = None;
         }
         self.bench.take.pending_recorded = None;
         // Masks carried with the settings stay; anything else opened
@@ -1862,21 +1859,6 @@ impl TimegrapherApp {
             self.bench.take.brush = None;
         }
         carried_masks
-    }
-
-    /// The take to open at `path`: the take's own folder when `path` is a
-    /// folder a take was saved into, saying so.
-    fn take_inside(&mut self, path: &Path) -> Result<PathBuf, String> {
-        // A folder a take was saved into holds the take's own folder.
-        let inner = take_folder(path)?;
-        if inner != path {
-            self.info_msg(format!(
-                "Opened the take saved inside {}: {}",
-                capture_label(path),
-                capture_label(&inner)
-            ));
-        }
-        Ok(inner)
     }
 
     /// The watch setup an opened take starts from: what its session file
@@ -1919,40 +1901,21 @@ impl TimegrapherApp {
         &mut self,
         path: &Path,
         manifest: Option<(Manifest, Vec<RecordingEntry>)>,
+        opening: (PathBuf, Manifest),
+        header: analysis_take::Header,
+        note: Option<String>,
     ) {
-        let name = capture_label(path);
-        if recordings_in(path).is_ok() {
-            return self.open_failed(format!(
-                "{name} holds both sound and an {} folder: a take is kept either with its \
-                 sound or as its analysis alone. Move one of them out to open the other.",
-                analysis_take::DIR
-            ));
-        }
-        let Some((m, entries)) = manifest.filter(|(m, _)| m.audio == Some(false)) else {
-            return self.open_failed(format!(
-                "{name} has an {} folder, but its {MANIFEST} doesn't say audio = false, so \
-                 it isn't known to be a take kept as its analysis alone.",
-                analysis_take::DIR
-            ));
-        };
-        let (header, parts) = match kept_header(path) {
-            Ok(h) => h,
-            Err(why) => return self.open_failed(format!("Can't open {name}: {why}")),
-        };
         self.keep_mic_setup();
         self.set_watch_setup(WatchSetup::default());
-        self.bench.keeping.open_note = parts;
+        self.bench.keeping.open_note = note;
+        let (m, entries) = manifest.unwrap_or_default();
         let (stretches, settles) =
             self.apply_take_manifest(path, &m, &entries, Some(header.duration_s), None);
         self.watch_fills_in(path, &m);
-        let label = kept_label(path, &name);
+        let label = kept_label(path, &capture_label(path));
         // Its beats, its own clock log with its USB lines' figure as
         // measured when it was kept, and the breaks its session.json
         // lists, read by core as `timegrapher session` reads such a take.
-        let opening = match take_entry(path, Some(&(m, entries))) {
-            Ok(o) => o,
-            Err(e) => return self.open_failed(e),
-        };
         let settings = self.shown_entry_settings(&opening.1);
         let (tx, rx) = std::sync::mpsc::channel();
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -2635,7 +2598,7 @@ impl TimegrapherApp {
 
 /// The recordings in `path` in the order they are read, and their sound's
 /// format with the frames of all of them together.
-fn recordings_info(
+pub(super) fn recordings_info(
     path: &Path,
 ) -> Result<(Vec<PathBuf>, timegrapher_core::audio::AudioInfo), String> {
     let files = recordings_in(path)?;
