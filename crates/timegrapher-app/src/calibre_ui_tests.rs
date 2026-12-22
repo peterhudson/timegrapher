@@ -1089,7 +1089,7 @@ fn delete_calibre_hands_on_what_it_gave() {
     c.selected = Some(name.clone());
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
-    let mut frame = |c: &mut Calibres, events: Vec<egui::Event>| {
+    let frame = |c: &mut Calibres, events: Vec<egui::Event>| {
         let mut change = Change::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(

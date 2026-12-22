@@ -1963,17 +1963,7 @@ impl Calibres {
             }
             if custom {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Delete Calibre")
-                        .on_hover_text(DELETE_HINT)
-                        .clicked()
-                    {
-                        let of_name = |c: &&CustomCalibre| c.name == name;
-                        let was = self.user.custom.iter().find(of_name).cloned();
-                        self.user.remove_custom(&name);
-                        out.change.was = was.filter(|_| self.save());
-                        out.change.deleted = true;
-                    }
+                    self.delete_button(ui, &name, &mut out.change);
                 });
             }
         });
@@ -1983,6 +1973,17 @@ impl Calibres {
             self.selected = Some(n.clone());
         }
         out.name = name;
+    }
+
+    /// Delete Calibre, for the custom calibre `name`.
+    fn delete_button(&mut self, ui: &mut egui::Ui, name: &str, change: &mut Change) {
+        let delete = ui.button("Delete Calibre").on_hover_text(DELETE_HINT);
+        if delete.clicked() {
+            let was = self.user.custom.iter().find(|c| c.name == name).cloned();
+            self.user.remove_custom(name);
+            change.was = was.filter(|_| self.save());
+            change.deleted = true;
+        }
     }
 
     /// What the calibre is: the list's photos and Specs, or a custom
