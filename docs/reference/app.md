@@ -354,7 +354,10 @@ until it is saved. While it is still listening, **Keep in a Watch** in
 the Save menu, or a watch on the Watch line, makes it that watch's take
 without stopping: the readings take the watch's calibre, lift angle and
 beat rate from then (a beat rate already heard stays), and Stop saves it
-into the watch as any take of it is. Once it has stopped, **Keep in a
+into the watch as any take of it is. A watch another station listens to,
+or has a test set up for, can't be picked for it: greyed in both menus,
+with "Station 1 is listening to this watch." in its hover, and refused
+with the same words from the Watches list (#3451). Once it has stopped, **Keep in a
 Watch** saves it into the watch picked from the Save menu (or **New Watch…** there adds one
 first, and the take is kept in it when the form's button is pressed),
 with the watch's calibre, lift angle and beat rate (a beat rate heard
