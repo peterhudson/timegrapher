@@ -136,15 +136,11 @@ pub(super) fn plan_clock() -> f64 {
 /// Why the plan stopped when its input went with no error of its own.
 pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 
-/// The plan stopping because its stand couldn't turn the watch, `why`
-/// as the stand gives it, for a hold and a test step alike: the outcome
-/// on the first line, which the status bar shows (Hugh 160 on #3095).
-pub(super) fn stand_stopped(why: &str) -> String {
-    format!(
-        "{}\n{}",
-        plan::words::PLAN_STOPPED,
-        reserve_cycle::couldnt_turn(why)
-    )
+/// The plan stopping because its stand couldn't turn the watch or hold
+/// it, `said` in a sentence, for every kind of step: the outcome on the
+/// first line, which the status bar shows (Hugh 160 on #3095).
+pub(super) fn stand_stopped(said: &str) -> String {
+    format!("{}\n{}", plan::words::PLAN_STOPPED, said)
 }
 
 /// `unix` seconds as a run file keeps a time, UTC.
@@ -410,7 +406,7 @@ impl TimegrapherApp {
             .and_then(|g| g.stand_fault.clone());
         if let Some(why) = fault {
             self.plan_doing(Doing::Test { i });
-            return self.stop_plan_because(now, stand_stopped(&why));
+            return self.stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
         }
         let begun = self.bench.test.guided.is_some();
         // The input didn't open for the test (unplugged, busy): it never
@@ -444,9 +440,9 @@ impl TimegrapherApp {
         let t = self.bench.test.reserve.as_ref();
         let never_turned = t.is_some_and(|t| t.cycle.is_none());
         let stops = never_turned || self.plan_stops_with_its_stand();
-        if let Some(why) = (self.bench.test.reserve_fault.clone()).filter(|_| stops) {
+        if let Some(said) = (self.bench.test.reserve_fault.clone()).filter(|_| stops) {
             self.plan_doing(Doing::RunDown { i });
-            return self.stop_plan_because(now, stand_stopped(&why));
+            return self.stop_plan_because(now, stand_stopped(&said));
         }
         let begun = t.is_some();
         if !begun && self.plan_input_lost() {
@@ -578,7 +574,8 @@ impl TimegrapherApp {
                 }
                 Some(Err(why)) => {
                     drop(stand);
-                    return self.stop_plan_because(now, stand_stopped(&why));
+                    return self
+                        .stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
                 }
             }
         } else if !ending && self.plan_input_lost() {

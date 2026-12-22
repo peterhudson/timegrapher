@@ -91,6 +91,17 @@ pub fn goes_on_text(position: &str, why: LeftOut, names: PositionNames) -> Strin
     format!("{}. The run goes on.", left_out_text(position, why, names))
 }
 
+/// Why the stand turns no more once a visit is left out for `why` and the
+/// run can't carry on, `reason` as the stand gives it: no turn failed, so
+/// it never says one did (Walter 294 on #3523).
+pub fn visit_fault_text(why: LeftOut, reason: &str) -> String {
+    let said = match why {
+        LeftOut::Moved => "The stand moved during a visit",
+        LeftOut::NotRead => "The stand couldn't be read",
+    };
+    format!("{said}: {}.", reason.trim_end_matches('.'))
+}
+
 /// Positions given by their codes, joined by spaces (as a cycled run's
 /// `position` keeps them), in `names`: "DU DD 3 Down" in Hour Down. A code
 /// that names no position stays as it is.
@@ -421,12 +432,15 @@ fn visit(p: Position, at_s: f64, settle_s: f64) -> Visit {
     }
 }
 
-/// Where the stand last held the watch in `visits`: the last visit not
-/// left out, else the last.
+/// Where the stand last turned the watch in `visits`: the last visit, one
+/// it slipped in too, as the watch is still nearest there (Walter 294 on
+/// #3523); not a turn that missed ([`Cycle::missed`]), unless all did.
 pub fn last_held(visits: &[Visit]) -> &str {
-    (visits.iter().rfind(|v| v.counts()))
-        .or(visits.last())
-        .map_or("", |v| v.position.as_str())
+    (visits
+        .iter()
+        .rfind(|v| v.counts() || v.to_s != Some(v.from_s)))
+    .or(visits.last())
+    .map_or("", |v| v.position.as_str())
 }
 
 /// What a cycled run reads of its take up to audio second `end_s`: each

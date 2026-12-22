@@ -1750,7 +1750,10 @@ moved during it. The run goes on."; a plan keeps it on the step's row. In
 a cycle of one position each Each Position is read so, and a slip leaves
 out the time since the last good read. A stand that fails twice in a row,
 can't be read or is outside its limits has failed part way (core
-`Turner::carries_on`). In a plan's Cycle whose Until isn't the watch
+`Turner::carries_on`); where no turn failed, "The stand moved during a
+visit: {why}." or "The stand couldn't be read: {why}." takes the place of
+"The stand couldn't turn the watch: {why}." below (core
+`cycle::visit_fault_text`). In a plan's Cycle whose Until isn't the watch
 stopping, that stops the plan. Any other run
 goes on, turned no more, and says on the
 status bar "The stand stopped turning the watch" over "The stand couldn't

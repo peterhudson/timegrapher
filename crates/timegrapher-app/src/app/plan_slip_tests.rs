@@ -158,7 +158,23 @@ fn a_stand_that_cant_be_read_stops_the_plan() {
         row_lines(&b),
         ["Left out a Dial Down visit: the stand couldn't be read"]
     );
-    assert!(message(&b).starts_with("The plan stopped\nThe stand couldn't turn the watch: "));
+    assert!(message(&b).starts_with("The plan stopped\nThe stand couldn't be read: "));
+}
+
+/// Slipped in two visits in a row: the plan stops, saying the stand moved,
+/// not that a turn failed, and the card names where the stand last turned
+/// the watch, not a position from before it (Walter 294 on #3523).
+#[test]
+fn two_visits_slipped_in_a_row_name_where_the_stand_is() {
+    let slips = [Fault::Slip("ends CB"), Fault::Slip("ends 9H")];
+    let mut b = run("twice", cycle(HOURS), &slips, 95);
+    stopped(&mut b);
+    let why = format!("The plan stopped\nThe stand moved during a visit: {SLIPPED}.");
+    assert_eq!(message(&b), why);
+    let cd = "Left out a 3 Down visit: the stand moved during it";
+    assert_eq!(row_lines(&b), [DD_MOVED, cd]);
+    assert_eq!(b.app.shown_position().core(), CorePosition::H9);
+    assert_eq!(run_down_results(&b, 0).position, "DU");
 }
 
 /// A Cycle for a time whose second turn fails outright: the plan stops,

@@ -19,7 +19,8 @@ pub(super) struct GuidedTest {
     pub(super) reserve_plan_positions: Option<RunDownPositions>,
     /// The stand turning a cycled run, from its start until it ends.
     pub(super) reserve_stand: Option<reserve_cycle::ReserveStand>,
-    /// Why the stand stopped turning the run's watch, until the next run.
+    /// Why the stand stopped turning the run's watch, in a sentence, until
+    /// the next run.
     pub(super) reserve_fault: Option<String>,
     /// The Choose Positions sheet, while it is open: the positions in
     /// their order.

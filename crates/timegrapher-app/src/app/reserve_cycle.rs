@@ -61,11 +61,10 @@ pub(super) fn not_begun(name: &str, why: &str, measured: bool) -> String {
 
 /// Why a cycled run stops turning part way: it goes on with the watch
 /// where the stand left it.
-pub(super) fn turns_no_more(why: &str) -> String {
+pub(super) fn turns_no_more(said: &str) -> String {
     format!(
-        "The stand stopped turning the watch\n{} The run goes on with the watch where the stand \
-         left it, in no named position.",
-        couldnt_turn(why)
+        "The stand stopped turning the watch\n{said} The run goes on with the watch where the \
+         stand left it, in no named position."
     )
 }
 
@@ -104,6 +103,8 @@ pub(crate) struct ReserveStand {
     /// It was asked at this audio second to read it back though it stays,
     /// in one position.
     read_at: Option<f64>,
+    /// Why the visit left out as the stand stopped was.
+    fell: Option<LeftOut>,
 }
 
 impl ReserveStand {
@@ -401,6 +402,7 @@ impl TimegrapherApp {
             turning_from: None,
             started: false,
             read_at: None,
+            fell: None,
         });
     }
 
@@ -504,6 +506,7 @@ impl TimegrapherApp {
     fn reserve_leaves_out(&mut self, why: LeftOut, on: bool) {
         if let Some(rs) = self.bench.test.reserve_stand.as_mut() {
             rs.read_at = None;
+            rs.fell = (!on).then_some(why);
         }
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
@@ -539,12 +542,16 @@ impl TimegrapherApp {
             return;
         };
         rs.stand = None;
+        let said = match rs.fell.take() {
+            Some(left) => cycle::visit_fault_text(left, why),
+            None => couldnt_turn(why),
+        };
         let first = rs.first.take().is_some();
         let from = rs.turning_from.take().unwrap_or(now);
         if let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) {
             c.lost(from);
         }
-        self.bench.test.reserve_fault = Some(why.to_string());
+        self.bench.test.reserve_fault = Some(said.clone());
         if first {
             // A run that never began keeps no take: its 0 s are thrown
             // away as Throw Away would, with no question, and the stand's
@@ -554,7 +561,7 @@ impl TimegrapherApp {
                 self.stopped_before_begun("Power Reserve Test", why, false);
             }
         } else if !self.plan_stops_with_its_stand() {
-            self.error(turns_no_more(why));
+            self.error(turns_no_more(&said));
         }
     }
 

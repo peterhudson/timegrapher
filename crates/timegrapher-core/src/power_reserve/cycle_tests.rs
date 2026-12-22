@@ -421,7 +421,7 @@ fn a_visit_left_out_gives_nothing_and_the_cycle_turns_on() {
     assert_eq!(c.next(&h, 104.0, BEAT_S), Next::Stay);
     assert_eq!(c.leave_out(LeftOut::Moved), Some(("DD", 83.0)));
     assert!(!c.settled(104.0), "never read again");
-    assert_eq!(c.last_held(), "DU");
+    assert_eq!(c.last_held(), "DD", "nearest there, though it slipped");
     assert_eq!(c.next(&h, 104.0, BEAT_S), Next::Turn(Position::H9));
     c.turned(104.0, 107.0);
     assert_eq!(measured(c.visits(), 150.0), [(20.0, 80.0), (127.0, 150.0)]);
