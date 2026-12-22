@@ -1181,9 +1181,14 @@ fn a_turn_let_go_before_it_starts_leaves_nothing_turning() {
     });
     stand.turn(guided::ORDER[0].core().into());
     assert!(motion.moving(), "turning from the ask");
+    let first = Some(guided::ORDER[0].core().into());
+    assert_eq!(motion.to(), first, "where, from the ask");
+    stand.turn(guided::ORDER[1].core().into());
+    assert_eq!(motion.to(), first, "the next turn waits for this one");
     stand.let_go();
     drop(stand);
     assert!(!motion.moving(), "still turning after it was let go");
+    assert_eq!(motion.to(), None);
     assert!(motion.lost());
 }
 

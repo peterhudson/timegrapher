@@ -542,7 +542,7 @@ fn run_port(
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let answer = match ask {
             Ask::Turn(stop) => {
-                motion.moving.store(true, Ordering::Relaxed);
+                motion.starts(Some(&stop));
                 let io = (&asks, &answers);
                 match turn_held(&mut stand, stop, flags, &mut course, io, &mut waiting) {
                     Some(a) => {
@@ -570,7 +570,7 @@ fn run_port(
                     motion.moving.store(false, Ordering::Relaxed);
                     continue;
                 };
-                motion.moving.store(true, Ordering::Relaxed);
+                motion.starts(Some(&back));
                 let io = (&asks, &answers);
                 match turn_held(&mut stand, back, flags, &mut course, io, &mut waiting) {
                     Some(Answer::Arrived) => {
@@ -620,13 +620,15 @@ fn run_port(
 /// stopped part way, or a pick found it unplugged or not set up. A turn
 /// that arrives, or Set Up finished, makes it known. And how many turns
 /// have ended, so the Stand pane reads again after a turn it wasn't drawn
-/// for (#3384); and what both servos read as it turned, which the pane
-/// shows as it comes (#3510).
+/// for (#3384); where the turn under way goes, which the pane names
+/// (Hugh 211 on #3567); and what both servos read as it turned, which the
+/// pane shows as it comes (#3510).
 #[derive(Debug)]
 pub(crate) struct Motion {
     pub(crate) moving: AtomicBool,
     pub(crate) lost: AtomicBool,
     turns: AtomicUsize,
+    to: Mutex<Option<Stop>>,
     pub(crate) live: Live,
 }
 
@@ -636,6 +638,7 @@ impl Default for Motion {
             moving: AtomicBool::new(false),
             lost: AtomicBool::new(true),
             turns: AtomicUsize::new(0),
+            to: Mutex::new(None),
             live: Live::default(),
         }
     }
@@ -657,6 +660,18 @@ impl Motion {
     /// How many turns have ended since the app started.
     pub(crate) fn turns(&self) -> usize {
         self.turns.load(Ordering::Relaxed)
+    }
+
+    /// A turn starts, to `to` where that is known yet.
+    pub(super) fn starts(&self, to: Option<&Stop>) {
+        *self.to.lock().unwrap_or_else(|e| e.into_inner()) = to.cloned();
+        self.moving.store(true, Ordering::Relaxed);
+    }
+
+    /// Where the turn under way goes, once its thread has it.
+    pub(super) fn to(&self) -> Option<Stop> {
+        let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
+        to.clone().filter(|_| self.moving())
     }
 
     /// A turn ended: there (`arrived`), or not known where.
@@ -792,7 +807,7 @@ impl TestStand {
         // Its return turn is under way from now, before its thread takes
         // the ask up.
         if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
-            self.motion.moving.store(true, Ordering::Relaxed);
+            self.motion.starts(None);
         }
         self.flags.held.store(false, Ordering::SeqCst);
         self.ask(Ask::Release);
@@ -854,9 +869,12 @@ impl TestStand {
 
     fn ask(&self, ask: Ask) {
         if let Some(a) = &self.asks {
-            // Turning from the ask, before its thread takes it up.
-            if matches!(ask, Ask::Turn(_)) {
-                self.motion.moving.store(true, Ordering::Relaxed);
+            // Turning from the ask, before its thread takes it up; one
+            // asked during another turn waits for it.
+            if let Ask::Turn(stop) = &ask {
+                if !self.motion.moving() {
+                    self.motion.starts(Some(stop));
+                }
             }
             let _ = a.send(ask);
         }

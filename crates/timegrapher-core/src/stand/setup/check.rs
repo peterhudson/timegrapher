@@ -90,7 +90,7 @@ pub fn try_turn_name(names: PositionNames) -> String {
 /// positions named in `names`: "Turning to 4:30 Down…".
 pub fn try_words(n: usize, names: PositionNames) -> String {
     match n {
-        0 => format!("Turning to {}…", try_turn_name(names)),
+        0 => crate::stand::turning_to(&try_turn_name(names)),
         1 => "Tilting the clamp toward you…".into(),
         _ => format!("Coming back to {}…", rest_words(names)),
     }

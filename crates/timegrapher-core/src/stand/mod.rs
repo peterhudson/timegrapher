@@ -37,6 +37,12 @@
 pub const PICK_TURNS_IT: &str =
     "Pick a position on the Current Position card to turn the stand there.";
 
+/// What a stand turning to `to`, a position as the person sees it named,
+/// says: "Turning to 6 Down…".
+pub fn turning_to(to: &str) -> String {
+    format!("Turning to {to}…")
+}
+
 pub mod bench;
 pub(crate) mod controller;
 pub(crate) mod feetech;

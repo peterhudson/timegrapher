@@ -227,7 +227,8 @@ Up; **Not known until it turns** when it is set up but hasn't turned
 anywhere since the app started, or its last turn didn't get there; or
 **Not connected** when its controller isn't plugged in; or **Held by
 E-STOP**. A set-up stand's position reads **Not known** until the stand's
-first turn since the app started gets there. Under it, when the stand is drawn, is the line "If the real stand
+first turn since the app started gets there, with where it is going under
+it ("Turning to Dial Down…"). When the stand is drawn, the pane also has the line "If the real stand
 doesn't look like this drawing, click Set Up.", and while the station
 listens, "The take keeps recording."
 Drag the drawing to turn the view; double-click for the front.

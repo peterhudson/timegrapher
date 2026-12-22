@@ -1258,6 +1258,60 @@ fn stalled_stand(
     motion
 }
 
+/// `app`'s stand, drawn where it was, on its first turn of the run, to
+/// the card's Dial Down.
+fn first_turn(app: &mut TimegrapherApp, ctx: &egui::Context) {
+    pane_texts(app, ctx, 1240.0, 1100.0);
+    let id = app.station().stand.clone().unwrap();
+    let motion = app.stand_motion(&id);
+    motion.set_lost(true);
+    motion.starts(Some(&super::position::Position::DialDown.core().into()));
+}
+
+/// The first turn of a run, under "Not known": where the stand is going,
+/// in the user's Position Names (Hugh 211 on #3567), as wide as the pane
+/// is and narrow, Details on the drawing or not. Under a position's name,
+/// "Turning" alone, and before its thread has the turn too.
+#[test]
+fn a_first_turn_names_where_it_goes_under_not_known() {
+    use timegrapher_core::position_names::PositionNames;
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let shows = |texts: &[String], what: &str| texts.iter().any(|t| t == what);
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    first_turn(&mut app, &ctx);
+    let id = app.station().stand.clone().unwrap();
+    let motion = app.stand_motion(&id);
+    for (over, w) in [
+        (false, 1240.0),
+        (false, 380.0),
+        (true, 1240.0),
+        (true, 480.0),
+    ] {
+        app.stands.details_open = over;
+        app.stands.details_on_drawing = over;
+        let texts = pane_texts(&mut app, &ctx, w, 1100.0);
+        assert!(shows(&texts, "Not known"), "{texts:?}");
+        assert!(shows(&texts, "Turning to Dial Down…"), "{texts:?}");
+        assert!(!shows(&texts, "Turning"), "{texts:?}");
+    }
+    app.position_names = PositionNames::HourDown;
+    motion.starts(Some(&super::position::Position::CrownDown.core().into()));
+    let texts = pane_texts(&mut app, &ctx, 1240.0, 1100.0);
+    assert!(shows(&texts, "Turning to 3 Down…"), "{texts:?}");
+    let alone = |app: &mut TimegrapherApp, name: &str| {
+        let texts = pane_texts(app, &ctx, 1240.0, 1100.0);
+        assert!(shows(&texts, name) && shows(&texts, "Turning"), "{texts:?}");
+    };
+    motion.set_lost(false);
+    alone(&mut app, "Dial Down");
+    motion.set_lost(true);
+    motion.starts(None);
+    alone(&mut app, "Not known");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
 /// During a turn, before it ends, Details' values and the drawing follow
 /// the servos, whatever Read Every says, Details on the drawing or not;
 /// what changes sits on blue, which nothing did as it was first read. The
@@ -1294,6 +1348,7 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
             lit = lit.max(lit_plates(&ctx, &out));
             let named = has(&texts, "Dial Down");
             assert!(has(&texts, "Not known") && !named, "{texts:?}");
+            assert!(has(&texts, "Turning to There…"), "{texts:?}");
             let got = app.stands.details.got.as_ref();
             let pose = got.and_then(|(d, _)| d.as_ref().unwrap().pose());
             if let Some(p) = pose {
@@ -1432,6 +1487,9 @@ fn the_name_and_the_columns_on_the_drawing_never_overlap() {
     still_stand(still);
     let stalled = &mut TimegrapherApp::with_devices(Vec::new(), None);
     stalled_stand(stalled, &ctx);
+    let turning = &mut TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(turning);
+    first_turn(turning, &ctx);
     let sizes = [
         (1240.0, 1100.0),
         (1240.0, 520.0),
@@ -1442,7 +1500,11 @@ fn the_name_and_the_columns_on_the_drawing_never_overlap() {
         (380.0, 180.0),
         (260.0, 160.0),
     ];
-    let states = [(still, "Dial Down", "Still"), (stalled, "Not known", pick)];
+    let states = [
+        (still, "Dial Down", "Still"),
+        (stalled, "Not known", pick),
+        (turning, "Not known", "Turning to Dial Down…"),
+    ];
     for (app, name, state) in states {
         for (w, h) in sizes {
             app.stands.details_open = true;
@@ -1469,7 +1531,7 @@ fn the_name_and_the_columns_on_the_drawing_never_overlap() {
             beside += usize::from(blocks[0].left() > blocks[1].right());
         }
     }
-    assert!((1..16).contains(&beside), "{beside} beside the column");
+    assert!((1..24).contains(&beside), "{beside} beside the column");
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
 

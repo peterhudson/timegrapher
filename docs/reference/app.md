@@ -198,7 +198,9 @@ enough (#3347). Until a set-up stand's first turn this run arrives, and
 after one that didn't, the large name is "Not known". Where such a stand
 is still drawn, at the angles its servos last read, the line under the
 name is core's `stand::PICK_TURNS_IT`: "Pick a position on the Current
-Position card to turn the stand there." The pane has no stop button: Esc
+Position card to turn the stand there." While it turns, that line is
+core's `stand::turning_to`, "Turning to Dial Down…"; under a position's
+name it is "Turning" alone. The pane has no stop button: Esc
 and the card's red button are the E-STOP.
 Its controls are all in its toolbar (#3510): **Set Up…**; **On Drawing**
 and **Read Every** (After Turns, 1 s, 5 s, 30 s or 1 min; 5 s at first);

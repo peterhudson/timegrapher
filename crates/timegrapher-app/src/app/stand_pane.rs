@@ -37,7 +37,7 @@ use timegrapher_core::stand::bench::{Details, ServoRow};
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{angle_words, Pose as StandPose};
 use timegrapher_core::stand::turn::Turner;
-use timegrapher_core::stand::PICK_TURNS_IT;
+use timegrapher_core::stand::{turning_to, PICK_TURNS_IT};
 use timegrapher_core::stop::Stop;
 
 /// Why the pane is greyed in the pane menus and the icon bar.
@@ -890,7 +890,16 @@ impl TimegrapherApp {
             (Some(StandDoing::Held), Some(_)) if self.stands.details_open => STILL.to_string(),
             (Some(StandDoing::NotConnected), _) => NOT_CONNECTED.to_string(),
             (Some(StandDoing::EStopped), _) => e_stop::HELD_LINE.to_string(),
-            (Some(StandDoing::Turning), _) => position_card::TURNING_LINE.to_string(),
+            // Under "Not known", where it is going (Hugh 211 on #3567);
+            // under a position's name, that alone.
+            (Some(StandDoing::Turning), _) => {
+                let id = self.station().stand.as_ref();
+                let to = id.and_then(|id| self.stands.motions.get(id)?.to());
+                match to.filter(|_| self.stand_position_lost(doing)) {
+                    Some(to) => turning_to(&to.words_in(self.position_names)),
+                    None => position_card::TURNING_LINE.to_string(),
+                }
+            }
             (_, Some(p)) => format!(
                 "{STILL} · rotation {}, tilt {}",
                 angle_words(p.rotation_deg),
