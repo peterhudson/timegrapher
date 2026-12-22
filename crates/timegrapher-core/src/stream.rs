@@ -378,6 +378,12 @@ impl State {
                 // elsewhere, are swapped when put together.
                 self.swaps.push((self.chunks - 1, j));
                 swap_sides_from(j - off, &mut numbered, &mut []);
+                // The numbers step by one there, so it is a jump to every
+                // reader, though the timing showed none (#3391).
+                if j.is_finite() && !self.jumps.iter().any(|&o| (o - j).abs() <= 1.0) {
+                    let k = self.jumps.partition_point(|&o| o < j);
+                    self.jumps.insert(k, j);
+                }
             }
         }
         self.count_clipping(&c.clipped, off, core_a, core_b, kept_from);
