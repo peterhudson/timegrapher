@@ -412,7 +412,7 @@ impl State {
     /// where the chunk holds no sound.
     fn first_beats(&mut self, env: &[f32]) -> Option<(Vec<Beat>, bool, Option<beats::Carried>)> {
         let a = &self.cfg.analysis;
-        let f = first_beats_in(env, self.fs, a.bph, a)?;
+        let f = first_beats_in(env, self.fs, a.bph.or(a.bph_heard_longest), a)?;
         self.bph = f.bph;
         let mut heard_first = false;
         let mut found = f.beats;
@@ -1190,7 +1190,9 @@ impl State {
             sides: beats::SideCheck::default(),
             listed: Default::default(),
             jumps: Vec::new(),
-            bph: cfg.analysis.bph.unwrap_or(0),
+            bph: (cfg.analysis.bph)
+                .or(cfg.analysis.bph_heard_longest)
+                .unwrap_or(0),
             beats: Vec::new(),
             amp: Vec::new(),
             next_amp_s: 0.0,

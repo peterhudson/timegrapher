@@ -284,6 +284,11 @@ impl TimegrapherApp {
             .live
             .iter_mut()
             .for_each(|l| l.settle());
+        // Kept in the take's file with the pause, for every read of it (#3450).
+        let longest = (self.bench.recording.live.as_ref()).and_then(|l| l.rate_heard_longest());
+        if let Some(r) = self.bench.session.recorder.as_mut() {
+            r.heard_longest(longest);
+        }
         self.keep_stopped_sound();
         self.read_run_again();
         if self.bench.session.mic() {

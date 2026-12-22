@@ -578,6 +578,8 @@ pub struct LiveAnalyzer {
     /// The other watches of the log this was built from
     /// ([`BeatLog::other_rates`]).
     log_other_rates: Vec<crate::other_rate::OtherRate>,
+    /// See [`LiveAnalyzer::rate_heard_longest`].
+    heard_longest: Option<u32>,
     /// Whether the sound card's clock is corrected, for the caveats.
     clock_known: bool,
     /// The take's clock the rates are corrected on
@@ -685,6 +687,7 @@ impl LiveAnalyzer {
             log_template_kept: false,
             intrinsic_breaks: Vec::new(),
             log_other_rates: Vec::new(),
+            heard_longest: None,
             by_count: Vec::new(),
             breaks: Vec::new(),
             masked: Vec::new(),

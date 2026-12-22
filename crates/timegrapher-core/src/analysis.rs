@@ -18,6 +18,11 @@ pub struct AnalysisConfig {
     pub bph: Option<u32>,
     /// Where `bph` came from (`None` with no `bph`: Auto).
     pub bph_from: Option<crate::set_rate::BphFrom>,
+    /// On Auto, the rate a take of two watches is read at in place of the
+    /// guess: the one heard the longest as it was listened to, as its
+    /// `session.json` keeps it ([`crate::set_rate::read_as_recorded`],
+    /// Norm on #3450).
+    pub bph_heard_longest: Option<u32>,
     pub envelope: EnvelopeConfig,
     pub amplitude: AmplitudeConfig,
     /// Window for the rate-over-time series, seconds.
@@ -38,6 +43,7 @@ impl Default for AnalysisConfig {
         AnalysisConfig {
             bph: None,
             bph_from: None,
+            bph_heard_longest: None,
             envelope: EnvelopeConfig::default(),
             amplitude: AmplitudeConfig::default(),
             rate_window_s: crate::measure::RATE_WINDOW_S,

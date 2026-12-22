@@ -372,9 +372,13 @@ impl LiveAnalyzer {
         if self.cfg.analysis.bph.is_some() {
             return;
         }
-        let Some(bph) = self.watchs_rate() else {
+        let Some((bph, others)) = self.watchs_rate() else {
             return;
         };
+        // Kept once two were heard: the other's lock is let go below.
+        if others || self.heard_longest.is_some() {
+            self.heard_longest = Some(bph);
+        }
         // Whether the lock held now, the latest, is at the watch's rate.
         let held = self.bph == Some(bph) && self.locks.0.last().is_some_and(|l| l.bph == bph);
         // From the rate's first lock on: what came before it stands.
@@ -454,8 +458,8 @@ impl LiveAnalyzer {
 
     /// The rate heard as a watch the longest over all its locks, the
     /// first heard on a tie; none when no lock heard a run as long as a
-    /// piece.
-    fn watchs_rate(&self) -> Option<u32> {
+    /// piece. And whether another rate was heard as one too.
+    fn watchs_rate(&self) -> Option<(u32, bool)> {
         let mut heard: Vec<(u32, f64)> = Vec::new();
         for (l, (from, to)) in self.locks.0.iter().zip(self.spans_where(|_| true)) {
             let lo = self.beats.partition_point(|b| b.time < from);
@@ -467,17 +471,27 @@ impl LiveAnalyzer {
             }
         }
         let mut best: Option<(u32, f64)> = None;
-        for (bph, s) in heard {
+        for &(bph, s) in &heard {
             if s > 0.0 && best.is_none_or(|(_, b)| s > b) {
                 best = Some((bph, s));
             }
         }
-        best.map(|(bph, _)| bph)
+        let others = heard.iter().filter(|h| h.1 > 0.0).count() > 1;
+        best.map(|(bph, _)| (bph, others))
+    }
+
+    /// On Auto, once a stop has settled it ([`LiveAnalyzer::settle`]), the
+    /// rate heard as a watch the longest where watches at two rates or
+    /// more were heard: what the take's file keeps to be read at (Norm on
+    /// #3450). None where one was heard, whose take reads as it always has.
+    pub fn rate_heard_longest(&self) -> Option<u32> {
+        self.heard_longest
     }
 
     /// Auto's locks forgotten, with the beats.
     pub(super) fn forget_locks(&mut self) {
         self.locks = Locks::default();
+        self.heard_longest = None;
     }
 }
 

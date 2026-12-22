@@ -61,6 +61,17 @@ fn read(
     bph: Option<u32>,
     masked: &[[f64; 2]],
 ) -> (BeatLog, Measurement) {
+    read_kept(name, sound, bph, masked, None)
+}
+
+/// [`read`] of a take with the recorder's `session.json`, `record`.
+fn read_kept(
+    name: &str,
+    sound: Vec<f32>,
+    bph: Option<u32>,
+    masked: &[[f64; 2]],
+    record: Option<serde_json::Value>,
+) -> (BeatLog, Measurement) {
     let dir = std::env::temp_dir().join(format!("tg-other-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let audio = crate::audio::Audio {
@@ -68,6 +79,9 @@ fn read(
         samples: sound,
     };
     crate::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
+    if let Some(r) = record {
+        std::fs::write(dir.join(crate::take::RECORD), r.to_string()).unwrap();
+    }
     let m = Manifest {
         recordings: vec![RecordingEntry {
             file: "take.wav".into(),
@@ -186,18 +200,27 @@ fn an_18000_take_names_the_28800_watch_in_it() {
 }
 
 /// Acceptance 5: heard live on Auto for longer than the first, the second
-/// is the watch the stopped take keeps the rate of, and the file read at it
-/// gives its figures, with the first named.
+/// is the watch the stopped take keeps the rate of, and its file, still on
+/// Auto, reads at it, with the first named. One watch alone keeps none.
 #[test]
 fn a_stopped_take_keeps_the_rate_heard_longest_and_names_the_other() {
+    let stopped = |sound: &[f32]| {
+        let mut live = crate::live::LiveAnalyzer::new(FS, Default::default());
+        for c in sound.chunks(4800) {
+            live.push(c);
+        }
+        live.settle();
+        live
+    };
     let sound = swapped((28_800, 21_600), 90.0);
-    let mut live = crate::live::LiveAnalyzer::new(FS, Default::default());
-    for c in sound.chunks(4800) {
-        live.push(c);
-    }
-    live.settle();
+    let live = stopped(&sound);
     assert_eq!(live.bph(), Some(21_600));
-    let (_, m) = read("longest", sound, live.bph(), &[]);
+    assert_eq!(live.rate_heard_longest(), Some(21_600));
+    assert_eq!(stopped(&sound[..60 * 48_000]).rate_heard_longest(), None);
+    let record = serde_json::json!({
+        "lift_deg": 52.0, "bph": null, "bph_heard_longest": live.rate_heard_longest(),
+    });
+    let (_, m) = read_kept("longest", sound, None, &[], Some(record));
     reads(&m, B, 28_800, (0.0, A_TO));
 }
 

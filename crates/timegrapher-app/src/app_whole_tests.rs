@@ -886,6 +886,80 @@ pub(super) fn stopped_listened_locked(
     (app, locked)
 }
 
+/// Two watches at two beat rates heard in one take on Auto, 20 s of an
+/// empty stand between them, then stopped (Shane's run, Norm on #3450): the
+/// take is the watch's heard longest, first or last, and gives its figures
+/// with the other named, stopped as opened. Looked back anywhere in the
+/// other's part, the cards say the beat rate heard there, never "No Beats
+/// Heard"; where the other came last, the strip ends at the take's own
+/// last beat, and they give its last reading.
+#[test]
+fn a_stopped_take_of_two_watches_reads_one_and_names_the_other() {
+    use timegrapher_core::measure::Caveat;
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let watch = |bph: u32, duration_s: f64, rate_s_per_day: f64, gain: f64| {
+        let mut cfg = SynthConfig {
+            bph,
+            duration_s,
+            rate_s_per_day,
+            snr_db: 20.0,
+            ..Default::default()
+        };
+        cfg.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&cfg, |_| 270.0, |_| 0.0)
+    };
+    for (a_s, b_s) in [(45.0, 90.0), (60.0, 40.0)] {
+        let mut audio = watch(28_800, a_s, 43.0, 1.0);
+        audio.samples.extend(watch(28_800, 20.0, 0.0, 0.0).samples);
+        audio.samples.extend(watch(21_600, b_s, 4.0, 1.0).samples);
+        let base = std::env::temp_dir().join(format!("tg-two-{a_s}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut stopped = stopped_listened(&base, &audio, |_| {});
+        let mut opened = opened_take(&base.join("live"));
+        let first = (28_800, 43.0, (0.0, a_s));
+        let second = (21_600, 4.0, (a_s + 20.0, a_s + 20.0 + b_s));
+        let (own, other) = match a_s > b_s {
+            true => (first, second),
+            false => (second, first),
+        };
+        for (app, what) in [(&mut stopped, "stopped"), (&mut opened, "opened")] {
+            let what = format!("{what}, {a_s} s then {b_s} s");
+            assert_eq!(app.bph_heard(), Some(own.0), "{what}");
+            let m = app.whole_take().expect("the whole take").m;
+            assert!((m.rate_s_per_day.unwrap() - own.1).abs() < 0.5, "{what}");
+            let named: Vec<_> = (m.caveats.iter())
+                .filter_map(|c| match *c {
+                    Caveat::OtherRateHeard {
+                        heard,
+                        from_s,
+                        to_s,
+                    } => Some((heard, from_s, to_s)),
+                    _ => None,
+                })
+                .collect();
+            let &[(heard, from, to)] = &named[..] else {
+                panic!("{what}: {:?}", m.caveats);
+            };
+            assert_eq!(heard, other.0, "{what}");
+            let (a, b) = other.2;
+            assert!((from - a).abs() < 2.0 && (to - b).abs() < 2.0, "{what}");
+            let mut end = from + 1.0;
+            while end < to {
+                app.bench.panes_view.strip_end = Some(end);
+                let r = app.card_reading();
+                let words = app.cards_state(r.clone()).2.map(|w| w.0);
+                let says = (a == 0.0).then(|| format!("{} bph Heard", other.0));
+                assert_eq!(words, says, "{what}, {end:.0} s: {r:?}");
+                let rate = r.and_then(|r| r.rate_s_per_day);
+                assert_eq!(rate.is_some(), says.is_none(), "{what}, {end:.0} s");
+                end += 5.0;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A take stopped then saved leaves the beats its Stop read found in the
 /// beat cache, keyed to the saved copy's files as File > Open reads them,
 /// so opening the copy straight after reads no sound again: the same
