@@ -91,7 +91,7 @@ fn due((at, p): &Line, k: i64) -> Option<f64> {
 /// the track is off the line, a new line founded is the watch's line from
 /// there, with the beats just before it that lie on it. A slid beat that
 /// keeping its side on one sound moves back onto the line is the watch's
-/// beat ([`super::detect_after_at`]). The steering itself is left as it is,
+/// beat ([`super::detect_carried`]). The steering itself is left as it is,
 /// so noise still scatters as noise and a watch off rate is still followed.
 /// Where the track comes out of a slide off the count it was on, the good
 /// beats either side step by that much, and the jump search
@@ -348,7 +348,7 @@ impl Slide {
     /// 129 on #2862). A beat off the
     /// line alone, between beats on it, is no slide: a clear watch's beat
     /// timed now and then on another of its sounds is that, which keeping
-    /// a side on one sound answers ([`super::detect_after_at`]).
+    /// a side on one sound answers ([`super::detect_carried`]).
     pub(super) fn finish(self) -> Vec<(Option<f64>, Option<f64>)> {
         let marks: Vec<Option<f64>> = self
             .marks

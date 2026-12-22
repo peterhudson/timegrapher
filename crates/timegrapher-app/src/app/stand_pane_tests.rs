@@ -1034,3 +1034,74 @@ fn the_line_says_the_take_keeps_recording_while_listening() {
     );
     assert!(texts.contains(&whole), "{texts:?}");
 }
+
+/// #3384 (Walter 293): a turn that starts and ends while the pane isn't
+/// drawn (another pane shown in its dock) is read after once the pane
+/// shows again, so "Reads" never comes from before the turn; once only.
+#[test]
+fn details_read_after_a_turn_made_while_the_pane_was_hidden() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let before = reads();
+    for _ in 0..2 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 1, "read as the pane opened with it open");
+    // The pane hidden: no frame draws it while the stand turns and arrives.
+    let motion = app.stand_motion(&id);
+    motion
+        .moving
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    motion.ended(true);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 2, "read again as it shows");
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 2, "once");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Vernon 404 on #3386: with the pane hidden, a turn ends and the next
+/// starts. The pane shown while that one runs doesn't read until it ends
+/// (a read mid-turn would be of neither pose), then reads once.
+#[test]
+fn details_wait_for_a_turn_running_as_the_pane_shows_again() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id = sim_stand(1);
+    app.station_mut().stand = Some(id.clone());
+    app.stands.details_open = true;
+    let before = reads();
+    for _ in 0..2 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 1, "read as the pane opened with it open");
+    // Hidden: one turn ends and the next starts, no frame drawn.
+    let motion = app.stand_motion(&id);
+    let moving = |on: bool| (motion.moving).store(on, std::sync::atomic::Ordering::Relaxed);
+    moving(true);
+    motion.ended(true);
+    moving(true);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 1, "not while it turns");
+    motion.ended(true);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 2, "read once it ends");
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before + 2, "once");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}

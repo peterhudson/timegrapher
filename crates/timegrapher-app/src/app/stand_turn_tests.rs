@@ -174,7 +174,11 @@ fn fake(log: &Log) -> Fake {
 }
 
 /// A bench listening, with `test` begun on it and `stand` turning it.
-fn bench_with(test: guided::Test, stand: Fake, base: &str) -> (TimegrapherApp, impl Drop) {
+fn bench_with(
+    test: guided::Test,
+    stand: impl Drive + 'static,
+    base: &str,
+) -> (TimegrapherApp, impl Drop) {
     let dir = std::env::temp_dir().join(format!("otg-stand-turn-{base}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = synthetic(20.0, 0.0);
@@ -695,6 +699,83 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     // Nothing more was asked of the stand: no reading was ended on it.
     let first = format!("turn {}", guided::ORDER[0].core().code());
     assert_eq!(*log.lock().unwrap(), [first.as_str(), "start"]);
+}
+
+/// A [`Fake`] that starts the first reading and refuses every one after,
+/// saying `why`.
+struct RefusesAgain {
+    fake: Fake,
+    starts: usize,
+    why: &'static str,
+}
+
+impl Drive for RefusesAgain {
+    fn turn(&mut self, stop: Stop) -> Result<(), String> {
+        self.fake.turn(stop)
+    }
+    fn reading_starts(&mut self) -> Result<(), String> {
+        self.starts += 1;
+        self.fake.reading_starts()?;
+        match self.starts {
+            1 => Ok(()),
+            _ => Err(self.why.into()),
+        }
+    }
+    fn reading_ends(&mut self, label: &str) -> Option<String> {
+        self.fake.reading_ends(label)
+    }
+    fn confirmed(&self) -> bool {
+        self.fake.confirmed()
+    }
+    fn pose(&mut self) -> Result<setup::Pose, String> {
+        self.fake.pose()
+    }
+    fn confirm(&mut self) {
+        self.fake.confirm()
+    }
+}
+
+/// Vernon 404 on #3386: the first position measures, the person presses
+/// Measure Again, and the stand refuses the restarted reading's start.
+/// Time was measured before that attempt, so it says the test stopped,
+/// not that it stopped before it began, though nothing is kept (Hugh 211:
+/// a refusal takes back only its own attempt's time).
+#[test]
+fn a_reading_refused_after_measure_again_says_stopped() {
+    let log = Log::default();
+    let why = "the stand's tilt servo is at +92.5°, more than 2° from +90° where this position \
+               holds it, so no reading starts";
+    let stand = RefusesAgain {
+        fake: fake(&log),
+        starts: 0,
+        why,
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "refused-after-redo");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for t in [100.0, 100.25, 101.0] {
+        app.follow_stand_at(Some(t));
+    }
+    assert!(test_of(&app).measured_any(), "half a second measured");
+    (app.bench.test.guided.as_mut().unwrap()).redo(101.2);
+    for t in [101.3, 101.8] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 101.8, |a| a.bench.test.stand.is_none());
+    assert!(app.bench.test.guided.is_none(), "nothing kept");
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.clone()),
+        Some(format!(
+            "The Positions Test stopped\nThe stand couldn't turn the watch: {why}."
+        ))
+    );
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    // The first reading given up ends with no step's label, then the
+    // second start is refused.
+    assert_eq!(
+        *log.lock().unwrap(),
+        [first.as_str(), "start", "end ", "start"]
+    );
 }
 
 /// Stop Test pressed after a reading's start is asked and before the

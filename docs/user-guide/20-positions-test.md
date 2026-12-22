@@ -117,8 +117,8 @@ you press nothing between positions.
   limits or the controller unplugged, nothing more moves and the test
   stops. The positions measured so far keep their rows, as after **Stop
   Test**, and the status bar says why. If it fails before the first
-  position is measured, the test stops before it began and keeps
-  nothing. Put right what it names, then start the test again.
+  position is measured whole, the test stops and keeps nothing; it says
+  it stopped before it began only if nothing was measured yet. Put right what it names, then start the test again.
 
 ## The Table
 

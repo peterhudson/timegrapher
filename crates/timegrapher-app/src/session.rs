@@ -1256,6 +1256,14 @@ impl Session {
         Some(audio_s.clamp(0.0, r.duration_s()))
     }
 
+    /// `audio_s` seconds of kept sound as elapsed seconds, the other way
+    /// from [`Self::audio_of`]: the pauses before that sound added back.
+    pub fn elapsed_of(&self, audio_s: f64) -> Option<f64> {
+        self.recorder.as_ref()?;
+        let from = (self.audio_timeline.iter()).rfind(|a| a.advancing && a.audio_s < audio_s);
+        Some(from.map_or(audio_s, |a| a.at_s + (audio_s - a.audio_s)))
+    }
+
     /// The latest anchor of the recording timeline at or before `t`, by
     /// index: the stretch of sound `t` falls in, or none before the first.
     fn anchor_at(&self, t: f64) -> Option<usize> {
@@ -2005,6 +2013,35 @@ mod tests {
         s.clear();
         assert_eq!(s.audio_of(80.0), Some(80.0), "new session forgets pauses");
         s.discard_recording();
+    }
+
+    /// [`Session::elapsed_of`] is the other way from
+    /// [`Session::audio_of`], each pause added back; sound that ended at a
+    /// pause is at the pause's start.
+    #[test]
+    fn elapsed_time_adds_back_the_pauses_before_the_sound() {
+        let mut s = recording("elapsed-of");
+        assert_eq!(s.elapsed_of(0.0), Some(0.0));
+        record(&mut s, 60, 60);
+        s.pause(60.0).unwrap().unwrap();
+        resume_at(&mut s, 120.0);
+        record(&mut s, 10, 130);
+        s.pause(130.0).unwrap().unwrap();
+        resume_at(&mut s, 150.0);
+        record(&mut s, 10, 160);
+        for (audio, elapsed) in [
+            (59.5, 59.5),
+            (60.0, 60.0),
+            (60.5, 120.5),
+            (70.0, 130.0),
+            (75.0, 155.0),
+            (80.0, 160.0),
+        ] {
+            assert_eq!(s.elapsed_of(audio), Some(elapsed), "sound {audio}");
+            assert_eq!(s.audio_of(elapsed), Some(audio), "elapsed {elapsed}");
+        }
+        s.discard_recording();
+        assert_eq!(s.elapsed_of(59.5), None);
     }
 
     #[test]
