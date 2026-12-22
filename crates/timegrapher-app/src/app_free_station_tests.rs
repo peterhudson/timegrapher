@@ -938,54 +938,67 @@ fn a_stopped_quick_listen_is_kept_in_a_watch_another_station_listens_to() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+type DrawMenu = fn(&mut TimegrapherApp, &mut egui::Ui);
+
+/// The card's title menu, and the Save menu (its button, to be opened).
+const KEEP_MENUS: [(&str, DrawMenu); 2] = [
+    ("title", |a, ui| a.watch_line_menu(ui, false)),
+    ("save", |a, ui| a.save_menu(ui, 32.0)),
+];
+
+/// One frame of a menu: the words drawn, and where.
+fn menu_pass(
+    ctx: &egui::Context,
+    time: f64,
+    app: &mut TimegrapherApp,
+    draw: DrawMenu,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Pos2)> {
+    let input = egui::RawInput {
+        time: Some(time),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| draw(app, ui));
+    });
+    let words = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Text(t) => Some((
+            t.galley.text().to_string(),
+            t.galley.rect.translate(t.pos.to_vec2()).center(),
+        )),
+        _ => None,
+    };
+    out.shapes.iter().filter_map(words).collect()
+}
+
+fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+}
+
 /// The two menus that keep a Quick Listen still heard in a watch, drawn:
 /// Pepsi, which Station 1 listens to, is greyed with why in its hover and
 /// a click on it does nothing; Seiko can be clicked (#3451).
 #[test]
 fn a_watch_another_station_listens_to_is_greyed_in_both_menus() {
     let why = "Station 1 is listening to this watch.";
-    type Draw = fn(&mut TimegrapherApp, &mut egui::Ui);
-    let menus: [(&str, Draw); 2] = [
-        ("title", |a, ui| a.watch_line_menu(ui, false)),
-        ("save", |a, ui| a.save_menu(ui, 32.0)),
-    ];
-    for (menu, draw) in menus {
+    for (menu, draw) in KEEP_MENUS {
         let (mut app, base, _tx) = quick_listen_beside_pepsi(&format!("menu-{menu}"));
         let ctx = themed();
         let mut time = 0.0;
-        let mut pass = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let mut pass = |app: &mut TimegrapherApp, events| {
             time += 0.25;
-            let input = egui::RawInput {
-                time: Some(time),
-                events,
-                ..Default::default()
-            };
-            let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| draw(app, ui));
-            });
-            out.shapes
-                .iter()
-                .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) => Some((
-                        t.galley.text().to_string(),
-                        t.galley.rect.translate(t.pos.to_vec2()).center(),
-                    )),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        let click = |pos: egui::Pos2| {
-            let button = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            };
-            vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+            menu_pass(&ctx, time, app, draw, events)
         };
         pass(&mut app, Vec::new());
         if menu == "save" {
-            pass(&mut app, click(egui::pos2(24.0, 24.0)));
+            pass(&mut app, click_at(egui::pos2(24.0, 24.0)));
         }
         let drawn = pass(&mut app, Vec::new());
         let at = |name: &str| drawn.iter().find(|t| t.0 == name).expect(menu).1;
@@ -996,7 +1009,7 @@ fn a_watch_another_station_listens_to_is_greyed_in_both_menus() {
             assert!(said, "{menu}: {says}");
         }
         app.message = None;
-        pass(&mut app, click(pepsi));
+        pass(&mut app, click_at(pepsi));
         assert_eq!(app.message, None, "{menu}: greyed, the click did nothing");
         assert!(app.bench.recording.quick_listen, "{menu}");
         // Off Pepsi, so its hover covers nothing; a menu the click closed
@@ -1007,11 +1020,65 @@ fn a_watch_another_station_listens_to_is_greyed_in_both_menus() {
         );
         pass(&mut app, Vec::new());
         if !pass(&mut app, Vec::new()).iter().any(|t| t.0 == "Seiko") {
-            pass(&mut app, click(egui::pos2(24.0, 24.0)));
+            pass(&mut app, click_at(egui::pos2(24.0, 24.0)));
             pass(&mut app, Vec::new());
         }
-        pass(&mut app, click(seiko));
+        pass(&mut app, click_at(seiko));
         assert_eq!(app.bench.take.watch, "Seiko", "{menu}");
+        drop((app, _tx));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// With nothing heard on the station on show, both menus leave Pepsi live
+/// while Station 1 listens to it (#3451). The title menu of a station with
+/// no take says it is taken, and picks it: Listen is then refused. The
+/// Save menu keeps the stopped Quick Listen in it.
+#[test]
+fn a_watch_another_station_listens_to_can_be_picked_with_nothing_heard() {
+    let why = "Station 1 is listening to this watch.";
+    for (menu, draw) in KEEP_MENUS {
+        let (mut app, base, _tx) = if menu == "title" {
+            let (mut app, base) = two("idle-title");
+            let tx = pepsi_listening(&mut app, &base);
+            let seiko = watch_id(&app, "Seiko");
+            app.list_pick(seiko);
+            (app, base, vec![tx])
+        } else {
+            let (mut app, base, tx) = quick_listen_beside_pepsi("idle-save");
+            app.stop_listening();
+            (app, base, Vec::from(tx))
+        };
+        assert_eq!(app.shown_station(), Some(1), "{menu}");
+        assert!(!app.running() && app.bench_at(0).running(), "{menu}");
+        let ctx = themed();
+        let mut time = 0.0;
+        let mut pass = |app: &mut TimegrapherApp, events| {
+            time += 0.25;
+            menu_pass(&ctx, time, app, draw, events)
+        };
+        pass(&mut app, Vec::new());
+        if menu == "save" {
+            pass(&mut app, click_at(egui::pos2(24.0, 24.0)));
+        }
+        let drawn = pass(&mut app, Vec::new());
+        let pepsi = drawn.iter().find(|t| t.0 == "Pepsi").expect(menu).1;
+        if menu == "title" {
+            pass(&mut app, vec![egui::Event::PointerMoved(pepsi)]);
+            let said = (0..8).any(|_| pass(&mut app, Vec::new()).iter().any(|t| t.0 == why));
+            assert!(said, "its hover says it is taken");
+        }
+        pass(&mut app, click_at(pepsi));
+        if menu == "title" {
+            let id = watch_id(&app, "Pepsi");
+            assert_eq!(app.watches_view.watch_open, Some(id), "picked");
+            app.message = None;
+            app.new_take(NewTake::Listen, false);
+            assert!(!app.running() && !app.opening_input());
+            assert_eq!(app.message.as_ref().map(|(m, _)| m.as_str()), Some(why));
+        } else {
+            assert_eq!(app.bench.take.watch, "Pepsi", "kept");
+        }
         drop((app, _tx));
         let _ = std::fs::remove_dir_all(&base);
     }
