@@ -432,11 +432,12 @@ fn a_tests_stand_plugged_in_again_is_read_on_a_fresh_port() {
     UNPLUGGED.with(|u| u.set(true));
     press_esc(&mut app);
     assert!(app.bench_stands().iter().all(|s| s.lent()));
-    wait("never read since the press", || {
-        let w = words(&mut app);
-        assert!(!w.known, "known from before the press: {w:?}");
-        w.unplugged
+    wait("its thread never answered", || {
+        words(&mut app);
+        app.bench_stands().iter().all(|s| s.held_at.is_some())
     });
+    let w = words(&mut app);
+    assert!(!w.known && w.unplugged, "not read since the press: {w:?}");
     app.bench.test.stand = None;
 }
 
