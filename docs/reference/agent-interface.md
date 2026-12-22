@@ -801,9 +801,11 @@ limit, the gap or the seam stops, or a servo read in the gap) exits 1
 and moves nothing, and the message says what to do from where the servo
 reads (from the gap: jog back the other way, toward the limit it names).
 A move that starts but doesn't arrive is not a refusal: a servo that
-stops more than 1° from where it was sent (2° once limp), or is stopped
-part way, exits 1 with both servos' torque off where they stand, so a
-`move` can end part way, the tilt at 0 and the rotation short (#3187).
+stops more than 1° from where it was sent (2° once limp, both servos
+checked again after the last move), rests outside its limits, or is
+stopped part way, exits 1 with both servos' torque off where they stand,
+so a `move` can end part way, the tilt at 0 and the rotation short
+(#3187).
 `read` says where they are then. An interrupted command can leave a
 servo holding with its torque on: `release` switches it off.
 
