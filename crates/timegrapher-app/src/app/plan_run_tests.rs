@@ -2840,42 +2840,21 @@ fn a_waiting_plan_keeps_the_computer_awake_and_the_window_drawing() {
     assert_eq!(b.app.repaint_every(), None);
 }
 
-/// A station's plan with another station's tab on show and nothing but
-/// the listening thread's turns: its Positions Test measures on and ends
-/// by itself, its take's save is seen to end, and the next step begins
-/// (#3481).
-#[test]
-fn a_plan_behind_another_tab_ends_its_steps() {
-    let plan = Plan {
-        name: "Behind".into(),
-        steps: vec![
-            Step::positions_test(Wind::FullWind),
-            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 1.0 }),
-        ],
-    };
-    let mut b = bench("behind-tab", &[plan]);
-    b.timings(2.0, 10.0);
-    b.app.start_plan_at(T0);
-    b.until(T0, "the test began", |a| a.guided_running());
-    let other = b.app.add_station_on(None);
-    let at = b.app.add_bench(other).unwrap();
-    b.app.show_bench(at);
+/// Seconds of a watch into the plan's input, one at a time, each taken in
+/// by the listening thread's turns alone, until `done`: no frame at all.
+fn hear_no_frames(b: &mut Bench, secs: usize, done: impl Fn(&mut Bench) -> bool) -> bool {
     let tx = b.input.clone().unwrap();
     let cfg = SynthConfig {
-        duration_s: 300.0,
+        duration_s: secs as f64,
         bph: 21_600,
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
-    let ended = |app: &mut TimegrapherApp| {
-        app.with_bench(0, |a| !a.guided_running() && !a.running())
-            .unwrap()
-    };
+    let heard = |b: &mut Bench| b.app.with_bench(0, |a| a.heard_s()).unwrap();
     for (k, chunk) in ticks.chunks(48_000).enumerate() {
-        if ended(&mut b.app) {
-            break;
+        if done(b) {
+            return true;
         }
-        CLOCK.with(|c| c.set(Some(T0 + k as f64)));
         let block = timegrapher_core::capture::Block {
             samples: chunk.to_vec(),
             at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64),
@@ -2883,11 +2862,10 @@ fn a_plan_behind_another_tab_ends_its_steps() {
         if tx.send(Event::Audio(block)).is_err() {
             break;
         }
-        let heard = |app: &mut TimegrapherApp| app.with_bench(0, |a| a.heard_s()).unwrap();
-        let to = heard(&mut b.app) + 0.9;
+        let to = heard(b) + 0.9;
         for _ in 0..500 {
             b.app.pump_bench(0);
-            if heard(&mut b.app) >= to || ended(&mut b.app) {
+            if heard(b) >= to || done(b) {
                 break;
             }
         }
@@ -2895,28 +2873,76 @@ fn a_plan_behind_another_tab_ends_its_steps() {
         std::thread::sleep(std::time::Duration::from_millis(3));
         b.app.pump_bench(0);
     }
+    done(b)
+}
+
+/// A plan with nothing but the listening thread's turns from its first
+/// step's start: its Positions Test turns the stand through all six
+/// positions and ends by itself, its take is kept, the next step's input
+/// opens, and its Cycle turns the stand on. Its own tab is on show, or
+/// `behind` another station's.
+fn a_plan_goes_on_with_no_frames(tag: &str, behind: bool) {
+    let plan = Plan {
+        name: "No Frames".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 1.0 }),
+        ],
+    };
+    let mut b = bench(tag, &[plan]);
+    b.timings(2.0, 10.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    if behind {
+        let other = b.app.add_station_on(None);
+        let at = b.app.add_bench(other).unwrap();
+        b.app.show_bench(at);
+    }
+    let ended = |b: &mut Bench| {
+        b.app
+            .with_bench(0, |a| !a.guided_running() && !a.running())
+            .unwrap()
+    };
+    let over = hear_no_frames(&mut b, 300, ended);
     let state = b.app.with_bench(0, |a| {
         let g = a.bench.test.guided.as_ref();
         let step = g.map(|g| (g.step, g.stand_fault.clone()));
         format!("{:.0} s heard, step {step:?}, {:?}", a.heard_s(), a.message)
     });
-    assert!(ended(&mut b.app), "the test never ended: {state:?}");
+    assert!(over, "the test never ended: {state:?}");
+    let turned = b.turns();
+    assert_eq!(turned.len(), 6, "{turned:?}");
+
+    // The next step's input opens and its run begins.
     let began = std::time::Instant::now();
-    let second = |app: &mut TimegrapherApp| {
-        app.with_bench(0, |a| {
-            a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
-                .began
-                .is_some()
-        })
-        .unwrap()
-    };
-    while !second(&mut b.app) {
+    let runs = |b: &mut Bench| b.app.with_bench(0, |a| a.reserve_running()).unwrap();
+    while !runs(&mut b) {
         assert!(began.elapsed().as_secs() < 120, "the next step never began");
+        if b.app.with_bench(0, |a| a.opening_input()).unwrap() {
+            let (capture, tx) = quiet_input(&b.base.join("input-next"));
+            b.app.with_bench(0, |a| a.opened_with(capture));
+            b.input = Some(tx);
+        }
         b.app.pump_bench(0);
         std::thread::sleep(std::time::Duration::from_millis(3));
     }
+    let on = hear_no_frames(&mut b, 60, |b| b.turns().len() >= 8);
+    assert!(on, "the Cycle never turned the stand on: {:?}", b.turns());
     b.app.show_bench(0);
     assert!(b.run().steps[0].take.is_some(), "its take kept");
+}
+
+/// Another station's tab is on show (#3481).
+#[test]
+fn a_plan_behind_another_tab_ends_its_steps() {
+    a_plan_goes_on_with_no_frames("behind-tab", true);
+}
+
+/// The plan's own tab is on show, and the window draws no frame at all, as
+/// with the screen locked or the window minimised (#3481).
+#[test]
+fn a_plan_goes_on_with_the_screen_locked() {
+    a_plan_goes_on_with_no_frames("locked", false);
 }
 
 /// A Cycle until hours after winding that have already passed is over as
