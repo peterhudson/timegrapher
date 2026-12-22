@@ -3145,6 +3145,12 @@ folder can't be moved while another copy has it open. The Watches view adds watc
         source says, then the list's notes.
       - At the foot, **Share with the Project…** and, for a custom
         calibre, **Delete Calibre**.
+      - A custom calibre renamed stays the calibre of every watch of it:
+        each watch's file gets the new name, and its tooth and leaf counts
+        go with it. Deleted, its watches have no calibre, and keep as
+        their own the lift angle and beat rate it last gave (core
+        `Library::follow_calibre`, #3556). A watch that can't be written
+        is named in the status bar, with why.
     - **A narrow window.** When the table and the details don't both fit,
       the table takes the whole width, and choosing a calibre shows its
       details in its place with **‹ All Calibres** to go back.

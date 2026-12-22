@@ -100,6 +100,13 @@ pub struct CustomCalibre {
 }
 
 impl CustomCalibre {
+    /// Whether `name` is its name or one of its aliases, read as every
+    /// calibre's name is ([`calibres::key`]).
+    pub fn is_called(&self, name: &str) -> bool {
+        let k = key(name);
+        !k.is_empty() && (key(&self.name) == k || self.aliases.iter().any(|a| key(a) == k))
+    }
+
     /// The balance's period its beat rate gives, two beats a swing
     /// ([`crate::train::balance_period_s`]), whatever balance it keeps.
     /// `None` without a beat rate (none, or 0).
@@ -298,6 +305,17 @@ impl UserCalibres {
         }
     }
 
+    /// Rename a custom calibre, its tooth and leaf counts with it: they are
+    /// kept by its name (#3556).
+    pub fn rename_custom(&mut self, was: &str, now: &str) {
+        for c in self.custom.iter_mut().filter(|c| c.name == was) {
+            c.name = now.to_string();
+        }
+        for c in self.counts.iter_mut().filter(|c| c.calibre == was) {
+            c.calibre = now.to_string();
+        }
+    }
+
     pub fn remove_custom(&mut self, name: &str) {
         self.custom.retain(|c| c.name != name);
         self.counts.retain(|c| c.calibre != name);
@@ -438,7 +456,7 @@ impl<'a> Catalog<'a> {
         self.user
             .custom
             .iter()
-            .find(|c| key(&c.name) == k || c.aliases.iter().any(|a| key(a) == k))
+            .find(|c| c.is_called(name))
             .map(Entry::Custom)
             .or_else(|| calibres::find(name).map(Entry::Table))
     }
@@ -870,6 +888,23 @@ mod tests {
             .iter()
             .any(|s| s.name == "third wheel" && s.origin == Origin::User));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The tooth and leaf counts typed for a custom calibre go with its new
+    /// name (#3556).
+    #[test]
+    fn a_renamed_custom_calibre_keeps_its_counts() {
+        let mut u = store();
+        u.set_count("My Movement", "escape wheel", Some(15), Some(10));
+        u.set_count("ETA 2824-2", "escape wheel", Some(20), Some(8));
+        u.rename_custom("My Movement", "Bench 9");
+        let of: Vec<&str> = u.counts.iter().map(|c| c.calibre.as_str()).collect();
+        assert_eq!(of, ["Bench 9", "ETA 2824-2"]);
+        let cat = Catalog::new(&u);
+        assert!(cat.find("My Movement").is_none());
+        let slots = cat.slots(cat.find("Bench 9").unwrap());
+        let esc = slots.iter().find(|s| s.name == "escape wheel").unwrap();
+        assert_eq!(esc.origin, Origin::Counts);
     }
 
     #[test]

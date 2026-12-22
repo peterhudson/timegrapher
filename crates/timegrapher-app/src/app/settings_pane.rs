@@ -495,7 +495,7 @@ impl TimegrapherApp {
                 let current = self.bench.take.calibre.clone();
                 let out = self.cal.contents(ui, &current, env!("CARGO_PKG_VERSION"));
                 let name = out.name.clone();
-                self.calibre_changed(&name, out.change);
+                self.calibre_changed(&name, &out.change);
             }
         }
     }
@@ -687,16 +687,31 @@ impl TimegrapherApp {
         }
     }
 
-    /// Act on what was changed for the calibre `name`: only this watch's
-    /// calibre moves anything outside the list.
-    fn calibre_changed(&mut self, name: &str, change: calibre_ui::Change) {
+    /// Act on what was changed for the calibre `name`: a custom one renamed
+    /// or deleted is followed in every watch of it (core
+    /// `Library::follow_calibre`, #3556), then on every bench set to it.
+    pub(super) fn calibre_changed(&mut self, name: &str, change: &calibre_ui::Change) {
+        if let (Some(was), Ok(Some(lib))) = (&change.was, &mut self.library) {
+            let failed = lib.follow_calibre(was, change.renamed.as_deref());
+            if !failed.is_empty() {
+                self.error(not_followed_words(&failed));
+            }
+        }
+        self.any_bench(|a| {
+            a.bench_calibre_changed(name, change);
+            None::<()>
+        });
+    }
+
+    fn bench_calibre_changed(&mut self, name: &str, change: &calibre_ui::Change) {
         if name.is_empty() || name != self.bench.take.calibre {
             return;
         }
-        if let Some(n) = change.renamed {
+        if let Some(n) = &change.renamed {
             self.put_calibre(n.clone());
             self.cal.recent.retain(|r| r != name);
-            self.cal.remember(&n);
+            self.cal.remember(n);
+            self.note_settings();
         }
         if change.deleted {
             self.cal.recent.retain(|r| r != name);
@@ -922,6 +937,30 @@ impl TimegrapherApp {
             self.session_write_failed(&e);
         }
     }
+}
+
+/// What the status bar says of the watches a calibre renamed or deleted
+/// couldn't be followed in, each with why: the watches, then each reason
+/// once on a line of its own (Hugh 211 on #3556).
+fn not_followed_words(failed: &[(String, String)]) -> String {
+    let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
+    let mut words = match names[..] {
+        [one] => format!("Couldn't update {one}'s calibre"),
+        _ => format!(
+            "Couldn't update the calibre of {} watches: {}",
+            names.len(),
+            names.join(", ")
+        ),
+    };
+    let mut said: Vec<&str> = Vec::new();
+    for (_, why) in failed {
+        if !said.contains(&why.as_str()) {
+            said.push(why);
+            words.push('\n');
+            words.push_str(why);
+        }
+    }
+    words
 }
 
 /// Settings' header, `w` wide: its title at the left (left out below

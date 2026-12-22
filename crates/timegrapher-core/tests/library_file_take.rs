@@ -182,3 +182,59 @@ fn a_take_goes_back_to_unsorted_with_no_watchs_name() {
     assert_eq!(unname_take(&to), Ok(()));
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+/// A custom calibre renamed stays the calibre of every watch of it, and
+/// one deleted leaves them the lift angle and beat rate it last gave, in
+/// their files; no other watch changes, and a file that can't be written
+/// is said while the others are done (#3556).
+#[test]
+fn a_custom_calibre_renamed_or_deleted_is_followed_in_its_watches() {
+    let root = scratch("follow-calibre").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    for (name, calibre) in [
+        ("Mine", "Rn A"),
+        ("Mine too", "rn a"),
+        ("Other", "Rolex 3135"),
+    ] {
+        let mut w = Watch::new(name);
+        w.calibre = Some(calibre.into());
+        w.lift = Some(44.0);
+        w.bph = Some(21600);
+        w.notes = Some("kept".into());
+        lib.add(&w).unwrap();
+    }
+    let mut cal: timegrapher_core::calibre_store::CustomCalibre =
+        serde_json::from_str(r#"{"name":"Rn A","bph":28800,"lift_angle_deg":60.0}"#).unwrap();
+    let read = |name: &str| {
+        let w = Library::open(&root)
+            .unwrap()
+            .find(name)
+            .unwrap()
+            .watch
+            .clone();
+        assert_eq!(w.notes.as_deref(), Some("kept"));
+        (w.calibre, w.lift, w.bph)
+    };
+    let other = read("Other");
+
+    assert_eq!(lib.follow_calibre(&cal, Some("Rn B")), []);
+    for name in ["Mine", "Mine too"] {
+        assert_eq!(read(name), (Some("Rn B".into()), Some(44.0), Some(21600)));
+        let w = &lib.find(name).unwrap().watch;
+        assert_eq!(w.calibre.as_deref(), Some("Rn B"), "the list on show");
+    }
+    assert_eq!(read("Other"), other);
+
+    cal.name = "Rn B".into();
+    // A watch file replaced by a folder can't be read or written.
+    let file = lib.find("Mine").unwrap().dir.join("watch.toml");
+    let aside = file.with_extension("aside");
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let failed = lib.follow_calibre(&cal, None);
+    let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names, ["Mine"], "{failed:?}");
+    assert_eq!(read("Mine too"), (None, Some(60.0), Some(28800)));
+    assert_eq!(read("Other"), other);
+    let _ = std::fs::remove_dir_all(&root);
+}

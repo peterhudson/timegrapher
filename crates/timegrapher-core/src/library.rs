@@ -1330,6 +1330,53 @@ impl Library {
         Ok(())
     }
 
+    /// Follow the user's calibre `was`, renamed `now` or, with none,
+    /// deleted, in the file of every watch of it (#3556). Renamed, it stays
+    /// their calibre. Deleted, they have no calibre, and keep as their own
+    /// the lift angle and beat rate it last gave. Each file is read again
+    /// first, so nothing else in it changes. Gives each watch that couldn't
+    /// be written, by name, and why; the others are still done.
+    pub fn follow_calibre(
+        &mut self,
+        was: &crate::calibre_store::CustomCalibre,
+        now: Option<&str>,
+    ) -> Vec<(String, String)> {
+        let of = |w: &Watch| w.calibre.as_deref().is_some_and(|c| was.is_called(c));
+        let dirs: Vec<(String, PathBuf)> = (self.watches.iter())
+            .filter(|e| of(&e.watch))
+            .map(|e| (e.watch.name.clone(), e.dir.clone()))
+            .collect();
+        if dirs.is_empty() {
+            return Vec::new();
+        }
+        if let Err(e) = self.writable() {
+            return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
+        }
+        let entry = crate::calibre_store::Entry::Custom(was);
+        let gave = FromCalibre {
+            lift: entry.lift_angle_deg(),
+            bph: entry.bph(),
+        };
+        let mut failed = Vec::new();
+        for (name, dir) in dirs {
+            let done = Watch::read(&dir).and_then(|mut w| {
+                if !of(&w) {
+                    return Ok(());
+                }
+                if now.is_none() {
+                    w.hold_calibre(gave);
+                }
+                w.calibre = now.map(str::to_string);
+                w.write(&dir)
+            });
+            if let Err(e) = done {
+                failed.push((name, e));
+            }
+        }
+        self.scan();
+        failed
+    }
+
     /// The watch whose `takes/` holds the take folder `take`. A path that
     /// isn't plain ([`plain`]) is no take: `<watch>/takes/..` has
     /// `takes/` for its parent but is the watch's own folder (Felix on

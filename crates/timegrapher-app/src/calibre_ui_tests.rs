@@ -1058,6 +1058,76 @@ fn a_custom_calibres_name_is_kept_on_enter_not_on_each_key() {
     assert_eq!(c.user.custom[0].name, "Bench 8500 co-axial");
 }
 
+/// A rename hands on the calibre as it was, for its watches to follow, once
+/// the catalogue is saved: not saved, a restart brings back the old name,
+/// so they keep it (#3556).
+#[test]
+fn a_rename_is_followed_only_once_it_is_saved() {
+    let (dir, path) = store_fixture("rename-saved");
+    for (path, followed) in [(None, false), (Some(path), true)] {
+        let mut c = Calibres::in_memory();
+        let name = c.new_custom("Rn A");
+        c.path = path;
+        let t = Typing::new();
+        t.type_into(&mut c, &name, "custom name", "Rn B");
+        let change = t.enter(&mut c, &name);
+        assert_eq!(change.renamed.as_deref(), Some("Rn B"));
+        assert_eq!(change.was.map(|c| c.name), followed.then_some(name));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Delete Calibre hands on the calibre as it was, for its watches to keep
+/// what it gave (#3556).
+#[test]
+fn delete_calibre_hands_on_what_it_gave() {
+    let (dir, path) = store_fixture("delete-saved");
+    let mut c = Calibres::in_memory();
+    c.path = Some(path);
+    let name = c.new_custom("Bench 9");
+    c.user.custom[0].lift_angle_deg = Some(60.0);
+    c.selected = Some(name.clone());
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut frame = |c: &mut Calibres, events: Vec<egui::Event>| {
+        let mut change = Change::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 2400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                change = c.contents(ui, "", "test").change;
+            });
+        });
+        let at = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Delete Calibre" => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        });
+        (change, at)
+    };
+    frame(&mut c, Vec::new());
+    let at = frame(&mut c, Vec::new()).1.expect("Delete Calibre");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(&mut c, vec![egui::Event::PointerMoved(at), button(true)]);
+    let change = frame(&mut c, vec![button(false)]).0;
+    assert!(change.deleted && c.user.custom.is_empty());
+    let was = change.was.expect("the calibre before");
+    assert_eq!((was.name, was.lift_angle_deg), (name, Some(60.0)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A name the list already has goes back to the calibre's own on Enter,
 /// saying why under the box (#2481).
 #[test]

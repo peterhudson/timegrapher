@@ -1106,3 +1106,97 @@ fn a_watch_another_station_listens_to_can_be_picked_with_nothing_heard() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A custom calibre renamed in Settings stays the calibre of its watches,
+/// in their files and on each station set to it, so after a restart too;
+/// deleted, they keep the lift angle and beat rate it last gave, not those
+/// saved when it was picked. A watch that can't be written is named, with
+/// why (#3556, Hugh 211).
+#[test]
+fn a_custom_calibre_renamed_or_deleted_is_followed_in_every_watch_and_station() {
+    type Custom = timegrapher_core::calibre_store::CustomCalibre;
+    let custom = |name: &str, lift: f64| -> Custom {
+        let text = format!(r#"{{"name":"{name}","bph":28800,"lift_angle_deg":{lift}}}"#);
+        serde_json::from_str(&text).unwrap()
+    };
+    const WATCHES: [&str; 2] = ["Pepsi", "Seiko"];
+    let (mut app, base) = two("follow-calibre");
+    let root = base.join("Timegrapher Data");
+    app.cal.user.custom = vec![custom("Rn A", 44.0)];
+    for (s, name) in WATCHES.into_iter().enumerate() {
+        let mut w = library::Watch::new(name);
+        w.id = watch_id(&app, name);
+        (w.calibre, w.lift, w.bph) = (Some("Rn A".into()), Some(44.0), Some(28800));
+        match &mut app.library {
+            Ok(Some(l)) => l.update(&w).unwrap(),
+            _ => panic!("no library"),
+        }
+        app.show_station(s);
+        app.pick_watch(&w.id);
+        assert_eq!(app.bench.take.calibre, "Rn A");
+    }
+    let on = |app: &TimegrapherApp| -> Vec<(String, f64, Option<u32>)> {
+        let of =
+            |b: &crate::app::bench::Bench| (b.take.calibre.clone(), b.take.lift_deg, b.take.bph);
+        app.benches().map(of).collect()
+    };
+    // The app started again: what each watch picked is read with.
+    let restarted = |user: &[Custom]| {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.cal.user.custom = user.to_vec();
+        app.use_library(Some(root.clone()));
+        WATCHES.map(|name| {
+            app.pick_watch(&watch_id(&app, name));
+            on(&app).remove(0)
+        })
+    };
+
+    // Its lift edited to 60 since, then renamed.
+    app.cal.user.custom = vec![custom("Rn B", 60.0)];
+    let renamed = calibre_ui::Change {
+        renamed: Some("Rn B".into()),
+        was: Some(custom("Rn A", 60.0)),
+        ..Default::default()
+    };
+    app.calibre_changed("Rn A", &renamed);
+    assert_eq!(app.message, None);
+    assert!(on(&app).iter().all(|b| b.0 == "Rn B"), "{:?}", on(&app));
+    let read = ("Rn B".to_string(), 60.0, Some(28800));
+    assert_eq!(restarted(&app.cal.user.custom), [read.clone(), read]);
+
+    app.cal.user.custom.clear();
+    let deleted = calibre_ui::Change {
+        deleted: true,
+        was: Some(custom("Rn B", 60.0)),
+        ..Default::default()
+    };
+    let files = WATCHES.map(|name| root.join(name).join("watch.toml"));
+    let before = files.clone().map(|f| std::fs::read(f).unwrap());
+    app.calibre_changed("Rn B", &deleted);
+    assert_eq!(app.message, None);
+    let read = (String::new(), 60.0, Some(28800));
+    assert_eq!(on(&app), [read.clone(), read.clone()]);
+    assert_eq!(restarted(&[]), [read.clone(), read]);
+
+    // Files that can't be read or written: folders in their place.
+    for (blocked, line) in [
+        (1, "Couldn't update Pepsi's calibre"),
+        (2, "Couldn't update the calibre of 2 watches: Pepsi, Seiko"),
+    ] {
+        for (f, was) in files.iter().zip(&before) {
+            let _ = std::fs::remove_dir(f);
+            std::fs::write(f, was).unwrap();
+        }
+        app.use_library(Some(root.clone()));
+        for f in &files[..blocked] {
+            std::fs::remove_file(f).unwrap();
+            std::fs::create_dir(f).unwrap();
+        }
+        app.calibre_changed("Rn B", &deleted);
+        let (said, _) = app.message.take().expect(line);
+        let mut lines = said.lines();
+        assert_eq!(lines.next(), Some(line));
+        assert_eq!(lines.count(), blocked, "why, for each: {said}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

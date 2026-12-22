@@ -109,6 +109,8 @@ balance differs; **Clear** puts the beat rate's period back.
 **Escapement** is Swiss lever unless you pick another: a co-axial is read
 as the list's co-axial calibres are (beta), and a pin lever or detent is
 marked not supported yet. **Share with the Project…** sends it too.
+Rename it, and your watches of that calibre follow. Delete it, and they
+have no calibre but keep its lift angle and beat rate.
 
 **The short list** starts as the list's common and modern calibres.
 **Reset the Short List**, in the star column's filter, goes back to it.
