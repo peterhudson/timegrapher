@@ -413,3 +413,27 @@ fn the_end_of_the_input_lets_through_what_was_held() {
     let dir = st.stop().unwrap();
     assert_eq!(sound(&dir).len(), 31 * 800);
 }
+
+/// What the input dropped and a glitch it tells of are each a break given
+/// back to the caller and saved in the take (Vernon 411 on #3443).
+#[test]
+fn dropped_sound_and_a_glitch_are_breaks_in_the_take() {
+    let parent = parent("lost-glitch");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    let mut f = Feed::new(8000, 0.25);
+    let mut events: Vec<Event> = (0..30).map(|_| f.next(0.0)).collect();
+    events.push(Event::Lost(4000));
+    f.sent += 4000;
+    events.extend((0..30).map(|_| f.next(0.0)));
+    events.push(Event::Glitch);
+    events.extend((0..30).map(|_| f.next(0.0)));
+    let heard: Vec<Heard> = events
+        .into_iter()
+        .flat_map(|e| take(&mut st, e).unwrap().0)
+        .collect();
+    let breaks = heard.iter().filter(|h| matches!(h, Heard::Break(_)));
+    assert_eq!(breaks.count(), 2);
+    let dir = st.stop().unwrap();
+    assert_eq!(session(&dir)["breaks"].as_array().map(Vec::len), Some(2));
+}
