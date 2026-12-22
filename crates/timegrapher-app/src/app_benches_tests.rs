@@ -32,9 +32,15 @@ fn listening(app: &mut TimegrapherApp, i: usize, base: &Path) -> Sender<Event> {
 
 /// `seconds` of a watch beating `bph`, sent as a microphone sends it.
 fn send_watch(tx: &Sender<Event>, bph: u32, seconds: f64) {
+    send_watch_at(tx, bph, seconds, 0.0);
+}
+
+/// [`send_watch`], the watch gaining `rate` s/d.
+fn send_watch_at(tx: &Sender<Event>, bph: u32, seconds: f64, rate: f64) {
     let cfg = SynthConfig {
         duration_s: seconds,
         bph,
+        rate_s_per_day: rate,
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
@@ -744,4 +750,37 @@ fn the_headphones_follow_the_station_on_show() {
         app.with_bench(i, |a| a.bench.recording.capture = None);
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Turning to another station's tab, the reading cards' sparklines draw
+/// that station's own seconds, never those read for the station left,
+/// though both takes' [`Revision`]s stand at the same counts.
+#[test]
+fn each_stations_sparklines_are_its_own() {
+    let b = base("sparks");
+    let mut app = two_benches();
+    let (b0, b1) = (b.join("0"), b.join("1"));
+    let tx0 = listening(&mut app, 0, &b0);
+    let tx1 = listening(&mut app, 1, &b1);
+    send_watch_at(&tx0, 21600, 40.0, 60.0);
+    send_watch_at(&tx1, 28800, 40.0, -60.0);
+    for i in 0..app.bench_count() {
+        while app.pump_bench(i).unwrap() > 0 {}
+    }
+    // The counters start alike on every bench and move with its own take,
+    // so two stations' can stand at the same counts.
+    let rev = app.bench.take.rev;
+    app.with_bench(1, |a| a.bench.take.rev = rev);
+    let last = |app: &TimegrapherApp| {
+        let r = app.card_reading().expect("a reading");
+        let trend = app.spark_trend(&r);
+        trend[trend.len() - 2].rate_s_per_day.expect("a rate")
+    };
+    let first = last(&app);
+    app.show_bench(1);
+    let second = last(&app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!((first - 60.0).abs() < 5.0, "{first}");
+    assert!((second + 60.0).abs() < 5.0, "{second}");
 }
