@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use timegrapher_core::audio;
+use timegrapher_core::breaks;
 use timegrapher_core::clock::{self, ClockFit};
 use timegrapher_core::clockstore::{self, ClockStore, DeviceClock};
 use timegrapher_core::library::fixed_text;
@@ -159,7 +160,19 @@ fn from_log(log: &Path, recording: &Path) -> Result<ClockFit, String> {
     let text = fs::read_to_string(log).map_err(|e| format!("{}: {e}", log.display()))?;
     let pairs = clock::parse_log(&text, info.sample_rate, info.bytes_per_frame)
         .map_err(|e| format!("{}: {e}", log.display()))?;
-    ClockFit::new(&pairs).map_err(|e| format!("{}: {e}", log.display()))
+    let mut fit = ClockFit::new(&pairs).map_err(|e| format!("{}: {e}", log.display()))?;
+    // The take's own breaks, as `long` places them, or sound it lost reads
+    // as a clock error (#3405).
+    let take = breaks::whole_take(recording);
+    let files: Vec<&Path> = take.iter().map(PathBuf::as_path).collect();
+    match breaks::of_files_on_clock(&files, Some(&mut fit), info.sample_rate).unlisted {
+        None => Ok(fit),
+        Some(why) => Err(format!(
+            "{}: {}, so sound it lost can't be told from a clock error",
+            recording.display(),
+            why.what()
+        )),
+    }
 }
 
 fn report(

@@ -200,18 +200,18 @@ impl TimegrapherApp {
 
     /// Where an opened take's readings end once stopped: at the take's
     /// end, as `session` and the take's Watches row read it, not at its
-    /// last beat (#2073). The one rule for the whole take and the cards;
+    /// last beat (#2073), or before it where its session file stops reading
+    /// its last position (#2975). The one rule for the whole take and the cards;
     /// none for a take not opened.
     pub(super) fn opened_end_s(&self) -> Option<f64> {
         if let Some(s) = self.stopped_take() {
             return Some(s.live.duration_s());
         }
         let live = self.bench.recording.live.as_ref()?;
-        self.bench
-            .take
-            .take_breaks
-            .is_some()
-            .then(|| live.duration_s())
+        self.bench.take.take_breaks.is_some().then(|| {
+            let read = self.bench.session.read_end(self.bench.take.position);
+            live.duration_s().min(read)
+        })
     }
 
     /// A stopped take's reading over `average` seconds (Norm on #2081):
@@ -243,6 +243,11 @@ impl TimegrapherApp {
             };
             (at, live.reading_at(at, average))
         });
+        // Never in the sound after an opened take stops being read.
+        let (at, r) = match self.opened_end_s() {
+            Some(end) if at > end => (end, live.reading_at(end, average)),
+            _ => (at, r),
+        };
         self.found_as_saved(r, at, average)
     }
 

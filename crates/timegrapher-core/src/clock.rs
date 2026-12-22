@@ -82,6 +82,11 @@ pub struct ClockFit {
     /// the log's own steps miss ([`ClockFit::place_breaks`]).
     #[serde(skip)]
     entries: Vec<(f64, f64)>,
+    /// Whether the fit is for correcting rates ([`ClockFit::for_rates`]),
+    /// so one made again ([`ClockFit::place_breaks`]) is held to the same
+    /// rule.
+    #[serde(skip)]
+    judged: bool,
     /// Knots of the mapping: audio seconds and true seconds, both from the
     /// first entry's values.
     #[serde(skip)]
@@ -514,6 +519,7 @@ impl ClockFit {
     /// 10–50 ppm (1–4 s/d), which the measurement could not resolve.
     pub fn for_rates(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
         let mut fit = Self::new(pairs)?;
+        fit.judged = true;
         fit.withhold_if_unsure();
         Ok(fit)
     }
@@ -716,6 +722,7 @@ impl ClockFit {
             correction_set_aside_ppm: None,
             entry_before,
             entries: pairs.to_vec(),
+            judged: false,
             knots,
             origin,
         };
@@ -785,6 +792,7 @@ impl ClockFit {
             correction_set_aside_ppm: None,
             entry_before: Vec::new(),
             entries: Vec::new(),
+            judged: false,
             knots: vec![(0.0, 0.0), (d, d * b)],
             origin: (0.0, 0.0),
         }
@@ -845,9 +853,9 @@ impl ClockFit {
     /// made again with a break at that step, so the step does not bend the
     /// clock's rate. Where that listed break measured its gap (a glitch's
     /// lost sound, #2605), the step is known: it is taken out with that
-    /// gap, not fitted, and stays at its listed second (#2613). A fit
-    /// [`ClockFit::for_rates`] withheld as unsure is judged again then,
-    /// since the steps were in its rate.
+    /// gap, not fitted, and stays at its listed second (#2613). A fit made
+    /// again from one of [`ClockFit::for_rates`] is judged by its rule
+    /// again, whichever way the first went (#3404).
     pub fn place_breaks(&mut self, listed: &[Break]) {
         let (mut known, missed): (Vec<Break>, Vec<Break>) = listed
             .iter()
@@ -874,16 +882,15 @@ impl ClockFit {
             at.extend(&missed);
             known.sort_by(|a, b| a.audio_s.total_cmp(&b.audio_s));
             if let Ok(f) = Self::fit_at(&self.entries, &at, &known) {
-                let held = self.withheld.map(|w| (w.reason, self.ppm));
+                let usb = self.withheld.filter(|w| w.reason == "usb_lines");
+                let (judged, ppm) = (self.judged, self.ppm);
                 *self = f;
-                match held {
-                    // Judged again as [`ClockFit::for_rates`] judged the
-                    // first, which took the known steps into the rate.
-                    Some((FEW_ENTRIES | UNSURE, _)) if !known.is_empty() => {
-                        self.withhold_if_unsure()
-                    }
-                    Some((reason, ppm)) => self.hold(reason, ppm),
-                    None => {}
+                self.judged = judged;
+                if usb.is_some() {
+                    self.rate_from_usb(ppm);
+                } else if judged {
+                    // The fit that corrects is the one judged (#3404).
+                    self.withhold_if_unsure();
                 }
             } else {
                 known.clear();
@@ -1670,6 +1677,54 @@ unix_s,frames
         assert!(!fit.corrects());
         assert_eq!(fit.ppm, 0.0);
         assert!((fit.map(50.0) - fit.map(40.0) - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_fit_made_again_after_a_break_is_the_one_judged() {
+        // 20 entries over 190 s on a card that is right, and a listed break
+        // of no known length at 95 s (#3404). With 4 ms of jitter one line
+        // through them is known to under 20 ppm, but the two halves apart
+        // are not: nothing is corrected.
+        let cut = [Break {
+            audio_s: 95.0,
+            gap_s: 0.0,
+        }];
+        let pairs = noisy_log(20, 10.0, 0.0, 0.004, 0, 0.0, 3);
+        let mut fit = ClockFit::for_rates(&pairs).unwrap();
+        assert!(fit.corrects(), "{fit:?}");
+        let mut measured = ClockFit::new(&pairs).unwrap();
+        fit.place_breaks(&cut);
+        measured.place_breaks(&cut);
+        assert!(!fit.corrects(), "{fit:?}");
+        assert_eq!(fit.ppm, 0.0);
+        let w = fit.withheld.unwrap();
+        assert_eq!(w.reason, UNSURE);
+        assert!(w.ppm_sd > MAX_SD_PPM, "{w:?}");
+        // A fit that only measures still says what it measured.
+        assert!(measured.withheld.is_none());
+        assert_eq!(measured.unsure(), Some(w));
+        // The USB lines' rate stays theirs.
+        let mut usb = ClockFit::for_rates(&pairs).unwrap();
+        usb.rate_from_usb(-12.0);
+        usb.place_breaks(&cut);
+        assert!(usb.corrects());
+        assert_eq!(usb.ppm, -12.0);
+        assert_eq!(usb.withheld.unwrap().reason, "usb_lines");
+
+        // The other way: a 0.2 s step at 95 s leaves the first line unsure,
+        // and with the break listed there, of its own length or of none
+        // known, the log measures its card 20 ppm slow.
+        let stepped = noisy_log(20, 10.0, -20.0, 0.0001, 9, 0.2, 3);
+        for gap_s in [0.0, 0.2] {
+            let mut fit = ClockFit::for_rates(&stepped).unwrap();
+            assert_eq!(fit.withheld.unwrap().reason, UNSURE);
+            fit.place_breaks(&[Break {
+                audio_s: 95.0,
+                gap_s,
+            }]);
+            assert!(fit.withheld.is_none(), "gap {gap_s}: {fit:?}");
+            assert!((fit.ppm + 20.0).abs() < 5.0, "gap {gap_s}: {fit:?}");
+        }
     }
 
     #[test]
