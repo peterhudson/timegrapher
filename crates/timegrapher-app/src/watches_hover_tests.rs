@@ -953,7 +953,7 @@ fn menu_after(
 }
 
 /// The menu of the take the Bench is recording into greys out Keep
-/// Analysis Only, Move to Another Watch and Delete, saying to press Stop
+/// Analysis Only, Move To and Delete, saying to press Stop
 /// first, so nobody confirms what is then refused; stopped, each works
 /// (#2870).
 #[test]
@@ -1000,7 +1000,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     };
     let (recording, stopped) = (cx(Some(dir.as_path())), cx(None));
     let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
-    for item in ["Keep Analysis Only…", "Move to Another Watch", "Delete…"] {
+    for item in ["Keep Analysis Only…", "Move To", "Delete…"] {
         let (act, texts) = menu_after(&e, &recording, item, true);
         assert_eq!(act, None, "{item}");
         assert!(!has(&texts, "Reverso"), "{item}: {texts:?}");
@@ -1014,18 +1014,26 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     assert_eq!(act, Some(TakeAction::KeepAnalysis(dir.clone())));
     let (act, _) = menu_after(&e, &stopped, "Delete…", true);
     assert_eq!(act, Some(TakeAction::Delete(dir.clone())));
-    let (_, texts) = menu_after(&e, &stopped, "Move to Another Watch", true);
+    let (_, texts) = menu_after(&e, &stopped, "Move To", true);
     assert!(has(&texts, "Reverso"), "{texts:?}");
-    // With nowhere to move it, Stop wouldn't help, so the hover doesn't
-    // say to press it.
+    // With no other watch it can still go to Unsorted Takes (#3506), so the
+    // hover says to press Stop.
     let alone = TakesContext {
         others: &[],
         ..cx(Some(dir.as_path()))
     };
-    let (_, texts) = menu_after(&e, &alone, "Move to Another Watch", false);
+    let (_, texts) = menu_after(&e, &alone, "Move To", false);
+    assert!(has(&texts, crate::take_note::RECORDING), "{texts:?}");
+    // In Unsorted Takes with nowhere to move it, Stop wouldn't help, so the
+    // hover doesn't say to press it.
+    let nowhere = TakesContext {
+        unsorted: true,
+        ..alone
+    };
+    let (_, texts) = menu_after(&e, &nowhere, "File Under a Watch", false);
     assert!(
-        has(&texts, "There is no other watch to move it to"),
+        has(&texts, "There is no watch yet: New Watch… adds one"),
         "{texts:?}"
     );
-    assert!(!has(&texts, crate::take_note::RECORDING), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Stop")), "{texts:?}");
 }
