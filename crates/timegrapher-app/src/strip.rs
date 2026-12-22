@@ -617,7 +617,7 @@ fn track_label(
 /// The track in `lane`, beside the plotting area: each stretch of the take
 /// in one position in teal, solid through its settling and then fading,
 /// named at its start, with a thin line at each change; during a
-/// Positions Test the time it didn't use plain, with what it is; masked
+/// guided test the time it didn't use plain, with what it is; masked
 /// stretches grey over them, named "Masked".
 #[allow(clippy::too_many_arguments)]
 pub fn paint_track(
@@ -656,7 +656,7 @@ pub fn paint_track(
     let plain_parts: Vec<(f64, f64, &str)> = settles
         .iter()
         .copied()
-        .filter(|s| s.2 == crate::guided::NOT_USED || s.2 == crate::guided::BEFORE_TEST)
+        .filter(|s| is_not_used(s.2) || s.2 == crate::guided::BEFORE_TEST)
         .collect();
     for &(a, b, _) in &plain_parts {
         if let Some(seg) = along_rect(lane, a, b, &at, horizontal) {
@@ -856,7 +856,14 @@ pub(crate) const SETTLE_OF_MEASURED: f32 = SETTLING_SHADE / MEASURED_SHADE;
 /// The phase name [`paint_phase`] takes for a measured stretch.
 const MEASURED: &str = "Measured";
 
-/// Shade `rect` for one phase of a Positions Test: a measured stretch
+/// Whether `why` says time a guided test didn't use, whichever the test
+/// ([`crate::guided::Kind::not_used`]).
+fn is_not_used(why: &str) -> bool {
+    use crate::guided::{NOT_USED, NOT_USED_COMPLICATION, NOT_USED_POISE};
+    [NOT_USED, NOT_USED_POISE, NOT_USED_COMPLICATION].contains(&why)
+}
+
+/// Shade `rect` for one phase of a guided test: a measured stretch
 /// darkest, a settling lighter, time not used hatched, and the time before
 /// the test left plain.
 fn paint_phase(painter: &egui::Painter, rect: Rect, phase: &str, vis: &egui::Visuals) {
@@ -865,7 +872,7 @@ fn paint_phase(painter: &egui::Painter, rect: Rect, phase: &str, vis: &egui::Vis
         MEASURED => {
             painter.rect_filled(rect, 0.0, text.gamma_multiply(MEASURED_SHADE));
         }
-        crate::guided::NOT_USED => {
+        _ if is_not_used(phase) => {
             let p = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
             let stroke = Stroke::new(1.0_f32, text.gamma_multiply(0.22));
             let pitch = 7.0;
@@ -886,7 +893,7 @@ fn paint_phase(painter: &egui::Painter, rect: Rect, phase: &str, vis: &egui::Vis
     }
 }
 
-/// Shade the plotting area `r` by a Positions Test's phases: each measured
+/// Shade the plotting area `r` by a guided test's phases: each measured
 /// stretch, and each stretch in `settles` by what it is, with a line where
 /// the test began.
 pub fn paint_phases(
@@ -2617,6 +2624,82 @@ mod tests {
             }
         }
         assert!(names >= 1, "the position is named");
+    }
+
+    /// Time a guided test didn't use is hatched on the paper and says so on
+    /// the track, whichever the test, and is never shaded as settling
+    /// (#2077); the settling before it keeps its shade.
+    #[test]
+    fn every_tests_unused_time_reads_not_used() {
+        use crate::guided::Kind;
+        for kind in [Kind::Positions, Kind::Poise, Kind::Complication] {
+            let why = kind.not_used();
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut shades = None;
+            let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 200.0));
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(r),
+                    ..Default::default()
+                },
+                |ctx| {
+                    let painter = ctx.debug_painter();
+                    let vis = &ctx.style().visuals;
+                    let text = vis.weak_text_color();
+                    shades = Some((
+                        text.gamma_multiply(SETTLING_SHADE),
+                        text.gamma_multiply(0.22),
+                    ));
+                    let at = |t: f64| Pos2::new(10.0 * t as f32, 0.0);
+                    let settles = [(0.0, 20.0, SETTLING), (20.0, 80.0, why)];
+                    paint_phases(&painter, r, &settles, &[], at, true, vis);
+                    let lane = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 18.0));
+                    let track = [(0.0, 100.0, "Dial Up (DU)", "DU")];
+                    let pal = if vis.dark_mode {
+                        &crate::theme::DARK
+                    } else {
+                        &crate::theme::LIGHT
+                    };
+                    paint_track(
+                        &painter,
+                        lane,
+                        &track,
+                        &settles,
+                        &[],
+                        None,
+                        at,
+                        true,
+                        vis,
+                        pal,
+                    );
+                },
+            );
+            let (settling, hatch) = shades.unwrap();
+            let shaded: Vec<Rect> = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(s) if s.fill == settling && s.rect.height() > 100.0 => {
+                        Some(s.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(shaded.len(), 1, "{why}: {shaded:?}");
+            assert_eq!(shaded[0].x_range(), egui::Rangef::new(0.0, 200.0), "{why}");
+            let hatched = (out.shapes.iter())
+                .filter(|c| matches!(&c.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == hatch))
+                .count();
+            assert!(hatched > 50, "{why}: {hatched} lines");
+            let text = |want: &str| {
+                (out.shapes.iter())
+                    .find(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == want))
+                    .map(|c| c.shape.visual_bounding_rect())
+            };
+            let named = text(why).expect(why);
+            assert!(named.left() >= 200.0 && named.right() <= 800.0, "{named:?}");
+            let word = text("Settling").expect("Settling");
+            assert!(word.right() <= 200.0, "{why}: {word:?}");
+        }
     }
 
     /// A settle band says what it is in the word that fits it, and the
