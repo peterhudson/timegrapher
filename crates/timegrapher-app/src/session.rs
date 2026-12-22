@@ -605,15 +605,15 @@ impl Session {
     pub fn move_change(&mut self, was: f64, to: f64, now: Position, end: f64) -> Position {
         let mut old = self.changes(now);
         // A join that changes no position is no neighbour.
-        old.dedup_by(|b, a| a.1 == b.1 && self.is_join(b.0));
-        let Some(i) = (1..old.len()).find(|&i| (old[i].0 - was).abs() < 1e-6) else {
+        old.dedup_by(|b, a| a.1 == b.1 && self.joins.iter().any(|&j| same_time(j, b.0)));
+        let Some(i) = (1..old.len()).find(|&i| same_time(old[i].0, was)) else {
             return old.last().map_or(now, |c| c.1);
         };
         self.keep_recorded(now);
         let recorded = changes_in(self.recorded.as_deref().unwrap_or_default());
         // A recorded change moves in both layers, so it stays short of the
         // recorded changes either side as well.
-        let j = (1..recorded.len()).find(|&j| (recorded[j].0 - was).abs() < 1e-6);
+        let j = (1..recorded.len()).find(|&j| same_time(recorded[j].0, was));
         let mut lo = old[i - 1].0 + MIN_STRETCH_S;
         let mut hi = old.get(i + 1).map_or(end, |c| c.0 - MIN_STRETCH_S);
         if let Some(j) = j {
@@ -629,11 +629,11 @@ impl Session {
             let audio = self.recorder.as_ref().and_then(|_| self.audio_of(to));
             for e in self.recorded.iter_mut().flatten() {
                 match e {
-                    Event::Position { at_s, audio_s, .. } if (*at_s - was).abs() < 1e-6 => {
+                    Event::Position { at_s, audio_s, .. } if same_time(*at_s, was) => {
                         *at_s = to;
                         *audio_s = audio;
                     }
-                    Event::Settle { from_s, to_s } if (*from_s - was).abs() < 1e-6 => {
+                    Event::Settle { from_s, to_s } if same_time(*from_s, was) => {
                         *from_s += shift;
                         *to_s += shift;
                     }
@@ -751,26 +751,36 @@ impl Session {
         };
         let shown = self.stretches();
         let recorded = changes_in(r);
+        // Where the watch shows in another position than before.
+        let moves: Vec<f64> = (shown.windows(2))
+            .filter(|w| w[0].1 != w[1].1)
+            .map(|w| w[1].0)
+            .collect();
         let settles: Vec<(f64, f64)> = settles_in(r)
             .into_iter()
             .filter_map(|(a, b)| {
                 let began = recorded.iter().rposition(|c| c.0 <= a + 1e-9);
                 let kept = began.is_none_or(|j| {
                     j == 0
-                        || shown
-                            .iter()
-                            .skip(1)
-                            .any(|c| (c.0 - recorded[j].0).abs() < 1e-6)
+                        || recorded[j - 1].1 == recorded[j].1
+                        || moves.iter().any(|&t| same_time(t, recorded[j].0))
                 });
                 let unpainted =
                     shown.is_empty() || position_at(&shown, a) == position_at(&recorded, a);
-                let next = shown
-                    .iter()
-                    .map(|c| c.0)
-                    .find(|&c| c > a + 1e-9)
-                    .unwrap_or(f64::INFINITY);
-                let b = b.min(next);
+                let b = (moves.iter().copied())
+                    .chain(recorded.iter().map(|c| c.0))
+                    .filter(|&c| c > a + 1e-9)
+                    .fold(b, f64::min);
                 (kept && unpainted && b > a).then_some((a, b))
+            })
+            // In two where it runs over a join, one to each stretch.
+            .flat_map(|(a, b)| {
+                let mut at: Vec<f64> = (shown.iter().map(|c| c.0))
+                    .filter(|&c| c > a && c < b)
+                    .collect();
+                at.insert(0, a);
+                at.push(b);
+                at.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
             })
             .collect();
         let same = |x: &[(f64, Position)]| {
@@ -793,14 +803,21 @@ impl Session {
     /// Make `changes` the positions shown over what was recorded, the take
     /// reaching `end`: a change to the position already in place goes, and
     /// the settling is what [`Session::compose`] keeps of the recorded
-    /// settling. A stretch over one of the `joins` is cut there. Returns the position at the end.
+    /// settling. A stretch over one of the `joins` is cut there, and one
+    /// recorded as begun again in the same position stays so where nothing
+    /// is painted over it. Returns the position at the end.
     fn set_changes(&mut self, mut changes: Vec<(f64, Position)>, end: f64) -> Position {
         changes.sort_by(|a, b| a.0.total_cmp(&b.0));
         changes.dedup_by(|b, a| a.1 == b.1);
-        for &j in &self.joins {
-            if !changes.iter().any(|c| (c.0 - j).abs() < 1e-6) {
-                changes.push((j, position_at(&changes, j)));
-                changes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let recorded = changes_in(self.recorded.as_deref().unwrap_or_default());
+        let again = (recorded.windows(2))
+            .filter(|w| w[0].1 == w[1].1 && position_at(&changes, w[1].0) == w[1].1)
+            .map(|w| w[1].0);
+        let cuts: Vec<f64> = self.joins.iter().copied().chain(again).collect();
+        for t in cuts {
+            if !changes.iter().any(|c| same_time(c.0, t)) {
+                let i = changes.partition_point(|c| c.0 < t);
+                changes.insert(i, (t, position_at(&changes, t)));
             }
         }
         let audio = |s: &Self, t: f64| s.recorder.as_ref().and_then(|_| s.audio_of(t));
@@ -887,10 +904,6 @@ impl Session {
     /// Where the entries of the take opened that say different things meet.
     pub fn set_joins(&mut self, joins: Vec<f64>) {
         self.joins = joins;
-    }
-
-    fn is_join(&self, t: f64) -> bool {
-        self.joins.iter().any(|j| (j - t).abs() < 1e-6)
     }
 
     /// A replay's positions came from its manifest, rather than manual moves.
@@ -1383,6 +1396,11 @@ fn settles_in(events: &[Event]) -> Vec<(f64, f64)> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether two times of the session are one.
+fn same_time(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
 }
 
 /// The position at `t` given `changes`, oldest first, the first from the

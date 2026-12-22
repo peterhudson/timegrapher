@@ -2,6 +2,7 @@
 //! on when its positions are saved again (#3053).
 
 use super::*;
+use crate::session::Session;
 
 /// Positions saved over a take whose first entry a motorised stand
 /// flagged: the note stays with every stretch that overlaps its sound,
@@ -272,4 +273,188 @@ fn paint_over_two_entries_keeps_what_both_say() {
             e("DD", Some(50.0), None, "first"),
         ]
     );
+}
+
+/// What a take shows: each stretch, and the settling.
+type Shown = (Vec<(f64, f64, Position)>, Vec<(f64, f64)>);
+
+/// Change by `edit` the positions of the take of `end` seconds whose
+/// session file lists `entries` (position, start, end, settling, wind), and
+/// save it: what it showed before Save, what it shows opened again, and
+/// each entry saved (position, start, end, settling, wind).
+fn changed_and_opened(
+    tag: &str,
+    entries: &[(&str, f64, Option<f64>, f64, f64)],
+    end: f64,
+    edit: impl FnOnce(&mut Session, Position) -> Position,
+) -> (Shown, Shown, Vec<(String, f64, Option<f64>, f64, f64)>) {
+    let dir = std::env::temp_dir().join(format!("otg-shown-saved-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let take = dir.join("take.wav");
+    std::fs::write(&take, b"").unwrap();
+    let text: String = (entries.iter())
+        .map(|(p, a, b, settle, wind)| {
+            let b = b.map_or(String::new(), |b| format!("end_s = {b:?}\n"));
+            format!(
+                "[[recording]]\nfile = \"take.wav\"\nposition = \"{p}\"\nstart_s = {a:?}\n{b}\
+                 settle_s = {settle:?}\nwind_h = {wind:?}\n\n"
+            )
+        })
+        .collect();
+    std::fs::write(dir.join(MANIFEST), text).unwrap();
+    let open = || {
+        let (m, e) = read_manifest(&take).unwrap().unwrap();
+        let (changes, settles) = manifest_positions(&m, &e, Some(end), None);
+        let mut s = Session::default();
+        let first = changes[0].1;
+        let recorded = super::take_io::recorded_of(&m);
+        let now = super::take_io::load_positions(&mut s, &changes, &settles, recorded, first);
+        s.set_joins(joins(&m, &e, None));
+        (s, now, e)
+    };
+    let shown = |s: &Session, now: Position| (s.position_spans(now), s.settles());
+    let (mut s, now, _) = open();
+    let now = edit(&mut s, now);
+    let before = shown(&s, now);
+    let recorded: Vec<RecordedPosition> = (s.recorded().iter())
+        .flat_map(entries_in)
+        .map(|(start_s, end_s, position)| RecordedPosition {
+            position,
+            start_s,
+            end_s,
+        })
+        .collect();
+    let painted = entries_of(&before.0, &before.1);
+    save_marks_to_take(&take, &[], Some(&painted), &recorded).unwrap();
+    let (s, now, e) = open();
+    let _ = std::fs::remove_dir_all(&dir);
+    let saved = (e.into_iter())
+        .map(|e| {
+            let start = e.start_s.unwrap_or(0.0);
+            let position = e.position.unwrap();
+            (
+                position,
+                start,
+                e.end_s,
+                e.settle_s.unwrap(),
+                e.wind_h.unwrap(),
+            )
+        })
+        .collect();
+    (before, shown(&s, now), saved)
+}
+
+/// What shows after painting is what shows once saved and opened again,
+/// the settling too, where entries that say different things meet (Walter
+/// 297, Vernon 411 and Max 100 on #3526): the settling after a change
+/// painted over goes, on show and in the file.
+#[test]
+fn what_is_painted_opens_again_as_it_showed() {
+    use Position::{CrownUp, DialDown, DialUp};
+    // The entries, the paint (from, to, position), and the settling left.
+    type Case<'a> = (
+        &'a [(&'a str, f64, Option<f64>, f64, f64)],
+        &'a [(f64, f64, Position)],
+        &'a [(f64, f64)],
+    );
+    let two = |a, b, settle| {
+        [
+            (a, 0.0, Some(20.0), settle, 0.0),
+            (b, 20.0, None, 5.0, 24.0),
+        ]
+    };
+    let cases: [Case; 9] = [
+        // Across the join, then up to it, then from before it.
+        (&two("DU", "CU", 0.0), &[(10.0, 30.0, DialDown)], &[]),
+        (
+            &two("DU", "DD", 5.0),
+            &[(15.0, 30.0, DialDown)],
+            &[(0.0, 5.0)],
+        ),
+        (
+            &two("DU", "DD", 5.0),
+            &[(15.0, 20.0, DialDown)],
+            &[(0.0, 5.0)],
+        ),
+        (&two("DD", "DU", 0.0), &[(2.5, 21.5, DialUp)], &[]),
+        // A stretch that starts just where the settling ended.
+        (
+            &two("DD", "DU", 0.0),
+            &[(12.5, 27.5, DialUp), (22.0, 25.0, CrownUp)],
+            &[],
+        ),
+        // Over a settling saved as a gap: the second sound starts at 20.
+        (
+            &[
+                ("DU", 0.0, Some(20.0), 0.0, 0.0),
+                ("DD", 25.0, None, 0.0, 24.0),
+            ],
+            &[(10.0, 22.0, CrownUp)],
+            &[],
+        ),
+        // Listed out of the order of the sound.
+        (
+            &[
+                ("DD", 20.0, None, 5.0, 24.0),
+                ("DU", 0.0, Some(20.0), 0.0, 0.0),
+            ],
+            &[(5.0, 10.0, CrownUp)],
+            &[(20.0, 25.0)],
+        ),
+        // The watch put again in the position it was in.
+        (
+            &[
+                ("DU", 0.0, Some(20.0), 0.0, 0.0),
+                ("DU", 20.0, None, 5.0, 0.0),
+            ],
+            &[(5.0, 10.0, CrownUp)],
+            &[(20.0, 25.0)],
+        ),
+        // One stretch, its settling with it.
+        (
+            &[
+                ("DU", 0.0, Some(20.0), 5.0, 0.0),
+                ("DD", 20.0, None, 0.0, 0.0),
+            ],
+            &[(15.0, 40.0, DialUp)],
+            &[(0.0, 5.0)],
+        ),
+    ];
+    for (i, (entries, paint, settles)) in cases.into_iter().enumerate() {
+        let (before, after, saved) =
+            changed_and_opened(&format!("paint-{i}"), entries, 40.0, |s, now| {
+                (paint.iter()).fold(now, |now, &(a, b, p)| s.paint(a, b, p, now, 40.0))
+            });
+        assert_eq!(before, after, "{i}: {saved:?}");
+        assert_eq!(before.1, settles, "{i}");
+        // Each stretch says the wind of the entry it came from.
+        for (p, start, _, _, wind) in &saved {
+            let from = (entries.iter())
+                .filter(|e| e.1.min(20.0) <= *start)
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            assert_eq!(from.map(|e| e.4), Some(*wind), "{i}: {p} from {start}");
+        }
+    }
+    // One not painted is written as it was, its settling with it.
+    let (_, _, saved) = changed_and_opened("as-it-was", &two("DU", "DD", 0.0), 40.0, |s, now| {
+        s.paint(5.0, 10.0, CrownUp, now, 40.0)
+    });
+    let second = ("DD".to_string(), 20.0, None, 5.0, 24.0);
+    assert_eq!(saved.last(), Some(&second));
+}
+
+/// A change of position dragged back over the end of an entry takes its
+/// settling with it, half in each entry's stretch, as it is saved.
+#[test]
+fn a_settling_dragged_over_a_join_opens_again_as_it_showed() {
+    let entries = [
+        ("DU", 0.0, Some(20.0), 0.0, 0.0),
+        ("DD", 20.0, None, 10.0, 24.0),
+    ];
+    let (before, after, saved) = changed_and_opened("move", &entries, 40.0, |s, now| {
+        s.move_change(20.0, 15.0, now, 40.0)
+    });
+    assert_eq!(before, after, "{saved:?}");
+    assert_eq!(before.1, [(15.0, 20.0), (20.0, 25.0)]);
 }

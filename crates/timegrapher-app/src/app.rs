@@ -3323,8 +3323,8 @@ type Entries = Vec<(Option<f64>, Option<f64>, String)>;
 
 /// The session file's entries for `spans` (start, end, position) and the
 /// settling that begins them: one per stretch, from the end of its
-/// settling to the next change; one with no times while the watch stayed
-/// put.
+/// settling to the next change; one with no end while the watch stayed
+/// put, and no start unless it settled first.
 fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries {
     let one = spans.len() == 1;
     spans
@@ -3338,7 +3338,7 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
                 .map_or(a, |s| s.1.min(b));
             let end = b.is_finite().then_some(b);
             (
-                (!one).then_some(start),
+                (!one || start > 0.0).then_some(start),
                 end.filter(|_| !one),
                 p.code().to_string(),
             )

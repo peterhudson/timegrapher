@@ -1645,7 +1645,7 @@ impl TimegrapherApp {
     /// to the one still shown, or the microphone's session back on show.
     fn open_failed(&mut self, e: String) {
         self.error(e);
-        if self.bench.session.mic() {
+        if self.bench.session.mic() || self.opening_input() {
             self.bench.recording.input = Input::Microphone;
         }
         if !self.bench.keeping.opened_path.is_empty() {
@@ -1745,13 +1745,6 @@ impl TimegrapherApp {
                 return false;
             }
         };
-        if take.path != path {
-            self.info_msg(format!(
-                "Opened the take saved inside {}: {}",
-                capture_label(path),
-                capture_label(&take.path)
-            ));
-        }
         let outer = std::mem::replace(&mut self.bench.recording.opening, true);
         self.open_whole(take, carried);
         self.bench.recording.opening = outer;

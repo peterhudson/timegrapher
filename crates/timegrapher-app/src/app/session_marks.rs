@@ -260,7 +260,7 @@ struct Stretch {
     /// The entry it came from, as the file lists them.
     from: usize,
     at: (Option<f64>, Option<f64>, String),
-    /// It wasn't painted: the entry is written as it was.
+    /// It wasn't painted, nor its settling: the entry is written as it was.
     as_it_was: bool,
 }
 
@@ -295,8 +295,11 @@ impl Listed {
     /// clock and reference (#3425).
     fn stretches(&self, positions: &Entries) -> Vec<Stretch> {
         let mut out: Vec<Stretch> = Vec::new();
+        // Where the stretch before ended, and so this one's settling began.
+        let mut ended = f64::NEG_INFINITY;
         for (start, end, code) in positions {
             let (a, b) = times(start, end);
+            let settling = std::mem::replace(&mut ended, b);
             let first = out.len();
             for (k, &from) in self.order.iter().enumerate() {
                 let began = match k {
@@ -312,7 +315,7 @@ impl Listed {
                 }
                 let as_it_was = self.was.get(k).is_some_and(|(s, e, c)| {
                     let (s, e) = times(s, e);
-                    c == code && y == e && (x == s || x == began)
+                    c == code && y == e && x == s && settling == began
                 });
                 let at = (
                     if x > a { Some(x) } else { *start },
@@ -320,10 +323,7 @@ impl Listed {
                     code.clone(),
                 );
                 match out[first..].last_mut() {
-                    Some(last)
-                        if !(last.as_it_was && as_it_was)
-                            && self.said[last.from] == self.said[from] =>
-                    {
+                    Some(last) if self.said[last.from] == self.said[from] => {
                         last.at.1 = at.1;
                         last.as_it_was = false;
                     }

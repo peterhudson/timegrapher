@@ -1,7 +1,9 @@
 //! A take that can't be opened leaves the one on show as it was: its
 //! masks, positions, settings and whether it has changes to save (#3422).
 
-use super::tests::{opened_recording, reopened, synthetic};
+use super::tests::{
+    opened_recording, queued_capture, quiet_input, reopened, save_failure_fixture, synthetic,
+};
 use super::*;
 
 /// The take on show: its marks, their saved copy, its settings, and what
@@ -155,4 +157,45 @@ fn a_take_that_cant_be_opened_leaves_the_microphones_session() {
     );
     assert_eq!(app.bench.take.masked, [(4.0, 6.0)]);
     assert!(app.bench.session.mic() && !app.mic_session_set_aside());
+}
+
+/// Picked while the microphone is still opening, a take that can't be
+/// opened leaves the session that then listens on show (Vernon 411 on
+/// #3526).
+#[test]
+fn a_take_that_cant_be_opened_leaves_the_microphone_opening() {
+    use super::recording::opening::HOLD_OPEN;
+    let base = std::env::temp_dir().join(format!("otg-failed-opening-{}", std::process::id()));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    HOLD_OPEN.with(|h| h.set(true));
+    app.start_microphone();
+    HOLD_OPEN.with(|h| h.set(false));
+    assert!(app.opening_input());
+    app.open_picked(PathBuf::from("/nowhere/take.wav"));
+    assert!(app.message.as_ref().is_some_and(|m| m.1));
+    let (capture, _tx) = quiet_input(&base);
+    app.opened_with(capture);
+    assert!(app.running(), "{:?}", app.message);
+    app.stop();
+    assert!(app.bench.recording.input == Input::Microphone);
+    assert!(!app.mic_session_set_aside());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The take the bench is recording into is stopped before its files are
+/// checked, as they are not whole until then: here they never are.
+#[test]
+fn opening_the_take_being_recorded_stops_it_first() {
+    let (mut app, base) = save_failure_fixture("open-held");
+    let _tx = queued_capture(&mut app, &base);
+    let held = bad_take(&base.join("held"), Err(b"not yet"), "");
+    let metadata = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, held.clone(), metadata);
+    // Another take that can't be opened leaves it recording.
+    app.open_recording(&base.join("other"), false);
+    assert!(app.running());
+    app.open_recording(&held, false);
+    assert!(!app.running());
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
 }
