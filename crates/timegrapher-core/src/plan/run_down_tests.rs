@@ -276,7 +276,7 @@ fn the_caption_says_the_run_is_joined() {
     let run = walk_run();
     let reserve = 41.0 * 3600.0 + 12.0 * 60.0 + 30.0;
     assert_eq!(
-        caption("Morning Check", 6, run_s(&run, Some(reserve))),
+        caption("Morning Check", 6, run_s(&run, 1, Some(reserve))),
         "Run-down of Morning Check: 6 takes, 41 h 12 min from the wind"
     );
     assert_eq!(caption("One", 1, None), "Run-down of One: 1 take");
@@ -314,9 +314,9 @@ fn a_take_with_unreadable_results_is_an_error() {
 }
 
 /// A run ended by Stop Plan in its Cycle counts to that Cycle's own power
-/// reserve, from the wind (Norm 250 on #3295, (a)); a run whose last take
-/// is a Positions Test counts in whole seconds to its end, never "0 s"
-/// ((c), Walter 256's run).
+/// reserve, from the wind (Norm 250 on #3295, (a)); one cut without
+/// results counts in whole seconds to its step's end, never "0 s" ((c),
+/// Walter 256's run).
 #[test]
 fn the_caption_counts_true_seconds_from_the_wind() {
     let mut run = walk_run();
@@ -326,22 +326,21 @@ fn the_caption_counts_true_seconds_from_the_wind() {
     run.stopped = Some("2026-12-18T13:49:40Z".into());
     // (a) Its Cycle's results: 163 s from the wind to its first beat, and
     // 215 s run.
-    let cycled = run_s(&run, Some(power_reserve::reserve_s(163.0, 215.0)));
+    let cycled = run_s(&run, 1, Some(power_reserve::reserve_s(163.0, 215.0)));
     assert_eq!(
         caption("Run Walk", 2, cycled),
         "Run-down of Run Walk: 2 takes, 6 min 18 s from the wind"
     );
-    // (c) No Cycle results: the last step's end, else the Stop Plan.
-    let stopped = caption("Run Walk", 2, run_s(&run, None));
+    // (c) No results: the Cycle's own end, else the Stop Plan.
+    let stopped = caption("Run Walk", 2, run_s(&run, 1, None));
     assert_eq!(
         stopped,
         "Run-down of Run Walk: 2 takes, 6 min 19 s from the wind"
     );
-    run.steps.truncate(1);
     run.stopped = None;
-    run.steps[0].ended = Some("2026-12-18T13:49:40Z".into());
+    run.steps[1].ended = Some("2026-12-18T13:49:40Z".into());
     assert_eq!(
-        caption("Run Walk", 1, run_s(&run, None)),
+        caption("Run Walk", 1, run_s(&run, 1, None)),
         "Run-down of Run Walk: 1 take, 6 min 19 s from the wind"
     );
 }
@@ -510,14 +509,17 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
     keep(4, "CL");
     let names =
         |r: &RunDown| -> Vec<String> { r.by_position.iter().map(|p| p.position.clone()).collect() };
-    // The last Cycle's take gone.
-    let run = mixed_run(RunDownPositions::CycleSix);
+    // The last Cycle's take gone. The one before it, with no results, ended
+    // 3 h after the wind; the Dynamic Poise after it, not read, at 5 h.
+    let mut run = mixed_run(RunDownPositions::CycleSix);
+    run.steps[3].ended = Some("2026-12-18T16:43:21Z".into());
+    run.steps[4].began = Some("2026-12-18T16:43:21Z".into());
+    run.steps[4].ended = Some("2026-12-18T18:43:21Z".into());
     let r = read(&watch, &run.plan, &run).unwrap();
     assert_eq!(r.notes, ["Step 6 is left out: its take is no longer here."]);
-    assert!(
-        r.caption.starts_with("Run-down of Mixed: 2 takes"),
-        "{}",
-        r.caption
+    assert_eq!(
+        r.caption,
+        "Run-down of Mixed: 2 takes, 3 h 00 min from the wind"
     );
     assert_eq!(names(&r), ["DU", "CL"]);
     // There, but cut short: its beats never count as Dial Up's.

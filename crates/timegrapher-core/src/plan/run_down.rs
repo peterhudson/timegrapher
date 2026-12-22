@@ -236,17 +236,18 @@ fn steps_words(steps: &[usize], one: &str, more: &str) -> Option<String> {
 }
 
 /// The run's true seconds from the wind to its last beat heard, never
-/// rounded before they are worded (Norm 250 on #3295): where the last
-/// take read is a Cycle with results, its power reserve `last_reserve_s`
-/// ([`power_reserve::Results::reserve_s`], whatever ended it); else from
-/// the wind to the last step's last beat, else its end, else the run's
-/// Stop Plan. None before any of these.
-pub fn run_s(run: &Run, last_reserve_s: Option<f64>) -> Option<f64> {
+/// rounded before they are worded (Norm 250 on #3295): the power
+/// reserve `last_reserve_s` of the last take read
+/// ([`power_reserve::Results::reserve_s`], whatever ended it), step
+/// `last`'s; where it has no results, from the wind to that step's last
+/// beat, else its end, else the run's Stop Plan, never to a later step's,
+/// which isn't read (Norm 262 on #3496). None before any of these.
+pub fn run_s(run: &Run, last: usize, last_reserve_s: Option<f64>) -> Option<f64> {
     if last_reserve_s.is_some() {
         return last_reserve_s;
     }
     let unix = |s: &Option<String>| s.as_deref().and_then(crate::full_wind::unix_of_utc);
-    let last = run.steps.iter().rev().find(|s| s.began.is_some())?;
+    let last = run.steps.get(last)?;
     let end = unix(&last.last_beat)
         .or_else(|| unix(&last.ended))
         .or_else(|| unix(&run.stopped))?;
@@ -335,7 +336,7 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
         caption: caption(
             &plan.name,
             takes.len(),
-            takes.last().and_then(|t| run_s(run, t.reserve_s)),
+            takes.last().and_then(|t| run_s(run, t.step, t.reserve_s)),
         ),
         notes: [
             gone_words(&gone),

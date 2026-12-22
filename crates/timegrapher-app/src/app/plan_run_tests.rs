@@ -2124,7 +2124,11 @@ fn run_down_caption_said(b: &mut Bench) {
     let expected = timegrapher_core::plan::run_down::caption(
         "Down",
         2,
-        timegrapher_core::plan::run_down::run_s(b.run(), Some(run_down_results(b, 1).reserve_s())),
+        timegrapher_core::plan::run_down::run_s(
+            b.run(),
+            1,
+            Some(run_down_results(b, 1).reserve_s()),
+        ),
     );
     assert_eq!(b.app.run_down_read().unwrap().read.caption, expected);
     assert!(!expected.ends_with(" 0 s from the wind"), "{expected}");
