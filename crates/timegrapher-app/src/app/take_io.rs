@@ -2930,10 +2930,11 @@ pub(super) fn painted_past(
     }
 }
 
-/// `ends` of a take `length_s` long: none where it is read to its end.
+/// `ends` of a take `length_s` long: none where it is read to its end,
+/// which files added up can put a rounding away from its length.
 pub(super) fn ends_within(ends: crate::session::Ends, length_s: f64) -> crate::session::Ends {
     match ends.0 {
-        Some(end) if end < length_s => ends,
+        Some(end) if end < length_s - timegrapher_core::clean::EDGE_S => ends,
         _ => Default::default(),
     }
 }

@@ -103,6 +103,32 @@ fn one_position_is_read_to_its_own_end() {
     }
 }
 
+/// A take in several files, each read to its end, has no end of its own:
+/// the files' lengths added up fall a rounding short of the whole length
+/// (Norm 262 on #3470).
+#[test]
+fn a_take_in_several_files_has_no_end_of_its_own() {
+    let dir = take("files", "");
+    std::fs::remove_file(dir.join("take.wav")).unwrap();
+    let mut entries = String::from("bph = 28800\nlift = 52.0\n");
+    for (i, frames) in [490_001usize, 490_003, 490_019].into_iter().enumerate() {
+        let cfg = SynthConfig {
+            duration_s: 11.0,
+            ..Default::default()
+        };
+        let mut audio = generate(&cfg, |_| 280.0, |_| 0.0);
+        audio.samples.truncate(frames);
+        let file = format!("part-{i}.wav");
+        timegrapher_core::audio::write_wav(&dir.join(&file), &audio).unwrap();
+        entries += &entry("CD", "").replace("take.wav", &file);
+    }
+    std::fs::write(dir.join(MANIFEST), entries).unwrap();
+    let app = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(app.current_spans(), [(f64::NEG_INFINITY, f64::INFINITY)]);
+    assert!(app.bench.session.stretches().is_empty());
+}
+
 /// Painted after its last position's end, a take reads what was painted
 /// and still nothing of the sound between them; saved and opened again it
 /// reads the same, and Remove Painting brings the end back.
