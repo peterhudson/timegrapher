@@ -150,9 +150,11 @@ fn resolved(p: &Path) -> PathBuf {
     }
 }
 
-/// Whether `a` and `b` name one file: the same resolved path, or one
-/// folder and names that differ only in case, as on a disk that ignores
-/// case (macOS, Windows), where they are one file.
+/// Whether `a` and `b` name one file: the same resolved path, one folder
+/// and names that differ only in case, as on a disk that ignores case
+/// (macOS, Windows), where they are one file, or two hard links to one
+/// file (#3401). Only regular files are opened to tell: opening a named
+/// pipe would wait for its writer.
 fn same_file(a: &Path, b: &Path) -> bool {
     a == b
         || (a.parent() == b.parent()
@@ -160,6 +162,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
                 (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
                 _ => false,
             })
+        || (a.is_file() && b.is_file() && same_file::is_same_file(a, b).unwrap_or(false))
 }
 
 /// The files a take keeps beside its sound, named by core: an output may
@@ -255,6 +258,19 @@ pub fn files_apart(input: &Path, outputs: &[(&str, &Path)]) -> Result<(), String
             ));
         }
         seen.push((flag, r));
+    }
+    Ok(())
+}
+
+/// [`files_apart`] for `doctor --file INPUT --save SAVE`: the WAV and its
+/// sidecar may write over no file of the take (#3401). One not there yet
+/// writes over nothing, so a copy beside the recording can be saved.
+pub fn save_apart(input: &Path, save: &Path) -> Result<(), String> {
+    let side = sidecar_path(save);
+    for p in [save, &side] {
+        if p.exists() {
+            files_apart(input, &[("--save", p)])?;
+        }
     }
     Ok(())
 }

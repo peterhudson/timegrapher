@@ -1287,20 +1287,12 @@ fn measure_command(mut c: Command) -> Result<(), String> {
             card_ppm,
             json,
         } => {
-            // Outputs that name the recording, a file of its take or each
-            // other are refused before anything is read: a usage error,
-            // exit 2 (#2574).
-            let outputs: Vec<(&str, &Path)> = [
-                ("--beats", beats.as_deref()),
-                ("--windows", windows.as_deref()),
-                ("--trend", trend.as_deref()),
-            ]
-            .into_iter()
-            .filter_map(|(flag, p)| p.map(|p| (flag, p)))
-            .collect();
-            if let Err(e) = output::files_apart(&file, &outputs) {
-                usage_error("analyze", &e)
-            }
+            let outputs = [
+                ("--beats", &beats),
+                ("--windows", &windows),
+                ("--trend", &trend),
+            ];
+            refuse_overwrites("analyze", &file, &outputs);
             calibres_cmd::resolve_for(&file, calibre.as_deref(), bph, lift, escape_teeth).and_then(
                 |r| {
                     let cfg = analysis_config(&r, notch, highpass);
@@ -1338,6 +1330,7 @@ fn measure_command(mut c: Command) -> Result<(), String> {
             json,
             templates,
         } => {
+            refuse_overwrites("shape", &file, &[("--templates", &templates)]);
             let r = calibres_cmd::resolve_for(&file, calibre.as_deref(), bph, lift, None)?;
             let o = shape_cmd::Options {
                 cfg: analysis_config(&r, notch, highpass),
@@ -1348,6 +1341,18 @@ fn measure_command(mut c: Command) -> Result<(), String> {
         }
         c @ Command::Profile { .. } => profile_command(c),
         _ => unreachable!("run passes measure_command only Analyze, Shape, Profile"),
+    }
+}
+
+/// Refuse the outputs given that name the recording `file`, a file of its
+/// take or each other, before anything is read: a usage error, exit 2
+/// (#2574, #3401).
+fn refuse_overwrites(subcommand: &str, file: &Path, outputs: &[(&str, &Option<PathBuf>)]) {
+    let given: Vec<(&str, &Path)> = (outputs.iter())
+        .filter_map(|(flag, p)| p.as_deref().map(|p| (*flag, p)))
+        .collect();
+    if let Err(e) = output::files_apart(file, &given) {
+        usage_error(subcommand, &e)
     }
 }
 
@@ -1388,6 +1393,7 @@ fn profile_command(c: Command) -> Result<(), String> {
     else {
         unreachable!("measure_command passes profile_command only Profile")
     };
+    refuse_overwrites("profile", &file, &[("--svg", &svg)]);
     let r = calibres_cmd::resolve_for(&file, calibre.as_deref(), bph, lift, None)?;
     let o = profile_cmd::Options {
         cfg: analysis_config(&r, notch, highpass),
@@ -1741,6 +1747,11 @@ fn tool_command(c: Command) -> Result<(), String> {
             bph,
             json,
         } => {
+            if let (Some(file), Some(save)) = (&file, &save) {
+                if let Err(e) = output::save_apart(file, save) {
+                    usage_error("doctor", &e)
+                }
+            }
             let o = doctor::Options {
                 device,
                 card,

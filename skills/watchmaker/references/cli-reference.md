@@ -277,7 +277,9 @@ way.
 `--beats`, `--windows` and `--trend` exit 2, before anything is read or
 written, when they name the recording read, a file of its take (its
 session file, record, clock log, test marks, sidecar, analysis or another
-recording), or each other.
+recording), or each other. A hard link to one of those files counts as
+that file. `shape --templates` and `profile --svg` are held to the same,
+and so is `doctor --file FILE --save WAV` where a file is already there.
 
 JSON body:
 

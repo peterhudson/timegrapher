@@ -1,4 +1,5 @@
-//! `analyze` never writes over the recording it reads (#1876), reads
+//! `analyze`, `shape`, `profile` and `doctor` never write over the
+//! recording they read (#1876, #3401); `analyze` reads
 //! a take folder as the recording in it (#2092), and labels the clock
 //! its windows CSV is on (#2186).
 use std::{path::PathBuf, process::Command};
@@ -53,6 +54,68 @@ fn an_output_naming_the_recording_is_refused_and_the_recording_kept() {
         !csv.exists(),
         "nothing is written when two outputs share a file"
     );
+}
+
+/// Every command that reads a recording and writes a file refuses the
+/// recording as that file, by its name or by a hard link to it, with exit
+/// 2 and the recording kept; an export to a file of its own is written
+/// (#3401).
+#[test]
+fn no_command_writes_over_the_recording_it_reads() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-overwrite-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("x.wav");
+    let made = tg(&["synth".as_ref(), wav.as_os_str(), "--duration=12".as_ref()]);
+    assert!(made.status.success(), "{made:?}");
+    let before = std::fs::read(&wav).unwrap();
+    // Named as an export would be, in a folder of its own.
+    let links = dir.0.join("links");
+    std::fs::create_dir(&links).unwrap();
+    let link = links.join("alias.csv");
+    std::fs::hard_link(&wav, &link).unwrap();
+    let run = |command: &str, flag: &str, to: &std::path::Path| {
+        let mut args: Vec<&std::ffi::OsStr> = vec![command.as_ref()];
+        if command == "doctor" {
+            args.push("--file".as_ref());
+        }
+        args.extend([wav.as_os_str(), flag.as_ref(), to.as_os_str()]);
+        tg(&args)
+    };
+    for (command, flag) in [
+        ("analyze", "--windows"),
+        ("shape", "--templates"),
+        ("profile", "--svg"),
+        ("doctor", "--save"),
+    ] {
+        for to in [&wav, &link] {
+            let out = run(command, flag, to);
+            assert_eq!(out.status.code(), Some(2), "{command} {to:?}: {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains(flag) && err.contains("recording being read"),
+                "{command}: {err}"
+            );
+            assert!(
+                std::fs::read(&wav).unwrap() == before,
+                "{command} {to:?} changed the recording"
+            );
+        }
+        let own = dir.0.join(format!("{command}.out"));
+        let out = run(command, flag, &own);
+        assert!(out.status.success(), "{command}: {out:?}");
+        assert!(std::fs::metadata(&own).unwrap().len() > 0, "{command}");
+    }
+    // `doctor --save` writes a sidecar too: it may not take the place of
+    // the take's `session.json`. A copy beside the recording is saved.
+    let record = dir.0.join("session.json");
+    std::fs::write(&record, "{}").unwrap();
+    let out = run("doctor", "--save", &dir.0.join("session"));
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(std::fs::read(&record).unwrap(), b"{}");
+    let copy = dir.0.join("copy.wav");
+    let out = run("doctor", "--save", &copy);
+    assert!(out.status.success(), "{out:?}");
+    assert!(copy.exists());
 }
 
 /// A take folder, as the app saves one, is read as its one recording with
