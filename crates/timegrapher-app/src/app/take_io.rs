@@ -1471,7 +1471,7 @@ impl TimegrapherApp {
         let (out, settles) = manifest_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.
         self.bench.take.pending_recorded = recorded_of(m);
-        self.bench.take.pending_ends = ends_of(m, entries, duration_s, layout);
+        self.bench.take.pending_ends = ends_of(listed_in(m, entries, duration_s, layout), m);
         if let Some(&(_, p)) = out.first() {
             self.bench.take.position = p;
         }
@@ -2598,7 +2598,8 @@ impl TimegrapherApp {
             &mut self.bench.session,
             &stretches,
             &settles,
-            (recorded, ends_within(ends, live.duration_s())),
+            (recorded, ends),
+            live.duration_s(),
             self.bench.take.position,
         );
         self.reserve_cycle_card();
@@ -2902,29 +2903,17 @@ fn listed_in(
         .collect()
 }
 
-/// Where the positions the session file `m` lists for `entries` stop being
-/// read (core `take::read_to`): as shown, and as recorded under any
-/// painting, which may have been painted on past that.
-fn ends_of(
+/// Where the positions the session file `m` lists stop being read (core
+/// `take::read_to`): as shown (`listed`), and as recorded under any
+/// painting. Painted on past that, the stretch between them is read.
+pub(super) fn ends_of<P>(
+    listed: Vec<timegrapher_core::take::ListedPosition<P>>,
     m: &Manifest,
-    entries: &[RecordingEntry],
-    duration_s: Option<f64>,
-    layout: Option<&[EntryWindow]>,
 ) -> crate::session::Ends {
-    let shown =
-        timegrapher_core::take::read_to(listed_in(m, entries, duration_s, layout).into_iter());
-    painted_past(recorded_listed(m), shown)
-}
-
-/// Where a take's positions stop being read, those shown at `shown` and
-/// those `recorded` under any painting where theirs do: painted on past
-/// that, the stretch between them is read.
-pub(super) fn painted_past(
-    recorded: Vec<timegrapher_core::take::ListedPosition<Position>>,
-    shown: Option<f64>,
-) -> crate::session::Ends {
+    use timegrapher_core::take::read_to;
+    let shown = read_to(listed.into_iter());
     let to = shown.unwrap_or(f64::INFINITY);
-    match timegrapher_core::take::read_to(recorded.into_iter()) {
+    match read_to(recorded_listed(m).into_iter()) {
         Some(end) if end < to => (Some(end), vec![(end, to)]),
         _ => (shown, Vec::new()),
     }
@@ -2932,7 +2921,7 @@ pub(super) fn painted_past(
 
 /// `ends` of a take `length_s` long: none where it is read to its end,
 /// which files added up can put a rounding away from its length.
-pub(super) fn ends_within(ends: crate::session::Ends, length_s: f64) -> crate::session::Ends {
+fn ends_within(ends: crate::session::Ends, length_s: f64) -> crate::session::Ends {
     match ends.0 {
         Some(end) if end < length_s - timegrapher_core::clean::EDGE_S => ends,
         _ => Default::default(),
@@ -2952,9 +2941,7 @@ pub(super) fn recorded_of(m: &Manifest) -> Option<Positions> {
 
 /// The positions the session file `m` says were recorded under its
 /// painting; empty when nothing was painted.
-pub(super) fn recorded_listed(
-    m: &Manifest,
-) -> Vec<timegrapher_core::take::ListedPosition<Position>> {
+fn recorded_listed(m: &Manifest) -> Vec<timegrapher_core::take::ListedPosition<Position>> {
     (m.recorded.iter())
         .filter_map(|r| {
             let p = Position::from_name(&r.position)?;
@@ -2967,8 +2954,8 @@ pub(super) fn recorded_listed(
 /// Load an opened take's positions into `session`: the changes and
 /// settling its session file gives (`stretches`, `settles`), what was
 /// recorded under its painting (`recorded`) and where they stop being
-/// read (`ends`, [`ends_within`] the take), the watch in `now` until
-/// then. The position the watch is in after. The one load for the window
+/// read (`ends`, [`ends_of`] them) in its `length_s`, the watch in `now`
+/// until then. The position the watch is in after. The one load for the window
 /// (`show_engine`) and for Compare With reading another take
 /// ([`super::compare_take`]), so both settle the same stretches (Norm on
 /// #1853).
@@ -2977,8 +2964,10 @@ pub(super) fn load_positions(
     stretches: &[(f64, Position)],
     settles: &[(f64, f64)],
     (recorded, ends): (Option<Positions>, crate::session::Ends),
+    length_s: f64,
     now: Position,
 ) -> Position {
+    let ends = ends_within(ends, length_s);
     session.load(&[], &[]);
     session.analysed();
     // A take of one position settles too, unless its session file

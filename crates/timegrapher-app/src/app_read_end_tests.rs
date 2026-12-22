@@ -169,3 +169,62 @@ fn painting_after_the_end_reads_only_what_is_painted() {
     assert_eq!(last, Some((59.5, 60.0)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Dragged later, the start of a stretch painted after the end takes what
+/// is read with it: none of the sound it leaves is read.
+#[test]
+fn a_change_painted_after_the_end_takes_its_reading_with_it() {
+    let dir = take("drag", &entry("CD", "end_s = 60.0"));
+    let mut app = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    app.bench.take.brush = Some(Position::CrownUp);
+    app.paint_position(75.0, 90.0);
+    let track: Vec<(f64, f64)> = (app.strip_tracks().0.iter()).map(|t| (t.0, t.1)).collect();
+    assert_eq!(track, [(0.0, 60.0), (75.0, 90.0)]);
+    app.move_position_change(75.0, 78.0);
+    let s = &app.bench.session;
+    let read = |p| s.settled_spans(app.bench.take.position, p);
+    assert_eq!(read(Position::CrownDown), [(f64::NEG_INFINITY, 60.0)]);
+    assert_eq!(read(Position::CrownUp), [(78.0, 90.0)]);
+}
+
+/// A take of one position its session file ends early keeps that end when
+/// its position is painted over, saved and opened again.
+#[test]
+fn one_position_painted_over_keeps_its_end() {
+    let dir = take("repaint", &entry("CD", "end_s = 70.0"));
+    let mut app = reopened(&dir);
+    app.bench.take.brush = Some(Position::CrownUp);
+    app.paint_position(0.0, 70.0);
+    assert!(app.marks_unsaved());
+    app.save_marks();
+    let mut again = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(again.bench.take.position, Position::CrownUp);
+    assert_eq!(again.current_spans(), app.current_spans());
+    assert_eq!(again.current_spans(), [(f64::NEG_INFINITY, 70.0)]);
+    // And so does the position recorded under the painting.
+    again.remove_painting(35.0);
+    assert_eq!(again.bench.take.position, Position::CrownDown);
+    assert_eq!(again.current_spans(), [(f64::NEG_INFINITY, 70.0)]);
+}
+
+/// Read again with its positions kept, as at a new escapement, a take
+/// still ends where it did.
+#[test]
+fn a_take_read_again_keeps_its_end() {
+    let entries = entry("DU", "end_s = 30.0") + &entry("CD", "start_s = 40.0\nend_s = 70.0");
+    let dir = take("again", &entries);
+    let mut app = reopened(&dir);
+    let read = row(&app, P::H9);
+    app.read_on_show_again(&dir);
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(app.current_spans(), [(40.0, 70.0)]);
+    assert_eq!(row(&app, P::H9), read);
+    assert!(!app.marks_unsaved());
+}
