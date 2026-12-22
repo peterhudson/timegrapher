@@ -296,9 +296,6 @@ const SIDES_UNLOCK_AGREE_SHARE: f64 = 0.15;
 /// guide (an amplitude that fell within the chunk, or a low one that put
 /// the unlock before the 20 ms template), and what was found from the guide
 /// is the impulse. A bump of noise is far quieter than either sound.
-/// The other way round, a sound read as the unlock that stands under this
-/// share of one after it, where the other side unlocked, is such a bump
-/// ([`faint_before_unlock`]).
 const EARLIER_SOUND_MIN: f32 = 0.5;
 
 /// A side whose sound 1 stands under this share of the median height
@@ -1466,21 +1463,23 @@ fn side_edges(
 /// times lie further apart than [`SIDES_UNLOCK_AGREE_SHARE`], and on the
 /// side with the longer one, where the other side unlocked (within that
 /// share), stands a sound that what it read is under
-/// [`EARLIER_SOUND_MIN`] of. The balance swings the same arc each way, so
-/// the louder sound is where this side's unlock belongs, and what was read
-/// is some other sound: a mains buzz (8.3 ms apart) drifted through the Tock's
-/// search so for 24 s on a Submariner, a fifth as loud as the unlock
-/// after it. The times alone can't tell this from a healthy watch whose
-/// sides differ ([`SIDES_DISAGREE_RATIO`]); the second sound can. That side
-/// is withheld, edges and sound 1 and all, and not timed again from the
-/// louder sound, as a late one is not ([`later_sound`]). An
-/// [`earlier_sound`] taken over the unlock its guide found is no such
-/// faint one: it stands at least half as high.
+/// [`FAINT_SOUND_MAX_SHARE`] of. The balance swings the same arc each way,
+/// so the louder sound is where this side's unlock belongs, and what was
+/// read is too faint to be it: a mains buzz (8.3 ms apart) drifted through
+/// the Tock's search so for 24 s on a Submariner, 0.06 to 0.24 as loud as
+/// the unlock after it. The faint rule's own reference, the chunk's median,
+/// can't see that where the buzz is most of the chunk. The times alone
+/// can't tell it from a healthy watch whose sides differ
+/// ([`SIDES_DISAGREE_RATIO`]); the second sound can. That side is withheld,
+/// edges and sound 1 and all, and not timed again from the louder sound, as
+/// a late one is not ([`later_sound`]).
 ///
-/// Where the other side's faint unlock was lost and its impulse read, the
-/// louder sound is this side's impulse, and this side was right: the two
-/// look alike, and the window gives no mean amplitude and no unlock beat
-/// error either way.
+/// Not [`EARLIER_SOUND_MIN`]'s half: a healthy unlock often stands at 0.25
+/// to 0.5 of the impulse 1.5 ms after it, and where the other side's
+/// unlock was lost and its impulse read, that would withhold the side that
+/// was right (eta2824_holder_DU_30min). Under this share the two still look
+/// alike, and the window gives no mean amplitude and no unlock beat error
+/// either way.
 fn faint_before_unlock(
     sides: &[Option<SideEdges>; 2],
     env: &[f32],
@@ -1504,7 +1503,7 @@ fn faint_before_unlock(
     let at = |share: f64| ((drop_at - other * (1.0 + share)) * fs).max(0.0) as usize;
     let (from, to) = (at(SIDES_UNLOCK_AGREE_SHARE), at(-SIDES_UNLOCK_AGREE_SHARE));
     let (_, top) = crate::dsp::argmax(&t, from, to)?;
-    (side.sound_1 < EARLIER_SOUND_MIN * (top - floor_of(&t, fs))).then_some(k)
+    (side.sound_1 < FAINT_SOUND_MAX_SHARE * (top - floor_of(&t, fs))).then_some(k)
 }
 
 /// Seconds before the drop the look-back for an unlock before the search

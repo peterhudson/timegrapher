@@ -140,10 +140,12 @@ fn a_buzz_drifting_past_one_sides_unlock_gives_no_beat_error() {
 /// Two sides 25% apart, each on its own unlock with nothing louder where
 /// the other's lies, are both kept: a healthy watch's sides reach a ratio
 /// of 1.30 ([`SIDES_DISAGREE_RATIO`]), and the times alone cull nothing
-/// under 1.4. Nor does a sound there that is louder, but not twice so.
+/// under 1.4. Nor does a louder sound there that the unlock stands at 0.7
+/// or 0.39 of, as a healthy unlock does of its impulse
+/// (eta2824_holder_DU_30min).
 #[test]
-fn sides_that_differ_with_no_louder_sound_between_are_kept() {
-    for between in [0.06, 0.4] {
+fn sides_that_differ_are_kept_unless_the_unlock_is_faint() {
+    for between in [0.06, 0.4, 0.7] {
         let ms = [13.0, 10.4];
         let w = windows(1789, |side, _| {
             let mut s = vec![sound(ms[side], 0.28)];
