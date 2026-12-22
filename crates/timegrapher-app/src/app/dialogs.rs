@@ -62,6 +62,7 @@ impl TimegrapherApp {
                         None,
                         Confirm::NewSession
                         | Confirm::NewTake(_)
+                        | Confirm::PageTake(..)
                         | Confirm::ReserveStart
                         | Confirm::PickWatch(_)
                         | Confirm::Open { .. }
@@ -127,7 +128,9 @@ impl TimegrapherApp {
     /// rule for showing the question and for carrying on after Save….
     pub(super) fn confirm_asks(&self, what: &Confirm) -> bool {
         match what {
-            Confirm::PickWatch(_) | Confirm::ReserveStart => self.line_pick_asks(),
+            Confirm::PickWatch(_) | Confirm::ReserveStart | Confirm::PageTake(..) => {
+                self.line_pick_asks()
+            }
             Confirm::NewTake(kind) => self.new_take_asks(*kind),
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
             Confirm::CloseBench => self.close_asks(),
@@ -139,6 +142,8 @@ impl TimegrapherApp {
     /// lost: the files' fault, the unsaved masks, or the sound and settings.
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
+        let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
+        let into_unsorted = self.no_watch_held() && !test && self.watch_takes_dir().is_some();
         if let Some(fault) = fault {
             fault.to_string()
         } else if masks {
@@ -149,6 +154,11 @@ impl TimegrapherApp {
             "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
         } else if metadata {
             format!("This session's {unsaved} of sound and changes to its settings or position history haven't been saved and will be thrown away.")
+        } else if into_unsorted {
+            format!(
+                "This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
+                 Unsorted Takes; otherwise it is thrown away."
+            )
         } else {
             format!("This session's {unsaved} of sound hasn't been saved and will be thrown away.")
         }
@@ -298,13 +308,25 @@ impl TimegrapherApp {
         match what {
             Confirm::NewSession => self.new_session(),
             Confirm::NewTake(kind) => self.new_take(kind, true),
+            Confirm::PageTake(kind, id) => self.page_take(kind, id),
             Confirm::ReserveStart => self.start_reserve_asked(true),
             Confirm::PickWatch(id) => {
                 // Not asked while listening since #2107; were it, it stops.
                 self.pause();
                 self.line_pick(id, true)
             }
-            Confirm::Open { path, no_watch } => self.open_recording_as(&path, false, no_watch),
+            Confirm::Open { path, no_watch } => {
+                // Opened on its watch's page: picked now, not before.
+                let page = self.watches_view.shown();
+                let of = match &self.library {
+                    Ok(Some(l)) => l.watch_of(&path).map(|e| e.watch.id.clone()),
+                    _ => None,
+                };
+                if of.is_some() && of == page.watch && !self.pick_shown(page) {
+                    return;
+                }
+                self.open_recording_as(&path, false, no_watch)
+            }
             Confirm::Microphone => self.listen_after_ask(),
             Confirm::QuickListen => self.quick_listen(true),
             // Not asked: what else Listen asks about still is.
@@ -1167,7 +1189,9 @@ pub(super) const REMOVE_UNSAVED: (&str, &str) = (
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
     match what {
         Confirm::NewSession => "Start a new session?",
-        Confirm::NewTake(_) | Confirm::ReserveStart => "Start a new take without saving?",
+        Confirm::NewTake(_) | Confirm::PageTake(..) | Confirm::ReserveStart => {
+            "Start a new take without saving?"
+        }
         // A watch picked on the Watch line is the next take's.
         Confirm::PickWatch(_) => "Start a new take without saving?",
         Confirm::Quit => "Quit without saving?",

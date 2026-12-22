@@ -1662,27 +1662,34 @@ fn a_watch_picked_over_a_recording_from_outside_leaves_the_card_the_takes() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A watch picked in the Watches list over a Quick Listen stopped: the
+/// A watch clicked in the Watches list over a Quick Listen stopped: the
 /// card shows the Quick Listen's own settings, never "No Calibre" for a
 /// watch that has one, and a lift set on it isn't saved to the watch
-/// (#3317). The next take is the watch's, and the card shows its calibre.
+/// (#3317), which is only looked at (#3565). The next take is the
+/// watch's, and the card shows its calibre.
 #[test]
 fn a_watch_picked_over_a_stopped_quick_listen_leaves_the_card_the_takes() {
     let c = timegrapher_core::calibres::find("2824-2").expect("ETA 2824-2 in the table");
     let (mut app, base) = line_app("card-quick", &["Pepsi", "Seiko"], Some(&c.calibre));
     assert!(app.quick_listen_ready(true));
     app.reset_session(48000, "syn".into());
+    app.bench.session.listen();
+    let info = app.info("Quick", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("scratch"), info).unwrap());
     for name in ["Pepsi", "Seiko"] {
-        app.pick_watch(&watch_id(&app, name));
+        app.list_pick(watch_id(&app, name));
+        assert_eq!(app.open_group().unwrap().watch.name, name);
         assert!(app.bench.recording.live.is_some(), "the take stays on show");
         let card = card_words(&mut app);
         assert!(!card.contains("No Calibre"), "{name}: {card}");
         assert!(card.contains("Not Set"), "{name}: {card}");
         app.set_lift(55.0);
         app.save_card_to_watch();
-        assert_eq!(app.open_watch().unwrap().watch.lift, None, "{name}");
+        assert_eq!(app.open_group().unwrap().watch.lift, None, "{name}");
+        assert_eq!(app.open_watch().map(|e| &e.watch.name), None);
     }
     // Seiko, with no calibre, is said to have none once it is its take.
+    app.line_pick(Some(watch_id(&app, "Seiko")), true);
     app.take_setup();
     assert!(card_words(&mut app).contains("No Calibre"));
     app.pick_watch(&watch_id(&app, "Pepsi"));

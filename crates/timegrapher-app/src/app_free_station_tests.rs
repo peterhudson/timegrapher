@@ -1106,3 +1106,107 @@ fn a_watch_another_station_listens_to_can_be_picked_with_nothing_heard() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// The takes of the watch, or Unsorted Takes, on the page shown.
+fn takes_of(app: &TimegrapherApp, name: &str) -> usize {
+    match &app.library {
+        Ok(Some(l)) if name.is_empty() => l.unsorted.takes.len(),
+        Ok(Some(l)) => l.find(name).unwrap().takes.len(),
+        _ => panic!("no library"),
+    }
+}
+
+/// The question on show answered with Return, its default (Save…), and
+/// what it waits for carried through as the frames do.
+fn answer_with_save(app: &mut TimegrapherApp) {
+    let ctx = themed();
+    let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.confirm_dialog(ctx));
+    };
+    frame(app, Vec::new());
+    frame(
+        app,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }],
+    );
+    assert!(app.bench.keeping.saving.is_some(), "Save… saves");
+    app.wait_for_save();
+    app.run_after_save();
+    frame(app, Vec::new());
+    assert_eq!(app.confirm, None);
+}
+
+/// Walter 299 on #3565, ruled by Hugh 211: a Quick Listen with no watch
+/// is never named after, or filed in, a watch clicked in Watches, whether
+/// clicked once it stopped or while it listened (#3489). New Take on that
+/// watch's page says Save… keeps it in Unsorted Takes, and it does; the
+/// new take is the watch's. So does a take opened there.
+#[test]
+fn a_stopped_quick_listen_is_never_filed_in_the_watch_looked_at() {
+    for (tag, listening, unsorted_first, open) in [
+        ("held", false, false, false),
+        ("held-heard", true, false, false),
+        ("held-unsorted", false, true, false),
+        ("held-open", false, true, true),
+    ] {
+        let (mut app, base) = two(tag);
+        app.stations.truncate(1);
+        let seiko = watch_id(&app, "Seiko");
+        assert!(app.quick_listen_ready(true));
+        if listening {
+            let _tx = queued_capture(&mut app, &base);
+            app.list_pick(seiko.clone());
+        }
+        heard_and_stopped(&mut app, &base, 12.0);
+        if unsorted_first {
+            app.unsorted_clicked();
+        }
+        app.list_pick(seiko.clone());
+        assert_eq!(page(&app), Some(seiko.clone()), "{tag}");
+        assert_eq!(app.watches_view.watch_open, None, "{tag}: only looked at");
+        assert_eq!(app.status_words(), "Quick Listen · No watch · Stopped");
+        if open {
+            let take = base.join("Timegrapher Data/Seiko/takes/earlier");
+            std::fs::create_dir_all(&take).unwrap();
+            app.take_action(Some(watches::TakeAction::Open(take)));
+            assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
+        } else {
+            app.new_take_on(NewTake::Positions, None);
+            assert_eq!(
+                app.confirm,
+                Some(Confirm::PageTake(NewTake::Positions, seiko.clone()))
+            );
+        }
+        assert_eq!(app.status_words(), "Quick Listen · No watch · Stopped");
+        let heard = length_text(app.unsaved_s());
+        assert_eq!(
+            app.confirm_text(None, false, false),
+            format!(
+                "This Quick Listen's {heard} of sound hasn't been saved. Save… keeps it in \
+                 Unsorted Takes; otherwise it is thrown away."
+            )
+        );
+        answer_with_save(&mut app);
+        assert_eq!(
+            (takes_of(&app, "Seiko"), takes_of(&app, "")),
+            (0, 1),
+            "{tag}"
+        );
+        assert_eq!(app.watches_view.watch_open, Some(seiko), "{tag}");
+        if !open {
+            assert_eq!(app.ready_test(), Some(NewTake::Positions));
+            assert_eq!(app.bench.take.watch, "Seiko");
+            assert!(app.bench.session.recorder.is_none(), "put away");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

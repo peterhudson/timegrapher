@@ -18,7 +18,8 @@ pub(super) struct WatchesView {
     pub(super) watch_open: Option<String>,
     /// The pane shows Unsorted's takes instead of the list.
     pub(super) unsorted_open: bool,
-    /// A page only looked at while the bench on show listens (#3489): what
+    /// A page only looked at while the bench on show listens, or holds a take with no watch
+    /// not saved (#3489, #3565): what
     /// was picked then, and what the pane shows instead. It holds while
     /// that is still picked, and ends with any pick.
     pub(super) looking_at: Option<(Picked, Picked)>,
