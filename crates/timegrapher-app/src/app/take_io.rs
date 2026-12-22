@@ -617,6 +617,7 @@ impl TimegrapherApp {
         (
             (self.bench.session.stretches(), self.bench.session.settles()),
             self.bench.session.recorded(),
+            self.bench.session.ends().clone(),
         )
     }
 
@@ -630,7 +631,8 @@ impl TimegrapherApp {
         let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
             .map(|i| {
                 let (a, p) = stretches[i];
-                let b = stretches.get(i + 1).map_or(f64::INFINITY, |s| s.0);
+                let end = self.bench.session.ends().0.unwrap_or(f64::INFINITY);
+                let b = stretches.get(i + 1).map_or(end, |s| s.0);
                 (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
             })
             .collect();
@@ -1469,6 +1471,7 @@ impl TimegrapherApp {
         let (out, settles) = manifest_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.
         self.bench.take.pending_recorded = recorded_of(m);
+        self.bench.take.pending_ends = ends_of(m, entries, duration_s, layout);
         if let Some(&(_, p)) = out.first() {
             self.bench.take.position = p;
         }
@@ -1567,6 +1570,7 @@ impl TimegrapherApp {
         }
         self.stop();
         self.bench.take.pending_recorded = None;
+        self.bench.take.pending_ends = Default::default();
         self.put_take_clock(None, None);
         self.put_take_breaks(None, None);
         self.put_masked(Vec::new());
@@ -1624,6 +1628,8 @@ impl TimegrapherApp {
                 self.reset_session(c.sample_rate, c.label.clone());
                 self.bench.session.replay();
                 self.bench.session.load(&stretches, &settles);
+                let ends = std::mem::take(&mut self.bench.take.pending_ends);
+                self.bench.session.load_ends(ends);
                 if let Some((s, t)) = self.bench.take.pending_recorded.take() {
                     self.bench
                         .session
@@ -1853,6 +1859,7 @@ impl TimegrapherApp {
             self.bench.take.carried_positions = None;
         }
         self.bench.take.pending_recorded = None;
+        self.bench.take.pending_ends = Default::default();
         // Masks carried with the settings stay; anything else opened
         // starts with what its session file masks.
         let carried_masks = carried.then(|| self.bench.take.masked.clone());
@@ -2484,6 +2491,7 @@ impl TimegrapherApp {
                     let (stretches, settles) = match &carried {
                         Some((now, _)) => {
                             self.bench.take.pending_recorded = now.1.clone();
+                            self.bench.take.pending_ends = now.2.clone();
                             now.0.clone()
                         }
                         None => (stretches, settles),
@@ -2585,11 +2593,12 @@ impl TimegrapherApp {
         settles: Vec<(f64, f64)>,
     ) {
         let recorded = self.bench.take.pending_recorded.take();
+        let ends = std::mem::take(&mut self.bench.take.pending_ends);
         self.bench.take.position = load_positions(
             &mut self.bench.session,
             &stretches,
             &settles,
-            recorded,
+            (recorded, ends_within(ends, live.duration_s())),
             self.bench.take.position,
         );
         self.reserve_cycle_card();
@@ -2859,8 +2868,23 @@ pub(super) fn manifest_positions(
     duration_s: Option<f64>,
     layout: Option<&[EntryWindow]>,
 ) -> (Stretches, Vec<(f64, f64)>) {
+    timegrapher_core::take::positions_of(listed_in(m, entries, duration_s, layout).into_iter())
+}
+
+/// The positions the session file `m` lists for `entries`, as
+/// [`manifest_positions`] reads them.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the strip shows the session file's positions as the take starts to open, before its TakeContext arrives, laid by core's folder layout"
+)]
+fn listed_in(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    duration_s: Option<f64>,
+    layout: Option<&[EntryWindow]>,
+) -> Vec<timegrapher_core::take::ListedPosition<Position>> {
     use timegrapher_core::take::listed_position;
-    let listed = match layout {
+    let listed: Vec<_> = match layout {
         Some(windows) => (entries.iter().zip(windows))
             .filter_map(|(e, w)| listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s))
             .collect(),
@@ -2870,9 +2894,48 @@ pub(super) fn manifest_positions(
             timegrapher_core::take::listed_positions(m, entries, length)
         }
     };
-    timegrapher_core::take::positions_of(listed.into_iter().filter_map(
-        |(start, from, to, p, carried)| Some((start, from, to, Position::of_core(p)?, carried)),
-    ))
+    listed
+        .into_iter()
+        .filter_map(|(start, from, to, p, carried)| {
+            Some((start, from, to, Position::of_core(p)?, carried))
+        })
+        .collect()
+}
+
+/// Where the positions the session file `m` lists for `entries` stop being
+/// read (core `take::read_to`): as shown, and as recorded under any
+/// painting, which may have been painted on past that.
+fn ends_of(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    duration_s: Option<f64>,
+    layout: Option<&[EntryWindow]>,
+) -> crate::session::Ends {
+    let shown =
+        timegrapher_core::take::read_to(listed_in(m, entries, duration_s, layout).into_iter());
+    painted_past(recorded_listed(m), shown)
+}
+
+/// Where a take's positions stop being read, those shown at `shown` and
+/// those `recorded` under any painting where theirs do: painted on past
+/// that, the stretch between them is read.
+pub(super) fn painted_past(
+    recorded: Vec<timegrapher_core::take::ListedPosition<Position>>,
+    shown: Option<f64>,
+) -> crate::session::Ends {
+    let to = shown.unwrap_or(f64::INFINITY);
+    match timegrapher_core::take::read_to(recorded.into_iter()) {
+        Some(end) if end < to => (Some(end), vec![(end, to)]),
+        _ => (shown, Vec::new()),
+    }
+}
+
+/// `ends` of a take `length_s` long: none where it is read to its end.
+pub(super) fn ends_within(ends: crate::session::Ends, length_s: f64) -> crate::session::Ends {
+    match ends.0 {
+        Some(end) if end < length_s => ends,
+        _ => Default::default(),
+    }
 }
 
 /// What a take's session file `m` says was recorded under its painting,
@@ -2882,18 +2945,28 @@ pub(super) fn manifest_positions(
     reason = "the positions recorded under painting are the app's own record"
 )]
 pub(super) fn recorded_of(m: &Manifest) -> Option<Positions> {
-    (!m.recorded.is_empty()).then(|| {
-        timegrapher_core::take::positions_of(m.recorded.iter().filter_map(|r| {
+    (!m.recorded.is_empty())
+        .then(|| timegrapher_core::take::positions_of(recorded_listed(m).into_iter()))
+}
+
+/// The positions the session file `m` says were recorded under its
+/// painting; empty when nothing was painted.
+pub(super) fn recorded_listed(
+    m: &Manifest,
+) -> Vec<timegrapher_core::take::ListedPosition<Position>> {
+    (m.recorded.iter())
+        .filter_map(|r| {
             let p = Position::from_name(&r.position)?;
             let start = r.start_s.unwrap_or(0.0);
             Some((start, start, r.end_s, p, false))
-        }))
-    })
+        })
+        .collect()
 }
 
 /// Load an opened take's positions into `session`: the changes and
-/// settling its session file gives (`stretches`, `settles`), and what was
-/// recorded under its painting (`recorded`), the watch in `now` until
+/// settling its session file gives (`stretches`, `settles`), what was
+/// recorded under its painting (`recorded`) and where they stop being
+/// read (`ends`, [`ends_within`] the take), the watch in `now` until
 /// then. The position the watch is in after. The one load for the window
 /// (`show_engine`) and for Compare With reading another take
 /// ([`super::compare_take`]), so both settle the same stretches (Norm on
@@ -2902,15 +2975,16 @@ pub(super) fn load_positions(
     session: &mut crate::session::Session,
     stretches: &[(f64, Position)],
     settles: &[(f64, f64)],
-    recorded: Option<Positions>,
+    (recorded, ends): (Option<Positions>, crate::session::Ends),
     now: Position,
 ) -> Position {
     session.load(&[], &[]);
     session.analysed();
     // A take of one position settles too, unless its session file
-    // says it was read from its start.
-    if stretches.len() > 1 || !settles.is_empty() {
+    // says it was read from its start to its end.
+    if stretches.len() > 1 || !settles.is_empty() || ends.0.is_some() {
         session.load(stretches, settles);
+        session.load_ends(ends);
     }
     let now = session.stretches().last().map_or(now, |&(_, p)| p);
     if let Some((s, t)) = recorded {

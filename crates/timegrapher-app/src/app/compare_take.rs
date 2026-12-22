@@ -165,12 +165,17 @@ pub(super) fn table_of_take(
     );
     // The positions as the window loads them, and the watch in the first
     // until they say (`apply_manifest_placed`).
+    let read_to = take::read_to(o.listed_positions(m).into_iter());
+    let ends = super::take_io::ends_within(
+        super::take_io::painted_past(super::take_io::recorded_listed(m), read_to),
+        live.duration_s(),
+    );
     let mut session = crate::session::Session::default();
     let now = super::take_io::load_positions(
         &mut session,
         &stretches,
         &settles,
-        super::take_io::recorded_of(m),
+        (super::take_io::recorded_of(m), ends),
         stretches.first().map_or(Position::DialUp, |s| s.1),
     );
     let end = live

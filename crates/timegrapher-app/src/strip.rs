@@ -1730,8 +1730,11 @@ impl Frame<'_> {
                 let lo = t[i - 1].0 + 0.5;
                 let hi = t[i].1 - 0.5;
                 let now = now.clamp(lo, hi.max(lo));
+                // Not over time between them that isn't read.
+                if t[i - 1].1 >= t[i].0 {
+                    t[i - 1].1 = now;
+                }
                 t[i].0 = now;
-                t[i - 1].1 = now;
             }
         }
         t

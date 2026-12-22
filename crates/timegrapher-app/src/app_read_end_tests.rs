@@ -1,0 +1,145 @@
+//! An opened take's last position stops being read where its session file
+//! ends it, as `timegrapher session` reads the entry, not at the end of
+//! the sound (#2975, #3007, #3149).
+
+use super::tests::reopened;
+use super::*;
+use timegrapher_core::session::Position as P;
+use timegrapher_core::synth::{generate, SynthConfig};
+
+/// A take of `entries` in a folder of its own named for `name`: 100 s of a
+/// watch at 0 s/d to 70 s, then turned, at +200 s/d.
+fn take(name: &str, entries: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("tg-read-end-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 100.0,
+        rate_s_per_day: 0.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |t| if t < 70.0 { 0.0 } else { 200.0 });
+    timegrapher_core::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
+    std::fs::write(
+        dir.join(MANIFEST),
+        format!("bph = 28800\nlift = 52.0\nlift_known = true\n{entries}"),
+    )
+    .unwrap();
+    dir
+}
+
+fn entry(position: &str, times: &str) -> String {
+    format!(
+        "\n[[recording]]\nfile = \"take.wav\"\nposition = \"{position}\"\n{times}\nsettle_s = 0.0\n"
+    )
+}
+
+/// The take's row in position `p`: its seconds and rate.
+fn row(app: &TimegrapherApp, p: P) -> (f64, Option<f64>) {
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let r = t.six.0.iter().find(|r| r.position == p).expect("read");
+    (r.duration_s, r.measurement.rate_s_per_day)
+}
+
+/// Dial Up to 30 s and Crown Down from 40 to 70 s, turned at 70 s and the
+/// sound going on to 100 s: This Take reads Crown Down for its own 30 s,
+/// to the bit as `session` reads the entry; the whole take and the card's
+/// reading end there too, and the strip names no position after it. The
+/// table Compare With reads of the take is the same.
+#[test]
+fn a_last_position_is_read_to_its_own_end() {
+    let entries = entry("DU", "end_s = 30.0") + &entry("CD", "start_s = 40.0\nend_s = 70.0");
+    let dir = take("last", &entries);
+    let app = reopened(&dir);
+    let (m, _) = read_manifest(&dir).unwrap().unwrap();
+    let settings = app.entry_settings(&m);
+    let session = timegrapher_core::take_context::measure_entries(
+        &dir,
+        &m,
+        &settings,
+        timegrapher_core::take::usb,
+        |_| Ok(None),
+        |_, _| {},
+    );
+    let compared = compare_take::table_of_take(&dir, &m, settings).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let cli = session[1].as_ref().unwrap().measurement.rate_s_per_day;
+    assert!(cli.unwrap().abs() < 1.0, "{cli:?}");
+    assert_eq!(row(&app, P::H9), (30.0, cli));
+    assert_eq!(Some(compared), app.free_table(&egui::Context::default()));
+    assert_eq!(app.current_spans(), [(40.0, 70.0)]);
+    assert_eq!(app.whole_take().expect("the whole take").span, 30.0);
+    // Average Over the whole stretch, and shorter: both end at 70 s.
+    let live = app.bench.recording.live.as_ref().unwrap();
+    for average in [60.0, 10.0] {
+        let r = app.stopped_reading(live, average);
+        assert!(r.time_s <= 70.0, "{average}: {}", r.time_s);
+        let rate = r.rate_s_per_day.expect("a rate");
+        assert!(rate.abs() < 2.0, "{average}: {rate}");
+    }
+    let track: Vec<(f64, f64)> = (app.strip_tracks().0.iter()).map(|t| (t.0, t.1)).collect();
+    assert_eq!(track, [(0.0, 30.0), (30.0, 70.0)]);
+}
+
+/// A take of one position its session file ends early is read to there
+/// too; one listed to the end of its sound, or with no end, reads on to
+/// it as before.
+#[test]
+fn one_position_is_read_to_its_own_end() {
+    for (name, times, spans) in [
+        ("one", "end_s = 70.0", vec![(f64::NEG_INFINITY, 70.0)]),
+        (
+            "whole",
+            "end_s = 100.0",
+            vec![(f64::NEG_INFINITY, f64::INFINITY)],
+        ),
+        ("open", "", vec![(f64::NEG_INFINITY, f64::INFINITY)]),
+    ] {
+        let dir = take(name, &entry("CD", times));
+        let app = reopened(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(app.current_spans(), spans, "{name}");
+        assert!(!app.marks_unsaved(), "{name}");
+    }
+}
+
+/// Painted after its last position's end, a take reads what was painted
+/// and still nothing of the sound between them; saved and opened again it
+/// reads the same, and Remove Painting brings the end back.
+#[test]
+fn painting_after_the_end_reads_only_what_is_painted() {
+    let entries = entry("DU", "end_s = 30.0") + &entry("CD", "start_s = 40.0\nend_s = 60.0");
+    let dir = take("paint", &entries);
+    let mut app = reopened(&dir);
+    let spans = |app: &TimegrapherApp| {
+        let s = &app.bench.session;
+        (
+            s.settled_spans(app.bench.take.position, Position::CrownDown),
+            s.settled_spans(app.bench.take.position, Position::CrownUp),
+        )
+    };
+    let opened = (vec![(40.0, 60.0)], vec![]);
+    assert_eq!(spans(&app), opened);
+    app.bench.take.brush = Some(Position::CrownUp);
+    app.paint_position(75.0, 90.0);
+    let painted = (vec![(40.0, 60.0)], vec![(75.0, 90.0)]);
+    assert_eq!(spans(&app), painted);
+    assert_eq!(app.bench.take.position, Position::CrownUp);
+    assert!(app.marks_unsaved());
+    app.save_marks();
+    let mut again = reopened(&dir);
+    assert_eq!(spans(&again), painted);
+    assert!(!again.marks_unsaved());
+    for app in [&mut app, &mut again] {
+        app.remove_painting(80.0);
+        assert_eq!(spans(app), opened);
+        assert_eq!(app.bench.take.position, Position::CrownDown);
+        app.save_marks();
+        assert_eq!(spans(&reopened(&dir)), opened);
+    }
+    // Dragged, the change stops short of the position's own end.
+    app.move_position_change(30.0, 95.0);
+    let last = app.strip_tracks().0.last().map(|t| (t.0, t.1));
+    assert_eq!(last, Some((59.5, 60.0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
