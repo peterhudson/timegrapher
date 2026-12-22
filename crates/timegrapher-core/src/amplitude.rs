@@ -114,9 +114,15 @@ fn edges_after(
     if height <= 0.0 {
         return None;
     }
+    // Where the template first rises through `level`. A sound already over
+    // it where the search starts rose before it: there is no edge to time,
+    // so none, never one drawn back from two samples of its top (#1704).
     let crossing = |from: usize, to: usize, level: f32| -> Option<f64> {
         let i = (from.max(1)..to).find(|&i| t[i] > level)?;
         let (y0, y1) = (t[i - 1], t[i]);
+        if y0 > level {
+            return None;
+        }
         Some((i - 1) as f64 + ((level - y0) / (y1 - y0)) as f64)
     };
     let (drop, not_apart) = drop_edge(&t, peak, floor, (0.002 * fs) as usize, crossing)?;
@@ -285,6 +291,9 @@ const SIDES_UNLOCK_AGREE_SHARE: f64 = 0.15;
 /// guide (an amplitude that fell within the chunk, or a low one that put
 /// the unlock before the 20 ms template), and what was found from the guide
 /// is the impulse. A bump of noise is far quieter than either sound.
+/// The other way round, a sound read as the unlock that stands under this
+/// share of one after it, where the other side unlocked, is such a bump
+/// ([`faint_before_unlock`]).
 const EARLIER_SOUND_MIN: f32 = 0.5;
 
 /// A side whose sound 1 stands under this share of the median height
@@ -1179,6 +1188,8 @@ pub fn windows_between_at(
             let t = [times[0].as_slice(), times[1].as_slice()];
             let osc = (osc_period_s, long_pre_s);
             sides = look_back(sides, env, fs, (t, guides), osc, cfg);
+        } else if let Some(k) = faint_before_unlock(&sides, env, fs, &times, long_pre_s, cfg) {
+            sides[k] = None;
         }
         reads.push((start, lo..hi, sides));
         start += window_s;
@@ -1445,6 +1456,55 @@ fn side_edges(
     })
 }
 
+/// The side of a window (0 even, 1 odd) whose unlock was read on a faint
+/// sound before the real one (#1707, #1788): the two sides' unlock-to-drop
+/// times lie further apart than [`SIDES_UNLOCK_AGREE_SHARE`], and on the
+/// side with the longer one, where the other side unlocked (within that
+/// share), stands a sound that what it read is under
+/// [`EARLIER_SOUND_MIN`] of. The balance swings the same arc each way, so
+/// the louder sound is where this side's unlock belongs, and what was read
+/// is some other sound: a mains buzz (8.3 ms apart) drifted through the Tock's
+/// search so for 24 s on a Submariner, a fifth as loud as the unlock
+/// after it. The times alone can't tell this from a healthy watch whose
+/// sides differ ([`SIDES_DISAGREE_RATIO`]); the second sound can. That side
+/// is withheld, edges and sound 1 and all, and not timed again from the
+/// louder sound, as a late one is not ([`later_sound`]).
+///
+/// Where the other side's faint unlock was lost and its impulse read, the
+/// louder sound is this side's impulse, and this side was right: the two
+/// look alike, and the window gives no mean amplitude and no unlock beat
+/// error either way.
+fn faint_before_unlock(
+    sides: &[Option<SideEdges>; 2],
+    env: &[f32],
+    fs: f64,
+    times: &[Vec<f64>; 2],
+    long_pre_s: f64,
+    cfg: &AmplitudeConfig,
+) -> Option<usize> {
+    let edges = |k: usize| sides[k].as_ref()?.edges;
+    let to_drop = |(unlock, drop, _): (f64, f64, bool)| drop - unlock;
+    let (e, o) = (to_drop(edges(0)?), to_drop(edges(1)?));
+    if sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE) {
+        return None;
+    }
+    let (k, other) = if e > o { (0, o) } else { (1, e) };
+    let (unlock, drop, _) = edges(k)?;
+    let tmpl = trimmed_template_from(env, fs, &times[k], long_pre_s)?;
+    let origin = (long_pre_s * fs).round() as usize;
+    let at = |t: f64| (origin as f64 + t * fs).max(0.0) as usize;
+    // The sound it read, found again from its own edge for its height.
+    let read = edges_after(&tmpl, fs, origin, cfg.onset_fraction, at(unlock))?;
+    let t = moving_average(&tmpl, ((0.0002 * fs) as usize).max(1));
+    let near = |share: f64| at(drop - other * (1.0 + share));
+    let (from, to) = (
+        near(SIDES_UNLOCK_AGREE_SHARE),
+        near(-SIDES_UNLOCK_AGREE_SHARE),
+    );
+    let (_, top) = crate::dsp::argmax(&t, from, to)?;
+    (read.unlock_level - read.floor < EARLIER_SOUND_MIN * (top - read.floor)).then_some(k)
+}
+
 /// Seconds before the drop the look-back for an unlock before the search
 /// starts at `osc_period_s` ([`look_back`]): where a swing as wide as the
 /// lift puts the unlock (a sine of 1/2, a sixth of the oscillation, at
@@ -1568,6 +1628,9 @@ fn faint_sides(heights: &[Option<f32>]) -> Vec<bool> {
 #[cfg(test)]
 #[path = "amplitude_sides_tests.rs"]
 mod sides_tests;
+#[cfg(test)]
+#[path = "amplitude_unlock_tests.rs"]
+mod unlock_tests;
 
 #[cfg(test)]
 mod tests {
