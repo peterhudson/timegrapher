@@ -918,10 +918,11 @@ fn only_upright_positions_decide_whether_a_test_spans_two_winds() {
 fn a_takes_winds_are_its_entries_at_the_upright_positions_read() {
     use crate::poise_correction::Test;
     use crate::session::Position as P;
-    let read: Vec<_> = [P::H12, P::H3, P::H6]
+    let mut read: Vec<_> = [P::H12, P::H3, P::H6, P::H9]
         .iter()
         .map(|&p| wind_reading(p, None))
         .collect();
+    read[3].measurement.rate_s_per_day = None;
     let take = |entries: &[(&str, f64)]| -> crate::session::Manifest {
         let text: String = entries
             .iter()
@@ -933,7 +934,7 @@ fn a_takes_winds_are_its_entries_at_the_upright_positions_read() {
     };
     let mixed = |e: &[(&str, f64)]| super::take_winds_mixed(&read, &take(e), Test::Later);
     assert_eq!(mixed(&[("12H", 5.0), ("3H", 5.0), ("6H", 5.0)]), None);
-    // The dial's, and an upright one with no reading, don't count.
+    // The dial's, and 9H with no rate, don't count.
     assert_eq!(mixed(&[("12H", 5.0), ("CH", 24.0), ("9H", 24.0)]), None);
     let why = mixed(&[("12H", 5.0), ("3H", 5.0), ("6H", 24.0)]).expect("two winds");
     assert!(why.contains("more than one state of wind"), "{why}");
