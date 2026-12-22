@@ -2103,9 +2103,10 @@ fn run_down_holds(b: &mut Bench) -> (PathBuf, PathBuf) {
     (held, root)
 }
 
-/// The run-down read, waited for a frame at a time.
+/// The run-down read, waited for a frame at a time, up to 10 min: it took
+/// over 2 min in a debug build with every core busy (Felix 80 on #3496).
 fn run_down_waited(app: &mut TimegrapherApp) {
-    for _ in 0..1200 {
+    for _ in 0..6000 {
         app.run_down_follow();
         if app.run_down_read().is_some() {
             return;
