@@ -547,8 +547,10 @@ under it its calibre, beat rate, lift angle and added fields, with
   Fault always first. Tags that don't fit after the date are left out
   whole, from the last, never cut with "…"; Stand Fault is never left
   out, as the date is cut first to show it (Hugh 186). A Stand Fault
-  take's hover gives the stand's notes after its Beat Error lines, a
-  Dynamic Poise Test's too. A take still being
+  take's hover gives the stand's notes in a paragraph of their own after
+  its Beat Error lines, one to a line, a Dynamic Poise Test's too. A
+  take's hover leads with its whole start where known, which a narrow row cuts short
+  (#3202). A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after
   Started, as its library entry holds only its first write; its hover
   says they come once it stops, and it is read then (#2027). Nothing is inserted
@@ -587,7 +589,11 @@ Linux),
 **Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). **Note…** opens **Take Note**:
+leaves the window empty, as at the start). Keep Analysis Only…, Move to
+Another Watch and Delete… are greyed out on the take the Bench is
+recording into; on one another bench is recording, or one being played,
+the status bar says to press Stop first, with no question asked (#2870).
+**Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level
 `notes` of the take's `session.toml` (core `take_note::set_take_notes`,

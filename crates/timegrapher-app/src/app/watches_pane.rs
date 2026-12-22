@@ -499,10 +499,16 @@ impl TimegrapherApp {
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
             Some(watches::TakeAction::Note(take)) => self.open_take_note(take),
             Some(watches::TakeAction::Delete(take)) => {
+                if self.refused_before_asking(&take, false) {
+                    return;
+                }
                 let bytes = folder_size(&take);
                 self.watches_view.take_ask = Some(watches::Ask::Delete { take, bytes });
             }
             Some(watches::TakeAction::KeepAnalysis(take)) => {
+                if self.refused_before_asking(&take, true) {
+                    return;
+                }
                 let sound = recordings_in(&take)
                     .unwrap_or_default()
                     .iter()
@@ -515,6 +521,20 @@ impl TimegrapherApp {
             Some(watches::TakeAction::MoveTo(take, id)) => self.move_take(&take, &id),
             Some(watches::TakeAction::CancelKeep) => self.bench.keeping.take_keep = None,
             None => {}
+        }
+    }
+
+    /// Whether a change to `take` (`keep`, as in [`Self::take_busy`]) is
+    /// refused before the question about it, saying why: it is being
+    /// recorded, on any bench, or busy with something else only the person
+    /// ends (#2870). What ends by itself may have ended by their answer.
+    fn refused_before_asking(&mut self, take: &Path, keep: bool) -> bool {
+        match self.take_refusal(take, keep) {
+            Some(Busy { why, ends: false }) => {
+                self.info_msg(why);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1133,8 +1153,8 @@ impl TimegrapherApp {
         };
         match placed {
             Ok(None) => self.info_msg(format!(
-                "Removed the sound from \"{}\" and kept its analysis. It now uses {}, down \
-                 from {}.",
+                "Removed the sound from \"{}\" and kept its analysis. It now uses {} \
+                 (was {}).",
                 file_name(&take),
                 size_text(folder_size(&take)),
                 size_text(before)

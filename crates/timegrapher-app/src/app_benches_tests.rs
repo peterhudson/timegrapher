@@ -160,6 +160,36 @@ fn a_take_recorded_on_a_bench_not_on_show_is_busy() {
     );
 }
 
+/// Delete… and Keep Analysis Only… on a take a bench not on show is
+/// recording say so at once, with no question first; once it stops, each
+/// asks (#2870).
+#[test]
+fn no_question_is_asked_about_a_take_recorded_on_a_bench_not_on_show() {
+    use watches::TakeAction::{Delete, KeepAnalysis};
+    let b = base("ask");
+    let take = b.join("Takes").join("2026-12-22 08.00");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 1, &b);
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+    });
+    let mut ask = |app: &mut TimegrapherApp, act| {
+        app.message = None;
+        app.take_action(Some(act));
+        let asked = app.watches_view.take_ask.take().is_some();
+        (asked, app.message.take().map(|m| m.0))
+    };
+    let recording = [Delete(take.clone()), KeepAnalysis(take.clone())].map(|a| ask(&mut app, a));
+    app.with_bench(1, |a| a.bench.recording.capture = None);
+    let stopped = [Delete(take.clone()), KeepAnalysis(take.clone())].map(|a| ask(&mut app, a));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    let why = Some(crate::take_note::RECORDING.to_string());
+    assert_eq!(recording, [(false, why.clone()), (false, why)]);
+    assert_eq!(stopped, [(true, None), (true, None)]);
+}
+
 /// Benches keep their tab order however they are shown, and each keeps
 /// its own station and take.
 #[test]

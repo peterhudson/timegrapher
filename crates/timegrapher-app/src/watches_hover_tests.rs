@@ -891,3 +891,129 @@ fn a_dynamic_poise_rows_hover_counts_each_figures_stops() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The menu of `take` in a fresh window after a click on its item
+/// `press`, or resting on it: what it does, and its texts.
+fn menu_after(
+    e: &WatchEntry,
+    cx: &TakesContext,
+    item: &str,
+    press: bool,
+) -> (Option<TakeAction>, Vec<String>) {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+    let mut act = None;
+    let mut time = 0.0;
+    let mut frame = |events: Vec<egui::Event>| {
+        time += 0.5;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                act = take_menu(ui, e, &e.takes[0], cx, None).or(act.take());
+            });
+        });
+        (out.shapes.into_iter())
+            .filter_map(|c| match c.shape {
+                egui::Shape::Text(s) => Some((
+                    s.galley.text().to_string(),
+                    s.galley.rect.translate(s.pos.to_vec2()).center(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    frame(Vec::new());
+    let at = (frame(Vec::new()).into_iter())
+        .find(|t| t.0 == item)
+        .unwrap()
+        .1;
+    frame(vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        frame(match press {
+            true => vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+            false => Vec::new(),
+        });
+    }
+    let texts = frame(Vec::new()).into_iter().map(|t| t.0).collect();
+    (act, texts)
+}
+
+/// The menu of the take the Bench is recording into greys out Keep
+/// Analysis Only, Move to Another Watch and Delete, saying to press Stop
+/// first, so nobody confirms what is then refused; stopped, each works
+/// (#2870).
+#[test]
+fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
+    let take = Take {
+        name: "2026-12-22 08.00".into(),
+        bytes: 1_200_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(5.0),
+        positions: vec!["DU".into()],
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let e = WatchEntry {
+        dir: "/nowhere/Pepsi".into(),
+        watch: timegrapher_core::library::Watch::new("Pepsi"),
+        takes: vec![take],
+        photos: Vec::new(),
+        plan_runs: Vec::new(),
+    };
+    let dir = e.take_dir(&e.takes[0]);
+    let readings = TakeReadings::default();
+    let others = [("id".to_string(), "Reverso".to_string())];
+    let cx = |writing| TakesContext {
+        others: &others,
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: writing,
+        writing,
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+    };
+    let (recording, stopped) = (cx(Some(dir.as_path())), cx(None));
+    let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
+    for item in ["Keep Analysis Only…", "Move to Another Watch", "Delete…"] {
+        let (act, texts) = menu_after(&e, &recording, item, true);
+        assert_eq!(act, None, "{item}");
+        assert!(!has(&texts, "Reverso"), "{item}: {texts:?}");
+        let (_, texts) = menu_after(&e, &recording, item, false);
+        assert!(
+            has(&texts, crate::take_note::RECORDING),
+            "{item}: {texts:?}"
+        );
+    }
+    let (act, _) = menu_after(&e, &stopped, "Keep Analysis Only…", true);
+    assert_eq!(act, Some(TakeAction::KeepAnalysis(dir.clone())));
+    let (act, _) = menu_after(&e, &stopped, "Delete…", true);
+    assert_eq!(act, Some(TakeAction::Delete(dir.clone())));
+    let (_, texts) = menu_after(&e, &stopped, "Move to Another Watch", true);
+    assert!(has(&texts, "Reverso"), "{texts:?}");
+}
