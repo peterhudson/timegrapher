@@ -2,7 +2,7 @@
 //! session as long as the take without waiting for it (#3399): the parts
 //! go through a queue as [`super::Event::Audio`] blocks of
 //! [`super::LIVE_READ_S`] as fast as they are taken up to each mark, then
-//! at real time for a while, so a window is measured hours into a take as
+//! at real time, so a window is measured hours into a take as
 //! a person there feels it.
 
 use super::*;
@@ -11,11 +11,11 @@ use std::sync::atomic::AtomicU64;
 /// Where a [`take_as_microphone`] has come to.
 #[derive(Debug, Clone, Default)]
 pub struct AsMic {
-    /// Marks reached: from the `n`th on, the sound comes at real time
-    /// until `hold_s` more has come.
+    /// Marks reached: from each on, the sound comes at real time until
+    /// [`AsMic::go_on`].
     reached: Arc<AtomicU64>,
-    /// Marks whose stretch at real time is over.
-    held: Arc<AtomicU64>,
+    /// Marks gone on from.
+    left: Arc<AtomicU64>,
 }
 
 impl AsMic {
@@ -24,22 +24,23 @@ impl AsMic {
         self.reached.load(Ordering::Relaxed) as usize
     }
 
-    /// Whether the sound comes at real time now.
-    pub fn real_time(&self) -> bool {
-        self.reached.load(Ordering::Relaxed) > self.held.load(Ordering::Relaxed)
+    /// Go on from the mark reached, as fast as the sound is taken again.
+    /// Several inputs held at a mark until all are there stay in step.
+    pub fn go_on(&self) {
+        self.left
+            .store(self.reached.load(Ordering::Relaxed), Ordering::Relaxed);
     }
 }
 
 /// The sound of `paths`, one take's parts in order, as a live microphone
 /// `id` sends it: as fast as it is taken up to each of `marks_s` seconds
-/// (in order), then `hold_s` seconds of it at real time. The queue makes
+/// (in order), then at real time until [`AsMic::go_on`]. The queue makes
 /// it wait, so none is lost. Its blocks' times run on with the sound, and
 /// end near now, so core's gap rule finds no break in it.
 pub fn take_as_microphone(
     paths: &[PathBuf],
     id: &str,
     marks_s: &[f64],
-    hold_s: f64,
 ) -> Result<(Capture, AsMic), String> {
     let first = paths.first().ok_or("No recordings to replay")?;
     let info = audio::info(first).map_err(|e| e.to_string())?;
@@ -69,10 +70,9 @@ pub fn take_as_microphone(
                     if let Some(w) = Duration::from_secs_f64(due).checked_sub(t.elapsed()) {
                         std::thread::sleep(w);
                     }
-                    if due >= hold_s {
+                    if at2.left.load(Ordering::Relaxed) as usize > mark {
                         since = None;
                         mark += 1;
-                        at2.held.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 let block = Block {

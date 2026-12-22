@@ -3395,6 +3395,10 @@ mod tests;
 mod layout_tests;
 
 #[cfg(test)]
+#[path = "app_long_take_tests.rs"]
+mod long_take_tests;
+
+#[cfg(test)]
 #[path = "app_corpus_tests.rs"]
 mod corpus_tests;
 
