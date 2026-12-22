@@ -1955,11 +1955,18 @@ fn a_change_to_the_kept_test_the_trial_or_the_lift_takes_the_answer_away() {
     };
     let lift = |k: &mut Kept| k.app.bench.take.lift_deg += 1.0;
     type Edit<'a> = (&'a str, &'a dyn Fn(&mut Kept));
-    let edits: [Edit; 4] = [
+    // The second from one known lift to another: only its value differs.
+    let known = |k: &mut Kept| {
+        assert!(k.app.lift_known(), "known before");
+        k.app.bench.take.lift_deg -= 2.0;
+        assert!(k.app.lift_known(), "and after");
+    };
+    let edits: [Edit; 5] = [
         ("wind", &wind),
         ("masks", &masked),
         ("trial", &trial),
         ("lift", &lift),
+        ("a known lift", &known),
     ];
     for (what, edit) in edits {
         // The share back on show, as before the edit.
@@ -2047,5 +2054,28 @@ fn a_test_at_two_winds_gives_no_answer_until_its_wind_is_set() {
         k.app.set_take_wind(dir, Some(0.0));
         answered(&mut k.app, &ctx, &shown).correction.expect(test);
     }
+    cleared(k);
+}
+
+/// A kept test whose session file can't be read takes the answer away and
+/// says why; the file put back, the answer comes (#3427).
+#[test]
+fn a_kept_test_that_cant_be_read_says_so() {
+    let ctx = egui::Context::default();
+    let (mut k, shown, _) = with_a_share("3427unread", &ctx);
+    let file = older_of(&k).join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, "not a session file").unwrap();
+    k.app.message = None;
+    let got = k.app.poise_balance_in(&ctx, &shown, Some(180.0));
+    assert_eq!(got.correction, None);
+    let start = "Couldn't read the tests the trial rests on: ";
+    assert!(said(&k.app).starts_with(start), "{}", said(&k.app));
+    // Said once, not on every frame.
+    k.app.message = None;
+    k.app.poise_balance_in(&ctx, &shown, Some(180.0));
+    assert_eq!(said(&k.app), "");
+    std::fs::write(&file, text).unwrap();
+    answered(&mut k.app, &ctx, &shown).correction.expect("back");
     cleared(k);
 }

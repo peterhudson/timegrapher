@@ -919,8 +919,10 @@ impl TimegrapherApp {
             let st = &mut self.bench.test.poise_trial;
             (st.rx, st.read, st.answer) = (None, None, None);
             st.found = Some((key, tests.clone(), trial_files(tests.as_ref())));
-            if let Some(t) = &tests {
-                self.read_trial_tests(ctx, &e, t);
+            if let Some(Err(why)) = tests.map(|t| self.read_trial_tests(ctx, &e, &t)) {
+                let why = balance_core::tests_unread(&why);
+                self.bench.test.poise_trial.read = Some(Err(why.clone()));
+                self.error(why);
             }
         }
         let st = &mut self.bench.test.poise_trial;
@@ -989,37 +991,25 @@ impl TimegrapherApp {
     /// Read the kept tests among `tests` in the background, in order:
     /// before, then after and later where kept, each with its own beat
     /// rate, never the Bench's, at the lift on show, the takes being of
-    /// the watch `e` (core `library::beside_settings`, #2879).
+    /// the watch `e` (core `library::beside_settings`, #2879); or why one
+    /// can't be.
     fn read_trial_tests(
         &mut self,
         ctx: &egui::Context,
         e: &library::WatchEntry,
         tests: &TrialTests,
-    ) {
+    ) -> Result<(), String> {
         let mut jobs = Vec::new();
         for (dir, test) in kept_tests(tests) {
             let file = dir.join(timegrapher_core::take::MANIFEST);
-            let m = std::fs::read_to_string(&file)
+            let m: timegrapher_core::session::Manifest = std::fs::read_to_string(&file)
                 .map_err(|e| e.to_string())
-                .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
-            let m: timegrapher_core::session::Manifest = match m {
-                Ok(m) => m,
-                Err(err) => {
-                    self.bench.test.poise_trial.read =
-                        Some(Err(format!("{}: {err}", file.display())));
-                    return;
-                }
-            };
-            let settings = match library::beside_settings(dir, &m, &self.on_show(Some(&e.dir))) {
-                Ok(s) => s,
-                // The user's calibres file, which `err` names, failed:
-                // said as a read of the take is (Vernon 185).
-                Err(err) => {
-                    self.bench.test.poise_trial.read =
-                        Some(Err(format!("{}: {err}", dir.display())));
-                    return;
-                }
-            };
+                .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()))
+                .map_err(|err| format!("{}: {err}", file.display()))?;
+            // An error here is the user's calibres file's, which it names:
+            // said as a read of the take is (Vernon 185).
+            let settings = library::beside_settings(dir, &m, &self.on_show(Some(&e.dir)))
+                .map_err(|err| format!("{}: {err}", dir.display()))?;
             jobs.push((dir.clone(), m, settings, test));
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1035,6 +1025,7 @@ impl TimegrapherApp {
             ctx.request_repaint();
         });
         self.bench.test.poise_trial.rx = Some(rx);
+        Ok(())
     }
 
     /// Do what a press on the Balance view asked for.
