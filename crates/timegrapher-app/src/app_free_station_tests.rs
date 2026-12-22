@@ -912,6 +912,32 @@ fn a_quick_listen_is_not_kept_in_a_watch_another_station_listens_to() {
     }
 }
 
+/// Once stopped, a Quick Listen can be kept in a watch another station
+/// listens to (#3451): it is one watch's past take, not a second station
+/// listening. It is saved into the watch, and nothing is refused.
+#[test]
+fn a_stopped_quick_listen_is_kept_in_a_watch_another_station_listens_to() {
+    let (mut app, base, _tx) = quick_listen_beside_pepsi("keep-stopped");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.stop_listening();
+    assert!(!app.running() && app.bench.recording.quick_listen);
+    assert!(app.taken_why(&pepsi).is_some(), "Station 1 still listens");
+    app.keep_into(&pepsi);
+    while app.bench.keeping.saving.is_some() || !app.bench.keeping.after_save.is_empty() {
+        app.wait_for_save();
+        app.run_after_save();
+    }
+    assert_eq!(app.bench.take.watch, "Pepsi");
+    let takes = base.join("Timegrapher Data").join("Pepsi").join("takes");
+    let kept = app.take_held().expect("saved into its take");
+    assert!(kept.starts_with(&takes) && kept.is_dir(), "{kept:?}");
+    let said = app.message.as_ref().map_or("", |(m, _)| m.as_str());
+    assert!(!said.contains("is listening to this watch"), "{said}");
+    assert!(app.bench_at(0).running(), "Station 1 goes on listening");
+    drop((app, _tx));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The two menus that keep a Quick Listen still heard in a watch, drawn:
 /// Pepsi, which Station 1 listens to, is greyed with why in its hover and
 /// a click on it does nothing; Seiko can be clicked (#3451).
