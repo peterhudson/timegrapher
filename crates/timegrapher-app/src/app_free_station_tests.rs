@@ -891,15 +891,25 @@ fn a_quick_listen_is_not_kept_in_a_watch_another_station_listens_to() {
     drop((app, _tx));
     let _ = std::fs::remove_dir_all(&base);
 
-    let (mut app, base, _tx) = quick_listen_beside_pepsi("keep-free");
-    app.line_pick(Some(watch_id(&app, "Pepsi")), false);
-    assert!(app.message.is_some());
-    app.line_pick(Some(watch_id(&app, "Seiko")), false);
-    assert_eq!(app.message, None, "Pepsi's refusal isn't said over Seiko");
-    assert!(app.running() && !app.bench.recording.quick_listen);
-    assert_eq!(app.bench.take.watch, "Seiko");
-    drop((app, _tx));
-    let _ = std::fs::remove_dir_all(&base);
+    // Pepsi's refusal isn't said over Seiko, kept while heard or picked
+    // once stopped.
+    for heard in [true, false] {
+        let (mut app, base, _tx) = quick_listen_beside_pepsi("keep-free");
+        let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+        app.line_pick(Some(pepsi), false);
+        assert!(app.message.is_some());
+        if heard {
+            app.line_pick(Some(seiko), false);
+            assert!(app.running() && !app.bench.recording.quick_listen);
+            assert_eq!(app.bench.take.watch, "Seiko");
+        } else {
+            app.bench.recording.capture = None;
+            app.pick_watch(&seiko);
+        }
+        assert_eq!(app.message, None, "heard: {heard}");
+        drop((app, _tx));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// The two menus that keep a Quick Listen still heard in a watch, drawn:
