@@ -27,6 +27,12 @@ pub fn fact(c: &Value, lift_deg: Option<f64>) -> Option<String> {
 /// timing scatter of the beats, in ms and as a share of the beat period,
 /// when the measurement gives it (`jitter_us`, with the beat rate).
 pub fn no_regular_beat(m: &Value, bph: Option<f64>) -> String {
+    let said = no_watch_said(m, bph);
+    format!("{said}. {}", timegrapher_core::session::NO_READINGS)
+}
+
+/// [`no_regular_beat`]'s first sentence, with no full stop.
+pub fn no_watch_said(m: &Value, bph: Option<f64>) -> String {
     use timegrapher_core::measure::Caveat;
     // The caveats as core reads them (scatter where no reason is given,
     // the beat rate heard where a set rate disagrees), in core's words.
@@ -36,12 +42,20 @@ pub fn no_regular_beat(m: &Value, bph: Option<f64>) -> String {
         .flatten()
         .filter_map(|c| serde_json::from_value::<Caveat>(c.clone()).ok())
         .collect();
-    let said = timegrapher_core::measure::no_watch_said(
+    timegrapher_core::measure::no_watch_said(
         &caveats,
         m["jitter_us"].as_f64(),
         bph.filter(|b| *b > 0.0).map(|b| b.round() as u32),
-    );
-    format!("{said}. {}", timegrapher_core::session::NO_READINGS)
+    )
+}
+
+/// A `record` document's `check` as [`no_watch_said`] reads a measurement:
+/// the check gives its timing scatter in ms.
+pub fn check_measured(c: &Value) -> Value {
+    json!({
+        "jitter_us": c["timing_scatter_ms"].as_f64().map(|ms| ms * 1000.0),
+        "caveats": c["caveats"],
+    })
 }
 
 /// The `_meta` key the views read each series' own caveats from.
@@ -83,12 +97,7 @@ pub fn no_beat(doc: &Value) -> Option<String> {
     }
     let c = &doc["check"];
     if schema.starts_with("timegrapher.record/") && c["watch_heard"] == false {
-        // The check gives its timing scatter in ms.
-        let m = json!({
-            "jitter_us": c["timing_scatter_ms"].as_f64().map(|ms| ms * 1000.0),
-            "caveats": c["caveats"],
-        });
-        return Some(no_regular_beat(&m, c["bph_set"].as_f64()));
+        return Some(no_regular_beat(&check_measured(c), c["bph_set"].as_f64()));
     }
     None
 }

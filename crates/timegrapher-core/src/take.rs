@@ -1523,6 +1523,27 @@ pub fn measure_entry(
     measure_opened(opened, m, e, s)
 }
 
+/// The most sound [`other_rate_heard`] listens to, s: a watch at a wrong
+/// rate is heard within it, and a run of days is not read again whole.
+const OTHER_RATE_S: f64 = 60.0;
+
+/// The beat rate heard in the first [`OTHER_RATE_S`] of the stretch
+/// `from_s` to `to_s` of `files`, read at `bph_set` with no watch heard,
+/// where the rate set disagrees with it
+/// ([`crate::set_rate::disagrees_with`]); none on Auto.
+fn other_rate_heard(
+    files: &[PathBuf],
+    (from_s, to_s): (f64, f64),
+    masked: &[(f64, f64)],
+    a: &crate::analysis::AnalysisConfig,
+    bph_set: Option<u32>,
+) -> Option<u32> {
+    bph_set?;
+    let span = (from_s, to_s.min(from_s + OTHER_RATE_S));
+    let locked = crate::stream::rate_locked_in(files, span, masked, a).ok()?;
+    crate::set_rate::disagrees_with(bph_set, (true, false), false, locked, None, None)
+}
+
 /// Entry `e` of the take described by `m`, already opened with
 /// [`open_entry`], measured as [`measure_entry`] measures it: for a
 /// reader that also reads the opened entry whole.
@@ -1594,6 +1615,17 @@ pub fn measure_opened(
     let sound = kept.is_none();
     if let Some(n) = crate::stream::rate_heard_instead(entries, heard, sound, log.bph, locked) {
         measurement.heard_at_another_rate(n);
+    }
+    // Read alone at a rate set, with no watch heard, it names the rate
+    // heard as `analyze` does (#3472).
+    if entries < 2 && !heard && sound {
+        let span = (settle_s, end_s);
+        if let Some(heard) = other_rate_heard(&files, span, &masked, &s.stream.analysis, bph_set) {
+            crate::measure::add(
+                &mut measurement.caveats,
+                crate::measure::Caveat::SetRateDisagrees { heard },
+            );
+        }
     }
     measurement.clock_ppm = clock_ppm;
     measurement.clock_source = clock_source.clone();

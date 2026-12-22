@@ -373,3 +373,68 @@ fn a_takes_own_lift_is_said_to_be_the_takes() {
     assert_eq!(plain["input"]["settings"]["lift_known"], false);
     let _ = fs::remove_dir_all(&d);
 }
+
+/// A 21,600 bph watch recorded at a set 28,800 (#3472): `record` names the
+/// beat rate heard in its text, its JSON and the session file, as
+/// `analyze` does, and so does `session` on that take. It never says no
+/// regular beat with a timing scatter of 0.0%.
+#[test]
+fn a_take_at_a_wrong_beat_rate_names_the_rate_heard() {
+    const HEARD: &str = "Heard at 21600 bph, not at the beat rate set";
+    let d = scratch("wrong-rate");
+    let wav = d.join("w.wav");
+    let audio = timegrapher_core::synth::generate(
+        &timegrapher_core::synth::SynthConfig {
+            bph: 21_600,
+            duration_s: 40.0,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    let sess = d.join("sess");
+    let j = doc(&record(
+        &sess,
+        &wav,
+        &["--position", "DU", "--bph", "28800"],
+    ));
+    let check = &j["check"];
+    assert_eq!(check["watch_heard"], false, "{check}");
+    assert!(check["rate_s_per_day"].is_null(), "{check}");
+    let heard: Vec<_> = check["caveats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["code"] == "set_rate_disagrees")
+        .collect();
+    assert_eq!(heard.len(), 1, "{check}");
+    assert_eq!(heard[0]["heard"], 21600);
+    let toml = fs::read_to_string(sess.join("session.toml")).unwrap();
+    assert!(toml.contains(&format!("# {HEARD}\n")), "{toml}");
+    let said = |args: &[&str]| {
+        let out = bin().args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let (w, s) = (wav.to_str().unwrap(), sess.to_str().unwrap());
+    let text = d.join("text");
+    for out in [
+        said(&["analyze", w, "--bph", "28800"]),
+        said(&["session", s, "--no-shape", "--no-cycles"]),
+        said(&[
+            "record",
+            text.to_str().unwrap(),
+            "--file",
+            w,
+            "--position",
+            "DU",
+            "--bph",
+            "28800",
+        ]),
+    ] {
+        assert!(out.contains(HEARD), "{out}");
+        assert!(!out.contains("No regular beat"), "{out}");
+    }
+    let _ = fs::remove_dir_all(&d);
+}

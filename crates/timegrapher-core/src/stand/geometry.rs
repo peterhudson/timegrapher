@@ -203,6 +203,12 @@ impl Limits {
         }
     }
 
+    /// Whether `deg` itself lies inside the limits, no whole turns taken
+    /// off or added.
+    pub(crate) fn holds(self, deg: f64) -> bool {
+        (self.low_deg..=self.high_deg).contains(&deg)
+    }
+
     /// The one angle equal to `deg` give or take whole turns that lies
     /// inside the limits; `None` when it falls in the gap.
     pub(crate) fn place(self, deg: f64) -> Option<f64> {

@@ -586,3 +586,61 @@ fn the_analyze_document_names_the_rate_heard() {
         "{doc}"
     );
 }
+
+/// A take read alone at a wrong beat rate, with no watch heard, names the
+/// rate heard as `analyze` does (#3472), however long the take: a 21,600
+/// bph watch at a set 28,800, over the whole take and over the 15 s left
+/// after settling. At its own rate, on Auto, and with noise alone it names
+/// none.
+#[test]
+fn a_take_read_alone_at_a_wrong_rate_names_the_rate_heard() {
+    let read = |audio: &timegrapher_core::audio::Audio, bph: Option<u32>, settle_s: f64| {
+        let dir = folder(&format!("alone-{bph:?}-{settle_s}-{}", audio.samples.len()));
+        write_wav(&dir.join("take.wav"), audio).unwrap();
+        let m = Manifest {
+            bph,
+            recordings: vec![RecordingEntry {
+                file: "take.wav".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let s = EntrySettings {
+            stream: take::stream_settings(&m, None, Given::default()),
+            card_clock: false,
+            settle_s: Some(settle_s),
+        };
+        let e = &m.recordings[0];
+        let read = take::measure_entry(&dir, &m, e, &s, |_| Ok(None), |_| Ok(None)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        read.measurement
+    };
+    let named = |m: &session::Measurement| {
+        m.caveats.iter().find_map(|c| match c {
+            Caveat::SetRateDisagrees { heard } => Some(*heard),
+            _ => None,
+        })
+    };
+    let w = watch(21_600, 26.0, 1, 35.0, 5.0);
+    for settle_s in [0.0, 20.0] {
+        let m = read(&w, Some(28_800), settle_s);
+        assert!(!m.watch_heard, "{settle_s}");
+        assert_eq!(named(&m), Some(21_600), "{settle_s}: {:?}", m.caveats);
+        assert_eq!(
+            session::no_regular_beat_in(&m, Some(28_800)),
+            "Heard at 21600 bph, not at the beat rate set"
+        );
+        for bph in [Some(21_600), None] {
+            let m = read(&w, bph, settle_s);
+            assert!(m.watch_heard, "{bph:?}");
+            assert_eq!(named(&m), None, "{bph:?}");
+        }
+    }
+    let noise = timegrapher_core::audio::Audio {
+        samples: timegrapher_core::edge_takes::silence(40.0, 1),
+        sample_rate: 48_000,
+    };
+    let m = read(&noise, Some(28_800), 20.0);
+    assert!(!m.watch_heard);
+    assert_eq!(named(&m), None, "{:?}", m.caveats);
+}

@@ -214,6 +214,13 @@ fn a_move_out_of_reach_is_an_error_and_a_missing_target_a_usage_error() {
     assert_eq!(out.status.code(), Some(1));
     let e = String::from_utf8_lossy(&out.stderr);
     assert!(e.contains("outside the tilt servo's limits"), "{e}");
+    // Whole turns are not taken off a typed angle (#3473).
+    for (axis, deg) in [("--tilt", "400"), ("--tilt", "355"), ("--rotation", "720")] {
+        let out = f.run("1", &["move", axis, deg]);
+        assert_eq!(out.status.code(), Some(1), "{axis} {deg}: {out:?}");
+        let e = String::from_utf8_lossy(&out.stderr);
+        assert!(e.contains(&format!("{deg}.0° is outside the")), "{e}");
+    }
     assert_eq!(f.run("1", &["move"]).status.code(), Some(2));
     assert_eq!(
         f.run("1", &["move", "DU", "--tilt", "5"]).status.code(),

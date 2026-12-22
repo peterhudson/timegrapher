@@ -1059,3 +1059,42 @@ fn details_reads_the_stands_two_servos_and_its_settings() {
     assert!(e.contains("no servo answers to bus ID 9"), "{e}");
     assert!(writes(&bus).is_empty(), "reading moves nothing");
 }
+
+/// An angle given whole turns away from one inside the limits is refused
+/// as typed, never turned to that one (#3473), with nothing moved; the
+/// limits themselves are reached.
+#[test]
+fn an_angle_whole_turns_outside_the_limits_is_refused_not_wrapped() {
+    let at = |tilt_deg, rotation_deg| Target::Angles {
+        tilt_deg,
+        rotation_deg,
+    };
+    for (to, words) in [
+        (at(Some(400.0), None), "400.0° is outside the tilt servo's"),
+        (at(Some(355.0), None), "355.0° is outside the tilt servo's"),
+        (
+            at(Some(-360.0), None),
+            "-360.0° is outside the tilt servo's",
+        ),
+        (
+            at(None, Some(720.0)),
+            "720.0° is outside the rotation servo's",
+        ),
+        (
+            at(Some(30.0), Some(-270.0)),
+            "-270.0° is outside the rotation servo's",
+        ),
+    ] {
+        let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+        let mut b = bench(&bus, vec![stand()], None);
+        let e = b.move_to(to, None).unwrap_err();
+        assert!(e.contains(words), "{e}");
+        assert!(writes(&bus).is_empty(), "{words}");
+    }
+    for deg in [-95.0, 95.0] {
+        let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+        let mut b = bench(&bus, vec![stand()], None);
+        b.move_to(at(Some(deg), None), None).unwrap();
+        assert_eq!(bus.bus().position(TILT), Some(count(deg)), "{deg}");
+    }
+}

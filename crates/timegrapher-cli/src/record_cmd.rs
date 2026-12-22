@@ -48,7 +48,7 @@ use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
-use timegrapher_core::measure;
+use timegrapher_core::measure::{self, Caveat};
 use timegrapher_core::power_reserve;
 use timegrapher_core::recorder::{self, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
@@ -117,6 +117,10 @@ struct Check {
     amplitude_deg: Option<f64>,
     beat_error_ms: Option<f64>,
     clipping: Clipping,
+    /// Why no regular beat is heard: `no_watch` with its reason, and the
+    /// beat rate heard where the one set disagrees with it (#3472). Empty
+    /// where one is heard.
+    caveats: Vec<Caveat>,
 }
 
 #[derive(Serialize)]
@@ -1195,12 +1199,17 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
     // take not much longer than its settling may leave too little.
     let check = |from_s: f64, to_s: f64, bph: u32, m: Option<&session::Measurement>| {
         let heard = whole.watch_heard && m.is_some_and(|m| m.watch_heard);
+        // Whether a regular beat is heard, from the stretch read.
+        let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
         // The scatter of the stretch read, with its breaks and masks, as
         // `session` gives it; over the whole take when that stretch gives
-        // none (nothing read once settled, or too short for a window).
-        let scatter_us = m.and_then(|m| m.jitter_us).or(whole.jitter_us);
-        // Whether a regular beat is heard, from the same stretch.
-        let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
+        // none (nothing read once settled, or too short for a window),
+        // unless only the whole take hears a watch: a watch's scatter is
+        // no reason for none (#3472).
+        let whole_us = whole
+            .jitter_us
+            .filter(|_| watch_heard || !whole.watch_heard);
+        let scatter_us = m.and_then(|m| m.jitter_us).or(whole_us);
         // The beats of a watch, as the session's JSON counts them for the
         // take it saves (`Measurement::watch_counts`), none with nothing
         // read; and the rate as every reading gives it, from the stretch
@@ -1216,8 +1225,17 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         let given =
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
                 .then_some(bph);
+        // Why no watch is heard, from whichever the scatter is from.
+        let said = m
+            .filter(|m| m.jitter_us.is_some() || names_rate(m) || whole.watch_heard)
+            .unwrap_or(&whole);
+        let why = |c: &&Caveat| {
+            !watch_heard && matches!(c, Caveat::NoWatch { .. } | Caveat::SetRateDisagrees { .. })
+        };
+        let caveats = said.caveats.iter().filter(why).cloned().collect();
         let m = m.filter(|_| heard);
         Check {
+            caveats,
             bph_set: set.bph,
             bph_set_from: set.bph.and(set.bph_from),
             from_s,
@@ -1251,6 +1269,12 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         Err(take::EntryError::NoReading(_)) => Ok(check(whole_s, whole_s, whole_bph, None)),
         Err(take::EntryError::Failed(why)) => Err(why),
     }
+}
+
+/// Whether `m` names a beat rate heard other than the one set.
+fn names_rate(m: &session::Measurement) -> bool {
+    let named = |c: &Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
+    m.caveats.iter().any(named)
 }
 
 /// A TOML string literal.
@@ -1487,7 +1511,8 @@ fn add_to_session(
 fn facts(c: &Check) -> Vec<String> {
     let mut f = Vec::new();
     if !c.watch_heard {
-        f.push(session::no_regular_beat(
+        f.push(measure::no_watch_said(
+            &c.caveats,
             c.timing_scatter_ms.map(|ms| ms * 1000.0),
             c.bph_set,
         ));
@@ -2261,6 +2286,7 @@ mod tests {
         };
         let check = || Check {
             bph_set_from: None,
+            caveats: Vec::new(),
             from_s: 0.0,
             to_s: 1.0,
             watch_heard: true,

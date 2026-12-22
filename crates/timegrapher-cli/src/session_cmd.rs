@@ -360,12 +360,16 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         Some(note) => t.push_str(&format!(
             "# {note}. To set a rate, write bph = <the watch's beat rate> here.\n"
         )),
-        None => t.push_str(&format!(
-            "bph = {}\n",
-            o.bph
-                .or(cal.and_then(timegrapher_core::set_rate::calibre_rate))
-                .unwrap_or(28800)
-        )),
+        None => match o
+            .bph
+            .or(cal.and_then(timegrapher_core::set_rate::calibre_rate))
+        {
+            Some(bph) => t.push_str(&format!("bph = {bph}\n")),
+            // Never a guess: at a wrong rate the watch gets no reading (#3471).
+            None => t.push_str(
+                "# bph = <the watch's beat rate>  # left out, it is found from the sound (Auto)\n",
+            ),
+        },
     }
     t.push_str(&format!(
         "lift = {}\n",

@@ -198,7 +198,9 @@ them, the lift angle is the default 52°, and each reading carries the
 `lift_unknown` caveat. A calibre's beat rate outside 12000 to 72000 bph is set
 aside: the session's takes are read on Auto, `calibre_notes` says so, and
 `session --init` writes the same note as a comment in place of the `bph` line (see
-`--bph` in [agent-interface.md](agent-interface.md)).
+`--bph` in [agent-interface.md](agent-interface.md)). Given no `--bph` and
+no calibre with a beat rate, `session --init` leaves the `bph` line out,
+with a comment to fill in, and the takes are read on Auto (#3471).
 
 A take recorded on Auto is read on Auto. Its `session.json` beside the
 session file says so (its `bph` is `null`), and the session file's `bph`
