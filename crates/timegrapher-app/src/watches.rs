@@ -1198,12 +1198,9 @@ fn move_menu(
 ) -> Option<TakeAction> {
     let mut to = None;
     let no_watch = cx.unsorted && cx.others.is_empty();
-    let (words, hint) = match cx.unsorted {
-        true => ("File Under a Watch", "Move the take into a watch's takes"),
-        false => (
-            "Move To",
-            "Move the take into another watch's takes, or back to Unsorted Takes",
-        ),
+    let words = match cx.unsorted {
+        true => "File Under a Watch",
+        false => "Move To",
     };
     ui.add_enabled_ui(changes && !no_watch, |ui| {
         ui.menu_button(words, |ui| {
@@ -1225,7 +1222,6 @@ fn move_menu(
             }
         })
         .response
-        .on_hover_text(hint)
         .on_disabled_hover_text(match no_watch {
             true => "There is no watch yet: New Watch… adds one",
             false => why,
