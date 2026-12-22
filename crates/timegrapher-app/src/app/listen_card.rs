@@ -912,7 +912,6 @@ impl TimegrapherApp {
             // Too narrow for both under the picker: the lift keeps the
             // controls row, since Auto finds the beat rate and nothing
             // finds the lift, and the beat rates go in a submenu here.
-            let how = self.bph_menu_hint();
             let mut first = |ui: &mut egui::Ui| {
                 let found = rate_row_words(bph, auto);
                 // One row under the search, its rates in a submenu, so the
@@ -925,9 +924,7 @@ impl TimegrapherApp {
                     if bph != was {
                         ui.close();
                     }
-                })
-                .response
-                .on_hover_text(how.as_str());
+                });
             };
             self.cal
                 .picker_with(ui, &current, rate, "Not Set", Some(&mut first))
