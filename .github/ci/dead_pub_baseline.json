@@ -14,6 +14,5 @@
  "crates/timegrapher-core/src/session.rs::fixed_clock",
  "crates/timegrapher-core/src/steadiness.rs::acf",
  "crates/timegrapher-core/src/steady_views.rs::score_ticks",
- "crates/timegrapher-core/src/stream.rs::analyze_file",
- "crates/timegrapher-core/src/usbclock.rs::measure_due"
+ "crates/timegrapher-core/src/stream.rs::analyze_file"
 ]
