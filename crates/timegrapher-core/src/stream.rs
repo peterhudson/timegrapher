@@ -380,9 +380,8 @@ impl State {
                 swap_sides_from(j - off, &mut numbered, &mut []);
                 // The numbers step by one there, so it is a jump to every
                 // reader, though the timing showed none (#3391).
-                if j.is_finite() && !self.jumps.iter().any(|&o| (o - j).abs() <= 1.0) {
-                    let k = self.jumps.partition_point(|&o| o < j);
-                    self.jumps.insert(k, j);
+                if j.is_finite() && !self.jumps.last().is_some_and(|&o| j - o <= 1.0) {
+                    self.jumps.push(j);
                 }
             }
         }

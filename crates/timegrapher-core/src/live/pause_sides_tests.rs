@@ -141,3 +141,18 @@ fn two_breaks_in_one_chunk_are_each_checked_once() {
     let named = sided_as(&whole.beats, &log.beats, 45.0, beat);
     assert!(named > 0.95, "{named}");
 }
+
+/// A pause whose loss steps the timing (3 s and 1.25 beats) and swaps the
+/// sides is one jump in the log, not one for each (Vernon 412 on #3468).
+#[test]
+fn a_step_that_swaps_the_sides_is_one_jump() {
+    let clip = guide_clip();
+    let (samples, sample_rate) = (&clip.samples, clip.sample_rate);
+    let at = |t: f64| (t * f64::from(sample_rate)).round() as usize;
+    let whole = analyze_samples(samples, sample_rate, &Default::default());
+    let gone_s = 3.0 + 1.25 * 3600.0 / f64::from(whole.bph);
+    let after = &samples[at(PAUSE_S + gone_s)..at(PAUSE_S + gone_s + 25.0)];
+    let sound = [&samples[..at(PAUSE_S)], after].concat();
+    let log = read_take("step", &sound, sample_rate, &[PAUSE_S]);
+    assert_eq!(log.jumps.len(), 1, "{:?}", log.jumps);
+}
