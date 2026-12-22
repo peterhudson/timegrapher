@@ -460,11 +460,13 @@ fn a_run_ended_while_held_keeps_its_visit_to_the_hold() {
     let mut c = Cycle::start(&[Position::CH, Position::CB], 10.0, 60.0, 0.0).unwrap();
     c.hold(30.0);
     let kept = |c: &Cycle, last_beat_s: f64| {
-        let mut r = results(last_beat_s, Ending::Stopped, &[]);
+        let pauses = [(20.0, 24.0), (35.0, 45.0)];
+        let mut r = results(last_beat_s, Ending::Stopped, &pauses);
         c.keep(&mut r);
         r.cycle.unwrap()
     };
     let k = kept(&c, 50.0);
+    assert_eq!(k.pause_positions, [Some("DU".to_string()), None]);
     assert_eq!(measured(&k.visits, 60.0), [(10.0, 30.0)]);
     assert_eq!(k.stopped_in, None);
     assert_eq!(kept(&c, 25.0).stopped_in.as_deref(), Some("DU"));

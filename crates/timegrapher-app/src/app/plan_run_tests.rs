@@ -1342,7 +1342,7 @@ fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
     check(&shown, "opened");
 
     // Compare With reads the take's rows as its own table shows them.
-    opened.read_compare_take(dir);
+    opened.read_compare_take(dir.clone());
     let began = std::time::Instant::now();
     while opened.bench.test.compare_take.is_some() && began.elapsed().as_secs() < 120 {
         opened.poll_compare_take();
@@ -1360,6 +1360,19 @@ fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
             rows.iter().map(|r| &r.position).collect::<Vec<_>>()
         );
     }
+
+    // Results that can't be read stop the comparison: its rows would be
+    // the first position's alone (Vernon 411 on #3467).
+    std::fs::write(dir.join(core_reserve::FILE), "{").unwrap();
+    opened.read_compare_take(dir);
+    while opened.bench.test.compare_take.is_some() && began.elapsed().as_secs() < 240 {
+        opened.poll_compare_take();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(opened.bench.test.guided_earlier.is_none(), "no rows");
+    let said = opened.message.as_ref().map(|m| m.0.as_str()).unwrap_or("");
+    let why = "This take's Power Reserve results can't be read: ";
+    assert!(said.contains(why), "{said}");
 }
 
 /// The Positions Test pane's This Take, once read in the background.
@@ -1452,6 +1465,28 @@ fn a_cycle_steps_row_held_settling_keeps_its_count() {
         let marks = b.app.free_marks(&table_read(&b.app, &ctx));
         assert_eq!(marks.settling, Some((CorePosition::CH, left)), "{k} s on");
     }
+}
+
+/// Vernon 411 on #3467: a later position's Settle just over, its row keeps
+/// saying the last second until a table read after it comes, never "Not
+/// marked".
+#[test]
+fn a_cycle_steps_row_says_its_settles_last_second_until_the_next_read() {
+    let mut b = bench("cycle-last-second", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "turned to DD");
+    let settled = b.app.reserve_visits().unwrap()[1].measure_from_s;
+    assert!(b.app.heard_s() < settled, "settling");
+    let shown = table_read(&b.app, &egui::Context::default());
+    while b.app.heard_s() <= settled {
+        let heard = b.app.heard_s() as usize;
+        hear_run_on(&mut b, heard, 1, 0, T0 + heard as f64);
+    }
+    let marks = b.app.free_marks(&shown);
+    assert_eq!(marks.settling, Some((CorePosition::CB, 1.0)));
 }
 
 /// A turn under way isn't read as the position it left: that position's
