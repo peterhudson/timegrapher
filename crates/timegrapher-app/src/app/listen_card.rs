@@ -1228,12 +1228,9 @@ impl TimegrapherApp {
     /// shows: the watch picked, unless the take on show is a recording
     /// opened from outside the Watches folder. That stays as it was
     /// measured until it is kept in the watch (#1966), so the card shows
-    /// the take's own settings and saves nothing to the watch (#2122). So
-    /// does a Quick Listen stopped, with a watch picked after it (#3317).
+    /// the take's own settings and saves nothing to the watch (#2122).
     pub(super) fn card_watch(&self) -> Option<&library::WatchEntry> {
-        let quick = self.bench.recording.quick_listen && self.bench.recording.live.is_some();
-        self.open_watch()
-            .filter(|_| !quick && !self.shown_outside_watches())
+        self.open_watch().filter(|_| !self.shown_outside_watches())
     }
 
     /// The card's lift angle and beat rate saved to the watch picked, when

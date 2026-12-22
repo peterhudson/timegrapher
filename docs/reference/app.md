@@ -420,7 +420,12 @@ with what it listens to (#3489). To keep a Quick Listen in a watch, pick
 it on the Calibre card's title, or **Keep in a Watch** in the Save menu.
 **New Take** on the page shown starts on the first free station, with
 that watch (below). While nothing listens, a click picks the watch for
-the bench. A take of another watch on the bench, opened or heard and
+the bench. A take stopped with no watch and not saved, as a Quick Listen
+is, stays on the bench under its own name: a click then only shows the
+watch's page too, and **New Take** there asks "Start a new take without
+saving? This Quick Listen's 0:17 of sound hasn't been saved. Save… keeps
+it in Unsorted Takes; otherwise it is thrown away." The page's watch is
+picked once that is answered (#3565). A take of another watch on the bench, opened or heard and
 stopped, is put away when a watch is picked, so the card and the status
 bar never name one watch over another's take; marks not yet saved are
 asked about first (#1303, #3104). A recording opened from outside the

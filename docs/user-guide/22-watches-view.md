@@ -31,7 +31,9 @@ With the view under 900 points wide the list and the watch take turns:
 picking a watch shows it, and **‹ All Watches** goes back. While the bench
 listens, picking a watch only shows its page: the bench goes on with its
 own watch, or its Quick Listen, and nothing is filed in the watch you look
-at. To keep a Quick Listen in a watch, use **Keep in a Watch** ([chapter
+at. The same goes for a Quick Listen you have stopped and not saved: **New
+Take** on the page asks about it first, and **Save…** keeps it in
+**Unsorted Takes**. To keep a Quick Listen in a watch, use **Keep in a Watch** ([chapter
 2](02-your-first-take.md)).
 
 ## A Watch

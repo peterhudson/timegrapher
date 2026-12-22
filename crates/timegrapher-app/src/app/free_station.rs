@@ -235,11 +235,38 @@ impl TimegrapherApp {
         if self.shown_station() != Some(s) {
             self.show_station(s);
         }
+        // A take with no watch is asked about, and saved, before the page's
+        // watch is picked: never filed in it (#3565).
+        if let Some(id) = p.watch.clone().filter(|_| self.no_watch_held()) {
+            if self.line_pick_asks() {
+                self.confirm = Some(Confirm::PageTake(kind, id));
+                return;
+            }
+            return self.page_take(kind, id);
+        }
         if !self.pick_shown(p) {
             return;
         }
         self.watches_view.view = View::Bench;
         self.new_take(kind, false);
+    }
+
+    /// Put the take on the Bench away, pick the watch `id` and start its
+    /// new take, `kind`, all asked about before.
+    pub(super) fn page_take(&mut self, kind: NewTake, id: String) {
+        self.line_pick(Some(id), true);
+        self.watches_view.view = View::Bench;
+        self.new_take(kind, true);
+    }
+
+    /// Whether the Bench holds sound heard with no watch picked and not
+    /// saved: a click in Watches only looks, so it is never named after,
+    /// or filed in, a watch looked at (#3565).
+    pub(super) fn no_watch_held(&self) -> bool {
+        self.bench.session.mic()
+            && self.bench.session.recorder.is_some()
+            && self.bench.session.saved_to().is_none()
+            && self.open_watch().is_none()
     }
 
     /// Pick `p`, the page the Watches view shows, on the bench on show,
