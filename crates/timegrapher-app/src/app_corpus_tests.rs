@@ -1322,6 +1322,79 @@ fn stop_read_in(app: &mut TimegrapherApp) {
     );
 }
 
+/// `sound` heard with 60 s lost at `at_s`, stopped with no Stop read (as a
+/// take carried on after its save has none, #3012) and opened from its
+/// file: each copy's beat error 5 s before the pause and at the take's
+/// end, over 10 s, the same sound in both, ms.
+fn beat_errors_across_a_pause(
+    name: &str,
+    sound: &timegrapher_core::audio::Audio,
+    at_s: f64,
+) -> [[f64; 2]; 2] {
+    let base = std::env::temp_dir().join(format!("otg-3391-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let wav = base.join("heard.wav");
+    timegrapher_core::audio::write_wav(&wav, sound).unwrap();
+    let secs = sound.samples.len() as f64 / f64::from(sound.sample_rate);
+    let stopped = listened(&base, &wav, (0.0, secs), 0.0, Some((at_s, 60.0)), 0.0);
+    let live = stopped.bench.recording.live.as_ref().unwrap();
+    let lost_s = live.duration_s() - secs;
+    assert!((lost_s - 60.0).abs() < 1.0, "{name}: {lost_s} s lost");
+    let file = opened(&base.join("live"));
+    let read = file.bench.recording.live.as_ref().unwrap();
+    let error = |l: &LiveAnalyzer, t: f64| {
+        let r = l.reading_at(t, 10.0);
+        r.beat_error_ms
+            .unwrap_or_else(|| panic!("{name} at {t}: {r:?}"))
+    };
+    let of = |l: &LiveAnalyzer, lost: f64| [error(l, at_s - 5.0), error(l, secs - 2.0 + lost)];
+    let got = [of(live, lost_s), of(read, 0.0)];
+    let _ = std::fs::remove_dir_all(&base);
+    got
+}
+
+/// A take paused part way names Tick and Tock the same way stopped and
+/// opened from its file (#3391, Norm 261's ruling). On a real take, with
+/// 30 s and one beat over of its sound left out at the pause, so the beats
+/// run on in step a side out, both keep the sides they had before it: the
+/// beat error keeps its sign. On the guide clip begun again part way
+/// through, as Walter 295 heard it, the two copies agree.
+#[test]
+fn a_paused_take_names_its_sides_alike_stopped_and_opened() {
+    use timegrapher_core::audio::{load, Audio};
+    let spliced = |flac: &Path, (from, to): (f64, f64), then: f64| {
+        let a = load(flac).unwrap();
+        let at = |t: f64| (t * f64::from(a.sample_rate)).round() as usize;
+        let samples = [
+            &a.samples[at(from)..at(to)],
+            &a.samples[at(then)..at(then + 30.0)],
+        ];
+        Audio {
+            samples: samples.concat(),
+            sample_rate: a.sample_rate,
+        }
+    };
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    for then in [7.0, 7.125] {
+        let sound = spliced(&clip, (0.0, 40.0), then);
+        let [stopped, file] = beat_errors_across_a_pause(&format!("clip-{then}"), &sound, 40.0);
+        assert!(stopped[1] * file[1] > 0.0, "{then}: {stopped:?}, {file:?}");
+    }
+    let required = std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_some();
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(!required, "TIMEGRAPHER_CORPUS is needed");
+        return eprintln!("skipped: TIMEGRAPHER_CORPUS isn't set");
+    };
+    let flac = root.join("takes/eta2824_holder_DU_30min/take_part01-001.flac");
+    let sound = spliced(&flac, (60.0, 140.0), 170.0 + 0.125);
+    let copies = beat_errors_across_a_pause("eta", &sound, 80.0);
+    for [before, after] in copies {
+        assert!(before * after > 0.0, "{copies:?}");
+    }
+}
+
 /// The figures a card shows from `r`, every one to the bit: Norm's
 /// acceptance on #2151.
 fn card_bits(r: &LiveReading) -> String {
