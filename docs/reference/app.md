@@ -549,8 +549,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   out, as the date is cut first to show it (Hugh 186). A Stand Fault
   take's hover gives the stand's notes in a paragraph of their own after
   its Beat Error lines, one to a line, a Dynamic Poise Test's too. A
-  take's hover leads with its whole start where known, which a narrow row cuts short
-  (#3202). A take still being
+  take's hover leads with its whole start where known, which a narrow
+  row cuts short (#3202). A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after
   Started, as its library entry holds only its first write; its hover
   says they come once it stops, and it is read then (#2027). Nothing is inserted

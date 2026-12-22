@@ -174,7 +174,7 @@ fn no_question_is_asked_about_a_take_recorded_on_a_bench_not_on_show() {
         let m = a.bench.session.metadata_snapshot(a.save_metadata());
         a.bench.session.mark_saved(1.0, take.clone(), m);
     });
-    let mut ask = |app: &mut TimegrapherApp, act| {
+    let ask = |app: &mut TimegrapherApp, act| {
         app.message = None;
         app.take_action(Some(act));
         let asked = app.watches_view.take_ask.take().is_some();
