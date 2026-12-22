@@ -521,6 +521,54 @@ pub fn trimmed_mean_f32(v: &mut [f32], trim: f64) -> f32 {
     (mid.iter().map(|&x| x as f64).sum::<f64>() / mid.len() as f64) as f32
 }
 
+/// Give `take` each of the first `len` columns of `rows` in turn, sorted
+/// as [`f32::total_cmp`] sorts them: the values at one place of every beat.
+/// Every column takes the same comparisons (Batcher's odd-even merge sort),
+/// so many are sorted at once, each comparison a loop the compiler can
+/// vectorise.
+pub(crate) fn sorted_columns(rows: &[&[f32]], len: usize, mut take: impl FnMut(&mut [f32])) {
+    const AT_ONCE: usize = 64;
+    // Integers in the values' total order: its own bit flips, which undo
+    // themselves.
+    let flip = |b: i32| b ^ (((b >> 31) as u32) >> 1) as i32;
+    let n = rows.len();
+    let mut keys = vec![[0i32; AT_ONCE]; n];
+    let mut col = vec![0.0f32; n];
+    for from in (0..len).step_by(AT_ONCE) {
+        let to = (from + AT_ONCE).min(len);
+        for (key, row) in keys.iter_mut().zip(rows) {
+            for (k, v) in key.iter_mut().zip(&row[from..to]) {
+                *k = flip(v.to_bits() as i32);
+            }
+        }
+        let top = n.next_power_of_two() / 2;
+        let mut p = top;
+        while p > 0 {
+            let (mut q, mut r, mut d) = (top, 0, p);
+            loop {
+                for i in (0..n.saturating_sub(d)).filter(|i| i & p == r) {
+                    let (low, high) = keys.split_at_mut(i + d);
+                    for (a, b) in low[i].iter_mut().zip(&mut high[0]) {
+                        (*a, *b) = ((*a).min(*b), (*a).max(*b));
+                    }
+                }
+                if q == p {
+                    break;
+                }
+                (d, r) = (q - p, p);
+                q /= 2;
+            }
+            p /= 2;
+        }
+        for k in 0..to - from {
+            for (c, key) in col.iter_mut().zip(&keys) {
+                *c = f32::from_bits(flip(key[k]) as u32);
+            }
+            take(&mut col);
+        }
+    }
+}
+
 /// How many standard deviations of normal values one median absolute
 /// deviation is: 1/Φ⁻¹(3/4), to four places. The one scale in core that
 /// turns a MAD into a robust SD (#1988).
@@ -913,6 +961,40 @@ mod tests {
         assert!(p > 1.0 && p < 1.5, "{p}");
         // On a nearly flat falling slope the vertex would be far away.
         assert_eq!(parabolic(&[1.0, 0.999, 0.997], 1), 1.0);
+    }
+
+    /// Every column comes sorted to the bit as `total_cmp` sorts it, at
+    /// every number of rows a sort's steps differ at, NaN and both zeros
+    /// included, and past a whole number of blocks.
+    #[test]
+    fn sorted_columns_are_each_sorted() {
+        let mut state = 1u32;
+        let mut value = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            match state >> 28 {
+                0 => 0.0,
+                1 => -0.0,
+                2 => f32::NAN,
+                3 => -f32::NAN,
+                4 => f32::NEG_INFINITY,
+                _ => (state >> 8) as f32 - 8e6,
+            }
+        };
+        for n in 0..70 {
+            let rows: Vec<Vec<f32>> = (0..n)
+                .map(|_| (0..131).map(|_| value()).collect())
+                .collect();
+            let rows: Vec<&[f32]> = rows.iter().map(Vec::as_slice).collect();
+            let mut k = 0;
+            sorted_columns(&rows, 130, |c| {
+                let mut want: Vec<f32> = rows.iter().map(|r| r[k]).collect();
+                want.sort_by(f32::total_cmp);
+                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(c), bits(&want), "{n} rows, column {k}");
+                k += 1;
+            });
+            assert_eq!(k, 130);
+        }
     }
 
     #[test]
