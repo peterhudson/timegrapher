@@ -93,10 +93,13 @@ NOW = datetime.datetime(2026, 12, 22, 12, tzinfo=datetime.timezone.utc)
 
 
 def halves(hours_ago, *conclusions):
-    """Main's two macOS halves, started hours_ago before NOW."""
+    """Main's two macOS halves, started hours_ago before NOW, and beside
+    them, as in a real run, jobs that say nothing about macOS's tests."""
     at = (NOW - datetime.timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return [{"name": n, "conclusion": c, "started_at": at}
-            for n, c in zip(MACOS_HALVES, conclusions or ("success", "success"))]
+            for n, c in [("test (windows-latest 1/2)", "failure"),
+                         *zip(MACOS_HALVES, conclusions or ("success", "success")),
+                         ("test (macos-latest)", "success")]]
 
 
 class MainRuns:
@@ -121,6 +124,8 @@ class RecentPass(unittest.TestCase):
         self.assertEqual(self.ask(("push", halves(3.9))), "0")
         self.assertEqual(self.ask(("workflow_dispatch", halves(1))), "0")
         self.assertIsNone(self.ask(("push", halves(4))))
+        # The half that started first decides.
+        self.assertIsNone(self.ask(("push", halves(4.1)[:2] + halves(3.5)[2:])))
         self.assertIsNone(self.ask())
 
     def test_skipped_halves_do_not_extend_it(self):

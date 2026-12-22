@@ -441,7 +441,7 @@ jobs:
   test-macos-result:
     name: test (${{ matrix.os }})
     needs: [mode, test-macos]
-    # Also when the halves skipped because this tree already passed in full.
+    # Also when the halves skipped because an earlier pass stands.
     if: ${{ !cancelled() && (needs.test-macos.result != 'skipped' || needs.mode.outputs.macos_tested_at != '') }}
     strategy:
       matrix:

@@ -26,8 +26,9 @@ REQUIRED_JOBS = (
     "regress (engine)",
 )
 # macOS's two test halves. On a push to main whose tree a pull request's
-# full run already passed, they skip and `test (macos-latest)` passes
-# without them (.github/ci/tested_at.py); the pull request ran macOS
+# full run already passed, or soon after they last passed on main, they skip
+# and `test (macos-latest)` passes without them (.github/ci/tested_at.py).
+# A pass on main was at an earlier commit, and the pull request ran macOS
 # without the pure-maths tests main adds there (.config/nextest.toml). A
 # release needs a run in which they ran: start CI on main by hand, which
 # never skips them.

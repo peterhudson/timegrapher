@@ -161,10 +161,11 @@ a personal computer.
    `packaging/release-notes/X.Y.Z.md` for the version the draft will take.
    They become the draft's text; without them the draft lists the pull
    requests merged since the last release.
-3. Wait for **CI** on the exact main commit to pass, then start the build,
-   either way. Release main's newest commit: when merges land close
-   together, CI skips the ones queued in between, and the build stops
-   without a green CI run on its exact commit.
+3. Run **CI** on main's newest commit by hand: **Actions**, **CI**, **Run
+   workflow**, branch `main`, **Run workflow**. Most merges skip macOS's
+   tests on main, and the build stops without a green CI run on its exact
+   commit that ran them. When that run passes, start the build, either way.
+   A merge in the meantime makes a new newest commit, which needs its own run.
    - On GitHub: **Actions**, **Release**, **Run workflow**, branch `main`,
      tick **Draft a release**, **Run workflow**.
    - Or from a clone: `git fetch origin && git tag v0.1.0 origin/main && git push origin v0.1.0`
@@ -196,10 +197,12 @@ same-name regression job alone does not establish that coverage. The accepted
 run URL, SHA, attempt and job results appear in the release gate's log and summary.
 
 The gate waits up to 40 minutes for pending CI, so the build can be started
-straight after a merge; a failed, missing, cancelled or incomplete latest run stops the build rather than reusing an older green result.
+while the run by hand is still going; a failed, missing, cancelled or incomplete latest run stops the build rather than reusing an older green result.
 All eight jobs must belong to the latest attempt: use **Re-run all jobs** after a
-partial rerun. Every push to main runs CI in full, Markdown-only commits
-included. Do not tag an untested branch or substitute
+partial rerun. Every push to main runs CI, Markdown-only commits included,
+and in full but for macOS's tests: those skip when a pass on main, or on the
+merged pull request at the same files, still stands
+(`.github/ci/tested_at.py`). Do not tag an untested branch or substitute
 PR-head results for the candidate's main CI.
 
 Only a **Draft a release** run on main gets a token that can write before

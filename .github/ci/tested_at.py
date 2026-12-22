@@ -17,8 +17,8 @@ A push to main from merging a pull request was tested in full when:
     has a completed run with conclusion success on the head, as its newest
     run of that name. "skipped" is not success.
 
-Prints `macos_tested_at=<head sha>`, or `macos_tested_at=` when any of that
-fails or the API can't be read: then everything runs, as before. Off a push
+Prints `macos_tested_at=<sha>`, or `macos_tested_at=` when neither pass
+stands or the API can't be read: then everything runs. Off a push
 (a pull request, a run started by hand) it always prints an empty answer, so
 a run by hand on main tests everything. Inputs: EVENT, SHA, REPO, GH_TOKEN.
 Offline tests: test_tested_at.py.
