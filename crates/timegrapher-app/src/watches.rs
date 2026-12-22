@@ -44,9 +44,9 @@ pub const HELP: &[&str] = &[
     "## Takes",
     "- Each take is a row of the Takes table: when it started, its positions, its length, its \
      own reading as the command line reads it, and the space it uses.",
-    "- A test plan's takes are grouped under one row: when it started, the plan's name and how \
-     many steps are done. Click the row to show or hide them. With the row picked, Open \
-     reads an ended plan's Cycle takes as one run-down.",
+    "- A test plan's takes sit under one row with its start time, name and steps done: click it \
+     to show or hide them. With that row picked, Open reads an ended plan's Cycle takes as one \
+     run-down.",
     "- The reading is worked out the first time it is shown, then kept.",
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
      it on the Bench, and the take already on show is not read again.",

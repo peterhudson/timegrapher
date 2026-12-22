@@ -571,7 +571,8 @@ fn the_help_names_test_plan_and_its_grouped_takes() {
          its own take."
     ));
     assert!(help.contains(
-        "- A test plan's takes are grouped under one row: when it started, the plan's name and \
-         how many steps are done. Click the row to show or hide them."
+        "- A test plan's takes sit under one row with its start time, name and steps done: click \
+         it to show or hide them. With that row picked, Open reads an ended plan's Cycle takes as \
+         one run-down."
     ));
 }
