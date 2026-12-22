@@ -3585,3 +3585,43 @@ fn a_stopped_take_moved_back_after_a_silence_shows_its_file() {
     );
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Walter 283's #3363: the guide clip with 6 s of silence at 40 s,
+/// stopped, then masked 60 to 65 s. Just after the mask, good beats with
+/// no fit yet are a beat being found on every card, never "No Beats
+/// Heard" over them; from 4 s of fitted beats on, figures, the stopped
+/// take's own (Norm 260's ruling).
+#[test]
+fn a_stopped_take_just_after_a_mask_is_finding_the_beat() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let at = 40 * 48_000;
+    audio
+        .samples
+        .splice(at..at, std::iter::repeat_n(0.0f32, 6 * 48_000));
+    let base = std::env::temp_dir().join(format!("tg-after-mask-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    app.mask(60.0, 65.0);
+    app.poll_stop_read();
+    assert_eq!(app.stopped_take().unwrap().masked(), &[(60.0, 65.0)]);
+    let average = app.bench.take.average_s;
+    for k in 1..=21 {
+        let end = 65.0 + 0.5 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        let r = app.card_reading().expect("a reading");
+        let words = app.cards_state(Some(r.clone())).2.map(|w| w.0);
+        assert_ne!(words.as_deref(), Some("No Beats Heard"), "{end} s: {r:?}");
+        if end <= 66.0 {
+            assert_eq!(words.as_deref(), Some("Finding the Beat"), "{end} s");
+        }
+        if end >= 70.0 {
+            let at = app.bench.session.audio_of(end).unwrap();
+            let own = app.stopped_take().unwrap().live.reading_at(at, average);
+            assert!(r.rate_s_per_day.is_some(), "{end} s: {r:?}");
+            assert_eq!(r.rate_s_per_day, own.rate_s_per_day, "{end} s");
+        }
+    }
+    let _ = std::fs::remove_dir_all(base);
+}

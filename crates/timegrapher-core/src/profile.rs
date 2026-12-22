@@ -300,11 +300,13 @@ pub fn from_snippets(
 /// Measure a profile's marks on `curve` (sampled at `fs`, the beat at
 /// sample `origin`): the unlock and drop edges amplitude reads
 /// ([`edges_guided`], from `guide` when given), the drop's peak, the
-/// amplitude when it is plausible, sounds 1 to 3 ([`shape::measure`]),
-/// and the noise floor (the median of the first 3 ms). A sound 1 later
-/// than the guide by the amplitude windows' margin is a later sound
-/// ([`later_sound`]): no unlock, so no amplitude, as a window withholds
-/// that side (#3376). The one way every profile is marked.
+/// amplitude when it is plausible, sounds 1 to 3 ([`shape::measure`] on
+/// those same edges), and the noise floor (the median of the first 3 ms).
+/// A sound 1 later than the guide by the amplitude windows' margin is a
+/// later sound ([`later_sound`]): no unlock, so no amplitude, as a window
+/// withholds that side (#3376), and no sounds 1 and 2, which are found
+/// from it (#3379); the drop's sound 3 stays. The one way every profile
+/// is marked.
 fn mark(
     p: &mut TickProfile,
     (curve, fs, origin): (&[f32], f64, usize),
@@ -316,7 +318,7 @@ fn mark(
     let quiet = ((0.003 * fs) as usize).min(curve.len());
     p.floor = crate::dsp::median_f32(&mut curve[..quiet].to_vec());
     let e = edges_guided(curve, fs, origin, cfg.onset_fraction, guide);
-    let sh = shape::measure(curve, fs, origin, &ShapeConfig::default());
+    let sh = e.and_then(|e| shape::measure(curve, fs, origin, &ShapeConfig::default(), e));
     let from_unlock = |t: Option<f64>| -> Option<f64> { Some(sh.as_ref()?.unlock_at_ms + t?) };
     let late = |u: f64| guide.is_some_and(|g| later_sound(u / fs, g / fs));
     p.unlock_ms = e.map(|e| e.unlock).filter(|&u| !late(u)).map(to_ms);
@@ -324,8 +326,10 @@ fn mark(
     p.peak_ms = e.map(|e| to_ms(e.peak as f64));
     p.drop_not_apart = e.is_some_and(|e| e.not_apart);
     p.amplitude_deg = p.amplitude_at(osc_period_s, cfg.lift_deg);
-    p.sound1_ms = from_unlock(sh.as_ref().and_then(|s| s.t1_ms));
-    p.sound2_ms = from_unlock(sh.as_ref().and_then(|s| s.t2_ms));
+    // Sounds 1 and 2 are found from the unlock, so they go with it (#3379).
+    let found = p.unlock_ms.is_some();
+    p.sound1_ms = from_unlock(sh.as_ref().and_then(|s| s.t1_ms)).filter(|_| found);
+    p.sound2_ms = from_unlock(sh.as_ref().and_then(|s| s.t2_ms)).filter(|_| found);
     p.sound3_ms = from_unlock(sh.as_ref().map(|s| s.t3_ms));
 }
 
@@ -829,6 +833,44 @@ mod tests {
         assert!((-8.8..-7.8).contains(&u), "guided: {u}");
     }
 
+    /// #3379: sound 1 is timed from the profile's own Unlock, the guided
+    /// one, never from a bump the unguided edge would take (the beats of
+    /// [`a_bump_before_sound_1_is_not_the_unlock_when_guided`]).
+    #[test]
+    fn a_guided_profiles_sound_1_is_at_its_unlock_not_the_bump() {
+        let fs = 48_000.0;
+        let len = template_len(fs, SHORT);
+        let origin = SHORT.origin(fs);
+        let pulse = |i: usize, at_ms: f64, h: f32| {
+            let d = (i as f64 - origin as f64) / fs * 1000.0 - at_ms;
+            h * (-(d / 0.3).powi(2)).exp() as f32
+        };
+        let snips: Vec<Vec<f32>> = (0..12)
+            .map(|k| {
+                (0..len)
+                    .map(|i| {
+                        0.01 + 0.001 * ((i * 7 + k * 13) % 5) as f32
+                            + pulse(i, -15.0, 0.2)
+                            + pulse(i, -8.0, 0.3)
+                            + pulse(i, 0.0, 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let snips: Vec<&[f32]> = snips.iter().map(Vec::as_slice).collect();
+        let cfg = AmplitudeConfig::default();
+        let p =
+            from_snippets(&snips, fs, Side::B, 0.25, &cfg, Some(-8.3), SHORT).expect("a profile");
+        let (u, s1) = (
+            p.unlock_ms.expect("an unlock"),
+            p.sound1_ms.expect("sound 1"),
+        );
+        assert!(
+            (u - 0.5..=u + 1.0).contains(&s1),
+            "sound 1 {s1}, unlock {u}"
+        );
+    }
+
     /// Norm 261 on #3376: the quick-listen guide clip, opened, with the
     /// profile cut as the app cuts it at each strip end ([`profiles_from_audio`]
     /// on the last `profile_s` of beats, by the amplitude windows' guides
@@ -894,6 +936,70 @@ mod tests {
         assert!(
             tick_withheld_at_46,
             "46.0 s: the tick's unlock is a later sound"
+        );
+    }
+
+    /// #3379 (Walter 291, Norm 261's note on #3378): sounds 1 and 2 are
+    /// found from the unlock, so they are timed from the profile's own
+    /// Unlock, and go with it. The guide clip, opened, cut as the app cuts
+    /// it every 0.25 s from 45 to 53 s: where a side has no Unlock (the
+    /// tick at 46.0 s), it has no sound 1 or 2, but keeps its drop's sound
+    /// 3; where it has one, sound 1 starts at it.
+    #[test]
+    fn a_profiles_sounds_go_with_its_unlock() {
+        use crate::live::{LiveAnalyzer, LiveConfig};
+        let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+        let audio = crate::audio::load(&clip).expect("the guide clip");
+        let fs = audio.sample_rate as f64;
+        let log = crate::stream::analyze_samples(
+            &audio.samples,
+            audio.sample_rate,
+            &crate::stream::StreamConfig::default(),
+        );
+        let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+        let period = 7200.0 / live.bph().expect("a rate") as f64;
+        let (mut withheld, mut found) = (0, 0);
+        for k in 0..=32 {
+            let end = 45.0 + 0.25 * f64::from(k);
+            let from = end - live.config().profile_s;
+            let (a0, a1) = (from - 0.05, end + 0.05);
+            let beats: Vec<Beat> = (live.beats().iter())
+                .filter(|b| b.time >= from && b.time < end)
+                .map(|b| Beat {
+                    time: b.time - a0,
+                    ..*b
+                })
+                .collect();
+            let x = &audio.samples[(a0 * fs) as usize..(a1 * fs) as usize];
+            let guides = live.profile_guides_at(end);
+            let win = live.profile_window_at(end, period / 2.0);
+            let cfg = &live.config().analysis;
+            let ps = profiles_from_audio(x, fs, &beats, period, cfg, (guides, win));
+            for p in ps.iter().flatten() {
+                let marks = [p.unlock_ms, p.sound1_ms, p.sound2_ms, p.sound3_ms];
+                let at = format!("{end} s {:?}: unlock, sounds 1-3 {marks:?}", p.side);
+                assert!(p.sound3_ms.is_some(), "no drop sound at {at}");
+                let Some(u) = p.unlock_ms else {
+                    assert!(p.sound1_ms.is_none() && p.sound2_ms.is_none(), "{at}");
+                    withheld += 1;
+                    if k == 4 {
+                        assert_eq!(p.side, Side::A, "the tick is withheld at 46.0 s");
+                    }
+                    continue;
+                };
+                // Sound 1 starts at the unlock edge: its halfway crossing
+                // lies from 0.5 ms before it to 1 ms after, as the shape
+                // module looks for it.
+                if let Some(s1) = p.sound1_ms {
+                    assert!((u - 0.5..=u + 1.0).contains(&s1), "{at}");
+                    found += 1;
+                }
+            }
+        }
+        assert!(
+            withheld > 0 && found > 0,
+            "withheld {withheld}, found {found}"
         );
     }
 
