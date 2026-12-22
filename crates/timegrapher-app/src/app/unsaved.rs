@@ -95,13 +95,34 @@ pub(super) const HOURS_GONE: &str =
     "Its earlier part was kept only in its take, and the take no longer holds it.";
 
 impl TimegrapherApp {
+    /// The station the unsaved take `k` was recorded on, by its
+    /// microphone, while a station still has it.
+    fn kept_station(&self, k: &KeptSound) -> Option<usize> {
+        (self.stations.iter()).position(|s| s.mic.is_some() && s.mic == k.device_id)
+    }
+
+    /// Open the first unsaved take, `k`, from `path` (its take, or its own
+    /// sound) on the tab of the station that recorded it, else on the
+    /// bench on show; the ones still to look at go with it (#3532).
+    pub(super) fn open_kept(&mut self, k: &KeptSound, path: &Path) {
+        self.bench.keeping.kept.remove(0);
+        if let Some(s) = self.kept_station(k) {
+            let left = std::mem::take(&mut self.bench.keeping.kept);
+            self.show_station(s);
+            self.bench.keeping.kept = left;
+        }
+        self.bench.recording.input = Input::File;
+        self.bench.recording.file_path = path.display().to_string();
+        self.open_recording(path, true);
+    }
+
     /// What leads the notice of the unsaved take `k`: how many are left to
     /// look at, with more than one, and the station it was recorded on,
     /// by its microphone, with several stations (#3453).
     pub(super) fn kept_lead(&self, k: &KeptSound) -> String {
         let left = self.bench.keeping.kept.len();
         let station = (self.stations.len() > 1)
-            .then(|| (self.stations.iter()).position(|s| s.mic.is_some() && s.mic == k.device_id))
+            .then(|| self.kept_station(k))
             .flatten()
             .map(|i| self.station_title(i));
         match (left > 1, station) {

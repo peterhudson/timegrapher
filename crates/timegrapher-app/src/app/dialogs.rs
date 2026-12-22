@@ -955,10 +955,7 @@ impl TimegrapherApp {
                 .clicked();
         });
         if open {
-            self.bench.keeping.kept.remove(0);
-            self.bench.recording.input = Input::File;
-            self.bench.recording.file_path = k.dir.display().to_string();
-            self.open_recording(&k.dir, true);
+            self.open_kept(&k, &k.dir);
         } else if move_to {
             let title = format!("Move the Unsaved {} Into a Folder", k.what_title());
             let d = rfd::FileDialog::new().set_title(title);
@@ -1005,10 +1002,7 @@ impl TimegrapherApp {
                 .clicked();
         });
         if open {
-            self.bench.keeping.kept.remove(0);
-            self.bench.recording.input = Input::File;
-            self.bench.recording.file_path = to.display().to_string();
-            self.open_recording(to, true);
+            self.open_kept(k, to);
         } else if delete {
             self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
         } else if later {

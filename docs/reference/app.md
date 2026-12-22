@@ -3484,7 +3484,10 @@ size, and **Open** (analysed here with the calibre, escapement, lift angle, beat
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on
 to the next once one is answered, Later included; with several stations
-it says which one recorded it, "This one was recorded on Station 2." (#3453). When the
+it says which one recorded it, "This one was recorded on Station 2."
+(#3453), and **Open** and **Open Take** open it on that station's tab,
+where the message goes too; on the tab showing when no station has its
+microphone now (#3532). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
 copy, and not of all of it: each closed hour the take holds whole is deleted
