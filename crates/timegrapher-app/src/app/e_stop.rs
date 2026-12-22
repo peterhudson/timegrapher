@@ -54,7 +54,7 @@ pub(crate) const READING: &str = "Reading where it stopped…";
 /// Where a stand is that isn't plugged in, and what Resume does then.
 pub(crate) const NOT_CONNECTED: &str = "Not connected";
 pub(crate) const LET_GO: &str =
-    "It can't turn. Plug it in, or Resume to go on listening without it.";
+    "It can't turn. Plug it in, or click Resume to go on listening without it.";
 /// Set Up, on a row whose stand isn't known.
 pub(crate) const SET_UP: &str = "Set Up…";
 

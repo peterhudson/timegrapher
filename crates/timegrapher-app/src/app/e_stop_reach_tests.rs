@@ -362,7 +362,10 @@ fn the_pairing_screen_says_the_e_stop_stopped_it() {
     app.stations[2].stand = Some(sim_stand(3));
     press_esc(&mut app);
     let text = painted(&mut app);
-    assert!(text.contains("Held by E-STOP: click Not Now"), "{text}");
+    assert!(
+        text.contains("Held by E-STOP. To find pairs, click Not Now, then All Clear…"),
+        "{text}"
+    );
 }
 
 /// #3444: a held stand that isn't plugged in says so and can be let go,
@@ -377,6 +380,8 @@ fn a_stand_not_plugged_in_can_be_let_go() {
     press_esc(&mut app);
     let text = painted_text(&sheet(&mut app, Vec::new())).replace('\n', " ");
     assert!(text.contains(NOT_CONNECTED), "{text}");
+    let line = "It can't turn. Plug it in, or click Resume to go on listening without it.";
+    assert!(text.contains(line), "{text}");
     assert!(!text.contains(SET_UP), "{text}");
     let w = app.row_words(0).unwrap();
     assert!(!w.known && w.unplugged);

@@ -169,7 +169,7 @@ const NO_MIC: &str = "No free microphone to listen on. Plug one in, or stop a wa
 /// Under the question once the E-STOP stopped Find Pairs.
 const STOPPED: &str = "The E-STOP stopped Find Pairs. Nothing was paired.";
 /// Under the question while the E-STOP holds a stand.
-const HELD: &str = "Held by E-STOP: click Not Now, then All Clear…, before Find Pairs.";
+const HELD: &str = "Held by E-STOP. To find pairs, click Not Now, then All Clear…";
 
 impl TimegrapherApp {
     /// List the ports every [`LIST_EVERY_S`], and open the pairing screen

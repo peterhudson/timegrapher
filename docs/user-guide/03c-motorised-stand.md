@@ -253,8 +253,9 @@ station stops where it is and stays held. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
 red **All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
-its test goes on. A position held part way through measuring settles,
-then measures the time it had left, so it still gets its whole time.
+its test goes on. For a stand stopped part way through a turn, the app
+first asks again whether it matches its drawing. A position held part
+way through measuring settles, then measures the time it had left, so it still gets its whole time.
 In a test plan, a Cycle **for a time…** gets the held time back too. A
 time counted from Start Plan doesn't move: a Cycle **until hours after
 winding…** that falls due while held ends at All Clear, and a 24 Hours
@@ -266,7 +267,7 @@ A row can be ticked once the app has read back where its stand stopped:
 | --- | --- | --- |
 | **Reading where it stopped…** | The app is reading the stand's servos. | Wait a moment. |
 | **Not known** | The stand couldn't be read back. | Open **Set Up…** first. |
-| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or **Resume** to go on listening without it. |
+| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. |
 
 Esc also stops **Find Pairs**: the stand wiggling stops, no other stand
 moves, and nothing is paired. While any stand is held, Find Pairs, a
