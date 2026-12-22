@@ -235,6 +235,36 @@ fn takes_are_added_moved_kept_as_analysis_and_deleted() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// `keep-analysis-only` says the take's size now and before, with no word
+/// that it got smaller: a short take's analysis can be larger than the
+/// sound it replaces (#3046).
+#[test]
+fn keeping_the_analysis_gives_the_size_now_and_before() {
+    use timegrapher_core::library::{folder_bytes, size_text};
+    let base = scratch("keep-sizes");
+    ok(&base, &["watches", "new", "Pepsi"]);
+    let outside = base.join("2026-11-12 09.00 Dial Up");
+    take(&outside);
+    let doc = ok(
+        &base,
+        &["watches", "add-take", "Pepsi", outside.to_str().unwrap()],
+    );
+    let kept = PathBuf::from(doc["take"].as_str().unwrap());
+    let before = size_text(folder_bytes(&kept));
+    let out = run(
+        &base,
+        &["watches", "keep-analysis-only", kept.to_str().unwrap()],
+    );
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    let after = size_text(folder_bytes(&kept));
+    let words = format!(
+        "kept the analysis of {}: {after} (was {before})",
+        kept.display()
+    );
+    assert!(said.contains(&words), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn photos_are_added_and_deleted() {
     let base = scratch("photos");

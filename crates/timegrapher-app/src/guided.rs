@@ -553,6 +553,15 @@ pub struct Test {
     /// Core's note on each step's reading the stand moved during, by
     /// step (#3030: a reading is flagged when a servo moved more than 1°).
     stand_notes: Vec<(usize, String)>,
+    /// A position's measuring clock has passed 0, even if that time was
+    /// later given up (Pause, Measure Again, a Set Up that changed the
+    /// stand): the test has begun ([`Test::measured_any`], Hugh 211 on
+    /// #3386).
+    measured: bool,
+    /// [`Self::measured`] as this attempt at the position began: a
+    /// reading the stand refused takes back only its own attempt's time
+    /// (Hugh 211 on #3386).
+    measured_before: bool,
 }
 
 /// Where a finished test's figures come from (#1958): the take's sound as
@@ -618,6 +627,8 @@ impl Test {
             stand_checking: false,
             stand_fault: None,
             stand_notes: Vec::new(),
+            measured: false,
+            measured_before: false,
         }
     }
 
@@ -913,6 +924,9 @@ impl Test {
         if self.stand_moving && (self.start.is_none() || self.spans.len() > self.step) {
             return Phase::Moving;
         }
+        if self.start.is_none() {
+            self.measured_before = self.measured;
+        }
         let start = *self.start.get_or_insert(now);
         self.began.get_or_insert(start);
         if let Some(left) = self.settling_left(now) {
@@ -924,8 +938,11 @@ impl Test {
         }
         let (from, to) = self.window(start);
         if now < to {
-            return Phase::Measuring(now - from - self.held_in(from, now));
+            let measured = now - from - self.held_in(from, now);
+            self.measured |= measured > 0.0;
+            return Phase::Measuring(measured);
         }
+        self.measured = true;
         if self.spans.len() <= self.step {
             self.spans.push((self.position(), from, to));
         }
@@ -943,6 +960,15 @@ impl Test {
         self.forget_stand_notes(self.step);
         self.start = None;
         self.paused = Some(now);
+    }
+
+    /// The stand refused to start this position's reading at `now`: it is
+    /// paused, and this attempt's time was never a measurement, as no
+    /// reading started. Time measured before it, and given up, still
+    /// counts ([`Test::measured_any`], Hugh 211 on #3386).
+    pub fn reading_refused(&mut self, now: f64) {
+        self.pause(now);
+        self.measured = self.measured_before || !self.spans.is_empty();
     }
 
     /// Whether settling and measuring are paused, until Resume.
@@ -976,7 +1002,18 @@ impl Test {
         // Held stretches inside it are in this one now: owed once.
         self.held.retain(|&(a, _)| a < from);
         self.holding = Some(from);
+        // What it measured is given up: the attempt after the hold is a
+        // new one.
+        self.measured_before = self.measured;
         Some(from)
+    }
+
+    /// Whether any position's measuring clock has passed 0, even if that
+    /// time was given up since, leaving out a reading the stand refused
+    /// to start: only a test whose stand fails before then stopped before
+    /// it began (Hugh 211 on #3357 and #3386).
+    pub fn measured_any(&self) -> bool {
+        self.measured
     }
 
     /// Whether the E-STOP holds the test.
@@ -1026,6 +1063,7 @@ impl Test {
                 self.unused.push((p, now, self.kind.not_used()));
             }
             self.start = Some(now);
+            self.measured_before = self.measured;
         }
     }
 
@@ -1045,6 +1083,7 @@ impl Test {
         self.close_step(now, false);
         self.step += 1;
         self.start = Some(now);
+        self.measured_before = self.measured;
         self.next_or_none()
     }
 
@@ -1062,6 +1101,7 @@ impl Test {
         self.done.truncate(self.step);
         self.forget_stand_notes(self.step);
         self.start = Some(now);
+        self.measured_before = self.measured;
     }
 
     /// The stand's notes on steps `from` on go with their readings.
@@ -1141,6 +1181,7 @@ impl Test {
         self.saved_read = SavedRead::NotRead;
         self.paused = None;
         self.start = Some(now);
+        self.measured_before = self.measured;
         true
     }
 
