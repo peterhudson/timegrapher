@@ -78,13 +78,21 @@ fn sound_a_take_lost_is_not_stored_as_a_clock_error() {
     let lost = json!([{ "audio_s": 95.0, "gap_s": 0.01 }]);
     // One file, and a take of two with either of them given: the log and
     // the list run over the whole take. A WAV listed is the FLAC it was
-    // kept as, so its name alone is enough.
+    // kept as.
     for (name, files, given) in [
         ("one", vec!["a.wav"], "a.wav"),
         ("first", vec!["a.wav", "b.wav"], "a.wav"),
         ("second", vec!["a.wav", "b.wav"], "b.wav"),
+        ("kept", vec!["a.wav", "b.wav"], "a.flac"),
     ] {
         let t = Take::new(name, &files);
+        if given.ends_with(".flac") {
+            for f in &files {
+                let wav = t.0.join(f);
+                timegrapher_core::flac::encode_wav(&wav, &wav.with_extension("flac")).unwrap();
+                std::fs::remove_file(&wav).unwrap();
+            }
+        }
         t.session(json!({ "segments": files, "breaks": lost }));
         let out = t.measured_from(given);
         assert!(out.status.success(), "{name}: {}", stderr(&out));
