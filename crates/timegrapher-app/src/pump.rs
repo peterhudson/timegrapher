@@ -120,10 +120,68 @@ fn frame_log() -> bool {
     *ON.get_or_init(|| std::env::var_os("TIMEGRAPHER_FRAME_LOG").is_some())
 }
 
+/// Whether a thread waits for the app in [`lock`].
+static WANTED: AtomicBool = AtomicBool::new(false);
+
 /// The app, even if a panic on the other thread left the lock poisoned:
 /// the window should still show what was kept and let it be saved.
 pub(crate) fn lock(app: &Mutex<TimegrapherApp>) -> MutexGuard<'_, TimegrapherApp> {
-    app.lock().unwrap_or_else(|e| e.into_inner())
+    lock_saying(app, &WANTED)
+}
+
+/// `app`, with `wanted` set while this thread waits for it.
+fn lock_saying<'a, T>(app: &'a Mutex<T>, wanted: &AtomicBool) -> MutexGuard<'a, T> {
+    wanted.store(true, Ordering::SeqCst);
+    let a = app.lock().unwrap_or_else(|e| e.into_inner());
+    wanted.store(false, Ordering::SeqCst);
+    a
+}
+
+/// The listening thread's hold on the app, shared fairly with the window.
+/// With a backlog the thread wants the app again as soon as it lets it go,
+/// and the lock is not a queue: left to it, the window waited many turns,
+/// seconds at a time, and a listening that always gave way fell behind for
+/// good beside a slow window. So the listening keeps the app over as many
+/// turns as fit in the time the window last held it up, and lets it go
+/// after each when it was not held up.
+struct Turns<'a, T> {
+    app: &'a Mutex<T>,
+    wanted: &'a AtomicBool,
+    held: Option<MutexGuard<'a, T>>,
+    /// Until when the app is kept.
+    until: Instant,
+}
+
+impl<'a, T> Turns<'a, T> {
+    fn new(app: &'a Mutex<T>, wanted: &'a AtomicBool) -> Self {
+        Turns {
+            app,
+            wanted,
+            held: None,
+            until: Instant::now(),
+        }
+    }
+
+    /// The app for the next turn.
+    fn next(&mut self) -> &mut T {
+        if Instant::now() >= self.until {
+            self.end();
+        }
+        self.held.get_or_insert_with(|| {
+            let asked = Instant::now();
+            while self.wanted.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let a = self.app.lock().unwrap_or_else(|e| e.into_inner());
+            self.until = Instant::now() + asked.elapsed();
+            a
+        })
+    }
+
+    /// Let the app go.
+    fn end(&mut self) {
+        self.held = None;
+    }
 }
 
 fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
@@ -132,12 +190,11 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
     let mut behind = false;
     let mut awake = Awake::default();
     let mut soak = crate::soak::Soak::start();
+    let mut turns = Turns::new(app, &WANTED);
     while !stop.load(Ordering::Relaxed) {
         // Straight on while there is a backlog, letting the window in
-        // between; otherwise a short rest.
-        if behind {
-            std::thread::yield_now();
-        } else {
+        // between ([`Turns`]); otherwise a short rest.
+        if !behind {
             std::thread::sleep(EVERY);
         }
         let started = Instant::now();
@@ -148,20 +205,24 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
         // bench's at once (#3035).
         let mut taken = 0;
         let mut bench = 0;
-        while let Some(t) = lock(app).pump_bench(bench) {
+        while let Some(t) = turns.next().pump_bench(bench) {
             taken += t;
             bench += 1;
         }
         let (listening, heard, want_awake) = {
-            let mut a = lock(app);
+            let a = turns.next();
             a.awake_fault = fault;
             (a.any_running(), a.heard_s(), a.any_wants_awake())
         };
         awake.hold(want_awake);
-        if let Some(s) = soak.as_mut() {
+        if let Some(s) = soak.as_mut().filter(|s| s.due(Instant::now())) {
+            turns.end();
             s.tick(app, Instant::now());
         }
         behind = taken > 0 && started.elapsed() >= crate::app::PUMP_BUDGET;
+        if !behind {
+            turns.end();
+        }
         blocks += taken;
         if !listening {
             log_at = Instant::now();
@@ -217,5 +278,69 @@ impl eframe::App for Shell {
         crate::app::mac_menu::before_close();
         self.finish();
         self.app().on_exit(gl);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    const TURN: Duration = Duration::from_millis(20);
+
+    /// Runs `window` beside a listening thread with a backlog that never
+    /// ends, whose turns take [`TURN`] each: it is given the app, the flag
+    /// that says it waits and the turns so far.
+    fn beside_a_backlog(window: impl FnOnce(&Mutex<()>, &AtomicBool, &AtomicUsize)) {
+        let (app, wanted) = (Mutex::new(()), AtomicBool::new(false));
+        let (stop, turns) = (AtomicBool::new(false), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut ours = Turns::new(&app, &wanted);
+                while !stop.load(Ordering::SeqCst) {
+                    ours.next();
+                    turns.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(TURN);
+                }
+            });
+            window(&app, &wanted, &turns);
+            stop.store(true, Ordering::SeqCst);
+        });
+    }
+
+    /// With a backlog, the listening thread takes the app again as soon as
+    /// it lets it go. A window quick with it gets it after the turn under
+    /// way, not after the backlog.
+    #[test]
+    fn a_waiting_window_gets_the_app_after_the_turn_under_way() {
+        let mut most = 0;
+        beside_a_backlog(|app, wanted, turns| {
+            for _ in 0..10 {
+                std::thread::sleep(TURN * 3 / 2);
+                let asked = turns.load(Ordering::SeqCst);
+                drop(lock_saying(app, wanted));
+                most = most.max(turns.load(Ordering::SeqCst) - asked);
+            }
+        });
+        assert!(most <= 2, "the window waited {most} turns");
+    }
+
+    /// A slow window that wants the app all the time and holds it for ten
+    /// turns' length: the listening gets about as long after each, not a
+    /// turn or two, so no station falls behind for the window's sake.
+    #[test]
+    fn a_slow_window_leaves_the_listening_as_long_as_it_took() {
+        let mut had = 0;
+        beside_a_backlog(|app, wanted, turns| {
+            for _ in 0..5 {
+                let a = lock_saying(app, wanted);
+                std::thread::sleep(TURN * 10);
+                drop(a);
+                // The window paints the frame without the app.
+                std::thread::sleep(TURN / 4);
+            }
+            had = turns.load(Ordering::SeqCst);
+        });
+        assert!(had >= 20, "the listening had {had} turns in 4 waits");
     }
 }
