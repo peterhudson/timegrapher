@@ -1106,7 +1106,7 @@ fn the_tab_rows_arrows_stay_put_and_grey_at_its_ends() {
 fn opening_power_reserve_leaves_the_rows_as_they_were() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
-    for (w, h) in [(1280.0, 820.0), (800.0, 600.0)] {
+    for (w, h) in [(2560.0, 1440.0), (1280.0, 820.0), (800.0, 600.0)] {
         let mut app = TimegrapherApp::with_devices(mac_devices(), None);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h));
         let pass = |app: &mut TimegrapherApp| {
@@ -1179,13 +1179,21 @@ fn opening_power_reserve_leaves_the_rows_as_they_were() {
         for _ in 0..3 {
             pass(&mut app);
         }
-        let least = row(&app);
-        app.bench.test.reserve = Some(reserve::finished_run(3));
+        let run = reserve::finished_run(3);
+        let hours = &run.results.as_ref().unwrap().hours;
+        let need = reserve::run_h(hours, false, app.bench.panes_view.reserve_series);
+        app.bench.test.reserve = Some(run);
         app.reveal_pane(Pane::PowerReserve);
         for _ in 0..3 {
             pass(&mut app);
         }
-        assert!(row(&app) > least + 40.0, "{w}: {least} {}", row(&app));
+        // Its whole height, or all the Paper Strip's least leaves.
+        assert!(
+            row(&app) + 1.0 >= need || strip(&app) <= MIN_PANE_H + 1.0,
+            "{w}: {} for {need}, the strip {}",
+            row(&app),
+            strip(&app)
+        );
     }
 }
 
