@@ -784,3 +784,73 @@ fn each_stations_sparklines_are_its_own() {
     assert!((first - 60.0).abs() < 5.0, "{first}");
     assert!((second + 60.0).abs() < 5.0, "{second}");
 }
+
+/// A watch lifted off drops live's template; the charts' points are left as they were read, not
+/// worked out again over the whole take, which would hold the app for seconds on a long one.
+#[test]
+fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
+    let b = base("lifted");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    let c = SynthConfig {
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let watch = generate(&c, |_| 270.0, |_| 0.0).samples;
+    let mut r = timegrapher_core::synth::Rng::new(9);
+    let empty: Vec<f32> = (0..30 * 48000)
+        .map(|_| (r.normal() * 0.002) as f32)
+        .collect();
+    let mut at = 1.0;
+    let mut hear = |app: &mut TimegrapherApp, sound: &[f32]| {
+        for part in sound.chunks(9600) {
+            at += 0.2;
+            tx.send(Event::Audio(capture::Block {
+                samples: part.to_vec(),
+                at: std::time::UNIX_EPOCH + Duration::from_secs_f64(at),
+            }))
+            .unwrap();
+            app.pump_bench(0);
+        }
+    };
+    let seen = |app: &mut TimegrapherApp| {
+        app.with_bench(0, |a| a.bench.recording.rebuild_seen.switch_s)
+            .unwrap()
+    };
+    hear(&mut app, &watch);
+    // The first chunk is read again on a thread of its own, and takes over at a later push.
+    for part in watch.chunks(48000) {
+        if seen(&mut app).is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        hear(&mut app, part);
+    }
+    assert!(seen(&mut app).is_some(), "no template took over");
+    // A mark on the first point: a fresh read of the run would lose it.
+    app.with_bench(0, |a| a.bench.results.trend[0].t = -1.0);
+    hear(&mut app, &empty);
+    assert_eq!(seen(&mut app), None, "the beat was never lost");
+    let marked =
+        |app: &mut TimegrapherApp| app.with_bench(0, |a| a.bench.results.trend[0].t) == Some(-1.0);
+    assert!(marked(&mut app), "the whole run was read again");
+    // Put back, the watch is found again and its readings carry on after the ones kept.
+    hear(&mut app, &watch);
+    app.with_bench(0, |a| {
+        let (trend, live) = (&a.bench.results.trend, a.bench.recording.live.as_ref());
+        assert!(trend.windows(2).all(|w| w[0].t < w[1].t));
+        let last = trend.last().unwrap();
+        assert!(last.heard && last.t > live.unwrap().duration_s() - 1.0);
+        assert!((last.rate_s_per_day.unwrap() - 5.0).abs() < 1.0, "{last:?}");
+        assert!(
+            (last.amplitude_deg.unwrap() - 270.0).abs() < 5.0,
+            "{last:?}"
+        );
+    });
+    assert!(
+        marked(&mut app),
+        "the whole run was read again on its return"
+    );
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+}

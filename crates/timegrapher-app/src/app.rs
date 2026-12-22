@@ -1997,7 +1997,8 @@ impl TimegrapherApp {
         };
         live.follow_numbering(&mut rec.anchor, &mut rec.numbering_seen);
         let now = recording::RebuildSeen::of(live);
-        if now.switch_s != rec.rebuild_seen.switch_s {
+        // A template only dropped (the beat lost) leaves the points as they were read.
+        if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
             self.bench.results.bg.trend = None;
             self.bench.results.trend = live.trend(self.bench.take.average_s);
         }
