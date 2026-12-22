@@ -464,6 +464,10 @@ fn replay(
     read
 }
 
+#[path = "capture_as_mic.rs"]
+mod as_mic;
+pub use as_mic::{take_as_microphone, AsMic};
+
 #[path = "capture_port.rs"]
 mod port;
 pub(crate) use port::usb_port_path;
