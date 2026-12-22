@@ -1234,7 +1234,6 @@ fn a_long_take_still_draws_over_a_short_strip() {
     let amplitude = |pts: &[TrendPoint]| pts.iter().find_map(|p| p.amplitude_deg).unwrap();
     let before = amplitude(&pts);
     app.set_lift(app.bench.take.lift_deg + 10.0);
-    assert!(app.bench.results.strip_points.is_none());
     thin(&mut app);
     let (pts, _) = app.strip_trend(5.0, 40.0, app.bench.take.average_s);
     assert!(amplitude(&pts) != before, "amplitude {before} kept");
@@ -1304,6 +1303,136 @@ fn the_strips_own_readings_wait_for_a_whole_step_of_sound() {
         "stopped"
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A stopped take's charts are read again off the window's thread too: on
+/// a long one the read held every station for seconds (#3535). The old run
+/// stays, at its own Average Over, until the new one takes its place whole,
+/// and the status bar says so once that has taken half a second.
+#[test]
+fn a_stopped_takes_charts_are_read_again_in_the_background() {
+    let ctx = themed();
+    let bar = |app: &mut TimegrapherApp| -> Vec<String> {
+        let size = egui::vec2(1600.0, 60.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.status_bar(ui));
+        });
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        });
+        texts.collect()
+    };
+    let says = |app: &mut TimegrapherApp| bar(app).iter().any(|t| t == "Redrawing the charts…");
+    type Change = fn(&mut TimegrapherApp);
+    let changes: [(&str, Change); 4] = [
+        ("Average Over", |a| a.set_average(20.0)),
+        ("lift angle", |a| a.set_lift(48.0)),
+        ("position", |a| a.positions_moved(Position::CrownUp)),
+        ("mask", |a| a.set_masked(vec![(10.0, 15.0)])),
+    ];
+    for (what, change) in changes {
+        let mut app = synthetic(40.0, 20.0);
+        assert!(!app.running());
+        app.refresh_trend_shown(&ctx);
+        assert!(app.trend_current(), "{what}");
+        let (before, was) = (app.bench.results.trend.clone(), app.charted_average_s());
+        change(&mut app);
+        app.refresh_trend_shown(&ctx);
+        assert_eq!(app.bench.results.trend, before, "{what}: read here");
+        assert_eq!(app.charted_average_s(), was, "{what}");
+        // Drawn once first: loading the fonts takes its own time.
+        bar(&mut app);
+        let job = app.bench.results.bg.trend.as_mut().expect(what);
+        job.asked = Instant::now();
+        assert!(!says(&mut app), "{what}: said at once");
+        let job = app.bench.results.bg.trend.as_mut().expect(what);
+        job.asked -= Duration::from_millis(500);
+        assert!(says(&mut app), "{what}: not said");
+        let start = Instant::now();
+        while app.bench.results.bg.trend.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(60), "never read");
+            std::thread::sleep(Duration::from_millis(10));
+            app.refresh_trend_shown(&ctx);
+        }
+        assert!(!says(&mut app), "{what}: still said");
+        assert_eq!(app.charted_average_s(), app.bench.take.average_s, "{what}");
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let fresh = live.trend(app.bench.take.average_s);
+        assert_eq!(app.bench.results.trend, fresh, "{what}");
+        assert!(app.trend_current(), "{what}");
+    }
+}
+
+/// A run to be read again after a stop keeps the Average Over it was read
+/// at, so one changed before that read lands never names the old points;
+/// the stop's own read says nothing in the status bar (Norm on #3535).
+#[test]
+fn a_new_average_after_a_stop_never_names_the_old_points() {
+    let ctx = themed();
+    let mut app = synthetic(40.0, 20.0);
+    app.refresh_trend_shown(&ctx);
+    let was = app.charted_average_s();
+    app.read_run_again();
+    app.refresh_trend_shown(&ctx);
+    assert!(app.bench.results.bg.trend.is_some());
+    assert_eq!(app.charts_behind(), None);
+    app.set_average(2.0 * was);
+    app.refresh_trend_shown(&ctx);
+    assert_eq!(app.charted_average_s(), was);
+    assert_eq!(app.heard().average_s, was);
+    assert!(app.charts_behind().is_some());
+}
+
+/// Until the run at a new Average Over lands, everything read off the old
+/// one goes by the average it was read at: the strip's faint beats, the
+/// charts' scale and what they say with nothing to draw (Vernon on #3535).
+#[test]
+fn the_old_points_are_drawn_at_the_average_they_were_read_at() {
+    let ctx = themed();
+    let mut app = synthetic(40.0, 20.0);
+    let was = app.bench.take.average_s;
+    for p in &mut app.bench.results.trend {
+        p.heard = p.t >= 25.0;
+    }
+    let faint = app.strip_unheard();
+    assert_eq!(faint.len(), 1, "{faint:?}");
+    app.set_average(2.0 * was);
+    app.refresh_trend_shown(&ctx);
+    assert!(app.bench.results.bg.trend.is_some());
+    assert_eq!(app.strip_unheard(), faint);
+    let _ = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.charts_pane(ui));
+    });
+    let scaled = &app.bench.panes_view.chart_average_drawn;
+    assert!(!scaled.is_empty());
+    assert!(scaled.values().all(|&a| a == was), "{scaled:?}");
+
+    // No reading covers a whole minute of a 40 s take.
+    let mut app = synthetic(40.0, 20.0);
+    app.set_average(60.0);
+    app.refresh_trend();
+    let line = app.charts_waiting().expect("nothing to draw");
+    assert!(line.contains("whole 1 min Average Over"), "{line}");
+    app.set_average(10.0);
+    assert_eq!(app.charts_waiting(), Some(line));
+}
+
+/// Nothing drawn yet, the charts' first run is not drawn again: the status
+/// bar doesn't say so (Hugh on #3535).
+#[test]
+fn a_takes_first_run_is_not_said_to_be_drawn_again() {
+    let ctx = themed();
+    let mut app = synthetic(40.0, 20.0);
+    app.bench.results.trend.clear();
+    app.set_average(20.0);
+    app.refresh_trend_shown(&ctx);
+    assert!(app.bench.results.bg.trend.is_some());
+    assert_eq!(app.charts_behind(), None);
 }
 
 /// Listening, the charts' run is read again off the window's thread when

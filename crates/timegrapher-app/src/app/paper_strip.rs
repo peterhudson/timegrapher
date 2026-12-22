@@ -156,7 +156,7 @@ impl TimegrapherApp {
         match &self.bench.recording.live {
             Some(live) if !self.running() => unheard_spans(
                 &self.bench.results.trend,
-                self.bench.take.average_s,
+                self.charted_average_s(),
                 live.duration_s(),
             ),
             _ => Vec::new(),

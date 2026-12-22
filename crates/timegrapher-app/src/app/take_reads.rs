@@ -16,6 +16,7 @@ const FREE_TABLE_STEP_S: f64 = 1.0;
 /// A reading under way in the background, and what it is read from.
 pub(super) struct Job<K, T> {
     pub(super) key: K,
+    pub(super) asked: std::time::Instant,
     rx: std::sync::mpsc::Receiver<T>,
     /// Held while the reading is wanted: one let go before its turn is
     /// never read.
@@ -76,6 +77,7 @@ impl<K, T: Send + 'static> Job<K, T> {
         }
         Job {
             key,
+            asked: std::time::Instant::now(),
             rx,
             _wanted: wanted,
         }
@@ -729,6 +731,23 @@ impl TimegrapherApp {
         }
     }
 
+    /// How long the charts have been behind a change made by hand (a mask,
+    /// a position, the lift angle, Average Over), their old curves on show
+    /// until the new run is read. None for a clock measured while
+    /// listening, the run read again at a stop, or before the first run (Hugh 211 on #3535).
+    pub(super) fn charts_behind(&self) -> Option<std::time::Duration> {
+        let job = self.bench.results.bg.trend.as_ref()?;
+        let mut shown = self.bench.results.trend_key;
+        (shown.rev.clock, shown.rev.opens) = (job.key.rev.clock, job.key.rev.opens);
+        (shown != job.key && !self.bench.results.trend.is_empty()).then(|| job.asked.elapsed())
+    }
+
+    /// The Average Over the charts' run on show was read at: the one set,
+    /// but while a new run is being read.
+    pub(super) fn charted_average_s(&self) -> f64 {
+        f64::from_bits(self.bench.results.trend_key.average)
+    }
+
     /// The charts' run, read again from the engine just settled (#2210,
     /// Norm's ruling): each point pushed while listening carries the end of
     /// the newest finished read as a file, which a feed that caught up, or
@@ -738,7 +757,7 @@ impl TimegrapherApp {
     pub(super) fn read_run_again(&mut self) {
         if self.bench.recording.live.is_some() {
             self.bench.results.bg.trend = None;
-            self.bench.results.trend_key = TrendKey::unread();
+            self.bench.results.trend_key = self.bench.results.trend_key.unread();
         }
     }
 

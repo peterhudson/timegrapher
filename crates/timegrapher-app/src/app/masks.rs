@@ -346,7 +346,6 @@ impl TimegrapherApp {
         }
         self.mask_engine();
         self.bench.take.rev.breaks += 1;
-        self.refresh_trend();
     }
 
     /// The engine's masks: those by hand with each settling left out as a

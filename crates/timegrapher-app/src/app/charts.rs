@@ -64,7 +64,7 @@ impl TimegrapherApp {
         } else if self.cards_unheard().is_none() {
             // The cards read a watch, but a chart's reading needs a whole
             // Average Over of it, and none is yet (Walter on #2449).
-            let average = fields::duration(self.bench.take.average_s);
+            let average = fields::duration(self.charted_average_s());
             Some(if self.running() {
                 format!(
                     "No reading yet covers a whole {average} Average Over of the watch: the \
@@ -87,7 +87,7 @@ impl TimegrapherApp {
     fn charts_have_figures(&self) -> bool {
         // The colours don't matter here, only the points.
         let pal = &theme::LIGHT;
-        let average = self.bench.take.average_s;
+        let average = self.charted_average_s();
         steady::SERIES
             .into_iter()
             .zip(self.bench.panes_view.chart_series)
@@ -133,7 +133,7 @@ impl TimegrapherApp {
             Vec2::new(ui.available_width(), font.size + 6.0),
             egui::Sense::hover(),
         );
-        let average = self.bench.take.average_s;
+        let average = self.charted_average_s();
         // One time axis for every chart in the pane: the take's, from its
         // start to its end or now, not each chart's own first and last
         // reading, so their times line up (Hugh, #1252).

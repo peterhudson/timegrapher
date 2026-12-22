@@ -363,7 +363,7 @@ impl TimegrapherApp {
     pub(super) fn heard(&self) -> timegrapher_core::heard_read::Heard<'_> {
         timegrapher_core::heard_read::Heard {
             trend: &self.bench.results.trend,
-            average_s: self.bench.take.average_s,
+            average_s: self.charted_average_s(),
             end_s: self
                 .bench
                 .recording
