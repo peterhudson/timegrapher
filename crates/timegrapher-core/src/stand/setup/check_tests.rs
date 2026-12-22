@@ -470,6 +470,25 @@ fn a_twin_is_on_the_same_bus_ids_only() {
     assert_eq!(s.twin(), Some(near));
 }
 
+/// #3445: a stand with Which Motor's answers of its own has no twin, set
+/// up all the way or not, so opening Set Up on it copies nothing over its
+/// motors and limits.
+#[test]
+fn a_stand_with_its_own_answers_has_no_twin() {
+    let p = scratch("twin-own");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    let near = other_stand(&p);
+    assert_eq!(s.twin(), Some(near), "new: copied");
+    let answer = |bus_id, saw| Answer {
+        bus_id,
+        way: 1,
+        saw,
+    };
+    s.keep_motors([answer(LOW, Saw::ClampToward), answer(HIGH, Saw::Clockwise)])
+        .unwrap();
+    assert_eq!(s.twin(), None, "its own answers, not yet matched");
+}
+
 #[test]
 fn copy_from_another_stand_keeps_match_and_try_it() {
     let p = scratch("copy");

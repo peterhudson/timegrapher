@@ -693,6 +693,9 @@ impl TimegrapherApp {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
+        // Set Up moves the stand: not known where until it finishes, or
+        // turns back (#3449).
+        self.stand_motion(&id).set_lost(true);
         // A test's own stands: Set Up opens no controller of its own.
         #[cfg(test)]
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
@@ -809,6 +812,7 @@ impl TimegrapherApp {
         // Finished, Set Up closes, back where it was opened from: the
         // station card says the stand is set up (#3310).
         let finished = s.finished.take().zip(s.id.clone());
+        let taught = s.differently;
         close |= finished.is_some();
         // Closed while teaching, the stand is kept as being taught, so not
         // set up, though it was before (Walter 189).
@@ -822,6 +826,10 @@ impl TimegrapherApp {
         }
         if let Some((missed, id)) = finished {
             self.stand_set_up(&id, true);
+            // A taught stand ends where its limits' middles are.
+            if !taught {
+                self.card_at_set_up_end(&id);
+            }
             if !missed.is_empty() {
                 self.stands.missed.insert(id, missed);
             }

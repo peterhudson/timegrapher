@@ -225,6 +225,9 @@ impl Pose {
     }
 }
 
+/// Where Finish leaves the stand: the rest pose, 6 Down.
+pub const FINISHED_AT: crate::session::Position = REST;
+
 /// The rest pose Match asks the stand to match.
 pub fn rest_pose() -> Pose {
     let a = ways(REST)[0];

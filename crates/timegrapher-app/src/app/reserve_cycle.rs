@@ -369,6 +369,7 @@ impl TimegrapherApp {
                 .join(" "),
             id.detail()
         ));
+        self.bench_before_at(self.card_has_watch_at());
         self.card_turn_stops();
         let motion = self.stand_motion(&id);
         let mut stand = self.open_test_stand(id, motion);
@@ -412,7 +413,12 @@ impl TimegrapherApp {
         };
         match rs.stand.as_mut().and_then(|s| s.answer()) {
             None => {}
-            Some(Ok(())) => self.reserve_turned(now),
+            Some(Ok(())) => {
+                self.reserve_turned(now);
+                if let Some(p) = self.reserve_cycle_here() {
+                    self.bench_before_at(p);
+                }
+            }
             Some(Err(why)) => self.reserve_turn_failed(&why, now),
         }
         (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())

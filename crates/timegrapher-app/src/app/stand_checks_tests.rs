@@ -148,6 +148,51 @@ fn yes_closes_set_up_and_the_card_says_set_up_and_what_its_limits_miss() {
     assert_eq!(set_up, [true, false]);
 }
 
+/// #3449: Yes, the Same Way leaves the stand at 6 down, so the card says
+/// so; a taught stand ends in no named position, and Set Up closed
+/// before it finishes leaves the card alone.
+#[test]
+fn finishing_set_up_puts_the_card_at_6_down_unless_taught() {
+    let ctx = themed();
+    for (finished, taught, at) in [
+        (true, false, crate::app::Position::CrownRight),
+        (true, true, crate::app::Position::DialUp),
+        (false, false, crate::app::Position::DialUp),
+    ] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.station_mut().stand = Some(sim_stand(1));
+        let (mut s, _asked, answer) = at_match();
+        s.id = Some(sim_stand(1));
+        s.step = Step::TryIt(3);
+        s.differently = taught;
+        if finished {
+            answer.send(Answer::Finished(Ok(Vec::new()))).unwrap();
+        }
+        app.stands.setup = Some(s);
+        let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+        assert_eq!(app.stands.setup.is_none(), finished);
+        assert_eq!(
+            app.shown_position(),
+            at,
+            "finished {finished}, taught {taught}"
+        );
+        let known = !app.stand_motion(&sim_stand(1)).lost();
+        assert_eq!(known, finished && !taught);
+    }
+}
+
+/// Set Up moves the stand, so from its opening the app doesn't know where
+/// the stand is, until it finishes or turns back (#3449).
+#[test]
+fn a_stand_in_set_up_is_not_known() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    app.stand_motion(&sim_stand(1)).set_lost(false);
+    app.open_set_up(&ctx, 0, false);
+    assert!(app.stand_motion(&sim_stand(1)).lost());
+}
+
 /// The Stand pane's pose, kept from before Set Up ("Not known until Set
 /// Up"), is read again once Set Up finishes, not kept until the position
 /// changes (Norm 248 on #3290).

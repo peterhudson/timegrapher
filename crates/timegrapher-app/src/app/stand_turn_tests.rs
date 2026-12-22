@@ -1140,3 +1140,114 @@ fn a_refused_reading_start_leaves_the_stand_not_known() {
     assert_eq!(app.position_sub_line(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A bench whose stand, known to be at Crown Left, turns as `open` says;
+/// its input held opening until [`begun`].
+fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
+    let log = Log::default();
+    open(&log);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id: StandId = serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(id.clone());
+    app.stand_motion(&id).set_lost(false);
+    app.set_position(Position::CrownLeft);
+    app.new_take(kind, false);
+    assert_eq!(app.ready_test(), Some(kind));
+    (app, log)
+}
+
+/// Start Test on [`ready`]'s bench, its input opened.
+fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
+    use crate::app::recording::opening::HOLD_OPEN;
+    let dir = std::env::temp_dir().join(format!("otg-stand-ready-{tag}-{}", std::process::id()));
+    HOLD_OPEN.with(|h| h.set(true));
+    app.start_ready_test();
+    HOLD_OPEN.with(|h| h.set(false));
+    let (c, input) = crate::app::tests::quiet_input(&dir);
+    app.opened_with(c);
+    assert!(app.running(), "{:?}", app.message);
+    Gone { _input: input, dir }
+}
+
+/// #3446: New Test turns no stand, so the card goes on saying where the
+/// stand is until Start Test turns it to the test's first position.
+#[test]
+fn new_test_leaves_the_card_where_the_stand_is() {
+    for (kind, first) in [
+        (NewTake::Positions, guided::ORDER[0]),
+        (NewTake::Poise, guided::POISE_ORDER[0]),
+    ] {
+        let (mut app, log) = ready(kind, open_fakes);
+        assert_eq!(app.shown_position(), Position::CrownLeft, "{kind:?}");
+        let _gone = begun(&mut app, "new-test");
+        assert_eq!(app.shown_position(), first, "{kind:?}: turned to");
+        follow_until(&mut app, 1.0, |a| !moving(a));
+        assert_eq!(
+            *log.lock().unwrap(),
+            [format!("turn {}", first.core().code())]
+        );
+        app.bench.test.stand = None;
+    }
+}
+
+/// A position picked on the card with a test set up turned the stand:
+/// Cancel Test leaves the card there (#3447).
+#[test]
+fn cancel_test_leaves_the_card_where_a_pick_turned_the_stand() {
+    let (mut app, _log) = ready(NewTake::Positions, open_fakes);
+    app.bench.take.position = Position::CrownUp;
+    app.leave_ready_test();
+    assert_eq!(app.shown_position(), Position::CrownUp);
+}
+
+/// #3447: a test's take thrown away moves no stand, so the card stays at
+/// the last position the stand got to, not where it was before New Test;
+/// a stand that got nowhere leaves the card where it was.
+#[test]
+fn throw_away_leaves_the_card_where_the_stand_is() {
+    let throw = |app: &mut TimegrapherApp| {
+        app.pause();
+        app.new_session();
+        app.shown_position()
+    };
+    // At the first position.
+    let (mut app, _log) = ready(NewTake::Positions, open_fakes);
+    let _gone = begun(&mut app, "first");
+    follow_until(&mut app, 1.0, |a| !moving(a));
+    assert_eq!(throw(&mut app), guided::ORDER[0]);
+    // On at the second.
+    let (mut app, _log) = ready(NewTake::Positions, open_fakes);
+    let _gone = begun(&mut app, "second");
+    let t = app.bench.test.guided.take().unwrap();
+    app.bench.test.guided = Some(t.timed(0.5, 2.0));
+    run_through(&mut app, 1);
+    follow_until(&mut app, 103.0, |a| test_of(a).step == 1);
+    assert_eq!(throw(&mut app), guided::ORDER[1]);
+    // It couldn't turn: never at the first, so back at Crown Left.
+    let (mut app, _log) = ready(NewTake::Positions, |l| {
+        open_fakes_failing_at(l, guided::ORDER[0].core())
+    });
+    let _gone = begun(&mut app, "failed");
+    follow_until(&mut app, 1.0, |a| a.bench.test.guided.is_none());
+    assert_eq!(app.shown_position(), Position::CrownLeft);
+}
+
+/// The same for a Power Reserve Test the stand turns through positions:
+/// thrown away, the card stays where the stand last held the watch.
+#[test]
+fn a_reserve_cycle_thrown_away_leaves_the_card_where_the_stand_is() {
+    use timegrapher_core::plan::RunDownPositions;
+    let (mut app, _log) = ready(NewTake::PowerReserve, open_fakes);
+    app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    let _gone = begun(&mut app, "reserve");
+    let began = Instant::now();
+    while app.reserve_stand_follow(1.0) {
+        assert!(began.elapsed() < Duration::from_secs(5), "never there");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let first = Position::of_core(StandPosition::ALL[0]).unwrap();
+    assert_ne!(first, Position::CrownLeft);
+    app.pause();
+    app.new_session();
+    assert_eq!(app.shown_position(), first);
+}

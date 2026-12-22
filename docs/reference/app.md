@@ -182,8 +182,8 @@ takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
 position (#3265). A turn the stand can't make says why on the status bar and
-stops listening; not listening, the card goes back to where the watch
-last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
+stops listening, and the card, and so the next take, goes back to where
+the watch last was, the status bar naming it (#3448). While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
 The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
@@ -1031,10 +1031,11 @@ Dial Down, Crown Down, Crown Left, Crown Up, Crown Right. Its toolbar
 has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
 listening stops once asked): the pane shows, the Position card reads Dial
-Up, where the test begins, and the status bar says "Positions Test ·
+Up, where the test begins (with a stand on the station it goes on saying
+where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
+Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1315,9 +1316,11 @@ eight upright stops, 45° apart, from 9H at the top: 9H, 7H30, 6H, 4H30,
 3H, 1H30, 12H and 10H30, turned the same way round as the Positions Test.
 **New Test** in its toolbar, or **Dynamic Poise Test** under New Take in
 the Watches view, sets it up at 9H and turns the Current Position card to
-10, where it stays until switched back; Start Test on the Listen card
+10, where it stays until switched back (with a stand on the station the
+card's position stays where the stand is until Start Test); Start Test on the Listen card
 starts it. Cancel Test, or the test's take thrown away, puts the card
-back to the position and the 6 or 10 it had before New Test. The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
+back to the position and the 6 or 10 it had before New Test; with a stand,
+to the position the stand has the watch in now (#3447). The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
 lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own,
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
@@ -2825,8 +2828,8 @@ then moves, with only its role's two pictures. Under them, **Nothing
 Moved** (says to check the controller cable, the tilt cable and the
 controller's power), **Move It Again**,
 and the link **My stand is built differently**, which leads to Teach
-after Which Motor. A stand on the same bus IDs as one already set up
-starts at Match with its motors copied, naming the station whose stand
+after Which Motor. A stand with no answers of its own yet, on the same
+bus IDs as one already set up, starts at Match with its motors copied, naming the station whose stand
 it is ("Motors copied from Station 2.")
 and **Ask me instead** to go back to Which Motor. **Match** draws the
 reference stand at 6 Down (in the user's Position Names setting), to scale
@@ -2868,6 +2871,8 @@ row; **No** turns the
 servos' torque off and goes back to Which Motor. Each servo's limits
 span less than a full turn, leaving a gap of at least 10°
 (`MIN_GAP_DEG`), because the app reads one turn of the encoder.
+Yes leaves the stand at 6 Down, so unless the station listens (then it
+turns back) the Current Position card takes 6 Down (#3449).
 **Teach**, for a stand built differently: jog rows (**−** and **+** by
 the angle the rows show, held to keep moving); a row per position (the
 ten, in the user's Position Names setting), each **Saved** with both

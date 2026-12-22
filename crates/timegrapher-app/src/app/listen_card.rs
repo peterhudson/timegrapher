@@ -1264,9 +1264,14 @@ impl TimegrapherApp {
         // Start Test is on the Listen card, in the readings: shown, so the
         // test set up can be started without the View menu (#2383).
         self.bench.panes_view.show_readings = true;
+        // Where the test begins: the watch is put there by hand now. A
+        // stand turns it there at Start Test, so until then the card and
+        // the Stand pane say where it is (#3446).
+        let by_hand = self.station().stand.is_none();
         if kind == NewTake::Positions {
-            // Where the test begins.
-            self.set_position(guided::ORDER[0]);
+            if by_hand {
+                self.set_position(guided::ORDER[0]);
+            }
             self.bench.test.guided_earlier_for = None;
             self.find_full_wind();
             self.reveal_pane(Pane::PositionsTest);
@@ -1274,7 +1279,9 @@ impl TimegrapherApp {
             // The card shows the eight with its buttons for them (Hugh's
             // spec): at 10 from here on, until switched back.
             self.bench.test.ten_positions = true;
-            self.set_position(guided::POISE_ORDER[0]);
+            if by_hand {
+                self.set_position(guided::POISE_ORDER[0]);
+            }
             self.reveal_pane(Pane::DynamicPoise);
         } else if kind == NewTake::Complication {
             // In the position the card shows: set it there first.
@@ -1294,8 +1301,12 @@ impl TimegrapherApp {
     /// picked or loaded for it goes too, so it isn't shown on the Bench
     /// after.
     pub(super) fn leave_ready_test(&mut self) {
-        // Set up only, never begun: the card goes back as it was.
+        // Set up only, never begun: the card goes back as it was. With a
+        // stand it was never moved for the test, only picked since.
         if self.ready_test().is_some() {
+            if self.station().stand.is_some() {
+                self.bench_before_at(self.bench.take.position);
+            }
             self.bench_back(false);
         }
         self.bench.test.test_ready = None;

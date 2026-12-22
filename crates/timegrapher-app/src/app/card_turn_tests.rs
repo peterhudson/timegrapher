@@ -231,16 +231,19 @@ fn a_turn_the_stand_cant_make_stops_listening() {
     follow_until_let_go(&mut app, Some(now));
     assert!(!app.running(), "listening stopped");
     assert_eq!(app.bench.take.masked, [(click, now)], "the turn masked");
-    // The take stopped: the card stays at the pick, with no "back at"
-    // (Hugh 197, Vernon 339 on #3237).
+    // The stopped take keeps the pick; the card, and the next take, go
+    // back to where the watch was, and say so (#3448).
     assert_eq!(app.bench.take.position, Position::CrownDown);
+    assert_eq!(app.shown_position(), Position::DialUp);
     let (said, error) = app.message.clone().unwrap();
     assert!(error);
     assert!(
         said.starts_with("The stand couldn't turn the watch: "),
         "{said}"
     );
-    assert!(!said.contains("The card is back"), "{said}");
+    assert!(said.ends_with(". The card is back at Dial Up."), "{said}");
+    app.take_setup();
+    assert_eq!(app.bench.take.position, Position::DialUp, "the next take's");
 }
 
 /// The turning line goes once the stand is there only if it is still the
@@ -974,4 +977,47 @@ fn all_clear_says_the_stop_button_stopped_it() {
          until it's resumed. Untick any stand to keep it held."
     );
     assert!(shown.contains(&want), "{shown}");
+}
+
+/// #3449: Set Up finished leaves the stand at 6 down, so the card takes
+/// that and the stand is known, on every bench of its station; a take
+/// stopped before keeps its own position, the next one having the
+/// stand's; one opened over the microphone's keeps its own too.
+#[test]
+fn set_up_finished_puts_the_card_at_6_down() {
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.stand_motion(&id).set_lost(true);
+    assert_eq!(app.bench.take.position, Position::DialUp);
+    app.card_at_set_up_end(&id);
+    assert_eq!(app.shown_position(), Position::CrownRight);
+    assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Held));
+
+    let (mut app, _gone) = listening("set-up-end");
+    let was = app.bench.take.position;
+    app.card_at_set_up_end(&id);
+    assert_eq!(app.shown_position(), was, "listening: it turns back");
+    app.stop_listening();
+    app.card_at_set_up_end(&id);
+    assert_eq!(app.shown_position(), Position::CrownRight);
+    assert_eq!(app.bench.take.position, was, "the stopped take's");
+
+    let mut app = idle();
+    app.bench.take.mic_setup = Some(app.watch_setup());
+    app.card_at_set_up_end(&id);
+    assert_eq!(
+        app.bench.take.position,
+        Position::DialUp,
+        "the opened take's"
+    );
+    let kept = app.bench.take.mic_setup.as_ref().map(|s| s.position);
+    assert_eq!(kept, Some(Position::CrownRight), "the next take's");
+
+    // Another stand's Set Up is nothing to this station's card.
+    let other: StandId =
+        serde_json::from_str(r#"{"controller":{"sim":2},"bus_ids":[1,2]}"#).unwrap();
+    let mut app = idle();
+    app.card_at_set_up_end(&other);
+    assert_eq!(app.shown_position(), Position::DialUp);
 }

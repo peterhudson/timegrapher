@@ -87,7 +87,8 @@ With a motorised stand picked and set up for the station
 you press nothing between positions.
 
 1. Put the watch in the clamp, then **New Test** and **Start Test** as
-   above.
+   above. The Current Position card says where the stand is until **Start
+   Test** turns it.
 2. The first time the stand moves since the app opened, or since it
    lost track of the stand, the app draws the stand where its servos
    are and asks whether it matches. Check the three things it lists,

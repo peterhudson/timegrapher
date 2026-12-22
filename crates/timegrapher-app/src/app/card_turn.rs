@@ -15,13 +15,13 @@
 //! the stand is there, the settling since the pick is held open however
 //! short the Settle, so the live readings leave the turn out as it goes.
 //! The mask and the settle are kept in the take, so an opened take cuts
-//! where the live one did. A turn that fails stops listening: what is
-//! heard after it names no position, and one that fails while not
-//! listening puts the card back to where the watch last was known to be
-//! (Walter 232 on #3237).
+//! where the live one did. A turn that fails stops listening, as what is
+//! heard after it names no position, and puts the card back to where the
+//! watch last was known to be (Walter 232 on #3237, #3448).
 
 use super::*;
 use timegrapher_core::plan::words;
+use timegrapher_core::stand::{pairing::StandId, setup};
 
 /// The card's stand turning the watch: the positions asked and not yet
 /// arrived, in turn, where the watch was last known to be (before the
@@ -82,6 +82,36 @@ impl TimegrapherApp {
             let p = self.shown_position();
             self.card_turn_to(p, p);
         }
+    }
+
+    /// Set Up finished on stand `id`, which it leaves at 6 down: the card
+    /// of each bench on its station takes that, and the stand is known
+    /// (#3449). Not while one listens: the stand turns back to its card
+    /// ([`Self::card_turns_back`]). With a take opened over the
+    /// microphone's, the next take's position is the one set aside.
+    pub(super) fn card_at_set_up_end(&mut self, id: &StandId) {
+        let Some(rest) = Position::of_core(setup::FINISHED_AT) else {
+            return;
+        };
+        for i in 0..self.bench_count() {
+            self.with_bench(i, |a| {
+                if a.bench.take_only || a.station().stand.as_ref() != Some(id) || a.running() {
+                    return;
+                }
+                a.stand_motion(id).set_lost(false);
+                match a.bench.take.mic_setup.as_mut() {
+                    Some(s) => s.position = rest,
+                    None => a.card_takes(rest),
+                }
+            });
+        }
+    }
+
+    /// Where the card has the watch: the position it names, or, its stand
+    /// turning, where the turn began.
+    pub(super) fn card_has_watch_at(&self) -> Position {
+        let turning = self.bench.test.card_turn.as_ref();
+        turning.map_or(self.bench.take.position, CardTurn::at)
     }
 
     /// The station's stand turns the watch to `p`, the card at `p` now and
@@ -168,9 +198,9 @@ impl TimegrapherApp {
 
     /// Take in the card's stand's answers, each frame: the watch settles
     /// again from each arrival; once at the last, the stand is let go and
-    /// its turning line goes. A turn that fails says why and stops
-    /// listening, or, not listening, puts the card back to where the
-    /// watch was last known to be.
+    /// its turning line goes. A turn that fails says why, stops
+    /// listening, and puts the card back to where the watch was last known
+    /// to be.
     pub(super) fn follow_card_turn(&mut self) {
         self.follow_card_turn_at(self.heard_now());
     }
@@ -233,11 +263,10 @@ impl TimegrapherApp {
                     self.mask_turn(from, now);
                     if self.running() {
                         self.stop_listening();
-                        return self.error(reserve_cycle::couldnt_turn(&why));
                     }
-                    // No take runs: the card names where the watch last
-                    // was, not where it never got to, and says so (Hugh
-                    // 197 on #3237).
+                    // The card, and the next take, name where the watch
+                    // last was, not where it never got to, and say so
+                    // (Hugh 197 on #3237, #3448).
                     self.card_takes(at);
                     let back = words::card_back(at.name_in(self.position_names));
                     return self.error(format!("{} {back}", reserve_cycle::couldnt_turn(&why)));

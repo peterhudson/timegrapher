@@ -1021,7 +1021,10 @@ impl TimegrapherApp {
                 }
             }
             Answer::Ended(_, None) => {}
-            Answer::Arrived => self.stand_arrived(now),
+            Answer::Arrived => {
+                self.stand_arrived(now);
+                self.bench_before_at(self.bench.take.position);
+            }
             Answer::Failed(why) if held => self.stand_failed(why),
             Answer::NotStarted(why) if held => self.stand_not_at_position(why, now),
             Answer::Failed(_) | Answer::NotStarted(_) | Answer::Confirm(_) | Answer::Held(_) => {}
