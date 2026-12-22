@@ -141,12 +141,12 @@ impl TimegrapherApp {
     }
 
     /// The Power Reserve pane's caption while a run-down is open: core's
-    /// reading line until it is read, then its caption.
+    /// reading line until it is read, then its caption over its hours.
     pub(super) fn run_down_caption(&mut self) -> Option<&str> {
         self.run_down_shown();
         match self.bench.test.run_down.as_ref()? {
             RunDownView::Reading(r) => Some(&r.line),
-            RunDownView::Shown(s) => Some(&s.read.caption),
+            RunDownView::Shown(s) => Some(&s.read.hours_caption),
         }
     }
 

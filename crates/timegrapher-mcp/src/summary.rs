@@ -276,7 +276,7 @@ fn power_reserve(p: &Value) -> Option<String> {
     // a plan Cycle's from the plan's full wind (#3272). As core words it,
     // a long take's run is never a power reserve, and a run no beat ended
     // names when its last beat was heard (#1895).
-    let r: timegrapher_core::power_reserve::Results = serde_json::from_value(p.clone()).ok()?;
+    let r = timegrapher_core::power_reserve::Results::from_json(&p.to_string()).ok()?;
     let mut s = r.sentence(&position_name(&r.position));
     let pauses = r.pauses.len() as u64;
     if pauses > 0 {
@@ -295,6 +295,9 @@ fn power_reserve(p: &Value) -> Option<String> {
             " Measured hour by hour: {} in `hours`.",
             count(hours, "hour", "hours")
         );
+    }
+    if let Some(w) = r.hours_words() {
+        s += &format!(" {w}");
     }
     Some(s)
 }
@@ -941,6 +944,19 @@ mod tests {
         assert!(lead(&cycled)
             .unwrap()
             .starts_with("Power reserve 41 h 12 min in Dial Up (DU). Stopped by hand"));
+        // Through two positions, its hours are the mean of them; those
+        // kept before they were are left out, and that is said (#3430).
+        let mut turned = doc.clone();
+        turned["power_reserve"]["cycle"] = json!({
+            "positions": ["DU", "DD"], "settle_s": 20.0, "each_s": 60.0,
+            "visits": [], "pause_positions": [null], "stopped_in": null,
+        });
+        let s = lead(&turned).unwrap();
+        assert!(s.contains(timegrapher_core::power_reserve::rounds::OLD_HOURS));
+        assert!(!s.contains("Measured hour by hour"), "{s}");
+        turned["power_reserve"]["hours_read"] = json!("whole_rounds");
+        let s = lead(&turned).unwrap();
+        assert!(s.contains("3 hours in `hours`. Each hour is the mean of 2 positions"));
         let mut plain = doc.clone();
         plain.as_object_mut().unwrap().remove("power_reserve");
         assert!(lead(&plain).unwrap().starts_with("Readings by position:"));

@@ -477,6 +477,11 @@ opens it on its run. The `--json` document
 adds `power_reserve` with the same contents. `session FOLDER --json` gives
 it too, as `power_reserve`, whenever the folder holds `power-reserve.json`
 (the app's Power Reserve takes do), and leaves the key out otherwise.
+A run turned through several positions (its `cycle`) has `hours_read`
+`whole_rounds`: each of its `hours[]` is the mean of its positions over
+whole rounds, null in an hour with none ([app.md](app.md), Power Reserve). One kept before that has its
+hours read again from the take, never written into it; where they can't be,
+`hours` is empty and `hours_read` is left out, and the text says so.
 
 `--stop-file PATH` ends the recording early once PATH exists, as the
 app's Stop does: another program creates the file (any content) to stop

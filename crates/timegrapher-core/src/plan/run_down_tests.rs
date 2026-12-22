@@ -86,6 +86,7 @@ fn take(
         visits,
         wind_h: None,
         hours: Vec::new(),
+        mean_over: None,
         first_beat_h: 0.0,
         reserve_s: None,
     }

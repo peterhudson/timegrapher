@@ -1337,18 +1337,12 @@ fn take_folder(paths: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// The Power Reserve Test's results in the session folder `base`, if it
-/// holds them; an unreadable file is an error, not left out.
-fn power_reserve_of(
-    base: &Path,
-) -> Result<Option<timegrapher_core::power_reserve::Results>, String> {
-    use timegrapher_core::power_reserve::{Results, FILE};
-    match fs::read_to_string(base.join(FILE)) {
-        Ok(t) => Results::from_json(&t)
-            .map(Some)
-            .map_err(|e| format!("{}: {e}", base.join(FILE).display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", base.join(FILE).display())),
-    }
+/// holds them, hours kept before they were read over whole rounds read
+/// again from the take (core [`power_reserve::read_whole`]); an unreadable
+/// file is an error, not left out.
+fn power_reserve_of(base: &Path) -> Result<Option<power_reserve::Results>, String> {
+    power_reserve::read_whole(base)
+        .map_err(|e| format!("{}: {e}", base.join(power_reserve::FILE).display()))
 }
 
 /// The plain-text reports the session's readings make (core
@@ -1618,6 +1612,9 @@ fn print_watch(s: &Session) {
     );
     if let Some(p) = &s.power_reserve {
         println!("{}", p.sentence(&p.position));
+        if let Some(w) = p.hours_words() {
+            println!("{w}");
+        }
     }
 }
 

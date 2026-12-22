@@ -367,7 +367,10 @@ impl<'a> Cuts<'a> {
 
     /// Whether audio second `t` falls in a masked stretch, ends included.
     pub fn is_masked(&self, t: f64) -> bool {
-        crate::session::in_mask(&self.masked, t)
+        // Cleaned: in order and joined, so the first to end at or after
+        // `t` is the only one that can hold it.
+        let at = self.masked.partition_point(|m| m.1 < t);
+        self.masked.get(at).is_some_and(|m| m.0 <= t)
     }
 
     /// The beats a reading may use: those outside every masked stretch,

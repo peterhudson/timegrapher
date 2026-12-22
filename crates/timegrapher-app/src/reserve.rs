@@ -80,6 +80,10 @@ pub struct Test {
     pub results: Option<Results>,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
+    /// How many of those hours no later round can change, for a run
+    /// turned through several positions
+    /// ([`power_reserve::rounds::Rounds::settled`]).
+    pub settled: Option<u32>,
     /// The take it was saved as.
     pub saved: Option<PathBuf>,
     /// Its take is being written.
@@ -130,6 +134,7 @@ impl Test {
             ending: None,
             results: None,
             so_far: Vec::new(),
+            settled: None,
             saved: None,
             saving: false,
             unwritten: None,
@@ -196,6 +201,22 @@ impl Test {
             c.keep(r);
         }
         self.results.as_ref()
+    }
+
+    /// How many of its hours so far are kept, the rest measured again:
+    /// those settled, or in one position the whole ones.
+    pub fn settled_hours(&self) -> u32 {
+        let whole = || self.so_far.iter().take_while(|h| h.whole()).count() as u32;
+        self.settled.unwrap_or_else(whole)
+    }
+
+    /// How many positions each of its hours is the mean of; none for a
+    /// run in one position.
+    fn mean_over(&self) -> Option<usize> {
+        match &self.results {
+            Some(r) => r.mean_over(),
+            None => self.cycle.as_ref()?.several(),
+        }
     }
 
     /// Seconds from the first beat heard to now, or to the last beat once
@@ -274,6 +295,9 @@ pub fn pane_first(
         |ui| {
             if !hours.is_empty() {
                 hour_area(ui, hours, t.running(), shown, None);
+            } else if t.results.as_ref().is_some_and(Results::hours_left_out) {
+                let words = RichText::new(power_reserve::rounds::OLD_HOURS);
+                ui.add(egui::Label::new(words.color(pal.text_secondary)).wrap());
             }
         },
     );
@@ -300,8 +324,16 @@ pub fn run_down_pane(
 
 /// The run's title line (#1528): while it runs, the run so far and how
 /// the beats stand ("4 h 12 min · Running"); once it ends, core's
-/// [`power_reserve::title`] ("Ran 9 h 46 min · No beat heard").
+/// [`power_reserve::title`] ("Ran 9 h 46 min · No beat heard"). Either
+/// says what the hours under it are the mean of
+/// ([`power_reserve::rounds::titled`], #3430).
 pub(crate) fn run_title(t: &Test) -> String {
+    let hours = t.results.as_ref().map_or(&t.so_far, |r| &r.hours);
+    let over = t.mean_over().filter(|_| !hours.is_empty());
+    power_reserve::rounds::titled(run_words(t), over)
+}
+
+fn run_words(t: &Test) -> String {
     let restarts = t.heard.pauses.len();
     if t.running() {
         let state = match t.heard.silent_s(t.now_s) {
@@ -403,6 +435,12 @@ pub(crate) fn info_lines_in(
             lines.push(c.text(names));
         }
     }
+    // What its hours are, where they are of several positions.
+    lines.extend(match (&t.results, t.mean_over()) {
+        (Some(r), _) => r.hours_words(),
+        (None, Some(k)) => Some(power_reserve::rounds::hours_words(k)),
+        (None, None) => None,
+    });
     if t.saving {
         lines.push("Saving the take\u{2026}".to_string());
     } else if let Some(p) = &t.saved {
@@ -940,7 +978,7 @@ pub(crate) const HOUR_COLUMNS: [(&str, &str, &str); 6] = [
         "s/d",
         "The hour's rate: seconds a day gained (+) or lost (−)",
     ),
-    ("Amplitude", "°", "The hour's median amplitude"),
+    ("Amplitude", "°", "The hour's amplitude"),
     (
         "Beat Error",
         "ms",
@@ -1347,6 +1385,9 @@ pub fn results_text(r: &Results, watch: &str, sep: char) -> String {
     out += &line(&["Ended".into(), r.ending_text()]);
     if let Some(w) = r.source.text() {
         out += &line(&["Read from".into(), w.into()]);
+    }
+    if let Some(w) = r.hours_words() {
+        out += &line(&["Hours".into(), w]);
     }
     out += "\n";
     out += &line(&[

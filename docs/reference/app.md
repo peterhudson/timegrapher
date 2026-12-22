@@ -1017,7 +1017,8 @@ session file), bringing the Power Reserve pane into view, which says
 nothing else until the read ends. The pane then shows the caption
 (`run_down::caption`: the true seconds from the wind, `run_down::run_s`, the last Cycle's own power reserve where it has one, worded by `power_reserve::run_text`) and each Cycle's hours placed at their hours since
 the wind (`placed_hours`, by `hours_since_wind`; a take with no wind given
-is left out), rows named "20.3–21.3 h" and gaps between takes left as
+is left out), the caption there adding what those hours are the mean of
+(`run_down::hours_caption`: "· Mean of 6 positions"), rows named "20.3–21.3 h" and gaps between takes left as
 gaps. The Isochronism pane shows the same caption, then any take left
 out at another beat rate (`left_out_words`), then each position's curve over the takes
 joined, each on its own clock with every seam a cut
@@ -1718,7 +1719,25 @@ visit and the position of each pause and of the stop; once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
 where the record names a stop position), and `position` lists every
-position visited. A stand that can't turn the watch to the first position
+position visited.
+Its hours are read over whole rounds (#3430, Norm 263; core
+`power_reserve::rounds`), so the positions that happen to fall in an hour
+never move its figures: a round is consecutive whole visits
+(`plan::until::spans`) until every different position has one, it belongs to
+the hour that holds its middle, and the hour's rate, amplitude and beat error
+are each the mean of the positions' means, with that mean's ±. A visit cut
+by a pause, a lost turn or the end drops the round under way. An hour
+with no whole round shows dashes and a Read of 0%, and its line breaks
+there; Read is otherwise how much of the hour the visits read cover. The
+title line ends "· Mean of 6 positions" and the Info panel (with Save as CSV… and Copy) says "Each hour
+is the mean of 6 positions, read over whole rounds. An hour with no whole
+round has no figure.". While it runs an hour is measured again until a
+round has closed past it. The record marks such hours `hours_read`
+`whole_rounds`; a cycled run kept without that mark never has its kept
+hours shown: opened, its hours are read again from the take's beats in the
+background and nothing is written into it, the pane saying "The hours kept with this
+run mix its positions, so they are left out." until they come.
+A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
 it began" over "The stand couldn't turn the watch: {why}.", and its 0 s
 take is thrown away with no question. One that
@@ -1767,7 +1786,8 @@ the silences of 30 s or more inside the run) and `hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read.
+when not read. A cycled run's also holds `hours_read`, `whole_rounds`: each
+hour is the mean of its positions over whole rounds (above).
 
 **Isochronism.** A tab beside the Steadiness panes, from the same run of tests: the
 rate by amplitude in 2° steps (the median rate as a dot, with bars over the

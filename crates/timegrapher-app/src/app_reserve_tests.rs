@@ -2465,7 +2465,7 @@ fn a_running_tests_hours_are_read_at_the_rate_it_holds() {
     let mut t = reserve::Test::new(Position::DialUp, true, String::new(), 0.0);
     t.bph = Some(28_800);
     app.bench.test.reserve = Some(t);
-    let hours = app.reserve_hours(1.0, 29.0, 0);
+    let (hours, _) = app.reserve_hours((1.0, 29.0), 0).unwrap();
     assert!(!hours.is_empty(), "the hour so far");
     assert!(hours.iter().all(|h| h.bph == Some(28_800)), "{hours:?}");
 }

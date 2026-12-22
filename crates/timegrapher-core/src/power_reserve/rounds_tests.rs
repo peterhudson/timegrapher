@@ -1,0 +1,482 @@
+//! Norm 263's acceptance for #3430: a watch whose amplitude and rate
+//! differ by position but hold steady in time reads the mean of its
+//! positions in every hour that holds a whole round, and nothing in the
+//! others.
+
+use super::*;
+use crate::plan::run_down;
+use crate::power_reserve::cycle::Cycle;
+use crate::power_reserve::{hours, hours_of_run, Ending, Heard, Results};
+use crate::scenarios::{beat_log, Scenario};
+use crate::session::Position;
+use crate::synth::Rng;
+
+const H: f64 = 3600.0;
+const SIX: [&str; 6] = ["DU", "DD", "CD", "CL", "CU", "CR"];
+
+/// Each position's amplitude, degrees, and rate, s/d: means 260 and 0.
+fn watch(p: &str) -> (f64, f64) {
+    match p {
+        "DU" | "DD" => (280.0, 6.0),
+        "CD" => (250.0, -3.0),
+        "CL" => (250.0, -9.0),
+        "CU" => (250.0, 3.0),
+        _ => (250.0, -3.0),
+    }
+}
+
+/// A run turned through `list`: `settle_s`, `each_s`, then a turn of
+/// `turn_s`, round and round for `end_s`.
+#[derive(Clone)]
+struct Run {
+    log: BeatLog,
+    cycle: Cycle,
+    pauses: Vec<Pause>,
+    end_s: f64,
+}
+
+type Figures = fn(&str) -> (f64, f64);
+
+/// How the run is made: its timings, its end, its noise's seed, what the
+/// watch does in each position, in the turns and Settles (as in the
+/// position when none), and the fall in amplitude, degrees an hour.
+struct Make {
+    list: &'static [&'static str],
+    times: (f64, f64, f64),
+    end_s: f64,
+    seed: u64,
+    at: Figures,
+    between: Option<(f64, f64)>,
+    fall: f64,
+}
+
+/// The default timings, 20 s Settle and 1 min each, with turns of 4 s.
+fn default_run() -> Make {
+    Make {
+        list: &SIX,
+        times: (20.0, 60.0, 4.0),
+        end_s: 3.05 * H,
+        seed: 1,
+        at: watch,
+        between: None,
+        fall: 0.0,
+    }
+}
+
+fn slow_run(each_s: f64, end_s: f64) -> Make {
+    Make {
+        times: (60.0, each_s, 0.0),
+        end_s,
+        ..default_run()
+    }
+}
+
+fn made(m: Make) -> Run {
+    let (settle, each, turn) = m.times;
+    let list: Vec<Position> = m.list.iter().map(|p| Position::parse(p).unwrap()).collect();
+    let mut cycle = Cycle::start(&list, settle, each, 0.0).unwrap();
+    while let Some(due) = (cycle.visits().last())
+        .map(|v| v.measure_from_s + each)
+        .filter(|due| due + turn < m.end_s)
+    {
+        cycle.turned(due, due + turn);
+    }
+    let visits = cycle.visits().to_vec();
+    let (at, between, fall) = (m.at, m.between, m.fall);
+    let truth = move |t: f64| -> (f64, f64) {
+        let i = visits.partition_point(|v| v.from_s <= t).max(1) - 1;
+        let v = &visits[i];
+        let measured = t >= v.measure_from_s && v.to_s.is_none_or(|e| t < e);
+        let (a, r) = between.filter(|_| !measured).unwrap_or(at(&v.position));
+        (a - fall * t / H, r)
+    };
+    let amplitude = truth.clone();
+    let mut log = beat_log(
+        &Scenario {
+            name: "cycled run",
+            summary: "",
+            expect: "",
+            finds: &[],
+            duration_s: m.end_s,
+            rate: Box::new(move |t| truth(t).1),
+            amplitude: Box::new(|_| 0.0),
+            beat_error: Box::new(|_| 0.4),
+        },
+        m.seed,
+    );
+    // ±1.5° of noise on each window's own mean.
+    let mut rng = Rng::new(m.seed ^ 0x3430);
+    for w in &mut log.amplitude_windows {
+        let a = amplitude(0.5 * (w.start_s + w.end_s)).0 + 1.5 * rng.normal();
+        (w.even_deg, w.odd_deg) = (Some(a), Some(a));
+    }
+    Run {
+        log,
+        cycle,
+        pauses: Vec::new(),
+        end_s: m.end_s,
+    }
+}
+
+impl Run {
+    fn sound(&self) -> Sound<'_> {
+        Sound {
+            log: &self.log,
+            clock: None,
+            breaks: &[],
+            masked: &[],
+        }
+    }
+
+    fn hours(&self) -> Vec<Hour> {
+        let rounds = self.cycle.rounds(&self.pauses);
+        hours_of_run(&self.sound(), (0.0, self.end_s), 0, rounds.as_ref())
+    }
+
+    /// Its results as the test keeps them, no hours read yet.
+    fn results(&self) -> Results {
+        let heard = Heard {
+            first_s: Some(0.0),
+            last_s: Some(self.end_s),
+            pauses: self.pauses.clone(),
+        };
+        let mut r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
+        self.cycle.keep(&mut r);
+        r
+    }
+}
+
+fn near(h: &Hour, amplitude: f64, tol: (f64, f64)) {
+    let (a, r) = (h.amplitude_deg.unwrap(), h.rate_s_per_day.unwrap());
+    assert!((a - amplitude).abs() <= tol.0, "hour {}: {a}°", h.hour);
+    assert!(r.abs() <= tol.1, "hour {}: {r} s/d", h.hour);
+    let b = h.beat_error_ms.unwrap();
+    assert!((b - 0.4).abs() < 0.05, "hour {}: {b} ms", h.hour);
+}
+
+fn blank(h: &Hour) {
+    let figures = [h.rate_s_per_day, h.amplitude_deg, h.beat_error_ms];
+    let ses = [h.rate_se, h.amplitude_se, h.beat_error_se];
+    assert_eq!((figures, ses), ([None; 3], [None; 3]), "hour {}", h.hour);
+    assert_eq!(h.read_share(), Some(0.0), "hour {}", h.hour);
+}
+
+/// Acceptance 1, the run reported: the part hour read 279.6°.
+#[test]
+fn a_part_hour_with_no_whole_round_has_no_figure() {
+    let h = made(slow_run(600.0, 84.0 * 60.0)).hours();
+    assert_eq!(h.len(), 2);
+    near(&h[0], 260.0, (0.5, 0.2));
+    // One round of six 10 min visits, over 66 min.
+    assert_eq!(h[0].read_share(), Some(1.0));
+    blank(&h[1]);
+}
+
+/// Acceptance 2, 5 and 9's other half: the default timings, and the same
+/// with 200° and +60 s/d in every turn and Settle.
+#[test]
+fn the_default_cycle_reads_its_mean_and_never_its_turns() {
+    for between in [None, Some((200.0, 60.0))] {
+        let h = made(Make {
+            between,
+            ..default_run()
+        })
+        .hours();
+        assert_eq!(h.len(), 4);
+        for h in &h[..3] {
+            near(h, 260.0, (0.5, 0.2));
+            let share = h.read_share().unwrap();
+            assert!((0.6..0.8).contains(&share), "read {share}");
+        }
+        blank(&h[3]);
+    }
+}
+
+/// Acceptance 3: a round of 2 h 6 min leaves hours blank, never 250° or
+/// 280°.
+#[test]
+fn a_round_longer_than_an_hour_leaves_hours_blank() {
+    let h = made(slow_run(1200.0, 9.0 * H)).hours();
+    let read: Vec<u32> = (h.iter().filter(|h| h.amplitude_deg.is_some()))
+        .map(|h| h.hour)
+        .collect();
+    assert_eq!(read, [1, 3, 5, 7]);
+    for h in &h {
+        match h.amplitude_deg {
+            Some(_) => near(h, 260.0, (0.5, 0.3)),
+            None => blank(h),
+        }
+    }
+}
+
+/// Acceptance 4: a real fall of 3° an hour shows as one.
+#[test]
+fn a_falling_amplitude_still_falls() {
+    let h = made(Make {
+        fall: 3.0,
+        ..default_run()
+    })
+    .hours();
+    for w in h[..3].windows(2) {
+        let d = w[0].amplitude_deg.unwrap() - w[1].amplitude_deg.unwrap();
+        assert!((d - 3.0).abs() <= 0.5, "{d}");
+    }
+}
+
+/// Acceptance 6: a position listed twice weighs as one, and a list whose
+/// end meets its start skips that turn.
+#[test]
+fn a_position_listed_twice_weighs_once() {
+    fn low_left(p: &str) -> (f64, f64) {
+        (if p == "CL" { 240.0 } else { 280.0 }, 0.0)
+    }
+    let run = made(Make {
+        list: &["CL", "4H30", "DD", "CL"],
+        at: low_left,
+        ..default_run()
+    });
+    assert_eq!(run.cycle.several(), Some(3));
+    for h in &run.hours()[..3] {
+        near(h, (240.0 + 280.0 + 280.0) / 3.0, (0.5, 0.3));
+    }
+    // Two visits of one position in a round are averaged first.
+    let twice = made(Make {
+        list: &["CL", "DU", "CL", "DD"],
+        at: low_left,
+        ..default_run()
+    });
+    for h in &twice.hours()[..3] {
+        near(h, (240.0 + 280.0 + 280.0) / 3.0, (0.5, 0.3));
+    }
+}
+
+/// Acceptance 7: a pause drops the round it falls in, whole visits and
+/// all, and the next round starts at the next whole visit.
+#[test]
+fn a_pause_drops_its_round_and_the_next_visit_starts_one() {
+    let mut run = made(default_run());
+    let third = run.cycle.visits()[2].clone();
+    let from_s = third.measure_from_s + 10.0;
+    let pause = Pause {
+        from_s,
+        to_s: from_s + 40.0,
+    };
+    (run.log.beats).retain(|b| b.time <= pause.from_s || b.time >= pause.to_s);
+    run.pauses.push(pause);
+    let rounds = run.cycle.rounds(&run.pauses).unwrap().closed();
+    let first: Vec<&str> = rounds[0].iter().map(|s| s.position.as_str()).collect();
+    assert_eq!(first, ["CL", "CU", "CR", "DU", "DD", "CD"]);
+    assert_eq!(rounds[0][0].from_s, run.cycle.visits()[3].measure_from_s);
+    near(&run.hours()[0], 260.0, (0.5, 0.2));
+}
+
+/// A visit masked by hand has no figure, so its round has none, and the
+/// hour is the mean of its other rounds, never of five positions.
+#[test]
+fn a_masked_visit_leaves_its_round_out() {
+    let run = made(default_run());
+    let v = &run.cycle.visits()[1];
+    let masked = [(v.from_s, v.to_s.unwrap())];
+    let sound = Sound {
+        masked: &masked,
+        ..run.sound()
+    };
+    let rounds = run.cycle.rounds(&[]).unwrap();
+    let h = hours_of_run(&sound, (0.0, run.end_s), 0, Some(&rounds));
+    let whole = &run.hours()[0];
+    near(&h[0], 260.0, (0.5, 0.2));
+    assert!((whole.read_s - h[0].read_s - 360.0).abs() < 1.0);
+}
+
+/// Acceptance 8: the hours of rounds closed just before the end are the
+/// ended run's to the bit, and an hour is settled only once a round has
+/// closed past it.
+#[test]
+fn the_hours_shown_while_it_runs_are_the_ended_runs() {
+    let ended = made(default_run());
+    // The run as it stood when the hour 2 ended: its last round open.
+    let now = 2.0 * H + 60.0;
+    let mut live = ended.clone();
+    live.end_s = now;
+    live.log.duration_s = now;
+    live.log.beats.retain(|b| b.time < now);
+    live.log.amplitude_windows.retain(|w| w.end_s <= now);
+    let list = SIX.map(|p| Position::parse(p).unwrap());
+    let mut cycle = Cycle::start(&list, 20.0, 60.0, 0.0).unwrap();
+    for w in ended.cycle.visits().windows(2) {
+        if w[1].from_s < now {
+            cycle.turned(w[0].to_s.unwrap(), w[1].from_s);
+        }
+    }
+    live.cycle = cycle;
+    let (a, b) = (live.hours(), ended.hours());
+    let rounds = live.cycle.rounds(&[]).unwrap();
+    assert_eq!(rounds.settled(&live.sound(), 0.0), 1, "hour 1 waits");
+    assert_eq!(a[0], b[0]);
+    // Just before the end every closed round reads as the ended run's.
+    let all = ended.cycle.rounds(&[]).unwrap();
+    assert_eq!(all.settled(&ended.sound(), 0.0), 2);
+    let mut last = ended.clone();
+    last.end_s -= 30.0;
+    last.log.duration_s = last.end_s;
+    last.log.beats.retain(|b| b.time < last.end_s);
+    last.log.amplitude_windows.retain(|w| w.end_s <= last.end_s);
+    assert_eq!(last.hours()[..3], b[..3]);
+}
+
+/// Acceptance 9: a run in one position reads as it always has, a cycle
+/// that lists one position twice included.
+#[test]
+fn a_run_in_one_position_reads_as_before() {
+    let run = made(Make {
+        list: &["DU", "DU"],
+        end_s: 1.5 * H,
+        ..default_run()
+    });
+    assert!(run.cycle.rounds(&[]).is_none());
+    let before = hours(&run.log, None, &[], &[], 0.0, run.end_s);
+    assert_eq!(run.hours(), before);
+    let mut r = run.results();
+    r.read_hours(&run.sound());
+    assert_eq!((&r.hours, r.hours_read), (&before, None));
+    let kept = Results::from_json(&r.to_json()).unwrap();
+    assert_eq!((kept.hours.len(), kept.hours_left_out()), (2, false));
+}
+
+/// Acceptance 10: two Cycle takes, each ending part way through a round,
+/// join with no step.
+#[test]
+fn two_cycles_join_with_no_step() {
+    let take = |step: usize, wind_h: f64| {
+        let run = made(Make {
+            seed: 7 + step as u64,
+            ..slow_run(600.0, 2.0 * H + 900.0)
+        });
+        let mut r = run.results();
+        r.read_hours(&run.sound());
+        run_down::Take {
+            step,
+            log: run.log,
+            breaks: Vec::new(),
+            clock: None,
+            visits: Vec::new(),
+            wind_h: Some(wind_h),
+            mean_over: r.mean_over(),
+            hours: r.hours,
+            first_beat_h: 0.0,
+            reserve_s: None,
+        }
+    };
+    let takes = [take(0, 0.0), take(1, 2.5)];
+    let placed = run_down::placed_hours(&takes);
+    assert_eq!(placed.len(), 6);
+    let said = run_down::hours_caption("Run-down of Morning", &takes);
+    assert_eq!(said, "Run-down of Morning \u{b7} Mean of 6 positions");
+    let read: Vec<f64> = (placed.iter().filter_map(|p| p.hour.amplitude_deg)).collect();
+    assert_eq!(read.len(), 4);
+    assert!(read.iter().all(|a| (a - 260.0).abs() <= 0.5), "{read:?}");
+}
+
+/// Acceptance 11 at its root: hours kept before the ruling are dropped as
+/// the file is read, a run in one position keeps its own, and the hours
+/// read again come back from their file.
+#[test]
+fn hours_kept_before_the_ruling_are_left_out() {
+    let run = made(slow_run(600.0, 84.0 * 60.0));
+    let mut old = run.results();
+    old.hours = hours(&run.log, None, &[], &[], 0.0, run.end_s);
+    assert!(old.hours[1].amplitude_deg.unwrap() > 279.0);
+    let mut read = Results::from_json(&old.to_json()).unwrap();
+    assert!(read.hours_left_out() && read.hours.is_empty());
+    read.read_hours(&run.sound());
+    assert!(!read.hours_left_out());
+    near(&read.hours[0], 260.0, (0.5, 0.2));
+    let kept = Results::from_json(&read.to_json()).unwrap();
+    assert!(!kept.hours_left_out());
+    near(&kept.hours[0], 260.0, (0.5, 0.2));
+}
+
+/// A round's beat error is of one source, and an hour's never mixes two.
+#[test]
+fn an_hours_beat_error_never_mixes_its_sources() {
+    use BeatErrorSource::{Drop, Unlock};
+    let visit = |position: &str, ms: f64, source| Read {
+        position: position.into(),
+        rate: Some(1.0),
+        amplitude: Some(250.0),
+        beat_error: Some((ms, source)),
+        ses: FigureSes {
+            rate: Some(0.3),
+            amplitude: Some(0.4),
+            beat_error: Some(0.04),
+        },
+        caveats: Vec::new(),
+        read_s: 60.0,
+    };
+    let mixed = vec![visit("DU", 0.9, Unlock), visit("DD", 0.5, Drop)];
+    let unlock = vec![visit("DU", 0.3, Unlock), visit("DD", -0.1, Unlock)];
+    let drop = vec![visit("DU", 0.8, Drop), visit("DD", 0.6, Drop)];
+    let h = hour_from(&[mixed, unlock, drop.clone()], 0, H, 28_800);
+    assert!((h.beat_error_ms.unwrap() - 0.1).abs() < 1e-12);
+    assert_eq!(h.beat_error_source, Some(Unlock));
+    // √(0.04² + 0.04²) / 2 for its one round; the rate's has three.
+    assert!((h.beat_error_se.unwrap() - 0.04 / 2f64.sqrt()).abs() < 1e-12);
+    assert!((h.rate_se.unwrap() - 0.3 / 6f64.sqrt()).abs() < 1e-12);
+    let h = hour_from(&[drop], 0, H, 28_800);
+    assert_eq!(h.beat_error_source, Some(Drop));
+}
+
+/// Acceptance 12: the ± holds the true mean at ±1.96 SE in 90% to 99% of
+/// hours, on 200 seeds of noise independent from window to window: 1.5°
+/// on each amplitude window, 2 s/d on each 10 s of rate and 0.05 ms on
+/// each beat error. Two rounds of the default minute, each visit's ±
+/// borrowed.
+#[test]
+fn an_hours_plus_minus_covers_the_true_mean() {
+    const SEEDS: u64 = 200;
+    let steady = made(Make {
+        times: (20.0, 60.0, 0.0),
+        end_s: 970.0,
+        ..default_run()
+    });
+    let held_on = |seed: u64| -> [bool; 3] {
+        let mut run = steady.clone();
+        let mut rng = Rng::new(seed ^ 0x3430_0012);
+        let rates: Vec<f64> = (0..97).map(|_| 2.0 * rng.normal()).collect();
+        for b in &mut run.log.beats {
+            // A watch that gains beats early.
+            let k = (b.time / 10.0) as usize;
+            let part = rates[k.min(96)] * (b.time - 10.0 * k as f64);
+            b.time -= (10.0 * rates[..k.min(96)].iter().sum::<f64>() + part) / 86_400.0;
+        }
+        for w in &mut run.log.amplitude_windows {
+            let position = run.cycle.position_at(w.start_s).unwrap();
+            let a = watch(position).0 + 1.5 * rng.normal();
+            (w.even_deg, w.odd_deg) = (Some(a), Some(a));
+            w.beat_error_unlock_ms = Some(0.4 + 0.05 * rng.normal());
+        }
+        let of = |v: Option<f64>, se: Option<f64>, truth: f64| {
+            (v.unwrap() - truth).abs() <= 1.96 * se.unwrap()
+        };
+        let h = &run.hours()[0];
+        [
+            of(h.amplitude_deg, h.amplitude_se, 260.0),
+            of(h.rate_s_per_day, h.rate_se, 0.0),
+            of(h.beat_error_ms, h.beat_error_se, 0.4),
+        ]
+    };
+    // Four threads, as a debug build reads the 2,400 visits slowly.
+    let held_on = &held_on;
+    let held: Vec<[bool; 3]> = std::thread::scope(|s| {
+        let parts: Vec<_> = (0..4)
+            .map(|p| s.spawn(move || (p..SEEDS).step_by(4).map(held_on).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    });
+    let shares = [0, 1, 2].map(|q| held.iter().filter(|h| h[q]).count() as f64 / SEEDS as f64);
+    println!("amplitude, rate, beat error: {shares:?}");
+    assert!(
+        shares.iter().all(|s| (0.90..=0.99).contains(s)),
+        "amplitude, rate, beat error: {shares:?}"
+    );
+}

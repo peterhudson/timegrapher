@@ -110,6 +110,8 @@ pub(super) struct Background {
     /// read again when the take, its masks or its settings change after
     /// it came (#1644).
     pub(super) reserve_of: Option<Revision>,
+    /// An opened old run's hours being read again (#3430).
+    pub(super) old_hours: Option<Job<Revision, Option<power_reserve::Results>>>,
     /// The window's last pass that drew a Steadiness pane, and an STFT or
     /// Wavelet one: the tests, and their maps, are read only while one is
     /// shown; an Isochronism pane alone reads the isochronism alone (#1830).
@@ -742,6 +744,40 @@ impl TimegrapherApp {
     pub(super) fn take_reads_shown(&mut self, ctx: &egui::Context) {
         self.refresh_trend_shown(ctx);
         self.long_reserve_shown(ctx);
+        self.old_hours_shown(ctx);
+    }
+
+    /// The hours of a run kept before they were read over whole rounds,
+    /// read again in the background once its take has opened and shown,
+    /// never written into the take (#3430).
+    fn old_hours_shown(&mut self, ctx: &egui::Context) {
+        let key = self.bench.take.rev;
+        let Some(read) = self.old_hours_reader() else {
+            self.bench.results.bg.old_hours = None;
+            return;
+        };
+        match (self.bench.results.bg.old_hours.as_ref())
+            .filter(|j| j.key == key)
+            .map(Job::done)
+        {
+            Some(Ok(Some(r))) => self.old_hours_read(r),
+            // Still being read, or it can't be: left out.
+            Some(Ok(None) | Err(_)) => {}
+            None => self.bench.results.bg.old_hours = Some(Job::start(key, ctx, read)),
+        }
+    }
+
+    /// Show the run `r`, its hours read again, with room for its charts.
+    pub(super) fn old_hours_read(&mut self, r: power_reserve::Results) {
+        let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.results = Some(r);
+        }
+        grow_row(
+            &mut self.bench.panes_view.panes.tiles,
+            Pane::PowerReserve,
+            h,
+        );
     }
 
     /// [`Self::reserve_from_long_take`] for the window, read in the

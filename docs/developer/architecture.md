@@ -117,7 +117,7 @@ Examples from the code at 440da82 (2026-10-28).
 | Beat error shown | `Measurement::beat_error` |
 | Defaults | `take::DEFAULT_LIFT_DEG`, `take::ESCAPE_TEETH` |
 | Distribution | `distribution::distributions` |
-| Power Reserve hours | `power_reserve::hours` |
+| Power Reserve hours | `power_reserve::hours_of_run` |
 | No regular beat | `session::no_regular_beat_in` |
 | Take line, sizes, lengths | `library::Take::facts`, `library::size_text`, `library::length_text`, `timefreq::size_number` |
 

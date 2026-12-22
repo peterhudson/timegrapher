@@ -18,6 +18,7 @@ use crate::steadiness::SeriesKind;
 use serde::{Deserialize, Serialize};
 
 pub mod cycle;
+pub mod rounds;
 
 /// The results file's name, in the take's folder.
 pub const FILE: &str = "power-reserve.json";
@@ -725,6 +726,19 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     }
 }
 
+/// [`read_in`], its hours read again from the take's beats where the file
+/// keeps them from before #3430 ([`Results::hours_left_out`]), nothing
+/// written into the take. A take that can't be opened leaves them out.
+pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
+    let mut results = read_in(dir)?;
+    if let Some(r) = results.as_mut().filter(|r| r.hours_left_out()) {
+        if let Ok((_, ctx, log)) = crate::plan::run_down::whole_take(dir) {
+            r.read_hours_in(&ctx, &log);
+        }
+    }
+    Ok(results)
+}
+
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
@@ -767,6 +781,11 @@ pub struct Results {
     /// where each pause and the stop fell ([`cycle`]); left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle: Option<cycle::Cycled>,
+    /// How a run turned through several positions had its `hours` read
+    /// ([`rounds`]); left out for any other run, and absent in one kept
+    /// before #3430, whose hours are not used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours_read: Option<rounds::HoursRead>,
 }
 
 impl Results {
@@ -797,6 +816,7 @@ impl Results {
             hours: Vec::new(),
             source: Source::Test,
             cycle: None,
+            hours_read: None,
         })
     }
 
@@ -804,13 +824,65 @@ impl Results {
         serde_json::to_string_pretty(self).expect("results serialise") + "\n"
     }
 
+    /// The results `text` keeps. The hours of a run turned through several
+    /// positions kept before they were read over whole rounds are left
+    /// out ([`Results::hours_left_out`]).
     pub fn from_json(text: &str) -> Result<Results, String> {
-        let r: Results =
+        let mut r: Results =
             serde_json::from_str(text).map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
         if r.schema != SCHEMA {
             return Err(format!("{FILE} is {}, not {SCHEMA}", r.schema));
         }
+        if r.hours_left_out() {
+            r.hours.clear();
+        }
         Ok(r)
+    }
+
+    /// How many positions each of its hours is the mean of; none for a run
+    /// in one position.
+    pub fn mean_over(&self) -> Option<usize> {
+        self.cycle.as_ref()?.several()
+    }
+
+    /// Whether its kept hours mix its positions, so they are left out
+    /// until the take's beats are read again ([`Results::read_hours`]).
+    pub fn hours_left_out(&self) -> bool {
+        self.mean_over().is_some() && self.hours_read.is_none()
+    }
+
+    /// What its hours are, in words, for a run turned through several
+    /// positions: the mean of them, or why they are left out.
+    pub fn hours_words(&self) -> Option<String> {
+        let positions = self.mean_over()?;
+        Some(if self.hours_left_out() {
+            rounds::OLD_HOURS.to_string()
+        } else {
+            rounds::hours_words(positions)
+        })
+    }
+
+    /// Read its hours from the take's `sound` ([`hours_of_run`]).
+    pub fn read_hours(&mut self, sound: &Sound) {
+        let run = (self.first_beat_s, self.last_beat_s);
+        let rounds = self.cycle.as_ref().and_then(|c| c.rounds(&self.pauses));
+        self.hours = hours_of_run(sound, run, 0, rounds.as_ref());
+        self.hours_read = rounds.map(|_| rounds::HoursRead::WholeRounds);
+    }
+
+    /// [`Self::read_hours`] from its take, opened whole: cut where the
+    /// app cuts it.
+    pub(crate) fn read_hours_in(
+        &mut self,
+        ctx: &crate::take_context::TakeContext,
+        log: &crate::stream::BeatLog,
+    ) {
+        self.read_hours(&Sound {
+            log,
+            clock: ctx.clock.as_ref(),
+            breaks: &crate::breaks::with_jumps(ctx.breaks.clone(), &log.jumps),
+            masked: &ctx.masked,
+        });
     }
 }
 
@@ -852,18 +924,9 @@ pub fn hours_from(
 ) -> Vec<Hour> {
     let cuts = crate::clean::Cuts::new(clock, breaks, masked);
     let on_true = cuts.beats(&log.beats);
-    let t0 = cuts.true_time(first_s);
     let t_end = cuts.true_time(last_s);
     let mut out = Vec::new();
-    let mut hour = from;
-    loop {
-        let ta = t0 + 3600.0 * f64::from(hour);
-        // A microsecond's slack, so the sums that make the grid don't
-        // leave an hour of nothing at the end.
-        if ta >= t_end - 1e-6 {
-            break;
-        }
-        let tb = (ta + 3600.0).min(t_end);
+    for (hour, ta, tb) in grid(&cuts, first_s, last_s, from) {
         let a = if hour == 0 {
             first_s
         } else {
@@ -896,9 +959,56 @@ pub fn hours_from(
             read_s,
             bph: Some(log.bph),
         });
-        hour += 1;
     }
     out
+}
+
+/// The run's true hours from `from` on: each its number and its ends on
+/// true time, the last as long as is left.
+fn grid(cuts: &crate::clean::Cuts, first_s: f64, last_s: f64, from: u32) -> Vec<(u32, f64, f64)> {
+    let t0 = cuts.true_time(first_s);
+    let t_end = cuts.true_time(last_s);
+    (from..)
+        .map(|hour| (hour, t0 + 3600.0 * f64::from(hour)))
+        // A microsecond's slack, so the sums that make the grid don't
+        // leave an hour of nothing at the end.
+        .take_while(|&(_, ta)| ta < t_end - 1e-6)
+        .map(|(hour, ta)| (hour, ta, (ta + 3600.0).min(t_end)))
+        .collect()
+}
+
+/// What a run's hours are read from: its beats, its clock, its breaks and
+/// the stretches masked by hand.
+#[derive(Clone, Copy)]
+pub struct Sound<'a> {
+    pub log: &'a crate::stream::BeatLog,
+    pub clock: Option<&'a crate::clock::ClockFit>,
+    pub breaks: &'a [crate::breaks::Break],
+    pub masked: &'a [(f64, f64)],
+}
+
+/// A test's hours from hour `from` on, its first and last beats at `run`:
+/// a run turned through several positions over its whole `rounds`
+/// ([`rounds`]), any other as [`hours_from`] reads it. The one way a
+/// running chart, an ended run and an old run read again get their hours.
+pub fn hours_of_run(
+    sound: &Sound,
+    run: (f64, f64),
+    from: u32,
+    rounds: Option<&rounds::Rounds>,
+) -> Vec<Hour> {
+    match rounds {
+        Some(r) => rounds::hours(sound, run, from, r),
+        None => hours_from(
+            sound.log,
+            sound.clock,
+            sound.breaks,
+            sound.masked,
+            run.0,
+            run.1,
+            from,
+        ),
+    }
 }
 
 /// One figure's ± from an hour's measurement, None where it has none.

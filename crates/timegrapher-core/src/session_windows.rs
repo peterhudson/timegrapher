@@ -26,10 +26,11 @@ pub fn stretch_windows<'w>(
     from_s: f64,
     to_s: f64,
 ) -> Vec<&'w AmplitudeWindow> {
-    holes
-        .amplitude_windows(windows)
-        .into_iter()
+    // The stretch's first, as few of a long take's are, then the cuts.
+    windows
+        .iter()
         .filter(|w| window_in(w, from_s, to_s))
+        .filter(|w| holes.clear(holes.true_time(w.start_s), holes.true_time(w.end_s)))
         .collect()
 }
 

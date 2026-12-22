@@ -204,6 +204,22 @@ impl Cycle {
         &self.visits
     }
 
+    /// How many different positions the cycle lists; none for one.
+    pub fn several(&self) -> Option<usize> {
+        super::rounds::several(self.positions.iter().map(|p| p.common()))
+    }
+
+    /// The run's rounds so far, `pauses` those heard: what its hours are
+    /// read over ([`super::rounds`]). None for a cycle of one position.
+    pub fn rounds<'a>(&'a self, pauses: &'a [super::Pause]) -> Option<super::rounds::Rounds<'a>> {
+        Some(super::rounds::Rounds {
+            positions: self.several()?,
+            each_s: self.each_s,
+            visits: &self.visits,
+            pauses,
+        })
+    }
+
     /// Where the next turn goes, as an index into `positions`: the next in
     /// the list that isn't the position held now. A turn to the position
     /// held is no turn, so the list skips it and the visit goes on with no

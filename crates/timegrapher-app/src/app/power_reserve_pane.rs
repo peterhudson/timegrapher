@@ -403,27 +403,35 @@ impl TimegrapherApp {
             t.wind_s = wind_s;
         }
         self.reserve_cycle_turn(now, beat_s);
-        // The hours so far, about once a minute: the whole hours kept,
+        // The hours so far, about once a minute: the settled hours kept,
         // the newest measured again.
         if now - self.bench.test.reserve_hours_s < power_reserve::READ_AGAIN_S {
             return;
         }
         self.bench.test.reserve_hours_s = now;
-        let Some((first, last, whole)) = self.bench.test.reserve.as_ref().and_then(|t| {
-            let whole = t.so_far.iter().take_while(|h| h.whole()).count();
-            Some((t.heard.first_s?, t.heard.last_s?, whole))
-        }) else {
+        let Some((run, kept)) = self
+            .bench
+            .test
+            .reserve
+            .as_ref()
+            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_hours())))
+        else {
             return;
         };
         // On core's grid of true hours, so a pause or a card running
         // fast or slow doesn't shift the hours measured again (#642).
-        let fresh = self.reserve_hours(first, last, whole as u32);
+        let Some((fresh, settled)) = self.reserve_hours(run, kept) else {
+            return;
+        };
         let mut first_chart = false;
         if let Some(t) = self.bench.test.reserve.as_mut() {
-            t.so_far.truncate(whole);
+            let whole = |t: &reserve::Test| t.so_far.iter().any(|h| h.whole());
+            let had = whole(t);
+            t.so_far.truncate(kept as usize);
             t.so_far.extend(fresh);
+            t.settled = settled;
             // The first whole hour brings the charts: room for them, once.
-            first_chart = whole == 0 && t.so_far.iter().any(|h| h.whole());
+            first_chart = !had && whole(t);
         }
         if first_chart {
             let h = self.bench.test.reserve.as_ref().map_or(0.0, |t| {
@@ -468,28 +476,27 @@ impl TimegrapherApp {
         Some((log, fit, breaks))
     }
 
-    /// The run's hours from its first beat at audio second `first` to
-    /// `to`, from hour `from_hour` on ([`power_reserve::hours_from`]), as
-    /// `timegrapher session` reads each stretch, on the session's clock,
-    /// breaks and masks.
+    /// The running test's hours over the audio seconds `run`, from hour
+    /// `from` on ([`power_reserve::hours_of_run`]), on the session's
+    /// clock, breaks and masks; for one turned through several positions,
+    /// how many of its hours no later round can change
+    /// ([`power_reserve::rounds::Rounds::settled`]).
     pub(super) fn reserve_hours(
         &self,
-        first: f64,
-        to: f64,
-        from_hour: u32,
-    ) -> Vec<power_reserve::Hour> {
-        let Some((log, fit, breaks)) = self.reserve_inputs() else {
-            return Vec::new();
+        run: (f64, f64),
+        from: u32,
+    ) -> Option<(Vec<power_reserve::Hour>, Option<u32>)> {
+        let (log, fit, breaks) = self.reserve_inputs()?;
+        let sound = power_reserve::Sound {
+            log: &log,
+            clock: fit.as_ref(),
+            breaks: &breaks,
+            masked: &self.bench.take.masked,
         };
-        power_reserve::hours_from(
-            &log,
-            fit.as_ref(),
-            &breaks,
-            &self.bench.take.masked,
-            first,
-            to,
-            from_hour,
-        )
+        let t = self.bench.test.reserve.as_ref()?;
+        let rounds = (t.cycle.as_ref()).and_then(|c| c.rounds(&t.heard.pauses));
+        let hours = power_reserve::hours_of_run(&sound, run, from, rounds.as_ref());
+        Some((hours, rounds.map(|r| r.settled(&sound, run.0))))
     }
 
     /// The Power Reserve pane's row as the pane is first shown: at its
@@ -596,6 +603,35 @@ impl TimegrapherApp {
         })
     }
 
+    /// The hours of a run kept before they were read over whole rounds
+    /// ([`power_reserve::Results::hours_left_out`], #3430), read again
+    /// from the opened take's beats, ready for the background: none when
+    /// the pane's run has its hours.
+    pub(super) fn old_hours_reader(
+        &self,
+    ) -> Option<impl FnOnce() -> Option<power_reserve::Results> + Send + 'static> {
+        let mut r = (self.bench.test.reserve.as_ref()?.results.clone())
+            .filter(power_reserve::Results::hours_left_out)?;
+        let live = self.bench.recording.live.clone()?;
+        let take = &self.bench.take;
+        let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());
+        let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
+        let masked = take.masked.clone();
+        Some(move || {
+            let log = steady::log_masked(&live, &masked)?;
+            let opened = take_breaks.is_some();
+            let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
+            let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
+            r.read_hours(&power_reserve::Sound {
+                log: &log,
+                clock: fit.as_ref(),
+                breaks: &breaks,
+                masked: &masked,
+            });
+            Some(r)
+        })
+    }
+
     /// The test has ended: stop listening, keep the take in the watch's
     /// history with its results, and as its analysis only if so picked.
     pub(super) fn end_reserve(&mut self) {
@@ -627,7 +663,14 @@ impl TimegrapherApp {
         }
         let mut results = t.finish(to_true).cloned();
         if let Some(r) = results.as_mut() {
-            r.hours = self.reserve_hours(r.first_beat_s, r.last_beat_s, 0);
+            if let Some((log, fit, breaks)) = self.reserve_inputs() {
+                r.read_hours(&power_reserve::Sound {
+                    log: &log,
+                    clock: fit.as_ref(),
+                    breaks: &breaks,
+                    masked: &self.bench.take.masked,
+                });
+            }
             r.wind_s = wind_s;
         }
         let h = results

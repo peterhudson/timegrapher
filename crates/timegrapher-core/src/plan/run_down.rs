@@ -23,6 +23,7 @@ use crate::power_reserve::{self, Hour, Visit};
 use crate::session::Manifest;
 use crate::steadiness::{hours_since_wind, isochronism_by_position, Config, PositionIsochronism};
 use crate::stream::BeatLog;
+use crate::take_context::TakeContext;
 use crate::{joined, take};
 use std::path::{Path, PathBuf};
 
@@ -40,6 +41,9 @@ pub struct Take {
     pub wind_h: Option<f64>,
     /// Its Power Reserve hours, on its own grid; none but a Cycle's.
     pub hours: Vec<Hour>,
+    /// How many positions each of those hours is the mean of; none for a
+    /// run in one ([`power_reserve::Results::mean_over`]).
+    pub mean_over: Option<usize>,
     /// True hours from the take's start to its first beat, where its
     /// hours begin.
     pub first_beat_h: f64,
@@ -187,6 +191,17 @@ pub fn caption(plan: &str, takes: usize, from_wind_s: Option<f64>) -> String {
     }
 }
 
+/// `caption` over the hours of `takes`, saying what they are the mean of
+/// (#3430): "… · Mean of 6 positions", each number once where the takes
+/// differ, as it stands where every hour is of one position.
+pub fn hours_caption(caption: &str, takes: &[Take]) -> String {
+    let over: std::collections::BTreeSet<usize> =
+        takes.iter().filter_map(|t| t.mean_over).collect();
+    over.into_iter().fold(caption.to_string(), |line, k| {
+        power_reserve::rounds::titled(line, Some(k))
+    })
+}
+
 /// The Power Reserve pane's line while the run-down of `plan` is read
 /// (Hugh 199 on #3295).
 pub fn reading(plan: &str) -> String {
@@ -268,6 +283,9 @@ pub fn run_bph(takes: &[Take]) -> Option<u32> {
 pub struct RunDown {
     /// [`caption`].
     pub caption: String,
+    /// The caption over its hours, saying what they are the mean of
+    /// ([`hours_caption`]).
+    pub hours_caption: String,
     /// What was left out, in words ([`left_out_words`]).
     pub notes: Vec<String>,
     pub hours: Vec<Placed>,
@@ -284,12 +302,14 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
     let iso = run_bph(&takes).map(|bph| isochronism(&takes, bph));
     let (by_position, left_out) =
         iso.map_or((Vec::new(), Vec::new()), |i| (i.by_position, i.left_out));
+    let caption = caption(
+        &plan.name,
+        takes.len(),
+        run_s(run, takes.last().and_then(|t| t.reserve_s)),
+    );
     Ok(RunDown {
-        caption: caption(
-            &plan.name,
-            takes.len(),
-            run_s(run, takes.last().and_then(|t| t.reserve_s)),
-        ),
+        hours_caption: hours_caption(&caption, &takes),
+        caption,
         notes: left_out_words(&left_out).into_iter().collect(),
         hours: placed_hours(&takes),
         by_position,
@@ -314,23 +334,17 @@ pub fn take_dirs(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Open step `step`'s take in the folder `dir` as the run-down reads it:
-/// the whole take as every surface opens it ([`take::open_entry`]), its
-/// visits from its Power Reserve results (a Cycle), else from its session
-/// file's positions (a Positions Test).
-pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
+/// The take in the folder `dir`, opened whole as every surface opens it
+/// ([`take::open_entry`]), and its session file.
+pub fn whole_take(dir: &Path) -> Result<(Manifest, TakeContext, BeatLog), String> {
     let (m, _) = crate::take_path::take_of(dir)?
         .ok_or_else(|| format!("{}: no {}", dir.display(), take::MANIFEST))?;
-    // A results file there but unreadable is said, as the app says it on
-    // opening the take, never read as no Cycle (Felix 66 on #3295); read
-    // before the sound, so it is said at once.
-    let results = power_reserve::read_in(dir)?;
     let settings = take::EntrySettings {
         stream: take::stream_settings(&m, None, take::Given::default()),
         card_clock: false,
         settle_s: None,
     };
-    let (ctx, log) = crate::take_context::TakeContext::open(
+    let (ctx, log) = TakeContext::open(
         dir,
         &m,
         settings,
@@ -339,8 +353,25 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
         |first| take::correction_for(&m, first, None, None),
         |_, _| {},
     )?;
+    Ok((m, ctx, log))
+}
+
+/// Open step `step`'s take in the folder `dir` as the run-down reads it:
+/// the whole take ([`whole_take`]), its visits from its Power Reserve
+/// results (a Cycle), else from its session file's positions (a Positions
+/// Test).
+pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
+    // A results file there but unreadable is said, as the app says it on
+    // opening the take, never read as no Cycle (Felix 66 on #3295); read
+    // before the sound, so it is said at once.
+    let mut results = power_reserve::read_in(dir)?;
+    let (m, ctx, log) = whole_take(dir)?;
+    if let Some(r) = results.as_mut().filter(|r| r.hours_left_out()) {
+        r.read_hours_in(&ctx, &log);
+    }
     let on = |s: f64| ctx.clock.as_ref().map_or(s, |c| c.map(s));
     let reserve_s = results.as_ref().map(power_reserve::Results::reserve_s);
+    let mean_over = results.as_ref().and_then(power_reserve::Results::mean_over);
     let (visits, hours, first_beat_h) = match results {
         Some(r) => (
             cycle_visits(&r),
@@ -357,6 +388,7 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
         visits,
         wind_h: crate::full_wind::take_wind_h(&m),
         hours,
+        mean_over,
         first_beat_h,
         reserve_s,
     })
@@ -381,7 +413,7 @@ fn cycle_visits(r: &power_reserve::Results) -> Vec<Visit> {
 /// end, in take seconds, as every surface lists a take's positions
 /// ([`crate::take_context::TakeContext::listed_positions`]), so a take of
 /// several files is placed right (Norm 250 on #3295).
-fn positions_visits(ctx: &crate::take_context::TakeContext, m: &Manifest) -> Vec<Visit> {
+fn positions_visits(ctx: &TakeContext, m: &Manifest) -> Vec<Visit> {
     ctx.listed_positions(m)
         .into_iter()
         .map(|(from_s, measure_from_s, to_s, p, _)| Visit {
