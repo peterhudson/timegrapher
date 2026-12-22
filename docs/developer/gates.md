@@ -4,7 +4,7 @@ The **Gates** workflow (`.github/workflows/gates.yml`, logic in `.github/ci/gate
 
 ## What it reads
 
-**Verdict comments.** A verdict counts only when it is posted from the repository owner's account, which the agents post from. Its first line names the head and the result, and is signed with the gate's role name and number:
+**Verdict comments.** A verdict counts only when it is posted from the account the agents post from (`AGENT_ACCOUNT` in `gates.py`). Its first line names the head and the result, and is signed with the gate's role name and number:
 
 ```
 **Code review at 543c8b6: CLEAR** (Trevor 217)

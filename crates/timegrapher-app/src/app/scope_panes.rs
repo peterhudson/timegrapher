@@ -266,10 +266,11 @@ impl TimegrapherApp {
     }
 
     /// The Tick Tock profiles for the window ending at `end`: the latest
-    /// while listening at the newest beats; else what the session kept
-    /// for it ([`timegrapher_core::profile::sound_at`]), else worked out
-    /// from the recording (none until that is done); or the line to show
-    /// in their place.
+    /// while listening at the newest beats; else, unless the take is
+    /// stopped and read whole, what the session kept for it
+    /// ([`timegrapher_core::profile::sound_at`]), else worked out from the
+    /// recording (none until that is done); or the line to show in their
+    /// place.
     fn sound_shown_at(&mut self, end: f64) -> ShownSound {
         let at = length_text(end);
         let shown = |profiles: Profiles, hover: Option<String>| ShownSound {
@@ -301,12 +302,16 @@ impl TimegrapherApp {
             .map_or(&[][..], |l| l.beats());
         let window = (end, self.bench.take.average_s);
         let masked = &self.bench.take.masked;
-        // A sound kept while listening whose window reaches into a mask
-        // made since is none of the take's file's: that moment is worked
-        // out from the sound kept, as the file's is (#2151, #3370), not
-        // said to be masked when it isn't.
+        // A stopped take read whole works every moment out from its sound,
+        // as its file does, never from the sound kept while listening: cut
+        // at other beats on other guides, that differs from the file's
+        // (#2151, #3374, Norm 261). Otherwise a sound kept whose window
+        // reaches into a mask made since is none of the take's file's:
+        // that moment is worked out from the sound kept, as the file's
+        // is (#3370), not said to be masked when it isn't.
+        let read_whole = self.stopped_take().is_some();
         let kept: Vec<(f64, &Kept)> = (self.bench.results.sound_history.iter())
-            .filter(|(at, k)| !kept_culled(*at, k.span_s, masked))
+            .filter(|(at, k)| !read_whole && !kept_culled(*at, k.span_s, masked))
             .map(|(at, k)| (*at, k))
             .collect();
         match sound_at(&kept, window, masked, beats, |k| k.span_s) {
