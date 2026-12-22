@@ -119,15 +119,9 @@ fn edges_after(
     if height <= 0.0 {
         return None;
     }
-    // Where the template first rises through `level`. A sound already over
-    // it where the search starts rose before it: there is no edge to time,
-    // so none, never one drawn back from two samples of its top (#1704).
     let crossing = |from: usize, to: usize, level: f32| -> Option<f64> {
         let i = (from.max(1)..to).find(|&i| t[i] > level)?;
         let (y0, y1) = (t[i - 1], t[i]);
-        if y0 > level {
-            return None;
-        }
         Some((i - 1) as f64 + ((level - y0) / (y1 - y0)) as f64)
     };
     let (drop, not_apart) = drop_edge(&t, peak, floor, (0.002 * fs) as usize, crossing)?;
@@ -147,8 +141,18 @@ fn edges_after(
         .find(|&i| t[i..(i + hold).min(end)].iter().all(|&v| v > detect))?;
     let look = (first + (0.0006 * fs) as usize).min(end);
     let (top_i, top) = crate::dsp::argmax(&t, first, look + 1)?;
-    let back = first.saturating_sub((0.001 * fs) as usize).max(quiet);
-    let unlock = crossing(back, top_i + 1, floor + 0.5 * (top - floor))?;
+    let back = first
+        .saturating_sub((0.001 * fs) as usize)
+        .max(quiet)
+        .max(1);
+    let half = floor + 0.5 * (top - floor);
+    // A sound 1 already over half its height where the search starts rose
+    // before it: there is no edge to time, so none, never one drawn back
+    // from two samples of its top (#1704).
+    if t[back - 1] > half && t[back] > half {
+        return None;
+    }
+    let unlock = crossing(back, top_i + 1, half)?;
     Some(Edges {
         unlock,
         drop,
