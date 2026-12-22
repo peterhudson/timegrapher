@@ -278,8 +278,10 @@ way.
 written, when they name the recording read, a file of its take (its
 session file, record, clock log, test marks, sidecar, analysis or another
 recording), or each other. A hard link to one of those files counts as
-that file. `shape --templates` and `profile --svg` are held to the same,
-and so is `doctor --file FILE --save WAV` where a file is already there.
+that file, except in the analysis. `shape --templates`, `profile --svg`
+and `record --file FILE --live JSON` are held to the same, and so is
+`doctor --file FILE --save WAV` where a file is already there, or where
+the WAV was kept as FLAC.
 
 JSON body:
 

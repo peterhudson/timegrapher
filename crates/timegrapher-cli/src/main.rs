@@ -1344,6 +1344,22 @@ fn measure_command(mut c: Command) -> Result<(), String> {
     }
 }
 
+/// The recording `file` names, a take folder's one recording included; a
+/// folder that names none is left for the command to refuse as it reads it.
+fn recording_read(file: &Path) -> PathBuf {
+    timegrapher_core::audio::recording(file).unwrap_or_else(|_| file.to_path_buf())
+}
+
+/// Refuse a `record --live` file that names the recording `--file` plays.
+/// The live file is written as its name with .tmp first, so that too.
+fn refuse_live_over_recording(file: Option<&Path>, live: &Option<PathBuf>) {
+    if let Some(file) = file.map(recording_read) {
+        let tmp = live.as_ref().map(|p| p.with_extension("tmp"));
+        refuse_overwrites("record", &file, &[("--live", live)]);
+        refuse_overwrites("record", &file, &[("--live", &tmp)]);
+    }
+}
+
 /// Refuse the outputs given that name the recording `file`, a file of its
 /// take or each other, before anything is read: a usage error, exit 2
 /// (#2574, #3401).
@@ -1748,7 +1764,7 @@ fn tool_command(c: Command) -> Result<(), String> {
             json,
         } => {
             if let (Some(file), Some(save)) = (&file, &save) {
-                if let Err(e) = output::save_apart(file, save) {
+                if let Err(e) = output::save_apart(&recording_read(file), save) {
                     usage_error("doctor", &e)
                 }
             }
@@ -1784,6 +1800,7 @@ fn tool_command(c: Command) -> Result<(), String> {
             if folder.is_none() && watch.is_none() {
                 usage_error("record", record_cmd::FOLDER_OR_WATCH)
             }
+            refuse_live_over_recording(file.as_deref(), &live);
             let o = record_cmd::Options {
                 folder,
                 library,

@@ -263,12 +263,14 @@ pub fn files_apart(input: &Path, outputs: &[(&str, &Path)]) -> Result<(), String
 }
 
 /// [`files_apart`] for `doctor --file INPUT --save SAVE`: the WAV and its
-/// sidecar may write over no file of the take (#3401). One not there yet
-/// writes over nothing, so a copy beside the recording can be saved.
+/// sidecar may write over no file of the take (#3401), nor take the name of
+/// a WAV kept as FLAC, which readers would then open in the FLAC's place.
+/// Any other file not there yet writes over nothing, so a copy beside the
+/// recording can be saved.
 pub fn save_apart(input: &Path, save: &Path) -> Result<(), String> {
     let side = sidecar_path(save);
     for p in [save, &side] {
-        if p.exists() {
+        if p.exists() || timegrapher_core::audio::kept_path(p).is_some() {
             files_apart(input, &[("--save", p)])?;
         }
     }

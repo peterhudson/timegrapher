@@ -1,4 +1,4 @@
-//! `analyze`, `shape`, `profile` and `doctor` never write over the
+//! `analyze`, `shape`, `profile`, `doctor` and `record` never write over the
 //! recording they read (#1876, #3401); `analyze` reads
 //! a take folder as the recording in it (#2092), and labels the clock
 //! its windows CSV is on (#2186).
@@ -118,6 +118,81 @@ fn no_command_writes_over_the_recording_it_reads() {
     assert!(copy.exists());
 }
 
+/// `doctor --file FOLDER` is held to the recording in the folder, and a WAV
+/// kept as FLAC keeps its name: a new WAV under it would be read in the
+/// FLAC's place (#3401).
+#[test]
+fn doctor_saves_over_no_file_of_a_take_folder() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-doctor-take-{}", std::process::id())));
+    let take = dir.0.join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let wav = dir.0.join("x.wav");
+    let flac = take.join("take_part01-001.flac");
+    let made = tg(&["synth".as_ref(), wav.as_os_str(), "--duration=12".as_ref()]);
+    assert!(made.status.success(), "{made:?}");
+    let cut = ["excerpt".as_ref(), wav.as_os_str(), "--out".as_ref()];
+    let made = tg(&[&cut[..], &[flac.as_os_str()]].concat());
+    assert!(made.status.success(), "{made:?}");
+    let record = take.join("session.json");
+    std::fs::write(&record, "{}").unwrap();
+    let link = dir.0.join("f.wav");
+    std::fs::hard_link(&flac, &link).unwrap();
+    let before = std::fs::read(&flac).unwrap();
+    let gone = take.join("take_part01-001.wav");
+    for (file, save) in [
+        (&take, &flac),
+        (&take, &link),
+        (&take, &record),
+        (&take, &gone),
+        (&gone, &gone),
+    ] {
+        let out = tg(&[
+            "doctor".as_ref(),
+            "--file".as_ref(),
+            file.as_os_str(),
+            "--save".as_ref(),
+            save.as_os_str(),
+        ]);
+        assert_eq!(out.status.code(), Some(2), "{file:?} {save:?}: {out:?}");
+        assert!(std::fs::read(&flac).unwrap() == before, "{save:?}");
+        assert_eq!(std::fs::read(&record).unwrap(), b"{}", "{save:?}");
+        assert!(!gone.exists(), "{save:?}");
+    }
+}
+
+/// `record --file` refuses its recording as the `--live` file, before the
+/// session folder is made (#3401).
+#[test]
+fn record_keeps_its_live_file_off_the_recording() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-record-live-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("x.wav");
+    let made = tg(&["synth".as_ref(), wav.as_os_str(), "--duration=12".as_ref()]);
+    assert!(made.status.success(), "{made:?}");
+    // The live file is written as its name with .tmp first.
+    std::fs::hard_link(&wav, dir.0.join("live.tmp")).unwrap();
+    let before = std::fs::read(&wav).unwrap();
+    let session = dir.0.join("session");
+    for live in [&wav, &dir.0.join("live.json")] {
+        let out = tg(&[
+            "record".as_ref(),
+            session.as_os_str(),
+            "--position=DU".as_ref(),
+            "--seconds=2".as_ref(),
+            "--file".as_ref(),
+            wav.as_os_str(),
+            "--live".as_ref(),
+            live.as_os_str(),
+        ]);
+        assert_eq!(out.status.code(), Some(2), "{live:?}: {out:?}");
+        assert!(
+            std::fs::read(&wav).unwrap() == before,
+            "{live:?} changed the recording"
+        );
+        assert!(!session.exists(), "{live:?}");
+    }
+}
+
 /// A take folder, as the app saves one, is read as its one recording with
 /// the take's own settings (its session file's calibre, lift and beat
 /// rate) by `analyze`, `shape` and `profile`, giving the file's document, and that
@@ -230,4 +305,49 @@ fn the_windows_csv_names_the_clock_its_rates_are_on() {
     for ((raw, _), (fixed, _)) in card.iter().zip(&corrected) {
         assert!((fixed - raw - 1.728).abs() < 0.02, "{raw} {fixed}");
     }
+}
+
+/// An export to a named pipe is written to its reader: the check that an
+/// output is not the recording never opens the pipe, which would wait for
+/// a writer for ever (#3401).
+#[cfg(unix)]
+#[test]
+fn an_export_to_a_named_pipe_reaches_its_reader() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let dir = Dir(std::env::temp_dir().join(format!("otg-pipe-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("x.wav");
+    let made = tg(&["synth".as_ref(), wav.as_os_str(), "--duration=12".as_ref()]);
+    assert!(made.status.success(), "{made:?}");
+    let pipe = dir.0.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let got = dir.0.join("got.csv");
+    let mut reader = Command::new("cat")
+        .arg(&pipe)
+        .stdout(std::fs::File::create(&got).unwrap())
+        .spawn()
+        .unwrap();
+    let mut shape = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .arg("shape")
+        .arg(&wav)
+        .arg("--templates")
+        .arg(&pipe)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let limit = Instant::now() + Duration::from_secs(120);
+    let mut ended = None;
+    while ended.is_none() && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(50));
+        ended = shape.try_wait().unwrap();
+    }
+    if !ended.is_some_and(|s| s.success()) {
+        let _ = (shape.kill(), shape.wait(), reader.kill(), reader.wait());
+        panic!("shape did not write to the pipe in 120 s: {ended:?}");
+    }
+    assert!(reader.wait().unwrap().success());
+    let text = std::fs::read_to_string(&got).unwrap();
+    assert!(text.starts_with("time_ms,even,odd\n"), "{text}");
 }
