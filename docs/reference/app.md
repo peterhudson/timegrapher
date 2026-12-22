@@ -1112,8 +1112,10 @@ positions test:
   from the end of its Settle to the next turn's start, as its record keeps
   them (core `power_reserve::cycle::measured_in`, #3414), since its session
   names only the first position. So do Compare With and the take opened
-  again. While it runs, the row the stand holds the watch in is the one
-  lit and, at each visit, the one counting its Settle down.
+  again. What the E-STOP holds adds nothing, live too, and a run ended
+  while held ends its visit where the hold began. While it runs, the row
+  the stand holds the watch in is the one lit and, at each visit, the one
+  counting its Settle down.
 - **The opening stretch,** before the first move, has no Settle cut from
   its start. If the take then moves on and that stretch lasted no longer
   than the Settle, it is the watch being handled: nothing of it is read,

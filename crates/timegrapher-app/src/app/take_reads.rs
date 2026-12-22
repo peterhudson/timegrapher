@@ -6,6 +6,7 @@
 //! again (#978).
 
 use super::*;
+use timegrapher_core::power_reserve::cycle;
 
 #[path = "stop_read.rs"]
 mod stop_read;
@@ -444,20 +445,18 @@ impl TimegrapherApp {
     }
 
     /// [`Self::ended_in_settle`] for the tables: of a run turned through
-    /// positions on a stand, the visit that ended within its Settle, as
-    /// its session names only the first position.
-    fn rows_ended_in_settle(&self) -> Vec<(f64, f64, Position)> {
-        let Some(visits) = self.reserve_visits() else {
-            return self.ended_in_settle();
-        };
-        let stopped = self.stopped_at();
-        (visits.iter())
-            .filter_map(|v| {
-                let end = v.to_s.or(stopped)?;
-                let p = Position::from_name(&v.position)?;
-                (end <= v.measure_from_s).then_some((v.from_s, end, p))
-            })
-            .collect()
+    /// positions on a stand, its visits' (core [`cycle::ended_in_settle`]),
+    /// as its session names only the first position.
+    fn rows_ended_in_settle(&self) -> Vec<(f64, f64, core_session::Position)> {
+        match self.reserve_visits() {
+            Some(visits) => cycle::ended_in_settle(visits, self.stopped_at())
+                .into_iter()
+                .map(|(p, a, b)| (a, b, p))
+                .collect(),
+            None => (self.ended_in_settle().into_iter())
+                .map(|(a, b, p)| (a, b, p.core()))
+                .collect(),
+        }
     }
 
     /// `t` with each position marked whose every stretch ended within its
@@ -467,7 +466,7 @@ impl TimegrapherApp {
         let ended: Vec<(f64, f64, String)> = self
             .rows_ended_in_settle()
             .into_iter()
-            .map(|(a, b, p)| (a, b, guided::position_label(p.core())))
+            .map(|(a, b, p)| (a, b, guided::position_label(p)))
             .collect();
         guided::mark_ended_in_settle(&mut t, &ended, self.bench.session.settle_len());
         t
@@ -480,11 +479,7 @@ impl TimegrapherApp {
     pub(super) fn free_marks(&self, t: &guided::FreeTable) -> guided::FreeMarks {
         guided::FreeMarks {
             settling: self.row_settle(t),
-            ended: self
-                .rows_ended_in_settle()
-                .into_iter()
-                .map(|(a, b, p)| (a, b, p.core()))
-                .collect(),
+            ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
         }
@@ -592,7 +587,8 @@ impl TimegrapherApp {
     }
 
     /// `stretches` cut where the table reads to, and the take's masked
-    /// spans; none with no take.
+    /// spans, what the E-STOP holds now among them, as the engine masks it
+    /// ([`Self::mask_engine`]); none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
         let end = self.read_end(self.bench.recording.live.as_ref()?);
         let masked = core_session::masked_spans(
@@ -601,7 +597,9 @@ impl TimegrapherApp {
                 .take
                 .masked
                 .iter()
-                .map(|&(a, b)| [a, b])
+                .copied()
+                .chain(self.e_stop_masked())
+                .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
         Some((clipped(stretches, end), masked))

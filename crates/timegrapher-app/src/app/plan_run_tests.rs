@@ -1299,15 +1299,7 @@ fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
         }
     };
     let ctx = egui::Context::default();
-    let began = std::time::Instant::now();
-    let live = loop {
-        let t = b.app.free_table(&ctx);
-        if let Some(t) = t.filter(|_| !b.app.bench.results.free_job.borrow().is_some()) {
-            break t;
-        }
-        assert!(began.elapsed().as_secs() < 60, "never read");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
+    let live = table_live(&b.app, &ctx);
     check(&live, "live");
     // Crown Left settles now, counted from the stand's arrival there.
     let held = Position::from_name(&visits[3].position).unwrap();
@@ -1338,15 +1330,7 @@ fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
         "stopped while Crown Left settled: {cell:?}"
     );
 
-    let take = b.run().steps[0].take.clone().unwrap();
-    let dir = b.watch_dir.join(library::TAKES).join(take);
-    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
-    opened.start_batch(&dir);
-    let began = std::time::Instant::now();
-    while opened.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
-        opened.poll();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let (mut opened, dir) = opened_again(&b);
     let shown = opened.free_table(&ctx).unwrap();
     check(&shown, "opened");
 
@@ -1369,6 +1353,70 @@ fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
             rows.iter().map(|r| &r.position).collect::<Vec<_>>()
         );
     }
+}
+
+/// The Positions Test pane's This Take while listening, once read.
+fn table_live(app: &TimegrapherApp, ctx: &egui::Context) -> guided::FreeTable {
+    let began = std::time::Instant::now();
+    loop {
+        let t = app.free_table(ctx);
+        if let Some(t) = t.filter(|_| app.bench.results.free_job.borrow().is_none()) {
+            return t;
+        }
+        assert!(began.elapsed().as_secs() < 60, "never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The plan's first step's take opened again in a new window, and its
+/// folder.
+fn opened_again(b: &Bench) -> (TimegrapherApp, PathBuf) {
+    let take = b.run().steps[0].take.clone().unwrap();
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.start_batch(&dir);
+    let began = std::time::Instant::now();
+    while opened.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        opened.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    (opened, dir)
+}
+
+/// Vernon 405 on #3467: what the E-STOP holds of a Cycle step adds
+/// nothing to the row the stand holds, while held, stopped still held, and
+/// opened again.
+#[test]
+fn a_cycle_steps_row_stands_still_while_the_e_stop_holds_it() {
+    let mut b = bench("cycle-held-row", &[run_down_only()]);
+    b.timings(5.0, 60.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 25, 0, T0);
+    e_stop_at(&mut b, T0 + 25.0);
+    let pressed = b.app.bench.test.e_stop_from.expect("held");
+    let before = pressed - b.app.reserve_visits().unwrap()[0].measure_from_s;
+    assert!(before > 15.0, "{before}");
+    hear_run(&mut b, 12, 0, T0 + 25.0);
+    assert!(b.app.heard_s() > pressed + 10.0, "heard on while held");
+    let ctx = egui::Context::default();
+    let check = |t: &guided::FreeTable, when: &str| {
+        let label = guided::position_label(CorePosition::CH);
+        let row = t.rows.iter().find(|r| r.0 == label).unwrap();
+        assert!(
+            (row.1 - before).abs() < 0.1,
+            "{when}: {} of {before} s",
+            row.1
+        );
+    };
+    check(&table_live(&b.app, &ctx), "held");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    check(&b.app.free_table(&ctx).unwrap(), "stopped");
+    let (opened, _) = opened_again(&b);
+    check(&opened.free_table(&ctx).unwrap(), "opened");
+    let kept = opened.reserve_visits().unwrap();
+    assert_eq!(kept.last().unwrap().to_s, Some(pressed), "{kept:?}");
 }
 
 /// A turn under way isn't read as the position it left: that position's

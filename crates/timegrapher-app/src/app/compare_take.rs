@@ -180,6 +180,8 @@ pub(super) fn table_of_take(
         .max(live.duration_s());
     // A run turned through positions on a stand reads each visit's, as its
     // own table does ([`TimegrapherApp::reserve_stretches`]).
+    // Results that can't be read stop the comparison, saying why: the
+    // session alone would give every position's time to the first.
     let run = timegrapher_core::power_reserve::read_in(base)?.and_then(|r| r.cycle);
     let spans = match run {
         Some(c) => timegrapher_core::power_reserve::cycle::measured_in(&c.visits, end),
