@@ -587,14 +587,25 @@ fn the_analyze_document_names_the_rate_heard() {
     );
 }
 
-/// `audio` read as the first of a take's `entries` positions, set to
-/// `bph` and settling `settle_s`: the measurement `session` and `record`
-/// give it.
+/// [`read_masked`] with nothing masked.
 fn read_entry(
     audio: &Audio,
     bph: Option<u32>,
     settle_s: f64,
     entries: usize,
+) -> session::Measurement {
+    read_masked(audio, bph, settle_s, entries, &[])
+}
+
+/// `audio` read as the first of a take's `entries` positions, set to
+/// `bph`, settling `settle_s` and with `masked` left out: the measurement
+/// `session` and `record` give it.
+fn read_masked(
+    audio: &Audio,
+    bph: Option<u32>,
+    settle_s: f64,
+    entries: usize,
+    masked: &[[f64; 2]],
 ) -> session::Measurement {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -602,6 +613,7 @@ fn read_entry(
     write_wav(&dir.join("take.wav"), audio).unwrap();
     let entry = RecordingEntry {
         file: "take.wav".into(),
+        masked: masked.to_vec(),
         ..Default::default()
     };
     let m = Manifest {
@@ -665,7 +677,8 @@ fn a_take_read_alone_at_a_wrong_rate_names_the_rate_heard() {
 /// The rate named is heard in the first 60 s of the stretch read, not
 /// before it and not later, and only for a take read alone: one of
 /// several positions says it was heard at another rate than its test's
-/// (Vernon 412 on #3516).
+/// (Vernon 412 on #3516). Sound masked by hand counts for nothing: a take
+/// settling 20 s, loud noise masked from 22 to 34 s, is named its rate.
 #[test]
 fn the_rate_named_is_heard_in_the_stretch_read() {
     let w = watch(21_600, 26.0, 1, 30.0, 0.0);
@@ -677,6 +690,13 @@ fn the_rate_named_is_heard_in_the_stretch_read() {
     late.extend(&w.samples);
     let m = read_entry(&take_of(late), Some(28_800), 0.0, 1);
     assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
+    let mut noisy = watch(21_600, 26.0, 1, 45.0, 5.0);
+    let mut rng = timegrapher_core::synth::Rng::new(1);
+    for s in &mut noisy.samples[22 * 48_000..34 * 48_000] {
+        *s = (0.8 * (rng.next_f64() - 0.5)) as f32;
+    }
+    let m = read_masked(&noisy, Some(28_800), 20.0, 1, &[[22.0, 34.0]]);
+    assert_eq!(rate_named(&m), Some(21_600), "{:?}", m.caveats);
     let m = read_entry(&w, Some(28_800), 0.0, 2);
     assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
     let other = Caveat::OtherRateHeard { heard: 21_600 };
