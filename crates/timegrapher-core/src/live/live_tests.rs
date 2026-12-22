@@ -2014,6 +2014,64 @@ fn live_puts_beats_on_their_drop_as_a_saved_read_does() {
     assert!(same * 100 >= s.len() * 95, "{same} of {}", s.len());
 }
 
+/// No beat before [`LiveAnalyzer::final_s`] moves, and no amplitude
+/// window there changes, while [`LiveAnalyzer::past_gen`] stands: what a
+/// plan's visits are kept on (#3407). On the watch whose impulse grows
+/// louder than its drop, where beats after it, settled already, do move
+/// by milliseconds as their drop is found late; and the first chunk read
+/// again changes `past_gen` once.
+#[test]
+fn beats_before_the_final_second_never_move() {
+    let seg = |gain: f64, seed: u64| {
+        let mut c = SynthConfig {
+            duration_s: 60.0,
+            seed,
+            ..Default::default()
+        };
+        c.sounds[1].gain = gain;
+        generate(&c, |_| 220.0, |_| 0.0)
+    };
+    let mut audio = seg(0.25, 181_910);
+    audio.samples.extend_from_slice(&seg(1.6, 181_911).samples);
+    let mut a = LiveAnalyzer::new(audio.sample_rate, LiveConfig::default());
+    let before = |a: &LiveAnalyzer, t: f64| -> Vec<(i64, f64)> {
+        (a.beats().iter().filter(|b| b.time < t))
+            .map(|b| (b.index, b.time))
+            .collect()
+    };
+    let windows = |a: &LiveAnalyzer, t: f64| -> Vec<(f64, Option<f64>)> {
+        (a.amplitude_windows().iter().filter(|w| w.end_s < t))
+            .map(|w| (w.start_s, w.mean()))
+            .collect()
+    };
+    let (mut read_again, mut moved_ms) = (0, 0.0f64);
+    let mut was = (a.past_gen(), 0.0, Vec::new(), Vec::new(), Vec::new());
+    for chunk in audio.samples.chunks(audio.sample_rate as usize / 2) {
+        a.push(chunk);
+        let (generation, final_s, beats, amps, settled) = &was;
+        if a.past_gen() == *generation {
+            assert_eq!(before(&a, *final_s), *beats, "before {final_s}");
+            assert_eq!(windows(&a, *final_s), *amps, "before {final_s}");
+            for (&(_, t), &(_, b)) in before(&a, f64::MAX).iter().zip(settled) {
+                moved_ms = moved_ms.max(f64::abs(t - b) * 1e3);
+            }
+        } else {
+            read_again += 1;
+        }
+        let t = a.final_s();
+        was = (
+            a.past_gen(),
+            t,
+            before(&a, t),
+            windows(&a, t),
+            before(&a, f64::MAX),
+        );
+    }
+    assert!(moved_ms > 1.0, "a beat settled moved {moved_ms} ms at most");
+    assert!(a.template_switch_s().is_some());
+    assert_eq!(read_again, 1);
+}
+
 /// Live cuts a low amplitude's profile on the long window once its
 /// amplitude reading has gone long (#1924): before any reading the window
 /// is the short one, and after it the profile reads the amplitude heard,

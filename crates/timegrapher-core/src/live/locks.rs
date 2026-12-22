@@ -320,6 +320,7 @@ impl LiveAnalyzer {
         self.beats.retain(|b| !out(b.time));
         if self.beats.len() < n {
             self.beats_gen = fresh_gen();
+            self.past_gen = fresh_gen();
         }
         self.clipped.retain(|&t| !out(t));
         self.amp.retain(|w| !out(w.start_s));

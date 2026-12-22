@@ -478,6 +478,8 @@ pub struct LiveAnalyzer {
     /// Changes whenever `beats` do, to a number no beats of any analyzer
     /// had before ([`LiveAnalyzer::beats_gen`]).
     beats_gen: u64,
+    /// Changes when beats final already do ([`LiveAnalyzer::past_gen`]).
+    past_gen: u64,
     /// Times of the settled beats whose sound clipped, oldest first.
     clipped: Vec<f64>,
     amp: Vec<AmplitudeWindow>,
@@ -636,6 +638,7 @@ impl LiveAnalyzer {
             locks: Default::default(),
             beats: Vec::new(),
             beats_gen: fresh_gen(),
+            past_gen: fresh_gen(),
             clipped: Vec::new(),
             amp: Vec::new(),
             next_amp_s: None,
@@ -701,6 +704,7 @@ impl LiveAnalyzer {
         }
         a.beats = log.beats;
         a.beats_gen = fresh_gen();
+        a.past_gen = fresh_gen();
         a.amp = log.amplitude_windows;
         // In order of midpoint, as listening keeps them, so a reading finds
         // its stretch's windows by halving ([`Self::amp_within`]). The
@@ -766,6 +770,23 @@ impl LiveAnalyzer {
     /// what was drawn from the beats stands while it stays (#1857).
     pub fn beats_gen(&self) -> u64 {
         self.beats_gen
+    }
+
+    /// The time before which no later pass times a beat again, s: a beat
+    /// is given again by the passes that hear its block
+    /// ([`Self::redrop_heard_blocks`]), so it is final a pass's window
+    /// after it was heard, later than [`Self::settled_s`]. Only a change
+    /// of [`Self::past_gen`] moves a beat before it.
+    pub fn final_s(&self) -> f64 {
+        self.settled_to.min(self.duration_s() - self.cfg.window_s)
+    }
+
+    /// A number that changes when beats before [`Self::final_s`] are read
+    /// again, counted again or let go: the first chunk read again with its
+    /// own template ([`Self::template_switch_s`]), the two sides swapped, a
+    /// lock let go, or another take. Never as the sound goes on.
+    pub fn past_gen(&self) -> u64 {
+        self.past_gen
     }
 
     /// The peaks found while the sound was too quiet or irregular to log
@@ -872,6 +893,7 @@ impl LiveAnalyzer {
         self.by_timing.clear();
         self.taken_late.clear();
         self.beats_gen = fresh_gen();
+        self.past_gen = fresh_gen();
         self.numbering = Default::default();
         self.clipped.clear();
         self.amp.clear();
@@ -1011,6 +1033,7 @@ impl LiveAnalyzer {
             b.index += 1;
         }
         self.beats_gen = fresh_gen();
+        self.past_gen = fresh_gen();
         if let Some(from) = from {
             self.numbering.one_further_from(from);
         }

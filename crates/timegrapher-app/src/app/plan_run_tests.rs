@@ -2742,7 +2742,7 @@ fn a_cycle_until_it_stops_reads_no_visits() {
         b.until(T0, "the cycle began", |a| a.reserve_running());
         hear_run(&mut b, 60, 0, T0);
         let r = b.app.bench.test.plan_run.as_ref().unwrap();
-        r.live_reads.as_ref().map_or(0, |(_, reads)| reads.len())
+        r.live_reads.as_ref().map_or(0, |l| l.reads.len())
     };
     let two = || RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]);
     let here = || RunDownPositions::Current;
@@ -3032,4 +3032,84 @@ fn a_test_and_a_take_with_no_frames(behind: bool) {
     b.app.stop_listening();
     b.app.show_bench(at);
     kept(&mut b);
+}
+
+/// The visits a plan's Cycle keeps are what the run's own beats read, on
+/// no clock, to the bit (#3407): the visits before live reads its first
+/// chunk again, about a minute in, are read again then, the input's clock
+/// found part way steps none, and another lift angle reads each again.
+#[test]
+fn a_cycles_kept_visits_read_as_its_run_on_no_clock() {
+    let plan = Plan {
+        name: "Kept".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+            plan::Until::VerticalsAtOrUnder { deg: 100.0 },
+        )
+        .timed(5.0, 20.0)],
+    };
+    let mut b = bench("kept-visits", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let figures = |reads: &[plan::until::Read]| -> Vec<(Option<f64>, Option<f64>)> {
+        (reads.iter())
+            .map(|r| (r.amplitude_deg, r.rate_s_per_day))
+            .collect()
+    };
+    // The same visits read afresh from the run's whole log.
+    let afresh = |b: &Bench| -> Vec<(Option<f64>, Option<f64>)> {
+        let (log, _, breaks) = b.app.reserve_inputs().unwrap();
+        let settled = b.app.bench.recording.live.as_ref().unwrap().final_s();
+        let c = b.app.bench.test.reserve.as_ref().unwrap();
+        (c.cycle.as_ref().unwrap().visits().iter())
+            .filter_map(|v| Some((v.measure_from_s, v.to_s?)))
+            .filter(|&(_, to)| to <= settled)
+            .map(|(from, to)| {
+                let masked = &b.app.bench.take.masked;
+                let before: Vec<_> = (breaks.iter().copied())
+                    .filter(|k| k.audio_s < to)
+                    .collect();
+                let m = timegrapher_core::session::measure_masked(
+                    &log, None, &before, masked, from, to,
+                );
+                (m.amplitude_deg, m.rate_s_per_day)
+            })
+            .collect()
+    };
+
+    hear_run(&mut b, 60, 0, T0);
+    let first = figures(&b.app.plan_reads(T0 + 60.0));
+    assert!(first.len() >= 2, "{first:?}");
+    assert!(first.iter().all(|f| f.0.is_some() && f.1.is_some()));
+    assert_eq!(first, afresh(&b));
+
+    b.app.bench.recording.clock = Some(clockstore::DeviceClock {
+        device: "syn".into(),
+        id: None,
+        ppm: 50.0,
+        ppm_sd: None,
+        span_s: 600.0,
+        measured_utc: "2026-12-09T09:00:00Z".into(),
+        source: "measure".into(),
+    });
+    assert!(b.app.reserve_inputs().unwrap().1.is_some(), "on a clock");
+    hear_run(&mut b, 60, 0, T0 + 60.0);
+    let later = figures(&b.app.plan_reads(T0 + 120.0));
+    assert!(later.len() > first.len(), "{later:?}");
+    let switched = |b: &Bench| {
+        b.app
+            .bench
+            .recording
+            .live
+            .as_ref()
+            .unwrap()
+            .template_switch_s()
+    };
+    assert!(switched(&b).is_some_and(|s| s > 60.0), "{:?}", switched(&b));
+    assert_eq!(later, afresh(&b), "the clock steps none");
+
+    b.app.set_lift(40.0);
+    let relifted = figures(&b.app.plan_reads(T0 + 120.0));
+    assert_eq!(relifted, afresh(&b));
+    assert!(relifted.iter().zip(&later).all(|(a, b)| a.0 != b.0));
 }
