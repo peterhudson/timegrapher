@@ -141,6 +141,24 @@ impl LiveAnalyzer {
             crate::set_rate::judged(no_watch.is_none(), no_watch),
             awaiting,
         );
+        let heard = |every_place| {
+            crate::set_rate::disagrees_with(
+                Some(set),
+                verdict,
+                every_place,
+                lock.guessed,
+                rate,
+                measured,
+            )
+        };
+        // Whether the beats fall on every place is asked only where the
+        // answer turns on it: it goes through every beat since the lock,
+        // and each of a redraw's readings asked it, so a redraw took longer
+        // the longer the take ran (#3494).
+        let skips = heard(false);
+        if no_watch == Some(measure::NoWatchReason::SkipsPlaces) || heard(true) == skips {
+            return skips;
+        }
         // The lock's beats so far, where the reading's own stretch can be
         // too short to say whether they fall on every place.
         let lock_beats = {
@@ -148,16 +166,10 @@ impl LiveAnalyzer {
             let z = self.beats.partition_point(|b| b.time <= t);
             &self.beats[a..z.max(a)]
         };
-        let every_place = no_watch != Some(measure::NoWatchReason::SkipsPlaces)
-            && measure::skipped_places::holds_every_place(lock_beats, lock.from_s);
-        crate::set_rate::disagrees_with(
-            Some(set),
-            verdict,
-            every_place,
-            lock.guessed,
-            rate,
-            measured,
-        )
+        heard(measure::skipped_places::holds_every_place(
+            lock_beats,
+            lock.from_s,
+        ))
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is
