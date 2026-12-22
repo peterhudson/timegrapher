@@ -173,23 +173,25 @@ fn record_keeps_its_live_file_off_the_recording() {
     std::fs::hard_link(&wav, dir.0.join("live.tmp")).unwrap();
     let before = std::fs::read(&wav).unwrap();
     let session = dir.0.join("session");
-    for live in [&wav, &dir.0.join("live.json")] {
+    // The recording given as its file, and as the folder that holds it.
+    let json = dir.0.join("live.json");
+    for (file, live) in [(&wav, &wav), (&wav, &json), (&dir.0, &wav), (&dir.0, &json)] {
         let out = tg(&[
             "record".as_ref(),
             session.as_os_str(),
             "--position=DU".as_ref(),
             "--seconds=2".as_ref(),
             "--file".as_ref(),
-            wav.as_os_str(),
+            file.as_os_str(),
             "--live".as_ref(),
             live.as_os_str(),
         ]);
-        assert_eq!(out.status.code(), Some(2), "{live:?}: {out:?}");
+        assert_eq!(out.status.code(), Some(2), "{file:?} {live:?}: {out:?}");
         assert!(
             std::fs::read(&wav).unwrap() == before,
-            "{live:?} changed the recording"
+            "{file:?} {live:?} changed the recording"
         );
-        assert!(!session.exists(), "{live:?}");
+        assert!(!session.exists(), "{file:?} {live:?}");
     }
 }
 
