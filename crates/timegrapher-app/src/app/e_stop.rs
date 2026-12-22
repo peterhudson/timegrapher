@@ -100,22 +100,22 @@ pub(crate) fn between(from: &str, to: &str) -> String {
     format!("Between {from} and {to}")
 }
 
+/// Whether the raw input holds Esc pressed.
+pub(crate) fn esc_in(raw: &egui::RawInput) -> bool {
+    (raw.events.iter()).any(|e| is_esc(e) && matches!(e, egui::Event::Key { pressed: true, .. }))
+}
+
+fn is_esc(e: &egui::Event) -> bool {
+    let esc = egui::Key::Escape;
+    matches!(e, egui::Event::Key { key, .. } if *key == esc)
+}
+
 /// Whether the raw input holds Esc pressed, and take every Esc out of it
 /// first (#3285): egui, its dialogs, menus, fields and drags never see
 /// it, so the E-STOP is its only job.
 pub(crate) fn catch_esc(raw: &mut egui::RawInput) -> bool {
-    let mut pressed = false;
-    raw.events.retain(|e| match e {
-        egui::Event::Key {
-            key: egui::Key::Escape,
-            pressed: p,
-            ..
-        } => {
-            pressed |= *p;
-            false
-        }
-        _ => true,
-    });
+    let pressed = esc_in(raw);
+    raw.events.retain(|e| !is_esc(e));
     pressed
 }
 

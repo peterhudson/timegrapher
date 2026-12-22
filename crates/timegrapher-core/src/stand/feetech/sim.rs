@@ -101,6 +101,9 @@ pub(crate) struct SimServo {
     /// A raw count its shaft can't turn past, as one blocked by a part
     /// in the way: a move to a goal beyond it stops there.
     block: Option<u16>,
+    /// The most counts it turns toward its goal between two reads of its
+    /// position, moving until it is there; 0 to be there at once.
+    crawl: u16,
 }
 
 /// A simulated servo's firmware and servo versions, as it reports them.
@@ -136,6 +139,7 @@ impl SimServo {
             stuck: false,
             short: 0,
             block: None,
+            crawl: 0,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         // What it reports of itself (Stand pane Details, #3342): made-up
@@ -238,11 +242,14 @@ impl SimServo {
     }
 
     /// Before a read of its position, a servo still sagging sags its next
-    /// few counts.
+    /// few counts, and a crawling one turns its next.
     fn sag_on(&mut self, address: u8, len: u8) {
         let start = usize::from(address);
         let reads_position =
             (start..start + usize::from(len)).contains(&usize::from(register::PRESENT_POSITION));
+        if reads_position && self.crawl != 0 && self.torque_on() {
+            self.follow_goal();
+        }
         if !reads_position || self.sagging == 0 {
             return;
         }
@@ -302,8 +309,15 @@ impl SimServo {
                 }
                 _ => goal,
             };
-            self.set_word(register::PRESENT_POSITION, goal);
-            self.registers[usize::from(register::MOVING)] = 0;
+            let left = i32::from(goal) - i32::from(present);
+            let step = i32::from(self.crawl);
+            let there = step == 0 || left.abs() <= step;
+            let to = match there {
+                true => goal,
+                false => (i32::from(present) + left.signum() * step) as u16,
+            };
+            self.set_word(register::PRESENT_POSITION, to);
+            self.registers[usize::from(register::MOVING)] = u8::from(!there);
         } else {
             self.registers[usize::from(register::MOVING)] = 0;
         }
@@ -369,6 +383,14 @@ impl SimBus {
     pub(crate) fn set_block(&mut self, id: u8, at: Option<u16>) {
         if let Some(s) = self.servo_mut(id) {
             s.block = at;
+        }
+    }
+
+    /// The servo on `id` turns at most `counts` between two reads of its
+    /// position, as a real one takes time over a move.
+    pub(crate) fn set_crawl(&mut self, id: u8, counts: u16) {
+        if let Some(s) = self.servo_mut(id) {
+            s.crawl = counts;
         }
     }
 

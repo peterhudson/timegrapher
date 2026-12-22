@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
 use super::geometry::{self, Axis, Move, PlanError, Reading};
 use super::port::{self, ControllerInfo, PortError, Stream};
+use super::window::{window, Window};
 
 /// How often a moving servo is asked whether it has arrived.
 pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
@@ -203,6 +204,8 @@ pub(crate) struct Controller {
     touched: Vec<u8>,
     /// Set to stop a move part way ([`Controller::stop_on`]).
     stop: Option<Arc<AtomicBool>>,
+    /// The app's window: a move holds while it can't hear Esc.
+    window: &'static Window,
     /// Where this controller last left each servo it drove or recentred,
     /// with its turns known: the count read then.
     left: Vec<(u8, u16)>,
@@ -218,6 +221,7 @@ impl Controller {
             bus: Bus::new(stream),
             touched: Vec::new(),
             stop: None,
+            window: window(),
             left: Vec::new(),
             kept: Vec::new(),
         }
@@ -245,6 +249,16 @@ impl Controller {
         self.stop
             .as_ref()
             .is_some_and(|s| s.load(Ordering::Relaxed))
+    }
+
+    /// An Esc heard is about to stop the move: wait for the E-STOP to run,
+    /// at most [`MOVE_TIMEOUT`], so that whoever asked for the move knows
+    /// it held when the move ends.
+    fn await_e_stop(&self) {
+        let heard = Instant::now();
+        while self.window.esc_waits() && !self.stopped() && heard.elapsed() < MOVE_TIMEOUT {
+            std::thread::sleep(ARRIVAL_POLL);
+        }
     }
 
     /// Open the controller `info` lists.
@@ -410,6 +424,17 @@ impl Controller {
     /// Drive the servo on `id` to `goal` and wait for it to stop: gives
     /// the count it read as it stopped, its torque still on.
     fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
+        let asked = Instant::now();
+        while self.window.unanswered() && !self.stopped() && !self.window.esc_waits() {
+            if asked.elapsed() > MOVE_TIMEOUT {
+                return Err(ControlError::NotArrived { id });
+            }
+            std::thread::sleep(ARRIVAL_POLL);
+        }
+        if self.window.esc_waits() {
+            self.await_e_stop();
+            return Err(ControlError::Stopped { id });
+        }
         if self.stopped() {
             return Err(ControlError::Stopped { id });
         }
@@ -423,29 +448,53 @@ impl Controller {
         self.again(|b| b.set_goal_position(id, present))?;
         self.again(|b| b.set_torque(id, Torque::On))?;
         self.again(|b| b.set_goal_position(id, goal))?;
-        self.arrive(id)
+        self.arrive(id, goal)
     }
 
-    /// Poll the servo on `id` until it stops, the move is stopped or
-    /// [`MOVE_TIMEOUT`] passes. Gives the count it stopped on: stopped is not
-    /// arrived, which [`Controller::run_arriving`] checks.
-    fn arrive(&mut self, id: u8) -> Result<u16> {
-        let started = Instant::now();
+    /// Poll the servo on `id`, on its way to `goal`, until it stops, the
+    /// move is stopped or [`MOVE_TIMEOUT`] passes. Gives the count it
+    /// stopped on: stopped is not arrived, which
+    /// [`Controller::run_arriving`] checks. While the window can't hear
+    /// Esc ([`Window::unanswered`]) the servo holds where it is, its torque
+    /// on, and then goes on; that time doesn't count, but a hold of
+    /// [`MOVE_TIMEOUT`] ends the move.
+    fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
+        let mut started = Instant::now();
         let mut last = None;
+        let mut held: Option<Instant> = None;
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
             let moving = self.again(|b| b.is_moving(id))?.value;
             let now = self.read(id)?;
-            if !moving && last == Some(now) {
+            if held.is_none() && !moving && last == Some(now) {
                 return Ok(now);
             }
             last = Some(now);
+            if self.window.esc_waits() {
+                let off = self.again(|b| b.set_torque(id, Torque::Off));
+                self.await_e_stop();
+                off?;
+                return Err(ControlError::Stopped { id });
+            }
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
             }
-            if started.elapsed() > MOVE_TIMEOUT {
-                return Err(ControlError::NotArrived { id });
+            match (self.window.unanswered(), held) {
+                (true, None) => {
+                    self.again(|b| b.set_goal_position(id, now))?;
+                    held = Some(Instant::now());
+                }
+                (false, Some(since)) => {
+                    self.again(|b| b.set_goal_position(id, goal))?;
+                    started += since.elapsed();
+                    (held, last) = (None, None);
+                }
+                (_, since) if since.unwrap_or(started).elapsed() > MOVE_TIMEOUT => {
+                    return Err(ControlError::NotArrived { id });
+                }
+                (true, Some(since)) => self.window.note_held(since.elapsed()),
+                (false, None) => {}
             }
             std::thread::sleep(ARRIVAL_POLL);
         }

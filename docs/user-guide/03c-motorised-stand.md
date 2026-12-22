@@ -261,6 +261,12 @@ time counted from Start Plan doesn't move: a Cycle **until hours after
 winding…** that falls due while held ends at All Clear, and a 24 Hours
 After step starts once the stand has settled after it.
 
+If the window stops answering, a stand part way through a turn holds
+still until it answers again. To stop it for certain, switch off the
+servos' power supply. While an Open or Save dialog is open, Esc
+closes the dialog and the stand keeps turning: press Esc again once it
+has closed.
+
 A row can be ticked once the app has read back where its stand stopped:
 
 | The row says | What it means | What to do |

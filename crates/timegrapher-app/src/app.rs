@@ -61,7 +61,7 @@ use new_take::{NewTake, NEW_TAKES};
 mod dialogs;
 mod distributions;
 mod dock;
-mod e_stop;
+pub(crate) mod e_stop;
 mod guided_test;
 mod input_meter;
 mod keeping;
@@ -1885,7 +1885,7 @@ impl TimegrapherApp {
 
     /// The app with a given device list. Tests pass an empty one: listing
     /// devices from several test threads at once crashes on Windows.
-    fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
+    pub(crate) fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),

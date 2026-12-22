@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use timegrapher_core::stand::window::{self, Window};
 
 /// How often the thread takes the sound that has come in.
 const EVERY: Duration = Duration::from_millis(200);
@@ -31,6 +32,8 @@ pub struct Shell {
     app: Arc<Mutex<TimegrapherApp>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// What a moving stand asks whether the window can hear Esc.
+    window: &'static Window,
     /// Dropped last, after the app: on a Mac at quit, ends the process
     /// before eframe drops the window (#1071).
     _end: EndAfterApp,
@@ -68,6 +71,7 @@ impl Shell {
             app,
             stop,
             thread,
+            window: window::window(),
             _end: EndAfterApp,
         }
     }
@@ -242,15 +246,30 @@ impl eframe::App for Shell {
     /// The app's own hook: Esc is taken out for the E-STOP before egui
     /// reads it (#3285).
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Before the app is waited for: a moving stand's torque goes off
+        // from here, and the E-STOP runs in this frame's update (#3536).
+        if crate::app::e_stop::esc_in(raw_input) {
+            self.window.esc_heard();
+        }
+        let _busy = self.window.busy();
         eframe::App::raw_input_hook(&mut *self.app(), ctx, raw_input);
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let asked = Instant::now();
+        let busy = self.window.busy();
         let mut app = self.app();
         let waited = asked.elapsed();
         app.update(ctx, frame);
         drop(app);
+        self.window.esc_taken();
+        drop(busy);
+        if let Some(held) = self.window.take_held() {
+            applog::info(&format!(
+                "a stand held part way through a turn for {:.1} s: the window didn't answer",
+                held.as_secs_f64()
+            ));
+        }
         crate::soak::frame(asked.elapsed());
         if frame_log() {
             let parts: Vec<String> = PARTS.with(|p| p.borrow_mut().drain(..).collect());
@@ -266,10 +285,12 @@ impl eframe::App for Shell {
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        let _busy = self.window.busy();
         self.app().clear_color(visuals)
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let _busy = self.window.busy();
         self.app().save(storage);
     }
 
@@ -342,5 +363,42 @@ mod tests {
             had = turns.load(Ordering::SeqCst);
         });
         assert!(had >= 20, "the listening had {had} turns in 4 waits");
+    }
+
+    /// #3536: the app busy elsewhere for seconds. An Esc is told to the
+    /// stands as the window's thread hears it, before it has the app; and
+    /// a frame that waits too long for the app is told too. Neither
+    /// outlasts the frame.
+    #[test]
+    fn esc_reaches_the_stands_while_the_app_is_held() {
+        let mut shell = Shell::new(TimegrapherApp::with_devices(Vec::new(), None));
+        let window: &'static Window = Box::leak(Box::default());
+        shell.window = window;
+        let app = Arc::clone(&shell.app);
+        let mut raw = egui::RawInput::default();
+        raw.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        });
+        let held = lock(&app);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let ctx = egui::Context::default();
+                eframe::App::raw_input_hook(&mut shell, &ctx, &mut raw);
+            });
+            let began = Instant::now();
+            while !window.esc_waits() {
+                assert!(began.elapsed() < Duration::from_millis(200), "Esc waits");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(window::UNANSWERED + Duration::from_millis(100));
+            assert!(window.unanswered(), "a window waiting for the app");
+            drop(held);
+        });
+        assert!(!window.unanswered(), "the window answers");
+        assert!(window.esc_waits(), "until the frame's E-STOP has run");
     }
 }

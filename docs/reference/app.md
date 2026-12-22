@@ -215,7 +215,10 @@ it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. It stops every
 stand the app has open, whatever its station's Stand menu says now, on
 every tab, before anything is logged or written (#3416), and Find Pairs,
-which pairs nothing it heard (#3417). While any stand is held, Find
+which pairs nothing it heard (#3417). A servo under way stops as Esc
+reaches the window, though the app is busy; while the window is over
+0.75 s in one frame and can't get an Esc, it holds where it is, torque
+on, then goes on (#3536, core's `stand::window`). While any stand is held, Find
 Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458); a
 Stand menu is greyed too while a test, plan or turn has its stand. Each

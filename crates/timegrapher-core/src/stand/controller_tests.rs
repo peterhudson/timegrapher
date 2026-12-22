@@ -844,3 +844,129 @@ fn the_speed_is_written_before_the_goal_and_sent_again_when_its_reply_is_lost() 
     assert_eq!(speed_writes, 2);
     assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
 }
+
+/// A crawling servo on its way, its controller watching `window`: the
+/// thread that moves it gives where it ended.
+fn crawling(
+    window: &'static Window,
+    stop: &Arc<AtomicBool>,
+) -> (SharedSim, std::thread::JoinHandle<Result<u16>>) {
+    let bus = sim(1000);
+    bus.bus().set_crawl(ROTATION, 10);
+    let mut c = controller(&bus);
+    c.window = window;
+    c.stop_on(Some(Arc::clone(stop)));
+    let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
+    let began = Instant::now();
+    while bus.bus().position(ROTATION) == Some(1000) {
+        assert!(began.elapsed() < Duration::from_secs(5), "never moved");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    (bus, moves)
+}
+
+fn a_window() -> &'static Window {
+    Box::leak(Box::default())
+}
+
+/// #3536: a window that doesn't answer for longer than a frame may take:
+/// the servo holds where it is, its torque on, and once the window
+/// answers it goes on and arrives. A stop meanwhile stops it at once.
+#[test]
+fn a_move_holds_while_the_window_cannot_hear_esc() {
+    use crate::stand::window::UNANSWERED;
+    for stopped in [false, true] {
+        let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
+        let (bus, moves) = crawling(window, &stop);
+        let at = || bus.bus().position(ROTATION).unwrap();
+        let busy = window.busy();
+        let before = at();
+        std::thread::sleep(UNANSWERED / 2);
+        assert!(at() > before, "an ordinary frame holds nothing");
+        std::thread::sleep(UNANSWERED / 2 + Duration::from_millis(200));
+        let held = at();
+        assert!(held < 2000, "there before it was to hold: {held}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(at(), held, "it holds");
+        assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
+        stop.store(stopped, Ordering::Relaxed);
+        if stopped {
+            let e = moves.join().unwrap().unwrap_err();
+            assert!(matches!(e, ControlError::Stopped { id: ROTATION }), "{e:?}");
+            assert_eq!(at(), held, "stopped where it held");
+        } else {
+            // A single freeze of 5 s in all.
+            std::thread::sleep(Duration::from_secs(5) - UNANSWERED - Duration::from_millis(500));
+            assert_eq!(at(), held, "it holds");
+            drop(busy);
+            let noted = window.take_held().expect("noted for the log");
+            assert!(noted > Duration::from_secs(4), "{noted:?}");
+            assert_eq!(moves.join().unwrap().unwrap(), 2000);
+        }
+        assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    }
+}
+
+/// #3536: an Esc heard while the app is busy takes the torque off at
+/// once, and the move ends only when the E-STOP has run. Nothing starts
+/// meanwhile.
+#[test]
+fn an_esc_heard_stops_a_move_before_the_e_stop_runs() {
+    let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
+    let (bus, moves) = crawling(window, &stop);
+    let at = || bus.bus().position(ROTATION).unwrap();
+    window.esc_heard();
+    let heard = Instant::now();
+    while bus.bus().torque_on(ROTATION) == Some(true) {
+        assert!(heard.elapsed() < Duration::from_millis(200), "torque on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let stopped = at();
+    assert!(stopped < 2000);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!moves.is_finished(), "it ends once the E-STOP has run");
+    stop.store(true, Ordering::Relaxed);
+    window.esc_taken();
+    let e = moves.join().unwrap().unwrap_err();
+    assert!(matches!(e, ControlError::Stopped { id: ROTATION }), "{e:?}");
+    assert_eq!(at(), stopped);
+}
+
+/// #3536: no servo starts, its torque going on, while the window can't
+/// hear Esc or an Esc heard waits; the first goes on once it answers.
+#[test]
+fn no_move_starts_while_the_window_cannot_hear_esc() {
+    use crate::stand::window::UNANSWERED;
+    for esc in [false, true] {
+        let window = a_window();
+        let bus = sim(1000);
+        let mut c = controller(&bus);
+        c.window = window;
+        let busy = window.busy();
+        std::thread::sleep(UNANSWERED + Duration::from_millis(20));
+        if esc {
+            window.esc_heard();
+        }
+        let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(bus.bus().position(ROTATION), Some(1000));
+        assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+        drop(busy);
+        window.esc_taken();
+        assert_eq!(moves.join().unwrap().is_err(), esc);
+    }
+}
+
+/// #3536: a computer that takes 0.4 s over every redraw, with no rest
+/// between, slows no turn: nothing holds.
+#[test]
+fn a_window_slow_at_every_redraw_holds_nothing() {
+    let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
+    let (_bus, moves) = crawling(window, &stop);
+    while !moves.is_finished() {
+        let _busy = window.busy();
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!window.unanswered());
+    }
+    assert_eq!(moves.join().unwrap().unwrap(), 2000);
+}
