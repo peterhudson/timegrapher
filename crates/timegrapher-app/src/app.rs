@@ -1281,20 +1281,12 @@ fn batch_words(frac: f64, known: bool) -> String {
     }
 }
 
-/// Bring the row holding `pane` (its tabs, or the pane itself) down to
-/// `h` points where it is taller, the other rows sharing the rest as they
-/// did; from where the panes were last laid out.
-fn fit_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, false);
-}
-
-/// Bring the row holding `pane` up to `h` points where it is shorter, no
-/// more than half the rows' room, so the rows above keep the larger part.
+/// Bring the row holding `pane` (its tabs, or the pane itself) up to `h`
+/// points where it is shorter, no more than half the rows' room, so the
+/// rows above keep the larger part, the other rows sharing the rest as
+/// they did; from where the panes were last laid out. Never down: other
+/// panes share the row (#3501).
 fn grow_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, true);
-}
-
-fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let Some(id) = tiles.find_pane(&pane) else {
         return;
     };
@@ -1326,17 +1318,8 @@ fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let room = rect.height() - 8.0 * (shown.len() as f32 - 1.0);
     // Grown, never past half the room, nor into another row's least.
     let others_least = MIN_PANE_H * (shown.len() as f32 - 1.0);
-    let h = if grow {
-        h.min(room / 2.0).min(room - others_least)
-    } else {
-        h
-    };
-    let wrong_way = if grow {
-        now.height() >= h
-    } else {
-        now.height() <= h
-    };
-    if l.dir != LinearDir::Vertical || shown.len() < 2 || wrong_way || room <= h {
+    let h = h.min(room / 2.0).min(room - others_least);
+    if l.dir != LinearDir::Vertical || shown.len() < 2 || now.height() >= h {
         return;
     }
     let others: f32 = shown
@@ -2385,9 +2368,9 @@ impl TimegrapherApp {
         }
         set_pane_visible(&mut self.bench.panes_view.panes.tiles, pane, true);
         self.drop_hid_note();
-        // A test's pane opens at its content's height, or its run's.
+        // With a run read before it showed, its charts get room.
         if pane == Pane::PowerReserve && !was {
-            self.fit_reserve_row();
+            self.grow_reserve_row();
         }
         let Some(id) = self.bench.panes_view.panes.tiles.find_pane(&pane) else {
             return;

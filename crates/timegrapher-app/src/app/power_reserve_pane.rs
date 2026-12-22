@@ -492,26 +492,18 @@ impl TimegrapherApp {
         )
     }
 
-    /// The Power Reserve pane's row as the pane is first shown: at its
-    /// content's height, no less than a pane's least, the Paper Strip
-    /// keeping the rest until dragged; with a run already read (a long
-    /// take's, read before the pane showed), grown to show its charts and
-    /// table, as an opened run's take is.
-    pub(super) fn fit_reserve_row(&mut self) {
-        let pane = Pane::PowerReserve;
-        match self
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-        {
-            Some(r) => grow_row(
+    /// The Power Reserve pane's row as the pane is first shown: with a
+    /// run already read (a long take's, read before the pane showed),
+    /// grown to show its charts and table, as an opened run's take is;
+    /// with none, left as it is, for the panes beside it (#3501).
+    pub(super) fn grow_reserve_row(&mut self) {
+        let test = self.bench.test.reserve.as_ref();
+        if let Some(r) = test.and_then(|t| t.results.as_ref()) {
+            grow_row(
                 &mut self.bench.panes_view.panes.tiles,
-                pane,
+                Pane::PowerReserve,
                 reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series),
-            ),
-            None => fit_row(&mut self.bench.panes_view.panes.tiles, pane, MIN_PANE_H),
+            );
         }
     }
 

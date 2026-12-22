@@ -1099,11 +1099,10 @@ fn the_tab_rows_arrows_stay_put_and_grey_at_its_ends() {
     assert_eq!(ends[2], ends[0], "back at the start");
 }
 
-/// A Power Reserve Test set up from Watches opens its pane at a pane's
-/// least, 140 points with its tab bar, the Paper Strip taking what it
-/// gives up.
+/// Opening Power Reserve leaves the rows' heights as they were: the panes
+/// beside it, a running test's results among them, keep theirs (#3501).
 #[test]
-fn the_power_reserve_pane_opens_at_its_least() {
+fn opening_power_reserve_leaves_the_rows_as_they_were() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
     for (w, h) in [(1280.0, 820.0), (800.0, 600.0)] {
@@ -1166,12 +1165,9 @@ fn the_power_reserve_pane_opens_at_its_least() {
         for _ in 0..3 {
             pass(&mut app);
         }
-        assert!((row(&app) - MIN_PANE_H).abs() < 1.5, "{w}: {}", row(&app));
-        assert!(
-            strip(&app) >= before + (was - MIN_PANE_H) - 1.5,
-            "{w}: {} {before}",
-            strip(&app)
-        );
+        let now = (strip(&app), row(&app));
+        assert!((now.0 - before).abs() < 0.5, "{w}: {before} {now:?}");
+        assert!((now.1 - was).abs() < 0.5, "{w}: {was} {now:?}");
     }
 }
 
@@ -1207,6 +1203,17 @@ fn a_finished_runs_pane_is_never_a_sliver() {
             pass(&mut app);
         }
         app.reveal_pane(Pane::PowerReserve);
+        // The Paper Strip dragged tall over it.
+        let tiles = &mut app.bench.panes_view.panes.tiles;
+        let strip = tiles.find_pane(&Pane::Strip).unwrap();
+        let strip = tiles.parent_of(strip).unwrap();
+        let rows = tiles.parent_of(strip).unwrap();
+        let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) =
+            tiles.get_mut(rows)
+        else {
+            panic!("the rows");
+        };
+        l.shares.set_share(strip, 100.0);
         for _ in 0..3 {
             pass(&mut app);
         }
