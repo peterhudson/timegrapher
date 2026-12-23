@@ -16,23 +16,8 @@ impl LiveAnalyzer {
     /// rate ([`Self::other_watch_to`]). The watch verdict looks back to
     /// the latest of them.
     pub(super) fn heard_cuts(&self, t: f64) -> Cuts<'static> {
-        self.cuts_and(None, t)
-    }
-
-    /// The cuts a pass judges the timing between at `t` seconds:
-    /// [`Self::heard_cuts`], and where sound was last lost
-    /// ([`Self::skip`]). A beat lost there with no time counted steps the
-    /// beats, and judged across the step the watch was heard and lost by
-    /// turns, each time a jump (#3500). The readings and the verdict go on
-    /// across it as before.
-    pub(super) fn pass_cuts(&self, t: f64) -> Cuts<'static> {
-        self.cuts_and(self.skipped_at, t)
-    }
-
-    fn cuts_and(&self, skipped_at: Option<f64>, t: f64) -> Cuts<'static> {
         let breaks: Vec<Break> = self
             .given_breaks()
-            .chain(skipped_at)
             .map(|audio_s| Break {
                 audio_s,
                 gap_s: 0.0,

@@ -115,9 +115,8 @@ pub struct Header {
     pub clipped_samples: usize,
     /// Audio seconds where the beats jumped (the beat log's `jumps`).
     pub jumps: Vec<f64>,
-    /// The jumps and listed breaks whose sides the sound told apart (the
-    /// beat log's `sided`); the other jumps' are named by the beat count
-    /// alone.
+    /// The jumps whose sides the sound told apart (the beat log's `sided`);
+    /// the others are named by the beat count alone.
     pub sided: Vec<f64>,
     /// The analysis settings that shaped the beats.
     pub settings: serde_json::Value,

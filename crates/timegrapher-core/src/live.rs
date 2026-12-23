@@ -474,10 +474,6 @@ pub struct LiveAnalyzer {
     next_pass: u64,
     /// Beats before this time (seconds) are final.
     settled_to: f64,
-    /// Where listening last carried on after lost sound, seconds
-    /// ([`Self::skip`]): a pass judges the timing on the sound since
-    /// ([`Self::pass_cuts`]).
-    skipped_at: Option<f64>,
     bph: Option<u32>,
     /// Whether `bph` is the rate Auto found, not one set.
     found_bph: bool,
@@ -662,7 +658,6 @@ impl LiveAnalyzer {
             total: 0,
             next_pass: 0,
             settled_to: 0.0,
-            skipped_at: None,
             template: None,
             rebuild: Default::default(),
             held: Default::default(),
@@ -976,7 +971,6 @@ impl LiveAnalyzer {
         self.log_template_kept = false;
         self.by_count.clear();
         self.breaks.clear();
-        self.skipped_at = None;
         self.sides = beats::SideCheck::default();
     }
 
@@ -1201,7 +1195,6 @@ impl LiveAnalyzer {
         self.buf0 = self.total;
         self.next_pass = self.total;
         self.settled_to = self.duration_s();
-        self.skipped_at = Some(self.settled_to);
         // The count across the pause is a guess, whether or not the beats
         // after it show a step: the sides are checked, as a saved take's
         // are at the break it lists ([`crate::stream::feed_parts`], #3391).
@@ -1781,7 +1774,7 @@ impl LiveAnalyzer {
         if bph_set.is_some() {
             return found;
         }
-        let since = self.pass_cuts(to).look_back_from(to).max(0.0);
+        let since = self.heard_cuts(to).look_back_from(to).max(0.0);
         let (buf0, fs, a) = (self.buf0, self.fs, &self.cfg.analysis);
         let guess = self
             .held_guess
@@ -1805,7 +1798,7 @@ impl LiveAnalyzer {
     /// `bph`, hears a watch at ([`by_timing::timing_heard_rate`]): `bph`,
     /// or half of it where they fill one side's slots only (#2846).
     fn timing_rate_at(&self, bph: u32, end_s: f64) -> Option<u32> {
-        let holes = self.pass_cuts(end_s);
+        let holes = self.heard_cuts(end_s);
         let from = (end_s - measure::SHORT_SPAN_S).max(holes.look_back_from(end_s));
         let peaks = self.heard_peaks(from, end_s, bph);
         by_timing::timing_heard_rate(&peaks, bph, end_s, &holes)
@@ -2777,8 +2770,6 @@ pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rat
 mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_spans};
 
-#[cfg(test)]
-mod glitch_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

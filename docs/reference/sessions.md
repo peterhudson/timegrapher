@@ -502,11 +502,11 @@ without its sound: it can't be measured again, and the waveform (the
 Scope pane and Replay) can't come back."), `sample_rate`,
 `bytes_per_frame` (of the sound, for reading `clock.csv`), `duration_s`,
 `bph`, `lift_deg`, `clipped_samples`, `jumps` (audio seconds where the
-beats jumped), `sided` (the jumps and listed breaks whose sides the sound
-told apart; the other jumps' are named by the beat count alone),
-`other_rates` (each part where another watch was heard at another beat
-rate, left out of the beats: `bph`, `from_s`, `to_s`, audio seconds; left
-out with none, #3450), `settings` (the analysis settings that shaped the beats:
+beats jumped), `sided` (the jumps whose sides the sound told apart; the
+others are named by the beat count alone), `other_rates` (each part where
+another watch was heard at another beat rate, left out of the beats:
+`bph`, `from_s`, `to_s`, audio seconds; left out with none, #3450),
+`settings` (the analysis settings that shaped the beats:
 `bph` as given, `lift_deg`, `lift_known`, `onset_fraction`,
 `escape_teeth`, `rate_window_s`, `amplitude_window_s`, the `envelope`'s
 `highpass_hz`, `notch_hz`, `smooth_s` and `burst_gate`, the stream's
