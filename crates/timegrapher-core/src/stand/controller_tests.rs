@@ -1158,6 +1158,7 @@ fn a_hold_ends_at_the_limit() {
     use crate::stand::window::UNANSWERED;
     for busy_first in [false, true] {
         let (window, bus) = (a_window(), sim(1000));
+        let goals: Arc<Mutex<Vec<Instant>>> = Arc::default();
         // Never there before it holds: at most 38 checks in 750 ms.
         bus.bus().set_crawl(ROTATION, 15);
         let mut c = match busy_first {
@@ -1166,7 +1167,7 @@ fn a_hold_ends_at_the_limit() {
                 inner: bus.clone(),
                 window,
                 hold: None,
-                goals: Arc::default(),
+                goals: Arc::clone(&goals),
             })),
         };
         c.window = window;
@@ -1183,6 +1184,10 @@ fn a_hold_ends_at_the_limit() {
         let at = bus.bus().position(ROTATION).unwrap();
         assert!(at < 2000 && (at > 1000) != busy_first, "{at}");
         assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+        // The limit is the hold's own, not from when the move began.
+        let holds = goals.lock().unwrap().get(2).copied();
+        assert!(holds.is_none_or(|t| t.elapsed() > Duration::from_secs(2)));
+        assert_eq!(holds.is_none(), busy_first);
     }
 }
 
