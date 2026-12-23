@@ -70,6 +70,9 @@ impl ByteStream for Canned {
     fn clear_input(&mut self) -> io::Result<()> {
         Ok(())
     }
+    fn set_reply_wait(&mut self, _: Duration) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -86,6 +89,38 @@ fn bit_15_is_the_direction_not_twos_complement() {
     assert_eq!(signed_word(0x18, 0x85), -1304);
     assert_eq!(signed_word(0x00, 0x80), 0);
     assert_eq!(signed_word(0xFF, 0x7F), 32767);
+}
+
+/// A bus that keeps the last reply wait asked for.
+struct Waits(SimBus, Vec<Duration>);
+
+impl ByteStream for Waits {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.0.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.0.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.1.push(wait);
+        self.0.set_reply_wait(wait)
+    }
+}
+
+/// A read nothing depends on waits less for its reply, answered or not;
+/// the reads after it wait as long as ever (Vernon 415 on #3567).
+#[test]
+fn a_short_reply_wait_is_for_its_read_alone() {
+    let short = Duration::from_millis(20);
+    let sim = SimBus::new(vec![SimServo::new(1, 2048)]);
+    let mut bus = Bus::new(Waits(sim, Vec::new()));
+    assert!(bus.present_within(1, short).is_ok());
+    assert!(bus.present_within(3, short).is_err(), "no such servo");
+    let waits = &bus.stream_mut().1;
+    assert_eq!(*waits, [short, REPLY_TIMEOUT, short, REPLY_TIMEOUT]);
 }
 
 // Against the simulated bus.
@@ -110,7 +145,7 @@ fn goal_position_moves_a_servo_with_torque_on_and_reads_back() {
         2048,
         "the other servo stays"
     );
-    assert!(!bus.is_moving(2).unwrap().value);
+    assert!(!bus.present(2).unwrap().value.moving);
 }
 
 #[test]
@@ -325,11 +360,11 @@ fn present_position_is_register_56_on_the_wire() {
 }
 
 #[test]
-fn moving_is_register_66_on_the_wire() {
+fn all_a_servo_reads_now_is_registers_56_to_70_in_one_read_on_the_wire() {
     let mut bus = stand();
-    bus.is_moving(1).unwrap();
-    // 01 + 04 + 02 + 42 + 01 = 0x4A, inverted B5.
-    assert_eq!(last_sent(&mut bus), hex("FF FF 01 04 02 42 01 B5"));
+    bus.present(1).unwrap();
+    // 01 + 04 + 02 + 38 + 0F = 0x4E, inverted B1.
+    assert_eq!(last_sent(&mut bus), hex("FF FF 01 04 02 38 0F B1"));
 }
 
 #[test]

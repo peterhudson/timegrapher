@@ -178,6 +178,11 @@ impl LiveAnalyzer {
         self.as_file.on
     }
 
+    /// Whether the figures come from reads as a file.
+    pub(super) fn read_as_a_file(&self) -> bool {
+        self.as_file.on
+    }
+
     /// The end of the sound the newest read as a file covered, seconds,
     /// while the figures come from those reads.
     pub fn read_as_file_to(&self) -> Option<f64> {

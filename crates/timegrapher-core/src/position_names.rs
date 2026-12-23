@@ -329,8 +329,8 @@ pub(crate) fn also(shown: &[String], words: [String; 4], shorts: [String; 4]) ->
 
 impl crate::session::Finding {
     /// The finding with the position of its recording named in `names`:
-    /// "… in 1:30 Down (w_1H30.wav)"; Crown's as before, "… in
-    /// Crown Down (9H) (…)". Other findings as they are.
+    /// "… in 1:30 Down (w_1H30.wav)", as the table beside it does
+    /// (#2866). Other findings as they are.
     pub fn named_in(&self, readings: &[crate::session::Reading], names: PositionNames) -> Self {
         let mut f = self.clone();
         if let Some(p) = self
@@ -339,8 +339,8 @@ impl crate::session::Finding {
             .map(|r| r.position)
         {
             let (from, to) = (
-                format!("{} (", p.label()),
-                format!("{} (", p.poise_label_in(names)),
+                format!("{} (", p.display_label()),
+                format!("{} (", p.label_in(names)),
             );
             f.title = f.title.replace(&from, &to);
             f.evidence = f.evidence.replace(&from, &to);

@@ -199,6 +199,12 @@ pub fn position_series(ui: &Ui, i: usize) -> Color32 {
     set[i % set.len()]
 }
 
+/// What shows where no panel paints (the seams between panels): the
+/// window colour, not eframe's near-black.
+pub fn behind_panels(visuals: &egui::Visuals) -> [f32; 4] {
+    palette(visuals.dark_mode).window.to_normalized_gamma_f32()
+}
+
 pub fn palette(dark: bool) -> &'static Palette {
     if dark {
         &DARK
@@ -421,6 +427,15 @@ pub fn card() -> Frame {
 /// reading.
 pub fn caption(text: &str) -> RichText {
     RichText::new(text).font(semibold(12.5))
+}
+
+/// What a pane says in place of its empty state while its take is read.
+pub fn reading_line(ui: &mut Ui, words: &str) {
+    let color = pal(ui).text_secondary;
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(12.0).color(color));
+        ui.label(RichText::new(words).small().color(color));
+    });
 }
 
 /// A small round "?" whose explanation shows while the pointer is on it,
@@ -2767,6 +2782,8 @@ pub enum Icon {
     /// stand with servos once one is paired.
     Cradle,
     ServoStand,
+    /// The Stand pane's Details, over its drawing.
+    OnDrawing,
 }
 
 /// What an alert says about itself: a warning (a triangle in the text

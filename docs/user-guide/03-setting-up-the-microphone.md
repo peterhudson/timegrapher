@@ -118,7 +118,8 @@ there is one station, Station 1. Each station listens in its own tab
   stands add (lines at 1 kHz and its multiples). It is off by default and
   kept for each microphone. On headphones you hear the reduction once
   **Listen** finds the whine; the readings use it from the next
-  **Listen**, and the take is saved with it. Turn it on when the Tick
+  **Listen**, and the take is saved with it. If you change it while the
+  station listens, its card says how the take is read. Turn it on when the Tick
   Tock Profile shows a bumpy floor before the unlock, or you hear a
   whine.
 - **Automatic Gain** appears under Level too, for an input whose

@@ -428,6 +428,7 @@ fn comparison(e: Earlier, later: &[SourcedFigures], name: &dyn Fn(Position) -> S
 /// named by `name`.
 fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> String) -> String {
     let mut lines = ix.beat_error_lines(name);
+    lines.extend(crate::take::run_note(readings).map(String::from));
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
     }

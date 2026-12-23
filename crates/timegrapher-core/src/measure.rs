@@ -349,6 +349,9 @@ pub enum Wait {
     /// The moment the cards show is masked: nothing in a masked stretch
     /// is read, as the Tick Tock Profile says it (#3300).
     Masked,
+    /// The moment the cards show was heard before the station's stand had
+    /// turned the watch to a position (Hugh 211 on #3449).
+    PositionNotKnown,
     /// Beat error, where the reading has figures but hasn't told the Tick
     /// from the Tock yet (Hugh 5 on #2133).
     TickAndTock,
@@ -420,6 +423,7 @@ impl Wait {
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
             Wait::Masked => "Masked".into(),
+            Wait::PositionNotKnown => "Position Not Known".into(),
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
             Wait::OutOfRange => "Out of Range".into(),
@@ -461,6 +465,9 @@ impl Wait {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
+            Wait::PositionNotKnown => "Figures start once the stand has turned the watch to a \
+                                       position. Pick one on the Current Position card."
+                .into(),
             Wait::TickAndTock => "Beat error needs the Tick and the Tock told apart: reading \
                                   starts once they are."
                 .into(),
@@ -2073,6 +2080,14 @@ mod tests {
             pair(
                 "Masked",
                 "This moment is masked: nothing in a masked stretch is read."
+            )
+        );
+        assert_eq!(
+            says(Wait::PositionNotKnown),
+            pair(
+                "Position Not Known",
+                "Figures start once the stand has turned the watch to a position. Pick one on \
+                 the Current Position card."
             )
         );
         assert_eq!(

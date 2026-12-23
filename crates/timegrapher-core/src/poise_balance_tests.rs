@@ -881,6 +881,7 @@ fn wind_reading(
         bph: 28_800,
         bph_set: None,
         bph_set_from: None,
+        run: None,
         measurement: m,
         cycles: Vec::new(),
         shape: None,

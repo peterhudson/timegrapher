@@ -19,7 +19,7 @@
 //! visits, and the position of every pause and of the stop, into the
 //! run's results.
 
-use super::{Ending, Heard, Results, Visit, PAUSE_S, RUN_GAP_BEATS};
+use super::{Ending, Heard, LeftOut, Results, Visit, PAUSE_S, RUN_GAP_BEATS};
 use crate::figure_text::duration_text;
 use crate::position_names::PositionNames;
 use crate::session::Position;
@@ -63,8 +63,49 @@ impl Cycled {
             let named = Position::parse(p).map_or_else(|| p.to_string(), |p| p.label_in(names));
             out += &format!(" The watch stopped in {named}.");
         }
+        for v in &self.visits {
+            if let Some(why) = v.left_out {
+                out += &format!(" {}.", left_out_text(&v.position, why, names));
+            }
+        }
         out
     }
+}
+
+/// A visit in `position` (its common code) left out, and why, in `names`
+/// (Hugh 211 on #3415): "Left out a Dial Down visit: the stand moved
+/// during it". The plan step's row, the status bar and the run's Info all
+/// say this.
+pub fn left_out_text(position: &str, why: LeftOut, names: PositionNames) -> String {
+    let named = Position::parse(position).map_or_else(|| position.into(), |p| p.words_in(names));
+    format!("Left out a {named} visit: {}", why.text())
+}
+
+impl LeftOut {
+    /// Why, in the words every surface says it with.
+    pub fn text(self) -> &'static str {
+        match self {
+            LeftOut::Moved => "the stand moved during it",
+            LeftOut::NotRead => "the stand couldn't be read",
+        }
+    }
+}
+
+/// The status bar's words as a visit is left out and the run carries on
+/// ([`left_out_text`]).
+pub fn goes_on_text(position: &str, why: LeftOut, names: PositionNames) -> String {
+    format!("{}. The run goes on.", left_out_text(position, why, names))
+}
+
+/// Why the stand turns no more once a visit is left out for `why` and the
+/// run can't carry on, `reason` as the stand gives it: no turn failed, so
+/// it never says one did (Walter 294 on #3523).
+pub fn visit_fault_text(why: LeftOut, reason: &str) -> String {
+    let said = match why {
+        LeftOut::Moved => "The stand moved during a visit",
+        LeftOut::NotRead => "The stand couldn't be read",
+    };
+    format!("{said}: {}.", reason.trim_end_matches('.'))
 }
 
 /// Positions given by their codes, joined by spaces (as a cycled run's
@@ -103,6 +144,10 @@ pub struct Cycle {
     visits: Vec<Visit>,
     /// Held by the E-STOP since this audio second, until All Clear.
     holding: Option<f64>,
+    /// In a visit with no turn to come (one position): how many of its
+    /// Each Position stretches ended with both servos read in place, and
+    /// the last such read, audio seconds (Norm 262 on #3415).
+    held_reads: (u32, Option<f64>),
 }
 
 impl Cycle {
@@ -119,6 +164,7 @@ impl Cycle {
             next: 1 % positions.len(),
             visits: vec![visit(first, at_s, settle_s)],
             holding: None,
+            held_reads: (0, None),
         })
     }
 
@@ -141,18 +187,21 @@ impl Cycle {
         if self.holding.is_some() {
             return Next::Stay;
         }
-        let came_back = heard.pauses.last().is_some_and(|p| p.to_s >= here.from_s);
-        let counted: f64 = measured(std::slice::from_ref(here), now_s)
-            .iter()
-            .map(|(a, b)| b - a)
-            .sum();
-        if !came_back && counted < self.each_s {
+        // Left out, the visit measures nothing more: on at once (#3415).
+        let done = !here.counts() || heard.pauses.last().is_some_and(|p| p.to_s >= here.from_s);
+        if !done && self.counted_s(now_s) < self.each_s {
             return Next::Stay;
         }
         if silent_s.is_none_or(|s| s > RUN_GAP_BEATS * beat_s) {
             return Next::Unheard;
         }
         Next::Turn(self.positions[to])
+    }
+
+    /// The seconds of the visit under way measured by `now_s`.
+    fn counted_s(&self, now_s: f64) -> f64 {
+        let here = self.visits.last().map_or(&[][..], std::slice::from_ref);
+        measured(here, now_s).iter().map(|(a, b)| b - a).sum()
     }
 
     /// Held by the E-STOP from audio second `at_s` (#3285): no turn, and
@@ -173,6 +222,7 @@ impl Cycle {
         (from < held).then(|| {
             // Earlier holds in the visit fold into this one (Vernon 388).
             v.held.retain(|&(a, _)| a < from);
+            self.held_reads = (0, None);
             self.holding = Some(from);
             from
         })
@@ -208,25 +258,99 @@ impl Cycle {
     /// the list that isn't the position held now. A turn to the position
     /// held is no turn, so the list skips it and the visit goes on with no
     /// new Settle (Norm 193 on #3114). `None` when every position in the
-    /// list is the one held.
+    /// list is the one held; left out, the stand is turned back there. A
+    /// visit left out changes no other turn, as one may be asked for before
+    /// its end read says so (Vernon 415 on #3523): in DU DU DD a slip in the
+    /// first DU goes on to DD, not to the second.
     fn target(&self) -> Option<usize> {
-        let here = &self.visits.last()?.position;
+        let here = self.visits.last()?;
         let n = self.positions.len();
         (0..n)
             .map(|k| (self.next + k) % n)
-            .find(|&i| self.positions[i].common() != here.as_str())
+            .find(|&i| self.positions[i].common() != here.position)
+            .or_else(|| (!here.counts()).then_some(self.next))
     }
 
     /// The turn [`Cycle::next`] asked for started at audio second
     /// `from_s` (ending the visit before) and arrived at `at_s`.
     pub fn turned(&mut self, from_s: f64, at_s: f64) {
-        if let Some(v) = self.visits.last_mut() {
-            v.to_s = Some(from_s);
-        }
+        self.lost(from_s);
+        self.held_reads = (0, None);
         let to = self.target().unwrap_or(self.next);
         self.visits
             .push(visit(self.positions[to], at_s, self.settle_s));
         self.next = (to + 1) % self.positions.len();
+    }
+
+    /// The turn [`Cycle::next`] asked for, started at audio second
+    /// `from_s`, didn't arrive, and the run carries on (#3415): the visit
+    /// it was to begin is left out, nothing of it heard, and the next turn
+    /// is to the position after it.
+    pub fn missed(&mut self, from_s: f64) {
+        self.turned(from_s, from_s);
+        if let Some(v) = self.visits.last_mut() {
+            v.to_s = Some(from_s);
+            v.left_out = Some(LeftOut::Moved);
+        }
+    }
+
+    /// The visit under way is left out whole, for `why`: nothing says when
+    /// in it the stand moved (Norm 262 on #3415). In one position, only
+    /// since the stand was last read in place ([`Self::held_to`]), a visit
+    /// of its own. Its position's code, for the words, and its start.
+    pub fn leave_out(&mut self, why: LeftOut) -> Option<(&str, f64)> {
+        if let (_, Some(at)) = std::mem::take(&mut self.held_reads) {
+            let since = Visit {
+                from_s: at,
+                measure_from_s: at,
+                held: Vec::new(),
+                ..self.visits.last()?.clone()
+            };
+            self.lost(at);
+            self.visits.push(since);
+        }
+        let v = self.visits.last_mut()?;
+        v.left_out = Some(why);
+        Some((&v.position, v.from_s))
+    }
+
+    /// Whether at `now_s` a visit with no turn to come has run another
+    /// Each Position, so the stand is to be read back though it stays.
+    pub fn read_due(&self, now_s: f64) -> bool {
+        self.settled(now_s)
+            && self.target().is_none()
+            && self.counted_s(now_s) >= f64::from(self.held_reads.0 + 1) * self.each_s
+    }
+
+    /// The stand was read in place at `at_s`, as [`Self::read_due`] asked.
+    pub fn held_to(&mut self, at_s: f64) {
+        self.held_reads = (self.held_reads.0 + 1, Some(at_s));
+    }
+
+    /// How far the visit under way may be read at `now_s`: with no turn to
+    /// come, to the stand's last read in place, so no rule reads a stretch
+    /// before its own read.
+    pub fn read_to(&self, now_s: f64) -> f64 {
+        match (self.target(), self.visits.last()) {
+            (None, Some(v)) => self.held_reads.1.unwrap_or(v.from_s),
+            _ => now_s,
+        }
+    }
+
+    /// Whether the visit under way has begun to be measured by `now_s`:
+    /// then its end needs a read, whatever ends it.
+    pub fn measuring(&self, now_s: f64) -> bool {
+        (self.visits.last()).is_some_and(|v| v.to_s.is_none()) && self.counted_s(now_s) > 0.0
+    }
+
+    /// Whether at `now_s` the watch has settled in a visit still to be
+    /// measured, so the stand is to be read as its measuring starts.
+    pub fn settled(&self, now_s: f64) -> bool {
+        self.holding.is_none()
+            && self.visits.last().is_some_and(|v| {
+                let from = (v.held.last()).map_or(v.measure_from_s, |h| h.1.max(v.measure_from_s));
+                v.to_s.is_none() && v.counts() && now_s >= from
+            })
     }
 
     /// The turn [`Cycle::next`] asked for, started at audio second
@@ -236,7 +360,7 @@ impl Cycle {
     /// it no more.
     pub fn lost(&mut self, from_s: f64) {
         if let Some(v) = self.visits.last_mut() {
-            v.to_s = Some(from_s);
+            v.to_s.get_or_insert(from_s);
         }
     }
 
@@ -265,7 +389,7 @@ impl Cycle {
     /// watch, still during the turn after it and after a turn
     /// [`Cycle::lost`] (Hugh 167 on #3114).
     pub fn last_held(&self) -> &str {
-        self.visits.last().map_or("", |v| v.position.as_str())
+        last_held(&self.visits)
     }
 
     /// The position the watch was in at audio second `t`: the visit
@@ -279,30 +403,36 @@ impl Cycle {
     /// of each pause and of the stop, and in `position` the positions the
     /// watch was visited in, each once in the order first visited, joined
     /// by spaces, so a reader that knows only `position` names no position
-    /// the run never stood in. The whole cycle is `cycle.positions`.
+    /// the run never stood in. The whole cycle is `cycle.positions`. A run
+    /// that ended while the E-STOP held it ends its visit where the hold
+    /// began: what was held is measured as nothing and in no position.
     pub fn keep(&self, r: &mut Results) {
+        let mut run = self.clone();
+        if let (Some(from), Some(v)) = (run.holding, run.visits.last_mut()) {
+            v.to_s.get_or_insert(from);
+        }
         let codes: Vec<String> = self.positions.iter().map(|p| p.common().into()).collect();
         let mut visited: Vec<&str> = Vec::new();
-        for v in &self.visits {
+        for v in run.visits.iter().filter(|v| v.counts()) {
             if !visited.contains(&v.position.as_str()) {
                 visited.push(&v.position);
             }
         }
         r.position = visited.join(" ");
         let stopped_in = (r.ending == Ending::Stopped)
-            .then(|| self.position_at(r.last_beat_s).map(String::from))
+            .then(|| run.position_at(r.last_beat_s).map(String::from))
             .flatten();
         r.cycle = Some(Cycled {
             positions: codes,
             settle_s: self.settle_s,
             each_s: self.each_s,
-            visits: self.visits.clone(),
             pause_positions: r
                 .pauses
                 .iter()
-                .map(|p| self.position_at(p.from_s).map(String::from))
+                .map(|p| run.position_at(p.from_s).map(String::from))
                 .collect(),
             stopped_in,
+            visits: run.visits,
         });
     }
 }
@@ -314,26 +444,76 @@ fn visit(p: Position, at_s: f64, settle_s: f64) -> Visit {
         measure_from_s: at_s + settle_s,
         to_s: None,
         held: Vec::new(),
+        left_out: None,
     }
+}
+
+/// Where the stand last turned the watch in `visits`: the last visit, one
+/// it slipped in too, as the watch is still nearest there (Walter 294 on
+/// #3523); not a turn that missed ([`Cycle::missed`]), unless all did.
+pub fn last_held(visits: &[Visit]) -> &str {
+    (visits
+        .iter()
+        .rfind(|v| v.counts() || v.to_s != Some(v.from_s)))
+    .or(visits.last())
+    .map_or("", |v| v.position.as_str())
 }
 
 /// What a cycled run reads of its take up to audio second `end_s`: each
 /// visit from the end of its Settle to the next turn's start (or
-/// `end_s`), less what the E-STOP held, in order. What [`left_out`]
-/// leaves is the rest.
+/// `end_s`), less what the E-STOP held, in order; none of a visit left
+/// out ([`Visit::left_out`]). What [`left_out`] leaves is the rest.
 pub fn measured(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
+    (visits.iter())
+        .flat_map(|v| measured_visit(v, end_s))
+        .collect()
+}
+
+/// [`measured`], each stretch with the position its visit held the watch
+/// in: what a table of the take's positions reads of a cycled run.
+pub fn measured_in(visits: &[Visit], end_s: f64) -> Vec<(Position, f64, f64)> {
+    (visits.iter())
+        .filter_map(|v| Some((Position::parse(&v.position)?, v)))
+        .flat_map(|(p, v)| {
+            measured_visit(v, end_s)
+                .into_iter()
+                .map(move |(a, b)| (p, a, b))
+        })
+        .collect()
+}
+
+/// The visits that ended with nothing measured, their Settle not run out
+/// (position, arrival, end); of a run stopped at `stopped_s`, also the one
+/// it stopped in. A visit under way hasn't ended, and one left out says so
+/// itself ([`left_out_text`]).
+pub fn ended_in_settle(visits: &[Visit], stopped_s: Option<f64>) -> Vec<(Position, f64, f64)> {
+    (visits.iter())
+        .filter(|v| v.counts())
+        .filter_map(|v| {
+            let end = v.to_s.or(stopped_s)?;
+            let p = Position::parse(&v.position)?;
+            measured_visit(v, end)
+                .is_empty()
+                .then_some((p, v.from_s, end))
+        })
+        .collect()
+}
+
+/// One visit's part of [`measured`]: none of one left out.
+fn measured_visit(v: &Visit, end_s: f64) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
-    for v in visits {
-        let mut at = v.measure_from_s;
-        let end = v.to_s.unwrap_or(end_s).min(end_s);
-        for &(a, b) in &v.held {
-            if a > at {
-                out.push((at, a.min(end)));
-            }
-            at = at.max(b);
-        }
-        out.push((at, end));
+    if !v.counts() {
+        return out;
     }
+    let mut at = v.measure_from_s;
+    let end = v.to_s.unwrap_or(end_s).min(end_s);
+    for &(a, b) in &v.held {
+        if a > at {
+            out.push((at, a.min(end)));
+        }
+        at = at.max(b);
+    }
+    out.push((at, end));
     out.retain(|(a, b)| b > a);
     out
 }
@@ -359,12 +539,23 @@ pub fn left_out(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
     out
 }
 
+/// The visits left out, from their arrivals to the turns after (or
+/// `end_s`): cut out of a run's hours as masks are, while the turns and
+/// Settles between visits stay in them.
+pub fn unread_visits(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
+    (visits.iter())
+        .filter(|v| !v.counts())
+        .map(|v| (v.from_s, v.to_s.unwrap_or(end_s)))
+        .filter(|(a, b)| b > a)
+        .collect()
+}
+
 /// The position of the visit holding audio second `t` in `visits`.
 pub(super) fn position_at(visits: &[Visit], t: f64) -> Option<&str> {
     visits
         .iter()
         .find(|v| v.from_s <= t && v.to_s.is_none_or(|e| t < e))
-        .filter(|v| !v.held.iter().any(|&(a, b)| a <= t && t < b))
+        .filter(|v| v.counts() && !v.held.iter().any(|&(a, b)| a <= t && t < b))
         .map(|v| v.position.as_str())
 }
 
