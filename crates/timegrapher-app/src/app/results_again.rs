@@ -1,10 +1,17 @@
 //! A Positions Test's results, read again from its take where the take is
 //! read at another lift angle or beat rate now than they were: moved to a
-//! watch with another, say (#3691). `positions-test.json` stays as the
-//! test wrote it; only the Watches list's row is worked out again.
+//! watch with another, say. The Watches list's row (#3691), and the pane
+//! of a 24 hour half or a test of My List's opened (#3696), show these.
+//! `positions-test.json` stays as the test wrote it.
 
 use super::*;
 use timegrapher_core::take::EntrySettings;
+
+/// The results of the take opened, being read again for its pane.
+pub(super) struct ResultsAgain {
+    dir: PathBuf,
+    rx: std::sync::mpsc::Receiver<Result<guided::FullWind, String>>,
+}
 
 /// The results the test kept in the take folder `dir`.
 fn kept(dir: &Path) -> Result<guided::FullWind, String> {
@@ -51,7 +58,60 @@ pub(super) fn read_again(
     for (row, (_, _, x)) in full.positions.iter_mut().zip(read) {
         row.read(&x);
     }
+    let now = &settings.stream.analysis;
+    full.lift_angle_deg = Some(now.amplitude.lift_deg);
+    full.bph = now.bph.or(full.bph);
     Ok(full)
+}
+
+/// [`read_again`] on the take's own settings.
+fn read_own(dir: &Path) -> Result<guided::FullWind, String> {
+    let (m, _) = read_manifest(dir)?.ok_or("it has no session file")?;
+    read_again(dir, &m, &library::own_settings(&m)?)
+}
+
+impl TimegrapherApp {
+    /// Read the results of the take opened from `dir` again for its pane,
+    /// on a thread of their own.
+    pub(super) fn read_results_again(&mut self, dir: &Path) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let base = dir.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_own(&base));
+        });
+        let dir = dir.to_path_buf();
+        self.bench.results.bg.results_again = Some(ResultsAgain { dir, rx });
+    }
+
+    /// Take the opened take's results in once they are read. Where they
+    /// can't be, the status bar says why and its pane shows This Take.
+    pub(super) fn poll_results_again(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let read = match &self.bench.results.bg.results_again {
+            Some(r) => match r.rx.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
+                Ok(read) => read,
+            },
+            None => return,
+        };
+        self.bench.results.bg.results_again = None;
+        match read {
+            Ok(full) => self.bench.test.guided_saved = Some(full),
+            Err(why) => self.error(format!("The test's results couldn't be read again: {why}")),
+        }
+    }
+
+    /// Whether the opened take's results are being read again.
+    pub(super) fn results_reading(&self) -> bool {
+        self.bench.results.bg.results_again.is_some()
+    }
+
+    /// Whether they are, from a take in `root`: its sound is open.
+    pub(super) fn results_reading_under(&self, root: &Path) -> bool {
+        let again = &self.bench.results.bg.results_again;
+        again.as_ref().is_some_and(|r| r.dir.starts_with(root))
+    }
 }
 
 #[cfg(test)]
@@ -59,6 +119,104 @@ mod tests {
     use super::*;
     use crate::take_readings::poise_rows::PoiseRow;
     use timegrapher_core::synth::{generate, SynthConfig};
+
+    /// A 40 s stretch of each position in a take at 21600 bph and `lift`.
+    fn session(lift: f64, positions: &[&str]) -> String {
+        let entries = positions.iter().enumerate().map(|(i, p)| {
+            let (a, b) = (i * 40, i * 40 + 40);
+            format!("[[recording]]\nfile = \".\"\nposition = \"{p}\"\nstart_s = {a}\nend_s = {b}\n")
+        });
+        let entries: String = entries.collect();
+        format!("watch = \"Kermit\"\nbph = 21600\nlift = {lift}\n\n{entries}")
+    }
+
+    /// A finished test's take in `dir`, Dial Up and Dial Down, its results
+    /// read at a lift of 46°: those results.
+    fn finished(dir: &Path) -> guided::FullWind {
+        std::fs::create_dir_all(dir).unwrap();
+        let file = dir.join(timegrapher_core::take::MANIFEST);
+        std::fs::write(file, session(46.0, &["DU", "DD"])).unwrap();
+        let cfg = SynthConfig {
+            bph: 21_600,
+            duration_s: 80.0,
+            ..Default::default()
+        };
+        let swing = |t: f64| if t < 40.0 { 280.0 } else { 260.0 };
+        let audio = generate(&cfg, swing, |_| 0.0);
+        timegrapher_core::audio::write_wav(&dir.join("take_part01-001.wav"), &audio).unwrap();
+        let empty = guided::FullWind {
+            began_utc: "2026-12-23T04:00:00.000Z".into(),
+            bph: Some(21_600),
+            lift_angle_deg: Some(46.0),
+            positions: ["DU", "DD"].map(kept_row).to_vec(),
+            ..plan_run::tests::full_wind(0.0)
+        };
+        let file = dir.join(guided::RESULTS_FILE);
+        std::fs::write(&file, empty.to_json()).unwrap();
+        let full = read_own(dir).unwrap();
+        std::fs::write(&file, full.to_json()).unwrap();
+        full
+    }
+
+    fn kept_row(position: &str) -> guided::KeptRow {
+        guided::KeptRow {
+            position: position.into(),
+            ..Default::default()
+        }
+    }
+
+    /// A 24 hour half's take opened where it is read at another lift angle
+    /// now: its pane waits, then shows its results read again, the
+    /// full-wind test's as they were. Where they can't be read, the status
+    /// bar says why, and never the old ones show (#3696).
+    #[test]
+    fn an_opened_half_reads_at_its_new_watchs_lift() {
+        let dir = std::env::temp_dir().join(format!("otg-again-half-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let full = finished(&dir);
+        let half = guided::FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(full.clone())),
+            ..full.clone()
+        };
+        std::fs::write(dir.join(guided::RESULTS_FILE), half.to_json()).unwrap();
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.load_reserve(&dir);
+        assert_eq!(app.positions_saved(), Some(&half), "read as it was");
+        let mut open = |lift: f64, positions: &[&str]| {
+            std::fs::write(&manifest, session(lift, positions)).unwrap();
+            app.load_reserve(&dir);
+            let waits = app.positions_saved().is_none()
+                && app.repaint_every().is_some()
+                && app.take_refusal(&dir, false).is_some_and(|b| b.ends)
+                && app.move_wait(&dir) == Some(library_folder::TEST_READING_INSIDE);
+            assert!(waits, "being read");
+            let began = Instant::now();
+            while app.results_reading() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                app.poll_results_again();
+            }
+            (app.positions_saved().cloned(), app.message.take())
+        };
+        let again = open(53.0, &["DU", "DD"]);
+        let failed = open(53.0, &["DU"]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (Some(again), None) = again else {
+            panic!("{again:?}");
+        };
+        assert_eq!(again.lifts(), [Some(46.0), Some(53.0)]);
+        assert_eq!(again.against, half.against);
+        for (now, was) in again.positions.iter().zip(&half.positions) {
+            let (now, was) = (now.amplitude_deg.unwrap(), was.amplitude_deg.unwrap());
+            assert!(now > was + 20.0, "{was} {now}");
+        }
+        assert_eq!(failed.0, None);
+        let why = failed.1.expect("said").0;
+        assert!(why.contains("lists other stretches"), "{why}");
+    }
 
     /// A finished Positions Test's take, moved to a watch with another
     /// lift angle, shows the amplitude its pane shows once opened, not the
@@ -80,39 +238,7 @@ mod tests {
         let takes = |n: &str| lib.find(n).unwrap().dir.join(library::TAKES);
         let [first, second, last] = ["Kermit", "Twin", "Seiko"].map(|n| takes(n).join("test"));
         drop(lib);
-        std::fs::create_dir_all(&first).unwrap();
-        let entry = |p: &str, a: u32| {
-            let b = a + 40;
-            format!("[[recording]]\nfile = \".\"\nposition = \"{p}\"\nstart_s = {a}\nend_s = {b}\n")
-        };
-        let (up, down) = (entry("DU", 0), entry("DD", 40));
-        let text = format!("watch = \"Kermit\"\nbph = 21600\nlift = 46\n\n{up}\n{down}");
-        std::fs::write(first.join(timegrapher_core::take::MANIFEST), text).unwrap();
-        let cfg = SynthConfig {
-            bph: 21_600,
-            duration_s: 80.0,
-            ..Default::default()
-        };
-        let swing = |t: f64| if t < 40.0 { 280.0 } else { 260.0 };
-        let audio = generate(&cfg, swing, |_| 0.0);
-        timegrapher_core::audio::write_wav(&first.join("take_part01-001.wav"), &audio).unwrap();
-        let mut full = guided::FullWind {
-            began_utc: "2026-12-23T04:00:00.000Z".into(),
-            bph: Some(21_600),
-            lift_angle_deg: Some(46.0),
-            positions: ["DU", "DD"].map(kept_row).to_vec(),
-            ..plan_run::tests::full_wind(0.0)
-        };
-        let file = first.join(guided::RESULTS_FILE);
-        std::fs::write(&file, full.to_json()).unwrap();
-        let opened = |dir: &Path| {
-            let m = read_manifest(dir).unwrap().unwrap().0;
-            let settings = library::own_settings(&m).unwrap();
-            (m, settings)
-        };
-        let (m, settings) = opened(&first);
-        full.positions = read_again(&first, &m, &settings).unwrap().positions;
-        std::fs::write(&file, full.to_json()).unwrap();
+        let full = finished(&first);
         let was = watches::test_summary(&full).1[1].unwrap();
 
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -138,7 +264,8 @@ mod tests {
         assert_eq!(row(&mut app, &second), None, "another of the same lift");
         app.move_take(&second, &seiko);
         let now = row(&mut app, &last);
-        let (m, settings) = opened(&last);
+        let m = read_manifest(&last).unwrap().unwrap().0;
+        let settings = library::own_settings(&m).unwrap();
         let pane = compare_take::table_of_take(&last, &m, settings).unwrap();
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
@@ -151,12 +278,5 @@ mod tests {
             (was - 270.0).abs() < 40.0 && amplitude > was + 20.0,
             "{was} {amplitude}"
         );
-    }
-
-    fn kept_row(position: &str) -> guided::KeptRow {
-        guided::KeptRow {
-            position: position.into(),
-            ..Default::default()
-        }
     }
 }

@@ -951,6 +951,13 @@ impl TimegrapherApp {
         if self.watches_view.take_readings.being_read(take) {
             return ends(READ_FOR_LIST.into());
         }
+        if self.results_reading_under(take) {
+            return ends(
+                "This take is being read for the Positions Test. Wait for it to finish, then \
+                 try again."
+                    .into(),
+            );
+        }
         if self.poise_reading_under(take) {
             return ends(
                 "This take is being read for the Dynamic Poise test. Wait for it to finish, then \

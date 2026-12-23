@@ -1414,7 +1414,10 @@ Full-Wind Test", and the session file marks its stretches with
 test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind and the
 Full Wind Against N Hours table again, built from the saved figures
-alone, and Watches lists it as a Positions Test (#1347). Compare With
+alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
+with another lift angle or beat rate, its own figures are worked out again
+from the take first, the pane saying "Reading the take…" (#3696); the
+full-wind test's stay as they were. Compare With
 never offers such a file, and Load Full Wind… refuses one.
 
 `positions-test.json` (format `timegrapher.positions-test/1`; later
