@@ -1111,52 +1111,121 @@ fn a_stop_ends_every_wait_while_the_window_is_busy() {
     }
 }
 
-/// Vernon 416: a window that never answers ends the move at the limit,
-/// its torque off, whether it held part way or hadn't begun; a hold
-/// shorter than the limit doesn't count toward it.
-#[test]
-fn a_hold_ends_at_the_limit_and_a_shorter_one_does_not_count() {
-    use crate::stand::window::UNANSWERED;
-    let limit = Duration::from_secs(3);
-    let began_moving = |bus: &SharedSim| {
-        let began = Instant::now();
-        while bus.bus().position(ROTATION) == Some(1000) {
-            assert!(began.elapsed() < Duration::from_secs(5), "never moved");
-            std::thread::sleep(Duration::from_millis(1));
+/// A window busy from the moment the move's goal is written, on the
+/// controller's own thread, so that no other thread's speed counts. With
+/// `hold`, it answers again once the servo has held that long.
+struct BusyWindow {
+    inner: SharedSim,
+    window: &'static Window,
+    hold: Option<Duration>,
+    /// When each goal was written: where the servo stands, the move's, where
+    /// it holds, the move's again.
+    goals: Arc<Mutex<Vec<Instant>>>,
+}
+
+impl ByteStream for BusyWindow {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let goal_write = bytes[4] == 0x03 && bytes[5] == register::GOAL_POSITION;
+        let written = self.goals.lock().unwrap().len();
+        if goal_write {
+            self.goals.lock().unwrap().push(Instant::now());
+            if written == 1 {
+                self.window.frame_begins();
+            }
+        } else if written == 3 {
+            if let Some(hold) = self.hold.take() {
+                std::thread::sleep(hold);
+                self.window.frame_ends();
+            }
         }
-    };
-    for (busy_first, frees) in [(false, true), (false, false), (true, false)] {
-        let window = a_window();
-        let bus = sim(1000);
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}
+
+/// Vernon 416: a window that never answers ends the move at the limit,
+/// its torque off, whether it held part way or hadn't begun.
+#[test]
+fn a_hold_ends_at_the_limit() {
+    use crate::stand::window::UNANSWERED;
+    for busy_first in [false, true] {
+        let (window, bus) = (a_window(), sim(1000));
+        // Never there before it holds: at most 38 checks in 750 ms.
         bus.bus().set_crawl(ROTATION, 15);
-        let mut c = controller(&bus);
+        let mut c = match busy_first {
+            true => controller(&bus),
+            false => Controller::new(Box::new(BusyWindow {
+                inner: bus.clone(),
+                window,
+                hold: None,
+                goals: Arc::default(),
+            })),
+        };
         c.window = window;
-        c.limit = limit;
+        c.limit = Duration::from_secs(2);
         if busy_first {
             window.frame_begins();
             std::thread::sleep(UNANSWERED);
         }
-        let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
-        if !busy_first {
-            began_moving(&bus);
-            window.frame_begins();
-        }
-        if frees {
-            // Held 2.5 s, and moving for over 1 s: more than the limit in
-            // all.
-            std::thread::sleep(UNANSWERED + Duration::from_millis(2500));
-            window.frame_ends();
-            assert_eq!(moves.join().unwrap().unwrap(), 2000);
-        } else {
-            let e = moves.join().unwrap().unwrap_err();
-            assert!(
-                matches!(e, ControlError::NotArrived { id: ROTATION }),
-                "{e:?}"
-            );
-            assert!(bus.bus().position(ROTATION) < Some(2000));
-        }
+        let e = c.run_arriving(ROTATION, &to(2000), Pace::Turn).unwrap_err();
+        assert!(
+            matches!(e, ControlError::NotArrived { id: ROTATION }),
+            "{e:?}"
+        );
+        let at = bus.bus().position(ROTATION).unwrap();
+        assert!(at < 2000 && (at > 1000) != busy_first, "{at}");
         assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     }
+}
+
+/// A hold shorter than the limit doesn't count toward it (Vernon 416): the
+/// servo moves for at least 750 ms and holds for all but 500 ms of the
+/// limit, more than the limit in all, and still arrives. A machine so slow
+/// that the way or the hold alone took the limit shows nothing, and is
+/// given twice as long.
+#[test]
+fn a_hold_shorter_than_the_limit_does_not_count_toward_it() {
+    for limit in [3, 6, 12, 24].map(Duration::from_secs) {
+        let (window, bus) = (a_window(), sim(1000));
+        bus.bus().set_crawl(ROTATION, 15);
+        let goals = Arc::default();
+        let mut c = Controller::new(Box::new(BusyWindow {
+            inner: bus.clone(),
+            window,
+            hold: Some(limit - Duration::from_millis(500)),
+            goals: Arc::clone(&goals),
+        }));
+        c.window = window;
+        c.limit = limit;
+        let arrived = c.run_arriving(ROTATION, &to(2000), Pace::Turn);
+        let ended = Instant::now();
+        assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+        let goals = goals.lock().unwrap().clone();
+        let (sent, holds) = (goals[1], goals[2]);
+        let goes_on = goals.get(3).copied().unwrap_or(ended);
+        let held = goes_on - holds;
+        let moved = (ended - sent) - held;
+        match arrived {
+            Ok(at) => {
+                assert_eq!(at, 2000);
+                assert!(held + moved > limit, "{held:?} and {moved:?}");
+                return;
+            }
+            Err(e) => {
+                let near = limit - Duration::from_millis(100);
+                assert!(held > near || moved > near, "{e:?}: {held:?}, {moved:?}");
+            }
+        }
+    }
+    panic!("too slow a machine to tell");
 }
 
 /// [`StartsLate`] for the `after`th goal written and no other.
