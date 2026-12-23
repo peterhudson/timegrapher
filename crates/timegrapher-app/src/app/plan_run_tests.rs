@@ -1268,6 +1268,170 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
     assert_eq!(cycle.stopped_in, None);
 }
 
+/// The files of `from` as a crash leaves them, in the new folder `to`,
+/// opened as a take.
+fn opened_after_a_crash(from: &Path, to: &Path) -> TimegrapherApp {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        if e.file_type().unwrap().is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(to);
+    let began = Instant::now();
+    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app
+}
+
+/// A crash part way through a Cycle leaves each position's sound under
+/// that position (#3483), in the take recording into its watch and in the
+/// sound kept beside it: the visits so far, the run at least as long as
+/// heard, never all of it under the first position.
+#[test]
+fn a_crash_during_a_cycle_leaves_each_visit_under_its_position() {
+    let mut b = bench("cycle-crash", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let third = |a: &TimegrapherApp| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 3 && a.heard_s() > v[2].measure_from_s + 12.0)
+    };
+    assert!(hear_until(&mut b, 120, T0, third), "DU, DD, then in CD");
+    b.app.wait_for_save();
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    for (from, name) in [(take, "in the watch"), (kept, "kept beside it")] {
+        let app = opened_after_a_crash(&from, &b.base.join(name));
+        assert_eq!(app.reserve_visits(), Some(&visits[..]), "{name}");
+        let r = (app.bench.test.reserve.as_ref())
+            .and_then(|t| t.results.as_ref())
+            .unwrap();
+        assert_eq!(r.ending, core_reserve::Ending::RecordingFailed, "{name}");
+        assert_eq!(r.position, "DU DD CD", "{name}");
+        let table = app.free_table(&egui::Context::default()).unwrap();
+        for v in &visits {
+            let p = Position::from_name(&v.position).unwrap();
+            let label = guided::position_label(p.core());
+            let row = table.rows.iter().find(|r| r.0 == label).unwrap();
+            // The visit the crash ended is read to the sound's end.
+            let whole = v.to_s.map(|to| to - v.measure_from_s);
+            assert!(
+                whole.map_or(row.1 > 5.0 && row.1 < 20.0, |s| (row.1 - s).abs() < 0.1),
+                "{name}: {label} read over {} s of {v:?}",
+                row.1
+            );
+        }
+    }
+}
+
+/// A cycled run with no watch picked, ended and waiting for where to keep
+/// it: a crash then opens it as it ended, and so does one after a save
+/// that failed (Felix 80 on #3570).
+#[test]
+fn a_crash_after_a_cycled_run_ended_opens_it_as_it_ended() {
+    let mut b = bench("cycle-crash-ended", &[]);
+    b.timings(5.0, 20.0);
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.watches_view.watch_open = None;
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    b.app.start_reserve_asked(true);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 2 && a.heard_s() > v[1].measure_from_s + 5.0)
+    };
+    assert!(hear_until(&mut b, 120, T0, second), "DU, then in DD");
+    b.app.stop_listening();
+    assert_eq!(
+        b.app.bench.test.test_keep,
+        Some(super::super::TestKeep::PowerReserve)
+    );
+    let ended = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().expect("the run");
+        let r = t.results.as_ref().expect("its results");
+        (r.ending, r.position.clone(), r.run_s, r.cycle.clone())
+    };
+    let results = ended(&b.app);
+    assert_eq!((results.0, results.1.as_str()), (Ending::ByHand, "DU DD"));
+    let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let kept = kept.to_path_buf();
+    let app = opened_after_a_crash(&kept, &b.base.join("waiting"));
+    assert_eq!(ended(&app), results);
+    // A save that fails leaves them there too.
+    let no_folder = b.base.join("a file");
+    std::fs::write(&no_folder, "").unwrap();
+    b.app.save_into(&no_folder);
+    b.app.wait_for_save();
+    let said = b.app.message.as_ref().map(|m| m.0.clone());
+    assert!(said.unwrap().starts_with("Saving the recording failed"));
+    let app = opened_after_a_crash(&kept, &b.base.join("save failed"));
+    assert_eq!(ended(&app), results);
+    // One that fails only as it copies has taken them away by then.
+    std::fs::remove_file(kept.join(core_reserve::FILE)).unwrap();
+    let failed = "the disk is full".to_string();
+    b.app.save_failed(Streamed::No, &no_folder, failed);
+    let app = opened_after_a_crash(&kept, &b.base.join("copy failed"));
+    assert_eq!(ended(&app), results);
+}
+
+/// A crash long into a visit loses less than the last minute of the run:
+/// the hours read so far and the time from the wind are kept with it, as
+/// they are written each minute and not only at a turn (Vernon 412 on
+/// #3570).
+#[test]
+fn a_crash_long_into_a_visit_keeps_the_run_to_the_last_minute() {
+    let mut b = bench("cycle-crash-long", &[six_for(12.0)]);
+    b.timings(5.0, 150.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 100, 0, T0);
+    assert_eq!(b.app.reserve_visits().unwrap().len(), 1, "still in DU");
+    b.app.wait_for_so_far();
+    b.app.wait_for_save();
+    let running = b.app.bench.test.reserve.as_ref().unwrap();
+    let (hours, wind_s) = (running.so_far.clone(), running.wind_s);
+    assert!(!hours.is_empty() && wind_s > 0.0, "{hours:?} {wind_s}");
+    let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let app = opened_after_a_crash(kept, &b.base.join("crashed"));
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    let r = t.results.as_ref().expect("its results");
+    assert!((60.0..101.0).contains(&r.run_s), "{}", r.run_s);
+    assert_eq!(r.hours, hours);
+    assert_eq!(r.wind_s, wind_s);
+}
+
+/// A crash while the stand turns the watch: the visit it was leaving ends
+/// where the turn began, and no position is named after it (#3483).
+#[test]
+fn a_crash_during_a_cycles_turn_ends_the_visit_it_left() {
+    let mut b = bench("cycle-crash-turning", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    b.app.wait_for_save();
+    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    let app = opened_after_a_crash(&take, &b.base.join("crashed"));
+    let [v] = app.reserve_visits().expect("a cycled run") else {
+        panic!("Dial Up alone: {:?}", app.reserve_visits());
+    };
+    let to = v.to_s.expect("the visit left ends");
+    assert!((20.0..23.0).contains(&(to - v.measure_from_s)), "{v:?}");
+    assert!(to < app.latest_s() - 5.0, "nothing named over the turn");
+    release.store(true, Ordering::Relaxed);
+}
+
 /// The Positions Test pane's This Take over a Cycle step: each position
 /// the stand turned the watch to has its own measured seconds, none all in
 /// the first, while it runs, stopped, opened again and read for Compare

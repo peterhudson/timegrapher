@@ -253,12 +253,12 @@ fn watch_id(app: &TimegrapherApp, name: &str) -> String {
     }
 }
 
-/// A watch picked in the list, or added there with New Watch…, over a
-/// Quick Listen still listening does what the Watch line does (#2107):
-/// nothing is asked, the Quick Listen is kept in the watch and goes on,
-/// and the watch's page shows. Over a watch's take still listening,
-/// another watch is refused, and its own row shows its page. With
-/// nothing listening, the watch is picked.
+/// A watch clicked in the list, or added there with New Watch…, over a
+/// Quick Listen still listening only shows its page (#3489, Hugh 211):
+/// nothing is filed in it, asked or refused, and the Quick Listen goes
+/// on, named as one. New Watch… from the Calibre card's title, and Keep
+/// in a Watch, keep it in the watch, and it goes on (#2107). With nothing
+/// listening, the watch is picked.
 #[test]
 fn a_watch_picked_or_added_over_a_quick_listen_keeps_it_listening() {
     let (mut app, base) = line_app("list-pick", &["Pepsi", "Seiko"], None);
@@ -295,34 +295,261 @@ fn a_watch_picked_or_added_over_a_quick_listen_keeps_it_listening() {
         );
         assert!(!app.list_shown(), "the watch's page shows");
     };
+    // Only looked at: `name`'s page, over the Quick Listen as it was.
+    let shows = |app: &TimegrapherApp, name: &str| {
+        let page = app.open_group().expect("a page");
+        assert_eq!(page.watch.name, name);
+        assert!(page.takes.is_empty(), "nothing filed in {name}");
+        assert!(!app.list_shown(), "{name}'s page shows");
+        assert_eq!((&app.confirm, &app.message), (&None, &None));
+        assert!(app.running() && app.bench.recording.quick_listen);
+        assert_eq!(app.watches_view.picked(), watches_view::Picked::UNSORTED);
+        assert_eq!((app.named_watch(), app.kept_take()), (None, false));
+        assert!(app.status_words().starts_with("Quick Listen · No watch"));
+    };
+    let form = |app: &mut TimegrapherApp, name: &str| {
+        app.watches_view.watch_form = Some(watches::Form {
+            watch: library::Watch::new(name),
+            new: true,
+            error: None,
+        });
+        app.save_watch_form();
+    };
     let _tx = listen(&mut app, "first");
     app.list_pick(pepsi.clone());
+    shows(&app, "Pepsi");
+    app.list_pick(seiko.clone());
+    shows(&app, "Seiko");
+    form(&mut app, "Speedy");
+    shows(&app, "Speedy");
+    // Back to the list, its row marked; then Unsorted Takes, where the
+    // Quick Listen is.
+    app.watches_view.list_for = Some(app.watches_view.shown());
+    assert!(app.list_shown());
+    app.unsorted_clicked();
+    assert!(!app.list_shown());
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+    // Keep in a Watch, another's page on show: that watch's take from
+    // now, and its page.
+    app.list_pick(seiko.clone());
+    app.keep_into(&pepsi);
     kept_in(&app, "Pepsi");
-    // Another watch, over the watch's take: refused.
-    app.list_pick(seiko);
-    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
-    assert_eq!(
-        app.message.as_ref().map(|(m, _)| m.as_str()),
-        Some("Stop listening before picking another watch.")
-    );
-    // Its own row, from the list: its page, with no refusal.
-    app.message = None;
-    app.watches_view.list_for = Some(app.watches_view.picked());
+    assert_eq!(app.open_group().unwrap().watch.name, "Pepsi");
+    // Another watch, over the watch's take: only its page.
+    app.list_pick(seiko.clone());
+    assert_eq!(app.open_group().unwrap().watch.name, "Seiko");
+    assert_eq!(app.message, None, "nothing refused");
+    kept_in(&app, "Pepsi");
+    // Its own row, from the list: its page.
+    app.watches_view.list_for = Some(app.watches_view.shown());
     assert!(app.list_shown());
     app.list_pick(pepsi);
     assert!(!app.list_shown() && app.message.is_none());
-    // New Watch… then Add Watch, over a Quick Listen.
+    assert_eq!(app.open_group().unwrap().watch.name, "Pepsi");
+    // The title's New Watch… keeps a Quick Listen in the watch added.
     app.bench.recording.capture = None;
     let _tx = listen(&mut app, "second");
-    app.watches_view.watch_form = Some(watches::Form {
-        watch: library::Watch::new("Speedy"),
-        new: true,
-        error: None,
-    });
-    app.save_watch_form();
-    kept_in(&app, "Speedy");
+    app.list_pick(seiko);
+    app.bench.recording.capture = None;
+    // Another Quick Listen: the list shows, not the page looked at.
+    let _tx = listen(&mut app, "third");
+    assert!(app.list_shown());
+    app.watches_view.new_watch_on_mic = true;
+    form(&mut app, "Explorer");
+    kept_in(&app, "Explorer");
     app.bench.recording.capture = None;
     drop(app);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A page looked at while a watch's take is heard stays once it stops:
+/// New Take there, or a take opened there, is the watch's shown, never
+/// the one's heard before (#3489).
+#[test]
+fn new_take_after_a_stop_is_of_the_watch_whose_page_shows() {
+    let (mut app, base) = line_app("look-then-take", &["Pepsi", "Seiko"], None);
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.list_pick(pepsi.clone());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.list_pick(seiko.clone());
+    assert_eq!(app.watches_view.watch_open, Some(pepsi.clone()));
+    app.bench.recording.capture = None;
+    assert_eq!(app.open_group().unwrap().watch.name, "Seiko", "it stays");
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    assert_eq!(app.watches_view.watch_open, Some(seiko.clone()));
+    assert_eq!(app.bench.take.watch, "Seiko");
+    // Open on that page is of it too; a click on the watch heard, once
+    // stopped, shows that one again.
+    app.list_pick(pepsi.clone());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.list_pick(seiko.clone());
+    app.bench.recording.capture = None;
+    app.list_pick(pepsi.clone());
+    assert_eq!(app.open_group().unwrap().watch.name, "Pepsi");
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.list_pick(seiko.clone());
+    app.bench.recording.capture = None;
+    let take = base.join("Seiko").join("a take");
+    app.take_action(Some(watches::TakeAction::Open(take)));
+    assert_eq!(app.watches_view.watch_open, Some(seiko));
+    drop(app);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The page looked at while Pepsi's take is heard is what the Watches view
+/// draws (#3489): side by side its row is the one marked; narrow, the page
+/// shows alone, ‹ All Watches and Find in Watches go back to the list, and
+/// the same row clicked again shows it once more.
+#[test]
+fn the_page_looked_at_is_what_the_watches_view_draws() {
+    let (mut app, base) = line_app("look-drawn", &["Pepsi", "Seiko"], None);
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.list_pick(pepsi.clone());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.list_pick(seiko.clone());
+    app.watches_view.view = View::Watches;
+    let ctx = themed();
+    let mut time = 0.0;
+    // Each text drawn and where, and the fills behind the rows.
+    let mut draw = |app: &mut TimegrapherApp, w: f32, events: Vec<egui::Event>| {
+        time += 0.25;
+        let input = egui::RawInput {
+            time: Some(time),
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(w, 900.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.pane_tools(ui, Pane::Watch);
+                app.watch_pane(ui);
+            });
+        });
+        let (mut texts, mut fills) = (Vec::new(), Vec::new());
+        for c in &out.shapes {
+            match &c.shape {
+                egui::Shape::Text(t) => texts.push((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()).center(),
+                )),
+                egui::Shape::Rect(r) if r.rect.height() == 40.0 => {
+                    fills.push((r.rect, r.fill));
+                }
+                _ => {}
+            }
+        }
+        (texts, fills)
+    };
+    let has = |t: &[(String, egui::Pos2)], name: &str| t.iter().any(|(s, _)| s == name);
+
+    for _ in 0..3 {
+        draw(&mut app, 1600.0, Vec::new());
+    }
+    let (texts, fills) = draw(&mut app, 1600.0, Vec::new());
+    let marked = |name: &str| {
+        let at = texts.iter().find(|(s, _)| s == name).expect(name).1;
+        fills.iter().any(|(r, _)| r.contains(at))
+    };
+    assert!(marked("Seiko") && !marked("Pepsi"), "{fills:?}");
+
+    for _ in 0..3 {
+        draw(&mut app, 800.0, Vec::new());
+    }
+    let page = |t: &[(String, egui::Pos2)]| {
+        has(t, "Seiko") && has(t, "New Take") && has(t, "All Watches") && !has(t, "Pepsi")
+    };
+    let (texts, _) = draw(&mut app, 800.0, Vec::new());
+    assert!(page(&texts), "{texts:?}");
+    // Its way back says nothing of Listen, which doesn't take it.
+    let back = texts.iter().find(|(s, _)| s == "All Watches").unwrap().1;
+    draw(&mut app, 800.0, vec![egui::Event::PointerMoved(back)]);
+    let hover = "Back to the list of watches, this one marked, the search kept";
+    let said = (0..8).any(|_| has(&draw(&mut app, 800.0, Vec::new()).0, hover));
+    assert!(said, "{hover}");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: back,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    draw(&mut app, 800.0, vec![button(true), button(false)]);
+    assert!(app.list_shown(), "‹ All Watches");
+    let (texts, _) = draw(&mut app, 800.0, Vec::new());
+    assert!(has(&texts, "Pepsi") && !has(&texts, "New Take"));
+    app.list_pick(seiko.clone());
+    assert!(!app.list_shown(), "the same row clicked again");
+    app.find_in_watches();
+    assert!(app.list_shown(), "Find in Watches");
+    app.list_pick(seiko);
+    draw(&mut app, 800.0, Vec::new());
+    assert!(page(&draw(&mut app, 800.0, Vec::new()).0));
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
+    // A Quick Listen, as the app starts one at launch: no watch is picked.
+    let seiko = watch_id(&app, "Seiko");
+    app.watches_view.pick(watches_view::Picked::UNSORTED);
+    app.list_pick(seiko);
+    draw(&mut app, 800.0, Vec::new());
+    assert!(page(&draw(&mut app, 800.0, Vec::new()).0));
+    drop(app);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Any pick ends the page looked at (#3489): Unsorted Takes clicked once
+/// the Quick Listen stopped, and a recording from outside the Watches
+/// folder kept in the watch already picked (Vernon 411).
+#[test]
+fn a_pick_ends_the_page_looked_at() {
+    let (mut app, base) = line_app("look-ends", &["Pepsi", "Seiko"], None);
+    let seiko = watch_id(&app, "Seiko");
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.list_pick(seiko);
+    app.bench.recording.capture = None;
+    app.unsorted_clicked();
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+    drop(app);
+
+    let mut app = super::tests::opened_recording(&base.join("outside"), "a take.wav", 20.0);
+    app.use_library(Some(base.join("Timegrapher Data")));
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.list_pick(pepsi.clone());
+    assert!(app.shown_outside_watches());
+    app.watches_view.look_at(watches_view::Picked::watch(seiko));
+    app.keep_into(&pepsi);
+    assert_eq!(app.open_group().unwrap().watch.name, "Pepsi");
+    drop(app);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A take opened from outside the Watches folder that names its own
+/// watch keeps that name on the Calibre card's title and in the status
+/// bar when another watch is picked or added (#3049). One that names none
+/// takes the name of the watch picked for it (#1966).
+#[test]
+fn a_take_from_outside_keeps_its_own_watchs_name() {
+    let base = std::env::temp_dir().join(format!("tg-app-own-name-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (own, named) in [("YM42", ("YM42", false)), ("", ("Pepsi", true))] {
+        let root = base.join(format!("Data{own}"));
+        let mut lib = library::Library::create(&root).unwrap();
+        lib.add(&library::Watch::new("Pepsi")).unwrap();
+        let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+        drop(lib);
+        let mut app = super::tests::opened_recording(&base.join("outside"), "old take.wav", 20.0);
+        app.use_library(Some(root));
+        app.bench.take.watch = own.into();
+        app.list_pick(pepsi.clone());
+        assert!(app.shown_outside_watches(), "it stays on show");
+        assert_eq!(app.watches_view.watch_open, Some(pepsi));
+        assert_eq!(app.named_watch(), Some((named.0.into(), named.1)));
+        let status = app.status_words();
+        assert!(status.contains(&format!(" · {} · ", named.0)), "{status}");
+        assert!(app.watch_line_hover().contains(named.0));
+        assert_eq!(app.own_watch_add(), None);
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
