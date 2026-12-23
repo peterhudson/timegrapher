@@ -38,8 +38,8 @@ Then, when AUTO_MERGE allows it and the pull request has the `slot` label
 - a ready one is merged at its head once its gates are all CLEAR, every
   required check on main's ruleset has concluded success there (skipped is
   not success), GitHub says it is mergeable and clean, and main has changed
-  none of its files and no `.github/ci` baseline since its merge base
-  (docs/developer/gates.md, "Behind main"). Each merge is logged on the pull
+  none of its files (PLAIN_DOCS aside) and no `.github/ci` baseline since
+  its merge base (docs/developer/gates.md, "Behind main"). Each merge is logged on the pull
   request and on the MERGE_LOG issue.
 """
 
@@ -112,6 +112,11 @@ DEFAULT_REQUIRED_CHECKS = (
     "regress (engine)",
     "regress (mcp)",
 )
+
+# Markdown that main and a pull request may both have changed: no test and no
+# link check reads these pages (held to the tree by test_gates.py), and most
+# pull requests edit the first.
+PLAIN_DOCS = ("docs/reference/app.md", "docs/developer/")
 
 COMPARE_FILE_CAP = 300  # the compare API lists at most this many files
 
@@ -308,11 +313,15 @@ def checks_state(check_runs, required):
     return not bad, bad
 
 
+def plain_doc(path):
+    return path.endswith(".md") and path.startswith(PLAIN_DOCS)
+
+
 def behind_main_problems(pr_files, main_files, truncated):
     """Why main's changes since the merge base stop a merge; empty if none."""
     if truncated:
         return [f"main changed more than {COMPARE_FILE_CAP} files since the base"]
-    out = sorted(set(pr_files) & set(main_files))
+    out = sorted(f for f in set(pr_files) & set(main_files) if not plain_doc(f))
     out += sorted(
         f for f in main_files if f.startswith(".github/ci/") and "baseline" in f and f not in out
     )

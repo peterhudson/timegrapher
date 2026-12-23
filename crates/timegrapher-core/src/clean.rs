@@ -28,7 +28,7 @@ use serde::Serialize;
 
 /// Seconds a bin or a hole's edge may be off by and still count as
 /// meeting it rather than reaching across.
-const EDGE_S: f64 = 1e-6;
+pub const EDGE_S: f64 = 1e-6;
 
 /// Seconds with no beat that cut the beats like a hole: a reading never
 /// fits across a longer pause between two beats, since the watch may have

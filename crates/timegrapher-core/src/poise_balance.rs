@@ -737,11 +737,34 @@ pub fn winds_mixed(
     readings: &[crate::session::Reading],
     test: poise_correction::Test,
 ) -> Option<String> {
-    use crate::session::wind_key;
-    let mut keys = readings
-        .iter()
-        .filter(|r| crate::poise::point(r.position, &r.measurement).is_some())
-        .map(|r| wind_key(r.wind_h));
+    let upright =
+        |r: &&crate::session::Reading| crate::poise::point(r.position, &r.measurement).is_some();
+    mixed(readings.iter().filter(upright).map(|r| r.wind_h), test)
+}
+
+/// [`winds_mixed`] for a take read as one table, its `readings` one to a
+/// position with no wind of their own: the winds are those `m`, its
+/// session file, gives the entries at the upright positions read.
+pub fn take_winds_mixed(
+    readings: &[crate::session::Reading],
+    m: &crate::session::Manifest,
+    test: poise_correction::Test,
+) -> Option<String> {
+    let read = |code: &str| {
+        let at = crate::session::Position::parse(code);
+        readings.iter().any(|r| {
+            Some(r.position) == at && crate::poise::point(r.position, &r.measurement).is_some()
+        })
+    };
+    let entries = m.recordings.iter();
+    let upright = entries.filter(|e| e.position.as_deref().is_some_and(read));
+    mixed(upright.map(|e| e.wind_h), test)
+}
+
+/// Core's words where `winds`, a test's upright positions', are more than
+/// one state of wind.
+fn mixed(winds: impl Iterator<Item = Option<f64>>, test: poise_correction::Test) -> Option<String> {
+    let mut keys = winds.map(crate::session::wind_key);
     let first = keys.next()?;
     keys.any(|k| k != first).then(|| {
         format!(
