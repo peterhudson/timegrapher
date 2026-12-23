@@ -95,7 +95,7 @@ impl LiveAnalyzer {
         if !self.take_heard(x, &env, &d.beats, (off, None), (from, to), (bph, true)) {
             // No beats were taken at it: no lock.
             self.locks.truncate(locks);
-            self.let_go_of_guess();
+            self.let_go_of_lock();
             self.settled_to = to;
             return;
         }
