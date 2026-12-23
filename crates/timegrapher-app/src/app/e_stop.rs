@@ -724,6 +724,11 @@ impl TimegrapherApp {
         self.plan_unhold(plan_run::plan_clock(), settle);
         // The hold's open mask goes, the hold itself now masked (#3298).
         self.mask_engine();
+        // Set Up left the stand who knows where: masked on, with no gap
+        // (#3657).
+        if let Some(now) = now {
+            self.not_known_from(now);
+        }
     }
 
     /// Set Up changed the held stand's set-up (Norm 258 on #3348): the

@@ -732,9 +732,10 @@ fn a_stand_that_cant_turn_back_stops_what_listens() {
 /// Hugh 211 on #3625: Set Up closed on a stand never set up. Where it sent
 /// no servo a move, the watch is where the hand put it: what listens goes
 /// on, and the status bar says why the stand turns nothing. Where it sent
-/// one, listening stops.
+/// one, a test stops, and a plain Listen goes on masked, its position not
+/// known, until a pick says where the watch is (#3657).
 #[test]
-fn a_stand_never_set_up_stops_what_listens_only_once_set_up_moved_it() {
+fn a_stand_never_set_up_stops_a_test_only_once_set_up_moved_it() {
     use timegrapher_core::plan::words;
     let why = "the stand isn't set up yet";
     for kind in IN_ONE {
@@ -748,15 +749,64 @@ fn a_stand_never_set_up_stops_what_listens_only_once_set_up_moved_it() {
             s.moved.store(moved, Ordering::Relaxed);
             drop(s);
             resumes(&mut app, &ctx);
-            assert_eq!(kind.goes_on(&app), !moved, "{kind:?}");
+            let stops = moved && kind != InOne::QuickListen;
+            assert_eq!(kind.goes_on(&app), !stops, "{kind:?}");
             let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
-            match moved {
+            match stops {
                 true => assert!(said.contains(why), "{kind:?}: {said}"),
                 false => assert_eq!(said, words::CARD_NOT_SET_UP, "{kind:?}"),
             }
             UNREADY.with(|u| u.set(false));
             OPENER.with(|o| *o.borrow_mut() = None);
         }
+    }
+}
+
+/// Hugh 211 on #3657: a plain Listen whose stand Set Up moved and left not
+/// set up goes on, masked from Set Up's click with no gap, after an E-STOP
+/// inside Set Up too. The card names no position until a pick says where
+/// the watch is, and nothing turns.
+#[test]
+fn a_listen_goes_on_not_known_once_set_up_moved_a_stand_and_left_it_not_set_up() {
+    for esc in [false, true] {
+        let log = Arc::new(Bus::default());
+        exclusive_opener(&log, Vec::new());
+        let (mut app, _gone) = InOne::QuickListen.listens(&format!("left-moved-{esc}"));
+        let ctx = egui::Context::default();
+        let pressed = heard(&app);
+        set_up_opened(&mut app, &ctx);
+        if esc {
+            press_esc(&mut app);
+        }
+        UNREADY.with(|u| u.set(true));
+        let s = app.stands.setup.take().unwrap();
+        s.moved.store(true, Ordering::Relaxed);
+        drop(s);
+        hear(&mut app, 2);
+        app.set_up_hold_follow(&ctx);
+        if esc {
+            assert!(app.held_here(), "not until All Clear");
+            app.all_clear();
+        }
+        resumes(&mut app, &ctx);
+        assert!(app.running() && app.bench.test.card_turn.is_none());
+        assert_eq!(app.not_known_open(), Some(heard(&app)), "a gap");
+        hear(&mut app, 3);
+        app.follow_not_known();
+        assert!(app.position_not_known());
+        assert_eq!(app.masked_drawn(), [(pressed, heard(&app))]);
+
+        app.pick_position(Position::CrownLeft);
+        app.follow_not_known();
+        let known = heard(&app);
+        hear(&mut app, 3);
+        assert!(app.running() && !app.position_not_known());
+        assert_eq!(app.shown_position(), Position::CrownLeft);
+        assert_eq!(app.masked_drawn(), [(pressed, known)]);
+        let turned = port_log(&log).iter().any(|l| l.starts_with("turn "));
+        assert!(!turned, "{:?}", port_log(&log));
+        UNREADY.with(|u| u.set(false));
+        OPENER.with(|o| *o.borrow_mut() = None);
     }
 }
 
