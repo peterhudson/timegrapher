@@ -933,32 +933,36 @@ pub fn from_long_take(
     Some(r)
 }
 
-/// [`from_long_take`] of a take still being heard, `before` its reading a
-/// little earlier on the same clock, breaks and masks: its settled hours
-/// are kept, and only the rest measured, the last of them with a beat
-/// error among the rest. None is kept where that one reads otherwise now:
-/// Tick and Tock can change names hours into a take. Reading every hour
-/// again each minute cost more the longer the take (#3494).
+/// [`from_long_take`] of a take still being heard, so with its sound,
+/// `before` its reading a little earlier on the same breaks and masks and
+/// the same clock, one fit and not one made again for the longer take: its
+/// settled hours are kept, and only the rest measured, the last of them
+/// with a beat error among the rest. None is kept where that one's beat
+/// error reads otherwise now: Tick and Tock can change names hours into a
+/// take. Nor where the first beat or the beat rate has changed, which that
+/// beat error need not show: each hour is placed from the one and carries
+/// the other. Reading every hour again each minute cost more the longer
+/// the take (#3494).
 pub fn from_long_take_so_far(
     log: &crate::stream::BeatLog,
     clock: Option<&crate::clock::ClockFit>,
     breaks: &[crate::breaks::Break],
     masked: &[(f64, f64)],
     positions: &[&str],
-    sound_kept: bool,
     before: Option<&Results>,
 ) -> Option<Results> {
-    let mut r = long_run_of(log, clock, positions, "", sound_kept)?;
+    let mut r = long_run_of(log, clock, positions, "", true)?;
     let (first, last) = (r.first_beat_s, r.last_beat_s);
     r.hours = before
-        .filter(|b| b.first_beat_s == first && b.position == r.position)
+        .filter(|b| b.first_beat_s == first)
         .filter(|b| b.hours.iter().all(|h| h.bph == Some(log.bph)))
         .map_or_else(Vec::new, Results::settled_hours);
     let from = |hour| hours_from(log, clock, breaks, masked, first, last, hour);
     let known = r.hours.iter().rposition(|h| h.beat_error_ms.is_some());
     let again = known.and_then(|i| r.hours.drain(i..).next());
     let mut rest = from(r.hours.len() as u32);
-    if again.is_some() && again.as_ref() != rest.first() {
+    let beat_error = |h: Option<&Hour>| h.and_then(|h| h.beat_error_ms);
+    if again.is_some() && beat_error(again.as_ref()) != beat_error(rest.first()) {
         r.hours.clear();
         rest = from(0);
     }
@@ -1885,28 +1889,32 @@ mod tests {
             log
         };
         let read = |log: &crate::stream::BeatLog, before: Option<&Results>| {
-            from_long_take_so_far(log, None, &[], &cut, &["DU"], true, before).unwrap()
+            from_long_take_so_far(log, None, &[], &cut, &["DU"], before).unwrap()
         };
         let (soon, later) = (LONG_TAKE_S + 1800.0, LONG_TAKE_S + 5400.0);
         let before = read(&take(soon, 0), None);
         let whole = read(&take(later, 0), None);
         assert_eq!(read(&take(later, 0), Some(&before)), whole);
-        // How many hours are kept, each marked, so one measured again shows.
-        let kept = |marked: usize, change: fn(&mut Results), named: i64| {
+        // How many hours are kept: all of them are marked, so one measured
+        // again shows. Of six whole hours and half of one more, the last
+        // two aren't settled, and the one before them is measured again.
+        let kept = |change: fn(&mut Results), named: i64| {
             let mut b = before.clone();
-            b.hours[..marked].iter_mut().for_each(|h| h.read_s = -1.0);
+            b.hours.iter_mut().for_each(|h| h.read_s = -1.0);
             change(&mut b);
             let r = read(&take(later, named), Some(&b));
             r.hours.iter().filter(|h| h.read_s == -1.0).count()
         };
-        assert_eq!(kept(4, |_| {}, 0), 4);
+        assert_eq!(kept(|_| {}, 0), 4);
         // Its last whole hour just ended: one more again.
-        assert_eq!(kept(3, |b| b.hours[6].span_s = 30.0, 0), 3);
+        assert_eq!(kept(|b| b.hours[6].span_s = 30.0, 0), 3);
         // One at another beat rate: none kept.
         let slower = |b: &mut Results| b.hours.iter_mut().for_each(|h| h.bph = Some(21_600));
-        assert_eq!(kept(4, slower, 0), 0);
+        assert_eq!(kept(slower, 0), 0);
+        // On hours placed from another first beat: none kept.
+        assert_eq!(kept(|b| b.first_beat_s += 10.0, 0), 0);
         // Tick and Tock named the other way round since: none kept.
-        assert_eq!(kept(4, |_| {}, 1), 0);
+        assert_eq!(kept(|_| {}, 1), 0);
         let swapped = read(&take(later, 1), None);
         assert_ne!(swapped.hours[0].beat_error_ms, whole.hours[0].beat_error_ms);
         assert_eq!(read(&take(later, 1), Some(&before)), swapped);

@@ -1650,15 +1650,29 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     );
     settle(&mut app);
     assert_eq!(text(&app), so_far(&here));
+    let read_whole = |app: &mut TimegrapherApp| {
+        app.take_reads_shown(&ctx);
+        let start = Instant::now();
+        while app.bench.results.bg.reserve.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(60), "never came");
+            std::thread::sleep(Duration::from_millis(5));
+            app.take_reads_shown(&ctx);
+        }
+    };
+    // Ten minutes masked out of an hour read before: that hour is not kept
+    // from the reading before, but reads as the opened take's does.
+    let heard = run(&app).hours[1].read_s;
+    app.set_masked(vec![(5000.0, 5600.0)]);
+    app.bench.results.bg.reserve_live_s -= power_reserve::READ_AGAIN_S;
+    settle(&mut app);
+    assert!(run(&app).hours[1].read_s < heard - 500.0);
+    here.set_masked(vec![(5000.0, 5600.0)]);
+    read_whole(&mut here);
+    assert_eq!(text(&app), so_far(&here));
     // Stopped: read once more, and kept.
     app.bench.recording.capture = None;
     assert!(app.bench.results.bg.reserve.is_some());
-    let start = Instant::now();
-    while app.bench.results.bg.reserve.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(60), "never came");
-        std::thread::sleep(Duration::from_millis(5));
-        app.take_reads_shown(&ctx);
-    }
+    read_whole(&mut app);
     assert_eq!(text(&app), text(&here));
     let _ = std::fs::remove_dir_all(&base);
 }

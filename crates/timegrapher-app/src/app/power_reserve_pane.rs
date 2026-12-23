@@ -595,7 +595,6 @@ impl TimegrapherApp {
                     breaks,
                     &masked,
                     &codes,
-                    sound,
                     before.as_ref(),
                 ),
                 None => power_reserve::of_take(
