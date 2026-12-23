@@ -56,6 +56,10 @@ timegrapher report take.flac --at 120 --span 300 --lift 59 --note "reads 310°, 
 timegrapher report --kind bug --note "the app froze when I unplugged the microphone"
 ```
 
+It takes out the names of the watches in `~/Timegrapher Data` and in the
+Watches folder the recording is in. If you moved the folder in Settings,
+look for a watch's name in the zip yourself.
+
 `--at` and `--span` choose the excerpt, in seconds; `--no-audio` leaves
 it out, and `--no-analysis` leaves out the take's analysis, which saves
 reading the whole recording again. Give `--bph` and `--lift` as they were set when the problem
