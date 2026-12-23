@@ -108,7 +108,7 @@ fn a_stop_is_read_from_ten_seconds_after_its_settle() {
         match says {
             Some(s) => assert_eq!(
                 each[1].as_ref().unwrap_err(),
-                &format!("{s} after settling, under the 10 s a reading needs"),
+                &format!("{s} measured after settling, 10 s needed"),
             ),
             None => assert!(each[1].is_ok(), "{tag}: {:?}", each[1]),
         }

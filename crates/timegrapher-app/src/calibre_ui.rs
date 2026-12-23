@@ -329,6 +329,10 @@ pub const MANAGE_HELP: &[&str] = &[
      follows the beat rate typed. Delete Calibre is at the foot.",
 ];
 
+/// Delete Calibre's hover (Hugh 211 on #3556).
+const DELETE_HINT: &str = "Forget this calibre and the wheels typed for it. Its watches keep its \
+     lift angle and beat rate.";
+
 /// What the panel changed that the app acts on.
 #[derive(Debug, Default, PartialEq)]
 pub struct Change {
@@ -338,6 +342,11 @@ pub struct Change {
     pub renamed: Option<String>,
     /// A custom calibre deleted.
     pub deleted: bool,
+    /// The custom calibre as it was before it was renamed or deleted, for
+    /// the watches of it (#3556). None where the catalogue couldn't be
+    /// saved: after a restart it still has the calibre as it was, and so
+    /// must they.
+    pub was: Option<CustomCalibre>,
     /// A custom calibre's lift angle, typed in its panel.
     pub lift: Option<f64>,
 }
@@ -1954,15 +1963,7 @@ impl Calibres {
             }
             if custom {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Delete Calibre")
-                        .on_hover_text("Forget this calibre and the wheels typed for it")
-                        .clicked()
-                    {
-                        self.user.remove_custom(&name);
-                        self.save();
-                        out.change.deleted = true;
-                    }
+                    self.delete_button(ui, &name, &mut out.change);
                 });
             }
         });
@@ -1972,6 +1973,17 @@ impl Calibres {
             self.selected = Some(n.clone());
         }
         out.name = name;
+    }
+
+    /// Delete Calibre, for the custom calibre `name`.
+    fn delete_button(&mut self, ui: &mut egui::Ui, name: &str, change: &mut Change) {
+        let delete = ui.button("Delete Calibre").on_hover_text(DELETE_HINT);
+        if delete.clicked() {
+            let was = self.user.custom.iter().find(|c| c.name == name).cloned();
+            self.user.remove_custom(name);
+            change.was = was.filter(|_| self.save());
+            change.deleted = true;
+        }
     }
 
     /// What the calibre is: the list's photos and Specs, or a custom
@@ -2076,7 +2088,8 @@ impl Calibres {
                     .find(&renamed)
                     .is_none_or(|e| e.is_custom() && e.name() == self.user.custom[i].name);
             if free {
-                self.user.custom[i].name = renamed.clone();
+                self.user.custom[i].name = before.name.clone();
+                self.user.rename_custom(&before.name, &renamed);
                 ui.data_mut(|d| d.remove::<String>(taken_id));
                 change.renamed = Some(renamed);
             } else {
@@ -2087,8 +2100,9 @@ impl Calibres {
                 }
             }
         }
-        if change.deleted || self.user.custom.get(i) != Some(&before) {
-            self.save();
+        if self.user.custom.get(i) != Some(&before) {
+            let saved = self.save();
+            change.was = (saved && change.renamed.is_some()).then_some(before);
         }
         change
     }

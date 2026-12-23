@@ -366,6 +366,7 @@ fn poise_stop_read() -> Vec<Reading> {
         bph: 28_800,
         bph_set: None,
         bph_set_from: None,
+        run: None,
         measurement: m,
         cycles: Vec::new(),
         shape: None,

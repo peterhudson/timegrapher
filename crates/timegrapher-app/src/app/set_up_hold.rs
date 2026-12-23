@@ -14,8 +14,9 @@
 //! Clear's Resume does for one row: each thread opens it afresh through
 //! core's one opener, and turns it back to where the take is held (asking
 //! first whether it matches its drawing where core lost track); then the
-//! watch settles and the test goes on. With no test's stand open, the
-//! Current Position card's turn takes it back. Where Set Up changed the
+//! watch settles and the test goes on. With no test's stand open, one is
+//! opened for the Current Position card and lent the same way, so it turns
+//! back first too (#3625). Where Set Up changed the
 //! stand's set-up, as core's Set Up says ([`SetUp::changed`]: it kept
 //! Which Motor's answers, Match's zeros, a taught position or limits),
 //! the measurement held part way measures its whole time again (Norm 258,
@@ -39,6 +40,9 @@ pub(crate) struct SetUpHold {
     /// Set Up's word on whether it changed the stand
     /// ([`super::stand_setup::StandSetup::changed`]), once it opened.
     changed: Option<Arc<AtomicBool>>,
+    /// Its word on whether it sent a servo a move
+    /// ([`super::stand_setup::StandSetup::moved`]).
+    moved: Option<Arc<AtomicBool>>,
     /// Set Up has closed: the stand turns back. Whether a turn of its
     /// was held part way, which it finishes instead.
     back: Option<bool>,
@@ -111,6 +115,7 @@ impl TimegrapherApp {
             station: i,
             opening: Some(at_match),
             changed: None,
+            moved: None,
             back: None,
         });
         applog::info(&format!(
@@ -126,95 +131,118 @@ impl TimegrapherApp {
                 for s in a.bench_stands() {
                     s.lend();
                 }
+                if let Some(rs) = a.bench.test.reserve_stand.as_mut() {
+                    rs.starts_afresh();
+                }
             });
         }
         self.set_up_hold_follow(ctx);
     }
 
     /// Each frame while Set Up holds a stand: Set Up opens once the stand
-    /// is lent; once Set Up has closed, the stand turns back, and then
-    /// resumes as All Clear resumes it.
+    /// is lent, and what follows its close goes on
+    /// ([`Self::set_up_closed_follow`]).
     pub(super) fn set_up_hold_follow(&mut self, ctx: &egui::Context) {
+        let mut soon = self.set_up_closed_follow();
+        let opening = (self.stands.hold.as_ref()).and_then(|h| Some((h.station, h.opening?)));
+        if let Some((i, at_match)) = opening {
+            let unlent = |a: &mut Self| a.bench_stands().iter().any(|s| !s.lent());
+            let bench = self.bench_index_of(i);
+            if bench.and_then(|b| self.with_bench(b, unlent)) == Some(true) {
+                soon = true;
+            } else {
+                self.open_set_up(ctx, i, at_match);
+                if let Some(h) = self.stands.hold.as_mut() {
+                    let s = self.stands.setup.as_ref();
+                    h.opening = None;
+                    h.changed = s.map(|s| Arc::clone(&s.changed));
+                    h.moved = s.map(|s| Arc::clone(&s.moved));
+                }
+            }
+        }
+        if soon {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+    }
+
+    /// Once Set Up has closed, its stand turns back, and then resumes as
+    /// All Clear resumes it. Called from the window's frames and from the
+    /// listening thread ([`Self::pump_bench`]), so a window that isn't
+    /// drawn holds up no test (#3555). Whether it waits for a stand.
+    pub(super) fn set_up_closed_follow(&mut self) -> bool {
+        let mut waits = false;
         for h in std::mem::take(&mut self.stands.backs) {
-            if let Some(h) = self.turned_back(ctx, h) {
+            if let Some(h) = self.turned_back(h) {
+                waits |= !self.e_stop_holds(h.station);
                 self.stands.backs.push(h);
             }
         }
-        let Some(h) = self.stands.hold.as_ref() else {
-            return;
+        let Some(h) = (self.stands.hold.as_ref()).filter(|h| h.opening.is_none()) else {
+            return waits;
         };
-        let (i, opening, back) = (h.station, h.opening, h.back);
-        let bench = self.bench_index_of(i);
-        let on_bench = |a: &mut Self, f: &mut dyn FnMut(&mut Self) -> bool| {
-            bench
-                .and_then(|b| a.with_bench(b, |a| f(a)))
-                .unwrap_or(false)
-        };
-        let repaint = Duration::from_millis(50);
-        if let Some(at_match) = opening {
-            if on_bench(self, &mut |a| a.bench_stands().iter().any(|s| !s.lent())) {
-                return ctx.request_repaint_after(repaint);
-            }
-            self.open_set_up(ctx, i, at_match);
-            let changed = (self.stands.setup.as_ref()).map(|s| Arc::clone(&s.changed));
-            if let Some(h) = self.stands.hold.as_mut() {
-                (h.opening, h.changed) = (None, changed);
-            }
-            return;
-        }
-        if back.is_none() {
+        let i = h.station;
+        if h.back.is_none() {
             if self.stands.setup.is_some() {
-                return;
+                return waits;
             }
             // Set Up has closed. Its thread lets go of the flag as it
             // ends, its last keep made and the port closed.
-            let flag = self.stands.hold.as_ref().and_then(|h| h.changed.as_ref());
-            if flag.is_some_and(|f| Arc::strong_count(f) > 1) {
-                return ctx.request_repaint_after(repaint);
+            if (h.changed.as_ref()).is_some_and(|f| Arc::strong_count(f) > 1) {
+                return true;
             }
-            let changed = flag.is_some_and(|f| f.load(Ordering::Relaxed));
-            on_bench(self, &mut |a| {
-                a.bench.test.set_up_changed |= changed;
-                true
-            });
+            let did =
+                |f: &Option<Arc<AtomicBool>>| f.as_ref().is_some_and(|f| f.load(Ordering::Relaxed));
+            let (changed, moved) = (did(&h.changed), did(&h.moved));
+            let bench = self.bench_index_of(i);
             // The E-STOP holds it still: All Clear resumes it.
-            if self.e_stop_holds(i) {
-                self.stands.hold = None;
-                return;
-            }
-            let turning = on_bench(self, &mut |a| {
-                let t = a.bench_turning();
-                a.release_bench();
-                t
+            let stopped = self.e_stop_holds(i);
+            let turning = bench.and_then(|b| {
+                self.with_bench(b, |a| {
+                    a.bench.test.set_up_changed |= changed;
+                    a.card_after_set_up(moved, changed);
+                    let t = !stopped && a.bench_turning();
+                    if !stopped {
+                        a.release_bench();
+                    }
+                    t
+                })
             });
+            if stopped {
+                self.stands.hold = None;
+                return waits;
+            }
             if let Some(h) = self.stands.hold.as_mut() {
-                h.back = Some(turning);
+                h.back = Some(turning.unwrap_or(false));
             }
         }
         if let Some(h) = self.stands.hold.take() {
-            self.stands.hold = self.turned_back(ctx, h);
+            self.stands.hold = self.turned_back(h);
+            waits |= self.stands.hold.is_some() && !self.e_stop_holds(i);
         }
+        waits
     }
 
     /// `h`, taken from the stands held, its stand turning back: given
     /// back while it still turns, and else its measurement resumes. Esc
     /// while it turned back: the turn waits for All Clear, which lets it
     /// finish ([`Self::all_clear_after_set_up`]).
-    fn turned_back(&mut self, ctx: &egui::Context, h: SetUpHold) -> Option<SetUpHold> {
+    fn turned_back(&mut self, h: SetUpHold) -> Option<SetUpHold> {
         if self.e_stop_holds(h.station) {
             return Some(h);
         }
         let bench = self.bench_index_of(h.station);
-        let returning = |a: &mut Self| a.bench_stands().iter().any(|s| s.returning());
+        // The card's is back once its answer is taken in, so one that
+        // failed has stopped what listens before anything resumes.
+        let returning = |a: &mut Self| {
+            a.follow_card_turn();
+            let card = (a.bench.test.card_turn.as_ref()).is_some_and(|t| t.turns_back());
+            card || a.bench_stands().iter().any(|s| s.returning())
+        };
         if bench.and_then(|b| self.with_bench(b, returning)) == Some(true) {
-            ctx.request_repaint_after(Duration::from_millis(50));
             return Some(h);
         }
         if let Some(b) = bench {
-            self.with_bench(b, |a| {
-                a.resume_bench(h.back == Some(true));
-                a.card_turns_back();
-            });
+            self.with_bench(b, |a| a.resume_bench(h.back == Some(true)));
         }
         None
     }
@@ -248,6 +276,7 @@ impl TimegrapherApp {
             station: i,
             opening: None,
             changed: None,
+            moved: None,
             back: turning,
         };
         match self.stands.hold {

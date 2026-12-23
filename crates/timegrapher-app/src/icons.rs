@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 93] = [
+const ALL: [Icon; 94] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -102,6 +102,7 @@ const ALL: [Icon; 93] = [
     Icon::TimeOfDay,
     Icon::Cradle,
     Icon::ServoStand,
+    Icon::OnDrawing,
 ];
 
 /// The drawing behind each icon, with the pun it makes.
@@ -458,6 +459,11 @@ fn drawing(icon: Icon) -> &'static str {
         // A mic stand with the servo upgrade: two servos where the arm was.
         Icon::ServoStand => {
             r#"<path d="M4 21h16"/><path d="M18 21V8"/><rect x="15.5" y="2.5" width="5" height="5.5" rx="1.2" fill="currentColor" stroke="none"/><path d="M15.5 5.2h-2"/><rect x="8.5" y="2.5" width="5" height="5.5" rx="1.2" fill="currentColor" stroke="none"/><circle cx="11" cy="13.5" r="4.8"/><path d="M11 13.5v-2.4M11 13.5l1.7 1.1"/>"#
+        }
+        // Lines of words over a picture: the Stand pane's Details on its
+        // drawing (Hugh 212 on #3510).
+        Icon::OnDrawing => {
+            r#"<rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M6 11.2h7M6 14.2h5M6 17.2h7"/><circle cx="16.8" cy="8.2" r="1.7"/>"#
         }
         // The standard "i" in a circle: Info, the findings in full.
         Icon::Info => timegrapher_core::icons::INFO,

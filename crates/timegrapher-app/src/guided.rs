@@ -1422,6 +1422,7 @@ impl Test {
             bph_set: self.bph_set,
             // Where the app's set rate came from is step 5's (#2224).
             bph_set_from: None,
+            run: None,
             label: self.step_name(i),
             position: session::Position::parse(p.code())?,
             wind_h: self.wind_h(),
@@ -3086,6 +3087,10 @@ pub struct Table {
     /// where they differ.
     pub largest_label: String,
     pub largest_counts: Option<String>,
+    /// How many of the rows gave a rate, and an amplitude: those the mean
+    /// is over, where there is one (core
+    /// [`stop::table::PositionsFigures::over`], #2922).
+    pub mean_over: [usize; 2],
     /// The positions the table is over, in order: its rows' slots
     /// ([`table_slots`]).
     pub order: Vec<Position>,
@@ -3245,11 +3250,7 @@ fn table_of_over(
     // them (Norm 189); the other tests' over their own order.
     let pf = match kind {
         Kind::Positions => stop::table::positions_figures(figures, &over, &over),
-        _ => stop::table::PositionsFigures {
-            ix: session::sourced_indices_over(None, figures, &over),
-            largest_label: stop::table::LARGEST_DIFFERENCE.into(),
-            counts: None,
-        },
+        _ => stop::table::PositionsFigures::of(session::sourced_indices_over(None, figures, &over)),
     };
     let ix = pf.ix;
     // The note only when a position is left out of the average, or there
@@ -3293,6 +3294,7 @@ fn table_of_over(
         dvh_amplitude: ix.dvh_amplitude,
         largest_label: pf.largest_label,
         largest_counts: pf.counts,
+        mean_over: pf.over,
         order: order.to_vec(),
         notes,
         durations: Vec::new(),
@@ -3391,6 +3393,7 @@ pub fn take_readings(
                     bph,
                     bph_set,
                     bph_set_from: None,
+                    run: None,
                     measurement: r.measurement.clone()?,
                     cycles: Vec::new(),
                     shape: None,

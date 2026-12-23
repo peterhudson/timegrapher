@@ -184,7 +184,10 @@ fn poise_lines(list: &Value) -> Vec<String> {
         .filter_map(|p| {
             let text = p["fit"]["text"].as_str()?;
             // `wind_h` null: the wind was not given (#1665).
-            let when = timegrapher_core::reading_text::wind_state_words(p.get("wind_h")?.as_f64());
+            let when = timegrapher_core::reading_text::state_words(
+                p.get("wind_h")?.as_f64(),
+                p["run"].as_str(),
+            );
             Some(format!("Dynamic Poise, {when} (`poise`): {text}"))
         })
         .collect()
@@ -201,6 +204,8 @@ fn position_lines(list: &Value) -> Vec<String> {
             let mut name = position_name(r["position"].as_str().unwrap_or(""));
             if let Some(h) = r["wind_h"].as_f64().filter(|h| *h > 0.0) {
                 name += &format!(" after {h} h");
+            } else if let Some(run) = r["run"]["text"].as_str() {
+                name += &format!(" {run}");
             }
             let said = timegrapher_core::reading_text::measurement(m);
             format!("- {name}: {said}")
@@ -496,7 +501,13 @@ fn characteristic_values(s: &Value) -> String {
     let at = match s["wind_h"].as_f64() {
         Some(h) if h > 0.0 => format!(" after {h} h"),
         Some(_) => String::new(),
-        None => format!(", {}", timegrapher_core::reading_text::WIND_NOT_GIVEN),
+        None => {
+            let run = s["run"].as_str();
+            format!(
+                ", {}",
+                timegrapher_core::reading_text::state_words(None, run)
+            )
+        }
     };
     let mut parts = Vec::new();
     let mut say = |key: &str, what: &str, unit: &str, digits: usize, sign: bool| {
@@ -708,7 +719,7 @@ mod tests {
     /// (Max 102 on #3606).
     #[test]
     fn a_session_leads_with_the_stops_left_out() {
-        let why = "5 s after settling, under the 10 s a reading needs";
+        let why = "5 s measured after settling, 10 s needed";
         let doc = json!({
             "schema": "timegrapher.session/1",
             "readings": [{ "position": "DU", "measurement": {
@@ -903,6 +914,49 @@ mod tests {
         );
         assert!(s.contains("Characteristic values, wind not given:"), "{s}");
         assert!(!s.contains("full wind"), "{s}");
+    }
+
+    /// Positions read over a run the stand turned through them are said to
+    /// be over the run, never at full wind, with core's note once (#3440),
+    /// and without it for a run read in one position (#3627).
+    #[test]
+    fn a_cycled_runs_readings_are_said_to_be_over_the_run() {
+        let run = "over a 24 h run from full wind";
+        let reading = |p: &str| {
+            json!({ "position": p, "wind_h": null, "run": { "text": run },
+                "measurement": { "watch_heard": true, "rate_s_per_day": 4.0 } })
+        };
+        let mut doc = json!({
+            "schema": "timegrapher.session/4",
+            "readings": [reading("CH"), reading("CB")],
+            "poise": [{ "wind_h": null, "run": run, "fit": { "text": "Fastest at 3H." } }],
+            "report": { "states": [{ "wind_h": null, "run": run, "x": 4.0 }] },
+        });
+        let s = lead(&doc).unwrap();
+        for said in [
+            "- Dial Up (DU) over a 24 h run from full wind: ",
+            "Dynamic Poise, over a 24 h run from full wind (`poise`)",
+            "Characteristic values, over a 24 h run from full wind:",
+        ] {
+            assert!(s.contains(said), "{said}: {s}");
+        }
+        assert!(!s.contains("not given"), "{s}");
+        assert_eq!(
+            s.matches(timegrapher_core::take::RUN_NOTE).count(),
+            1,
+            "{s}"
+        );
+        let mut one = doc.clone();
+        one["readings"].as_array_mut().unwrap().truncate(1);
+        let s = lead(&one).unwrap();
+        assert!(s.contains(&format!("- Dial Up (DU) {run}: ")), "{s}");
+        assert!(!s.contains(timegrapher_core::take::RUN_NOTE), "{s}");
+        for r in doc["readings"].as_array_mut().unwrap() {
+            r.as_object_mut().unwrap().remove("run");
+        }
+        assert!(!lead(&doc)
+            .unwrap()
+            .contains(timegrapher_core::take::RUN_NOTE));
     }
 
     #[test]

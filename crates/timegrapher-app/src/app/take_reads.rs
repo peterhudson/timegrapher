@@ -102,9 +102,9 @@ pub(super) struct Background {
     /// A long take's run for the Power reserve pane, once it is wanted:
     /// `Some(None)` until its reading starts (#1014).
     pub(super) reserve: Option<Option<Job<Revision, Option<reserve::Test>>>>,
-    /// While listening, a long take's run so far being read, keyed by
-    /// the take's second it was asked for at.
-    pub(super) reserve_live: Option<Job<f64, Option<reserve::Test>>>,
+    /// While listening, a long take's run so far being read, and what it
+    /// is read from.
+    pub(super) reserve_live: Option<Job<Revision, Option<reserve::Test>>>,
     /// The take's second the run so far was last asked for at.
     pub(super) reserve_live_s: f64,
     /// What the run on show from a long take was read from, so it is
@@ -554,7 +554,7 @@ impl TimegrapherApp {
 
     /// Each position's settled stretches: a run's turned through positions
     /// on a stand from its visits, as its session names only the first.
-    fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
+    pub(super) fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
         if let Some(visits) = self.reserve_stretches() {
             return visits;
         }
@@ -676,7 +676,9 @@ impl TimegrapherApp {
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
         );
         let bph_set = live.config().analysis.bph;
-        let folder = self.take_on_show().filter(|_| !running);
+        // Not for a cycled run, one entry, as `session` reads it (#3440).
+        let ask = !running && self.reserve_visits().is_none();
+        let folder = self.take_on_show().filter(|_| ask);
         let analysis = live.config().analysis.clone();
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
@@ -842,21 +844,32 @@ impl TimegrapherApp {
     /// While listening, a take of [`power_reserve::LONG_TAKE_S`] or more
     /// that isn't a test fills the Power reserve pane as an opened one
     /// does, as the Positions Test pane fills while listening: its run so
-    /// far, read in the background once a minute, the last reading kept
-    /// until the next comes. A take that goes into a second position
-    /// leaves the pane as before a test. Where listening stops, it is
-    /// read once more ([`Self::long_reserve_shown`]).
+    /// far, read in the background once a minute while the pane is shown,
+    /// the last reading kept until the next comes and its settled hours
+    /// not measured again ([`power_reserve::from_long_take_so_far`]). A take
+    /// that goes into a second position leaves the pane as before a test.
+    /// Where listening stops, it is read once more
+    /// ([`Self::long_reserve_shown`]).
     fn long_reserve_listening(&mut self, ctx: &egui::Context) {
         self.bench.results.bg.reserve = Some(None);
         if let Some(job) = &self.bench.results.bg.reserve_live {
             match job.done() {
                 Ok(t) => {
+                    let first = self.bench.test.reserve.is_none() && t.is_some();
+                    self.bench.results.bg.reserve_of = Some(job.key);
                     self.bench.test.reserve = t;
                     self.bench.results.bg.reserve_live = None;
+                    // The pane, shown before its run was read, makes room.
+                    if first {
+                        self.grow_reserve_row();
+                    }
                 }
                 Err(true) => return,
                 Err(false) => self.bench.results.bg.reserve_live = None,
             }
+        }
+        if !pane_visible(&self.bench.panes_view.panes.tiles, Pane::PowerReserve) {
+            return;
         }
         let now = self
             .bench
@@ -873,7 +886,7 @@ impl TimegrapherApp {
         self.bench.results.bg.reserve_live_s = now;
         // Read as a run so far: the take hasn't ended.
         self.bench.results.bg.reserve_live = self.long_take_reader().map(|read| {
-            Job::start(now, ctx, move || {
+            Job::start(self.bench.take.rev, ctx, move || {
                 read().map(|mut t| {
                     t.results = t.results.map(power_reserve::Results::still_listening);
                     t.ending = t.results.as_ref().map(|r| r.ending);
@@ -881,6 +894,15 @@ impl TimegrapherApp {
                 })
             })
         });
+    }
+
+    /// Whether a long take's run is being read for the first time while
+    /// listening, or since what it rests on changed, with none to show.
+    pub(super) fn first_reading_of_run(&self) -> bool {
+        let bg = &self.bench.results.bg;
+        bg.reserve_live.is_some()
+            && self.bench.test.reserve.is_none()
+            && bg.reserve_of != Some(self.bench.take.rev)
     }
 }
 

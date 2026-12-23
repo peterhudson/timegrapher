@@ -142,7 +142,8 @@ that repeats like a bad tooth.
    pass. Each beat gets a time and a quality score.
 4. **Rate and beat error.** A least-squares fit of
    `t = t0 + k*P ± e/2` over all beats, robust to outliers, overall and in
-   sliding windows. Beat times sit near the drop, so this is the drop's
+   sliding windows. From 35 min heard, the overall rate is the time gained
+   over the time heard. Beat times sit near the drop, so this is the drop's
    beat error.
 5. **Amplitude and beat error from the unlock.** On median templates of
    2 s of beats, per side: unlock edge to drop edge, then
