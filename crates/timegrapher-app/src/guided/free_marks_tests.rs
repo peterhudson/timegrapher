@@ -532,9 +532,9 @@ fn this_take_shows_the_stand_notes_kept_with_it() {
 }
 
 /// An opened test of ten: Dial Up, Crown Down and 7:30 Up at 5, 6 and
-/// 7 s/d, Crown Left under 10 s, with a note of the stand's. The lines
+/// 7 s/d, Crown Left and 1:30 Up under 10 s, with a note of the stand's. The lines
 /// beside its table average what the table does, over the ten; the table
-/// has the short stop's words and the note; and a full-wind test under it
+/// has the short stops' words and the note; and a full-wind test under it
 /// lists its rows in the same order, not the card's (Vernon 415 on #3606,
 /// #1853).
 #[test]
@@ -553,7 +553,18 @@ fn an_opened_test_of_ten_is_one_test_in_its_table_lines_and_full_wind() {
     t.upright = TakeReadings(vec![at(P::H9, 6.0), at(P::H7h30, 7.0)]);
     let cell = FreeCell::Read(Some(7.0), None, None);
     let label = Kind::Positions.row_label(P::H7h30);
-    t.extra = vec![(label, P::H7h30.common(), 60.0, cell, FigureSes::NONE)];
+    let too_short = Kind::Positions.row_label(P::H1h30);
+    let short_cell = FreeCell::Short;
+    t.extra = vec![
+        (label, P::H7h30.common(), 60.0, cell, FigureSes::NONE),
+        (
+            too_short,
+            P::H1h30.common(),
+            6.0,
+            short_cell,
+            FigureSes::NONE,
+        ),
+    ];
     let short = position_label(P::H6);
     for r in t.rows.iter_mut().filter(|r| r.0 == short) {
         (r.1, r.2) = (6.0, FreeCell::Short);
@@ -590,7 +601,7 @@ fn an_opened_test_of_ten_is_one_test_in_its_table_lines_and_full_wind() {
     let texts = drawn(|ui| {
         body.show(ui);
     });
-    assert_eq!(count(&texts, UNDER_10_S), 1, "{texts:?}");
+    assert_eq!(count(&texts, UNDER_10_S), 2, "{texts:?}");
     assert_eq!(count(&texts, "the stand moved"), 1, "{texts:?}");
     let under = rect_of(&texts, "Full Wind").bottom();
     let y = |p: P| {

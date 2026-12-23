@@ -90,6 +90,8 @@ fn a_stop_is_read_from_ten_seconds_after_its_settle() {
     for (tag, held, masked, says) in [
         ("5", 5.0, none, Some("5 s")),
         ("9.9", 9.9, none, Some("9.9 s")),
+        // Never "10 s", the least it misses.
+        ("9.96", 9.96, none, Some("9.9 s")),
         ("10", 10.0, none, None),
         ("mask5", 14.0, &[[64.0, 69.0]], Some("9 s")),
         ("mask4", 14.0, &[[64.0, 68.0]], None),
