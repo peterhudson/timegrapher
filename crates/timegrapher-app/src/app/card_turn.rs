@@ -1,7 +1,7 @@
 //! The Current Position card turning a paired stand (#3236). With a stand
 //! set up on the bench's station, a position picked on the card (a
 //! button, its menu or its key) turns the watch there with the turn a
-//! plan's Hold a Position uses ([`stand_turn::TestStand`], core's
+//! test uses ([`stand_turn::TestStand`], core's
 //! [`timegrapher_core::stand::turn::Turner`]), so the same limits and
 //! refusals hold. With no stand, one not set up or not connected (said
 //! on the status bar), or while a test, a plan or the Stations page holds

@@ -322,8 +322,8 @@ fn missed_words(miss: &Miss) -> String {
     };
     match miss.check {
         Check::Held => format!(
-            "the stand's {servo} servo stopped at {at}, not at {goal} where it was sent: it \
-             didn't get there, so the stand stopped with its torque off"
+            "the stand's {servo} servo stopped at {at}, short of {goal}: something may be in \
+             its way. The stand stopped with its torque off"
         ),
         Check::Rest => format!(
             "the stand's {servo} servo came to rest at {at}, more than {REST_DEG:.0}° from \

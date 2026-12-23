@@ -2,11 +2,9 @@
 //! the plan set up on the Bench, and each frame the runner asks core what
 //! comes next ([`plan::next`]) and does it: a Positions Test or a Dynamic
 //! Poise through the bench's guided test, its stand turning the watch as
-//! for any test (#3052); a Hold a Position by the stand turning the watch
-//! there, torque off, and a take listening until its time is up; a 24
-//! Hours After step waiting for its time; a Run Down by the bench's
-//! Power Reserve Test, its stand turning the watch through the step's
-//! positions (A5). Each step keeps its own take in
+//! for any test (#3052); a 24 Hours After step waiting for its time; a
+//! Cycle by the bench's Power Reserve Test, its stand turning the watch
+//! through the step's positions (A5). Each step keeps its own take in
 //! the watch, its session file naming the run ([`plan::PlanLink`]), and
 //! the run file in the watch's folder notes when each step began and
 //! ended and which take it kept ([`plan::store`]). Stop Plan… asks first;
@@ -31,15 +29,7 @@ pub(super) const NEEDS_WATCH: &str =
 enum Doing {
     /// A Positions Test or a Dynamic Poise: the bench's guided test.
     Test { i: usize },
-    /// A Hold a Position: the stand turning the watch there (`stand`),
-    /// then a take listening until core's time is up; `ending` once
-    /// listening was stopped for it, its take being kept.
-    Hold {
-        i: usize,
-        stand: Option<stand_turn::TestStand>,
-        ending: bool,
-    },
-    /// A Run Down: the bench's Power Reserve Test, its stand turning the
+    /// A Cycle: the bench's Power Reserve Test, its stand turning the
     /// watch through the step's positions (A5).
     RunDown { i: usize },
 }
@@ -47,7 +37,7 @@ enum Doing {
 impl Doing {
     fn step(&self) -> usize {
         match self {
-            Doing::Test { i } | Doing::Hold { i, .. } | Doing::RunDown { i } => *i,
+            Doing::Test { i } | Doing::RunDown { i } => *i,
         }
     }
 }
@@ -88,14 +78,6 @@ pub(super) struct Running {
 }
 
 impl Running {
-    /// The stand a Hold a Position holds open, turning the watch there.
-    pub(super) fn stand_mut(&mut self) -> Option<&mut stand_turn::TestStand> {
-        match self.doing.as_mut()? {
-            Doing::Hold { stand, .. } => stand.as_mut(),
-            _ => None,
-        }
-    }
-
     /// Whether the plan runs at `now`: a step under way or still to
     /// come, Stop Plan not pressed.
     pub(super) fn runs_at(&self, now: f64) -> bool {
@@ -404,7 +386,6 @@ impl TimegrapherApp {
         }
         match r.doing.take() {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
-            Some(Doing::Hold { i, stand, ending }) => self.follow_plan_hold(i, stand, ending, now),
             Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
             None => match plan::next(&r.run, now, &r.reads) {
                 Next::Start(i) => self.begin_plan_step(i, now),
@@ -588,57 +569,6 @@ impl TimegrapherApp {
         }
     }
 
-    /// Step `i`, a Hold a Position: the stand turning the watch there,
-    /// then listening, until core says its time is up.
-    fn follow_plan_hold(
-        &mut self,
-        i: usize,
-        mut stand: Option<stand_turn::TestStand>,
-        mut ending: bool,
-        now: f64,
-    ) {
-        if let Some(s) = stand.as_mut() {
-            match s.answer() {
-                None => {}
-                Some(Ok(())) => {
-                    // There: the stand let go, torque off, before the take
-                    // starts, so nothing moves while it listens.
-                    stand = None;
-                    self.plan_take(i);
-                    if let Some(p) = self.plan_held(i) {
-                        self.set_position(p);
-                    }
-                    self.start_microphone();
-                }
-                Some(Err(why)) => {
-                    drop(stand);
-                    return self
-                        .stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
-                }
-            }
-        } else if !ending && self.plan_input_lost() {
-            // The hold's take didn't open, or its input went: an hour
-            // with nothing recorded is no hold (Vernon 265 on #3095).
-            return self.stop_plan_because(now, self.input_stopped());
-        } else if !ending {
-            let due = self
-                .bench
-                .test
-                .plan_run
-                .as_ref()
-                .is_some_and(|r| plan::next(&r.run, now, &[]) == Next::End(i));
-            if due {
-                ending = true;
-                self.stop_listening();
-            }
-        } else if !self.running() && !self.plan_saving() {
-            return self.end_plan_step(i, now);
-        }
-        if let Some(r) = self.bench.test.plan_run.as_mut() {
-            r.doing = Some(Doing::Hold { i, stand, ending });
-        }
-    }
-
     /// Whether nothing listens for the step under way and nothing will:
     /// no take running, no input opening, no Microphone question open (a
     /// question waits for a hand, it hasn't failed).
@@ -669,12 +599,6 @@ impl TimegrapherApp {
     /// [`Self::saving_busy`], since it is asked each frame.
     pub(super) fn plan_saving(&self) -> bool {
         !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
-    }
-
-    /// The position step `i` holds, as the app names it.
-    fn plan_held(&self, i: usize) -> Option<Position> {
-        let r = self.bench.test.plan_run.as_ref()?;
-        Position::of_core(r.run.plan.steps.get(i)?.held()?)
     }
 
     /// A new take for step `i`: the take before is kept already, so the
@@ -790,12 +714,10 @@ impl TimegrapherApp {
         self.scan_library();
     }
 
-    /// Run step `i`, `step`, noted in the run as begun. A Cycle of one
-    /// named position until a time is held, torque off, as a Hold a
-    /// Position was; any other Cycle runs as the Power Reserve Test does,
-    /// its stand turning the watch through its positions.
+    /// Run step `i`, `step`, noted in the run as begun. A Cycle, of one
+    /// position too, runs as the Power Reserve Test does, its stand turning
+    /// the watch through its positions and read back in each (#3525).
     fn run_plan_step(&mut self, i: usize, step: Step, now: f64) {
-        let held = step.holds();
         self.step_timings_on(&step);
         match step {
             Step::PositionsTest { wind, .. } => {
@@ -815,22 +737,6 @@ impl TimegrapherApp {
                 self.start_poise();
                 self.plan_doing(Doing::Test { i });
             }
-            Step::Cycle { .. } if held => {
-                let stand = self.station().stand.clone();
-                let held = self.plan_held(i);
-                let (Some(id), Some(p)) = (stand, held) else {
-                    return self.stop_plan_at(now);
-                };
-                self.card_turn_stops();
-                let motion = self.stand_motion(&id);
-                let mut s = self.open_test_stand(id, motion);
-                s.turn(p.core().into());
-                self.plan_doing(Doing::Hold {
-                    i,
-                    stand: Some(s),
-                    ending: false,
-                });
-            }
             Step::Cycle { positions, .. } => {
                 self.plan_take(i);
                 self.bench.test.reserve = None;
@@ -839,12 +745,6 @@ impl TimegrapherApp {
                 self.start_reserve_asked(true);
             }
         }
-    }
-
-    /// The stand turning the watch to this bench's plan's Hold a
-    /// Position, if one is.
-    pub(super) fn plan_test_stand(&mut self) -> Option<&mut stand_turn::TestStand> {
-        self.bench.test.plan_run.as_mut()?.stand_mut()
     }
 
     fn plan_doing(&mut self, d: Doing) {
@@ -1068,11 +968,6 @@ impl TimegrapherApp {
     fn plan_take_under_way_in(&self, doing: Option<&Doing>) -> bool {
         match doing {
             Some(Doing::Test { .. }) => self.guided_running(),
-            Some(Doing::Hold {
-                stand: None,
-                ending: false,
-                ..
-            }) => self.running(),
             Some(Doing::RunDown { .. }) => self.reserve_running(),
             _ => false,
         }

@@ -987,8 +987,8 @@ after winding, until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After
-Until It Stops no step starts. A Cycle of one named position until a time
-is held, torque off; any other runs as the Power Reserve Test does. Each
+Until It Stops no step starts. A Cycle, of one position too, runs as the
+Power Reserve Test does, its stand's servos read back in each position. Each
 step keeps its own Settle and Each Position and runs with them (core's
 `plan::Step`). A plan kept before #3272 loads its Hold a Position steps as
 a Cycle of that position and its Run Down steps as a Cycle until it stops,
@@ -1633,7 +1633,7 @@ doesn't move the stand.
 **Confirm once** (plan #3198 step 3, `app/stand_turn.rs`, core
 `stand::turn::Turner::confirmed`). Before a stand turns the watch for the
 first time since the app started or last lost track of it, for a test, a
-Run Down or a plan's Hold a Position, a sheet over the window asks "Does
+Run Down or a plan's step, a sheet over the window asks "Does
 {station}'s stand match its drawing?" over the rigid drawing of the stand
 where its two servos read (drag to turn the view), then "• The stand is
 where the drawing shows it.", "• The silver tube and the cradle are

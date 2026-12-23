@@ -303,9 +303,10 @@ fn turn(p: Position) -> String {
 fn hold_an_hour_in_crown_left(b: &mut Bench, held_from: f64) {
     // 3: an hour in Crown Left: turned there, then listening, torque off.
     b.app.plan_tick_at(held_from);
-    b.until(held_from, "listening in CL", |a| a.running());
+    b.until(held_from, "listening", |a| a.reserve_running());
+    let there = |a: &TimegrapherApp| a.bench.take.position == Position::CrownLeft;
+    assert!(hear_until(b, 20, held_from, there), "never there");
     assert_eq!(b.turns().last(), Some(&turn(Position::CrownLeft)));
-    assert_eq!(b.app.bench.take.position, Position::CrownLeft);
     let turned = b.turns().len();
     b.app.plan_tick_at(held_from + 0.5 * H);
     assert!(b.app.running(), "still held");
@@ -826,7 +827,7 @@ fn an_input_that_wont_open_stops_the_plan_saying_why() {
         "The plan stopped…"
     );
 
-    // A hold: the stand turns the watch, then its take won't open.
+    // A step held in one position: its take won't open, so nothing turns.
     let hold = Plan {
         name: "Held".into(),
         steps: vec![Step::hold("CL", Some(H))],
@@ -834,7 +835,7 @@ fn an_input_that_wont_open_stops_the_plan_saying_why() {
     let mut b = bench("no-input-hold", &[hold]);
     b.app.start_plan_at(T0);
     opening_fails(&mut b, T0, "no such device");
-    assert_eq!(b.turns(), [turn(Position::CrownLeft)]);
+    assert!(b.turns().is_empty(), "{:?}", b.turns());
     assert!(!b.app.plan_running_at(T0 + 2.0 * H));
     assert_eq!(b.run().steps[0].take, None, "no take, never ✓");
     assert_eq!(b.run().steps[0].ended, None);

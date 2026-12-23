@@ -403,6 +403,36 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
     assert!(slipped < held, "{slipped} s of {held} s");
 }
 
+/// A step held in one position for a time reads the servos back at the end
+/// of each Each Position too (#3525): after a slip it leaves out the time
+/// since the last good read and turns back, and the second in a row stops
+/// the plan (Hugh 211).
+#[test]
+fn a_step_held_for_a_time_notices_a_slip() {
+    let hold = || Plan {
+        name: "Hold".into(),
+        steps: vec![Step::hold("DD", Some(5.0 * H))],
+    };
+    let slip = |then: &[Fault]| [&[Fault::None("ends CB"), Fault::Slip("ends CB")], then].concat();
+    let mut b = run("held", hold(), &slip(&[]), 60);
+    assert_eq!(b.turns(), vec![turn(Position::DialDown); 2], "turned back");
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    assert_eq!(message(&b), format!("{DD_MOVED}. The run goes on."));
+    let kept: Vec<bool> = (b.app.reserve_visits().unwrap().iter())
+        .map(|v| v.counts())
+        .collect();
+    assert_eq!(kept, [true, false, true]);
+    // Its time is still up by the clock, its take kept.
+    b.until(T0 + 5.0 * H, "the step ended", |a| {
+        let r = a.bench.test.plan_run.as_ref().unwrap();
+        r.run.steps[0].take.is_some()
+    });
+
+    let mut b = run("held-twice", hold(), &slip(&[Fault::Slip("turn CB")]), 60);
+    stopped(&mut b);
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+}
+
 /// Distributions reads the run again once a visit is left out, before
 /// the next one begins: until then it would show the slipped visit's
 /// readings (Vernon 415 on #3523).
