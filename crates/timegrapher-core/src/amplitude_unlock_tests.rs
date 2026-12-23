@@ -162,6 +162,50 @@ fn a_sound_already_up_where_the_search_starts_has_no_edge() {
     }
 }
 
+/// A loud sound across the end of the 3 ms a longer template's floor is
+/// read on, so its rise isn't seen, is not taken over the unlock at 13 ms:
+/// on the Tock alone where the long template starts its search (30.4 ms),
+/// and on both sides where the look-back starts its own (43.7 ms).
+#[test]
+fn a_longer_templates_sound_already_up_is_not_read_as_the_unlock() {
+    let quiet_ends = |pre_s: f64| pre_s - FLOOR_S;
+    for (start, tick_too) in [
+        (quiet_ends(template_pre_s(OSC_S)), false),
+        (quiet_ends(look_back_pre_s(OSC_S)), true),
+    ] {
+        let w = windows(1792, |side, _| {
+            let mut s = beat();
+            if side == 1 || tick_too {
+                s.insert(0, (start + 0.001, start - 0.001, 0.2));
+            }
+            s
+        });
+        for w in &w {
+            both_read(w, [13.0; 2]);
+            assert!(w.beat_error_unlock_ms.is_some(), "{start}: {w:?}");
+        }
+    }
+}
+
+/// A misread window counts among those whose sides were found: one with
+/// one withheld on its times is no majority of four, and is one of three.
+#[test]
+fn a_misread_window_is_one_of_those_whose_sides_were_found() {
+    let mut w = windows(1793, |_, _| beat());
+    w.truncate(4);
+    w.iter_mut().for_each(|w| w.beat_error_unlock_ms = None);
+    withhold_sides(&mut w[0]);
+    let misread = windows(1704, |side, _| bumped(side, (0.0165, 0.0145, 0.05)));
+    both_withheld(&misread[0]);
+    w[1] = misread[0].clone();
+    let why = |w: &[AmplitudeWindow]| {
+        let refs: Vec<&AmplitudeWindow> = w.iter().collect();
+        crate::session::window_figures(&refs, false).drop_why()
+    };
+    assert_eq!(why(&w), crate::measure::DropWhy::UnlockNotFound);
+    assert_eq!(why(&w[..3]), crate::measure::DropWhy::SidesDisagree);
+}
+
 /// #1704's setup in the Tick Tock Profile: the Tock has no unlock and no
 /// amplitude, and keeps its drop, its peak and sound 3.
 #[test]
