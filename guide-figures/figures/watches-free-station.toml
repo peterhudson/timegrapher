@@ -1,9 +1,9 @@
-# Chapter 22: a watch picked while Station 1 listens to another goes to
-# the free Station 2, and New Take says it starts there. [data.second] is
+# Chapter 22: a watch's page looked at while Station 1 listens to another:
+# New Take says it starts on the free Station 2. [data.second] is
 # the second station's microphone and its watch.
 output = "watches-free-station.png"
 
-# 1 the tabs, Station 1 listening and Station 2 added, 2 where New Take
+# 1 the tabs, Station 1 listening, 2 where New Take
 # starts, 3 New Take.
 marks = [[1, 507, 62], [2, 1480, 215], [3, 360, 257]]
 

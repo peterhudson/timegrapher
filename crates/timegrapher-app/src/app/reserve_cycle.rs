@@ -16,7 +16,9 @@
 //! is off from the end of each move, so nothing moves while it listens.
 //!
 //! The take is one take, as every Power Reserve Test's: the turns are
-//! kept in the run's results, not as moves in its session.
+//! kept in the run's results, not as moves in its session. While it runs
+//! they are written beside its sound as they come, so a crash leaves each
+//! visit under its own position (#3483).
 
 use super::stand_turn::Cycled;
 use super::*;
@@ -105,7 +107,15 @@ pub(crate) struct ReserveStand {
     read_at: Option<f64>,
     /// Why the visit left out as the stand stopped was.
     fell: Option<LeftOut>,
+    /// What the run so far last written held, and its write
+    /// ([`TimegrapherApp::keep_cycle_so_far`]).
+    kept: Option<SoFar>,
+    writing: Option<std::thread::JoinHandle<()>>,
 }
+
+/// What tells one run so far from the next: its visits counted, the last
+/// of them, the turn under way and when its hours were read.
+type SoFar = (usize, Option<power_reserve::Visit>, Option<f64>, f64);
 
 impl ReserveStand {
     /// Its stand, while it turns the run's watch.
@@ -167,6 +177,16 @@ impl TimegrapherApp {
             Some(c) => Some(&c.visits[..]),
             None => Some(t.cycle.as_ref()?.visits()),
         }
+    }
+
+    /// The stretches a cycled run's positions are read over, each visit's
+    /// after its Settle ([`cycle::measured_in`]), for the Positions Test
+    /// pane's This Take: the visit a turn is leaving ends where the turn
+    /// began. `None` for any other take.
+    pub(super) fn reserve_stretches(&self) -> Option<Vec<(CorePosition, f64, f64)>> {
+        let turning = (self.bench.test.reserve_stand.as_ref()).and_then(|r| r.turning_from);
+        let end = turning.unwrap_or(f64::INFINITY);
+        Some(cycle::measured_in(self.reserve_visits()?, end))
     }
 
     /// The position the stand turns the watch to before a run begins, in
@@ -404,6 +424,8 @@ impl TimegrapherApp {
             started: false,
             read_at: None,
             fell: None,
+            kept: None,
+            writing: None,
         });
     }
 
@@ -615,11 +637,88 @@ impl TimegrapherApp {
         }
     }
 
+    /// Write the running cycled run's results so far beside the sound
+    /// being recorded, at each turn and as its hours are read, so a take
+    /// left by a crash opens with each visit under its own position
+    /// (#3483). Written on a thread of its own, one at a time: the window
+    /// never waits for the disk. A save of the take copies the file with
+    /// the sound; the run's own results replace it as it ends.
+    pub(super) fn keep_cycle_so_far(&mut self) {
+        if self.so_far_writing() {
+            return;
+        }
+        let hours_s = self.bench.test.reserve_hours_s;
+        let (Some(rs), Some(t)) = (&self.bench.test.reserve_stand, &self.bench.test.reserve) else {
+            return;
+        };
+        let Some(visits) = t.cycle.as_ref().map(Cycle::visits) else {
+            return;
+        };
+        let now = (
+            visits.len(),
+            visits.last().cloned(),
+            rs.turning_from,
+            hours_s,
+        );
+        if rs.kept.as_ref() == Some(&now) {
+            return;
+        }
+        let Some(r) = t.cycle_so_far(rs.turning_from, self.to_true()) else {
+            return;
+        };
+        let Some(rec) = self.bench.session.recorder.as_ref() else {
+            return;
+        };
+        let file = rec.dir().join(power_reserve::FILE);
+        let write = move || {
+            if let Err(e) = library::write_atomic(&file, r.to_json().as_bytes()) {
+                applog::warn(&format!("couldn't write the run so far: {e}"));
+            }
+        };
+        if let Some(rs) = self.bench.test.reserve_stand.as_mut() {
+            rs.kept = Some(now);
+            rs.writing = Some(std::thread::spawn(write));
+        }
+    }
+
+    /// Whether the run so far is being written now: a save of the take
+    /// waits for it, as it copies the folder's files.
+    pub(super) fn so_far_writing(&self) -> bool {
+        let rs = self.bench.test.reserve_stand.as_ref();
+        rs.and_then(|r| r.writing.as_ref())
+            .is_some_and(|w| !w.is_finished())
+    }
+
+    /// Wait until the run so far is written.
+    pub(super) fn wait_for_so_far(&mut self) {
+        let rs = self.bench.test.reserve_stand.as_mut();
+        if let Some(w) = rs.and_then(|r| r.writing.take()) {
+            let _ = w.join();
+        }
+    }
+
+    /// Write an ended cycled run's results over its run so far beside the
+    /// sound, until a save has them: a crash before then opens it as it
+    /// ended (Felix 80 on #3570).
+    pub(super) fn keep_cycle_results(&self) {
+        let t = self.bench.test.reserve.as_ref();
+        let ended = t.filter(|t| t.cycle.is_some() && !t.running());
+        let results = ended.and_then(|t| t.results.as_ref());
+        let (Some(r), Some(rec)) = (results, self.bench.session.recorder.as_ref()) else {
+            return;
+        };
+        let file = rec.dir().join(power_reserve::FILE);
+        if let Err(e) = library::write_atomic(&file, r.to_json().as_bytes()) {
+            applog::warn(&format!("couldn't write the ended run: {e}"));
+        }
+    }
+
     /// The run has ended: the stand lets go, a move under way stopping
     /// where it is, torque off; a visit left by that move ends where it
     /// began. The last visit is read back first, and left out if the stand
     /// didn't hold it (#3415).
     pub(super) fn reserve_stand_ends(&mut self) {
+        self.wait_for_so_far();
         let Some(mut rs) = self.bench.test.reserve_stand.take() else {
             return;
         };
