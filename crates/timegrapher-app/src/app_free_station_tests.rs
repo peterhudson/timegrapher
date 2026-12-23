@@ -1353,7 +1353,10 @@ fn a_test_set_up_keeps_its_watch_when_another_is_clicked() {
         assert!(before.contains(" · Pepsi · "), "{before}");
         app.list_pick(seiko.clone());
         assert_eq!(page(&app), Some(seiko.clone()));
-        assert_eq!((app.status_words(), app.ready_test()), (before.clone(), Some(kind)));
+        assert_eq!(
+            (app.status_words(), app.ready_test()),
+            (before.clone(), Some(kind))
+        );
         assert_eq!(app.bench.take.watch, "Pepsi");
         app.unsorted_clicked();
         assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
