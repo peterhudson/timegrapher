@@ -173,27 +173,76 @@ fn locked_on(
         })
         .collect();
     let stretches: Vec<(usize, usize)> = pieces.iter().map(|p| p.1).collect();
-    let mut out: Vec<(usize, Locked)> = Vec::new();
-    let mut held: Vec<(usize, Vec<f32>)> = Vec::new();
-    feed(&stretches, &mut |p, block| {
-        match held.iter_mut().find(|h| h.0 == p) {
-            Some(h) => h.1.extend_from_slice(block),
-            None => held.push((p, block.to_vec())),
-        }
+    let listen = |(p, sound): (usize, Vec<f32>)| {
         let (span, (from, to)) = pieces[p];
-        let Some(full) = (held.iter()).position(|h| h.0 == p && h.1.len() >= to - from) else {
-            return;
-        };
-        let (_, sound) = held.swap_remove(full);
-        let Some((bph, since)) = stream::locked_in_sound((&sound, from), fs, &[], a) else {
-            return;
-        };
+        let (lo, hi) = may_lock_in(&sound, fs, a)?;
+        let (bph, since) = stream::locked_in_sound((&sound[lo..hi], from + lo), fs, &[], a)?;
+        Some((span, bph, since, to))
+    };
+    let mut held: Vec<(usize, Vec<f32>)> = Vec::new();
+    // Each piece is listened to while the next is read.
+    let heard: Vec<_> = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let listener = s.spawn(|| rx.into_iter().filter_map(listen).collect());
+        let read = feed(&stretches, &mut |p, block| {
+            match held.iter_mut().find(|h| h.0 == p) {
+                Some(h) => h.1.extend_from_slice(block),
+                None => held.push((p, block.to_vec())),
+            }
+            let (from, to) = pieces[p].1;
+            if let Some(full) = (held.iter()).position(|h| h.0 == p && h.1.len() >= to - from) {
+                // Refused only where the listener panicked, which its join says.
+                let _ = tx.send(held.swap_remove(full));
+            }
+        });
+        drop(tx);
+        let heard = (listener.join()).unwrap_or_else(|e| std::panic::resume_unwind(e));
+        read.map(|()| heard)
+    })?;
+    let mut out: Vec<(usize, Locked)> = Vec::new();
+    for (span, bph, since, to) in heard {
         match out.iter_mut().find(|o| o.0 == span && o.1 .0 == bph) {
             Some(o) => o.1 .1 .2 = to,
             None => out.push((span, (bph, (at(spans[span].0), since, to)))),
         }
-    })?;
+    }
     Ok(out.into_iter().map(|o| o.1).collect())
+}
+
+/// Where in `sound` Auto may lock on, samples, on a first look at half a
+/// [`SHORT_SPAN_S`] at a time: from that long before the first half where
+/// beats stand over the noise as a lock's do ([`crate::live::locks_on`]) or
+/// scatter as little as one by the timing
+/// ([`crate::beats::NOISE_DOUBT_FRACTION`]), to that long after the last. The
+/// same must show a quarter of a span earlier or later at the same rate:
+/// any part long enough to name holds both, noise seldom does. Live's
+/// passes cost ten times as much, and a stopped watch's sound can go on for
+/// hours.
+fn may_lock_in(sound: &[f32], fs: f64, a: &AnalysisConfig) -> Option<(usize, usize)> {
+    let min_snr = crate::live::LiveConfig::default().min_snr;
+    let env = crate::dsp::envelope(sound, fs, &a.envelope);
+    let span = (SHORT_SPAN_S * fs) as usize;
+    let rate_in = |from: usize| {
+        let to = sound.len().min(from + span / 2);
+        let (x, env) = (&sound[from..to], &env[from..to]);
+        let bph = crate::beats::guess_bph(env, fs);
+        let (beats, _) = crate::beats::detect(env, fs, bph);
+        let jitter_us = crate::timing::fit(&beats, bph).map(|f| f.jitter_us);
+        let scatter = crate::beats::timing_scatter_fraction(jitter_us, bph);
+        (crate::live::locks_on(x, env, fs, &beats, min_snr)
+            || scatter.is_some_and(|f| f < crate::beats::NOISE_DOUBT_FRACTION))
+        .then_some(bph)
+    };
+    let starts: Vec<usize> = (0..sound.len()).step_by((span / 2).max(1)).collect();
+    let locks = crate::cores::on_every_core(&starts, |&from| {
+        let near = [from.checked_sub(span / 4), Some(from + span / 4)];
+        rate_in(from).is_some_and(|bph| {
+            (near.into_iter().flatten()).any(|f| f < sound.len() && rate_in(f) == Some(bph))
+        })
+    });
+    let first = starts[locks.iter().position(|&l| l)?];
+    let last = starts[locks.iter().rposition(|&l| l)?];
+    Some((first.saturating_sub(span), sound.len().min(last + 2 * span)))
 }
 
 /// Where the first beat of a watch is, samples, in the sound from sample

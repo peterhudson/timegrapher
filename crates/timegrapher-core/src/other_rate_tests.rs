@@ -373,3 +373,42 @@ fn the_second_watchs_part_starts_at_its_first_beat() {
         assert!((124.5..125.0).contains(&o.to_s), "{a} then {b}: {o:?}");
     }
 }
+
+/// The first look before Auto's passes finds a part of 10 s wherever it
+/// lies in a long empty stand, loud or quiet, and leaves out hours of the
+/// stand alone.
+#[test]
+fn the_first_look_misses_no_part_long_enough_to_name() {
+    let fs = f64::from(FS);
+    let look = |sound: &[f32]| may_lock_in(sound, fs, &AnalysisConfig::default());
+    let part = |bph: u32, snr_db: f64, gain: f64, seconds: f64| {
+        let mut cfg = SynthConfig {
+            sample_rate: FS,
+            bph,
+            duration_s: seconds,
+            snr_db,
+            seed: u64::from(bph) + seconds as u64,
+            ..Default::default()
+        };
+        cfg.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&cfg, |_| 270.0, |_| 0.0).samples
+    };
+    for bph in [18_000, 21_600, 28_800] {
+        for snr_db in [14.0, 20.0] {
+            for from in [20.0, 21.3, 22.5, 23.7, 24.9] {
+                let mut x = part(bph, snr_db, 0.0, from);
+                x.extend(part(bph, snr_db, 1.0, SHORT_SPAN_S + 0.5));
+                x.extend(part(bph, snr_db, 0.0, 20.0));
+                let what = format!("{bph} bph at {snr_db} dB from {from} s");
+                let (a, b) = look(&x).expect(&what);
+                assert!(a as f64 <= from * fs, "{what}: {a}");
+                assert!(b as f64 >= (from + SHORT_SPAN_S) * fs, "{what}: {b}");
+            }
+        }
+    }
+    let empty: Vec<Vec<f32>> = (0..10)
+        .map(|k| part(28_800, 20.0, 0.0, 60.0 + f64::from(k)))
+        .collect();
+    let looked = empty.iter().filter(|x| look(x).is_some()).count();
+    assert!(looked <= 1, "{looked} of 10 minutes of the stand alone");
+}
