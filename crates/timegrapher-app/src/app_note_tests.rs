@@ -153,7 +153,7 @@ fn painted(e: &WatchEntry, w: f32) -> Vec<(String, egui::Rect)> {
         picked: None,
         on_show: None,
         held: None,
-        writing: None,
+        writing: &[],
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],

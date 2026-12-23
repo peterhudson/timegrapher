@@ -201,6 +201,60 @@ fn no_question_is_asked_about_a_take_recorded_on_a_bench_not_on_show() {
     assert_eq!(stopped, [(true, None), (true, None)]);
 }
 
+/// A take a bench not on show records is being recorded for the Watches
+/// list too: it isn't read while it grows, only once it stops (#3479).
+#[test]
+fn a_take_recorded_on_a_bench_not_on_show_is_read_once_it_stops() {
+    let b = base("writing");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 1, &b);
+    let take = library::Take {
+        name: "2026-12-22 08.30".into(),
+        bytes: 96_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(1.0),
+        positions: vec!["DU".into()],
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let e = library::WatchEntry {
+        dir: b.join("Pepsi"),
+        watch: library::Watch::new("Pepsi"),
+        takes: vec![take],
+        photos: Vec::new(),
+        plan_runs: Vec::new(),
+    };
+    let dir = e.take_dir(&e.takes[0]);
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, dir.clone(), m);
+    });
+    let ctx = egui::Context::default();
+    let recording = app.takes_writing();
+    app.want_take_readings(&e, &ctx);
+    let read_early = app.watches_view.take_readings.of(&dir).is_some();
+    app.with_bench(1, |a| a.bench.recording.capture = None);
+    let stopped = app.takes_writing();
+    app.want_take_readings(&e, &ctx);
+    let read = app.watches_view.take_readings.of(&dir).is_some();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    let there = watches::Recording {
+        take: dir,
+        station: Some("Station 2".into()),
+    };
+    assert_eq!(recording, [there]);
+    assert!(!read_early, "read while it grows");
+    assert!(stopped.is_empty() && read, "{stopped:?}");
+}
+
 /// A take busy with what ends by itself, a read for the list, still gets
 /// each question: it may have ended by the answer (#2870).
 #[test]

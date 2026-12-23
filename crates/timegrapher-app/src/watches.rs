@@ -356,8 +356,8 @@ fn list_size(bytes: u64) -> String {
 }
 
 /// The list: one row per watch, led by its first photo when any watch
-/// listed has one. The id of the watch clicked, if any. `writing` is the
-/// take the Bench is recording into.
+/// listed has one. The id of the watch clicked, if any. `writing` is
+/// the takes being recorded.
 pub fn list(
     ui: &mut egui::Ui,
     watches: &[&WatchEntry],
@@ -365,7 +365,7 @@ pub fn list(
     thumbs: &mut Thumbs,
     shows: Option<&str>,
     search: &str,
-    writing: Option<&Path>,
+    writing: &[Recording],
 ) -> Option<String> {
     let key = search.trim();
     let mut picked = None;
@@ -425,14 +425,14 @@ pub fn list(
 }
 
 /// Unsorted's row, at the top of the list (led by a tile when the
-/// watches' rows have photos): whether it was clicked. `writing` is the
-/// take the Bench is recording into.
+/// watches' rows have photos): whether it was clicked. `writing` is
+/// the takes being recorded.
 pub fn unsorted_row(
     ui: &mut egui::Ui,
     e: &WatchEntry,
     tiled: bool,
     marked: bool,
-    writing: Option<&Path>,
+    writing: &[Recording],
 ) -> bool {
     let (size, hover) = crate::size_wait::size_or_wait(
         &e.dir,
@@ -601,6 +601,25 @@ pub enum TakeAction {
     },
 }
 
+/// A take being recorded now, and the name of the station recording it
+/// where that isn't the one on show (#3479).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub take: PathBuf,
+    pub station: Option<String>,
+}
+
+#[cfg(test)]
+impl Recording {
+    /// `take` being recorded on the station on show.
+    pub fn on_show(take: &Path) -> Self {
+        Recording {
+            take: take.to_path_buf(),
+            station: None,
+        }
+    }
+}
+
 /// What the takes list needs besides the watch: the other watches (id,
 /// name) to move a take to, whether the library can be changed, the
 /// take being kept as its analysis with how far along it is (0 to 1),
@@ -615,9 +634,9 @@ pub struct TakesContext<'a> {
     pub picked: Option<&'a std::path::Path>,
     pub on_show: Option<&'a std::path::Path>,
     pub held: Option<&'a std::path::Path>,
-    /// The take the Bench is still recording into, while its input runs
-    /// (#2027).
-    pub writing: Option<&'a std::path::Path>,
+    /// The takes still being recorded, each while its bench's input runs
+    /// (#2027, #3479).
+    pub writing: &'a [Recording],
     /// The takes' own readings, as far as they are worked out.
     pub readings: &'a TakeReadings,
     /// The plan runs whose takes are shown under their row (A8), by id;
@@ -637,11 +656,16 @@ impl TakesContext<'_> {
         self.on_show == Some(dir) || self.held == Some(dir)
     }
 
-    /// Whether the take in `dir` is still being recorded on the Bench:
+    /// Whether the take in `dir` is still being recorded, on any bench:
     /// its length, figures and size in the library are from its first
     /// write, so its row says none of them (#2027).
     pub fn being_written(&self, dir: &std::path::Path) -> bool {
-        self.writing == Some(dir)
+        self.recording(dir).is_some()
+    }
+
+    /// The take in `dir` being recorded, if it is.
+    fn recording(&self, dir: &std::path::Path) -> Option<&Recording> {
+        self.writing.iter().find(|r| r.take == dir)
     }
 }
 
@@ -1299,9 +1323,10 @@ fn take_menu(
         act = Some(TakeAction::Show(dir.clone()));
     }
     ui.separator();
-    // The take being recorded refuses these up front, not once confirmed
-    // (#2870).
-    let recording = cx.being_written(&dir);
+    // The take recorded on the bench on show refuses these up front, not
+    // once confirmed (#2870); one recorded on another bench names the
+    // station to stop when asked (Hugh 211 on #3441).
+    let recording = cx.held == Some(dir.as_path()) && cx.being_written(&dir);
     let refused = if recording {
         Some(crate::take_note::RECORDING.to_string())
     } else {
@@ -1672,8 +1697,8 @@ fn take_hover(
     count: Option<usize>,
     reading: Option<&Reading>,
 ) -> String {
-    if cx.being_written(dir) {
-        return BEING_WRITTEN.to_string();
+    if let Some(r) = cx.recording(dir) {
+        return being_written_hover(r.station.as_deref());
     }
     let reserve = t.power_reserve.is_some();
     let on_show = cx.on_bench(dir);
@@ -1726,9 +1751,15 @@ fn take_hover(
     )
 }
 
-/// The hover of a take still being recorded on the Bench (#2027).
-const BEING_WRITTEN: &str = "This take is being recorded on the Bench. Its positions, length, \
-     figures and size are given here once it stops. Right-click for more.";
+/// The hover of a take still being recorded (#2027), naming its `station`
+/// where that isn't the one on show (Hugh 211, #3479).
+fn being_written_hover(station: Option<&str>) -> String {
+    format!(
+        "This take is being recorded on {}. Its positions, length, figures and size are given \
+         here once it stops. Right-click for more.",
+        station.unwrap_or("the Bench")
+    )
+}
 
 /// A take's cells in the takes table and whether its figures are dim: a
 /// take still being recorded shows a dim dash after Started, never the
@@ -2780,7 +2811,7 @@ mod tests {
                 picked: None,
                 on_show: None,
                 held: None,
-                writing: None,
+                writing: &[],
                 readings: &readings,
                 plans_open: &crate::watches::NO_PLANS_OPEN,
                 plans_running: &[],
@@ -2900,7 +2931,7 @@ mod tests {
             picked: None,
             on_show: None,
             held: None,
-            writing: None,
+            writing: &[],
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],

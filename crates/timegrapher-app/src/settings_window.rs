@@ -8,6 +8,7 @@
 //! and the user's custom calibres.
 
 use crate::theme::{self, Icon};
+use crate::watches::Recording;
 use eframe::egui::{self, RichText, Vec2};
 use std::path::Path;
 use timegrapher_core::clock::ppm_words;
@@ -203,8 +204,8 @@ fn count(n: usize, one: &str, many: &str) -> String {
 /// ways to move it or use another. `lib` is the library as last read:
 /// `Ok(None)` when none is at `root` yet. `moving` names where it is being
 /// moved to, while it is. `chosen` is true when the user picked the
-/// location (not the default). `writing` is the take the Bench is
-/// recording into. `refused` is why Move Watches… was just refused, shown
+/// location (not the default). `writing` is the takes being
+/// recorded. `refused` is why Move Watches… was just refused, shown
 /// under its button while the cause lasts (#2640).
 pub fn library_section(
     ui: &mut egui::Ui,
@@ -212,7 +213,7 @@ pub fn library_section(
     lib: &Result<Option<Library>, String>,
     moving: Option<&Path>,
     chosen: bool,
-    writing: Option<&Path>,
+    writing: &[Recording],
     refused: Option<&str>,
 ) -> Option<LibraryAction> {
     let pal = theme::pal(ui);
@@ -307,7 +308,7 @@ pub fn library_section(
 /// What the Watches folder holds, "2 watches · 5 takes · 7.8 MB", and the
 /// row's hover: its size a dash, and the hover saying why, while a take
 /// records into it ([`crate::size_wait::size_or_wait`], #2039).
-fn held_words(l: &Library, writing: Option<&Path>) -> (String, String) {
+fn held_words(l: &Library, writing: &[Recording]) -> (String, String) {
     let takes = l.watches.iter().map(|w| w.takes.len()).sum::<usize>() + l.unsorted.takes.len();
     let (size, hover) =
         crate::size_wait::size_or_wait(&l.root, writing, "What the Watches folder holds.", || {
@@ -323,7 +324,7 @@ fn held_words(l: &Library, writing: Option<&Path>) -> (String, String) {
 
 /// What the Watches folder `l` holds, and the folders in it that can't be
 /// read.
-fn held_rows(g: &mut theme::Group<'_>, l: &Library, moving: Option<&Path>, writing: Option<&Path>) {
+fn held_rows(g: &mut theme::Group<'_>, l: &Library, moving: Option<&Path>, writing: &[Recording]) {
     let (held, hover) = held_words(l, writing);
     let why = match (&l.read_only, moving) {
         (Some(why), None) => format!("{why}."),
@@ -547,7 +548,7 @@ mod tests {
         l.add(&timegrapher_core::library::Watch::new("Pepsi"))
             .unwrap();
         let into = root.join("Pepsi").join("takes").join("2026-11-19 06.50");
-        let (held, hover) = held_words(&l, Some(into.as_path()));
+        let (held, hover) = held_words(&l, &[Recording::on_show(&into)]);
         assert_eq!(held, "1 watch · 0 takes · —");
         assert_eq!(
             hover,
@@ -555,7 +556,7 @@ mod tests {
              stops."
         );
         let elsewhere = std::env::temp_dir().join("tg-elsewhere/take");
-        for writing in [None, Some(elsewhere.as_path())] {
+        for writing in [&[][..], &[Recording::on_show(&elsewhere)]] {
             let (held, hover) = held_words(&l, writing);
             assert_eq!(
                 held,

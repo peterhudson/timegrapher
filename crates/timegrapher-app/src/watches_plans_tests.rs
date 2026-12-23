@@ -159,7 +159,7 @@ fn cx<'a>(
         picked: None,
         on_show: None,
         held: None,
-        writing: None,
+        writing: &[],
         readings,
         plans_open: open,
         plans_running: &[],
@@ -286,11 +286,12 @@ fn closing_drops_the_pick_and_the_take_on_show_keeps_its_run_open() {
     // On show, held or recording: open, and a click does nothing.
     for which in 0..3 {
         let t = Table::new();
+        let now = [Recording::on_show(&a)];
         let mut kept = cx(e, &none, &readings);
         match which {
             0 => kept.on_show = Some(&a),
             1 => kept.held = Some(&a),
-            _ => kept.writing = Some(&a),
+            _ => kept.writing = &now,
         }
         let shown = t.frame(e, &kept, Vec::new());
         let tag = ["Step 1 · On Show", "Step 1 · On Show", "Step 1 · Recording"][which];
@@ -373,8 +374,9 @@ fn a_runs_size_is_a_dash_while_a_step_records() {
     let stopped = cx(e, &none, &readings);
     assert_eq!(plans::plan_cells(e, &g, &stopped)[6], total);
     assert!(Table::new().frame(e, &stopped, Vec::new()).has(&total));
+    let now = [Recording::on_show(&a)];
     let mut recording = cx(e, &none, &readings);
-    recording.writing = Some(&a);
+    recording.writing = &now;
     assert_eq!(plans::plan_cells(e, &g, &recording)[6], "—");
     assert!(!Table::new().frame(e, &recording, Vec::new()).has(&total));
 }
