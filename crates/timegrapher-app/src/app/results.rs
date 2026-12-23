@@ -47,6 +47,9 @@ pub(super) struct Results {
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
     pub(super) trend_key: TrendKey,
+    /// The end of the read as a file the run was last read again on, in a
+    /// take's first minute.
+    pub(super) trend_read_to: Option<f64>,
     /// The seconds the reading cards' sparklines have read
     /// ([`TimegrapherApp::spark_trend`]).
     pub(super) sparks: std::cell::RefCell<readouts::SparkKept>,
@@ -90,6 +93,7 @@ impl Default for Results {
             steady_work: (Default::default(), std::time::Instant::now()),
             trend: Vec::new(),
             trend_key: TrendKey::default(),
+            trend_read_to: None,
             sparks: Default::default(),
             whole_take: Default::default(),
             own_span: Default::default(),
