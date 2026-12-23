@@ -20,10 +20,11 @@ use std::path::{Path, PathBuf};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::bench::role_name;
 use super::feetech::MAX_ID;
 use super::geometry::{counts_of, Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
 use super::port::ControllerKey;
-use super::setup::StandLimits;
+use super::setup::{limits_words, StandLimits};
 use crate::session::Position;
 
 /// The store's schema name.
@@ -134,18 +135,24 @@ impl ServoSettings {
         self.limits_deg = Some([axis.limits().low_deg(), axis.limits().high_deg()]);
     }
 
-    fn validate(&self, role: &str) -> Result<(), String> {
+    fn validate(&self, role: Role) -> Result<(), String> {
+        let name = role_name(role);
         if self.bus_id > MAX_ID {
             return Err(format!(
-                "{role} servo: bus ID {} is over {MAX_ID}",
+                "{name} servo: bus ID {} is over {MAX_ID}",
                 self.bus_id
             ));
         }
         if self.zero.is_some_and(|z| z >= COUNTS_PER_TURN) {
-            return Err(format!("{role} servo: zero is not a count of one turn"));
+            return Err(format!("{name} servo: zero is not a count of one turn"));
         }
         if let Some([low, high]) = self.limits_deg {
-            Limits::new(low, high).map_err(|e| format!("{role} servo: limits {e:?}"))?;
+            Limits::new(low, high).map_err(|e| {
+                format!(
+                    "{name} servo: limits that can't be used. {}",
+                    limits_words(role, e)
+                )
+            })?;
         }
         Ok(())
     }
@@ -365,8 +372,8 @@ impl StandSettings {
     }
 
     fn validate(&self) -> Result<(), String> {
-        self.rotation.validate("rotation")?;
-        self.tilt.validate("tilt")?;
+        self.rotation.validate(Role::Rotation)?;
+        self.tilt.validate(Role::Tilt)?;
         if self.rotation.bus_id == self.tilt.bus_id {
             return Err(format!(
                 "rotation and tilt servos share bus ID {}",
