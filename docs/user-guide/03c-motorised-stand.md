@@ -91,7 +91,10 @@ one when there is none to hand.
   card had (asking first whether it matches its drawing, if the app
   lost track of it), the watch settles, and the test goes on. If Set Up
   changed the stand's zero, direction or limits, the position it was
-  measuring is measured again in full. Other stations aren't touched.
+  measuring is measured again in full. If the stand can't turn back,
+  listening stops, and the status bar says why. If Set Up
+  moved nothing, listening goes on. Other stations aren't
+  touched.
 - **A station keeps its stand** by the controller's USB serial number,
   so it stays paired when the controller goes into another USB port. A
   controller that reports no serial number is kept by its port.
@@ -309,7 +312,7 @@ A row can be ticked once the app has read back where its stand stopped:
 | --- | --- | --- |
 | **Reading where it stopped…** | The app is reading the stand's servos. | Wait a moment. |
 | **Not known** | The stand couldn't be read back. | Open **Set Up…** first. |
-| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. |
+| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. If Set Up had moved the watch, **Resume** stops listening. |
 
 Esc also stops **Find Pairs**: the stand wiggling stops, no other stand
 moves, and nothing is paired. While any stand is held, Find Pairs, a

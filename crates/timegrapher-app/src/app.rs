@@ -373,6 +373,9 @@ enum Confirm {
     NewSession,
     /// A new take of the watch picked, of the kind asked for.
     NewTake(NewTake),
+    /// A new take of the kind asked for on a watch's page (its id), over a
+    /// take not saved: the watch is picked once that is put away.
+    PageTake(NewTake, String),
     /// Another watch, or No Watch (`None`), picked on the Watch line
     /// while a take is on show: the take is put away.
     PickWatch(Option<String>),
@@ -791,7 +794,8 @@ const SAVE_HINT: &str = "Save the sound of this session so far, with its clock l
      that, Save Again adds the sound since into the same take without asking. Listening \
      carries on, and so does the window: the copy is written in the background, with \
      Saving… in the status bar until it is done, and the take saved before stays as it was \
-     until then. New Session and quitting ask before unsaved sound is thrown away; a quit \
+     until then. New Session and quitting ask before unsaved sound is thrown away, except a \
+     Quick Listen's, which goes without a question; a quit \
      that can't ask (on macOS, Cmd+Q, the app menu or the Dock) keeps it when there is \
      more than 5 s of it, to offer back at the next start.";
 
@@ -1660,6 +1664,9 @@ pub struct TimegrapherApp {
     station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
+    /// The window's close waits for a test plan to be stopped, or goes on
+    /// with it ([`Self::quit_asks_about_plans`]).
+    quit_stops_plan: bool,
     /// Light, dark or following the system, kept for the next start.
     theme: egui::ThemePreference,
 
@@ -1917,6 +1924,7 @@ impl TimegrapherApp {
             confirm: None,
             station_removing: None,
             may_close: false,
+            quit_stops_plan: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
             agc_on: Vec::new(),
@@ -3095,6 +3103,9 @@ impl TimegrapherApp {
                 "Your watches are still being moved: Open Timegrapher can be closed once it is done."
                     .into(),
             );
+        }
+        if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
+            return;
         }
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.

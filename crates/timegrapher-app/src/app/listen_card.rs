@@ -54,7 +54,11 @@ impl TimegrapherApp {
         // (its readings in) leaves it to the card.
         // A plan sets it from its start to its end, between its steps too
         // (#3486).
-        let testing = self.guided_running() || self.reserve_running() || self.plan_running();
+        // A test whose input still opens has it already (#3629).
+        let testing = self.guided_running()
+            || self.reserve_running()
+            || self.plan_running()
+            || self.bench.test.ready_while_opening.is_some();
         !testing && !self.opened_position()
     }
 
@@ -76,7 +80,7 @@ impl TimegrapherApp {
             self.reserve_cycle_lock_words()
         } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
-        } else if self.guided_running() {
+        } else if self.guided_running() || self.bench.test.ready_while_opening.is_some() {
             "The test sets the position."
         } else if self.plan_holds_position() {
             PLAN_SETS_POSITION
@@ -96,7 +100,8 @@ impl TimegrapherApp {
         if let Some(p) = self.bench.take.next_position {
             return p;
         }
-        if self.position_editable() || self.running() || self.plan_holds_position() {
+        let opening = self.bench.test.ready_while_opening.is_some();
+        if self.position_editable() || opening || self.running() || self.plan_holds_position() {
             return self.bench.take.position;
         }
         // An ended cycled run: where the stand left the watch.
@@ -735,10 +740,7 @@ impl TimegrapherApp {
                 .small()
                 .color(pal.text_tertiary),
         )
-        .on_hover_text(format!(
-            "{} Widen the window to type a rate.",
-            self.bph_hint()
-        ));
+        .on_hover_text(self.bph_menu_hint());
         // Short, as the menu is the watch's: the rate set, Auto, and
         // the other standard rates one level down.
         let mut bph = self.bench.take.bph;
@@ -779,14 +781,17 @@ impl TimegrapherApp {
             self.title_rates(ui);
             ui.separator();
         }
-        let free = !self.running();
+        let plan = self.plan_running();
+        let free = !self.running() && !plan;
         // A Quick Listen heard can still be given its watch.
-        let keeps = free || self.bench.recording.quick_listen;
+        let keeps = free || !plan && self.bench.recording.quick_listen;
         if !free {
             // Said once, above what it dims, so no hint covers a row.
             ui.label(
                 RichText::new(if keeps {
                     "Keep this take in a watch: listening goes on"
+                } else if plan {
+                    "Stop the test plan to pick another watch"
                 } else {
                     "Stop listening to pick another watch"
                 })
@@ -864,6 +869,10 @@ impl TimegrapherApp {
             }
             return;
         }
+        // A plan's takes are its own watch's (#3642).
+        if self.plan_running() {
+            return;
+        }
         let again = id.clone();
         if self.behind_save(move |a| a.line_pick(again, asked)) || self.saving_busy() {
             return;
@@ -935,7 +944,6 @@ impl TimegrapherApp {
             // Too narrow for both under the picker: the lift keeps the
             // controls row, since Auto finds the beat rate and nothing
             // finds the lift, and the beat rates go in a submenu here.
-            let how = self.bph_hint();
             let mut first = |ui: &mut egui::Ui| {
                 let found = rate_row_words(bph, auto);
                 // One row under the search, its rates in a submenu, so the
@@ -948,9 +956,7 @@ impl TimegrapherApp {
                     if bph != was {
                         ui.close();
                     }
-                })
-                .response
-                .on_hover_text(how.as_str());
+                });
             };
             self.cal
                 .picker_with(ui, &current, rate, "Not Set", Some(&mut first))
@@ -1037,29 +1043,46 @@ impl TimegrapherApp {
         })
     }
 
-    /// What the beat rate's pop-up is, for its hover. A rate heard on Auto
-    /// off every standard rate is named as the take reads it
+    /// What the beat rate's pop-up is, for its hover: what the rate is
+    /// ([`Self::bph_facts`]), then how to set one.
+    pub(super) fn bph_hint(&self) -> String {
+        const SET_IT: &str = "Type a rate, or pick one with ⏷, to set it";
+        let facts = self.bph_facts();
+        match (self.bench.take.bph, self.auto_rate()) {
+            (Some(_), _) => facts,
+            (None, Some(AutoRate::Found(_))) => format!(
+                "{facts} {SET_IT}, for a watch that beats at an unusual rate or runs far off."
+            ),
+            _ => format!("{facts} {SET_IT}."),
+        }
+    }
+
+    /// The beat rate's hover where its box is hidden for width and the
+    /// rates are in a menu (#2983).
+    fn bph_menu_hint(&self) -> String {
+        format!(
+            "{} Pick a rate below, or widen the window to type one.",
+            self.bph_facts()
+        )
+    }
+
+    /// How the take came by its beat rate, set or on Auto. A rate heard on
+    /// Auto off every standard rate is named as the take reads it
     /// ([`Self::read_on_auto_words`]), since the box may give it without
     /// "Auto" (Hugh 124 on #2952, Walter 169 on #2979).
-    pub(super) fn bph_hint(&self) -> String {
-        const SET_IT: &str = "Type a rate, or pick one with ⏷, to set it.";
-        let heard = self.bph_heard();
-        match (self.bench.take.bph, heard, self.auto_rate()) {
-            (Some(_), _, _) => "Beats per hour, set here, so the readings use it rather than \
+    fn bph_facts(&self) -> String {
+        match (self.bench.take.bph, self.auto_rate()) {
+            (Some(_), _) => "Beats per hour, set here, so the readings use it rather than \
                                 finding it from the beats. Auto finds it again."
                 .to_string(),
-            (None, _, Some(AutoRate::Heard(_))) => {
-                format!("{} {SET_IT}", self.read_on_auto_words().unwrap_or_default())
+            (None, Some(AutoRate::Heard(_))) => self.read_on_auto_words().unwrap_or_default(),
+            (None, Some(AutoRate::Found(_))) => {
+                "Beats per hour: Auto, found from the first seconds of beats \
+                                   as the nearest standard rate."
+                    .to_string()
             }
-            (None, Some(_), _) => "Beats per hour: Auto, found from the first seconds of beats \
-                                   as the nearest standard rate. Type a rate, or pick one with \
-                                   ⏷, to set it, for a watch that beats at an unusual rate or \
-                                   runs far off."
-                .to_string(),
-            (None, None, _) => {
-                format!(
-                    "Beats per hour: Auto finds it from the first few seconds of beats. {SET_IT}"
-                )
+            (None, None) => {
+                "Beats per hour: Auto finds it from the first few seconds of beats.".to_string()
             }
         }
     }
@@ -1387,6 +1410,19 @@ impl TimegrapherApp {
         if held && self.ready_test().is_some() {
             return Some(stand_row::HELD_FIRST.into());
         }
+        // A test in one position opens no stand: the card's turns the
+        // watch there first, else the test would measure it part way
+        // (#3629). The others stop it and turn the watch themselves.
+        let stays = match self.ready_test() {
+            Some(NewTake::Complication) => true,
+            Some(NewTake::PowerReserve) => {
+                self.bench.test.reserve_positions == RunDownPositions::Current
+            }
+            _ => false,
+        };
+        if stays && self.bench.test.card_turn.is_some() {
+            return Some(self.wait_for_turn(self.bench.station));
+        }
         // A take still being read to compare with: Start waits for its
         // result, never taking the one it replaces (#2411).
         if let Some(r) = self
@@ -1588,7 +1624,7 @@ impl TimegrapherApp {
         // A Quick Listen still heard goes on: it is the watch's take from
         // now, saved into it as it goes.
         let heard = self.running();
-        if heard && !self.bench.recording.quick_listen {
+        if heard && !self.bench.recording.quick_listen || self.plan_step_under_way().is_some() {
             return;
         }
         // One watch, one station listening (#3109, #3451).

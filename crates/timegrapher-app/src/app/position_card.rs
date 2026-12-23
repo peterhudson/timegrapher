@@ -35,6 +35,27 @@ pub(super) enum StandDoing {
     NotConnected,
 }
 
+/// The room a compact card's box leaves to the card's edges, points.
+const COMPACT_EDGE: f32 = 7.0;
+
+/// Where a compact card's box goes, and the padding either side of its
+/// words `label`: no arrow, as on the narrow Listen card's boxes, and the
+/// words centred in `row`; one too long for it goes into the card's own
+/// padding, evenly, as far as [`COMPACT_EDGE`] (#3461).
+fn compact_box(ui: &egui::Ui, row: egui::Rect, label: &str) -> (egui::Rect, f32) {
+    const PAD: f32 = 4.0;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let words = ui
+        .painter()
+        .layout_no_wrap(label.into(), font, Color32::WHITE)
+        .size()
+        .x;
+    let out = f32::from(theme::CARD_PADDING) - COMPACT_EDGE;
+    let more = ((words + 2.0 * PAD - row.width()) / 2.0).clamp(0.0, out);
+    let row = row.expand2(Vec2::new(more, 0.0));
+    (row, ((row.width() - words) / 2.0).max(PAD))
+}
+
 /// The cursor over the positions: where it is, and when (the input's
 /// time, seconds) it last stepped.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -211,7 +232,7 @@ impl TimegrapherApp {
         let motion = self.stands.motions.get(id);
         let found = self.found_stand(id);
         let set_up = found.is_some_and(|s| s.set_up);
-        Some(if self.held_here() {
+        Some(if self.held_still() {
             StandDoing::EStopped
         } else if self.bench.test.card_turn.is_some() || motion.is_some_and(|m| m.moving()) {
             // The card's turn until its end is taken in: the stand's own
@@ -359,18 +380,14 @@ impl TimegrapherApp {
         let cursor = self.bench.test.cursor;
         let shown = cursor.map_or(here, |c| c.at);
         let names = self.position_names;
-        let label = shown.name_in(names);
         let not_known = self.names_no_position();
-        let text = match cursor {
-            Some(_) => RichText::new(label).color(pal.accent),
-            None if not_known => {
-                let t = RichText::new(position_not_known::PICKER).color(pal.text_secondary);
-                match compact {
-                    // So the menu stays inside the card.
-                    true => t.small(),
-                    false => t,
-                }
-            }
+        let (label, color) = match cursor {
+            Some(_) => (shown.name_in(names), Some(pal.accent)),
+            None if not_known => (position_not_known::PICKER, Some(pal.text_secondary)),
+            None => (shown.name_in(names), None),
+        };
+        let text = match color {
+            Some(c) => RichText::new(label).color(c),
             None => RichText::new(label),
         };
         let hint = if editable && not_known {
@@ -380,6 +397,10 @@ impl TimegrapherApp {
             format!("{} {settle}", picker_hint(keys, self.stand_turns_picks()))
         } else {
             self.position_lock_words().to_string()
+        };
+        let (row, pad) = match compact {
+            true => compact_box(ui, row, label),
+            false => (row, ui.spacing().button_padding.x),
         };
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -406,7 +427,13 @@ impl TimegrapherApp {
             } else {
                 ui.available_width() - step.x - 4.0
             };
-            let combo = egui::ComboBox::from_id_salt("position")
+            let mut combo = egui::ComboBox::from_id_salt("position");
+            if compact {
+                let s = ui.spacing_mut();
+                (s.icon_width, s.icon_spacing, s.button_padding.x) = (0.0, 0.0, pad);
+                combo = combo.icon(|_, _, _, _| {}).truncate();
+            }
+            let combo = combo
                 .width(menu_w)
                 // Tall enough for all ten: egui's default height hides the
                 // 45° stops below a scroll (Walter, #1491).

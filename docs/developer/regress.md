@@ -94,7 +94,7 @@ judged against tg alone.
 
 ## What fails
 
-Each reading's rate (the fit over every beat), amplitude and beat error
+Each reading's rate (the fit over every beat, or from 35 min heard the time gained), amplitude and beat error
 from the unlock are compared with tg, and with the baseline: the same
 readings measured by the engine the baseline was written with
 ([`regress/baseline.json`](../../regress/baseline.json)). A value fails when it is
@@ -103,7 +103,7 @@ closer to tg always passes, so does crossing tg at the same distance.
 
 | Value | Margin | Compared with tg as |
 |---|---|---|
-| Rate | 0.3 s/d | the fit against tg's mean |
+| Rate | 0.3 s/d | the reading's rate against tg's mean |
 | Amplitude | 1.5° | the mean of Tick and Tock against tg's |
 | Beat error from the unlock | 0.03 ms | its size against tg's (tg's is unsigned) |
 | Beats found | 0.05%, at least 3 | the baseline: more or fewer beats past the margin fail |

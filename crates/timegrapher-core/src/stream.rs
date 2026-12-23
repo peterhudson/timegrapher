@@ -1529,8 +1529,8 @@ pub fn rate_locked_in(
 /// (Norm on #2448): only for a test's position, one of the take's
 /// `entries` where it has several, read from its sound (`sound`), with
 /// no watch heard at the take's rate (`watch_heard` false); then the
-/// rate listening on Auto locks on to in its sound (`locked`, asked only
-/// then), where that isn't `bph`.
+/// rate listening on Auto locks on to in its sound, where that sound read
+/// at it hears a watch (`locked`, asked only then), and it isn't `bph`.
 pub(crate) fn rate_heard_instead(
     entries: usize,
     watch_heard: bool,

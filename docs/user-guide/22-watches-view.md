@@ -31,7 +31,10 @@ With the view under 900 points wide the list and the watch take turns:
 picking a watch shows it, and **‹ All Watches** goes back. While the bench
 listens, picking a watch only shows its page: the bench goes on with its
 own watch, or its Quick Listen, and nothing is filed in the watch you look
-at. To keep a Quick Listen in a watch, use **Keep in a Watch** ([chapter
+at. The same goes for a Quick Listen you have stopped and not saved: **New
+Take** on the page asks about it first, and **Save…** keeps it in
+**Unsorted Takes**. A test or a plan you have set up but not started also
+stays with its own watch, and so does a test plan until it ends. To keep a Quick Listen in a watch, use **Keep in a Watch** ([chapter
 2](02-your-first-take.md)).
 
 ## A Watch
@@ -65,8 +68,9 @@ is still being timed.
 - **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the station on show may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
 - **Greyed New Take** says why at the right of its row: "No station is
   free. Stop a take, or pick a microphone in +.", or "Station 1 is
-  listening to this watch." when a station is already timing it, or
-  "Station 3 has a Power Reserve Test set up for this watch." when one
+  listening to this watch." when a station is already timing it,
+  "Station 1 is running a test plan on this watch." when a plan waits
+  there for its next step, or "Station 3 has a Power Reserve Test set up for this watch." when one
   has its test waiting.
 - **Power Reserve Test and Test Plan ask "Which station?"** with several stations
   (a plan needs the station with the stand):
@@ -120,7 +124,8 @@ Right-clicking a take, or **…** over the table, opens its menu. Chapter
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings.
-- **Move to Another Watch**: in Unsorted Takes, **File Under a Watch**.
+- **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted
+  Takes it reads **File Under a Watch**.
 - **Set Wind**: the take's hours from full wind to its start. Type
   them in "Full wind [ ] h before it began" and press **Set**, greyed
   until the field holds a number of 0 or more; or press **Not Given**.

@@ -104,39 +104,38 @@ impl TimegrapherApp {
         }
     }
 
-    /// The station whose bench listens to the watch `id`, or, not on
-    /// show, has a test of it set up; and that test, if so. The bench on
+    /// The words for the watch `id` when a station has it: its bench
+    /// listens to it, or, not on show, has a test of it set up, or runs a
+    /// plan on it, waiting between its steps too (#3647). The bench on
     /// show counts unless `others` (only other benches).
-    fn listening_to(&self, id: &str, others: bool) -> Option<(usize, Option<NewTake>)> {
+    fn listening_words(&self, id: &str, others: bool) -> Option<String> {
+        let now = plan_run::plan_clock();
         (0..self.bench_count())
             .filter(|&i| !(others && i == self.shown_at))
-            .map(|i| (i, self.bench_at(i)))
-            .filter(|(i, b)| !b.take_only && (b.running() || self.set_up_elsewhere(*i).is_some()))
-            .find(|(i, b)| {
-                let picked = match *i == self.shown_at {
+            .find_map(|i| {
+                let b = self.bench_at(i);
+                let picked = match i == self.shown_at {
                     true => self.watches_view.watch_open.as_deref(),
                     false => b.picked.watch.as_deref(),
                 };
-                picked == Some(id)
+                let picked = !b.take_only && picked == Some(id);
+                let title = self.station_title(b.station);
+                if picked && b.running() {
+                    return Some(format!("{title} is listening to this watch."));
+                }
+                if let Some(kind) = self.set_up_elsewhere(i).filter(|_| picked) {
+                    let test = test_name(kind);
+                    return Some(format!("{title} has a {test} set up for this watch."));
+                }
+                // The run's own watch: a take of another may be open there.
+                (b.plan_running_at(now) && self.plan_watch(b).as_deref() == Some(id))
+                    .then(|| format!("{title} is running a test plan on this watch."))
             })
-            .map(|(i, b)| (b.station, self.set_up_elsewhere(i)))
-    }
-
-    /// The words for the watch `id` when a station listens to it, or has
-    /// a test of it set up ([`Self::listening_to`]).
-    fn listening_words(&self, id: &str, others: bool) -> Option<String> {
-        self.listening_to(id, others).map(|(s, set_up)| {
-            let title = self.station_title(s);
-            match set_up {
-                None => format!("{title} is listening to this watch."),
-                Some(kind) => format!("{title} has a {} set up for this watch.", test_name(kind)),
-            }
-        })
     }
 
     /// Why the bench on show can't listen to the watch picked on it:
-    /// another station listens to it, or has a test of it set up, in the
-    /// Watches page's words. One watch, one station listening (#3109).
+    /// another station has it ([`Self::listening_words`]), in the Watches
+    /// page's words. One watch, one station listening (#3109).
     pub(super) fn watch_taken_why(&self) -> Option<String> {
         self.taken_why(self.watches_view.watch_open.as_deref()?)
     }
@@ -161,7 +160,7 @@ impl TimegrapherApp {
     /// while the bench on show listens, its page only shown, as a watch's
     /// is in [`Self::list_pick`].
     pub(super) fn unsorted_clicked(&mut self) {
-        if self.running() {
+        if self.running() || self.holds_watchs() {
             return self.watches_view.look_at(watches_view::Picked::UNSORTED);
         }
         self.pick_unsorted();
@@ -171,7 +170,7 @@ impl TimegrapherApp {
     /// station free: on a take's own tab, its refusal, which points to +;
     /// with one station, the Bench's busy words, or the station's own
     /// between a plan's steps (#3487); else that every station is busy.
-    /// Then a watch some station already listens to.
+    /// Then a watch some station already has.
     pub(super) fn new_take_why(&self) -> Option<String> {
         if self.free_stations().is_empty() {
             let one = self.shown_station().filter(|_| self.stations.len() < 2);
@@ -237,11 +236,60 @@ impl TimegrapherApp {
         if self.shown_station() != Some(s) {
             self.show_station(s);
         }
+        // A take not saved is asked about, and saved, before the page's
+        // watch is picked: never filed in it (#3565).
+        if let Some(id) = p
+            .watch
+            .as_ref()
+            .filter(|id| self.unsaved_held() && self.watches_view.watch_open.as_ref() != Some(*id))
+        {
+            if self.line_pick_asks() {
+                self.confirm = Some(Confirm::PageTake(kind, id.clone()));
+                return;
+            }
+            return self.page_take(kind, id.clone());
+        }
         if !self.pick_shown(p) {
             return;
         }
         self.watches_view.view = View::Bench;
         self.new_take(kind, false);
+    }
+
+    /// Put the take on the Bench away, pick the watch `id` and start its
+    /// new take, `kind`, all asked about before.
+    pub(super) fn page_take(&mut self, kind: NewTake, id: String) {
+        self.line_pick(Some(id), true);
+        self.watches_view.view = View::Bench;
+        self.new_take(kind, true);
+    }
+
+    /// Whether the Bench holds what is a watch's: a plan running, waiting
+    /// between its steps too (#3642), or, the watch's picked, a test or
+    /// plan set up and waiting for Start, or a take not saved. A click in
+    /// Watches leaves it that watch's (#3577).
+    pub(super) fn holds_watchs(&self) -> bool {
+        self.plan_running()
+            || self.open_watch().is_some() && (self.ready_test().is_some() || self.unsaved_held())
+    }
+
+    /// Pick `p` as a question is answered or a copy ends, or only show its
+    /// page when a plan's step has begun meanwhile: its take stays its own
+    /// watch's (#3642).
+    pub(super) fn pick_answered(&mut self, p: watches_view::Picked) {
+        match self.plan_step_under_way().is_some() {
+            true => self.watches_view.look_at(p),
+            false => self.watches_view.pick(p),
+        }
+    }
+
+    /// Whether the Bench holds sound heard here and not saved: a click in
+    /// Watches only looks, so it is never named after, or filed in, a
+    /// watch looked at (#3565).
+    pub(super) fn unsaved_held(&self) -> bool {
+        self.bench.session.mic()
+            && self.bench.session.recorder.is_some()
+            && self.bench.session.saved_to().is_none()
     }
 
     /// Pick `p`, the page the Watches view shows, on the bench on show,

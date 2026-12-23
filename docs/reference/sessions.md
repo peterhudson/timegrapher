@@ -198,7 +198,9 @@ them, the lift angle is the default 52°, and each reading carries the
 `lift_unknown` caveat. A calibre's beat rate outside 12000 to 72000 bph is set
 aside: the session's takes are read on Auto, `calibre_notes` says so, and
 `session --init` writes the same note as a comment in place of the `bph` line (see
-`--bph` in [agent-interface.md](agent-interface.md)).
+`--bph` in [agent-interface.md](agent-interface.md)). Given no `--bph` and
+no calibre with a beat rate, `session --init` leaves the `bph` line out,
+with a comment to fill in, and the takes are read on Auto (#3471).
 
 A take recorded on Auto is read on Auto. Its `session.json` beside the
 session file says so (its `bph` is `null`), and the session file's `bph`
@@ -625,7 +627,10 @@ Each reading is:
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is
   fitted on its own, a stretch whose beats span under 10 s is left out,
-  and the rest are combined weighted by their beats;
+  and the rest are combined weighted by their beats. A reading that
+  hears 35 min or more gives the time the watch gained over the time
+  heard instead, from the beats at each stretch's two ends, as `long`
+  does;
 - beat error measured from the unlock, as tg and bench timegraphers do
   (median of the 2 s windows); this is the value the report shows first.
   The beat error from the drop (the same fit as the rate) is
@@ -641,8 +646,8 @@ Each reading is:
   windows: how steady the rate is. A 10 s window is used only when each
   2 s of it holds a good beat (one the fit times from) and it reaches
   into no cut (#1432); it needs no beat at
-  or after its end, so a stretch of exactly 10 s has one. The headline rate is the fit over
-  every beat (over the stretches between cuts, as above), the average the
+  or after its end, so a stretch of exactly 10 s has one. The headline rate covers
+  the whole reading (each stretch between cuts, as above), the average the
   hands keep; where the rate wanders with dips (the Yacht-Master crown
   left), the 10 s median sits a few s/d above it, as tg's median reading
   sits above its mean, so compare tg's mean with the headline and tg's
@@ -737,7 +742,7 @@ hour, and those with none as one state of their own), following Witschi:
 
 | Value | Meaning |
 | --- | --- |
-| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each a line fit over its own settled stretch, not from the time gained over the time heard (`long`'s rate over the run gives that) |
+| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each over its own settled stretch (from 35 min heard, the time gained in it), not from the time gained over the whole take (`long`'s rate over the run gives that) |
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |
