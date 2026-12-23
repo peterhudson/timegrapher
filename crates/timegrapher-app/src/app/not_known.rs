@@ -1,0 +1,262 @@
+//! A servo stand whose position isn't known: from launch, after a turn
+//! that failed or was refused, or once Set Up closed unfinished (#3449,
+//! Hugh 211's design A). Nothing turns it until a position is picked.
+//! Until that pick's turn arrives, the Current Position card names no
+//! position, and the take's sound is masked, as a turn's is, so no figure
+//! is read in a position nobody knows. A take not yet turned anywhere is
+//! kept with no position named.
+//!
+//! Only for a station whose stand is set up and connected, and only while
+//! the card sets the position: a test turns the stand to its first stop
+//! anyway.
+
+use super::*;
+use timegrapher_core::stand::position_not_known as words;
+
+/// The stretch of the take on show heard before its stand's position was
+/// known, in the sound's seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct NotKnown {
+    pub(super) from: f64,
+    /// Where it ends, or ended at the last Stop.
+    pub(super) to: f64,
+    /// Still so: no pick's turn has arrived since.
+    pub(super) open: bool,
+}
+
+impl TimegrapherApp {
+    /// Whether the card's stand is set up and connected and nobody knows
+    /// where it is.
+    fn stand_not_known(&self) -> bool {
+        use position_card::StandDoing;
+        let motion = (self.station().stand.as_ref()).and_then(|id| self.stands.motions.get(id));
+        // Held by the E-STOP since: no better known.
+        let lost = motion.is_none_or(|m| m.lost() && !m.moving());
+        let nowhere = match self.stand_doing() {
+            Some(StandDoing::NotKnown) => true,
+            Some(StandDoing::EStopped) => lost,
+            _ => false,
+        };
+        nowhere && self.position_editable() && self.stand_turns_picks()
+    }
+
+    /// Whether the station's stand is set up, so it turns to a position
+    /// picked on the card (Hugh 211 on #3504). A taught one turns to none
+    /// yet: there the person says where the watch is.
+    pub(super) fn stand_turns_picks(&self) -> bool {
+        (self.station().stand.as_ref()).is_some_and(|id| {
+            self.found_stand(id).is_some_and(|s| s.set_up) && stand_turn::unready(id).is_none()
+        })
+    }
+
+    /// Whether the card names no position: its stand's isn't known. As
+    /// last followed ([`Self::follow_not_known`]).
+    pub(super) fn position_not_known(&self) -> bool {
+        self.bench.test.not_known && self.position_editable()
+    }
+
+    /// Whether the station's stand is set up to turn to picks and hasn't
+    /// got anywhere known yet, its first turn under way or not.
+    pub(super) fn stand_lost(&self) -> bool {
+        let id = self.station().stand.as_ref();
+        let motion = id.and_then(|id| self.stands.motions.get(id));
+        self.stand_turns_picks() && motion.is_none_or(|m| m.lost())
+    }
+
+    /// Whether the E-STOP holds the station's stand part way through a
+    /// turn: until All Clear it is nowhere the card could name.
+    pub(super) fn held_part_way(&self) -> bool {
+        let id = self.station().stand.as_ref();
+        self.held_here()
+            && id.is_some_and(|id| self.stands.motions.get(id).is_some_and(|m| m.moving()))
+    }
+
+    /// Whether the card names none: its stand's isn't known, the E-STOP
+    /// stopped it part way, or the take opened never was in one
+    /// ([`Self::opened_not_known`]).
+    pub(super) fn names_no_position(&self) -> bool {
+        self.position_not_known()
+            || self.held_part_way()
+            || !self.bench.session.mic() && self.bench.session.unplaced()
+    }
+
+    /// A take opened that is masked from end to end and `unnamed` in its
+    /// session file, as one stopped before its stand's first turn is kept:
+    /// it names no position here either, until some of it is unmasked.
+    pub(super) fn opened_not_known(&mut self, unnamed: bool) {
+        let end = self.heard_now().unwrap_or(f64::INFINITY);
+        let masked = &self.bench.take.masked;
+        let all = masked.iter().any(|m| m.0 <= 0.0 && m.1 >= end - 0.1);
+        self.bench.session.set_unplaced(unnamed && all);
+    }
+
+    /// The card's position by name; never one nobody knows it is in.
+    pub(super) fn known_position_name(&self) -> &'static str {
+        match self.names_no_position() {
+            true => words::PICKER,
+            false => self.shown_position().name_in(self.position_names),
+        }
+    }
+
+    /// Each frame: whether the stand's position is known, and a take
+    /// listening while it isn't masked from now on.
+    pub(super) fn follow_not_known(&mut self) {
+        self.bench.test.not_known = self.stand_not_known();
+        if self.running() && self.not_known_open().is_none() {
+            self.open_not_known();
+        }
+    }
+
+    /// A take starts: not known where the stand is, it is masked from its
+    /// start, before its recording is named.
+    pub(super) fn take_starts(&mut self) {
+        self.list_stands();
+        self.bench.test.not_known = self.stand_not_known();
+        self.open_not_known();
+    }
+
+    /// The take is masked from what is heard now, where its stand's
+    /// position isn't known and nothing else has the stand.
+    fn open_not_known(&mut self) {
+        // A look or Find on the Stations page changes nothing here: the
+        // position isn't known all the same.
+        let free = self.stands.setup.is_none()
+            && !self.plan_running()
+            && self.stands.hold.is_none()
+            && self.bench.test.card_turn.is_none()
+            && self.bench.test.e_stop_from.is_none();
+        if !self.bench.test.not_known || !free {
+            return;
+        }
+        let from = self.heard_now().unwrap_or(0.0);
+        self.bench.take.not_known = Some(NotKnown {
+            from,
+            to: from,
+            open: true,
+        });
+        self.bench.session.set_unplaced(self.never_placed());
+        self.mask_engine();
+    }
+
+    /// Where the stretch still not known began.
+    pub(super) fn not_known_open(&self) -> Option<f64> {
+        (self.bench.take.not_known).and_then(|n| n.open.then_some(n.from))
+    }
+
+    /// Whether the take on show has been in no position anybody knows, so
+    /// it names none.
+    pub(super) fn never_placed(&self) -> bool {
+        self.not_known_open() == Some(0.0)
+    }
+
+    /// The take's position as its files name it: none while never placed.
+    pub(super) fn position_code(&self) -> String {
+        match self.never_placed() {
+            true => String::new(),
+            false => self.bench.take.position.code().into(),
+        }
+    }
+
+    /// The position's code `code` in a saved take's list: none where the
+    /// take names none. The time before a take's first pick turned the
+    /// stand is masked, and goes with that pick.
+    pub(super) fn listed_code(&self, code: String) -> Option<String> {
+        match code.is_empty() {
+            false => Some(code),
+            true if self.never_placed() => None,
+            true => {
+                let first = (self.bench.session).position_spans(self.bench.take.position);
+                first.first().map(|s| s.2.code().to_string())
+            }
+        }
+    }
+
+    /// The first position picked for a take never placed: the take is in
+    /// `pos` from its start, as what came before the turn is masked. Its
+    /// recording notes when. False for any other pick.
+    pub(super) fn first_placed(&mut self, pos: Position) -> bool {
+        if !self.never_placed() || !self.running() {
+            return false;
+        }
+        self.bench.take.position = pos;
+        if let Some(l) = self.bench.recording.live.as_mut() {
+            l.new_stretch();
+        }
+        self.bench.take.rev.breaks += 1;
+        true
+    }
+
+    /// The watch is where the card says from `now` on: what was heard
+    /// while that wasn't known ends here, masked. Where it began, if it
+    /// was open.
+    pub(super) fn now_known(&mut self, now: Option<f64>) -> Option<f64> {
+        let now = now.filter(|_| self.running())?;
+        let n = self.bench.take.not_known.as_mut().filter(|n| n.open)?;
+        (n.to, n.open) = (now, false);
+        let from = n.from;
+        self.bench.session.set_unplaced(false);
+        // Masks the stretch, and takes the engine's open mask off.
+        self.set_masked(self.bench.take.masked.clone());
+        self.note_settings();
+        Some(from)
+    }
+
+    /// Listening stops while the position isn't known: what was heard so
+    /// far is masked, so a save leaves it out.
+    pub(super) fn close_not_known(&mut self) {
+        let now = self.heard_now();
+        if let (Some(n), Some(now)) = (self.bench.take.not_known.as_mut(), now) {
+            if n.open {
+                n.to = now;
+                self.set_masked(self.bench.take.masked.clone());
+            }
+        }
+    }
+
+    /// The stretch not known as the strip hatches it, `now` heard.
+    pub(super) fn not_known_span(&self, now: Option<f64>) -> Option<(f64, f64)> {
+        let n = self.bench.take.not_known?;
+        let to = now.filter(|_| n.open).unwrap_or(n.to);
+        (to > n.from).then_some((n.from, to))
+    }
+
+    /// Whether the moment the cards show was heard before the stand's
+    /// position was known.
+    pub(super) fn cards_not_known(&self) -> bool {
+        self.not_known_span(self.heard_now())
+            .is_some_and(|s| timegrapher_core::session::in_mask(&[s], self.strip_end_s()))
+    }
+
+    /// A test begins on the take just started: it says where the watch is
+    /// from here, turned there by the stand.
+    pub(super) fn test_places(&mut self) {
+        if self.bench.take.not_known.take().is_none() {
+            return;
+        }
+        self.bench.test.not_known = false;
+        self.bench.session.set_unplaced(false);
+        self.mask_engine();
+        let code = self.bench.take.position.code();
+        if let Some(Err(e)) = (self.bench.session.recorder.as_mut()).map(|r| r.moved_to(code)) {
+            self.session_write_failed(&e);
+        }
+        self.note_settings();
+    }
+
+    /// Why Start Test can't start `kind`, which stays in the position the
+    /// card names, when it names none.
+    pub(super) fn not_known_start(&self, kind: Option<NewTake>) -> Option<String> {
+        let stays = match kind {
+            Some(NewTake::Complication) => true,
+            Some(NewTake::PowerReserve) => {
+                self.bench.test.reserve_positions == RunDownPositions::Current
+            }
+            _ => false,
+        };
+        (stays && self.position_not_known()).then(|| words::PICKER_HOVER.into())
+    }
+}
+
+#[cfg(test)]
+#[path = "not_known_tests.rs"]
+mod tests;

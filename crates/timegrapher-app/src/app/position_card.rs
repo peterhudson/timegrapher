@@ -9,6 +9,7 @@
 
 use super::*;
 use timegrapher_core::position_cursor as cursor;
+use timegrapher_core::stand::position_not_known;
 
 /// The name's size on the card.
 const POSITION_NAME_PT: f32 = 17.0;
@@ -63,12 +64,20 @@ pub(super) fn cursor_keys(ctx: &egui::Context) -> &'static str {
     }
 }
 
-/// The picker's hover, where the position can be set.
-pub(super) fn picker_hint(keys: &str) -> String {
+/// The picker's hover, where the position can be set: by hand, or with a
+/// `stand` set up on the station, by the stand (Hugh 211 on #3504).
+pub(super) fn picker_hint(keys: &str, stand: bool) -> String {
+    let after = timegrapher_core::figure_text::duration_text(cursor::SET_S);
+    if stand {
+        return format!(
+            "The stand turns the watch to the position picked. ‹ › or {keys} step to one, and \
+             the stand turns {after} after the last step, or at once with Enter. The menu turns \
+             it at once."
+        );
+    }
     format!(
-        "Where the watch is. ‹ › or {keys} step to a position, set {} after the last \
-         step, or at once with Enter. The menu sets one at once.",
-        timegrapher_core::figure_text::duration_text(cursor::SET_S)
+        "Where the watch is. ‹ › or {keys} step to a position, set {after} after the last \
+         step, or at once with Enter. The menu sets one at once."
     )
 }
 
@@ -146,7 +155,7 @@ impl TimegrapherApp {
         };
         if enter || now_s - c.since_s >= cursor::SET_S {
             self.bench.test.cursor = None;
-            if c.at != self.shown_position() {
+            if c.at != self.shown_position() || self.position_not_known() {
                 self.pick_position(c.at);
             }
         } else {
@@ -200,7 +209,9 @@ impl TimegrapherApp {
         let set_up = found.is_some_and(|s| s.set_up);
         Some(if self.held_here() {
             StandDoing::EStopped
-        } else if motion.is_some_and(|m| m.moving()) {
+        } else if self.bench.test.card_turn.is_some() || motion.is_some_and(|m| m.moving()) {
+            // The card's turn until its end is taken in: the stand's own
+            // thread ends the move a moment before that (#3511).
             StandDoing::Turning
         } else if found.is_none() && self.stands_known() {
             StandDoing::NotConnected
@@ -237,19 +248,27 @@ impl TimegrapherApp {
             egui::pos2(rows.inner.left(), mid - side / 2.0),
             Vec2::splat(side),
         );
-        self.position_picture(ui, pic, &settle);
+        // Nothing that names a position while nobody knows it (#3449).
+        let not_known = self.names_no_position();
+        if !not_known {
+            self.position_picture(ui, pic, &settle);
+        }
         if compact {
             compact_caption(ui, rows.title, self.bench.test.position_card_title);
-            self.position_typed_compact(ui, &rows, pic);
+            if !not_known {
+                self.position_typed_compact(ui, &rows, pic);
+            }
         } else {
             self.position_caption(ui, rows.title);
-            paint_position_lines(
-                ui,
-                &rows,
-                pic,
-                (here, self.position_names),
-                self.position_sub_line().as_deref(),
-            );
+            if !not_known {
+                paint_position_lines(
+                    ui,
+                    &rows,
+                    pic,
+                    (here, self.position_names),
+                    self.position_sub_line().as_deref(),
+                );
+            }
         }
         // Held by the E-STOP, All Clear in its place; while the stand
         // turns, the E-STOP itself (#3285, Hugh 200's card B).
@@ -357,12 +376,24 @@ impl TimegrapherApp {
         let shown = cursor.map_or(here, |c| c.at);
         let names = self.position_names;
         let label = shown.name_in(names);
+        let not_known = self.names_no_position();
         let text = match cursor {
             Some(_) => RichText::new(label).color(pal.accent),
+            None if not_known => {
+                let t = RichText::new(position_not_known::PICKER).color(pal.text_secondary);
+                match compact {
+                    // So the menu stays inside the card.
+                    true => t.small(),
+                    false => t,
+                }
+            }
             None => RichText::new(label),
         };
-        let hint = if editable {
-            format!("{} {settle}", picker_hint(cursor_keys(ui.ctx())))
+        let hint = if editable && not_known {
+            position_not_known::PICKER_HOVER.to_string()
+        } else if editable {
+            let keys = cursor_keys(ui.ctx());
+            format!("{} {settle}", picker_hint(keys, self.stand_turns_picks()))
         } else {
             self.position_lock_words().to_string()
         };
@@ -399,7 +430,10 @@ impl TimegrapherApp {
                 .selected_text(text)
                 .show_ui(ui, |ui| {
                     for &p in Position::offered(self.card_ten()) {
-                        if ui.selectable_label(p == here, p.label_in(names)).clicked() {
+                        if ui
+                            .selectable_label(p == here && !not_known, p.label_in(names))
+                            .clicked()
+                        {
                             picked = Some(p);
                         }
                     }
@@ -423,7 +457,7 @@ impl TimegrapherApp {
         }
         if let Some(p) = picked {
             self.bench.test.cursor = None;
-            if p != here {
+            if p != here || not_known {
                 self.pick_position(p);
             }
         }

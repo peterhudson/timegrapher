@@ -553,7 +553,7 @@ impl TimegrapherApp {
 
     /// Each position's settled stretches: a run's turned through positions
     /// on a stand from its visits, as its session names only the first.
-    fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
+    pub(super) fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
         if let Some(visits) = self.reserve_stretches() {
             return visits;
         }

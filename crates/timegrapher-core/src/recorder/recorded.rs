@@ -37,7 +37,8 @@ pub struct RecordedSetup {
     /// `None` for none, or a value Timegrapher doesn't read for.
     pub escapement: Option<Escapement>,
     /// The position it started in, as written; `None` for a file older
-    /// than #2397, which wrote none.
+    /// than #2397, which wrote none, and empty where nobody knew it
+    /// (#3449).
     pub first_position: Option<String>,
     /// Each move of the watch noted as it recorded ([`MOVED_TO`]), oldest
     /// first: the second of sound it was moved at and the position's code
@@ -116,9 +117,10 @@ impl RecordedSetup {
     /// settling `settle_s` after each noted move, in a sound `length_s`
     /// long (infinite where not known), one entry per stretch (file `"."`)
     /// with `settle_s = 0` so that nothing is skipped twice. Empty while
-    /// the watch stayed in one position.
+    /// the watch stayed in one position. With `first` empty, the position
+    /// it started in wasn't known, and only those after are given (#3449).
     pub fn stretches(&self, first: &str, settle_s: f64, length_s: f64) -> Vec<RecordingEntry> {
-        if session::Position::parse(first).is_none() {
+        if !first.is_empty() && session::Position::parse(first).is_none() {
             return Vec::new();
         }
         // No pause is noted, so a move's session second is its sound's.
@@ -131,6 +133,7 @@ impl RecordedSetup {
         }
         ranges
             .into_iter()
+            .filter(|(_, _, code)| !code.0.is_empty())
             .map(|(start_s, end_s, code)| RecordingEntry {
                 file: ".".into(),
                 position: Some(code.0.to_string()),
@@ -200,7 +203,7 @@ pub fn recorded_setup(dir: &Path) -> Option<RecordedSetup> {
             .filter(|c| !c.trim().is_empty())
             .map(String::from),
         escapement: serde_json::from_value(w.escapement).ok().flatten(),
-        first_position: w.first_position.filter(|p| !p.trim().is_empty()),
+        first_position: w.first_position.map(|p| p.trim().to_string()),
         moves: w
             .notes
             .into_iter()
@@ -396,6 +399,17 @@ mod tests {
         let got = recorded_setup(&d).unwrap();
         assert_eq!(got.first_position, None);
         assert_eq!(got.moves, [(9.0, "CU".to_string())]);
+        // Written empty, nobody knew it: only the move after is read.
+        let notes = r#"[{"audio_s":9.0,"text":"position CU"}]"#;
+        let s = format!(r#"{{"first_position":"","lift_deg":52.0,"notes":{notes}}}"#);
+        fs::write(d.join(take::RECORD), s).unwrap();
+        let got = recorded_setup(&d).unwrap();
+        assert_eq!(got.first_position.as_deref(), Some(""));
+        let read = got.stretches("", 20.0, 200.0);
+        let named: Vec<_> = (read.iter())
+            .map(|e| (e.position.as_deref(), e.start_s))
+            .collect();
+        assert_eq!(named, [(Some("CU"), Some(29.0))]);
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -432,6 +446,22 @@ mod tests {
         let got = recorded_setup(r.dir()).unwrap();
         assert_eq!(got.first_position.as_deref(), Some("DU"));
         assert_eq!(got.moves, [(5.0, "DD".to_string())]);
+        // A stand that never got to one takes it out again, and only it
+        // (#3515).
+        for _ in 0..3 {
+            second(&mut r);
+        }
+        r.note("paused").unwrap();
+        r.moved_to("CL").unwrap();
+        r.never_moved(8.0, "DD").unwrap();
+        assert_eq!(r.first_position(), "DU");
+        let got = recorded_setup(r.dir()).unwrap();
+        assert_eq!(got.moves, [(5.0, "DD".to_string())]);
+        assert_eq!(r.notes().len(), 2, "the pause noted stays");
+        r.never_moved(0.0, "CU").unwrap();
+        let got = recorded_setup(r.dir()).unwrap();
+        assert_eq!(got.first_position.as_deref(), Some("CU"), "from the start");
+        assert!(got.moves.is_empty());
         drop(r);
         let _ = fs::remove_dir_all(&parent);
     }

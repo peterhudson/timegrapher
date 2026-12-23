@@ -325,6 +325,7 @@ impl TimegrapherApp {
     /// end, masked, so the take is saved without it; listening again
     /// opens a new one (Norm 247 on #3289).
     pub(super) fn close_held_span(&mut self) {
+        self.close_not_known();
         let from = self.bench.test.e_stop_from.take();
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         self.mask_turn(from, now);
@@ -745,7 +746,10 @@ impl TimegrapherApp {
                 // the turn's end: it began where the card's turn last was.
                 let was = (a.bench.test.card_turn.as_ref())
                     .map_or_else(|| a.shown_position(), |t| t.at());
-                let here = was.name_in(names).to_string();
+                let here = match a.stand_lost() {
+                    true => NOT_KNOWN.to_string(),
+                    false => was.name_in(names).to_string(),
+                };
                 let to = (held.as_ref().and_then(|h| h.to.as_ref())).map(|s| s.words_in(names));
                 let from = (held.as_ref().and_then(|h| h.from.as_ref())).map(|s| s.words_in(names));
                 let began = held.as_ref().is_some_and(|h| h.began);
@@ -753,6 +757,8 @@ impl TimegrapherApp {
                     // A test begun while held, at the position the card
                     // already shows (#3458).
                     (None, Some(to)) if !began && *to == here => not_yet_at(to),
+                    // Its first turn, from nobody knows where (#3449).
+                    (None, Some(_)) if here == NOT_KNOWN => here,
                     // Stopped as it turned back after Set Up, to where it
                     // was before it.
                     (Some(from), Some(to)) if from == *to => not_yet_at(to),

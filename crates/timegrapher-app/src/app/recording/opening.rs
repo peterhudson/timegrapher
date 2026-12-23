@@ -301,6 +301,7 @@ impl TimegrapherApp {
             next_s: CLOCK_MEASURE_S,
             fit: None,
         });
+        self.take_starts();
         // Every session is kept as it goes, so it can be saved at any
         // point; it is thrown away with a new session unless saved.
         let info = self.info(&c.label, c.sample_rate, c.bits);

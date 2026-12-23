@@ -84,6 +84,7 @@ mod menus;
 mod my_list;
 mod new_take;
 mod no_beat_stop;
+mod not_known;
 mod pane_export;
 mod pane_room;
 mod pane_view;

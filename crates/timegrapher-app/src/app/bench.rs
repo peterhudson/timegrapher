@@ -399,6 +399,7 @@ impl TimegrapherApp {
         // runs on a hidden bench as on the one on show (#3062).
         self.follow_stand();
         self.follow_card_turn();
+        self.follow_not_known();
         self.plan_tick();
     }
 

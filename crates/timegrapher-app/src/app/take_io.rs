@@ -76,7 +76,7 @@ impl TimegrapherApp {
     pub(super) fn info(&self, device: &str, sample_rate: u32, bits: u16) -> SessionInfo {
         SessionInfo {
             watch: self.bench.take.watch.clone(),
-            position: self.bench.take.position.code().into(),
+            position: self.position_code(),
             lift_deg: self.bench.take.lift_deg,
             bph: self.bench.take.bph,
             device: device.into(),
@@ -110,6 +110,7 @@ impl TimegrapherApp {
         self.bench.recording.meter.level = Level::of(&[]);
         self.bench.recording.meter.clipped_at = None;
         self.message = None;
+        self.bench.take.not_known = None;
         self.let_sound_and_test_go();
         self.bench.test.guided_unused.clear();
         self.bench.test.guided_measured.clear();
@@ -476,6 +477,7 @@ impl TimegrapherApp {
             self.bench.take.position = p;
         }
         self.restore_live_strip();
+        self.bench.take.not_known = None;
         self.put_masked(Vec::new());
         self.bench.take.opened_masks = None;
         self.bench.take.opened_positions = None;
@@ -537,7 +539,7 @@ impl TimegrapherApp {
             // session.json retains the raw name; manifest/results trim theirs.
             watch: self.bench.take.watch.clone(),
             calibre: self.bench.take.calibre.clone(),
-            position: self.bench.take.position.code().into(),
+            position: self.position_code(),
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
             lift_known: self.lift_known(),
@@ -1121,7 +1123,7 @@ impl TimegrapherApp {
                 "showing": self.bench.recording.source_label,
                 "watch": self.bench.take.watch.trim(),
                 "calibre": self.bench.take.calibre,
-                "position": self.bench.take.position.code(),
+                "position": self.position_code(),
                 "bph_set": self.bench.take.bph,
                 "lift_deg": self.bench.take.lift_deg,
                 "averaging_s": self.bench.take.average_s,
@@ -1247,7 +1249,7 @@ impl TimegrapherApp {
             .into_iter()
             .map(|(start_s, end_s, code)| RecordingEntry {
                 file: ".".into(),
-                position: Some(code),
+                position: self.listed_code(code),
                 wind_h,
                 clock: Some("clock.csv".into()),
                 start_s,
@@ -1315,10 +1317,12 @@ impl TimegrapherApp {
                 .recorded_ranges()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(start_s, end_s, position)| RecordedPosition {
-                    position,
-                    start_s,
-                    end_s,
+                .filter_map(|(start_s, end_s, code)| {
+                    Some(RecordedPosition {
+                        position: self.listed_code(code)?,
+                        start_s,
+                        end_s,
+                    })
                 })
                 .collect();
         } else {
@@ -2617,6 +2621,7 @@ impl TimegrapherApp {
         // An opened take is never listened to again (only a paused
         // Listen resumes), so it never looks for the whine (Vernon 228).
         self.bench.recording.live = Some(live);
+        self.opened_not_known(stretches.is_empty());
         self.bench.recording.take_no += 1;
         // The opened take's labels, not those drawn while it opened
         // (Walter's HOLD on #1239).

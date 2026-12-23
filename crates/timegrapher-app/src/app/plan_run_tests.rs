@@ -471,6 +471,29 @@ fn start_plan_says_why_it_cant_start() {
     assert!(b.app.bench.test.plan_run.is_none());
 }
 
+/// Start Plan is greyed while nobody knows where the stand is, for a plan
+/// whose first step stays where the card says (#3449); one that turns the
+/// stand first starts.
+#[test]
+fn start_plan_waits_for_a_pick_when_its_first_step_stays_put() {
+    let stays = Plan {
+        steps: vec![Step::cycle(RunDownPositions::Current, plan::Until::Stops)],
+        ..four_steps()
+    };
+    for (plan, why) in [
+        (
+            stays,
+            Some(timegrapher_core::stand::position_not_known::PICKER_HOVER),
+        ),
+        (four_steps(), None),
+    ] {
+        let mut b = bench("not-known", &[plan]);
+        assert_eq!(b.app.start_plan_why_not().as_deref(), None);
+        b.app.bench.test.not_known = true;
+        assert_eq!(b.app.start_plan_why_not().as_deref(), why);
+    }
+}
+
 /// Start Plan is greyed for a stand picked but not set up, and for one
 /// set up by Teach, each hover saying which in core's words; greyed, it
 /// starts nothing; set up, it starts (#3107). A fault in the plan's own

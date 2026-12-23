@@ -209,6 +209,18 @@ impl TimegrapherApp {
         if let Some(why) = stand_turn::unready(stand) {
             return Some(plan::words::unready_hover(why).into());
         }
+        // A first step that stays where the card says (#3449).
+        let first = self.plan_picked().and_then(|p| p.steps.first());
+        let stays = matches!(
+            first,
+            Some(Step::Cycle {
+                positions: plan::RunDownPositions::Current,
+                ..
+            })
+        );
+        if stays && self.position_not_known() {
+            return Some(timegrapher_core::stand::position_not_known::PICKER_HOVER.into());
+        }
         if self.open_watch().is_none() {
             return Some(NEEDS_WATCH.into());
         }

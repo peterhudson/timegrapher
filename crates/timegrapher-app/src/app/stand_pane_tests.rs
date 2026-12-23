@@ -44,6 +44,7 @@ fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32, h: f32) -> 
 /// the pane draws it (its pose kept as Set Up would give it).
 fn still_stand(app: &mut TimegrapherApp) {
     use crate::app::stand_row::tests::two_found;
+    stand_turn::tests::open_fakes(&Default::default());
     app.stands_found(two_found());
     let id = sim_stand(2);
     app.station_mut().stand = Some(id.clone());
@@ -315,6 +316,7 @@ fn an_unplugged_stand_says_not_connected() {
 fn a_connected_stand_is_listed_at_launch_and_not_yet_known() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    stand_turn::tests::open_fakes(&Default::default());
     app.station_mut().stand = Some(sim_stand(2));
     app.stands.lister = |ids| {
         (ids.iter())

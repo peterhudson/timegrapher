@@ -587,6 +587,11 @@ fn only_a_stand_set_up_can_turn_the_watch() {
     assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
     kept.rotation.limits_deg = Some([-50.0, 300.0]);
     kept.tilt.limits_deg = Some([-95.0, 95.0]);
+    store.set(kept.clone());
+    // The seam still inside the limits, as a Match stopped part way leaves
+    // it: a turn to 180° would be refused (#3571).
+    assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
+    kept.rotation.zero = Some(626);
     store.set(kept);
     let (_, tilt, rotation) = set_up(&store, &id).unwrap();
     assert_eq!((tilt, rotation), (TILT, ROTATION));
