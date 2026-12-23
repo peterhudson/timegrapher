@@ -28,6 +28,9 @@ pub(super) struct KeptSound {
     /// in the take it was recording into alone (#2040), and that take has
     /// since been moved or deleted. `duration_s` is then not given.
     pub(super) partial: bool,
+    /// The input it was heard on, its endpoint id, where its session.json
+    /// gives one: the station's microphone (#3453).
+    pub(super) device_id: Option<String>,
 }
 
 impl KeptSound {
@@ -92,6 +95,25 @@ pub(super) const HOURS_GONE: &str =
     "Its earlier part was kept only in its take, and the take no longer holds it.";
 
 impl TimegrapherApp {
+    /// What leads the notice of the unsaved take `k`: how many are left to
+    /// look at, with more than one, and the station it was recorded on,
+    /// by its microphone, with several stations (#3453).
+    pub(super) fn kept_lead(&self, k: &KeptSound) -> String {
+        let left = self.bench.keeping.kept.len();
+        let station = (self.stations.len() > 1)
+            .then(|| (self.stations.iter()).position(|s| s.mic.is_some() && s.mic == k.device_id))
+            .flatten()
+            .map(|i| self.station_title(i));
+        match (left > 1, station) {
+            (false, None) => String::new(),
+            (false, Some(s)) => format!("This take was recorded on {s}. "),
+            (true, None) => format!("{left} unsaved takes were found. "),
+            (true, Some(s)) => {
+                format!("{left} unsaved takes were found. This one was recorded on {s}. ")
+            }
+        }
+    }
+
     /// Let go of the session's own copy of each hour its take holds
     /// whole, once that copy is kept as FLAC (#2040): listening does it as
     /// it writes, this does it after a Stop.
@@ -305,6 +327,9 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 streamed_to,
                 parts,
                 partial,
+                device_id: (about.as_ref())
+                    .and_then(|a| a["device_id"].as_str())
+                    .map(str::to_string),
                 dir,
             })
         })

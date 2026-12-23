@@ -960,3 +960,42 @@ fn back_in_full_wind_the_switch_shows_the_list_the_next_test_runs() {
     assert_eq!(app.next_list(), (guided::List::Six, false));
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// On a compact card (112 points at 800 and 1000 wide) every position's
+/// name is whole inside the card, box and all, in all four Position Names
+/// (#3461).
+#[test]
+fn every_position_fits_the_compact_position_card() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.test.ten_positions = true;
+    for names in position::Names::ALL {
+        app.position_names = names;
+        for p in Position::TEN {
+            app.bench.take.position = p;
+            let (out, card) = position_card_out(&mut app, &ctx, POSITION_COMPACT_W, true);
+            let name = p.name_in(names);
+            let words = (out.shapes.iter())
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name && !t.galley.elided => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{name} is drawn whole"));
+            // The box behind the name, the smallest rect drawn round it.
+            let field = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.rect.contains_rect(words) => Some(r.rect),
+                    _ => None,
+                })
+                .min_by(|a, b| a.area().total_cmp(&b.area()))
+                .expect("its box");
+            let (left, right) = (field.left() - card.left(), card.right() - field.right());
+            assert!(left >= 6.0 && right >= 6.0, "{name}: {left} {right}");
+            assert!((left - right).abs() < 1.0, "{name}: {left} {right}");
+            assert!(words.left() - field.left() >= 3.5, "{name} has room");
+        }
+    }
+}

@@ -34,6 +34,27 @@ pub(super) enum StandDoing {
     NotConnected,
 }
 
+/// The room a compact card's box leaves to the card's edges, points.
+const COMPACT_EDGE: f32 = 7.0;
+
+/// Where a compact card's box goes, and the padding either side of its
+/// words `label`: no arrow, as on the narrow Listen card's boxes, and the
+/// words centred in `row`; one too long for it goes into the card's own
+/// padding, evenly, as far as [`COMPACT_EDGE`] (#3461).
+fn compact_box(ui: &egui::Ui, row: egui::Rect, label: &str) -> (egui::Rect, f32) {
+    const PAD: f32 = 4.0;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let words = ui
+        .painter()
+        .layout_no_wrap(label.into(), font, Color32::WHITE)
+        .size()
+        .x;
+    let out = f32::from(theme::CARD_PADDING) - COMPACT_EDGE;
+    let more = ((words + 2.0 * PAD - row.width()) / 2.0).clamp(0.0, out);
+    let row = row.expand2(Vec2::new(more, 0.0));
+    (row, ((row.width() - words) / 2.0).max(PAD))
+}
+
 /// The cursor over the positions: where it is, and when (the input's
 /// time, seconds) it last stepped.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -366,6 +387,10 @@ impl TimegrapherApp {
         } else {
             self.position_lock_words().to_string()
         };
+        let (row, pad) = match compact {
+            true => compact_box(ui, row, label),
+            false => (row, ui.spacing().button_padding.x),
+        };
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("position picker")
@@ -391,7 +416,13 @@ impl TimegrapherApp {
             } else {
                 ui.available_width() - step.x - 4.0
             };
-            let combo = egui::ComboBox::from_id_salt("position")
+            let mut combo = egui::ComboBox::from_id_salt("position");
+            if compact {
+                let s = ui.spacing_mut();
+                (s.icon_width, s.icon_spacing, s.button_padding.x) = (0.0, 0.0, pad);
+                combo = combo.icon(|_, _, _, _| {}).truncate();
+            }
+            let combo = combo
                 .width(menu_w)
                 // Tall enough for all ten: egui's default height hides the
                 // 45° stops below a scroll (Walter, #1491).
