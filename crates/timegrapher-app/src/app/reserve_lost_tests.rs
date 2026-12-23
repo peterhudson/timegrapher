@@ -97,7 +97,7 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
             tx.send(Event::Lost(48_000 * 70)).unwrap();
         }
         let samples = watch.second(heard_in(&b.app));
-        let at = b.clock + std::time::Duration::from_secs(k);
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k);
         let block = timegrapher_core::capture::Block { samples, at };
         tx.send(Event::Audio(block)).unwrap();
         for _ in 0..500 {
