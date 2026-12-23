@@ -100,6 +100,11 @@ fn a_session_of_a_whole_take_reads_plainly() {
     assert!(evidence.contains("Dial Up (DU)"), "{evidence}");
     assert!(!evidence.contains("(."), "{evidence}");
     assert!(!evidence.contains("()"), "{evidence}");
+    let evidence = session("wind_h = 24\n");
+    assert!(
+        evidence.contains("Dial Up (DU) (24 h after winding)"),
+        "{evidence}"
+    );
     let evidence = session("wind_h = 24\nstart_s = 0\nend_s = 33\n");
     assert!(
         evidence.contains("Dial Up (DU) (0–33 s, 24 h after winding)"),
