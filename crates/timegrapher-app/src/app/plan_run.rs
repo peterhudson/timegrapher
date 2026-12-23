@@ -955,7 +955,12 @@ impl TimegrapherApp {
         let stopped = store::update_run(&r.path, |run| run.stop(&at, take.as_deref()));
         match stopped {
             Ok(run) => r.run = run,
-            Err(e) => return self.error(format!("Couldn't note that the plan stopped: {e}")),
+            Err(e) => {
+                // Stopped here all the same, so no step starts and Quit
+                // closes (#3664); the next launch ends the run in its file.
+                let _ = r.run.stop(&at, take.as_deref());
+                return self.error(format!("Couldn't note that the plan stopped: {e}"));
+            }
         }
         let why = r.stop_why.take();
         if let Some(why) = &why {

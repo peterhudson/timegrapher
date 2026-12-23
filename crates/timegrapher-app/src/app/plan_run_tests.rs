@@ -3728,6 +3728,39 @@ fn a_waiting_plan_greys_the_watch_lines_watches() {
     assert_eq!(b.app.open_watch().unwrap().watch.name, "Seiko");
 }
 
+/// One frame, with the window's close asked for or not: what it told the
+/// window, and whether Stop Plan…'s question shows, `keep` on its button.
+fn quit_frame(
+    a: &mut TimegrapherApp,
+    close: bool,
+    keep: &str,
+) -> (Vec<egui::ViewportCommand>, bool) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut input = egui::RawInput::default();
+    if close {
+        let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        root.events.push(egui::ViewportEvent::Close);
+    }
+    // A sheet's first frame only measures it.
+    let mut shown = String::new();
+    let mut told = Vec::new();
+    for input in [input, egui::RawInput::default()] {
+        let out = ctx.run(input, |ctx| {
+            a.close_requests(ctx);
+            a.stop_plan_dialog(ctx);
+        });
+        shown = format!("{:?}", out.shapes);
+        told.extend(
+            out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone(),
+        );
+    }
+    let asks = shown.contains(STOP_PLAN_TITLE) && shown.contains(keep);
+    (told, asks)
+}
+
 /// Quit, or the window's close, while a plan waits or measures, on show or
 /// hidden, asks what Stop Plan… asks (#3664). Keep calls the close off and
 /// the plan goes on; Stop Plan stops it as Stop Plan does, its take kept,
@@ -3735,25 +3768,6 @@ fn a_waiting_plan_greys_the_watch_lines_watches() {
 /// (#3665).
 #[test]
 fn quitting_asks_before_it_ends_a_plan() {
-    let ctx = egui::Context::default();
-    theme::install(&ctx);
-    // One frame, with the window's close asked for or not: what it told the
-    // window, and whether the question shows with `keep` on its button.
-    let frame = |a: &mut TimegrapherApp, close: bool, keep: &str| {
-        let mut input = egui::RawInput::default();
-        if close {
-            let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
-            root.events.push(egui::ViewportEvent::Close);
-        }
-        let out = ctx.run(input, |ctx| {
-            a.close_requests(ctx);
-            a.stop_plan_dialog(ctx);
-        });
-        let shown = format!("{:?}", out.shapes);
-        let asks = shown.contains(STOP_PLAN_TITLE) && shown.contains(keep);
-        let told = &out.viewport_output[&egui::ViewportId::ROOT].commands;
-        (told.clone(), asks)
-    };
     for (measuring, hidden) in [(false, false), (false, true), (true, false)] {
         let what = format!("measuring {measuring}, hidden {hidden}");
         let mut b = waiting_a_day(&format!("quit-{measuring}-{hidden}"));
@@ -3772,26 +3786,26 @@ fn quitting_asks_before_it_ends_a_plan() {
             b.app.show_bench(i);
         }
         let cancel = [egui::ViewportCommand::CancelClose];
-        let (told, _) = frame(&mut b.app, true, keep);
+        let (told, _) = quit_frame(&mut b.app, true, keep);
         assert_eq!(told, cancel, "{what}");
         assert_eq!(b.app.shown_at, 0, "{what}: the plan's station shows");
-        let (told, asks) = frame(&mut b.app, false, keep);
+        let (told, asks) = quit_frame(&mut b.app, false, keep);
         assert!(told.is_empty() && asks, "{what}: {told:?}");
         // Keep: nothing closes, and the plan goes on.
         b.app.bench.test.plan_run.as_mut().unwrap().stop_ask = false;
         for _ in 0..2 {
-            let (told, asks) = frame(&mut b.app, false, keep);
+            let (told, asks) = quit_frame(&mut b.app, false, keep);
             assert!(told.is_empty() && !asks, "{what}: {told:?}");
         }
         assert!(b.app.plan_running(), "{what}");
 
-        assert_eq!(frame(&mut b.app, true, keep).0, cancel, "{what}");
+        assert_eq!(quit_frame(&mut b.app, true, keep).0, cancel, "{what}");
         b.app.stop_plan();
         let mut told = Vec::new();
         let began = std::time::Instant::now();
         while told.is_empty() {
             assert!(began.elapsed().as_secs() < 20, "{what}: never closed");
-            told = frame(&mut b.app, false, keep).0;
+            told = quit_frame(&mut b.app, false, keep).0;
             b.app.poll();
             b.app.plan_tick_at(due);
         }
@@ -3799,8 +3813,76 @@ fn quitting_asks_before_it_ends_a_plan() {
         let run = b.run();
         assert!(run.stopped.is_some(), "{what}: its row reads Stopped");
         assert_eq!(run.steps[1].take.is_some(), measuring, "{what}");
-        assert!(frame(&mut b.app, true, keep).0.is_empty(), "{what}");
+        assert!(quit_frame(&mut b.app, true, keep).0.is_empty(), "{what}");
     }
+}
+
+/// Kept waiting after Quit's question, the plan stopped later leaves the app
+/// open: that Quit is over (Vernon 411 on #3648).
+#[test]
+fn a_quit_called_off_doesnt_close_the_app_later() {
+    let mut b = waiting_a_day("quit-off");
+    let (told, asks) = quit_frame(&mut b.app, true, "Keep Waiting");
+    assert!(asks && told == [egui::ViewportCommand::CancelClose]);
+    b.app.bench.test.plan_run.as_mut().unwrap().stop_ask = false;
+    assert_eq!(quit_frame(&mut b.app, false, "").0, []);
+    b.app.stop_plan();
+    assert!(b.run().stopped.is_some());
+    assert_eq!(quit_frame(&mut b.app, false, "").0, []);
+}
+
+/// Stop Plan closes the app though the stop can't be written, its watch's
+/// drive gone: the plan has stopped here, and the next launch ends the run
+/// in its file (Vernon 411 on #3648).
+#[test]
+fn quitting_closes_though_the_plans_stop_cant_be_written() {
+    let mut b = waiting_a_day("quit-unwritten");
+    std::fs::rename(&b.watch_dir, b.base.join("unplugged")).unwrap();
+    let cancel = [egui::ViewportCommand::CancelClose];
+    assert_eq!(quit_frame(&mut b.app, true, "").0, cancel);
+    b.app.stop_plan();
+    let said = b.app.message.clone().expect("said").0;
+    assert!(
+        said.contains("Couldn't note that the plan stopped"),
+        "{said}"
+    );
+    assert!(!b.app.plan_running());
+    let close = [egui::ViewportCommand::Close];
+    assert_eq!(quit_frame(&mut b.app, false, "").0, close);
+    assert_eq!(quit_frame(&mut b.app, true, "").0, [], "nothing asks again");
+}
+
+/// While Move Watches… moves the plan's watch, Quit is refused as it is
+/// without a plan, and doesn't ask about the plan (Vernon 411 on #3648).
+#[test]
+fn quitting_while_the_watches_move_is_refused_before_the_plan_is_asked_about() {
+    let mut b = waiting_a_day("quit-moving");
+    let (_tx, rx) = std::sync::mpsc::channel();
+    b.app.library_moving = Some((b.base.join("moved"), rx));
+    let (told, asks) = quit_frame(&mut b.app, true, "");
+    assert!(!asks && told == [egui::ViewportCommand::CancelClose]);
+    let said = b.app.message.clone().expect("said").0;
+    assert!(said.contains("still being moved"), "{said}");
+}
+
+/// Keep in a Watch ▸ New Watch… asked while the plan waits and saved once
+/// the next step has begun, its input not yet open: the step stays the
+/// plan's watch's (Vernon 411 on #3648).
+#[test]
+fn a_new_watch_saved_as_a_step_begins_leaves_the_plan_its_watch() {
+    let mut b = waiting_a_day("new-watch-late");
+    let own = b.app.watches_view.watch_open.clone();
+    b.app.keep_in_new_watch();
+    let form = b.app.watches_view.watch_form.as_mut().expect("asked");
+    form.watch.name = "Seiko".into();
+    let due = T0 + 24.0 * H;
+    CLOCK.with(|c| c.set(Some(due)));
+    b.app.plan_tick_at(due);
+    assert!(b.app.plan_step_under_way() == Some(1) && !b.app.running());
+    b.app.save_watch_form();
+    assert!(b.app.watches_view.watch_form.is_none());
+    assert_eq!(b.app.watches_view.watch_open, own);
+    assert_eq!(b.app.bench.take.watch, "W");
 }
 
 /// The 24 Hours After test of [`waiting_a_day`]'s plan, on bench `i`,
