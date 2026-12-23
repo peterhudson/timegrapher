@@ -430,13 +430,17 @@ pub fn heard(beats: &[Beat], beat_s: f64) -> Heard {
 /// are read each time. It checks three things only, and reads all the
 /// beats again when any has changed: the first beat's time (the oldest
 /// dropped, the take read again), the time of the last beat it settled
-/// on, and the beat rate. Beats changed between those two go unseen.
+/// on, still as many beats in (a lock let go drops beats, #3672), and the
+/// beat rate. Beats moved between those two, none added or dropped, go
+/// unseen.
 #[derive(Debug, Clone, Default)]
 pub struct Hearing {
     beat_s: f64,
     /// The times of the first beat and the last beat settled on.
     first: Option<f64>,
     last: Option<f64>,
+    /// How many beats are settled on.
+    settled: usize,
     /// The runs closed so far.
     closed: Heard,
     /// The run still open: its first and last good beats, and how many.
@@ -447,30 +451,23 @@ impl Hearing {
     /// What the beats heard in `beats` (in time order) at `beat_s` seconds
     /// a beat put the run at, as [`heard`] reads it.
     pub fn update(&mut self, beats: &[Beat], beat_s: f64) -> Heard {
-        let at = |t: f64| {
-            beats
-                .get(beats.partition_point(|b| b.time < t))
-                .map(|b| b.time)
-        };
+        let time = |b: &Beat| b.time;
+        let last = self.settled.checked_sub(1).and_then(|i| beats.get(i));
         let kept = self.beat_s == beat_s
-            && self
-                .first
-                .is_none_or(|t| beats.first().map(|b| b.time) == Some(t))
-            && self.last.is_none_or(|t| at(t) == Some(t));
+            && (self.settled == 0
+                || beats.first().map(time) == self.first && last.map(time) == self.last);
         if !kept {
             *self = Hearing {
                 beat_s,
                 ..Hearing::default()
             };
         }
-        let from = self
-            .last
-            .map_or(0, |t| beats.partition_point(|b| b.time <= t));
         let newest = beats.last().map_or(0.0, |b| b.time);
         let to = beats.partition_point(|b| b.time < newest - RETIMED_S);
-        self.read(&beats[from..to.max(from)]);
+        let to = to.max(self.settled);
+        self.read(&beats[self.settled..to]);
         let mut out = self.clone();
-        out.read(&beats[to.max(from)..]);
+        out.read(&beats[to..]);
         close(out.run, &mut out.closed);
         out.closed
     }
@@ -478,6 +475,7 @@ impl Hearing {
     /// Carry the runs on through `beats`, the next ones in time order.
     fn read(&mut self, beats: &[Beat]) {
         let gap = RUN_GAP_BEATS * self.beat_s;
+        self.settled += beats.len();
         for b in beats {
             self.first.get_or_insert(b.time);
             self.last = Some(b.time);
@@ -2219,11 +2217,32 @@ mod tests {
             assert_eq!(h.update(&b, step), heard(&b, step), "at {now} s");
             now += 2.0;
         }
-        let mut holed = all;
+        // Old beats turned poor matches where they are: a full read hears
+        // a pause there.
+        let mut poor = all;
+        for b in poor.iter_mut().filter(|b| (50.0..100.0).contains(&b.time)) {
+            b.quality = 0.0;
+        }
+        assert_eq!(heard(&poor, step).pauses.len(), 1);
+        assert!(h.update(&poor, step).pauses.is_empty(), "read again");
+    }
+
+    /// Beats settled on that are then dropped, as a lock let go drops
+    /// them, are seen, at the end or with the first and the last still
+    /// there (Vernon 412, Norm 262 on #3672).
+    #[test]
+    fn settled_beats_dropped_have_the_take_read_again() {
+        let step = 0.125;
+        let all = beats(0.0, 200.0, step, 1.0);
+        let ended = all[..800].to_vec();
+        let mut holed = all.clone();
         holed.retain(|b| !(50.0..100.0).contains(&b.time));
-        holed.last_mut().unwrap().time += 1e-3;
-        assert_eq!(heard(&holed, step).pauses.len(), 1);
-        assert!(h.update(&holed, step).pauses.is_empty(), "read again");
+        for left in [ended, holed] {
+            let mut h = Hearing::default();
+            h.update(&all, step);
+            assert_ne!(heard(&left, step), heard(&all, step));
+            assert_eq!(h.update(&left, step), heard(&left, step));
+        }
     }
 
     #[test]
