@@ -1522,6 +1522,25 @@ fn guided_test_saved(
     again: bool,
     guided_test: guided::Test,
 ) -> TimegrapherApp {
+    guided_test_on_a_card(
+        base,
+        block,
+        (settle, measure, turn),
+        again,
+        guided_test,
+        0.0,
+    )
+}
+
+/// [`guided_test_saved`] on a sound card `slow_ppm` slow of true time.
+fn guided_test_on_a_card(
+    base: &Path,
+    block: usize,
+    (settle, measure, turn): (f64, f64, f64),
+    again: bool,
+    guided_test: guided::Test,
+    slow_ppm: f64,
+) -> TimegrapherApp {
     let _ = std::fs::remove_dir_all(base);
     std::fs::create_dir_all(base).unwrap();
     let mut app = synthetic_varying(0.0, 0.0, |_| 0.0);
@@ -1548,10 +1567,11 @@ fn guided_test_saved(
     let mut turning: Option<f64> = None;
     for s in audio.samples.chunks(48_000) {
         for b in s.chunks(block) {
-            // Each block stamped as it arrives, at its last frame, on a
-            // perfect clock.
+            // Each block stamped as it arrives, at its last frame, on
+            // true time.
             frames += b.len() as u64;
-            let at = std::time::Duration::from_nanos(frames * 62_500 / 3);
+            let at =
+                std::time::Duration::from_nanos(frames * 62_500 / 3).mul_f64(1.0 + slow_ppm * 1e-6);
             tx.send(Event::Audio(timegrapher_core::capture::Block {
                 samples: b.to_vec(),
                 at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000) + at,
@@ -1709,6 +1729,63 @@ fn a_finished_test_reads_as_session_reads_its_saved_take() {
     assert_eq!(a.1, b.1, "the session file");
     assert_eq!(a.2, b.2, "480 and 4093 frame blocks on the card's clock");
     // Each read on its own clock log, which the blocks reach, is #2042's.
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A test on a card its clock log measures 75 ppm slow, 6.5 s/d, more than
+/// any difference between positions: running, its table is on the card's
+/// clock, as the big Rate is; finished and read again from its saved take,
+/// it gives the figures `timegrapher session` gives, on the log's clock, to
+/// the bit, a Positions Test and a Dynamic Poise Test alike (Norm 263's
+/// ruling on #3480).
+#[test]
+fn a_finished_test_on_a_card_far_off_reads_as_session() {
+    let base = std::env::temp_dir().join(format!("tg-app-3480-{}", std::process::id()));
+    timegrapher_core::cores::on_every_core(&[false, true], |&poise| {
+        let test = if poise {
+            guided::Test::poise()
+        } else {
+            guided::Test::new()
+        };
+        let app = guided_test_on_a_card(
+            &base.join(poise.to_string()),
+            960,
+            (5.0, 30.0, 0.0),
+            false,
+            test,
+            75.0,
+        );
+        let t = app.bench.test.guided.as_ref().expect("the test");
+        assert_eq!(t.saved_read, guided::SavedRead::Read);
+        let readings = t.readings.as_ref().expect("finished");
+        assert_eq!(readings.len(), if poise { 8 } else { 6 });
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let (m, _) = read_manifest(&dir).unwrap().unwrap();
+        let settings = app.entry_settings(&m);
+        let sessions = timegrapher_core::cores::on_every_core(&m.recordings, |e| {
+            timegrapher_core::take::measure_entry(
+                &dir,
+                &m,
+                e,
+                &settings,
+                timegrapher_core::take::usb,
+                |first| timegrapher_core::take::correction_for(&m, first, None, None),
+            )
+            .expect("read")
+        });
+        assert_eq!(sessions.len(), readings.len());
+        for (r, s) in readings.iter().zip(&sessions) {
+            assert_eq!(
+                serde_json::to_value(&r.measurement).unwrap(),
+                serde_json::to_value(&s.measurement).unwrap(),
+                "{}",
+                r.label
+            );
+            // The watch runs +9.4 s/d on the card.
+            let rate = r.measurement.rate_s_per_day.expect("a rate");
+            assert!((rate - (9.4 - 6.48)).abs() < 0.1, "{}: {rate}", r.label);
+        }
+    });
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1941,7 +2018,7 @@ fn a_test_read_again_says_so_in_its_table() {
     t.saved_read = guided::SavedRead::Reading;
     assert_eq!(
         t.saved_read_note().as_deref(),
-        Some("Analysing the saved take: these figures may change slightly.")
+        Some("Analysing the saved take: these figures may change.")
     );
     t.saved_read = guided::SavedRead::Failed("it stopped part way".into());
     assert_eq!(
@@ -1965,7 +2042,7 @@ fn a_finished_tests_note_is_at_the_top_of_its_pane() {
         Some(super::test_read::SAVED_READ_DONE)
     );
     app.reveal_pane(Pane::DynamicPoise);
-    let note = "Analysing the saved take: these figures may change slightly.";
+    let note = "Analysing the saved take: these figures may change.";
     app.bench.test.guided.as_mut().unwrap().saved_read = guided::SavedRead::Reading;
     let drawn = draw_at(&mut app, Pane::DynamicPoise, Vec2::new(1920.0, 1080.0));
     let at = |s: &str| drawn.iter().find(|(t, _)| t == s).map(|(_, r)| *r);

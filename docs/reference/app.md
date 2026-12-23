@@ -1354,7 +1354,7 @@ bar says "Analysed the saved take again: the test's figures are
 updated." A Save Again while it runs starts it over on what that save
 wrote. While it runs, a plain line at the top of the test's pane, where
 the banner was, outside the table's scrolling, says "Analysing the saved
-take: these figures may change slightly."; if it fails, the table keeps
+take: these figures may change."; if it fails, the table keeps
 the listening's figures and that line says "These are the figures heard while listening: the saved take couldn't be
 analysed again (why). Opened again, the take may read slightly
 differently.", and `positions-test.json` says `listened: true`. A take

@@ -1957,7 +1957,7 @@ fn every_tests_table_says_its_saved_take_is_analysed_again() {
         assert!(
             texts
                 .iter()
-                .any(|(s, _)| s == "Analysing the saved take: these figures may change slightly."),
+                .any(|(s, _)| s == "Analysing the saved take: these figures may change."),
             "{:?}: {texts:?}",
             t.kind
         );

@@ -258,6 +258,73 @@ mod tests {
         );
     }
 
+    /// A Positions Test of 12 s at each of two positions, heard on the
+    /// lines' clock from the start (`from_start`), or from between the two:
+    /// the first position's rate before the change, and both after it.
+    fn two_positions(from_start: bool) -> (f64, [f64; 2]) {
+        let mut app = super::super::tests::synthetic(40.0, 20.0);
+        let ctx = egui::Context::default();
+        let on_the_lines = |app: &mut TimegrapherApp| {
+            let u = app.bench.recording.live_usb.as_mut().unwrap();
+            u.measured(LiveClock::Measured {
+                clock: UsbClock {
+                    ppm: -20.0,
+                    lines: 8,
+                    spread_ppm: 0.2,
+                },
+                over_s: usbclock::MAX_DURATION_S,
+            });
+            app.follow_live_usb();
+        };
+        let rates = |app: &TimegrapherApp| -> Vec<f64> {
+            let test = app.bench.test.guided.as_ref().unwrap();
+            (test.readings_so_far().iter())
+                .map(|r| r.measurement.rate_s_per_day.expect("a rate"))
+                .collect()
+        };
+        if from_start {
+            on_the_lines(&mut app);
+        }
+        let mut test = crate::guided::Test::new().timed(2.0, 12.0);
+        test.tick(0.0);
+        test.tick(14.0);
+        app.bench.test.guided = Some(test);
+        app.guided_tick(&ctx);
+        let first = rates(&app);
+        if !from_start {
+            on_the_lines(&mut app);
+        }
+        // Read again as soon as the clock changes, with no position new.
+        app.guided_tick(&ctx);
+        let again = rates(&app);
+        let test = app.bench.test.guided.as_mut().unwrap();
+        test.advance(15.0);
+        test.tick(15.0);
+        test.tick(29.0);
+        app.guided_tick(&ctx);
+        let both = rates(&app);
+        assert_eq!((first.len(), again.len(), both.len()), (1, 1, 2));
+        assert_eq!(again[0], both[0], "read on the clock of the second");
+        (first[0], [both[0], both[1]])
+    }
+
+    /// A running test's table is on one clock (Norm 263's ruling on #3480):
+    /// the clock measured anew between two positions, 20 ppm from the one
+    /// the first was read on, reads the first again on it, so both rows and
+    /// their difference are those of a test on that clock from the start.
+    /// Before, the first kept the old clock, 1.7 s/d from the second's.
+    #[test]
+    fn a_running_tests_positions_are_read_on_one_clock() {
+        let (before, rows) = two_positions(false);
+        let (on_the_lines, want) = two_positions(true);
+        assert!((before - on_the_lines).abs() > 1.7, "the clock tells");
+        for (row, want) in rows.iter().zip(want) {
+            assert!((row - want).abs() < 0.001, "{rows:?} against {want}");
+        }
+        let apart = |r: [f64; 2]| r[1] - r[0];
+        assert!((apart(rows) - apart(want)).abs() < 0.01);
+    }
+
     /// 55 s of a watch at +1.0 s/d on a card 11.574 ppm slow, which hears
     /// the bus's lines that much high (0.0 s/d on true time), as heard:
     /// 7.3 ms lost at a Stop after 13 s, and 13.1 ms the input drops at a
