@@ -1144,3 +1144,51 @@ fn hiss_alone_is_no_watch_for_its_own_reason_only() {
     }
     assert!(unheard > 0, "the hiss was heard as a watch");
 }
+
+/// A watch that pauses, with only a faint hiss, and comes back (#3520),
+/// read as it comes, its own figures and read as a file as the app shows
+/// them: once it is back each reading gives a rate, or says it is finding
+/// the beat, hears no regular one or no beats, never a watch heard with no
+/// figures, which the cards drew as a bare unit. 20 s back its figures are
+/// the watch's own rate.
+#[test]
+fn a_watch_back_after_a_pause_is_found_never_a_bare_unit() {
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        rate_s_per_day: SYNTH_RATE,
+        ..Default::default()
+    };
+    let tick = generate(&cfg, |_| 270.0, |_| 0.0).samples;
+    for gap in [2, 4, 6] {
+        let mut s = tick.clone();
+        let mut seed = 1u32;
+        s.extend((0..gap * FS as usize).map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) as f32 * 1e-3
+        }));
+        s.extend_from_slice(&tick[..21 * FS as usize]);
+        let back = (30 + gap) as f64;
+        let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+        let mut as_file = LiveAnalyzer::new(FS, cfg_at(None)).with_figures_as_file();
+        let (mut t, mut withheld) = (back + 0.5, 0);
+        for c in s.chunks(FS as usize / 10) {
+            live.push(c);
+            as_file.push(c);
+            while t <= back + 20.0 && live.settled_s() + 1e-9 >= t {
+                for (who, l) in [("live", &live), ("as a file", &as_file)] {
+                    let r = l.reading_at(t, 10.0);
+                    let at = format!("{gap} s pause, {who} at {t} s: {r:?}");
+                    let says = r.rate_s_per_day.is_some() || !r.watch_heard || r.no_beat();
+                    assert!(says, "{at}");
+                    withheld += usize::from(who == "as a file" && r.fit_waiting);
+                    if t == back + 20.0 {
+                        let rate = r.rate_s_per_day.expect(&at);
+                        assert!((rate - SYNTH_RATE).abs() < RATE_MARGIN, "{at}");
+                    }
+                }
+                t += 0.25;
+            }
+        }
+        assert!(withheld > 0, "{gap} s pause: no reading was withheld");
+    }
+}

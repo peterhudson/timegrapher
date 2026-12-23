@@ -162,7 +162,7 @@ impl TimegrapherApp {
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),
-            false => said,
+            false => reserve_cycle::turn_failed(&why),
         };
         if self.running() {
             self.stop_listening();
@@ -405,11 +405,12 @@ impl TimegrapherApp {
                     // no position until it turns (Hugh 211 on #3449).
                     self.card_takes(at);
                     self.follow_not_known();
-                    if self.position_not_known() {
-                        return self.error(reserve_cycle::couldnt_turn(&why));
+                    let mut said = reserve_cycle::turn_failed(&why);
+                    if !self.position_not_known() {
+                        said += " ";
+                        said += &words::card_back(at.name_in(self.position_names));
                     }
-                    let back = words::card_back(at.name_in(self.position_names));
-                    return self.error(format!("{} {back}", reserve_cycle::couldnt_turn(&why)));
+                    return self.error(said);
                 }
             }
         }

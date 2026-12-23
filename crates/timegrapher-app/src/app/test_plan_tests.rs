@@ -459,6 +459,53 @@ fn new_test_sets_the_plan_up_and_cancel_test_takes_it_down() {
     assert_eq!(app.ready_test(), None);
 }
 
+/// #3730: while the Bench listens to a watch's take, every pane's New Test
+/// is greyed and says why; over a Quick Listen it can be pressed.
+#[test]
+fn new_test_is_greyed_while_a_watchs_take_listens() {
+    use crate::app::not_known::tests::Heard;
+    type Toolbar = fn(&mut TimegrapherApp, &mut egui::Ui);
+    let toolbars: [(NewTake, Toolbar); 5] = [
+        (NewTake::TestPlan, |a, ui| {
+            a.pane_tools(ui, Pane::TestPlan);
+        }),
+        (NewTake::Positions, |a, ui| a.positions_settings(ui)),
+        (NewTake::Poise, |a, ui| a.poise_settings(ui)),
+        (NewTake::Complication, |a, ui| a.complication_settings(ui)),
+        (NewTake::PowerReserve, |a, ui| a.reserve_settings(ui)),
+    ];
+    let mut b = Heard::from(app_with("listens", &[morning()]), "new-test");
+    b.hears(5.0);
+    for quick in [true, false] {
+        b.app.bench.recording.quick_listen = quick;
+        let why = (!quick).then_some("Stop the take on the Bench first.");
+        assert_eq!(b.app.new_test_why_not(), why);
+        for (kind, bar) in toolbars {
+            let ctx = themed();
+            let mut grey = Color32::TRANSPARENT;
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    grey = theme::pal(ui).text_tertiary;
+                    ui.horizontal(|ui| bar(&mut b.app, ui));
+                });
+            });
+            let ink = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "New Test" => {
+                    Some(t.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            });
+            assert_eq!(ink.expect("drawn") == grey, !quick, "{kind:?}");
+        }
+    }
+    b.app.new_take(NewTake::TestPlan, false);
+    assert!(b.app.running() && b.app.ready_test().is_none(), "left be");
+    b.app.bench.recording.quick_listen = true;
+    b.app.new_take(NewTake::TestPlan, false);
+    assert_eq!(b.app.ready_test(), Some(NewTake::TestPlan));
+    assert!(!b.app.running(), "the Quick Listen stopped");
+}
+
 #[test]
 fn start_plan_is_greyed_saying_a_plan_needs_a_stand() {
     let mut app = app_with("stand", &[morning()]);

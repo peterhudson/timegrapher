@@ -1,6 +1,6 @@
 use super::table::{
-    is_the_six, largest_difference_label, largest_difference_name, list_figures, positions_figures,
-    StopFigures,
+    is_the_six, kept_list, largest_difference_label, largest_difference_name, list_figures,
+    positions_figures, StopFigures, LARGEST_DIFFERENCE,
 };
 use super::*;
 use crate::session::FigureSes;
@@ -472,6 +472,108 @@ fn a_tests_figures_are_its_lists() {
     );
     assert_eq!(ten.ix.dvh_rate, f.groups.dvh_rate);
     assert_eq!(ten.largest_label, "Largest Difference over 10 stops");
+}
+
+/// What a test of `list` gives over the positions it picked, by Norm
+/// 262's table on #3705: Average, Largest Difference and its name, then
+/// Horizontal, Vertical, vertical less horizontal and Di.
+type Given = (Option<f64>, Option<f64>, String, [Option<f64>; 4]);
+
+fn given(list: &[Position], rates: &[(Position, f64)]) -> Given {
+    let sourced = |&(p, rate): &(Position, f64)| {
+        let (_, r, a, b, s, e) = read_at(Some(p), rate, Some(280.0));
+        (p, r, a, b, s, e)
+    };
+    let figures: Vec<_> = rates.iter().map(sourced).collect();
+    let pf = positions_figures(&figures, list, list);
+    let ix = pf.ix;
+    let groups = [ix.xh, ix.xv, ix.dvh_rate, ix.di];
+    (ix.x, ix.d_rate, pf.largest_label, groups)
+}
+
+/// Every figure of a test is over the positions it was of, and one over
+/// positions it wasn't of isn't given (Norm 262's table on #3705, #3727).
+#[test]
+fn a_chosen_sets_figures_are_over_its_own_positions() {
+    use Position::*;
+    let over = |n: usize| format!("Largest Difference over {n} stops");
+    let two = [CB, H1h30];
+    assert_eq!(
+        given(&two, &[(CB, 3.0), (H1h30, -1.0)]),
+        (Some(1.0), Some(4.0), over(2), [None; 4])
+    );
+    assert_eq!(
+        given(&two, &[(CB, 1.0), (H1h30, -4.0)]),
+        (Some(-1.5), Some(5.0), over(2), [None; 4])
+    );
+    assert_eq!(
+        given(&[CH, CB], &[(CH, 2.0), (CB, 4.0)]),
+        (Some(3.0), Some(2.0), over(2), [Some(3.0), None, None, None])
+    );
+    let four = [H9, H6, H3, H12];
+    let rates = [(H9, 1.0), (H6, 2.0), (H3, 3.0), (H12, 6.0)];
+    assert_eq!(
+        given(&four, &rates),
+        (Some(3.0), Some(5.0), over(4), [None, Some(3.0), None, None])
+    );
+    // The 45° stops are no Vertical.
+    let six = [CH, CB, H1h30, H4h30, H7h30, H10h30];
+    let rates = six.map(|p| (p, if p.is_horizontal() { 6.0 } else { 0.0 }));
+    assert_eq!(
+        given(&six, &rates),
+        (Some(2.0), Some(6.0), over(6), [Some(6.0), None, None, None])
+    );
+    // The ten: Vertical is of the four, the 45° stops staying out of it.
+    let rates = Position::TEN.map(|p| (p, if p.is_poise_only() { 9.0 } else { 1.0 }));
+    let (x, _, _, groups) = given(&Position::TEN, &rates);
+    assert_eq!(x, Some(4.2));
+    assert_eq!(groups, [Some(1.0), Some(1.0), Some(0.0), Some(0.0)]);
+    // One position has its row and nothing over it.
+    assert_eq!(
+        given(&[CB], &[(CB, 3.0)]),
+        (None, None, LARGEST_DIFFERENCE.into(), [None; 4])
+    );
+}
+
+/// DV and DH, like the means, need every position of theirs in the list:
+/// 3 Down and 6 Down give no DV, though both are vertical.
+#[test]
+fn a_list_without_its_whole_group_gives_no_dv_or_dh() {
+    use Position::*;
+    let spreads = |list: &[Position]| {
+        let (_, r, a, b, s, e) = read_at(None, 0.0, Some(280.0));
+        let at = |(i, &p): (usize, &Position)| (p, r.map(|r| r + i as f64), a, b, s, e);
+        let figures: Vec<_> = list.iter().enumerate().map(at).collect();
+        let ix = positions_figures(&figures, list, list).ix;
+        (ix.d_rate, ix.dv_rate, ix.dh_rate)
+    };
+    assert_eq!(spreads(&[H9, H12]), (Some(1.0), None, None));
+    assert_eq!(spreads(&[CH, H12]), (Some(1.0), None, None));
+    assert_eq!(spreads(&[H9, H6, H3, H12]).1, Some(3.0));
+    assert_eq!(spreads(&[CH, CB]).2, Some(1.0));
+}
+
+/// A position read again counts once, as the mean of its readings, and
+/// one the test wasn't of counts nowhere (#3727).
+#[test]
+fn a_position_counts_once_and_only_where_picked() {
+    use Position::*;
+    let rates = [(CB, 2.0), (CB, 4.0), (H1h30, -1.0), (H12, 50.0)];
+    let (x, d, label, _) = given(&[CB, H1h30], &rates);
+    assert_eq!((x, d), (Some(1.0), Some(4.0)));
+    assert_eq!(label, "Largest Difference over 2 stops");
+}
+
+/// The positions a kept test was of: the stops it kept, else the six, or
+/// the ten in the test's order where a 45° stop was read.
+#[test]
+fn a_kept_tests_positions_are_its_stops_or_the_six_or_ten() {
+    use Position::*;
+    let picked = [Stop::from(H1h30), Stop::from(CB)];
+    assert_eq!(kept_list(&picked, &[CB]), [H1h30, CB]);
+    assert_eq!(kept_list(&[], &[CB, H12]), Position::ALL);
+    let ten = [CH, CB, H9, H7h30, H6, H4h30, H3, H1h30, H12, H10h30];
+    assert_eq!(kept_list(&[], &[CB, H1h30]), ten);
 }
 
 /// A list's Average needs two stops read, as its largest difference

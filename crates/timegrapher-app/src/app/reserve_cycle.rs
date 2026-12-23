@@ -37,8 +37,19 @@ const POSITIONS_RUNNING_HINT: &str = "Where the watch runs down. Stop Test to ch
 pub(super) fn couldnt_turn(why: &str) -> String {
     // One full stop, whether or not the reason ends in one (Hugh 183).
     let why = why.trim_end_matches('.');
-    format!("The stand couldn't turn the watch: {why}.")
+    format!("{COULDNT_TURN}: {why}.")
 }
+
+/// The same alone in a message, no test's or plan's stop above it: the
+/// outcome is the first line, all the status bar shows.
+pub(super) fn turn_failed(why: &str) -> String {
+    let why = why.trim_end_matches('.');
+    let mut c = why.chars();
+    let first: String = c.next().into_iter().flat_map(char::to_uppercase).collect();
+    format!("{COULDNT_TURN}\n{first}{}.", c.as_str())
+}
+
+const COULDNT_TURN: &str = "The stand couldn't turn the watch";
 
 /// Why the test `name` stopped with nothing kept: its stand failed
 /// before a position was measured whole. "Before it began" only where

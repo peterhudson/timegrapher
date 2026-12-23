@@ -259,6 +259,11 @@ the first and how many more ("12 s of Beats +1").
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
 | **First 12 s Left Out** | Noise before the watch was heard is left out of a whole take's reading. | Nothing. |
 
+On a stopped or opened take, a card may show **21600 bph Heard** where its
+figure would be: the beats there are another watch's, at a beat rate
+other than the take's. To read that watch, set the beat rate to its own in
+the opened take. [M6](m6-averaging-windows-and-cuts.md) says what is left out.
+
 ### Listening
 
 In the first 10 s after Listen starts, and after a break, the timing
