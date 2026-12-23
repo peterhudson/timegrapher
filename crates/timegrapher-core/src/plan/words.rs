@@ -7,7 +7,6 @@ use super::until::{self, Fall, Judged, Steadiness, Until};
 use super::{Plan, Read, RowState, Run, RunDownPositions, Step, Wind};
 use crate::position_names::PositionNames;
 use crate::session::Position;
-use crate::stand::turn::Unready;
 use crate::take_length::length_text;
 
 /// The pane's line before a plan starts, under its title.
@@ -26,43 +25,23 @@ pub const NEEDS_WATCH: &str =
 pub const AFTER_RUN_DOWN: &str =
     "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";
 
+/// A step after a Cycle until it stops, on its plan's card and in the
+/// Test Plan pane.
+const NEVER_STARTS: &str = "Never starts: the plan ends when the watch stops";
+
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
 
 /// Start Plan's hover, greyed, on a station whose stand isn't set up yet
-/// (#3107).
+/// ([`crate::stand::turn::Turner::unready`], #3107).
 pub const STAND_NOT_SET_UP: &str =
     "A plan turns the watch: set up this station's stand first, in Settings > Stations";
 
-/// Start Plan's hover, greyed, on a station whose stand was set up by
-/// Teach (#3107): a test doesn't turn to taught positions yet (guide
-/// chapter 3c; Walter 199).
-pub const STAND_TAUGHT: &str =
-    "A plan turns the watch: a taught stand doesn't turn the watch in a test yet";
-
-/// Start Plan's hover, greyed, for a station's stand that can't turn
-/// the watch in a test, as
-/// [`crate::stand::turn::Turner::unready`] says why.
-pub fn unready_hover(why: Unready) -> &'static str {
-    match why {
-        Unready::NotSetUp => STAND_NOT_SET_UP,
-        Unready::Taught => STAND_TAUGHT,
-    }
-}
-
 /// The status bar's line when a position picked on the Current Position
-/// card isn't turned to by the station's stand, as
-/// [`crate::stand::turn::Turner::unready`] says why (Hugh 195 on #3237).
-pub fn card_unready(why: Unready) -> &'static str {
-    match why {
-        Unready::NotSetUp => {
-            "The stand didn't turn the watch: set it up first, in Settings > Stations"
-        }
-        Unready::Taught => {
-            "The stand didn't turn the watch: a taught stand doesn't turn to positions yet"
-        }
-    }
-}
+/// card isn't turned to because the station's stand isn't set up yet
+/// ([`crate::stand::turn::Turner::unready`], Hugh 195 on #3237).
+pub const CARD_NOT_SET_UP: &str =
+    "The stand didn't turn the watch: set it up first, in Settings > Stations";
 
 /// The status bar's line when a position picked on the Current Position
 /// card isn't turned to because the station's stand isn't connected
@@ -348,6 +327,9 @@ pub fn run_down_item(
 /// the steps before it last 36 h". `list_n` is how many stops the
 /// Positions Test's list has. None for every other step.
 pub fn holds_line(plan: &Plan, i: usize, list_n: usize) -> Option<String> {
+    if plan.never_starts(i) {
+        return Some(NEVER_STARTS.into());
+    }
     if super::needs_full_wind_before(plan, i) {
         return Some(NEEDS_FULL_WIND.into());
     }
@@ -447,7 +429,7 @@ where
             format!("After step {step}, {hours} h or more after winding")
         }
         RowState::After(n) => format!("After step {n}"),
-        RowState::NeverStarts => "Never starts: the plan ends when the watch stops".into(),
+        RowState::NeverStarts => NEVER_STARTS.into(),
         RowState::Skipped { .. } => format!(
             "Skipped: the verticals had fallen under {}°",
             num(super::POISE_SKIP_UNDER_DEG)

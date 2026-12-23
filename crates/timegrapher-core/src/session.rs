@@ -1851,7 +1851,6 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 /// values `session` gives, for any interface that shows them.
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
-pub(crate) use session_aggregates::and_list;
 pub use session_aggregates::{
     comparison, group_count, group_mean, has_mean, judge_rows_lock, largest_beat_error,
     mean_of_words, mean_se, position_rows, positions_table, sourced, sourced_indices,

@@ -1010,8 +1010,10 @@ impl TimegrapherApp {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         // Nothing to draw until a pick turns it (#3449).
-        let waits =
-            drawn.is_none() && doing == Some(StandDoing::NotKnown) && self.position_not_known();
+        let waits = drawn.is_none()
+            && doing == Some(StandDoing::NotKnown)
+            && self.position_not_known()
+            && self.stand_turns_picks();
         let status = (!waits).then(|| self.stand_pane_status(doing, pose));
         let name = match self.stand_position_lost(doing) {
             true => position_not_known::PICKER,

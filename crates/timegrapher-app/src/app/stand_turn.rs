@@ -40,7 +40,7 @@ use timegrapher_core::stand::bench::Details;
 use timegrapher_core::stand::live::Live;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup;
-use timegrapher_core::stand::turn::{Turner, Unready};
+use timegrapher_core::stand::turn::Turner;
 use timegrapher_core::stop::Stop;
 
 /// Why the stand stops when listening stops under its test.
@@ -757,6 +757,10 @@ pub(crate) struct Motion {
     /// When its last turn arrived, and up to when the sound of the bench
     /// that turns it is taken in ([`Self::hears`]).
     sound: Mutex<(Option<Instant>, Option<Instant>)>,
+    /// Each Set Up's word on whether it sent the stand a move
+    /// ([`super::stand_setup::StandSetup::moved`]), since the watch was
+    /// last known where it is.
+    set_ups: Mutex<Vec<Arc<AtomicBool>>>,
 }
 
 impl Default for Motion {
@@ -768,6 +772,7 @@ impl Default for Motion {
             to: Mutex::new(None),
             live: Live::default(),
             sound: Mutex::default(),
+            set_ups: Mutex::default(),
         }
     }
 }
@@ -807,6 +812,31 @@ impl Motion {
 
     pub(crate) fn set_lost(&self, lost: bool) {
         self.lost.store(lost, Ordering::Relaxed);
+        if !lost {
+            self.placed_by_hand();
+        }
+    }
+
+    /// Set Up opens on the stand, and says in `moved` once it sent it a
+    /// move.
+    pub(super) fn set_up_opens(&self, moved: &Arc<AtomicBool>) {
+        self.set_ups().push(Arc::clone(moved));
+    }
+
+    /// Whether Set Up moved the stand since the watch was last known where
+    /// it is (#3657).
+    pub(super) fn set_up_moved(&self) -> bool {
+        self.set_ups().iter().any(|m| m.load(Ordering::Relaxed))
+    }
+
+    /// The person says where the watch is, so what Set Up did before
+    /// doesn't matter.
+    pub(super) fn placed_by_hand(&self) {
+        self.set_ups().clear();
+    }
+
+    fn set_ups(&self) -> std::sync::MutexGuard<'_, Vec<Arc<AtomicBool>>> {
+        self.set_ups.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// How many turns have ended since the app started.
@@ -880,11 +910,11 @@ pub(super) enum Cycled {
     Stopped(String),
 }
 
-/// Why stand `id` can't turn the watch in a test, from the stands'
+/// Whether stand `id` can't turn the watch in a test, from the stands'
 /// settings, by the check [`TestStand::open`]'s [`Turner::open`] makes
 /// ([`Turner::unready`]). On a test thread whose stands are the test's
 /// own, [`tests::UNREADY`] says.
-pub(super) fn unready(id: &StandId) -> Option<Unready> {
+pub(super) fn unready(id: &StandId) -> bool {
     #[cfg(test)]
     if tests::OPENER.with(|o| o.borrow().is_some()) {
         return tests::UNREADY.with(std::cell::Cell::get);

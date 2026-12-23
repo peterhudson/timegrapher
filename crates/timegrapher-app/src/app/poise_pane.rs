@@ -1348,9 +1348,11 @@ fn plot_waves(
         plot_wave(painter, area, (x, y), f, (pal, hollow, named));
         if let Some((my, name)) = mean {
             // Above the line at the slowest hour, where the wave is below
-            // it (Hugh, #1499).
+            // it (Hugh, #1499), and between the plot's ends, clear of the
+            // rates' numbers (#2986).
+            let up = painter.clip_rect().y_range();
             backed(
-                painter,
+                &painter.with_clip_rect(egui::Rect::from_x_y_ranges(area.x_range(), up)),
                 egui::pos2(x(f.slowest().0), my - 3.0),
                 egui::Align2::CENTER_BOTTOM,
                 name,
@@ -2162,6 +2164,63 @@ mod tests {
                 "both ends and the fastest at {size:?}: {shapes:?}"
             );
         }
+    }
+
+    /// Wherever round the plot a test is fastest, the fastest hour's name
+    /// and each Average's keep off the rate axis's "s/d" and numbers
+    /// (#2974, #2986): one test, and two whose rates sit far apart.
+    #[test]
+    fn the_plots_names_keep_off_the_rate_axis() {
+        let round = |mean: f64, fastest: f64, amp: f64| {
+            let mut stops = eight_stops();
+            for r in &mut stops {
+                let deg = r.position.top_deg().expect("upright");
+                r.measurement.rate_s_per_day =
+                    Some(mean + 6.0 * (deg - fastest).to_radians().cos());
+                r.measurement.amplitude_deg = Some(amp);
+            }
+            stops
+        };
+        let (mut fastest_seen, mut averages_seen) = (0, 0);
+        for fastest in [
+            0.0, 5.0, 10.0, 90.0, 170.0, 175.0, 180.0, 185.0, 190.0, 270.0, 350.0, 355.0,
+        ] {
+            let this = round(-1.9, fastest, 290.0);
+            let other = poise_compare::Other {
+                readings: round(-32.8, fastest, 170.0),
+                wind_h: None,
+                marked: None,
+            };
+            let two = poise_compare::compared(&this, (None, None), Some(other)).expect("compared");
+            for compared in [None, Some(&two)] {
+                let texts = case_texts(&Case {
+                    compared,
+                    ..Case::new([true; 3], Some(&this))
+                });
+                let axis: Vec<_> = texts
+                    .iter()
+                    .filter(|(t, _)| t == "s/d" || t.replace('−', "-").parse::<f64>().is_ok())
+                    .collect();
+                assert!(axis.len() > 3, "{texts:?}");
+                for (name, at) in &texts {
+                    if name.starts_with("Fastest ") {
+                        fastest_seen += 1;
+                    } else if name.starts_with("Average ") {
+                        averages_seen += 1;
+                    } else {
+                        continue;
+                    }
+                    for (t, r) in &axis {
+                        assert!(
+                            !at.intersects(*r),
+                            "{name} on {t}, fastest at {fastest}: {at:?} {r:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(fastest_seen >= 12, "{fastest_seen}");
+        assert!(averages_seen >= 36, "{averages_seen}");
     }
 
     /// In Hour Down the plot's axis names each hour alone, "7:30", under

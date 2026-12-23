@@ -20,10 +20,9 @@ pub(crate) type Opener = Arc<dyn Fn() -> Result<Box<dyn Drive>, String> + Send +
 thread_local! {
     pub(crate) static OPENER: std::cell::RefCell<Option<Opener>> =
         const { std::cell::RefCell::new(None) };
-    /// While [`OPENER`] is set, why the stand can't turn the watch, as
-    /// core's settings would say ([`super::unready`]): none, set up.
-    pub(crate) static UNREADY: std::cell::Cell<Option<Unready>> =
-        const { std::cell::Cell::new(None) };
+    /// While [`OPENER`] is set, whether the stand can't turn the watch, as
+    /// core's settings would say ([`super::unready`]).
+    pub(crate) static UNREADY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Stands opened on this thread are `fake`s noting to `log`.
@@ -1387,7 +1386,7 @@ fn a_visit_left_out_at_its_first_read_is_not_read_again() {
 
 /// A bench whose stand, known to be at Crown Left, turns as `open` says;
 /// its input held opening until [`begun`].
-fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
+pub(in crate::app) fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
     let log = Log::default();
     open(&log);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -1401,7 +1400,7 @@ fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
 }
 
 /// Start Test on [`ready`]'s bench, its input opened.
-fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
+pub(in crate::app) fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
     use crate::app::recording::opening::HOLD_OPEN;
     let dir = std::env::temp_dir().join(format!("otg-stand-ready-{tag}-{}", std::process::id()));
     HOLD_OPEN.with(|h| h.set(true));
@@ -1521,13 +1520,21 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    for kind in [NewTake::Positions, NewTake::PowerReserve] {
-        for under_way in [false, true] {
+    // In one position too, where the stand turns nothing (#3667); Start
+    // Test waits there for a pick's turn.
+    let (six, stays) = (RunDownPositions::CycleSix, RunDownPositions::Current);
+    for (kind, positions, picks) in [
+        (NewTake::Positions, &six, &[false, true][..]),
+        (NewTake::PowerReserve, &six, &[false, true]),
+        (NewTake::PowerReserve, &stays, &[false]),
+        (NewTake::Complication, &stays, &[false]),
+    ] {
+        for &under_way in picks {
             let release = Arc::new(AtomicBool::new(false));
             let (mut app, _log) = ready(kind, |l| {
                 open_fakes_holding(l, Position::CrownUp.core(), &release);
             });
-            app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+            app.bench.test.reserve_positions = positions.clone();
             picked(&mut app);
             if under_way {
                 app.pick_position(Position::CrownUp);
@@ -1541,7 +1548,11 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
             app.pause();
             app.new_session();
             let at = app.shown_position();
-            assert_eq!(at, Position::CrownDown, "{kind:?}, {under_way}");
+            assert_eq!(
+                at,
+                Position::CrownDown,
+                "{kind:?}, {positions:?}, {under_way}"
+            );
         }
     }
 }

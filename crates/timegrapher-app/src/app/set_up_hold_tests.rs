@@ -736,13 +736,12 @@ fn a_stand_that_cant_turn_back_stops_what_listens() {
 #[test]
 fn a_stand_never_set_up_stops_what_listens_only_once_set_up_moved_it() {
     use timegrapher_core::plan::words;
-    use timegrapher_core::stand::turn::Unready;
     let why = "the stand isn't set up yet";
     for kind in IN_ONE {
         for moved in [false, true] {
             OPENER.with(|o| *o.borrow_mut() = Some(Arc::new(move || Err(why.into()))));
             let (mut app, _gone) = kind.listens(&format!("never-set-up-{moved}"));
-            UNREADY.with(|u| u.set(Some(Unready::NotSetUp)));
+            UNREADY.with(|u| u.set(true));
             let ctx = egui::Context::default();
             set_up_opened(&mut app, &ctx);
             let s = app.stands.setup.take().unwrap();
@@ -753,9 +752,9 @@ fn a_stand_never_set_up_stops_what_listens_only_once_set_up_moved_it() {
             let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
             match moved {
                 true => assert!(said.contains(why), "{kind:?}: {said}"),
-                false => assert_eq!(said, words::card_unready(Unready::NotSetUp), "{kind:?}"),
+                false => assert_eq!(said, words::CARD_NOT_SET_UP, "{kind:?}"),
             }
-            UNREADY.with(|u| u.set(None));
+            UNREADY.with(|u| u.set(false));
             OPENER.with(|o| *o.borrow_mut() = None);
         }
     }
