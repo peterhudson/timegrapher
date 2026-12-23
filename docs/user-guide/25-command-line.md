@@ -51,15 +51,16 @@ gives one command's options. `timegrapher --version` gives the version.
 | Command | What it does | When you'd use it |
 | --- | --- | --- |
 | `stand list` | Lists the stand controllers plugged in. Opens none. | To find the name for `--controller`. |
-| `stand read` | Each servo's angle, limits, voltage, temperature and faults. `--every 500 --for 60` reads every 500 ms for 60 s. | When a stand misbehaves, or to log it. |
+| `stand read` | Each servo's count, voltage, temperature and faults, and its angle once the stand is set up. `--every 500 --for 60` reads every 500 ms for 60 s. | When a stand misbehaves, or to log it. |
 | `stand move "6 down"` | Turns a stand already set up to a position, or to `--tilt` and `--rotation` angles. | To turn the watch from a script. |
-| `stand jog --id 1 5` | Turns one servo by degrees; a minus sign goes the other way. | To move a stand not yet set up, or bring one back between its limits. |
+| `stand jog --id 1 5` | Turns one servo by degrees; a minus sign goes the other way. At most 15° at a time on a stand not yet set up. | To move a stand not yet set up, or bring one back between its limits. |
 | `stand wiggle --id 2` | Turns one servo 5° and back. | To see which stand or servo it is. |
 | `stand release` | Switches the servos' torque off. | After a command was interrupted. |
-| `stand set-bus-id 1 2` | Gives the servo on ID 1 the ID 2, kept through power off. | Once, when building a stand: new servos all come as ID 1. |
+| `stand set-bus-id 1 2` | Gives the servo on ID 1 the ID 2, kept through power off. | Once, when building a stand ([chapter 3d](03d-diy-reference-stand.md)): new servos all come as ID 1, so connect them one at a time. |
 
 Only `move`, `jog` and `wiggle` move anything, and each ends with the
-torque off. A move past a limit is refused before anything turns.
+torque off. On a stand set up, `move` refuses a target past a limit before
+anything turns; `jog` turns as far as the limit and stops there.
 
 **Watches, calibres and the rest**
 
