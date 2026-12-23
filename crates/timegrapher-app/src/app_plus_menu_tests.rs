@@ -306,11 +306,28 @@ fn a_take_picked_opens_or_shows_its_tab() {
     app.take_picked(TakePick::Take(recording));
     assert_eq!((app.bench_count(), app.shown_at), (3, 1));
 
+    // Station 2, on show, listens: only the page shows, and its watch,
+    // its take and the Watches folder stay as they were (#3489).
+    let bench = |app: &TimegrapherApp| {
+        let (v, s) = (&app.watches_view, &app.bench.session);
+        let filed = match &app.library {
+            Ok(Some(l)) => l.watches.iter().map(|w| w.takes.len()).sum::<usize>(),
+            _ => unreachable!(),
+        };
+        (
+            (v.watch_open.clone(), v.unsorted_open, app.shown_at, filed),
+            (s.saved_to().map(Path::to_path_buf), app.running()),
+            app.save_metadata().watch,
+        )
+    };
+    let was = bench(&app);
     app.take_picked(TakePick::Watch(alpha.clone()));
     assert_eq!(app.watches_view.view, View::Watches);
-    assert_eq!(app.watches_view.watch_open.as_deref(), Some(alpha.as_str()));
+    let page = |app: &TimegrapherApp| app.watches_view.shown();
+    assert_eq!(page(&app), watches_view::Picked::watch(alpha));
     app.take_picked(TakePick::Watch(String::new()));
-    assert!(app.watches_view.unsorted_open && app.watches_view.watch_open.is_none());
+    assert_eq!(page(&app), watches_view::Picked::UNSORTED);
+    assert_eq!(bench(&app), was);
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
 }
