@@ -230,6 +230,69 @@ fn the_position_kept_from_before_is_named_nowhere() {
     );
 }
 
+/// The take at `at` opened in an app of its own.
+fn opened(at: &std::path::Path) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(at);
+    let began = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
+    app
+}
+
+/// The recording left by a crash, before any pick, is opened masked from
+/// end to end and in no position, and a save writes none (Felix 80 on
+/// #3605). After a pick it opens in that position.
+#[test]
+fn a_take_cut_off_before_any_pick_opens_in_no_position() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut b = Heard::from(idle(), "cut-off");
+    b.hears(32.0);
+    let copied = |b: &Heard, to: &str| {
+        let (from, to) = (
+            b.app.bench.session.recorder.as_ref().unwrap().dir(),
+            b.dir.join(to),
+        );
+        std::fs::create_dir_all(&to).unwrap();
+        for f in std::fs::read_dir(from).unwrap().flatten() {
+            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+        }
+        to
+    };
+    let left = copied(&b, "left");
+    assert!(!left.join("session.toml").exists());
+    let mut again = opened(&left);
+    let end = again.heard_now().unwrap();
+    let masked = again.bench.take.masked.clone();
+    assert!(masked.len() == 1 && masked[0].0 == 0.0, "{masked:?}");
+    assert!((masked[0].1 - end).abs() < 0.1, "{masked:?} of {end}");
+    assert_eq!(waits(&again).as_deref(), Some("Masked"));
+    let texts = card_texts(&mut again);
+    assert!(!names_any(&texts), "{texts:?}");
+    let opened_with = again.bench.take.opened_masks.as_ref();
+    assert_eq!(
+        opened_with,
+        Some(&masked),
+        "nothing of the person's to save"
+    );
+    again.save_marks();
+    let m = read_manifest(&left).unwrap().expect("saved").0;
+    let kept: Vec<_> = (m.recordings.iter())
+        .map(|e| (e.position.as_deref(), e.masked.clone()))
+        .collect();
+    assert_eq!(kept, [(None, vec![[0.0, masked[0].1]])]);
+    b.app.pick_position(Position::CrownDown);
+    b.arrives();
+    b.hears(30.0);
+    let picked = opened(&copied(&b, "picked"));
+    assert_eq!(picked.shown_position(), Position::CrownDown);
+    assert!(picked.bench.take.masked.is_empty());
+}
+
 /// Stopped and saved before any pick: kept with no position named and
 /// all of it masked. Listen then carries the take on, still masked.
 #[test]
@@ -250,14 +313,7 @@ fn a_take_saved_before_any_pick_names_no_position() {
     assert!(b.app.can_resume(), "the same take carries on");
     assert!(log.lock().unwrap().is_empty());
     // Opened again: all of it still masked, and no figure read.
-    let mut again = TimegrapherApp::with_devices(Vec::new(), None);
-    again.start_batch(&at);
-    let began = std::time::Instant::now();
-    while again.bench.recording.batch.is_some() && began.elapsed().as_secs() < 300 {
-        again.poll();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(again.bench.recording.live.is_some(), "{:?}", again.message);
+    let mut again = opened(&at);
     assert_eq!(again.bench.take.masked, [(0.0, now)]);
     assert_eq!(waits(&again).as_deref(), Some("Masked"));
     let texts = card_texts(&mut again);

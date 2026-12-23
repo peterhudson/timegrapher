@@ -730,12 +730,15 @@ impl TimegrapherApp {
             }
         }
         let mut m = self.manifest_header();
-        m.recordings = self
-            .opened_entries()
-            .into_iter()
-            .map(|(start_s, end_s, code)| RecordingEntry {
+        let named = (self.opened_entries().into_iter()).map(|(a, b, code)| (a, b, Some(code)));
+        // In no position anybody knew, it is listed all the same, so its
+        // masks are kept (#3449).
+        let unplaced = self.bench.session.unplaced().then_some((None, None, None));
+        m.recordings = named
+            .chain(unplaced)
+            .map(|(start_s, end_s, position)| RecordingEntry {
                 file: file.clone(),
-                position: Some(code),
+                position,
                 start_s,
                 end_s,
                 settle_s: Some(0.0),
@@ -1697,6 +1700,13 @@ impl TimegrapherApp {
         self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();
         if let Some(r) = timegrapher_core::recorder::recorded_setup(path) {
+            // Cut off before its stand turned anywhere: masked whole, as it
+            // was when it was heard, a mask only a save writes (#3449).
+            let whole = timegrapher_core::take_length::of_files(files);
+            if let Some(end) = whole.filter(|_| r.unplaced()) {
+                self.put_masked(vec![(0.0, end)]);
+                self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+            }
             return self.put_recorded(r, path);
         }
         self.set_watch_setup(WatchSetup::default());

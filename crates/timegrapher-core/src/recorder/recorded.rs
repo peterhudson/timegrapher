@@ -112,6 +112,12 @@ impl PartialEq for Code<'_> {
 }
 
 impl RecordedSetup {
+    /// Whether nobody ever knew the position it was heard in: written
+    /// empty, and the watch never moved (#3449).
+    pub fn unplaced(&self) -> bool {
+        self.moves.is_empty() && self.first_position.as_deref() == Some("")
+    }
+
     /// The take's positions as the entries the app's saved session file
     /// would have listed (#2397): [`saved_ranges`], started in `first`,
     /// settling `settle_s` after each noted move, in a sound `length_s`
@@ -410,6 +416,15 @@ mod tests {
             .map(|e| (e.position.as_deref(), e.start_s))
             .collect();
         assert_eq!(named, [(Some("CU"), Some(29.0))]);
+        assert!(!got.unplaced(), "moved somewhere known");
+        let of = |first: Option<&str>| RecordedSetup {
+            first_position: first.map(String::from),
+            moves: Vec::new(),
+            ..got.clone()
+        };
+        assert!(of(Some("")).unplaced());
+        assert!(!of(Some("DU")).unplaced());
+        assert!(!of(None).unplaced(), "an older file, which never says");
         let _ = fs::remove_dir_all(&d);
     }
 
