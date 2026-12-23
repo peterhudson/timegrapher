@@ -378,11 +378,12 @@ impl std::fmt::Display for NoReading {
                 "{file}: a settle_s of {settle_s} s leaves nothing of its {length_s:.0} s \
                  stretch to read; give it a shorter settle_s"
             ),
-            // Rounded down, so 9.96 s never reads as the 10 s it misses.
+            // Rounded down, so 9.96 s never reads as the 10 s it misses, to
+            // the microsecond `holds_reading` asks for.
             NoReading::Short { measured_s, .. } => write!(
                 f,
                 "{} measured after settling, {} needed",
-                crate::figure_text::duration_text((measured_s * 10.0).floor() / 10.0),
+                crate::figure_text::duration_text(((measured_s + 1e-6) * 10.0).floor() / 10.0),
                 crate::figure_text::duration_text(session::POSITION_MIN_S)
             ),
             NoReading::Slipped(why) => write!(f, "{}", why.text()),

@@ -144,3 +144,19 @@ fn a_recording_of_its_own_is_read_short() {
     let (each, _) = read("alone", vec![stop("6H", (40.0, 65.0), &[])]);
     assert!(each[0].is_ok(), "{each:?}");
 }
+
+/// 9.9 s of seconds taken from a session file are a hair under 9.9, and
+/// say 9.9 s, not 9.8 s (Norm 263 on #3606).
+#[test]
+fn a_short_stop_says_its_seconds_as_the_file_gives_them() {
+    let measured_s = 244.2 - 229.3 - 5.0;
+    assert!(measured_s < 9.9);
+    let why = timegrapher_core::take::NoReading::Short {
+        measured_s,
+        length_s: 14.9,
+    };
+    assert_eq!(
+        why.to_string(),
+        "9.9 s measured after settling, 10 s needed"
+    );
+}

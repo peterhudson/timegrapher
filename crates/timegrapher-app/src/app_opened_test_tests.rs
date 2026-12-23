@@ -202,3 +202,35 @@ fn a_rate_heard_instead_is_asked_of_each_visit_that_is_read() {
     heard("(CU, 3H)", 18_000);
     heard("7:30", 21_600);
 }
+
+/// A cycled run's table, one entry to `session`, isn't asked for the rate
+/// heard instead (#3440; Vernon 415 on #3606).
+#[test]
+fn a_cycled_run_is_not_asked_for_the_rate_heard() {
+    use timegrapher_core::power_reserve::cycle::Cycle;
+    let stops = [
+        ("DU", 28_800),
+        ("DU", 28_800),
+        ("DD", 21_600),
+        ("DD", 21_600),
+    ];
+    let dir = take("cycled", &stops, false);
+    std::fs::write(
+        dir.join(MANIFEST),
+        "bph = 28800\nlift = 52.0\nlift_known = true\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n",
+    )
+    .unwrap();
+    let mut t = reserve::finished_run(1);
+    let mut c = Cycle::start(&[P::CH, P::CB], 10.0, 40.0, 0.0).unwrap();
+    c.turned(48.0, 50.0);
+    let mut r = t.results.take().unwrap();
+    c.keep(&mut r);
+    timegrapher_core::power_reserve::write(&dir, &r).unwrap();
+    let app = reopened(&dir);
+    assert!(app.reserve_visits().is_some(), "visits");
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let said = format!("{t:?}");
+    assert!(t.six.0.len() == 2, "{said}");
+    assert!(!said.contains("21600"), "{said}");
+}
