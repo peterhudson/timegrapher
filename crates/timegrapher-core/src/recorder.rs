@@ -704,8 +704,12 @@ impl Recorder {
     }
 
     /// Nobody knows where the watch is from `audio_s` on, until the next
-    /// move: noted as one to no position (#3658).
+    /// move: noted as one to no position (#3658). From its start, it never
+    /// began in the one it was started in.
     pub fn not_known_from(&mut self, audio_s: f64) -> io::Result<()> {
+        if audio_s <= 0.0 {
+            return self.never_moved(0.0, "");
+        }
         self.notes.push(Note {
             audio_s,
             utc: utc(SystemTime::now()),

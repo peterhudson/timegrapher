@@ -511,6 +511,8 @@ mod tests {
         r.never_moved(0.0, "CU").unwrap();
         let got = recorded_setup(r.dir()).unwrap();
         assert_eq!(got.first_position.as_deref(), Some("CU"), "from the start");
+        r.not_known_from(0.0).unwrap();
+        assert!(recorded_setup(r.dir()).unwrap().unplaced(), "never in one");
         assert!(got.moves.is_empty());
         drop(r);
         let _ = fs::remove_dir_all(&parent);

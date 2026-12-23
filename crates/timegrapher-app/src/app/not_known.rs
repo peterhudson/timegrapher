@@ -147,7 +147,7 @@ impl TimegrapherApp {
             open: true,
         });
         // Its own file says so at once, for a take a crash cuts off.
-        let at = self.bench.session.audio_of(from).filter(|&at| at > 0.0);
+        let at = self.bench.session.audio_of(from);
         let r = self.bench.session.recorder.as_mut();
         if let Some(Err(e)) = at.zip(r).map(|(at, r)| r.not_known_from(at)) {
             self.session_write_failed(&e);

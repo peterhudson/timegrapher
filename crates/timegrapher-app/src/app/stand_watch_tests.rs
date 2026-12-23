@@ -211,9 +211,13 @@ fn a_stand_knocked_while_nothing_listens_is_not_known_from_before() {
     b.hears(0.2);
     reads(Ok(false));
     later(&mut b.app);
-    b.hears(20.0);
+    b.hears(60.0);
     assert_eq!(b.app.masked_drawn(), [(0.0, b.now())]);
     assert!(b.app.never_placed(), "in no position");
+    // Cut off there, its file named the card's position as it started.
+    let mut left = opened(&b.cut_off("left"));
+    assert_eq!(waits(&left).as_deref(), Some("Masked"));
+    assert!(!names_any(&card_texts(&mut left)));
 
     reads(Ok(true));
     let (mut b, _log) = held(Position::DialDown, "paused");
