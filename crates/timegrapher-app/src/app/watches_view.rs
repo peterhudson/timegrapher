@@ -108,6 +108,12 @@ impl Picked {
         watch: None,
         unsorted: true,
     };
+
+    /// No watch, nor Unsorted Takes: a recording opened where it is.
+    pub(super) const NOTHING: Picked = Picked {
+        watch: None,
+        unsorted: false,
+    };
 }
 
 impl WatchesView {
@@ -139,7 +145,13 @@ impl WatchesView {
         p.watch == self.watch_open && p.unsorted == self.unsorted_open
     }
 
-    /// Pick `p` again.
+    /// Pick `p` for the Bench: every pick ends the page looked at.
+    pub(super) fn pick(&mut self, p: Picked) {
+        self.looking_at = None;
+        self.pick_again(p);
+    }
+
+    /// Pick `p` again, as benches are swapped.
     pub(super) fn pick_again(&mut self, p: Picked) {
         self.watch_open = p.watch;
         self.unsorted_open = p.unsorted;
