@@ -357,6 +357,22 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
     assert!(slipped < held, "{slipped} s of {held} s");
 }
 
+/// Distributions reads the run again once a visit is left out, before
+/// the next one begins: until then it would show the slipped visit's
+/// readings (Vernon 415 on #3523).
+#[test]
+fn a_visit_left_out_is_read_again_for_distributions() {
+    let mut b = run("key", cycle(HOURS), &[], 28);
+    b.app.stop_plan_at(T0 + 600.0);
+    stopped(&mut b);
+    let held = b.app.dist_key();
+    assert!(b.app.dist_key() == held, "nothing changed");
+    let results = b.app.bench.test.reserve.as_mut().unwrap().results.as_mut();
+    let visits = &mut results.unwrap().cycle.as_mut().unwrap().visits;
+    visits[0].left_out = Some(LeftOut::Moved);
+    assert!(b.app.dist_key() != held, "the visit was left out");
+}
+
 /// Stopped while the stand, back from Set Up, still asks whether it
 /// matches its drawing: its thread ends with the visit's end read never
 /// made, which counts as a stand that couldn't be read (Norm 262, point 3).

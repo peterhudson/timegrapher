@@ -383,7 +383,7 @@ impl TimegrapherApp {
 
     /// What the pane's readings are read for: the take's revision, the
     /// position on show and Average Over.
-    fn dist_key(&self) -> DistKey {
+    pub(super) fn dist_key(&self) -> DistKey {
         DistKey {
             rev: self.bench.take.rev,
             position: self.bench.take.position,
