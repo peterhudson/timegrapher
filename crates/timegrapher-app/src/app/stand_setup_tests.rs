@@ -561,6 +561,7 @@ fn the_e_stop_reaches_the_controller_set_up_opens() {
     s.e_stop();
     idle(&mut s);
     assert_eq!((s.servos, s.fault.clone()), (Some([1, 2]), None));
+    assert!(!s.moved.load(Ordering::Relaxed), "nothing sent yet");
     s.ask(Ask::Show(1), Busy::Showing(1));
     idle(&mut s);
     let why = s.fault.clone().unwrap_or_default();
@@ -568,6 +569,7 @@ fn the_e_stop_reaches_the_controller_set_up_opens() {
     s.move_again(0);
     idle(&mut s);
     assert_eq!(s.fault, None, "it moves again");
+    assert!(s.moved.load(Ordering::Relaxed), "the app is told it moved");
 }
 
 /// A click that starts a move, taken in the same frame as Esc (a slow
