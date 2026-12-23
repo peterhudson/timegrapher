@@ -2159,14 +2159,7 @@ fn table_grid(
                         );
                     }
                     None => {
-                        let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
-                        let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
-                        let free = t.free.as_ref().map(|m| Unread::of(m, &label, short));
-                        let label = kind.shown_row(&label, names);
-                        match free {
-                            Some(u) => free_pending_row(ui, (label, &c), u),
-                            None => pending_row(ui, (label, &c, dur, short), status.take(), live),
-                        }
+                        unread_row(ui, (t, kind, p), (&c, dur), (status.take(), live));
                     }
                 }
                 ui.end_row();
@@ -2272,6 +2265,33 @@ fn table_slots_over(
         .filter(|&i| !order.iter().any(|&p| row_of(p) == Some(i)))
         .map(|i| (Some(i), None));
     slotted.chain(others).collect()
+}
+
+/// The row of position `p` in table `t` with no reading: why it has none,
+/// or what the test does in it now (`status`, `live`).
+fn unread_row(
+    ui: &mut egui::Ui,
+    (t, kind, p): (&Table, Kind, Option<Position>),
+    (c, dur): (&Cols, bool),
+    (status, live): (Option<String>, Option<&FreeCell>),
+) {
+    let names = crate::app::position::names(ui.ctx());
+    let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
+    let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
+    let marks = t.free.as_ref();
+    let ended = marks
+        .filter(|_| kind != Kind::Poise && short.is_none())
+        .and_then(|m| {
+            let (a, b) = m.ended_in(kind, &label)?;
+            Some((a, b, m.settle_s))
+        });
+    let free = (marks.filter(|_| kind == Kind::Poise)).map(|m| Unread::of(m, &label, short));
+    let label = kind.shown_row(&label, names);
+    match (free, ended) {
+        (Some(u), _) => free_pending_row(ui, (label, c), u),
+        (None, Some(at)) => free_marks::ended_row(ui, (label, c), at),
+        (None, None) => pending_row(ui, (label, c, dur, short), status, live),
+    }
 }
 
 /// A table row with no reading yet: the one being measured, with its
@@ -3074,7 +3094,8 @@ pub struct Table {
     /// With no test on the Bench, a free take's marks: each stop with no
     /// reading says what it has instead, settling, Ended in Settle or Not
     /// marked, and the Duration column shows from the first mark (#2966).
-    /// None for a test and a saved test's results.
+    /// An opened Positions Test's too, for its stops Ended in Settle. None
+    /// for a running test and a saved test's results.
     pub free: Option<FreeMarks>,
 }
 

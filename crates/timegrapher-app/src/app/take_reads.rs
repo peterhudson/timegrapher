@@ -925,8 +925,8 @@ pub(super) fn clipped(
 }
 
 /// Name in an opened take's table `t` the rate a position with no regular
-/// beat was heard at instead, from its sound, as `session` names it
-/// (core `take::name_rate_heard`, #2844).
+/// beat was heard at instead, from the sound of each visit that is read,
+/// as `session` names it (core `take::name_rate_heard`, #2844).
 fn name_rates_heard(
     t: &mut guided::FreeTable,
     sound: (&[PathBuf], &timegrapher_core::analysis::AnalysisConfig),
@@ -937,20 +937,16 @@ fn name_rates_heard(
         return;
     }
     for r in t.six.0.iter_mut().chain(&mut t.upright.0) {
-        let mut own: Vec<[f64; 2]> = (stretches.iter())
+        let mut own: Vec<(f64, f64)> = (stretches.iter())
             .filter(|s| s.0 == r.position)
-            .map(|s| [s.1, s.2])
+            .map(|s| (s.1, s.2))
+            .filter(|&(a, b)| {
+                let held = core_session::settled_s(masked, a, b);
+                core_session::holds_reading(held, core_session::POSITION_MIN_S)
+            })
             .collect();
-        own.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        let (Some(first), Some(last)) = (own.first(), own.last()) else {
-            continue;
-        };
-        let span = (first[0], last[1]);
-        // The other positions between its visits are left out.
-        let mut out: Vec<[f64; 2]> = masked.iter().map(|m| [m.0, m.1]).collect();
-        out.extend(own.windows(2).map(|w| [w[0][1], w[1][0]]));
-        let out = core_session::masked_spans(&out);
-        timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, span, &out);
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
+        timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, &own, masked);
     }
 }
 

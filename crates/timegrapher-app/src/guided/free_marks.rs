@@ -195,28 +195,49 @@ pub(super) fn free_poise_table(
 }
 
 /// The readings of an opened Positions Test's take, from its table `t`, in
-/// the order the test's list has them: the six, or ten where a 45° stop
-/// was measured.
+/// the order the test's list has them: Ten's, which has the six in their
+/// own.
 pub fn opened_readings(t: &FreeTable) -> Vec<Reading> {
-    let order = opened_order(t);
     let read = |p: &Position| {
         let mut all = t.six.0.iter().chain(&t.upright.0);
         all.find(|r| r.position == p.core()).cloned()
     };
-    order.iter().filter_map(read).collect()
+    List::Ten.order().iter().filter_map(read).collect()
 }
 
-/// The list an opened Positions Test's take ran, from the stops marked in it.
-fn opened_order(t: &FreeTable) -> &'static [Position] {
+/// The list an opened Positions Test's take ran, from the stops marked in
+/// it, those that ended in their Settle too.
+fn opened_order(t: &FreeTable, marks: &FreeMarks) -> &'static [Position] {
     let extra = t.extra.iter().filter_map(|e| Position::from_name(e.1));
-    List::holding(extra).order()
+    let ended = marks.ended.iter().filter_map(|e| Position::of_core(e.2));
+    List::holding(extra.chain(ended)).order()
+}
+
+/// A Positions Test table's row for a stop that ended within its Settle,
+/// `at` its hover's times and Settle: This Take's words for it, in its
+/// Rate cell, as this table has no Duration.
+pub(super) fn ended_row(
+    ui: &mut egui::Ui,
+    (label, c): (String, &Cols),
+    (marked_s, ended_s, settle_s): (f64, f64, f64),
+) {
+    let pal = theme::pal(ui);
+    ui.label(RichText::new(label).color(pal.text))
+        .on_hover_text(timegrapher_core::take::ended_in_settle_hover(
+            marked_s, ended_s, settle_s,
+        ));
+    let words = timegrapher_core::take::ended_in_settle_cell();
+    status_cell(ui, (c.rate, c.tight), words, pal.text_secondary);
+    // From Average, Amplitude and Beat Error.
+    super::free_grid::empty_figures(ui);
 }
 
 /// An opened Positions Test's table, built as the test's own was, from its
 /// take read again: step order, From Average, beat errors from the drop
-/// greyed, and each reading's conditions under it (#2348, #2835, #2844).
+/// greyed, each reading's conditions under it, and why a stop has no
+/// reading (#2348, #2835, #2844).
 pub(crate) fn opened_test_table(t: &FreeTable, marks: &FreeMarks) -> Table {
-    let mut shown = table_in(&opened_readings(t), Kind::Positions, opened_order(t));
+    let mut shown = table_in(&opened_readings(t), Kind::Positions, opened_order(t, marks));
     shown.notes.extend(marks.stand_notes.iter().cloned());
     let cells = t.rows.iter().map(|r| (&r.0, r.1, &r.2));
     let extra = t.extra.iter().map(|e| (&e.0, e.2, &e.3));
@@ -224,6 +245,7 @@ pub(crate) fn opened_test_table(t: &FreeTable, marks: &FreeMarks) -> Table {
         .filter(|r| *r.2 == FreeCell::Short)
         .map(|r| (r.0.clone(), r.1))
         .collect();
+    shown.free = Some(marks.clone());
     shown
 }
 

@@ -1547,23 +1547,26 @@ pub fn measure_entry(
     measure_opened(opened, m, e, s)
 }
 
-/// Name in `measurement`, of a test's position `span` read at `bph` with
-/// no regular beat found, the rate its watch was heard at instead
-/// ([`crate::stream::rate_heard_instead`], Norm on #2448): its sound in
-/// `files` is read again only then. What `session` and the app's table of
-/// an opened take both ask.
+/// Name in `measurement`, of a test's position read at `bph` over `spans`
+/// with no regular beat found, the rate its watch was heard at instead
+/// ([`crate::stream::rate_heard_instead`], Norm on #2448), from the first
+/// of its spans heard at another. Their sound in `files` is read again
+/// only then, one span at a time, never what lies between them. What
+/// `session` and the app's table of an opened take both ask.
 pub fn name_rate_heard(
     measurement: &mut session::Measurement,
     bph: u32,
     (files, analysis): (&[PathBuf], &crate::analysis::AnalysisConfig),
-    span: (f64, f64),
+    spans: &[(f64, f64)],
     masked: &[(f64, f64)],
 ) {
-    let locked = || {
+    let lock = |&span: &(f64, f64)| {
         crate::stream::rate_locked_in(files, span, masked, analysis)
             .ok()
             .flatten()
+            .filter(|&n| n != bph)
     };
+    let locked = || spans.iter().find_map(lock);
     let heard = measurement.watch_heard;
     if let Some(n) = crate::stream::rate_heard_instead(2, heard, true, bph, locked) {
         measurement.heard_at_another_rate(n);
@@ -1642,7 +1645,13 @@ pub fn measure_opened(
     measurement.judge_lock(bph_set, &log);
     if m.recordings.len() > 1 && kept.is_none() {
         let sound = (files.as_slice(), &s.stream.analysis);
-        name_rate_heard(&mut measurement, log.bph, sound, (settle_s, end_s), &masked);
+        name_rate_heard(
+            &mut measurement,
+            log.bph,
+            sound,
+            &[(settle_s, end_s)],
+            &masked,
+        );
     }
     measurement.clock_ppm = clock_ppm;
     measurement.clock_source = clock_source.clone();
