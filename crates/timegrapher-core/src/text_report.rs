@@ -116,23 +116,12 @@ pub fn positions_in(
 }
 
 /// [`positions_in`] from each position's figures, as a saved test keeps
-/// them (an opened 24 hour half, #1706). `readings` give the notes the
-/// conditions found in the sound; a saved test has none, so its notes say
-/// only how the beat error was given.
-pub fn positions_of(
-    header: &Header,
-    figures: &[SourcedFigures],
-    earlier: Option<Earlier>,
-    order: &[Position],
-    readings: &[Reading],
-) -> String {
-    positions_listed(header, figures, earlier, (order, &Position::ALL), readings)
-}
-
-/// [`positions_of`] with the rows in `order` for a test of `list`: the
-/// six, or another list's stops (#3062, step A1b), whose figures and
-/// largest difference row's name are
+/// them (an opened 24 hour half, #1706), the rows in `order` for a test
+/// of `list`: the six, or another list's stops (#3062, step A1b), whose
+/// figures and largest difference row's name are
 /// [`crate::stop::table::positions_figures`]'s, as the pane shows them.
+/// `readings` give the notes the conditions found in the sound; a saved
+/// test has none, so its notes say only how the beat error was given.
 pub fn positions_listed(
     header: &Header,
     figures: &[SourcedFigures],

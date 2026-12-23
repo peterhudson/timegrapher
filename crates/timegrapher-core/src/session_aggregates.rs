@@ -202,23 +202,11 @@ pub struct LargestBeatError {
 }
 
 impl LargestBeatError {
-    /// The figure and where it was read, "0.45 ms in Dial Up (DU)": the
-    /// words every report gives it in.
-    pub fn words(self) -> String {
-        self.words_in(crate::position_names::PositionNames::Crown)
-    }
-
-    /// [`Self::words`] with its position named in `names` (#1994), "0.45
-    /// ms in 9 Down".
-    pub fn words_in(self, names: crate::position_names::PositionNames) -> String {
-        self.words_pm_in(None, names)
-    }
-
-    /// [`Self::words`] with the figure's ± after it where `se` gives one,
-    /// and its position named in `names` (#1994): "0.45 ± 0.02 ms in Dial
-    /// Up (DU)", written as every table cell writes a ±
-    /// ([`crate::figure_text::figure_with_pm`]). Its ± is
-    /// [`StateIndices::beat_error_max_se`].
+    /// The figure and where it was read, with its ± after it where `se`
+    /// gives one and its position named in `names` (#1994): "0.45 ± 0.02
+    /// ms in Dial Up (DU)", the words every report gives it in, written as
+    /// every table cell writes a ± ([`crate::figure_text::figure_with_pm`]).
+    /// Its ± is [`StateIndices::beat_error_max_se`].
     pub fn words_pm_in(
         self,
         se: Option<f64>,
@@ -597,24 +585,9 @@ impl PositionsTable {
 /// [`Measurement::judge_lock`] judges a reading, the verdict taken once;
 /// true where they were read off.
 pub fn judge_rows_lock(rows: &mut [PositionRow], bph_set: Option<u32>, log: &BeatLog) -> bool {
-    judge_readings_lock(
-        rows.iter_mut().filter_map(|r| r.measurement.as_mut()),
-        bph_set,
-        log,
-    )
-}
-
-/// Each of `readings`, of `log`'s beats, judged as [`judge_rows_lock`]
-/// judges a table's rows: the one rule a Positions Test row and a stop
-/// list's row are judged by (#2253, Norm 178 on #3067).
-pub(crate) fn judge_readings_lock<'a>(
-    readings: impl Iterator<Item = &'a mut Measurement>,
-    bph_set: Option<u32>,
-    log: &BeatLog,
-) -> bool {
     let off = crate::analysis::lock_off_standard(bph_set, log);
     if off {
-        for m in readings {
+        for m in rows.iter_mut().filter_map(|r| r.measurement.as_mut()) {
             m.read_off_standard(log.bph);
         }
     }
@@ -660,10 +633,7 @@ pub fn position_rows(
 /// Every stop of a test, whatever its position, within `log`'s sound and
 /// in time order: what a stop too short for its own ± borrows its noise
 /// from (#1624).
-pub(crate) fn every_stop(
-    log: &BeatLog,
-    stretches: impl Iterator<Item = (f64, f64)>,
-) -> Vec<(f64, f64)> {
+fn every_stop(log: &BeatLog, stretches: impl Iterator<Item = (f64, f64)>) -> Vec<(f64, f64)> {
     let mut read: Vec<(f64, f64)> = stretches
         .map(|(a, b)| (a.max(0.0), b.min(log.duration_s)))
         .filter(|(a, b)| a < b)
@@ -674,9 +644,8 @@ pub(crate) fn every_stop(
 
 /// One row's seconds and reading, as [`position_rows`] reads each row: its
 /// settled `spans` together, less masked time, read once the seconds
-/// reach `min_s`, borrowing noise from `read` ([`every_stop`]). The one
-/// rule a Positions Test row and a stop list's row are read by.
-pub(crate) fn read_row(
+/// reach `min_s`, borrowing noise from `read` ([`every_stop`]).
+fn read_row(
     (log, clock, breaks, masked): TakeRead<'_>,
     read: &[(f64, f64)],
     spans: impl Iterator<Item = (f64, f64)>,
@@ -1034,7 +1003,9 @@ mod tests {
             })
         );
         assert_eq!(
-            s.beat_error_max.unwrap().words(),
+            s.beat_error_max
+                .unwrap()
+                .words_pm_in(None, crate::position_names::PositionNames::Crown),
             "0.70 ms in Crown Left (CL, 6H)"
         );
         let tie = sourced_indices(

@@ -1355,20 +1355,10 @@ impl Caveat {
                 crate::beats::JUMP_S * 1000.0
             ),
             Caveat::BreaksUnlisted { why } => {
-                let what = match why {
-                    crate::breaks::Unlisted::Unreadable => {
-                        "This take's session.json could not be read"
-                    }
-                    crate::breaks::Unlisted::EntriesSkipped => {
-                        "Some of the breaks this take's session.json lists give no place or gap"
-                    }
-                    crate::breaks::Unlisted::NotTheTake => {
-                        "These files are not the whole of the take its session.json describes"
-                    }
-                };
                 format!(
-                    "{what}, so its breaks were read from the clock log instead, which shows \
+                    "{}, so its breaks were read from the clock log instead, which shows \
                      a pause only where the time it lost is {:.1} s or more.",
+                    why.what(),
                     crate::breaks::MIN_GAP_S
                 )
             }

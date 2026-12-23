@@ -1,10 +1,9 @@
 use super::table::{
     is_the_six, largest_difference_label, largest_difference_name, list_figures, positions_figures,
-    stop_table, StopFigures, StopTable,
+    StopFigures,
 };
 use super::*;
-use crate::session::{positions_table, FigureSes, Measurement, POSITION_MIN_S};
-use crate::stream::BeatLog;
+use crate::session::FigureSes;
 use crate::test_marks::{Test, TestMarks};
 use PositionNames::{Crown, HourDown, HourUp, Pendant};
 
@@ -169,75 +168,30 @@ fn test_marks_keep_stops_only_beyond_the_positions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Six stretches of 19 s, 22 s apart, the k-th at +4k s/d.
-const STRETCHES: [(f64, f64); 6] = [
-    (2.0, 21.0),
-    (24.0, 43.0),
-    (46.0, 65.0),
-    (68.0, 87.0),
-    (90.0, 109.0),
-    (112.0, 131.0),
-];
-
-fn six_rates_log() -> &'static BeatLog {
-    static LOG: std::sync::OnceLock<BeatLog> = std::sync::OnceLock::new();
-    LOG.get_or_init(|| {
-        let cfg = crate::synth::SynthConfig {
-            duration_s: 134.0,
-            rate_s_per_day: 5.0,
-            snr_db: 26.0,
-            ..Default::default()
-        };
-        let path = std::env::temp_dir().join(format!("otg-stop-table-{}.wav", std::process::id()));
-        let step = |t: f64| 4.0 * (t / 22.0).floor().min(5.0);
-        crate::audio::write_wav(&path, &crate::synth::generate(&cfg, |_| 280.0, step)).unwrap();
-        let log =
-            crate::stream::analyze_file(&path, &crate::stream::StreamConfig::default(), |_| {})
-                .unwrap();
-        std::fs::remove_file(&path).ok();
-        log
-    })
-}
-
-fn table(list: &[Stop]) -> StopTable {
-    let stretches: Vec<(usize, f64, f64)> = STRETCHES
-        .iter()
-        .enumerate()
-        .take(list.len())
-        .map(|(i, &(a, b))| (i, a, b))
-        .collect();
-    stop_table(
-        list,
-        (six_rates_log(), None, &[], &[]),
-        &stretches,
-        POSITION_MIN_S,
-    )
-}
-
-fn rate(t: &StopTable, i: usize) -> f64 {
-    t.rows[i]
-        .measurement
-        .as_ref()
-        .unwrap()
-        .rate_s_per_day
-        .unwrap()
-}
-
-/// A list of the six reads as today's Positions Test table on the same
-/// stretches: the same Average, largest difference and group figures.
+/// A list of the six gives the figures the session's own table gives for
+/// the same readings: the same Average, largest difference and group
+/// figures.
 #[test]
 fn a_list_of_the_six_reads_as_the_positions_table() {
-    let t = table(&Position::ALL.map(Stop::Position));
-    let stretches: Vec<(Position, f64, f64)> = Position::ALL
-        .iter()
-        .zip(STRETCHES)
-        .map(|(&p, (a, b))| (p, a, b))
+    let list = Position::ALL.map(Stop::Position);
+    let figures: Vec<crate::session::SourcedFigures> = Position::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let i = i as f64;
+            let (_, rate, amp, be, source, ses) = read_at(Some(p), 4.0 * i, Some(280.0 - i * i));
+            (p, rate, amp, be, source, ses)
+        })
         .collect();
-    let log = six_rates_log();
-    let today = positions_table(log, None, &[], &[], &stretches, POSITION_MIN_S);
-    let ix = &today.indices;
+    let read: Vec<StopFigures> = figures
+        .iter()
+        .map(|&(p, r, a, b, s, e)| (Some(p), r, a, b, s, e))
+        .collect();
+    let t = list_figures(&list, &read);
+    let ix = crate::session::sourced_indices_over(None, &figures, &Position::ALL);
     assert_eq!(t.rate.mean, ix.x);
     assert_eq!(t.rate.largest_difference, ix.d_rate);
+    assert_eq!(t.rate.largest_difference, Some(20.0));
     assert_eq!(t.amplitude.mean, ix.amplitude_mean);
     assert_eq!(t.amplitude.largest_difference, ix.d_amplitude);
     assert_eq!(t.beat_error.mean, ix.beat_error_mean);
@@ -266,44 +220,31 @@ fn a_list_of_the_six_reads_as_the_positions_table() {
             ix.di
         ]
     );
-    // The rows climb 4 s/d a stretch, so the difference is about 20.
-    let d = t.rate.largest_difference.unwrap();
-    assert!((d - 20.0).abs() < 4.0, "{d}");
 }
 
-/// A repeated stop is its own row; typed angles where a named position
-/// would be leave out the figures of that position's group, never taken
-/// for it; Average and largest difference are over every stop read, named
-/// with their count.
+/// A repeated stop counts each time it is read; typed angles where a
+/// named position would be leave out the figures of that position's group,
+/// never taken for it; Average and largest difference are over every stop
+/// read, named with their count.
 #[test]
 fn a_list_is_read_stop_by_stop() {
-    let wrist = Stop::typed("Wrist", 0.0, 0.0).unwrap();
     let list = [
         Stop::Position(Position::CH),
-        wrist.clone(),
+        Stop::typed("Wrist", 0.0, 0.0).unwrap(),
         Stop::Position(Position::H9),
         Stop::Position(Position::H6),
         Stop::Position(Position::H3),
         Stop::Position(Position::CH),
     ];
-    let t = table(&list);
-    assert_eq!(t.rows.len(), 6);
-    assert_eq!(t.rows[1].stop, wrist);
-    // DU twice: two rows, each its own stretch's rate (+5 then +25 s/d).
-    let (first, again) = (rate(&t, 0), rate(&t, 5));
-    assert!(
-        (first - 5.0).abs() < 3.0 && (again - 25.0).abs() < 3.0,
-        "{first} {again}"
-    );
-    let rates: Vec<f64> = (0..6).map(|i| rate(&t, i)).collect();
-    let mean = rates.iter().sum::<f64>() / 6.0;
-    assert!((t.rate.mean.unwrap() - mean).abs() < 1e-9);
-    let (lo, hi) = rates
+    // DU twice, at +5 and +25 s/d.
+    let read: Vec<StopFigures> = list
         .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &r| {
-            (l.min(r), h.max(r))
-        });
-    assert!((t.rate.largest_difference.unwrap() - (hi - lo)).abs() < 1e-9);
+        .zip([5.0, 9.0, 13.0, 17.0, 21.0, 25.0])
+        .map(|(s, rate)| read_at(s.position(), rate, Some(280.0)))
+        .collect();
+    let t = list_figures(&list, &read);
+    assert_eq!(t.rate.mean, Some(15.0));
+    assert_eq!(t.rate.largest_difference, Some(20.0));
     assert_eq!(t.rate.stops, 6);
     assert_eq!(
         largest_difference_name(t.rate.stops),
@@ -314,16 +255,22 @@ fn a_list_is_read_stop_by_stop() {
     // No DD, and CR's place is held by CH again: neither group is whole.
     let g = t.groups;
     assert_eq!([g.xh, g.xv, g.dh_rate, g.dv_rate, g.dvh_rate], [None; 5]);
-    // Di is CL − DU, both in the list; DU's two rows averaged, as today.
-    let di = g.di.unwrap();
-    let cl = rate(&t, 3);
-    assert!((di - (cl - (first + again) / 2.0)).abs() < 1e-9, "{di}");
+    // Di is CL − DU, both in the list; DU's two readings averaged.
+    assert_eq!(g.di, Some(17.0 - 15.0));
 }
 
 /// The vertical figures need all four crown positions; a typed stop on
 /// DD's angles never stands in for DD.
 #[test]
 fn a_group_shows_only_with_all_its_positions() {
+    let figures = |list: &[Stop]| {
+        let read: Vec<StopFigures> = list
+            .iter()
+            .enumerate()
+            .map(|(i, s)| read_at(s.position(), i as f64, Some(280.0)))
+            .collect();
+        list_figures(list, &read)
+    };
     let list = [
         Stop::Position(Position::CH),
         Stop::typed("Wrist on Desk", 180.0, 0.0).unwrap(),
@@ -332,12 +279,11 @@ fn a_group_shows_only_with_all_its_positions() {
         Stop::Position(Position::H3),
         Stop::Position(Position::H12),
     ];
-    let t = table(&list);
-    let g = t.groups;
+    let g = figures(&list).groups;
     assert!(g.xv.is_some() && g.dv_rate.is_some());
     // Both horizontals and only some verticals: vertical minus
     // horizontal needs both groups whole (Vernon 248).
-    let some = table(&[
+    let some = figures(&[
         Stop::Position(Position::CH),
         Stop::Position(Position::CB),
         Stop::Position(Position::H9),
@@ -347,140 +293,54 @@ fn a_group_shows_only_with_all_its_positions() {
     assert_eq!([some.xv, some.dvh_rate, some.dvh_amplitude], [None; 3]);
     assert_eq!([g.xh, g.dh_rate, g.dvh_rate, g.dvh_amplitude], [None; 4]);
     assert!(g.di.is_some());
-    // Too short to read: no row reading, and it counts in no figure.
-    let short = stop_table(
-        &list[..2],
-        (six_rates_log(), None, &[], &[]),
-        &[(0, 2.0, 21.0), (1, 24.0, 30.0)],
-        POSITION_MIN_S,
-    );
-    assert!(short.rows[1].measurement.is_none());
-    assert_eq!(short.rows[1].duration_s, 6.0);
+    // One of the list's stops read: it alone is counted, and one stop has
+    // no Average or largest difference.
+    let short = list_figures(&list[..2], &[read_at(Some(Position::CH), 5.0, Some(280.0))]);
     assert_eq!(short.rate.stops, 1);
     assert_eq!(short.rate.mean, None);
     assert_eq!(short.rate.largest_difference, None);
 }
 
-/// In a lock off every standard rate, a list judged reads every row off
-/// and its figures again, exactly as the judged Positions Test table of
-/// the same take (#2253, Norm 178 on #3067); a set rate is never read off.
+/// Each Average's ± is core's √(Σ se²)/n of its stops' own ±; the beat
+/// error's of the stops of the one source chosen (Vernon 248).
 #[test]
-fn a_list_off_standard_is_judged_as_the_positions_table() {
-    let cfg = crate::synth::SynthConfig {
-        bph: 17_570,
-        duration_s: 60.0,
-        ..Default::default()
-    };
-    let audio = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
-    let log = crate::stream::analyze_samples(
-        &audio.samples,
-        audio.sample_rate,
-        &crate::stream::StreamConfig::default(),
-    );
-    let list = Position::ALL.map(Stop::Position);
-    let stretches = [(0, 0.0, 30.0), (3, 30.0, 60.0)];
-    let named = [(Position::CH, 0.0, 30.0), (Position::H6, 30.0, 60.0)];
-    let mut t = stop_table(&list, (&log, None, &[], &[]), &stretches, 10.0);
-    let mut today = positions_table(&log, None, &[], &[], &named, 10.0);
-    assert!(t.rate.largest_difference.is_some(), "read at the guess");
-    t.judge_lock(Some(log.bph), &log);
-    assert!(
-        t.rate.largest_difference.is_some(),
-        "a set rate is never read off"
-    );
-    t.judge_lock(None, &log);
-    today.judge_lock(None, &log);
-    for (i, p) in [(0, Position::CH), (3, Position::H6)] {
-        let (m, want) = (
-            t.rows[i].measurement.as_ref().unwrap(),
-            today.rows.iter().find(|r| r.position == p).unwrap(),
-        );
-        let want = want.measurement.as_ref().unwrap();
-        assert_eq!(m.rate_s_per_day, None, "{p:?}");
-        assert_eq!(m.amplitude_deg, want.amplitude_deg, "{p:?}");
-        assert_eq!(m.caveats.len(), want.caveats.len(), "{p:?}");
-    }
-    let ix = &today.indices;
-    assert_eq!((t.rate.mean, t.rate.largest_difference), (ix.x, ix.d_rate));
-    assert_eq!((t.rate.mean, t.rate.stops), (None, 0));
-    assert_eq!(t.amplitude.mean, ix.amplitude_mean);
-    assert!(t.amplitude.mean.is_some());
-    assert_eq!(t.groups.di, ix.di);
-    assert_eq!(t.groups.di, None);
-}
-
-/// A list row too short for its own ± borrows its noise from the list's
-/// other stops, as a Positions Test row does (#1624): the same ± as the
-/// `position_rows` row on the same stretches. Each Average's ± is core's
-/// √(Σ se²)/n of its rows' own ±; the beat error's of the rows of the one
-/// source chosen (Vernon 248).
-#[test]
-fn a_short_list_row_borrows_noise_and_the_average_takes_each_rows_pm() {
-    let cfg = crate::synth::SynthConfig {
-        duration_s: 400.0,
-        snr_db: 26.0,
-        seed: 1624,
-        ..Default::default()
-    };
-    let audio = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
-    let log = crate::stream::analyze_samples(
-        &audio.samples,
-        audio.sample_rate,
-        &crate::stream::StreamConfig::default(),
-    );
-    // 60, 110 and 160 s: each under the 300 s of its own rate ±, the
-    // three together over it.
-    let named = [
-        (Position::CH, 5.0, 65.0),
-        (Position::H6, 95.0, 205.0),
-        (Position::H3, 235.0, 395.0),
-    ];
-    let list = named.map(|(p, _, _)| Stop::Position(p));
-    let stretches: Vec<(usize, f64, f64)> = named
-        .iter()
+fn an_average_takes_each_stops_pm() {
+    use crate::session::{mean_se, BeatErrorSource};
+    let positions = [Position::CH, Position::H6, Position::H3];
+    let read: Vec<StopFigures> = positions
+        .into_iter()
         .enumerate()
-        .map(|(i, &(_, a, b))| (i, a, b))
+        .map(|(i, p)| {
+            let ses = FigureSes {
+                rate: Some(0.1 + i as f64),
+                amplitude: Some(1.0 + i as f64),
+                beat_error: Some(0.01 * (1 + i) as f64),
+            };
+            // The last stop's beat error is from the drop: left out.
+            let source = if i < 2 {
+                BeatErrorSource::Unlock
+            } else {
+                BeatErrorSource::Drop
+            };
+            (
+                Some(p),
+                Some(5.0),
+                Some(280.0),
+                Some(0.2),
+                Some(source),
+                ses,
+            )
+        })
         .collect();
-    let take = (&log, None, &[][..], &[][..]);
-    let t = stop_table(&list, take, &stretches, 30.0);
-    let rows = crate::session::position_rows(&[Position::H6], take, &named, 30.0);
-    let ses = |m: &Measurement| {
-        let c = m.confidence.expect("a watch heard");
-        (c.rate.se, c.amplitude.se)
-    };
-    let row = ses(t.rows[1].measurement.as_ref().unwrap());
-    assert!(row.0.is_some() && row.1.is_some(), "{row:?}");
-    assert_eq!(row, ses(rows[0].measurement.as_ref().unwrap()));
-    // Borrowing only from itself, the row's ± is not that: the other
-    // stops' noise went into it.
-    let own = [(95.0, 205.0)];
-    let (_, alone) = crate::session::read_row(take, &own, own.into_iter(), 30.0);
-    assert_ne!(ses(alone.as_ref().unwrap()), row);
-
-    let ms: Vec<&Measurement> = t
-        .rows
-        .iter()
-        .filter_map(|r| r.measurement.as_ref())
-        .collect();
-    let ses = |f: fn(&FigureSes) -> Option<f64>| -> Vec<Option<f64>> {
-        ms.iter().map(|m| f(&FigureSes::of(m))).collect()
-    };
-    let want = |v: Vec<Option<f64>>| crate::session::mean_se(v);
-    assert!(t.rate.mean_se.is_some() && t.amplitude.mean_se.is_some());
-    assert_eq!(t.rate.mean_se, want(ses(|f| f.rate)));
-    assert_eq!(t.amplitude.mean_se, want(ses(|f| f.amplitude)));
-    let picked = crate::session::select_beat_errors(
-        ms.iter().map(|m| m.beat_error().zip(m.beat_error_source)),
+    let t = list_figures(&positions.map(Stop::Position), &read);
+    assert_eq!(t.rate.mean_se, mean_se([Some(0.1), Some(1.1), Some(2.1)]));
+    assert_eq!(
+        t.amplitude.mean_se,
+        mean_se([Some(1.0), Some(2.0), Some(3.0)])
     );
-    let be: Vec<Option<f64>> = picked
-        .values
-        .iter()
-        .map(|&(i, _)| FigureSes::of(ms[i]).beat_error)
-        .collect();
-    let distinct = be.iter().flatten().any(|v| Some(*v) != be[0]);
-    assert!(distinct, "the rows' beat error ± differ: {be:?}");
-    assert!(t.beat_error.mean_se.is_some());
-    assert_eq!(t.beat_error.mean_se, want(be));
+    assert_eq!(t.beat_error.stops, 2);
+    assert_eq!(t.beat_error.mean_se, mean_se([Some(0.01), Some(0.02)]));
+    assert!(t.rate.mean_se.is_some() && t.beat_error.mean_se.is_some());
 }
 
 /// A read stop's figures for [`list_figures`]: rate, amplitude and an

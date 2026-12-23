@@ -83,7 +83,7 @@ impl From<Vec<f32>> for Template {
 
 impl Template {
     /// The beats of `env` tracked on these templates
-    /// ([`crate::beats::detect_after_at`]).
+    /// ([`crate::beats::detect_carried`]).
     pub fn detect_after_at(
         &self,
         env: &[f32],
@@ -114,7 +114,7 @@ impl Template {
 
 /// What [`detect_for`] finds: the beats, the templates they were tracked
 /// on, and the level to carry on to the sound after
-/// ([`crate::beats::detect_after_at`]).
+/// ([`crate::beats::detect_carried`]).
 #[derive(Debug, Clone)]
 pub struct Detected {
     pub beats: Vec<Beat>,

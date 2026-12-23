@@ -57,6 +57,31 @@ fn a_takes_reading_stamp_is_what_the_reading_reads() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Sound written over with other sound of the same size and time changes
+/// what a kept reading is checked against (#2742); the stamp asked while
+/// the app draws reads no sound, so it stays.
+#[test]
+fn a_reading_stamp_sees_sound_written_over_at_the_same_size_and_time() {
+    let dir = scratch("sound-stamp");
+    fs::create_dir_all(&dir).unwrap();
+    let sound = dir.join("audio-001.wav");
+    // Longer than the spans read of it: a change all through it is seen.
+    let size = 2 * usize::try_from(HASHED_UP_TO * crate::beat_cache::SPANS).unwrap();
+    fs::write(&sound, vec![1u8; size]).unwrap();
+    let when = fs::metadata(&sound).unwrap().modified().unwrap();
+    let (kept, drawn) = (reading_stamp(&dir), take_stamp(&dir));
+    let (linked, folder) = (path_stamp(&sound), path_stamp(&dir));
+    fs::write(&sound, vec![2u8; size]).unwrap();
+    let f = fs::File::options().write(true).open(&sound).unwrap();
+    f.set_modified(when).unwrap();
+    drop(f);
+    assert_ne!(reading_stamp(&dir), kept);
+    assert_ne!(path_stamp(&sound), linked, "named from outside the take");
+    assert_ne!(path_stamp(&dir), folder, "its folder named from outside");
+    assert_eq!(take_stamp(&dir), drawn);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A take's reading stamp changes when a file in it is renamed, and when
 /// a file too big to hash is rewritten at another size with its modified
 /// time set back; a sound folder linked from outside the take changes
@@ -2576,6 +2601,106 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
     assert!(!crate::recorder::in_use(&t));
     let moved = lib.move_take(&t, &b_id).unwrap();
     assert!(!t.exists() && moved.is_dir());
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A recording that never finished (a crash) leaves its empty lock file
+/// beside its take: renaming, moving, deleting or replacing the take takes
+/// the file with it, and one already left with no take next to it doesn't
+/// keep a watch from being taken back. A held lock and a `.lock` file with
+/// something in it both do (#2580).
+#[test]
+fn a_crashed_recordings_lock_file_goes_with_its_take() {
+    use crate::recorder::{Recorder, SessionInfo};
+    let root = scratch("stale-lock");
+    let mut lib = Library::create(&root).unwrap();
+    let a = lib.add(&Watch::new("Pepsi")).unwrap().join(TAKES);
+    let b = lib.add(&Watch::new("Daytona")).unwrap().join(TAKES);
+    let id = |lib: &Library, n: &str| lib.find(n).unwrap().watch.id.clone();
+    let (a_id, b_id) = (id(&lib, "Pepsi"), id(&lib, "Daytona"));
+    let locks = |takes: &Path| {
+        fs::read_dir(takes)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().path().extension() == Some("lock".as_ref()))
+            .count()
+    };
+    let crashed = |lib: &mut Library| {
+        let info = SessionInfo {
+            watch: "Pepsi".into(),
+            position: "DU".into(),
+            lift_deg: 52.0,
+            bph: None,
+            device: "test".into(),
+            sample_rate: 8000,
+            bits: 16,
+            software: "test".into(),
+            calibre: String::new(),
+            escapement: None,
+        };
+        let r = Recorder::start(&a, info).unwrap();
+        let t = r.dir().to_path_buf();
+        drop(r);
+        assert_eq!(locks(&a), 1, "let go unfinished, it leaves its lock file");
+        lib.scan();
+        t
+    };
+
+    let t = crashed(&mut lib);
+    let t = lib.rename_take(&t, "Renamed").unwrap();
+    assert_eq!(locks(&a), 0, "renamed");
+    lib.delete_take(&t).unwrap();
+
+    let t = crashed(&mut lib);
+    let t = lib.move_take(&t, &b_id).unwrap();
+    assert_eq!((locks(&a), locks(&b)), (0, 0), "moved");
+    lib.delete_take(&t).unwrap();
+
+    let t = crashed(&mut lib);
+    let kept = crate::analysis_take::kept_beside(&t);
+    let analysis = kept.join(crate::analysis_take::DIR);
+    fs::create_dir_all(&analysis).unwrap();
+    fs::write(analysis.join(crate::analysis_take::HEADER), "{}").unwrap();
+    fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
+    assert_eq!(lib.replace_take(&t, &kept).unwrap(), None);
+    assert_eq!(locks(&a), 0, "replaced");
+    lib.delete_take(&t).unwrap();
+
+    let t = crashed(&mut lib);
+    lib.delete_take(&t).unwrap();
+    assert_eq!(locks(&a), 0, "deleted");
+
+    // One someone wrote in is not the recorder's: it stays (Vernon 411 on
+    // #3442).
+    let one = a.join("One");
+    fs::create_dir_all(&one).unwrap();
+    fs::write(one.join("audio-001.wav"), [0u8; 64]).unwrap();
+    let note = a.join("One.lock");
+    fs::write(&note, "a note of someone's").unwrap();
+    lib.scan();
+    let two = lib.rename_take(&one, "Two").unwrap();
+    assert_eq!(fs::read_to_string(&note).unwrap(), "a note of someone's");
+    fs::remove_file(&note).unwrap();
+    lib.delete_take(&two).unwrap();
+
+    // Left by an earlier version, with no take next to it.
+    let left = a.join("2026-10-22_Pepsi_DU.lock");
+    let refused = |lib: &mut Library| {
+        let err = lib.remove_empty(&a_id).unwrap_err();
+        assert!(err.contains("has takes or photos"), "{err}");
+        assert!(left.exists());
+    };
+    fs::write(&left, "a note of someone's").unwrap();
+    refused(&mut lib);
+    let held = fs::File::create(&left).unwrap();
+    held.try_lock().unwrap();
+    refused(&mut lib);
+    drop(held);
+    let notes = a.join("notes.txt");
+    fs::write(&notes, "").unwrap();
+    refused(&mut lib);
+    fs::remove_file(&notes).unwrap();
+    lib.remove_empty(&a_id).unwrap();
+    assert!(lib.find("Pepsi").is_none() && !left.exists());
     let _ = fs::remove_dir_all(&root);
 }
 

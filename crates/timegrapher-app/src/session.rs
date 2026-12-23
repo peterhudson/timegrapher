@@ -28,11 +28,19 @@
 //! files are retained for manual recovery rather than treated as a valid take.
 
 use crate::app::Position;
+use crate::strip::showing;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use timegrapher_core::recorder::Recorder;
 use timegrapher_core::take_context::{stretches_of, Stretches};
+
+/// Where an opened take's last position stops being read, as its session
+/// file ends it (core `take::read_to`), none where it runs to the end of
+/// the sound; and the stretches painted after that, which are read (one
+/// painted to the newest beat ends at infinity). What lies after the end
+/// and isn't painted is in no position (#2975).
+pub type Ends = (Option<f64>, Vec<(f64, f64)>);
 
 /// A layer of positions: the changes, oldest first, and the settling.
 pub type Layer = (Vec<(f64, Position)>, Vec<(f64, f64)>);
@@ -184,6 +192,8 @@ pub struct Session {
     /// Position Brush painted over them: `None` while nothing painted
     /// shows, when they are the positions in `events`.
     recorded: Option<Vec<Event>>,
+    /// Where an opened take's positions stop being read ([`Ends`]).
+    ends: Ends,
     audio_timeline: Vec<AudioAnchor>,
     saved_metadata: Option<MetadataSnapshot>,
     notes_revision: u64,
@@ -213,6 +223,7 @@ impl Session {
         self.settle_to = None;
         self.events.clear();
         self.recorded = None;
+        self.ends = Ends::default();
         self.audio_timeline.clear();
         self.saved_metadata = None;
         self.notes_revision = 0;
@@ -581,6 +592,12 @@ impl Session {
         let at = |t: f64| position_at(&old, t);
         let from = from.max(0.0);
         let to_end = to >= end - 1e-6;
+        if let (Some(e), read) = &mut self.ends {
+            let to = if to_end { f64::INFINITY } else { to };
+            if to > *e {
+                read.push((from.max(*e), to));
+            }
+        }
         let after = at(to);
         let mut new: Vec<(f64, Position)> = old
             .iter()
@@ -603,6 +620,10 @@ impl Session {
             return old.last().map_or(now, |c| c.1);
         };
         self.keep_recorded(now);
+        // Short of where its own stretch stops being read.
+        let end = (self.position_spans(now).iter())
+            .find(|s| s.0 >= old[i].0)
+            .map_or(end, |s| end.min(s.1 - MIN_STRETCH_S));
         let recorded = changes_in(self.recorded.as_deref().unwrap_or_default());
         // A recorded change moves in both layers, so it stays short of the
         // recorded changes either side as well.
@@ -632,6 +653,11 @@ impl Session {
                     }
                     _ => {}
                 }
+            }
+        }
+        for t in self.ends.1.iter_mut().flat_map(|(a, b)| [a, b]) {
+            if *t == old[i].0 {
+                *t = to;
             }
         }
         let mut new = old;
@@ -671,6 +697,9 @@ impl Session {
                 (x, position_at(layer, x))
             })
             .collect();
+        self.ends.1 = (self.ends.1.iter())
+            .flat_map(|&(a, b)| showing(a, b, std::iter::once((from, to))))
+            .collect();
         Some(self.set_changes(new, end))
     }
 
@@ -698,7 +727,7 @@ impl Session {
                 _ => spans.push((a, b, p)),
             }
         }
-        spans
+        self.read_of(spans)
     }
 
     /// The positions and settling as recorded, under any painting: the
@@ -789,6 +818,9 @@ impl Session {
     /// settling. Returns the position at the end.
     fn set_changes(&mut self, mut changes: Vec<(f64, Position)>, end: f64) -> Position {
         changes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // No position begins in time not read.
+        let unread = self.unread();
+        changes.retain(|c| !unread.iter().any(|u| c.0 >= u.0 && c.0 < u.1));
         changes.dedup_by(|b, a| a.1 == b.1);
         let audio = |s: &Self, t: f64| s.recorder.as_ref().and_then(|_| s.audio_of(t));
         let positions: Vec<Event> = changes
@@ -816,6 +848,7 @@ impl Session {
     /// The positions and settling a take's session file gives, for a
     /// recording opened.
     pub fn load(&mut self, stretches: &[(f64, Position)], settles: &[(f64, f64)]) {
+        self.ends = Ends::default();
         self.imported_context = !stretches.is_empty() || !settles.is_empty();
         self.settle_pending = false;
         self.settle_to = None;
@@ -831,6 +864,47 @@ impl Session {
         for &(from_s, to_s) in settles {
             self.events.push(Event::Settle { from_s, to_s });
         }
+    }
+
+    /// Where the positions loaded stop being read.
+    pub fn load_ends(&mut self, ends: Ends) {
+        self.ends = ends;
+    }
+
+    /// Where the positions stop being read ([`Session::load_ends`]), with
+    /// what was painted after.
+    pub fn ends(&self) -> &Ends {
+        &self.ends
+    }
+
+    /// The time after the last position's end that nothing painted covers:
+    /// in no position, so nothing of it is read.
+    fn unread(&self) -> Vec<(f64, f64)> {
+        let (end, read) = &self.ends;
+        end.map_or_else(Vec::new, |e| {
+            showing(e, f64::INFINITY, read.iter().copied())
+        })
+    }
+
+    /// `spans` without the time not read ([`Session::unread`]).
+    fn read_of(&self, spans: Vec<(f64, f64, Position)>) -> Vec<(f64, f64, Position)> {
+        let unread = self.unread();
+        if unread.is_empty() {
+            return spans;
+        }
+        spans
+            .into_iter()
+            .flat_map(|(a, b, p)| {
+                let read = showing(a, b, unread.iter().copied());
+                read.into_iter().map(move |(a, b)| (a, b, p))
+            })
+            .collect()
+    }
+
+    /// Where the last stretch in one position stops being read; infinity
+    /// where it runs on.
+    pub fn read_end(&self, now: Position) -> f64 {
+        (self.position_spans(now).last()).map_or(f64::INFINITY, |s| s.1)
     }
 
     /// The positions and settling a take's session file gives as recorded,
@@ -903,19 +977,21 @@ impl Session {
 
     /// Each stretch in one position: start, end and position, with `now`
     /// the position the watch is in. One stretch over everything while it
-    /// stayed put.
+    /// stayed put; none of the time an opened take doesn't read
+    /// ([`Session::unread`]).
     pub fn position_spans(&self, now: Position) -> Vec<(f64, f64, Position)> {
         let stretches = self.stretches();
         if stretches.is_empty() {
             return vec![(f64::NEG_INFINITY, f64::INFINITY, now)];
         }
-        (0..stretches.len())
+        let spans = (0..stretches.len())
             .map(|i| {
                 let (a, p) = stretches[i];
                 let b = stretches.get(i + 1).map_or(f64::INFINITY, |s| s.0);
                 (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
             })
-            .collect()
+            .collect();
+        self.read_of(spans)
     }
 
     /// The stretches in position `now`, each without the settling it began
@@ -1254,6 +1330,14 @@ impl Session {
             None => t,
         };
         Some(audio_s.clamp(0.0, r.duration_s()))
+    }
+
+    /// `audio_s` seconds of kept sound as elapsed seconds, the other way
+    /// from [`Self::audio_of`]: the pauses before that sound added back.
+    pub fn elapsed_of(&self, audio_s: f64) -> Option<f64> {
+        self.recorder.as_ref()?;
+        let from = (self.audio_timeline.iter()).rfind(|a| a.advancing && a.audio_s < audio_s);
+        Some(from.map_or(audio_s, |a| a.at_s + (audio_s - a.audio_s)))
     }
 
     /// The latest anchor of the recording timeline at or before `t`, by
@@ -2005,6 +2089,35 @@ mod tests {
         s.clear();
         assert_eq!(s.audio_of(80.0), Some(80.0), "new session forgets pauses");
         s.discard_recording();
+    }
+
+    /// [`Session::elapsed_of`] is the other way from
+    /// [`Session::audio_of`], each pause added back; sound that ended at a
+    /// pause is at the pause's start.
+    #[test]
+    fn elapsed_time_adds_back_the_pauses_before_the_sound() {
+        let mut s = recording("elapsed-of");
+        assert_eq!(s.elapsed_of(0.0), Some(0.0));
+        record(&mut s, 60, 60);
+        s.pause(60.0).unwrap().unwrap();
+        resume_at(&mut s, 120.0);
+        record(&mut s, 10, 130);
+        s.pause(130.0).unwrap().unwrap();
+        resume_at(&mut s, 150.0);
+        record(&mut s, 10, 160);
+        for (audio, elapsed) in [
+            (59.5, 59.5),
+            (60.0, 60.0),
+            (60.5, 120.5),
+            (70.0, 130.0),
+            (75.0, 155.0),
+            (80.0, 160.0),
+        ] {
+            assert_eq!(s.elapsed_of(audio), Some(elapsed), "sound {audio}");
+            assert_eq!(s.audio_of(elapsed), Some(audio), "elapsed {elapsed}");
+        }
+        s.discard_recording();
+        assert_eq!(s.elapsed_of(59.5), None);
     }
 
     #[test]

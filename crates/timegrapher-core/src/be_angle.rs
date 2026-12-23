@@ -26,19 +26,8 @@ use crate::figure_text::{base_digits, derived_digits, figure_with_pm, significan
 pub const NAME: &str = "BE Angle";
 
 /// The angle, degrees, of a beat error `beat_error_ms` (its size) at
-/// `amplitude_deg` on a watch beating `bph`.
-/// With the beat period T = 3600 / bph ([`crate::timing::beat_period_s`]),
-/// bph / 7200 is 1 / (2T).
-pub fn degrees(amplitude_deg: f64, beat_error_ms: f64, bph: u32) -> f64 {
-    degrees_at(
-        amplitude_deg,
-        beat_error_ms,
-        crate::timing::beat_period_s(None, bph),
-    )
-}
-
-/// [`degrees`] on a balance whose own beat period is `beat_period_s`: the
-/// period amplitude is read with, not the set rate's (#2228).
+/// `amplitude_deg` on a balance whose own beat period is `beat_period_s`:
+/// the period amplitude is read with, not the set rate's (#2228).
 pub fn degrees_at(amplitude_deg: f64, beat_error_ms: f64, beat_period_s: f64) -> f64 {
     amplitude_deg * std::f64::consts::PI * (beat_error_ms.abs() / 1000.0) / (2.0 * beat_period_s)
 }

@@ -9,10 +9,8 @@
 
 use super::Stop;
 use crate::session::{
-    has_mean, judge_readings_lock, mean_se, read_row, sourced_indices, spread, BeatErrorSource,
-    FigureSes, Measurement, Position, PositionGroup, TakeRead,
+    has_mean, mean_se, sourced_indices, spread, BeatErrorSource, FigureSes, Position, PositionGroup,
 };
-use crate::stream::BeatLog;
 
 /// The largest difference row's name over the six named positions, and
 /// over any test not a list of stops (Dynamic Poise, 24 Hours After).
@@ -90,15 +88,6 @@ pub fn positions_figures(
     }
 }
 
-/// One stop's row: the stop, its seconds measured (after settling, less
-/// masked time) and its reading once those reach the least asked for.
-#[derive(Debug, Clone)]
-pub(crate) struct StopRow {
-    pub(crate) stop: Stop,
-    pub(crate) duration_s: f64,
-    pub(crate) measurement: Option<Measurement>,
-}
-
 /// One figure over the list's stops: the mean (with its ±) and the
 /// largest difference (max − min), each over `stops` stops.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -144,18 +133,6 @@ pub type StopFigures = (
     Option<BeatErrorSource>,
     FigureSes,
 );
-
-/// A read stop's figures from its `m`.
-fn figures_of(stop: &Stop, m: &Measurement) -> StopFigures {
-    (
-        stop.position(),
-        m.rate_s_per_day,
-        m.amplitude_deg,
-        m.beat_error(),
-        m.beat_error_source,
-        FigureSes::of(m),
-    )
-}
 
 /// The figures over a list's stops, from each stop's figures as read or
 /// as a saved test kept them: the one rule a list's table and a running
@@ -218,79 +195,6 @@ pub fn list_figures(list: &[Stop], read: &[StopFigures]) -> ListFigures {
         beat_error,
         beat_error_source: selected.beat_error_source,
         groups: groups(list, read),
-    }
-}
-
-/// A table over a list of stops.
-#[derive(Debug, Clone)]
-pub(crate) struct StopTable {
-    pub(crate) rows: Vec<StopRow>,
-    pub(crate) rate: OverStops,
-    pub(crate) amplitude: OverStops,
-    pub(crate) beat_error: OverStops,
-    /// The beat error's source the figures are of.
-    pub(crate) beat_error_source: Option<BeatErrorSource>,
-    pub(crate) groups: GroupFigures,
-}
-
-/// The table of `list` read from a take: each row's settled `stretches`
-/// (the row's index in `list`, start, end, seconds on the sound card's
-/// clock) read together as [`crate::session::position_rows`] reads a
-/// position's, once their seconds reach `min_s`.
-pub(crate) fn stop_table(
-    list: &[Stop],
-    take: TakeRead<'_>,
-    stretches: &[(usize, f64, f64)],
-    min_s: f64,
-) -> StopTable {
-    let read = crate::session::every_stop(take.0, stretches.iter().map(|&(_, a, b)| (a, b)));
-    let rows: Vec<StopRow> = list
-        .iter()
-        .enumerate()
-        .map(|(i, stop)| {
-            let spans = stretches
-                .iter()
-                .filter(|s| s.0 == i)
-                .map(|&(_, a, b)| (a, b));
-            let (duration_s, measurement) = read_row(take, &read, spans, min_s);
-            StopRow {
-                stop: stop.clone(),
-                duration_s,
-                measurement,
-            }
-        })
-        .collect();
-    StopTable::of_rows(rows)
-}
-
-impl StopTable {
-    /// The table of `rows`, its figures over them.
-    fn of_rows(rows: Vec<StopRow>) -> StopTable {
-        let list: Vec<Stop> = rows.iter().map(|r| r.stop.clone()).collect();
-        let read: Vec<StopFigures> = rows
-            .iter()
-            .filter_map(|r| Some(figures_of(&r.stop, r.measurement.as_ref()?)))
-            .collect();
-        let f = list_figures(&list, &read);
-        StopTable {
-            rows,
-            rate: f.rate,
-            amplitude: f.amplitude,
-            beat_error: f.beat_error,
-            beat_error_source: f.beat_error_source,
-            groups: f.groups,
-        }
-    }
-
-    /// The table judged as [`crate::session::PositionsTable::judge_lock`]
-    /// judges a Positions Test's: on Auto, in a lock off every standard
-    /// rate, every row read off and the figures over the stops read again
-    /// from them, so none is in s/d (#2253, Norm 178 on #3067).
-    pub(crate) fn judge_lock(&mut self, bph_set: Option<u32>, log: &BeatLog) {
-        let rows = self.rows.iter_mut().filter_map(|r| r.measurement.as_mut());
-        if judge_readings_lock(rows, bph_set, log) {
-            *self = StopTable::of_rows(std::mem::take(&mut self.rows));
-        }
     }
 }
 
