@@ -604,12 +604,23 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
 /// last second heard before the stall (Norm 262 on #3710).
 #[test]
 fn a_visit_arrived_at_in_a_stall_begins_once_the_sound_is_back() {
+    arrives_in_a_stall("stalled", false);
+}
+
+/// The same where the computer froze: the last second before the stall
+/// and the first after it are taken in at once.
+#[test]
+fn a_visit_arrived_at_while_the_computer_froze_begins_once_the_sound_is_back() {
+    arrives_in_a_stall("froze", true);
+}
+
+fn arrives_in_a_stall(tag: &str, froze: bool) {
     use crate::app::stand_turn::tests::open_fakes_holding;
     use std::sync::atomic::{AtomicBool, Ordering};
     const TICKS: usize = 32;
     const STALL: usize = 30;
     let release = std::sync::Arc::new(AtomicBool::new(false));
-    let mut b = bench("stalled", &[cycle(HOURS)]);
+    let mut b = bench(tag, &[cycle(HOURS)]);
     open_fakes_holding(&b.log, CorePosition::CB, &release);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
@@ -630,12 +641,19 @@ fn a_visit_arrived_at_in_a_stall_begins_once_the_sound_is_back() {
     assert_eq!(visits(&b).len(), 1, "arrived in the stall");
     // Core's gap rule holds the first seconds back until it knows the gap.
     let tx = b.input.clone().unwrap();
-    for k in 0..15 {
+    let clock = b.clock;
+    let send = |k: usize| {
         let block = timegrapher_core::capture::Block {
             samples: vec![0.0; 48_000],
-            at: b.clock + std::time::Duration::from_secs((TICKS + STALL + k) as u64),
+            at: clock + std::time::Duration::from_secs(k as u64),
         };
         tx.send(Event::Audio(block)).unwrap();
+    };
+    if froze {
+        send(TICKS);
+    }
+    for k in 0..15 {
+        send(TICKS + STALL + k);
         b.app.poll_for(std::time::Duration::from_secs(5));
         b.app.reserve_follow();
     }

@@ -371,7 +371,13 @@ impl TimegrapherApp {
             match t.stand.answer() {
                 // Still turning: nothing heard counts yet.
                 None => {
+                    // There, the sound up to then still to come: turning
+                    // no more.
+                    let there = t.going_to().filter(|_| t.stand.catching_up());
                     self.held_settling(now);
+                    if let Some(p) = there {
+                        self.turning_said(p);
+                    }
                     return;
                 }
                 Some(Ok(())) => {

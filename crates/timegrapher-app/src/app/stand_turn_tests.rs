@@ -1591,6 +1591,11 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
             "arrived at {t}, the sound before it still to come"
         );
         assert!(app.bench.test.stand.as_ref().unwrap().motion.moving());
+        let t = test_of(&app);
+        let words = guided::phase_words(t, guided::Phase::Moving).1;
+        assert!(words.starts_with("The stand has turned"), "{words}");
+        let row = guided::row_status(t, Some(guided::Phase::Moving));
+        assert_eq!(row, Some("Catching up…"));
     }
     heard_to(&mut app, Some(Instant::now()));
     follow_until(&mut app, 100.0, |a| !moving(a));

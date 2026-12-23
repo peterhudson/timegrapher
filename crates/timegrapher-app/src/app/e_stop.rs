@@ -698,11 +698,16 @@ impl TimegrapherApp {
     /// its whole time again: the held stretch, masked, starts back where
     /// it began (Norm 258 on #3348).
     pub(super) fn resume_bench(&mut self, turning: bool) {
-        // The card's turn goes on, and the status bar says so again.
+        // The card's turn goes on, and the status bar says so again; one
+        // that had arrived has nothing left to say.
         let going = (self.bench.test.card_turn.as_ref()).and_then(|t| t.going_to());
         let held = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
-        if let (Some(p), true) = (going, held) {
-            self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
+        match going {
+            Some(p) if held => {
+                self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
+            }
+            None if held => self.message = None,
+            _ => {}
         }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let mut from = self.bench.test.e_stop_from.take();

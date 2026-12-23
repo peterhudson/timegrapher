@@ -2408,6 +2408,8 @@ impl TimegrapherApp {
             if fail.is_some() {
                 failure = fail;
             }
+            // Held by the gap rule, it isn't in, nor is what comes after.
+            heard_to = heard_to.filter(|_| !audio);
             for l in &came {
                 if let Live::Block(b) = l {
                     let came = match b.at.elapsed() {

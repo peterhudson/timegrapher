@@ -1200,3 +1200,43 @@ fn a_take_keeps_no_visit_to_a_position_the_stand_never_reached() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&kept);
 }
+
+/// The stand has arrived and the sound up to then is still to come: the
+/// status bar no longer says it turns, nor, held there by the E-STOP and
+/// let go, that it is held (Walter 299 on #3710).
+#[test]
+fn the_status_bar_says_no_turn_once_the_stand_is_there() {
+    for held in [false, true] {
+        let log = Log::default();
+        let release = Arc::new(AtomicBool::new(false));
+        open_fakes_holding(&log, CorePosition::H9, &release);
+        let (mut app, _gone) = listening(&format!("there-{held}"));
+        let now = Some(heard(&app));
+        app.pick_position(Position::CrownDown);
+        let said = |a: &TimegrapherApp| a.message.as_ref().map(|m| m.0.clone());
+        let turning = "The stand is turning the watch to Crown Down";
+        let stand = |a: &mut TimegrapherApp| {
+            let s = a.bench.test.card_turn.as_mut().unwrap().stand_mut();
+            s.catching_up()
+        };
+        let behind = Instant::now();
+        app.bench_stands()[0].hears(Some(behind));
+        app.follow_card_turn_at(now);
+        assert_eq!(said(&app).as_deref(), Some(turning));
+        release.store(true, Ordering::Relaxed);
+        while !stand(&mut app) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.follow_card_turn_at(now);
+        assert!(app.bench.test.card_turn.is_some(), "waits for the sound");
+        assert_eq!(said(&app), None);
+        if held {
+            app.e_stop();
+            assert_eq!(said(&app).as_deref(), Some(e_stop::HELD_LINE));
+            follow_until_let_go(&mut app, now);
+            assert_eq!(said(&app).as_deref(), Some(e_stop::HELD_LINE));
+            app.all_clear();
+            assert_eq!(said(&app), None);
+        }
+    }
+}

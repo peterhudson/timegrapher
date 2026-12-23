@@ -1097,6 +1097,11 @@ impl TestStand {
         self.motion.hears(to.filter(|_| waits));
     }
 
+    /// Whether it is there, its turn waiting only for the sound up to then.
+    pub(super) fn catching_up(&self) -> bool {
+        self.motion.unheard()
+    }
+
     /// Its thread's next answer. An arrival comes only once the sound up
     /// to it is taken in, so the second it is noted at is never one still
     /// in the position before ([`Motion::unheard`]).
@@ -1302,8 +1307,10 @@ impl TimegrapherApp {
         }
         // The test says it waits for the person while the sheet asks.
         let checking = (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking);
+        let arrived = (self.bench.test.stand.as_ref()).is_some_and(TestStand::catching_up);
         if let Some(t) = self.bench.test.guided.as_mut() {
             t.stand_checking = checking;
+            t.stand_arrived = arrived;
         }
         // Its thread has ended, every answer taken in.
         if gone {

@@ -549,6 +549,10 @@ pub struct Test {
     /// say it matches its drawing, and nothing moves yet (plan #3198
     /// step 3). The app's to set and clear.
     pub stand_checking: bool,
+    /// While [`Self::stand_moving`], the stand is there and the test waits
+    /// only for the sound up to its arrival (#3709). The app's to set and
+    /// clear.
+    pub stand_arrived: bool,
     /// Why the station's stand stopped turning the watch for this test,
     /// in words, under a plan: the plan stops the test, saying why
     /// (Hugh 179 on #3146).
@@ -629,6 +633,7 @@ impl Test {
             take_carries_on: false,
             stand_moving: false,
             stand_checking: false,
+            stand_arrived: false,
             stand_fault: None,
             stand_notes: Vec::new(),
             measured: false,
@@ -1634,6 +1639,11 @@ fn moving_words(test: &Test, step: usize) -> (String, String, f32) {
     let detail = match test.stand_checking {
         true => format!(
             "The stand turns the watch to {} once you say it matches its drawing.",
+            test.step_name(to)
+        ),
+        false if test.stand_arrived => format!(
+            "The stand has turned the watch to {}. It settles once listening catches up, then is \
+             measured.",
             test.step_name(to)
         ),
         false => format!(
@@ -2816,6 +2826,7 @@ pub(crate) fn row_status(t: &Test, phase: Option<Phase>) -> Option<&'static str>
         Some(Phase::Turn | Phase::Moving) if t.needs_reading() => Some("Reading…"),
         // Nothing moves while the person checks the stand (Hugh 196).
         Some(Phase::Moving) if t.stand_checking => Some("Waiting…"),
+        Some(Phase::Moving) if t.stand_arrived => Some("Catching up…"),
         Some(Phase::Moving) => Some("Turning…"),
         _ => None,
     }
