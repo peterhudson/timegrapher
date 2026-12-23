@@ -487,6 +487,20 @@ pub fn last_held(visits: &[Visit]) -> &str {
     .map_or("", |v| v.position.as_str())
 }
 
+/// Of a run that stopped at audio second `end_s` inside the Settle after a
+/// turn: where the visit read last before it ended, the turn's start. None
+/// where the last visit is read, was left out, or none was read before it
+/// (#3681).
+pub fn read_before_settle(visits: &[Visit], end_s: f64) -> Option<f64> {
+    let (last, before) = visits.split_last()?;
+    if !last.counts() || end_s >= last.measure_from_s {
+        return None;
+    }
+    (before.iter())
+        .rfind(|v| v.counts() && v.to_s.is_some_and(|to| v.measure_from_s < to))?
+        .to_s
+}
+
 /// What a cycled run reads of its take up to audio second `end_s`: each
 /// visit from the end of its Settle to the next turn's start (or
 /// `end_s`), less what the E-STOP held, in order; none of a visit left

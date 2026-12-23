@@ -200,6 +200,16 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Linux (glibc) gives each new thread a memory pool of its own, up to
+    // eight for every core, and a pool keeps what its thread has let go:
+    // finding a watch's beat on every core left 2 GB held on 20 of them
+    // (#3722). Four are enough that the window and listening seldom wait
+    // for one. Set before any thread starts.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: a plain setting of the C library's allocator.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 4);
+    }
     // The log and crash records live beside the settings.
     // The settings folder `timegrapher report` collects logs from.
     applog::init(timegrapher_core::clockstore::config_dir());

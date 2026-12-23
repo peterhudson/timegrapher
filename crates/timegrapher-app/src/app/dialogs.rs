@@ -940,7 +940,7 @@ impl TimegrapherApp {
         }
         match move_kept(dir, parent) {
             Ok(to) => {
-                self.bench.keeping.kept.retain(|k| k.dir != dir);
+                self.last_run.kept.retain(|k| k.dir != dir);
                 self.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
             }
             Err(e) => self.error(e),
@@ -950,7 +950,7 @@ impl TimegrapherApp {
     /// Sound kept from an earlier session that was never saved: Open,
     /// Move To… or Delete…, one kept recording at a time.
     pub(super) fn kept_notice(&mut self, ui: &mut egui::Ui) {
-        let Some(k) = self.bench.keeping.kept.first().cloned() else {
+        let Some(k) = self.last_run.kept.first().cloned() else {
             return;
         };
         if let Some(to) = k.streamed_to.clone() {
@@ -993,9 +993,9 @@ impl TimegrapherApp {
                 a.move_kept_into(&dir, &parent, what)
             }));
         } else if delete {
-            self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
+            self.last_run.kept_delete_ask = Some(k.dir.clone());
         } else if later {
-            self.bench.keeping.kept.remove(0);
+            self.last_run.kept.remove(0);
         }
     }
 
@@ -1032,23 +1032,22 @@ impl TimegrapherApp {
         if open {
             self.open_kept(k, to);
         } else if delete {
-            self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
+            self.last_run.kept_delete_ask = Some(k.dir.clone());
         } else if later {
-            self.bench.keeping.kept.remove(0);
+            self.last_run.kept.remove(0);
         }
     }
 
     /// Delete… on kept sound asks first: it can't be got back.
     pub(super) fn kept_delete_dialog(&mut self, ctx: &egui::Context) {
-        let Some(dir) = self.bench.keeping.kept_delete_ask.clone() else {
+        let Some(dir) = self.last_run.kept_delete_ask.clone() else {
             return;
         };
         let mut choice = None;
         let modal = theme::sheet(egui::Id::new("delete kept sound")).show(ctx, |ui| {
             ui.set_width(380.0);
             let what = self
-                .bench
-                .keeping
+                .last_run
                 .kept
                 .iter()
                 .find(|k| k.dir == dir)
@@ -1058,7 +1057,7 @@ impl TimegrapherApp {
             ui.add_space(4.0);
             // A copy of a take recording into its folder: the take keeps
             // all but its last few seconds. One rule, the notice's.
-            let kept = self.bench.keeping.kept.iter().find(|k| k.dir == dir);
+            let kept = self.last_run.kept.iter().find(|k| k.dir == dir);
             let copy = kept.is_some_and(|k| k.streamed_to.is_some());
             let partial = kept.is_some_and(|k| k.partial);
             ui.label(if copy {
@@ -1082,11 +1081,11 @@ impl TimegrapherApp {
             }
         });
         if let Some(go) = yes_no(choice, &modal) {
-            self.bench.keeping.kept_delete_ask = None;
+            self.last_run.kept_delete_ask = None;
             if go {
                 timegrapher_core::recorder::remove_stale_lock(&dir);
                 match std::fs::remove_dir_all(&dir) {
-                    Ok(()) => self.bench.keeping.kept.retain(|k| k.dir != dir),
+                    Ok(()) => self.last_run.kept.retain(|k| k.dir != dir),
                     Err(e) => self.error(format!("Couldn't delete {}: {e}", dir.display())),
                 }
             }
@@ -1097,7 +1096,7 @@ impl TimegrapherApp {
     /// is a GitHub issue the user opens with the crash record pasted in;
     /// nothing is sent from the app.
     pub(super) fn crash_notice(&mut self, ui: &mut egui::Ui) {
-        let Some(path) = self.bench.keeping.crash.clone() else {
+        let Some(path) = self.last_run.crash.clone() else {
             return;
         };
         let mut private = timegrapher_core::redact::Redactor::from_env();
@@ -1113,7 +1112,7 @@ impl TimegrapherApp {
                     .on_hover_text("Don't ask about this crash again")
                     .clicked();
                 show = ui
-                    .add(egui::Button::new(if self.bench.keeping.crash_shown {
+                    .add(egui::Button::new(if self.last_run.crash_shown {
                         "Hide the Record"
                     } else {
                         "Show the Record"
@@ -1130,7 +1129,7 @@ impl TimegrapherApp {
                     .clicked();
             },
         );
-        if self.bench.keeping.crash_shown {
+        if self.last_run.crash_shown {
             // Placed under the notice by hand: the pop-over leaves no height
             // there, and egui would start it halfway back up the notice, over
             // its buttons (#3595).
@@ -1147,7 +1146,7 @@ impl TimegrapherApp {
             });
         }
         if show {
-            self.bench.keeping.crash_shown = !self.bench.keeping.crash_shown;
+            self.last_run.crash_shown = !self.last_run.crash_shown;
         }
         if report {
             ui.ctx().copy_text(text);
@@ -1160,8 +1159,8 @@ impl TimegrapherApp {
         }
         if report || dismiss {
             applog::mark_seen(&path);
-            self.bench.keeping.crash = None;
-            self.bench.keeping.crash_shown = false;
+            self.last_run.crash = None;
+            self.last_run.crash_shown = false;
         }
     }
 

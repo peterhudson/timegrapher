@@ -117,7 +117,7 @@ fn kept_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Stop>, D::Er
 }
 
 /// One position's figures from the full-wind test.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KeptRow {
     /// The position's code as the app writes it in session.toml and
     /// session.json: DU, DD, CD, CL, CU, CR; typed angles' written form
@@ -143,6 +143,17 @@ pub struct KeptRow {
     /// builds ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stand_note: Option<String>,
+}
+
+impl KeptRow {
+    /// Its figures as `x` measures them.
+    pub fn read(&mut self, x: &Measurement) {
+        self.rate_s_per_day = x.rate_s_per_day;
+        self.amplitude_deg = x.amplitude_deg;
+        self.beat_error_ms = x.beat_error();
+        self.beat_error_source = x.beat_error_source;
+        self.ses = FigureSes::of(x);
+    }
 }
 
 pub fn unix_now() -> f64 {
@@ -833,14 +844,14 @@ impl Test {
             positions: readings
                 .iter()
                 .enumerate()
-                .map(|(i, r)| KeptRow {
-                    position: r.position.file_code().to_string(),
-                    rate_s_per_day: r.measurement.rate_s_per_day,
-                    amplitude_deg: r.measurement.amplitude_deg,
-                    beat_error_ms: r.measurement.beat_error(),
-                    beat_error_source: r.measurement.beat_error_source,
-                    ses: FigureSes::of(&r.measurement),
-                    stand_note: self.stand_note(i).map(String::from),
+                .map(|(i, r)| {
+                    let mut row = KeptRow {
+                        position: r.position.file_code().to_string(),
+                        stand_note: self.stand_note(i).map(String::from),
+                        ..Default::default()
+                    };
+                    row.read(&r.measurement);
+                    row
                 })
                 .collect(),
             wind_h: self.wind_h(),
