@@ -464,6 +464,13 @@ fn replay(
     read
 }
 
+/// For the app's long take test alone.
+#[cfg(feature = "sim")]
+#[path = "capture_as_mic.rs"]
+mod as_mic;
+#[cfg(feature = "sim")]
+pub use as_mic::{take_as_microphone, AsMic};
+
 #[path = "capture_port.rs"]
 mod port;
 pub(crate) use port::usb_port_path;
