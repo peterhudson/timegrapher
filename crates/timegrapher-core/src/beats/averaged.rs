@@ -18,7 +18,9 @@ const STEP_S: f64 = 0.0005;
 /// The least evidence told from noise, as a share of the sound's own
 /// power, over [`super::GUESS_SPAN_S`] of sound. The best of any standard
 /// rate reached 0.015 on 230 stretches of white noise and of an empty
-/// stand; a 10 dB watch gives 0.021 and more.
+/// stand; a 10 dB watch gives 0.021 and more. Noise that swells in time
+/// is not told from a watch here: another empty stand's, five times a
+/// second, gives 0.3 at 18,000 bph, and is left to the reading's verdict.
 const CLEAR_SHARE: f64 = 0.02;
 
 /// The share of a rate's score at which twice it is the guess instead.
