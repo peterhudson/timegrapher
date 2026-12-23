@@ -3725,8 +3725,8 @@ the watch heard the longest as you listened, which its `session.json` keeps.
 A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
 heard at another beat rate is left out of the readings, as a mask is, and
 named with its times. A card there says that beat rate where a figure would
-be ("21600 bph Heard"). To read the other watch, set the beat rate to its
-own: then the first one's part is left out and named. A watch at twice or
+be ("21600 bph Heard"). To read the other watch, open the saved take and set
+the beat rate to its own: then the first one's part is left out and named. A watch at twice or
 half the take's beat rate can't be told apart. A take kept as its analysis
 only while it was recorded names none.
 
