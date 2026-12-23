@@ -313,7 +313,8 @@ fn an_opened_takes_settle_is_counted_from_the_stands_arrival() {
     let masks = "masked = [[25.0, 31.0], [50.0, 57.0], [75.0, 80.0]]\nfile =";
     std::fs::write(&path, toml.replace("file =", masks)).unwrap();
     let mut app = reopened(&dir);
-    assert_eq!(app.bench.take.masked.len(), 3);
+    let turns = [(25.0, 31.0), (50.0, 57.0), (75.0, 80.0)];
+    assert_eq!(app.bench.take.masked, turns);
     let ends = |app: &TimegrapherApp| -> Vec<f64> {
         (app.bench.session.settles().iter().map(|s| s.1)).collect()
     };

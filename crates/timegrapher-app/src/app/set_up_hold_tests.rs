@@ -754,7 +754,7 @@ fn a_stand_never_set_up_stops_a_test_only_once_set_up_moved_it() {
             assert_eq!(kind.goes_on(&app), !stops, "{kind:?}");
             let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
             match stops {
-                true => assert!(said.contains(why), "{kind:?}: {said}"),
+                true => assert!(said.contains(&format!("{why}.")), "{kind:?}: {said}"),
                 false => assert_eq!(said, words::CARD_NOT_SET_UP, "{kind:?}"),
             }
             UNREADY.with(|u| u.set(false));
