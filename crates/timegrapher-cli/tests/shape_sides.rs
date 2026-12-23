@@ -254,6 +254,17 @@ fn shape_gives_no_beat_rate_where_no_watch_is_heard() {
             }
         }
     }
+    // Under 10 s no verdict is given yet, so on Auto no rate either.
+    let wav = dir.join("short.wav");
+    let config_8s = SynthConfig {
+        duration_s: 8.0,
+        ..Default::default()
+    };
+    let audio = generate(&config_8s, |_| 275.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    let doc = json(&config, &["shape", wav.to_str().unwrap(), "--json"]);
+    assert_eq!(doc["schema"], "timegrapher.shape/2");
+    assert!(doc["input"]["settings"]["bph"].is_null());
     let wav = dir.join("watch.wav");
     two_sided_wav(&wav, 1.0);
     let doc = json(&config, &["shape", wav.to_str().unwrap(), "--json"]);

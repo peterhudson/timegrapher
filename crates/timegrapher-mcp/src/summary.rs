@@ -122,10 +122,7 @@ pub fn lead(doc: &Value) -> Option<String> {
     if schema.starts_with("timegrapher.analyze/") {
         lines.extend(take_lines(&doc["take"]));
         if doc["take"]["readings"].is_array() {
-            lines.push(
-                "The whole file read alone (no settling, at the take's beat rate and lift angle):"
-                    .to_string(),
-            );
+            lines.push("The whole file read alone (no settling):".to_string());
         }
         if doc["watch_heard"] == false {
             lines.push(crate::caveats::no_regular_beat(
@@ -678,7 +675,7 @@ mod tests {
                 "The take's session file lists this file; `session` reads it:\n\
                  - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
                  - Crown Up (CU, 3H): left out, nothing after settling\n\
-                 The whole file read alone (no settling, at the take's beat rate and lift angle):\n\
+                 The whole file read alone (no settling):\n\
                  Readings: rate +6.0 s/d, amplitude 270°, beat error 0.39 ms."
             ),
             "{s}"
