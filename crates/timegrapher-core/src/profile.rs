@@ -1164,6 +1164,35 @@ mod tests {
         assert!(both >= 90, "{both} of 140 with both");
     }
 
+    /// Nor does the profile heard live, the same clip fed as the app feeds
+    /// it: 60 of its reads had sides too far apart without this, the first
+    /// at 17.0 s (Vernon 412 on #3717).
+    #[test]
+    fn a_live_profiles_sides_unlock_alike_too() {
+        use crate::live::{LiveAnalyzer, LiveConfig};
+        let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+        let audio = crate::audio::load(&clip).expect("the guide clip");
+        let mut live = LiveAnalyzer::new(audio.sample_rate, LiveConfig::default());
+        let mut both = 0;
+        for (n, block) in (audio.samples.chunks(audio.sample_rate as usize / 10)).enumerate() {
+            live.push(block);
+            let to_drop = |p: &Option<TickProfile>| {
+                let p = p.as_ref()?;
+                Some(p.drop_ms? - p.unlock_ms?)
+            };
+            let [Some(e), Some(o)] = live.tick_profiles().each_ref().map(to_drop) else {
+                continue;
+            };
+            both += 1;
+            assert!(
+                sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE),
+                "{e} and {o} ms after block {n}"
+            );
+        }
+        assert!(both >= 400, "{both} reads with both");
+    }
+
     /// Which side goes, and when neither does ([`sides_alike`]): the one
     /// farther from its own guide, whichever that is; none where the two
     /// lie within the share, where a side has no guide to be judged by,
