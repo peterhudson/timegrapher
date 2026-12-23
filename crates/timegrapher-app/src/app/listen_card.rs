@@ -54,7 +54,11 @@ impl TimegrapherApp {
         // (its readings in) leaves it to the card.
         // A plan sets it from its start to its end, between its steps too
         // (#3486).
-        let testing = self.guided_running() || self.reserve_running() || self.plan_running();
+        // A test whose input still opens has it already (#3629).
+        let testing = self.guided_running()
+            || self.reserve_running()
+            || self.plan_running()
+            || self.bench.test.ready_while_opening.is_some();
         !testing && !self.opened_position()
     }
 
@@ -76,7 +80,7 @@ impl TimegrapherApp {
             self.reserve_cycle_lock_words()
         } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
-        } else if self.guided_running() {
+        } else if self.guided_running() || self.bench.test.ready_while_opening.is_some() {
             "The test sets the position."
         } else if self.plan_holds_position() {
             PLAN_SETS_POSITION
@@ -96,7 +100,8 @@ impl TimegrapherApp {
         if let Some(p) = self.bench.take.next_position {
             return p;
         }
-        if self.position_editable() || self.running() || self.plan_holds_position() {
+        let opening = self.bench.test.ready_while_opening.is_some();
+        if self.position_editable() || opening || self.running() || self.plan_holds_position() {
             return self.bench.take.position;
         }
         // An ended cycled run: where the stand left the watch.
@@ -776,14 +781,17 @@ impl TimegrapherApp {
             self.title_rates(ui);
             ui.separator();
         }
-        let free = !self.running();
+        let plan = self.plan_running();
+        let free = !self.running() && !plan;
         // A Quick Listen heard can still be given its watch.
-        let keeps = free || self.bench.recording.quick_listen;
+        let keeps = free || !plan && self.bench.recording.quick_listen;
         if !free {
             // Said once, above what it dims, so no hint covers a row.
             ui.label(
                 RichText::new(if keeps {
                     "Keep this take in a watch: listening goes on"
+                } else if plan {
+                    "Stop the test plan to pick another watch"
                 } else {
                     "Stop listening to pick another watch"
                 })
@@ -859,6 +867,10 @@ impl TimegrapherApp {
             if let Some(id) = id.filter(|_| self.bench.recording.quick_listen) {
                 self.keep_in_watch(&id);
             }
+            return;
+        }
+        // A plan's takes are its own watch's (#3642).
+        if self.plan_running() {
             return;
         }
         let again = id.clone();
@@ -1403,6 +1415,19 @@ impl TimegrapherApp {
         if held && self.ready_test().is_some() {
             return Some(stand_row::HELD_FIRST.into());
         }
+        // A test in one position opens no stand: the card's turns the
+        // watch there first, else the test would measure it part way
+        // (#3629). The others stop it and turn the watch themselves.
+        let stays = match self.ready_test() {
+            Some(NewTake::Complication) => true,
+            Some(NewTake::PowerReserve) => {
+                self.bench.test.reserve_positions == RunDownPositions::Current
+            }
+            _ => false,
+        };
+        if stays && self.bench.test.card_turn.is_some() {
+            return Some(self.wait_for_turn(self.bench.station));
+        }
         // A take still being read to compare with: Start waits for its
         // result, never taking the one it replaces (#2411).
         if let Some(r) = self
@@ -1604,7 +1629,7 @@ impl TimegrapherApp {
         // A Quick Listen still heard goes on: it is the watch's take from
         // now, saved into it as it goes.
         let heard = self.running();
-        if heard && !self.bench.recording.quick_listen {
+        if heard && !self.bench.recording.quick_listen || self.plan_step_under_way().is_some() {
             return;
         }
         // One watch, one station listening (#3109, #3451).

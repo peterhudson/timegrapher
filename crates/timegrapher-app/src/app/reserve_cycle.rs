@@ -118,6 +118,21 @@ pub(crate) struct ReserveStand {
 type SoFar = (usize, Option<power_reserve::Visit>, Option<f64>, f64);
 
 impl ReserveStand {
+    /// A run whose stand failed part way: it turns no more.
+    #[cfg(test)]
+    pub(super) fn failed() -> ReserveStand {
+        ReserveStand {
+            stand: None,
+            first: None,
+            turning_from: None,
+            started: false,
+            read_at: None,
+            fell: None,
+            kept: None,
+            writing: None,
+        }
+    }
+
     /// Its stand, while it turns the run's watch.
     pub(super) fn stand_mut(&mut self) -> Option<&mut stand_turn::TestStand> {
         self.stand.as_mut()

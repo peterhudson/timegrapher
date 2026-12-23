@@ -1109,7 +1109,7 @@ impl TimegrapherApp {
     /// is picked again.
     pub(super) fn keep_cancelled(&mut self) {
         if let Some(p) = self.bench.keeping.keep_back.take() {
-            self.watches_view.pick(p);
+            self.pick_answered(p);
         }
     }
 
