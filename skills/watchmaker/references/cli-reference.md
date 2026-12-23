@@ -305,7 +305,7 @@ JSON body:
 | `beat_error_source` | `unlock`, `drop` or null: which figure is the beat error to quote (report its absolute value), with the caveat `beat_error_from_drop` (and its `why`) when the drop; null, no beat error was read. See SKILL.md item 4 |
 | `overall.beat_error_ms` | Signed beat error from the fit, measured from the drop (positive: even beats late); differs from the unlock figure when Tick and Tock take different times from unlock to drop. Across a break (in a `session` reading, also across a masked stretch) where the sign turns over, both beat errors are given as positive sizes, and the caveat `beat_error_as_size` says so: name no side from the sign then. The beat error to quote when `beat_error_source` is `drop` |
 | `overall.period_s` | Beat period, from the same fit or time gained as the rate |
-| `overall.jitter_us`, `jitter_us` | Scatter of single beats, microseconds (overall, and the median within 10 s windows) |
+| `overall.jitter_us`, `jitter_us` | Scatter of single beats, microseconds: the median within 10 s windows, the same figure in both |
 | `overall.beats_used` | Beats in the fit |
 | `rate_p05`, `rate_p95` | 5th and 95th percentile of the rate in 10 s windows: how much the trace wanders. On the sound card's clock, like `rate_card_s_per_day`; correct them with the `clock` block's `ppm`, as `rate_s_per_day` is corrected, before setting them beside it |
 | `amplitude_deg` | Median amplitude, degrees |
