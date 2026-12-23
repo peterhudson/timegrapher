@@ -97,12 +97,12 @@ fn a_session_of_a_whole_take_reads_plainly() {
         short["evidence"].as_str().unwrap().to_string()
     };
     let evidence = session("");
-    assert!(evidence.contains("Dial Up (CH)"), "{evidence}");
+    assert!(evidence.contains("Dial Up (DU)"), "{evidence}");
     assert!(!evidence.contains("(."), "{evidence}");
     assert!(!evidence.contains("()"), "{evidence}");
     let evidence = session("wind_h = 24\nstart_s = 0\nend_s = 33\n");
     assert!(
-        evidence.contains("Dial Up (CH) (0–33 s, 24 h after full wind)"),
+        evidence.contains("Dial Up (DU) (0–33 s, 24 h after winding)"),
         "{evidence}"
     );
     let text = ok(&["session", &folder]);
