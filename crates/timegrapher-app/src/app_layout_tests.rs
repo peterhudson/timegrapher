@@ -1099,14 +1099,14 @@ fn the_tab_rows_arrows_stay_put_and_grey_at_its_ends() {
     assert_eq!(ends[2], ends[0], "back at the start");
 }
 
-/// A Power Reserve Test set up from Watches opens its pane at a pane's
-/// least, 140 points with its tab bar, the Paper Strip taking what it
-/// gives up.
+/// Opening Power Reserve leaves the rows' heights as they were: the panes
+/// beside it, a running test's results among them, keep theirs (#3501).
+/// Opened with a run already read, a short row grows to show its charts.
 #[test]
-fn the_power_reserve_pane_opens_at_its_least() {
+fn opening_power_reserve_leaves_the_rows_as_they_were() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
-    for (w, h) in [(1280.0, 820.0), (800.0, 600.0)] {
+    for (w, h) in [(2560.0, 1440.0), (1280.0, 820.0), (800.0, 600.0)] {
         let mut app = TimegrapherApp::with_devices(mac_devices(), None);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h));
         let pass = |app: &mut TimegrapherApp| {
@@ -1166,13 +1166,49 @@ fn the_power_reserve_pane_opens_at_its_least() {
         for _ in 0..3 {
             pass(&mut app);
         }
-        assert!((row(&app) - MIN_PANE_H).abs() < 1.5, "{w}: {}", row(&app));
+        let now = (strip(&app), row(&app));
+        assert!((now.0 - before).abs() < 0.5, "{w}: {before} {now:?}");
+        assert!((now.1 - was).abs() < 0.5, "{w}: {was} {now:?}");
+        // With a run read before it shows, a short row grows for its charts.
+        set_pane_visible(
+            &mut app.bench.panes_view.panes.tiles,
+            Pane::PowerReserve,
+            false,
+        );
+        drag_strip_tall(&mut app);
+        for _ in 0..3 {
+            pass(&mut app);
+        }
+        let run = reserve::finished_run(3);
+        let hours = &run.results.as_ref().unwrap().hours;
+        let need = reserve::run_h(hours, false, app.bench.panes_view.reserve_series);
+        app.bench.test.reserve = Some(run);
+        app.reveal_pane(Pane::PowerReserve);
+        for _ in 0..3 {
+            pass(&mut app);
+        }
+        // Its whole height, or all the Paper Strip's least leaves.
         assert!(
-            strip(&app) >= before + (was - MIN_PANE_H) - 1.5,
-            "{w}: {} {before}",
+            row(&app) + 1.0 >= need || strip(&app) <= MIN_PANE_H + 1.0,
+            "{w}: {} for {need}, the strip {}",
+            row(&app),
             strip(&app)
         );
     }
+}
+
+/// The Paper Strip dragged so tall that the rows under it are at their
+/// least.
+fn drag_strip_tall(app: &mut TimegrapherApp) {
+    let tiles = &mut app.bench.panes_view.panes.tiles;
+    let strip = tiles.find_pane(&Pane::Strip).unwrap();
+    let strip = tiles.parent_of(strip).unwrap();
+    let rows = tiles.parent_of(strip).unwrap();
+    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) = tiles.get_mut(rows)
+    else {
+        panic!("the rows");
+    };
+    l.shares.set_share(strip, 100.0);
 }
 
 /// A finished run in a Power Reserve pane at its least, as when a run's
@@ -1207,6 +1243,7 @@ fn a_finished_runs_pane_is_never_a_sliver() {
             pass(&mut app);
         }
         app.reveal_pane(Pane::PowerReserve);
+        drag_strip_tall(&mut app);
         for _ in 0..3 {
             pass(&mut app);
         }

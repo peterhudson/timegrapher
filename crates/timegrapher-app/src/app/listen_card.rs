@@ -49,8 +49,16 @@ impl TimegrapherApp {
     pub(super) fn position_editable(&self) -> bool {
         // A test not yet ended, running or stopped, sets it; one ended
         // (its readings in) leaves it to the card.
-        let testing = self.guided_running() || self.reserve_running();
+        // A plan sets it from its start to its end, between its steps too
+        // (#3486).
+        let testing = self.guided_running() || self.reserve_running() || self.plan_running();
         !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
+    }
+
+    /// Whether the position on the card is a running plan's: never a
+    /// recording's opened while the plan waits, which is its history.
+    fn plan_holds_position(&self) -> bool {
+        self.plan_running() && (self.bench.session.mic() || self.bench.recording.live.is_none())
     }
 
     /// Why the Position card's buttons can't be pressed now.
@@ -61,6 +69,8 @@ impl TimegrapherApp {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
         } else if self.guided_running() {
             "The test sets the position."
+        } else if self.plan_holds_position() {
+            "The test plan sets the position."
         } else {
             "Shown, not set here: an opened take's positions are kept as they were."
         }
@@ -77,7 +87,7 @@ impl TimegrapherApp {
         if let Some(p) = self.bench.take.next_position {
             return p;
         }
-        if self.position_editable() || self.running() {
+        if self.position_editable() || self.running() || self.plan_holds_position() {
             return self.bench.take.position;
         }
         // An ended cycled run: where the stand left the watch.
@@ -158,6 +168,7 @@ impl TimegrapherApp {
             };
         ListenIcons {
             save,
+            words: testing || self.plan_running(),
             headphones: mic,
         }
     }
@@ -2212,13 +2223,17 @@ fn listen_length(ui_b: &mut egui::Ui, top: egui::Rect, length: &str, state: &str
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ListenIcons {
     pub(super) save: bool,
+    /// Listen or Stop is a button in words, a test's or a plan's ("Start
+    /// Test", "Stop Plan…"), about two icons wide.
+    pub(super) words: bool,
     pub(super) headphones: bool,
 }
 
 impl ListenIcons {
-    /// Three icons in all: the card is laid wider at its compact steps.
+    /// Three icons in all, or as much with a button in words (#3488): the
+    /// card is laid wider at its compact steps.
     pub(super) fn three(self) -> bool {
-        self.save && self.headphones
+        (self.save || self.words) && self.headphones
     }
 }
 
