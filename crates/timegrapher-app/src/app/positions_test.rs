@@ -110,6 +110,11 @@ impl TimegrapherApp {
         {
             self.bench.test.ten_positions = true;
         }
+        // Thrown away before the stand gets anywhere, the watch is where
+        // the card has it now (#3447).
+        if self.station().stand.is_some() {
+            self.bench_before_at(self.card_has_watch_at());
+        }
         // The Complication Test stays where the card is; the others begin
         // at their first stop.
         if kind != guided::Kind::Complication {
