@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log,
+    open_fakes, open_fakes_failing_at, open_fakes_failing_once, open_fakes_holding,
+    open_fakes_unconfirmed, Log,
 };
 use crate::app::tests::{queued_capture, synthetic};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -866,13 +867,15 @@ pub(in crate::app) fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context) 
 #[test]
 fn a_failed_turn_leaves_the_stand_not_known() {
     let log = Log::default();
-    open_fakes_failing_at(&log, CorePosition::H9);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_failing_once(&log, CorePosition::H9, &release);
     let (mut app, _gone) = listening("lost");
     let id = app.station().stand.clone().unwrap();
     app.stands.connected = Some(vec![found(&id)]);
     app.pick_position(Position::CrownDown);
     assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Turning));
     assert_eq!(app.position_sub_line().as_deref(), Some("Turning"));
+    release.store(true, Ordering::Relaxed);
     let now = heard(&app) + 3.0;
     follow_until_let_go(&mut app, Some(now));
     assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
@@ -1007,6 +1010,30 @@ fn all_clear_says_the_stop_button_stopped_it() {
          until it's resumed. Untick any stand to keep it held."
     );
     assert!(shown.contains(&want), "{shown}");
+}
+
+/// Vernon 416 on #3587: quitting stops a stand the card turns on a hidden
+/// bench before anything is saved, not once the app is dropped.
+#[test]
+fn quitting_stops_a_card_turn_on_a_hidden_bench_first() {
+    let mut app = idle();
+    app.add_station();
+    app.add_bench(1).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let hidden = 1 - app.shown_at;
+    let stand = stand_turn::TestStand::with(Arc::clone(&stop), Default::default(), || {
+        Err("no stand here".into())
+    });
+    app.with_bench(hidden, |a| {
+        a.bench.test.card_turn = Some(CardTurn {
+            stand,
+            asked: [Position::CrownDown].into(),
+            at: Position::CrownUp,
+            from: None,
+        });
+    });
+    app.stop_stands_to_quit();
+    assert!(stop.load(Ordering::SeqCst), "told to stop");
 }
 
 /// #3449: Set Up finished leaves the stand at 6 down, so the card takes

@@ -52,10 +52,18 @@ pub(crate) fn open_fakes_unconfirmed(log: &Log) {
 /// Stands opened on this thread are `fake`s noting to `log` that fail
 /// every turn to `at`, as a stand outside its limits does (#3062, A5).
 pub(crate) fn open_fakes_failing_at(log: &Log, at: StandPosition) {
+    open_fakes_failing_once(log, at, &Arc::new(AtomicBool::new(true)));
+}
+
+/// As [`open_fakes_failing_at`], each turn to `at` failing only once
+/// `release` is set, so a test reads the turn before it fails.
+pub(crate) fn open_fakes_failing_once(log: &Log, at: StandPosition, release: &Arc<AtomicBool>) {
     let log = Arc::clone(log);
+    let release = Arc::clone(release);
     OPENER.with(|o| {
         *o.borrow_mut() = Some(Arc::new(move || {
             let mut f = fake(&log);
+            f.hold = Some((at, Arc::clone(&release)));
             f.fail_at = Some(at);
             Ok(Box::new(f) as Box<dyn Drive>)
         }));

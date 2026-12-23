@@ -22,6 +22,7 @@
 //! - [`turn`]: a station's stand turning the watch through a guided
 //!   test, and the read-back that flags a reading it moved during. The
 //!   app's guided tests call it (S9b).
+//! - [`window`]: a move holds while the app's window can't hear Esc.
 
 // The steps of the v1.3 stand series add the callers outside this
 // module. S3b's `timegrapher stand` calls [`bench`], the one public part;
@@ -51,3 +52,4 @@ pub mod position_not_known;
 pub mod setup;
 pub(crate) mod store;
 pub mod turn;
+pub mod window;
