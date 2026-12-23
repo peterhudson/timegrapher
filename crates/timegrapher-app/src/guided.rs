@@ -28,11 +28,13 @@ pub(crate) use free_grid::row_hover;
 #[cfg(test)]
 use free_grid::{extra_rows, free_grid};
 pub use free_grid::{free_table, mark_ended_in_settle};
+#[cfg(test)]
+pub(crate) use free_marks::opened_test_table;
 pub(crate) use free_marks::poise_table;
-pub use free_marks::FreeMarks;
 use free_marks::{
     duration_cell, free_pending_row, free_poise_table, settling_cell, Unread, NOT_MARKED,
 };
+pub use free_marks::{opened_readings, FreeMarks};
 pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
 use timegrapher_core::clock::ClockFit;
@@ -2727,7 +2729,10 @@ impl Body<'_> {
             (None, None) => {
                 if let Some(f) = self.free {
                     let none = FreeMarks::default();
-                    this_take_marked(ui, (f, self.marks.unwrap_or(&none)), self.card);
+                    match self.marks.unwrap_or(&none) {
+                        m if m.opened_test => free_marks::opened_test(ui, f, m),
+                        m => this_take_marked(ui, (f, m), self.card),
+                    }
                 }
             }
             _ => {}

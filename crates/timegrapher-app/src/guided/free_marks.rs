@@ -14,13 +14,15 @@ use timegrapher_core::measure;
 /// ended within its Settle (start, end and position, as
 /// `Session::ended_in_settle` gives them); the Settle, seconds; and the
 /// notes a motorised stand kept with the take on readings it flagged
-/// (#3053), for under its table.
+/// (#3053), for under its table; and whether the take is a Positions
+/// Test's, opened again, whose table shows as the test's did (#2348).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FreeMarks {
     pub settling: Option<(session::Position, f64)>,
     pub ended: Vec<(f64, f64, session::Position)>,
     pub settle_s: f64,
     pub stand_notes: Vec<String>,
+    pub opened_test: bool,
 }
 
 impl FreeMarks {
@@ -190,6 +192,50 @@ pub(super) fn free_poise_table(
     t.short = short.to_vec();
     t.free = Some(marks.clone());
     t
+}
+
+/// The readings of an opened Positions Test's take, from its table `t`, in
+/// the order the test's list has them: the six, or ten where a 45° stop
+/// was measured.
+pub fn opened_readings(t: &FreeTable) -> Vec<Reading> {
+    let order = opened_order(t);
+    let read = |p: &Position| {
+        let mut all = t.six.0.iter().chain(&t.upright.0);
+        all.find(|r| r.position == p.core()).cloned()
+    };
+    order.iter().filter_map(read).collect()
+}
+
+/// The list an opened Positions Test's take ran, from the stops marked in it.
+fn opened_order(t: &FreeTable) -> &'static [Position] {
+    let extra = t.extra.iter().filter_map(|e| Position::from_name(e.1));
+    List::holding(extra).order()
+}
+
+/// An opened Positions Test's table, built as the test's own was, from its
+/// take read again: step order, From Average, beat errors from the drop
+/// greyed, and each reading's conditions under it (#2348, #2835, #2844).
+pub(crate) fn opened_test_table(t: &FreeTable, marks: &FreeMarks) -> Table {
+    let mut shown = table_in(&opened_readings(t), Kind::Positions, opened_order(t));
+    shown.notes.extend(marks.stand_notes.iter().cloned());
+    let cells = t.rows.iter().map(|r| (&r.0, r.1, &r.2));
+    let extra = t.extra.iter().map(|e| (&e.0, e.2, &e.3));
+    shown.short = (cells.chain(extra))
+        .filter(|r| *r.2 == FreeCell::Short)
+        .map(|r| (r.0.clone(), r.1))
+        .collect();
+    shown
+}
+
+/// An opened Positions Test's heading and [`opened_test_table`].
+pub(super) fn opened_test(ui: &mut egui::Ui, t: &FreeTable, marks: &FreeMarks) {
+    heading(
+        ui,
+        &test_title(None),
+        "Each position's figures, read again from the take the test saved",
+    );
+    let shown = opened_test_table(t, marks);
+    table_grid(ui, ("positions", Kind::Positions), &shown, None, None);
 }
 
 #[cfg(test)]

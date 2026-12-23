@@ -646,7 +646,8 @@ impl LeftOut {
     pub(crate) fn new(e: &RecordingEntry, why: &take::NoReading) -> Self {
         let start_s = e.start_s.unwrap_or(0.0);
         let end_s = e.end_s.or(match why {
-            take::NoReading::Unsettled { length_s, .. } => Some(start_s + length_s),
+            take::NoReading::Unsettled { length_s, .. }
+            | take::NoReading::Short { length_s, .. } => Some(start_s + length_s),
             _ => None,
         });
         // The file is named beside the reason, so not again inside it.

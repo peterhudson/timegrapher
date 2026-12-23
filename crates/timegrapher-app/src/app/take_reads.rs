@@ -487,6 +487,7 @@ impl TimegrapherApp {
             ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
+            opened_test: self.opened_test(),
         }
     }
 
@@ -675,10 +676,17 @@ impl TimegrapherApp {
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
         );
         let bph_set = live.config().analysis.bph;
+        let folder = self.take_on_show().filter(|_| !running);
+        let analysis = live.config().analysis.clone();
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
-            read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set)
+            let mut t = read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set);
+            if let Some(files) = folder.and_then(|f| timegrapher_core::take::sound_files(&[f]).ok())
+            {
+                name_rates_heard(&mut t, (&files, &analysis), &masked, &stretches);
+            }
+            t
         };
         let log = steady::log_of(live);
         let shown = self
@@ -914,6 +922,36 @@ pub(super) fn clipped(
         .map(|(p, a, b)| (p, a.max(0.0), b.min(end)))
         .filter(|s| s.1 < s.2)
         .collect()
+}
+
+/// Name in an opened take's table `t` the rate a position with no regular
+/// beat was heard at instead, from its sound, as `session` names it
+/// (core `take::name_rate_heard`, #2844).
+fn name_rates_heard(
+    t: &mut guided::FreeTable,
+    sound: (&[PathBuf], &timegrapher_core::analysis::AnalysisConfig),
+    masked: &[(f64, f64)],
+    stretches: &[(core_session::Position, f64, f64)],
+) {
+    if stretches.len() < 2 {
+        return;
+    }
+    for r in t.six.0.iter_mut().chain(&mut t.upright.0) {
+        let mut own: Vec<[f64; 2]> = (stretches.iter())
+            .filter(|s| s.0 == r.position)
+            .map(|s| [s.1, s.2])
+            .collect();
+        own.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let (Some(first), Some(last)) = (own.first(), own.last()) else {
+            continue;
+        };
+        let span = (first[0], last[1]);
+        // The other positions between its visits are left out.
+        let mut out: Vec<[f64; 2]> = masked.iter().map(|m| [m.0, m.1]).collect();
+        out.extend(own.windows(2).map(|w| [w[0][1], w[1][0]]));
+        let out = core_session::masked_spans(&out);
+        timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, span, &out);
+    }
 }
 
 /// The Positions Test table of `log` over `stretches`, on `clock`, cut

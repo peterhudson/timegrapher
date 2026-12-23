@@ -128,6 +128,7 @@ fn settling(p: session::Position, left_s: f64) -> FreeMarks {
         ended: Vec::new(),
         settle_s: 30.0,
         stand_notes: Vec::new(),
+        opened_test: false,
     }
 }
 
@@ -270,6 +271,7 @@ fn a_free_poise_table_says_each_stops_state() {
         ended: vec![(10.0, 20.0, ended)],
         settle_s: 30.0,
         stand_notes: Vec::new(),
+        opened_test: false,
     };
     let shorts = vec![(Kind::Poise.row_label(short), 6.0)];
     let t = free_poise_table(&[], (&shorts, &m));
@@ -321,6 +323,7 @@ fn a_poise_stops_state_is_the_first_that_holds() {
         ended: vec![(1.0, 2.0, p)],
         settle_s: 20.0,
         stand_notes: Vec::new(),
+        opened_test: false,
     };
     assert_eq!(Unread::of(&m, &label, Some(5.0)), Unread::Settling(3.0));
     m.settling = None;

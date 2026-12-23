@@ -348,6 +348,10 @@ pub enum NoReading {
         settle_s: f64,
         length_s: f64,
     },
+    /// In a take of two or more stretches, it holds `settled_s` seconds
+    /// after settling, less masked time, under the least a reading needs
+    /// ([`session::holds_reading`], #3006); its stretch is `length_s`.
+    Short { settled_s: f64, length_s: f64 },
 }
 
 impl std::fmt::Display for NoReading {
@@ -363,6 +367,13 @@ impl std::fmt::Display for NoReading {
                 f,
                 "{file}: a settle_s of {settle_s} s leaves nothing of its {length_s:.0} s \
                  stretch to read; give it a shorter settle_s"
+            ),
+            // Rounded down, so 9.96 s never reads as the 10 s it misses.
+            NoReading::Short { settled_s, .. } => write!(
+                f,
+                "{} s after settling, under the {:.0} s a reading needs",
+                (settled_s * 10.0).floor() / 10.0,
+                session::POSITION_MIN_S
             ),
         }
     }
@@ -405,17 +416,21 @@ pub fn names_whole_folder(file: &str) -> bool {
     matches!(file, "." | "./" | "")
 }
 
+/// Where the take `m` lists the entry `e`; none for one made up to read
+/// the take whole ([`whole_take`]).
+fn listed_at(e: &RecordingEntry, m: &Manifest) -> Option<usize> {
+    let same =
+        |r: &RecordingEntry| r.file == e.file && r.start_s == e.start_s && r.end_s == e.end_s;
+    m.recordings.iter().position(same)
+}
+
 /// Whether session entry `e` of the take `m` carries on the entry listed
 /// just before it: the next file of one recording in the same position,
 /// read from its start after the one before was read to its end. The
 /// watch was not handled between them, so no settling begins there: one
 /// rule for `session`, `series` and the app (#1145).
 pub fn continues_position(e: &RecordingEntry, m: &Manifest) -> bool {
-    let Some(i) = m
-        .recordings
-        .iter()
-        .position(|r| r.file == e.file && r.start_s == e.start_s && r.end_s == e.end_s)
-    else {
+    let Some(i) = listed_at(e, m) else {
         return false;
     };
     let Some(before) = i.checked_sub(1).map(|j| &m.recordings[j]) else {
@@ -1532,6 +1547,29 @@ pub fn measure_entry(
     measure_opened(opened, m, e, s)
 }
 
+/// Name in `measurement`, of a test's position `span` read at `bph` with
+/// no regular beat found, the rate its watch was heard at instead
+/// ([`crate::stream::rate_heard_instead`], Norm on #2448): its sound in
+/// `files` is read again only then. What `session` and the app's table of
+/// an opened take both ask.
+pub fn name_rate_heard(
+    measurement: &mut session::Measurement,
+    bph: u32,
+    (files, analysis): (&[PathBuf], &crate::analysis::AnalysisConfig),
+    span: (f64, f64),
+    masked: &[(f64, f64)],
+) {
+    let locked = || {
+        crate::stream::rate_locked_in(files, span, masked, analysis)
+            .ok()
+            .flatten()
+    };
+    let heard = measurement.watch_heard;
+    if let Some(n) = crate::stream::rate_heard_instead(2, heard, true, bph, locked) {
+        measurement.heard_at_another_rate(n);
+    }
+}
+
 /// Entry `e` of the take described by `m`, already opened with
 /// [`open_entry`], measured as [`measure_entry`] measures it: for a
 /// reader that also reads the opened entry whole.
@@ -1564,6 +1602,16 @@ pub fn measure_opened(
         from_s: settle_s,
         to_s: end_s,
     } = reading_window(e, m, s.settle_s, log.duration_s).map_err(EntryError::NoReading)?;
+    // Not in the window itself: readers that join a take's files read it
+    // too, and a short last file counts in theirs (Norm 263 on #3006).
+    let held_s = session::settled_s(&masked, settle_s, end_s);
+    let of_test = m.recordings.len() > 1 && listed_at(e, m).is_some();
+    if of_test && !session::holds_reading(held_s, session::POSITION_MIN_S) {
+        return Err(EntryError::NoReading(NoReading::Short {
+            settled_s: held_s,
+            length_s: stop_s - start_s,
+        }));
+    }
     // A lead of noise before the watch is left out of the reading (#844).
     let read = read_stretches(m, &e.file, s.settle_s, log.duration_s);
     let measure = |log: &BeatLog| {
@@ -1592,17 +1640,9 @@ pub fn measure_opened(
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
-    // Its sound was read again only for a position heard at no watch.
-    let locked = || {
-        let span = (settle_s, end_s);
-        crate::stream::rate_locked_in(&files, span, &masked, &s.stream.analysis)
-            .ok()
-            .flatten()
-    };
-    let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
-    let sound = kept.is_none();
-    if let Some(n) = crate::stream::rate_heard_instead(entries, heard, sound, log.bph, locked) {
-        measurement.heard_at_another_rate(n);
+    if m.recordings.len() > 1 && kept.is_none() {
+        let sound = (files.as_slice(), &s.stream.analysis);
+        name_rate_heard(&mut measurement, log.bph, sound, (settle_s, end_s), &masked);
     }
     measurement.clock_ppm = clock_ppm;
     measurement.clock_source = clock_source.clone();

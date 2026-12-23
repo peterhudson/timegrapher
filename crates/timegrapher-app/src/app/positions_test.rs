@@ -907,8 +907,17 @@ impl TimegrapherApp {
             return None;
         }
         self.free_table_shown(ctx)
-            .map(|t| t.six.0)
+            .map(|t| match self.opened_test() {
+                true => guided::opened_readings(&t),
+                false => t.six.0,
+            })
             .filter(|k| !k.is_empty())
+    }
+
+    /// Whether the take on show is a Positions Test's, opened again: its
+    /// table and exports are the test's, not This Take's (#2348).
+    pub(super) fn opened_test(&self) -> bool {
+        self.bench.test.positions_take && self.bench.test.guided.is_none() && !self.running()
     }
 
     /// Save as Text…: the plain-text report (core `text_report`) of the
