@@ -344,8 +344,8 @@ fn an_opened_takes_settle_is_counted_from_the_stands_arrival() {
 }
 
 /// A take whose Settle was counted from the turn's start and saved so
-/// (#3750) may end its settling before the stand arrived: none of it was
-/// settled, and one set anew runs from the arrival at once (Norm 262).
+/// (#3750) may end its settling before the stand arrived: it shows the time
+/// listed, and one set anew runs from the arrival at once (Norm 262).
 #[test]
 fn a_settle_saved_shorter_than_the_turn_is_put_right_by_a_new_one() {
     let dir = take("short", &[("DU", 28_800), ("DD", 28_800)], false);
@@ -358,7 +358,7 @@ fn a_settle_saved_shorter_than_the_turn_is_put_right_by_a_new_one() {
     let _ = std::fs::remove_dir_all(&dir);
     let session = &mut app.bench.session;
     assert_eq!(session.settles(), [(25.0, 34.0)], "as listed");
-    assert_eq!(session.settle_read(), 0.0);
+    assert_eq!(session.settle_read(), 9.0, "as it was set");
     session.resettle(10.0);
     assert_eq!(session.settles(), [(25.0, 47.0)]);
 }

@@ -944,7 +944,12 @@ impl Session {
     pub fn load_turns(&mut self, masked: &[(f64, f64)]) {
         self.turns = masked.to_vec();
         let mut lengths: Vec<f64> = (self.settles().iter())
-            .map(|&(from, to)| (to - settled_after(from, masked)).max(0.0))
+            .map(|&(from, to)| {
+                // Masked right through, by hand or in a take saved with
+                // #3750's fault, it shows its whole length (Norm 262).
+                let at = Some(settled_after(from, masked)).filter(|t| *t <= to);
+                to - at.unwrap_or(from)
+            })
             .collect();
         lengths.sort_by(f64::total_cmp);
         self.opened_settle_s = lengths.get(lengths.len() / 2).copied();
