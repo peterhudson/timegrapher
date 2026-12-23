@@ -81,8 +81,22 @@ fn confirmed_stands() -> MutexGuard<'static, Vec<StandId>> {
     CONFIRMED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the person has said stand `id` matches its drawing since the
+/// app last lost track of it ([`Turner::confirmed`]).
+pub(crate) fn confirmed(id: &StandId) -> bool {
+    confirmed_stands().contains(id)
+}
+
+/// The person has said stand `id` matches its drawing.
+pub(crate) fn confirm(id: &StandId) {
+    let mut c = confirmed_stands();
+    if !c.contains(id) {
+        c.push(id.clone());
+    }
+}
+
 /// The app has lost track of stand `id`: it asks again before it moves.
-fn forget(id: &StandId) {
+pub(crate) fn forget(id: &StandId) {
     confirmed_stands().retain(|c| c != id);
 }
 
@@ -280,26 +294,42 @@ impl std::fmt::Display for Miss {
 
 fn missed_words(miss: &Miss) -> String {
     let servo = role_name(miss.role);
-    let at = (miss.at_deg).map_or("outside its limits".to_string(), |d| {
-        format!("at {}", angle_words(d))
-    });
     let goal = angle_words(miss.goal_deg);
+    // Outside its limits it reads no angle, so none is compared (#3415).
+    let Some(at) = miss.at_deg.map(angle_words) else {
+        let then = match miss.check {
+            Check::Held | Check::Rest => {
+                format!("not at {goal} where it was sent, so the stand stopped with its torque off")
+            }
+            Check::Level => format!(
+                "more than {REST_DEG:.0}° from level, so the rotation didn't turn and the stand \
+                 stopped with its torque off"
+            ),
+            Check::Reading => {
+                format!("not at {goal} where this position holds it, so no reading starts")
+            }
+        };
+        return format!(
+            "the stand's {servo} servo is outside its limits, {then}. Jog it back between its \
+             limits"
+        );
+    };
     match miss.check {
         Check::Held => format!(
-            "the stand's {servo} servo stopped {at}, not at {goal} where it was sent: it didn't \
-             get there, so the stand stopped with its torque off"
+            "the stand's {servo} servo stopped at {at}, not at {goal} where it was sent: it \
+             didn't get there, so the stand stopped with its torque off"
         ),
         Check::Rest => format!(
-            "the stand's {servo} servo came to rest {at}, more than {REST_DEG:.0}° from {goal} \
-             where it was sent, so the stand stopped with its torque off"
+            "the stand's {servo} servo came to rest at {at}, more than {REST_DEG:.0}° from \
+             {goal} where it was sent, so the stand stopped with its torque off"
         ),
         Check::Level => format!(
-            "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from level, so the \
+            "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from level, so the \
              rotation didn't turn and the stand stopped with its torque off"
         ),
         Check::Reading => format!(
-            "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from {goal} where this \
-             position holds it, so no reading starts"
+            "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
+             this position holds it, so no reading starts"
         ),
     }
 }
@@ -439,7 +469,7 @@ impl Turner {
         let (_, store, unreadable) = load_store();
         let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;
         let mut bench = Bench::open(Some(&info.port))?;
-        bench.controller().stop_on(stop);
+        bench.controller().stop_on(Some(stop));
         Ok(Turner {
             names,
             id: Some(id.clone()),
@@ -466,10 +496,7 @@ impl Turner {
     /// running free: it turns from now until the app loses track of it.
     pub fn confirm(&mut self) {
         if let Some(id) = &self.id {
-            let mut c = confirmed_stands();
-            if !c.contains(id) {
-                c.push(id.clone());
-            }
+            confirm(id);
         }
     }
 
@@ -949,7 +976,8 @@ impl From<ControlError> for Refused {
 /// [`READBACK_DEG`] of where it is to go isn't driven. Each move waits
 /// for its servo to stop, checks it arrived and switches its torque off
 /// ([`Controller::run_arriving`]); the rotation turns only once the tilt
-/// reads within [`REST_DEG`] of level (Norm 200 on #3182). Turner and
+/// reads within [`REST_DEG`] of level (Norm 200 on #3182), and once every
+/// move is made both servos must rest within [`REST_DEG`] of `to`. Turner and
 /// `timegrapher stand move` both move this way.
 pub(crate) fn ordered_move(
     ctl: &mut Controller,
@@ -1037,6 +1065,20 @@ pub(crate) fn ordered_move(
             to_raw,
             driven,
         });
+    }
+    // Every leg arrived, but the rotation is limp while the tilt moves
+    // after it, and can slip then: both must rest at `to` (#3415).
+    for (axis, deg) in [(tilt_axis, to.tilt_deg), (rot_axis, to.rotation_deg)] {
+        let at_deg = inside(axis, ctl.read(ids.of(axis.role()))?);
+        let goal_deg = axis.limits().place(deg).unwrap_or(deg);
+        if at_deg.is_none_or(|d| (d - goal_deg).abs() > REST_DEG) {
+            return Err(Refused::Missed(Miss {
+                role: axis.role(),
+                at_deg,
+                goal_deg,
+                check: Check::Rest,
+            }));
+        }
     }
     Ok(legs)
 }

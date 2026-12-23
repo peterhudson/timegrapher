@@ -113,15 +113,17 @@ pub fn key(files: &[&Path], cfg: &StreamConfig) -> Option<String> {
         h.update([0]);
         h.update(meta.len().to_le_bytes());
         h.update(changed.as_nanos().to_le_bytes());
-        spans(&mut h, f, meta.len())?;
+        held_sound(&mut h, f, meta.len())?;
     }
     let d = h.finalize();
     Some(d.iter().take(16).map(|b| format!("{b:02x}")).collect())
 }
 
 /// Feed [`SPANS`] spans of `f`, `len` bytes long, into `h`: the whole
-/// file when it is no longer than they are.
-fn spans(h: &mut Sha256, f: &Path, len: u64) -> Option<()> {
+/// file when it is no longer than they are. The one rule for whether a
+/// file still holds the same sound, for the copies kept here and the
+/// Watches readings ([`crate::library::kept_reading`], #2742).
+pub(crate) fn held_sound(h: &mut Sha256, f: &Path, len: u64) -> Option<()> {
     use std::io::{Seek, SeekFrom};
     let mut file = fs::File::open(f).ok()?;
     let span = HEAD_BYTES as u64;

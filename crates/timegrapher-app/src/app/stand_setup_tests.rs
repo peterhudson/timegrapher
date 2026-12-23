@@ -46,8 +46,10 @@ fn at_match() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
     shown(&mut s, &answer, 1);
     s.picked(1, Saw::Clockwise);
     done(&mut s, &answer);
-    assert_eq!(s.step, Step::Match);
     asks(&asked);
+    // Core turns a stand whose position is known to 6 Down first (#3357).
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
     (s, asked, answer)
 }
 
@@ -183,6 +185,8 @@ fn a_twin_stand_copies_its_motors_and_starts_at_match() {
         .unwrap();
     s.poll();
     assert_eq!((s.step, s.copied.clone()), (Step::Match, Some(twin)));
+    assert_eq!(asks(&asked), vec![Ask::ToDrawing], "6 Down first (#3357)");
+    done(&mut s, &answer);
     s.ask_again();
     assert_eq!(asks(&asked), vec![Ask::Show(1)]);
     assert_eq!((s.step, s.copied.clone()), (Step::WhichMotor(0), None));
@@ -337,6 +341,156 @@ fn the_e_stop_lets_a_held_jog_go() {
     app.e_stop();
     let s = app.stands.setup.as_ref().unwrap();
     assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none(), "let go");
+}
+
+/// Vernon 404 on #3386 and #3389: an E-STOP pressed while Set Up keeps
+/// what the person said (Which Motor's answers, a twin's motors, Match)
+/// is followed by no move Set Up starts by itself: no turn to 6 Down, no
+/// Try It, no Which Motor move. Only a move the person starts goes on.
+#[test]
+fn after_the_e_stop_set_up_moves_nothing_by_itself() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let e_stopped = |app: &mut TimegrapherApp| {
+        app.e_stop();
+        app.stands.setup.take().unwrap()
+    };
+    // Which Motor's answers being kept: matched by eye, nothing turns.
+    let (mut s, asked, answer) = opened();
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampToward);
+    shown(&mut s, &answer, 1);
+    s.picked(1, Saw::Clockwise);
+    assert_eq!(s.busy, Some(Busy::Keeping));
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    asks(&asked);
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    assert!(asks(&asked).is_empty(), "no turn to 6 Down");
+    assert!(s.stop.load(Ordering::Relaxed), "the stop stands");
+    // Match being kept: Match is kept, and Try It waits.
+    s.ask(Ask::Match, Busy::Matching);
+    asks(&asked);
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    assert!(asks(&asked).is_empty(), "no Try It move");
+    // A jog the person starts goes on, and so does all after it.
+    s.press(Role::Rotation, 1.0, By::Button);
+    assert!(!s.stop.load(Ordering::Relaxed));
+    s.let_go();
+    done(&mut s, &answer);
+    s.ask(Ask::Match, Busy::Matching);
+    done(&mut s, &answer);
+    let asked_now = asks(&asked);
+    assert_eq!(asked_now.last(), Some(&Ask::Try(0)));
+
+    // A twin's motors being copied: nothing turns.
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.id = Some(sim_stand(1));
+    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    asks(&asked);
+    let roles = Roles {
+        rotation: 2,
+        tilt: 1,
+    };
+    answer.send(Answer::Copied(Ok(roles))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    assert!(asks(&asked).is_empty(), "no turn to 6 Down");
+
+    // Which Motor stopped: it moves again only on Move It Again.
+    let (s, asked, answer) = opened();
+    app.stands.setup = Some(s);
+    let mut s = e_stopped(&mut app);
+    shown(&mut s, &answer, 1);
+    asks(&asked);
+    let then = s.shown_at.unwrap();
+    s.show_again(then + SHOW_AGAIN);
+    assert!(asks(&asked).is_empty(), "no Which Motor move");
+    // Its words say so until Move It Again (Hugh 211 on #3386).
+    let stopped = "The E-STOP stopped the moves. Click Move It Again, then watch the real \
+                   stand from the front.";
+    let watch = "Watch the real stand from the front: it moves again every few seconds until \
+                 you pick.";
+    let drawn = |s: StandSetup| {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.stands.setup = Some(s);
+        let mut out = None;
+        for _ in 0..4 {
+            out = Some(ctx.run(screen(), |ctx| app.stand_setup_dialog(ctx)));
+        }
+        let seen = (texts(&out.unwrap()).into_iter())
+            .map(|(t, _)| t.replace('\n', " "))
+            .collect::<Vec<_>>();
+        (seen, app.stands.setup.take().expect("still open"))
+    };
+    let (seen, mut s) = drawn(s);
+    assert!(seen.iter().any(|t| t == stopped), "{seen:?}");
+    assert!(!seen.iter().any(|t| t == watch), "{seen:?}");
+    s.move_again(0);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+    shown(&mut s, &answer, 1);
+    let (seen, _) = drawn(s);
+    assert!(seen.iter().any(|t| t == watch), "{seen:?}");
+    assert!(!seen.iter().any(|t| t == stopped), "{seen:?}");
+}
+
+/// Vernon 404 on #3386: the E-STOP pressed as Set Up opens the stand's
+/// controller, or before a twin's copy fails, leaves Which Motor waiting
+/// at the first motor, with no move until Move It Again. And picks made
+/// after an E-STOP are the person's own: the turn to 6 Down follows them
+/// as usual.
+#[test]
+fn after_the_e_stop_which_motor_waits_and_picks_go_on() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let e_stopped = |app: &mut TimegrapherApp, s: StandSetup| {
+        app.stands.setup = Some(s);
+        app.e_stop();
+        app.stands.setup.take().unwrap()
+    };
+    // Stopped while the controller opens.
+    let (s, asked, answer) = StandSetup::new("t".into());
+    assert_eq!(s.busy, Some(Busy::Opening));
+    let mut s = e_stopped(&mut app, s);
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::WhichMotor(0), None));
+    assert!(asks(&asked).is_empty(), "no Which Motor move");
+    s.move_again(0);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
+
+    // Stopped while a twin's motors are copied, and the copy fails.
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    s.id = Some(sim_stand(1));
+    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!(asks(&asked), vec![Ask::Copy(sim_stand(2))]);
+    let mut s = e_stopped(&mut app, s);
+    answer.send(Answer::Copied(Err("no".into()))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::WhichMotor(0), None));
+    assert!(asks(&asked).is_empty(), "no Which Motor move");
+
+    // Stopped at Which Motor, then both pictures picked.
+    let (s, asked, answer) = opened();
+    let mut s = e_stopped(&mut app, s);
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampToward);
+    shown(&mut s, &answer, 1);
+    s.picked(1, Saw::Clockwise);
+    asks(&asked);
+    done(&mut s, &answer);
+    assert_eq!(asks(&asked), vec![Ask::ToDrawing], "6 Down first, as usual");
+    assert_eq!((s.step, s.busy), (Step::Match, Some(Busy::Turning)));
+    assert!(!s.stop.load(Ordering::Relaxed), "the turn can move");
 }
 
 #[test]
@@ -1000,4 +1154,54 @@ fn each_which_motor_picture_asks_for_its_own_pose() {
     for (saw, tile) in Saw::ALL.into_iter().zip(&s.tiles) {
         assert_eq!(tile.asked(), Some(pose(saw.pose())), "{saw:?}");
     }
+}
+
+/// Hugh 211 on #3357: once Which Motor is kept, Set Up asks core to turn
+/// a stand whose position is known to 6 Down before Match. Until core
+/// answers, Match says so and It Looks Like This waits (Set Up is busy);
+/// a click outside stops the turn first. Once there, Match is as before
+/// and the words go.
+#[test]
+fn match_waits_for_the_turn_to_6_down() {
+    let (mut s, asked, answer) = opened();
+    shown(&mut s, &answer, 1);
+    s.picked(0, Saw::ClampToward);
+    shown(&mut s, &answer, 1);
+    s.picked(1, Saw::Clockwise);
+    asks(&asked);
+    done(&mut s, &answer);
+    assert_eq!(asks(&asked), vec![Ask::ToDrawing]);
+    assert_eq!((s.step, s.busy), (Step::Match, Some(Busy::Turning)));
+    assert!(s.moving(), "a click outside stops the turn first");
+    let words = turning_words(PositionNames::HourDown);
+    assert_eq!(words, "Turning to 6 Down…");
+    let drawn = |s: StandSetup| {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.position_names = PositionNames::HourDown;
+        app.stands.setup = Some(s);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(2560.0, 1440.0));
+        let mut out = None;
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.stand_setup_dialog(ctx)));
+        }
+        let shown = texts(&out.unwrap())
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>();
+        (shown, app.stands.setup.take().expect("still open"))
+    };
+    let (shown, mut s) = drawn(s);
+    assert!(shown.contains(&words), "{shown:?}");
+    // It Looks Like This presses nothing while the stand turns.
+    assert_eq!(s.busy, Some(Busy::Turning));
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Match, None));
+    let (shown, _) = drawn(s);
+    assert!(!shown.contains(&words), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "It Looks Like This"), "{shown:?}");
 }

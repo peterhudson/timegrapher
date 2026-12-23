@@ -265,9 +265,10 @@ impl TimegrapherApp {
         for b in 0..self.bench_count() {
             self.with_bench(b, |a| a.bench.test.cursor = None);
         }
-        // Set Up's jog or Try It move stops too.
+        // Set Up's jog or Try It move stops too, and it moves nothing by
+        // itself after.
         if let Some(s) = self.stands.setup.as_mut() {
-            s.let_go();
+            s.e_stop();
         }
         if paired.is_empty() {
             return;
