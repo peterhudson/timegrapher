@@ -1606,7 +1606,7 @@ impl TimegrapherApp {
         // A Quick Listen still heard goes on: it is the watch's take from
         // now, saved into it as it goes.
         let heard = self.running();
-        if heard && !self.bench.recording.quick_listen {
+        if heard && !self.bench.recording.quick_listen || self.plan_step_under_way().is_some() {
             return;
         }
         // One watch, one station listening (#3109, #3451).

@@ -274,6 +274,16 @@ impl TimegrapherApp {
             || self.open_watch().is_some() && (self.ready_test().is_some() || self.unsaved_held())
     }
 
+    /// Pick `p` as a question is answered or a copy ends, or only show its
+    /// page when a plan's step has begun meanwhile: its take stays its own
+    /// watch's (#3642).
+    pub(super) fn pick_answered(&mut self, p: watches_view::Picked) {
+        match self.plan_step_under_way().is_some() {
+            true => self.watches_view.look_at(p),
+            false => self.watches_view.pick(p),
+        }
+    }
+
     /// Whether the Bench holds sound heard here and not saved: a click in
     /// Watches only looks, so it is never named after, or filed in, a
     /// watch looked at (#3565).

@@ -480,8 +480,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// The step this bench's plan has under way: begun, not ended.
-    fn plan_step_under_way(&self) -> Option<usize> {
+    /// The step this bench's plan has under way: begun, not ended (its take
+    /// kept).
+    pub(super) fn plan_step_under_way(&self) -> Option<usize> {
         let r = self.bench.test.plan_run.as_ref()?;
         if r.run.stopped.is_some() {
             return None;

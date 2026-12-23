@@ -3519,6 +3519,74 @@ fn a_waiting_plans_next_take_goes_into_its_own_watch() {
     }
 }
 
+/// A recording's Keep in a Watch… or Add to a Watch asked while the plan
+/// waits and answered, or its copy ended, once the next step has begun:
+/// the step's take stays the plan's watch's, and it goes on (#3642). With the recording opened in no watch, a click on another
+/// watch only looks, as before it.
+#[test]
+fn an_answer_after_a_step_has_begun_leaves_the_plan_its_watch() {
+    for way in ["cancel", "keep", "copy", "add and open"] {
+        let mut b = waiting_a_day(&format!("late-{}", way.replace(' ', "-")));
+        let Ok(Some(lib)) = &mut b.app.library else {
+            panic!("a library");
+        };
+        let own = lib.find("W").unwrap().watch.id.clone();
+        let seikos = lib.add(&library::Watch::new("Seiko")).unwrap();
+        let seikos = seikos.join(library::TAKES);
+        let seiko = lib.find("Seiko").unwrap().watch.id.clone();
+        let outside = b.base.join("outside");
+        drop(crate::app::tests::opened_recording(
+            &outside,
+            "plain.wav",
+            10.0,
+        ));
+        let outside = outside.join("plain.wav");
+        b.app.bench.recording.input = Input::File;
+        b.app.open_recording_as(&outside, true, true);
+        b.until(T0 + H, "opened", |a| a.bench.recording.batch.is_none());
+        assert_eq!(b.app.watches_view.watch_open, None);
+        b.app.list_pick(seiko.clone());
+        assert_eq!(b.app.watches_view.watch_open, None, "only looked at");
+
+        b.app.keep_into(&seiko);
+        assert_eq!(b.app.watches_view.watch_open, Some(seiko.clone()));
+        let mut ask = b.app.bench.keeping.open_ask.take().expect("asked");
+        let due = T0 + 24.0 * H;
+        b.until(due, "began", |a| a.guided_running());
+        ask.started = "2026-10-22 14:30".into();
+        ask.keeping = way != "add and open";
+        let need = b.app.open_need(&ask);
+        match way {
+            "cancel" => b.app.keep_cancelled(),
+            "copy" => {
+                // Only a take, with its session file, is copied so.
+                let kept = b.run().steps[0].take.clone().unwrap();
+                let kept = b.watch_dir.join(library::TAKES).join(kept);
+                let take = b.base.join("a take");
+                std::fs::create_dir(&take).unwrap();
+                for f in std::fs::read_dir(kept).unwrap().flatten() {
+                    std::fs::copy(f.path(), take.join(f.file_name())).unwrap();
+                }
+                b.app.start_take_add(take, seiko.clone(), true);
+                assert!(b.app.bench.keeping.take_add.is_some());
+                b.until(due, "copied", |a| a.bench.keeping.take_add.is_none());
+            }
+            _ => b.app.answer_open_ask(ask, need),
+        }
+        assert_eq!(b.app.watches_view.watch_open, Some(own), "{way}");
+        assert!(b.app.running(), "{way}: the step goes on");
+        b.end_test(1, due);
+        let take = b.run().steps[1].take.clone();
+        let take = take.unwrap_or_else(|| panic!("{way}: no take kept"));
+        assert!(
+            b.watch_dir.join(library::TAKES).join(take).is_dir(),
+            "{way}"
+        );
+        let kept = std::fs::read_dir(&seikos).map_or(0, |d| d.count());
+        assert_eq!(kept, usize::from(way != "cancel"), "{way}: only the copy");
+    }
+}
+
 /// Another Watches folder chosen while a plan waits: the plan stops, saying
 /// why, and no take goes into the new folder (#3642).
 #[test]
