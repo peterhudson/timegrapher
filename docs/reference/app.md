@@ -784,6 +784,13 @@ a take's **Open** in the Watches view, or the command line, analyses it whole,
 all at once, which is how a watchmaker looks back through a take.
 Dropping a file or folder on the window opens it too where the desktop
 passes drops to the app (Windows, macOS and X11; not Wayland).
+However it is opened, a watch's take opens as that watch's, whichever was
+picked in Watches: the bar, the cards and Watches change to it, and a
+calibre, lift angle or beat rate set then goes to it and to no other
+(#3662). One in Unsorted Takes opens there. A recording that isn't in the
+watches leaves the watch picked as it was, to be kept in it (#1966), or
+with **Just Open It** picks none; nothing set on the cards is saved to a
+watch.
 
 The beats found in a take's sound are kept in the system's cache folder
 (`~/.cache/timegrapher/beats` on Linux, `~/Library/Caches/timegrapher/beats`
@@ -2664,7 +2671,9 @@ start shows **Closed Unexpectedly…** in the status bar, which opens
 **The timegrapher closed unexpectedly last time. Make a report?** with **Make a Report…** (copies the record and opens a new GitHub
 issue to paste it into), **Show the Record** and **Dismiss**. The record
 shown and copied has the home folder, user name and computer's name taken
-out, as a report's logs do (#3411); the file keeps them. Nothing is sent
+out (#3411), and the watches, folders and files it names (#3645,
+[reports.md](reports.md)), as a report's logs do; the file keeps them, but
+for the watches' names, which the app never writes. Nothing is sent
 anywhere by the app itself.
 
 **If the window can't open.** The window draws with OpenGL 2.0 or newer.
@@ -2698,8 +2707,8 @@ holds nothing private, such as voices; ticking the CC0 box offers it to the
 public test corpus. The zip holds the excerpt and `analyze --json` of it
 (which `report --replay` runs again), the app's readings and settings in
 `results/app.json`, the log and crash records from the last week and the
-stored clock corrections, with the home folder, user name and host name
-removed. Saving opens the zip's folder and the matching GitHub form; the app
+stored clock corrections, with the home folder, user name, host name and
+the watches' names removed. Saving opens the zip's folder and the matching GitHub form; the app
 sends nothing itself. While **Move Watches…** moves the folder a take is in,
 the window reads none of its sound and says so where the waveform goes (a
 waveform already shown stays); once the move ends, the window reads and saves
@@ -3511,7 +3520,7 @@ take's, or is stopped by a crash,
 the sound stays there, and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
 Takes Found…"), which opens the message with when it started (in this computer's time), its length and
-size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as No Watch; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
+size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on

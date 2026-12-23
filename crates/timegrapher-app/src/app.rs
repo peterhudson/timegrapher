@@ -1704,6 +1704,10 @@ pub struct TimegrapherApp {
 impl TimegrapherApp {
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
+        // A take in Watches is opened by its name there, however it was given.
+        let library =
+            (saved.as_ref().and_then(|s| s.library.clone())).or_else(library::default_location);
+        let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
         let mut app = Self::with_devices(Vec::new(), file);
         app.bench.recording.devices_listed = false;
         app.cal = calibre_ui::Calibres::open(timegrapher_core::calibre_store::default_path());
@@ -1714,6 +1718,8 @@ impl TimegrapherApp {
         app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
+        // The take asked for at launch, once its watch is known.
+        app.pick_owner(false);
         app.plans =
             test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
         app.stop_cut_short_plans();

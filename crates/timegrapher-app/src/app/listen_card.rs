@@ -1258,12 +1258,17 @@ impl TimegrapherApp {
     }
 
     /// The watch whose calibre, lift and beat rate the Calibre card
-    /// shows: the watch picked, unless the take on show is a recording
-    /// opened from outside the Watches folder. That stays as it was
+    /// shows: the watch picked, unless the take opened isn't one of its
+    /// takes. A recording from outside the Watches folder stays as it was
     /// measured until it is kept in the watch (#1966), so the card shows
-    /// the take's own settings and saves nothing to the watch (#2122).
+    /// the take's own settings and saves nothing to the watch (#2122), and
+    /// another watch's take never changes this one (#3662).
     pub(super) fn card_watch(&self) -> Option<&library::WatchEntry> {
-        self.open_watch().filter(|_| !self.shown_outside_watches())
+        let picked = self.open_watch()?;
+        let (Some(take), Ok(Some(l))) = (self.take_on_show(), &self.library) else {
+            return Some(picked);
+        };
+        (l.owner_of(&take)?.watch.id == picked.watch.id).then_some(picked)
     }
 
     /// The card's lift angle and beat rate saved to the watch picked, when
