@@ -425,7 +425,10 @@ is, stays on the bench under its own name: a click then only shows the
 watch's page too, and **New Take** there asks "Start a new take without
 saving? This Quick Listen's 0:17 of sound hasn't been saved. Save… keeps
 it in Unsorted Takes; otherwise it is thrown away." The page's watch is
-picked once that is answered (#3565). A take of another watch on the bench, opened or heard and
+picked once that is answered (#3565). A test or a plan set up for a
+watch, waiting for Start, keeps that watch in the same way: a click on
+another only shows its page, and **New Take** there sets up for the
+watch shown (#3577). A take of another watch on the bench, opened or heard and
 stopped, is put away when a watch is picked, so the card and the status
 bar never name one watch over another's take; marks not yet saved are
 asked about first (#1303, #3104). A recording opened from outside the

@@ -33,7 +33,8 @@ listens, picking a watch only shows its page: the bench goes on with its
 own watch, or its Quick Listen, and nothing is filed in the watch you look
 at. The same goes for a Quick Listen you have stopped and not saved: **New
 Take** on the page asks about it first, and **Save…** keeps it in
-**Unsorted Takes**. To keep a Quick Listen in a watch, use **Keep in a Watch** ([chapter
+**Unsorted Takes**. A test or a plan you have set up but not started also
+stays with its own watch. To keep a Quick Listen in a watch, use **Keep in a Watch** ([chapter
 2](02-your-first-take.md)).
 
 ## A Watch

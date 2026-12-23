@@ -1243,3 +1243,31 @@ fn a_page_looked_at_stays_with_its_bench() {
     assert_eq!(app.watches_view.watch_open, Some(pepsi));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Walter 294 on #3577: a plan or test set up for a watch stays that
+/// watch's when another, or Unsorted Takes, is clicked in Watches, which
+/// only shows its page. New Take there sets up for the watch shown.
+#[test]
+fn a_test_set_up_keeps_its_watch_when_another_is_clicked() {
+    for kind in [NewTake::TestPlan, NewTake::Positions, NewTake::PowerReserve] {
+        let (mut app, base) = two("ready-kept");
+        let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+        app.list_pick(pepsi.clone());
+        app.new_take_on(kind, Some(0));
+        app.watches_view.view = View::Watches;
+        let before = app.status_words();
+        assert!(before.contains(" · Pepsi · "), "{before}");
+        app.list_pick(seiko.clone());
+        assert_eq!(page(&app), Some(seiko.clone()));
+        assert_eq!((app.status_words(), app.ready_test()), (before.clone(), Some(kind)));
+        assert_eq!(app.bench.take.watch, "Pepsi");
+        app.unsorted_clicked();
+        assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+        assert_eq!(app.status_words(), before);
+        app.list_pick(seiko.clone());
+        app.new_take_on(kind, Some(0));
+        assert_eq!(app.watches_view.watch_open, Some(seiko));
+        assert_eq!(app.status_words(), before.replace("Pepsi", "Seiko"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
