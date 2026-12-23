@@ -103,8 +103,10 @@ mod tests {
         assert!(live.beats().is_empty());
 
         cfg.analysis.bph = Some(21_600);
-        let mut c = StreamConfig::default();
-        c.analysis = cfg.analysis.clone();
+        let c = StreamConfig {
+            analysis: cfg.analysis.clone(),
+            ..Default::default()
+        };
         let log = analyze_samples(&sound[..at(40)], FS, &c);
         let mut read = LiveAnalyzer::from_log(log, cfg);
         read.set_breaks(vec![20.0]);
