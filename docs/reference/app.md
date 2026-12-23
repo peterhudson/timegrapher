@@ -1290,8 +1290,9 @@ positions test:
   cards say "Settling, 5 s", the strip has its Settling band, and no
   reading or trend point uses those beats or reaches back across them
   (core `power_reserve::cycle::settlings`). After a turn that failed they
-  settle once more, then read on; the take keeps that stretch as
-  `cycle.lost_s` in `power-reserve.json`.
+  settle once more, then read on. The take keeps that stretch, or that of
+  a turn the run was stopped in, as `cycle.lost_s` in `power-reserve.json`;
+  its end can lie past the end of the take.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.

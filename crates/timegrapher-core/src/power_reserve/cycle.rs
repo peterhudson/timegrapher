@@ -44,10 +44,11 @@ pub struct Cycled {
     /// unless the run ended [`Ending::Stopped`], or when the last beat
     /// fell in a turn.
     pub stopped_in: Option<String>,
-    /// The turn that failed, from its start to one Settle after the stand
-    /// stopped ([`Cycle::lost_at`]): the watch moved there, and rests from
-    /// then on in no position the cycle names. `None` when none failed,
-    /// and in a run kept before this was.
+    /// The turn that failed, or that the run ended in, from its start to
+    /// one Settle after the stand stopped ([`Cycle::lost_at`]), which can
+    /// be past the take's end: the watch moved there, and rests from then
+    /// on in no position the cycle names. `None` when there was none, and
+    /// in a run kept before this was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost_s: Option<(f64, f64)>,
 }
