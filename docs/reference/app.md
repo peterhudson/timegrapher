@@ -3551,16 +3551,17 @@ back, as the Tick Tock Profile says it; while listening at the newest
 moment the settle's count shows instead (#3300); and "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449). On a test's take opened,
-a moment before its last position ends that the test didn't use reads as
-the strip names it, "Not Used for
+a moment the test didn't use reads as the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
-never a settle (#3392). A card that says "No
+never a settle (#3392, #3684); with the strip not moved back, the cards
+read the last figures measured. A card that says "No
 Beats", "No Beats Heard", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
-Stopped during a settle, the Rate card says "Before the Move".
+Stopped during a settle, or as the stand turns a cycled run (#3681), the
+Rate card says "Before the Move".
 With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the

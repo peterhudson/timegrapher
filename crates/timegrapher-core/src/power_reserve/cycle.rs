@@ -459,6 +459,15 @@ pub fn last_held(visits: &[Visit]) -> &str {
     .map_or("", |v| v.position.as_str())
 }
 
+/// The visit read last in `visits` by audio second `end_s`: the last one
+/// whose Settle had ended by then. Of a run stopped just after a turn, or
+/// inside the Settle, the one before (#3681).
+pub fn last_read(visits: &[Visit], end_s: f64) -> Option<&Visit> {
+    visits
+        .iter()
+        .rfind(|v| v.counts() && v.measure_from_s < end_s)
+}
+
 /// What a cycled run reads of its take up to audio second `end_s`: each
 /// visit from the end of its Settle to the next turn's start (or
 /// `end_s`), less what the E-STOP held, in order; none of a visit left

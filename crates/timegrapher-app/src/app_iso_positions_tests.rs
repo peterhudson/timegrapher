@@ -710,6 +710,54 @@ fn a_stopped_cycled_runs_distributions_count_every_visit() {
     assert_eq!(twos(&mut app), live_2s, "2 s values, opened");
 }
 
+/// A cycled run stopped 0.3 s after a turn, or inside the Settle after it,
+/// opened: the cards' figures are the last position's, and the Rate card
+/// says "Before the Move", as on any take (#3681).
+#[test]
+fn an_opened_cycled_run_stopped_after_a_turn_says_its_figures_are_from_before() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    // Dial Up at 290°, then Crown Left at 250°.
+    for (seconds, moved, amplitude) in [
+        (103.3, Some(100.0), 290.0),
+        (115.0, Some(100.0), 290.0),
+        (150.0, None, 250.0),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "otg-cycle-figures-{seconds}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = SynthConfig {
+            duration_s: seconds,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |t| if t < 103.0 { 290.0 } else { 250.0 }, |_| 0.0);
+        let wav = dir.join("run.wav");
+        timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+        // A turn at 100 s, arrived at 103 s, 20 s to settle.
+        let mut t = reserve::finished_run(1);
+        let mut c = Cycle::start(&[Core::CH, Core::H6], 20.0, 60.0, 0.0).unwrap();
+        c.turned(100.0, 103.0);
+        let mut r = t.results.take().unwrap();
+        c.keep(&mut r);
+        timegrapher_core::power_reserve::write(&dir, &r).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.start_batch(&wav);
+        let start = std::time::Instant::now();
+        while app.bench.recording.batch.is_some() && start.elapsed().as_secs() < 300 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let r = app.card_reading().expect("figures");
+        let a = r.amplitude_deg.expect("an amplitude");
+        assert!((a - amplitude).abs() < 3.0, "{seconds} s: {a}°");
+        assert_eq!(app.stopped_in_settle(), moved, "{seconds} s");
+        assert_eq!(app.shown_position(), Position::CrownLeft);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A kept cycled run opened from its folder, as the app opens a take,
 /// with no position marked in its session: Distributions counts only its
 /// measured visits, as it did live (Walter 217 on #3179).
