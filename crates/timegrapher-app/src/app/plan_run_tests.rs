@@ -1878,6 +1878,8 @@ fn a_cycles_turn_under_way_is_settling_from_its_start() {
         said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
         "{said:?}"
     );
+    let t = b.app.free_table(&egui::Context::default()).unwrap();
+    assert_eq!(b.app.free_marks(&t).settling, None, "no row's position");
     // A crash now opens with the turn settling still.
     b.app.wait_for_so_far();
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
@@ -2020,6 +2022,8 @@ fn a_run_whose_stand_failed_reads_on_after_one_settle() {
         said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
         "{said:?}"
     );
+    let t = b.app.free_table(&egui::Context::default()).unwrap();
+    assert_eq!(b.app.free_marks(&t).settling, None, "no row's position");
     hear_run_on(&mut b, heard + 4, 30, 0, T0);
     let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
     assert!(r.is_some(), "the cards read on");
