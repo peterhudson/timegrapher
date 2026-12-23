@@ -540,7 +540,9 @@ pub const TOOLS: &[ToolSpec] = &[
             whether it kept its sound (`audio`), its own `reading` (its last position as \
             run_session reads it: rate, whether the rate is `calibrated` on the take's \
             clock, amplitude, signed beat error; the first show of a take reads its sound, which \
-            takes a while, about a minute per 9 h of sound, and later shows are immediate), and the readings the app showed when it saved the \
+            takes a while, about a minute per 9 h of sound, and later shows are immediate; null \
+            for a take a stand turned through positions, where run_session gives each one's \
+            reading), and the readings the app showed when it saved the \
             take (`at_end`, to be retired), and its hours from full wind to its start \
             (`wind_h`, null where the wind was not given: never take that as full wind), and \
             `notes`, the person's own note on the take, or null. \
@@ -703,7 +705,9 @@ pub const TOOLS: &[ToolSpec] = &[
             looks wrong or something failed: an excerpt of the recording, what was \
             measured, the take's analysis (its beats and amplitude windows, read from the \
             whole recording, so a long take takes a while), the system and logs, with home \
-            folder, user and host names removed. \
+            folder, user and host names removed. So are the names of the watches it can \
+            find, those in ~/Timegrapher Data or in the Watches folder the recording is \
+            in: ask the person to look through the zip for any other name. \
             Nothing is uploaded; the person attaches it themselves. Only the person can \
             say they listened to the excerpt or offer it to the public test corpus, so \
             this tool never does either.",

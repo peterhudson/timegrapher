@@ -381,7 +381,10 @@ the program can reproduce it.
    - the logs;
    - a manifest with the version and git hash.
 
-   The home folder, user name and host name are removed. It never opens
+   The home folder, user name and host name are removed, and the names of
+   the watches in `~/Timegrapher Data` or in the Watches folder the
+   recording is in. Have the person look through the zip for any other
+   name, a customer's say. It never opens
    the microphone, so it is safe to run while something else is recording.
    [docs/reference/reports.md](../../docs/reference/reports.md) in the repository is the
    reference.

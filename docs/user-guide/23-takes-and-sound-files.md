@@ -44,7 +44,7 @@ shows **Unsaved Take Found…**:
 
 | Button | What it does |
 | --- | --- |
-| **Open** | Analyses it here, and offers it again next time. |
+| **Open** | Analyses it here, as the watch it was heard with, and offers it again next time. |
 | **Move To…** | Moves its folder into one you pick, to open later with Open Folder…. |
 | **Delete…** | Deletes it, after asking. |
 | **Later** | Leaves it for the next start. |
@@ -109,6 +109,9 @@ watches, the app first asks where it goes:
   files nor the watch say: **Beat Rate**, **Lift Angle**, **Position**
   and **Started**.
 - **Just Open It** opens it where it is, not in your watches.
+
+A take already in your watches opens as its own watch's, whichever watch
+was picked, so a lift angle set then goes to the right one.
 
 A recording opened is analysed whole, all at once. A take with its
 `session.toml` brings back its watch, calibre, lift angle, beat rate and
@@ -176,7 +179,7 @@ up whole. Chapter 24 gives where it is and how to move it.
 
 Two things are kept in the app's settings folder, not the Watches
 folder: each sound input's stored clock correction (`clocks.json`, M3),
-used for a recording with no clock log of its own, and the calibres you
+used for a recording with no clock log of its own or too short a one, and the calibres you
 added (`calibres.json`, chapter 24). Back up that folder too, and copy
 it with the Watches folder to a new computer. Chapter 27 gives where it
 is on each system.

@@ -317,7 +317,8 @@ other microphones ›** (with their number) to list them.
   correction was kept.
 - With a USB microphone, the recording's own USB lines take over once
   30 s of sound are in (M3).
-- A saved take is read on its own clock log instead, so a reopened take
+- A saved take is read on its own clock log instead, once the log is long
+  enough to measure the card (about two minutes), so a reopened take
   is corrected for the card it was recorded on.
 
 **When to use it:** once for each microphone you use regularly. Measure

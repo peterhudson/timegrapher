@@ -40,7 +40,9 @@ pub(super) struct Keeping {
     /// The recording last opened, which the path box goes back to when
     /// another can't be opened.
     pub(super) opened_path: String,
-    /// The take picked in the Watches view's list.
+    /// The take picked in the Watches view's list, or a plan run's file
+    /// ([`timegrapher_core::plan::store::run_path`]) where its row is: one
+    /// pick at a time.
     pub(super) take_picked: Option<PathBuf>,
     /// Said with the result once the recording opening is analysed.
     pub(super) open_note: Option<String>,

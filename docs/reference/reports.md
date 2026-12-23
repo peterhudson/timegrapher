@@ -77,6 +77,23 @@ analyses run beside the recording, so their paths are relative.
 Environment variables are never included. `redacted` counts what was
 removed, so a maintainer knows something was there.
 
+Many workshops name a watch, and the folder its files are in, after its
+owner. So the names of the watches in Watches become `<watch>` in the logs,
+the note, the recording's name, the commands run, the results and what the
+take's own file says. The app takes out those in the Watches folder it has
+open. The command line takes out those in `~/Timegrapher Data` and in the
+Watches folder the recording is in: with the folder moved in Settings and a
+recording from elsewhere, or none, it doesn't know them, and says so. In the
+logs and crash files, a path keeps only where it starts and the kind of
+file: `~/Client/x.wav` becomes `~/…/….wav`, and what is in quotes, a take's,
+file's, plan's or device's name, `"…"`. The app writes no watch's
+name in its log, so one renamed or deleted since isn't there either; an
+older version did, and such a name can be left in a log from before the
+update. The names you gave a station, a test plan or a take, the
+recording's own name, a take's note and anything else you wrote in its
+`session.toml` by hand, an owner's name say, are not taken out: open the zip and
+look before you attach it.
+
 **Consent.** `--listened-back` records that you played the excerpt and it
 holds nothing private, such as voices. `--cc0` offers the excerpt to the
 public test corpus under CC0 (see

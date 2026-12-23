@@ -383,7 +383,7 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         o.settle.unwrap_or(take::SETTLE_S)
     ));
     t.push_str(
-        "# known sound-card error, ppm fast (negative: slow), for recordings without a clock log\n",
+        "# known sound-card error, ppm fast (negative: slow), used where no clock log or USB lines correct\n",
     );
     t.push_str("# card_ppm_fast = 0.0\n");
     for f in &files {
@@ -1155,15 +1155,17 @@ fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
 
 /// Every entry of the session file read, in its order, as `session`
 /// reads its take and the kept tests a trial correction rests on: an
-/// entry with nothing to read is left out and passed to `on_left`. The one
-/// entry of a run the stand turned through positions gives a reading for
-/// each ([`cycled::read`]). With them, the run of an entry read as a long take, and the seconds heard.
+/// entry with nothing to read is left out and passed to `on_left`. A run
+/// the stand turned through positions gives a reading for each, whatever
+/// the entries its file has for it ([`cycled::read`]). With them, the run
+/// of an entry read as a long take, and the seconds heard that could hold
+/// one: none of a run turned through positions, which is in no one of them.
 pub(crate) fn read_entries(
     m: &Manifest,
     ctx: &Ctx<'_>,
     mut on_left: impl FnMut(&LeftOut),
 ) -> Result<Entries, String> {
-    if let (Some(run), [e]) = (take::cycled_run(ctx.base, m)?, &m.recordings[..]) {
+    if let (Some(run), Some(e)) = (take::cycled_run(ctx.base, m)?, m.recordings.last()) {
         let read = cycled::read(e, &run, ctx)?;
         read.1.iter().for_each(on_left);
         return Ok(read);
@@ -1365,18 +1367,12 @@ fn take_folder(paths: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// The Power Reserve Test's results in the session folder `base`, if it
-/// holds them; an unreadable file is an error, not left out.
-fn power_reserve_of(
-    base: &Path,
-) -> Result<Option<timegrapher_core::power_reserve::Results>, String> {
-    use timegrapher_core::power_reserve::{Results, FILE};
-    match fs::read_to_string(base.join(FILE)) {
-        Ok(t) => Results::from_json(&t)
-            .map(Some)
-            .map_err(|e| format!("{}: {e}", base.join(FILE).display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", base.join(FILE).display())),
-    }
+/// holds them, hours kept before they were read over whole rounds read
+/// again from the take (core [`power_reserve::read_whole`]); an unreadable
+/// file is an error, not left out.
+fn power_reserve_of(base: &Path) -> Result<Option<power_reserve::Results>, String> {
+    power_reserve::read_whole(base)
+        .map_err(|e| format!("{}: {e}", base.join(power_reserve::FILE).display()))
 }
 
 /// The plain-text reports the session's readings make (core
@@ -1648,6 +1644,9 @@ fn print_watch(s: &Session) {
     );
     if let Some(p) = &s.power_reserve {
         println!("{}", p.sentence(&p.position));
+        if let Some(w) = p.hours_words() {
+            println!("{w}");
+        }
     }
 }
 

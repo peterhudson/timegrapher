@@ -328,13 +328,15 @@ enum Command {
         /// entry.
         #[arg(long)]
         clock: Option<PathBuf>,
-        /// Without a clock log: correct with the clock error stored for
+        /// Without a clock log, or with one too short or uneven to correct
+        /// by, and no USB lines: correct with the clock error stored for
         /// this input, by its name or its id (see `clock list`); a name
         /// several stored inputs share is refused.
         #[arg(long)]
         device: Option<String>,
-        /// Without a clock log: correct for a sound card this many ppm fast
-        /// (negative if slow).
+        /// Without a clock log, or with one too short or uneven to correct
+        /// by, and no USB lines: correct for a sound card this many ppm
+        /// fast (negative if slow).
         #[arg(long, allow_hyphen_values = true, value_parser = parse_card_ppm)]
         card_ppm: Option<f64>,
         /// Beat rate in beats per hour (guessed if omitted).
@@ -770,7 +772,9 @@ enum Command {
     },
     /// Make a zip to attach to an issue: an excerpt of the recording, what
     /// was measured, the system, clock corrections and logs, with the home
-    /// folder, user and host names removed. Never opens the microphone.
+    /// folder, user and host names removed, and the names of the watches
+    /// in ~/Timegrapher Data or in the Watches folder the recording is in:
+    /// look through it for any other name. Never opens the microphone.
     /// With --replay, run a bundle's commands again and show what moved.
     Report {
         /// The recording (a file, or a folder of segments), if the report
