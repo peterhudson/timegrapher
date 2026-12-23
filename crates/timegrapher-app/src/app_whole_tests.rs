@@ -1112,123 +1112,152 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
     assert!(corrected.contains("for its breaks"), "{corrected}");
 }
 
-/// Another beat rate set once stopped, on a take two watches were heard
-/// in, reads its sound again at that rate: the cards and the strip show
-/// the watch that beats at it, Auto brings the first watch back, and
-/// listening on starts afresh, the whole read again at the next Stop
-/// (#3692).
-#[test]
-fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
-    use timegrapher_core::capture::{Block, Event};
-    use timegrapher_core::synth::{generate, SynthConfig};
-    let base = std::env::temp_dir().join(format!("otg-stop-rate-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
+/// An app listening for a watch at 28,800 for 26 s, a pause of 5 s, which
+/// the sound kept doesn't hold, then one at 21,600 for 22 s, then stopped.
+fn two_watches_stopped(base: &Path) -> TimegrapherApp {
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "rates".into());
     app.bench.session.listen();
     let info = app.info("rates", 48000, 16);
     app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
-    let mut sent = 0;
-    let mut hear = |app: &mut TimegrapherApp, bph: u32, rate: f64, seconds: f64| {
-        let cfg = SynthConfig {
-            bph,
-            rate_s_per_day: rate,
-            duration_s: seconds,
-            ..Default::default()
-        };
-        let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-        let tx = super::tests::queued_capture(app, &base);
-        for samples in audio.samples.chunks(960) {
-            let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(3000 + 20 * sent);
-            let samples = samples.to_vec();
-            tx.send(Event::Audio(Block { samples, at })).unwrap();
-            sent += 1;
-        }
-        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
-    };
-    let mut waited = 0;
-    let mut read = |app: &mut TimegrapherApp| {
-        app.poll_stop_read();
-        let t = std::time::Instant::now();
-        while app.stop_read_waits().is_some() {
-            let live = app.bench.recording.live.as_ref().unwrap();
-            if live.beats().is_empty() {
-                let said = app.cards_unheard().map(|w| w.0);
-                assert_eq!(
-                    said,
-                    Some(timegrapher_core::measure::Wait::Analysing.title())
-                );
-                waited += 1;
-                app.refresh_trend();
-            }
-            assert!(t.elapsed().as_secs() < 120, "still being read");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            app.poll_stop_read();
-        }
-        app.poll_stop_read();
-        app.poll();
-        app.refresh_trend();
-        let live = app.bench.recording.live.as_ref().unwrap();
-        let r = app.stopped_reading(live, 15.0);
-        let strip = live.beats();
-        let span = (strip.first().unwrap().time, strip.last().unwrap().time);
-        let mut charts = app.bench.results.trend.iter();
-        assert!(charts.any(|p| p.t < span.1 && p.rate_s_per_day.is_some()));
-        assert!(app.bench.recording.anchor.is_some());
-        (live.bph(), r.rate_s_per_day.unwrap(), span)
-    };
-    hear(&mut app, 28_800, 40.0, 26.0);
-    // 5 s of pause, which the sound kept doesn't hold.
+    hear_watch(&mut app, base, (28_800, 40.0), (0, 26));
     app.bench.session.pause_here(26.0).unwrap().unwrap();
     app.bench.session.resume("rates").unwrap();
     app.bench.recording.live.as_mut().unwrap().skip(5.0);
     app.bench.session.resumed_at(31.0);
-    hear(&mut app, 21_600, 4.0, 22.0);
+    hear_watch(&mut app, base, (21_600, 4.0), (26, 22));
     app.stop();
-    let (bph, rate, first) = read(&mut app);
-    assert_eq!(bph, Some(28_800));
-    assert!((rate - 40.0).abs() < 1.0, "{rate}");
+    app
+}
+
+/// `app` hears a watch at `bph`, `rate` s/d, for `seconds` after `from` s
+/// of sound.
+fn hear_watch(
+    app: &mut TimegrapherApp,
+    base: &Path,
+    (bph, rate): (u32, f64),
+    (from, seconds): (u64, u32),
+) {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        bph,
+        rate_s_per_day: rate,
+        duration_s: f64::from(seconds),
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let tx = super::tests::queued_capture(app, base);
+    for (k, samples) in audio.samples.chunks(960).enumerate() {
+        let ms = 3000 + 1000 * from + 20 * k as u64;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+    }
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+}
+
+/// Once the stopped `app` has read its sound: the beat rate, the rate on
+/// the cards within 1 s/d of `rate`, and the strip's first and last beat.
+/// The cards say Analysing until then where the strip has no beats, and
+/// the charts are of the beats read.
+fn stopped_at(app: &mut TimegrapherApp, bph: u32, rate: f64) -> (f64, f64) {
+    use timegrapher_core::measure::Wait;
+    app.poll_stop_read();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        let live = app.bench.recording.live.as_ref().unwrap();
+        if live.beats().is_empty() {
+            let said = app.cards_unheard().map(|w| w.0);
+            assert_eq!(said, Some(Wait::Analysing.title()));
+            app.refresh_trend();
+        }
+        assert!(t.elapsed().as_secs() < 120, "still being read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_stop_read();
+    }
+    app.poll_stop_read();
+    app.poll();
+    app.refresh_trend();
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert_eq!(live.bph(), Some(bph));
+    let r = app.stopped_reading(live, 15.0);
+    assert!((r.rate_s_per_day.unwrap() - rate).abs() < 1.0, "{r:?}");
+    let strip = live.beats();
+    let span = (strip.first().unwrap().time, strip.last().unwrap().time);
+    let mut charts = app.bench.results.trend.iter();
+    assert!(charts.any(|p| p.t < span.1 && p.rate_s_per_day.is_some()));
+    assert!(app.bench.recording.anchor.is_some());
+    span
+}
+
+/// Neither the charts nor the strip's line are left from other beats.
+fn starts_afresh(app: &TimegrapherApp) -> bool {
+    app.bench.results.trend.is_empty() && app.bench.recording.anchor.is_none()
+}
+
+/// Another beat rate set once stopped, on a take two watches were heard
+/// in, reads its sound again at that rate: the cards and the strip show
+/// the watch that beats at it, on the session's clock, and Auto brings
+/// the first watch back (#3692).
+#[test]
+fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
+    let base = std::env::temp_dir().join(format!("otg-stop-rate-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    let first = stopped_at(&mut app, 28_800, 40.0);
 
     app.change_bph(Some(28_800));
     app.poll_stop_read();
     assert!(app.stop_read_waits().is_none(), "its beats stand");
 
     app.change_bph(Some(21_600));
-    let (bph, rate, span) = read(&mut app);
-    assert_eq!(bph, Some(21_600));
-    assert!((rate - 4.0).abs() < 1.0, "{rate}");
+    app.poll_stop_read();
+    assert!(app
+        .bench
+        .recording
+        .live
+        .as_ref()
+        .unwrap()
+        .beats()
+        .is_empty());
+    assert!(app.stop_read_waits().is_some());
+    let span = stopped_at(&mut app, 21_600, 4.0);
     let on_clock = (51.0..53.0).contains(&span.1);
     assert!(on_clock, "the strip shows the second watch: {span:?}");
-    assert!(app.bench.session.paused(), "Start goes on with it");
     assert!((app.unsaved_s() - 48.0).abs() < 0.1, "nothing lost");
 
     app.change_bph(None);
-    let results = (&app.bench.results.trend, &app.bench.recording.anchor);
-    assert!(results.0.is_empty() && results.1.is_none(), "the second's");
-    let (bph, rate, again) = read(&mut app);
-    assert_eq!((bph, again), (Some(28_800), first));
-    assert!((rate - 40.0).abs() < 1.0, "{rate}");
+    assert!(starts_afresh(&app), "the second's");
+    assert_eq!(stopped_at(&mut app, 28_800, 40.0), first);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
 
+/// Listening on after a beat rate set once stopped starts afresh, and the
+/// whole is read again at the next Stop (#3692, Norm on #3764).
+#[test]
+fn listening_on_after_a_beat_rate_set_starts_afresh() {
+    let base = std::env::temp_dir().join(format!("otg-stop-on-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    stopped_at(&mut app, 28_800, 40.0);
     app.change_bph(Some(21_600));
-    read(&mut app);
+    stopped_at(&mut app, 21_600, 4.0);
+    assert!(app.bench.session.paused(), "Start goes on with it");
     let (capture, _tx) = super::tests::quiet_input(&base);
     app.resume_opening().send(Ok(capture)).unwrap();
     app.take_opened();
     assert!(app.running(), "{:?}", app.message);
-    let results = (&app.bench.results.trend, &app.bench.recording.anchor);
-    assert!(results.0.is_empty() && results.1.is_none(), "the stop's");
-    hear(&mut app, 21_600, 4.0, 22.0);
+    assert!(starts_afresh(&app), "the stop's");
+    hear_watch(&mut app, &base, (21_600, 4.0), (48, 22));
     let live = app.bench.recording.live.as_ref().unwrap();
     assert!(live.beats()[0].time >= 53.0, "none kept from the stop");
     let r = live.reading(15.0);
     assert!((r.rate_s_per_day.unwrap() - 4.0).abs() < 1.0, "{r:?}");
     app.stop();
-    let (bph, rate, _) = read(&mut app);
-    assert_eq!(bph, Some(21_600));
-    assert!((rate - 4.0).abs() < 1.0, "{rate}");
+    stopped_at(&mut app, 21_600, 4.0);
     assert!((app.unsaved_s() - 70.0).abs() < 0.1, "both parts kept");
-    assert!(waited > 0, "the panes waited while it was read again");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
