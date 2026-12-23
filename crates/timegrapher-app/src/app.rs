@@ -61,7 +61,7 @@ use new_take::{NewTake, NEW_TAKES};
 mod dialogs;
 mod distributions;
 mod dock;
-mod e_stop;
+pub(crate) mod e_stop;
 mod guided_test;
 mod input_meter;
 mod keeping;
@@ -84,6 +84,7 @@ mod menus;
 mod my_list;
 mod new_take;
 mod no_beat_stop;
+mod not_known;
 mod pane_export;
 mod pane_room;
 mod pane_view;
@@ -1875,7 +1876,7 @@ impl TimegrapherApp {
 
     /// The app with a given device list. Tests pass an empty one: listing
     /// devices from several test threads at once crashes on Windows.
-    fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
+    pub(crate) fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
@@ -3216,19 +3217,15 @@ impl eframe::App for TimegrapherApp {
         self.draw_again(ctx, was_working);
     }
 
-    /// What shows where no panel paints (the seams between panels): the
-    /// window colour, not eframe's near-black.
-    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        theme::palette(visuals.dark_mode)
-            .window
-            .to_normalized_gamma_f32()
-    }
-
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         crate::settings::store(storage, &self.settings());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Every moving stand is told to stop before anything is saved: a
+        // long take takes time to save. Set Up's and Find Pairs' are
+        // waited for after (#3587).
+        let ending = self.stop_stands_to_quit();
         // Benches not on show were never asked about at Close: each keeps
         // its unsaved sound for the next start to offer back (#1862).
         let shown = self.shown_at;
@@ -3236,6 +3233,7 @@ impl eframe::App for TimegrapherApp {
             self.with_bench(i, |a| a.bench_exit(false));
         }
         self.bench_exit(self.may_close);
+        Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
     }
 }
 

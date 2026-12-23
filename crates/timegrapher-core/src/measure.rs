@@ -353,6 +353,9 @@ pub enum Wait {
     /// as not the test's: the strip's own words for it, "Not Used for
     /// Positions Test" or "Before Test". A fact, not a settle (#3392).
     NotUsed { mark: &'static str },
+    /// The moment the cards show was heard before the station's stand had
+    /// turned the watch to a position (Hugh 211 on #3449).
+    PositionNotKnown,
     /// Beat error, where the reading has figures but hasn't told the Tick
     /// from the Tock yet (Hugh 5 on #2133).
     TickAndTock,
@@ -429,6 +432,7 @@ impl Wait {
             Wait::NoBeatsHeard => "No Beats Heard".into(),
             Wait::Masked => "Masked".into(),
             Wait::NotUsed { mark } => mark.into(),
+            Wait::PositionNotKnown => "Position Not Known".into(),
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
             Wait::OutOfRange => "Out of Range".into(),
@@ -473,6 +477,9 @@ impl Wait {
             Wait::NotUsed { .. } => {
                 "The test didn't use this stretch: nothing in it is read.".into()
             }
+            Wait::PositionNotKnown => "Figures start once the stand has turned the watch to a \
+                                       position. Pick one on the Current Position card."
+                .into(),
             Wait::TickAndTock => "Beat error needs the Tick and the Tock told apart: reading \
                                   starts once they are."
                 .into(),
@@ -509,6 +516,8 @@ pub fn no_watch_text(
              a reading needs)",
             crate::figure_text::duration_text(crate::timing::MIN_PIECE_S)
         ),
+        // Hugh 211's words (#3375): the hover's own sentence says why.
+        NoWatchReason::StopsEarly => crate::beats::no_regular_beat_text(None, None),
         // Hugh 120's words (#2904).
         NoWatchReason::SkipsPlaces => {
             "No regular beat found at this beat rate (the beats found come at only some of its \
@@ -569,6 +578,12 @@ pub enum NoWatchReason {
     /// places of the beat rate's grid, as a watch beating at another rate
     /// read at this one ([`skipped_places::skips_places`], #2656).
     SkipsPlaces,
+    /// A watch was heard, but its fitted beats stop early in the reading's
+    /// window, too few for its figures ([`fit_span::enough`]) and not
+    /// arriving ([`fit_span::arriving`]): a watch that stopped or was
+    /// lifted off the stand, with no regular beat over the window (Norm 261
+    /// on #3375). Live readings only.
+    StopsEarly,
 }
 
 impl NoWatchReason {
@@ -596,6 +611,10 @@ impl NoWatchReason {
                  or the Tock's. Here, as on an empty stand, neither shows."
                 .into(),
             NoWatchReason::TooShort => return None,
+            // Hugh 211's words (#3375).
+            NoWatchReason::StopsEarly => "The beats heard stop early in this window, as when a \
+                 watch stops or is lifted off the stand."
+                .into(),
             NoWatchReason::SkipsPlaces => {
                 return Some(
                     "A watch read at its own beat rate is heard at every beat that rate \
@@ -2083,6 +2102,14 @@ mod tests {
             pair(
                 "Masked",
                 "This moment is masked: nothing in a masked stretch is read."
+            )
+        );
+        assert_eq!(
+            says(Wait::PositionNotKnown),
+            pair(
+                "Position Not Known",
+                "Figures start once the stand has turned the watch to a position. Pick one on \
+                 the Current Position card."
             )
         );
         assert_eq!(

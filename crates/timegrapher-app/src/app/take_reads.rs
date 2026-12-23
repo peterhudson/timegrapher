@@ -553,7 +553,7 @@ impl TimegrapherApp {
 
     /// Each position's settled stretches: a run's turned through positions
     /// on a stand from its visits, as its session names only the first.
-    fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
+    pub(super) fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
         if let Some(visits) = self.reserve_stretches() {
             return visits;
         }
@@ -611,6 +611,8 @@ impl TimegrapherApp {
                 .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
+        // And those heard at another beat rate, another watch's (#3450).
+        let masked = core_session::with_holes(&masked, &self.other_rate());
         Some((clipped(stretches, end), masked))
     }
 

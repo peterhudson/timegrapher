@@ -840,6 +840,7 @@ impl TimegrapherApp {
             settles: &settles,
             measured: &self.bench.test.guided_measured,
             masked: &masked,
+            not_known: self.not_known_span(self.heard_now()),
             masking: self.bench.take.masking,
             track: &track,
             ended: &ended,

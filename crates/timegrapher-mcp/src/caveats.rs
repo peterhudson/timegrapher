@@ -207,8 +207,9 @@ fn by_reading(
         }
     }
     // Positions read over a run the stand turned through them (#3440).
-    if readings.iter().any(|r| r["run"].is_object()) {
-        said.push((None, timegrapher_core::take::RUN_NOTE.to_string()));
+    let of_a_run = readings.iter().filter(|r| r["run"].is_object()).count();
+    if let Some(note) = timegrapher_core::take::run_note_over(of_a_run) {
+        said.push((None, note.to_string()));
     }
     said.into_iter()
         .map(|(place, text)| json!({ "where": place, "text": text }))

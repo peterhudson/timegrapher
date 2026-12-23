@@ -349,6 +349,20 @@ impl TimegrapherApp {
         }
     }
 
+    /// What station `i`'s Reduce USB Whine says in its caption's place:
+    /// that the take it listens to isn't read the way the switch now shows
+    /// (#3230). A take is read one way, start to end, as it was when its
+    /// Listen began. None while they agree, or with no take listening.
+    pub(super) fn whine_differs(&self, i: usize) -> Option<&'static str> {
+        let b = self.bench_of_station(i).filter(|b| b.running())?;
+        let on = self.usb_whine_on.contains(&self.card_whine_key(i)?);
+        match (on, b.take.usb_whine.is_off()) {
+            (true, true) => Some(READ_WITHOUT),
+            (false, false) => Some(READ_WITH),
+            _ => None,
+        }
+    }
+
     /// The Reduce USB Whine switch, kept for the input `key`: the bench's
     /// ([`Self::whine_key`]) or another station's microphone. Off and
     /// greyed for a station with none chosen.
@@ -1020,6 +1034,10 @@ pub(super) struct SettingsFit {
 /// The Reduce USB Whine caption, and the warning in the headphones
 /// icon's hover (Hugh on #2236).
 pub(super) const WHINE_WORDS: &str = "Lowers a USB stand's 1 kHz whine.";
+/// In its place, the switch changed since the take's Listen (Hugh 211 on
+/// #3230).
+const READ_WITHOUT: &str = "This take is read without it. Stop, then Listen, to read with it.";
+const READ_WITH: &str = "This take is read with it. Stop, then Listen, to read without it.";
 /// When it is heard and read, in the hover (Hugh 197 on #3246).
 pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch \
                                      stands. Headphones hear the reduction once Listen finds \
