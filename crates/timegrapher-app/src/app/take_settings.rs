@@ -59,6 +59,9 @@ pub(super) struct TakeSettings {
     /// Where entries of that session file that say different things meet
     /// ([`super::session_marks::joins`]), to load with them.
     pub(super) pending_joins: Vec<f64>,
+    /// Where the positions of the recording being opened stop being read,
+    /// as its session file ends them, to load with them.
+    pub(super) pending_ends: session::Ends,
     /// The sound card's clock for the take on show, as core's
     /// `take::open_entry` reads it for every surface: from its clock log,
     /// USB lines or the correction stored for the input it was recorded
@@ -128,6 +131,7 @@ impl Default for TakeSettings {
             carried_positions: None,
             pending_recorded: None,
             pending_joins: Vec::new(),
+            pending_ends: Default::default(),
             take_clock: None,
             take_clock_source: None,
             take_usb_not_used: None,

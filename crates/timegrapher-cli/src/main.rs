@@ -1068,7 +1068,8 @@ enum ClockAction {
     FromLog {
         /// The clock log: the recording's audio position against NTP time.
         log: PathBuf,
-        /// The recording the log belongs to (for its sample rate).
+        /// The recording the log belongs to (for its sample rate, and
+        /// the breaks the session.json beside it lists).
         recording: PathBuf,
         /// The input it was recorded on, as `devices` names it.
         #[arg(long)]

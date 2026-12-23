@@ -311,8 +311,9 @@ fn changed_and_opened(
         let (changes, settles) = manifest_positions(&m, &e, Some(end), None);
         let mut s = Session::default();
         let first = changes[0].1;
-        let recorded = super::take_io::recorded_of(&m);
-        let now = super::take_io::load_positions(&mut s, &changes, &settles, recorded, first);
+        let ends = super::take_io::ends_of(listed_in(&m, &e, Some(end), None), &m);
+        let recorded = (super::take_io::recorded_of(&m), ends);
+        let now = super::take_io::load_positions(&mut s, &changes, &settles, recorded, end, first);
         s.set_joins(joins(&m, &e, None));
         (s, now, e)
     };
@@ -321,7 +322,7 @@ fn changed_and_opened(
     let now = edit(&mut s, now);
     let before = shown(&s, now);
     let recorded: Vec<RecordedPosition> = (s.recorded().iter())
-        .flat_map(entries_in)
+        .flat_map(|r| entries_in(r, s.ends().0))
         .map(|(start_s, end_s, position)| RecordedPosition {
             position,
             start_s,
@@ -470,4 +471,28 @@ fn a_settling_dragged_over_a_join_opens_again_as_it_showed() {
         assert_eq!(before, after, "{to}: {saved:?}");
         assert_eq!(before.1, settles, "{to}");
     }
+}
+
+/// A take whose last entry ends before the sound does, painted on past
+/// that end: read to where the paint ends, before Save and after, in the
+/// last entry's words; the entry itself, not painted, stays as it was.
+#[test]
+fn paint_past_where_a_take_stops_being_read_opens_again_as_it_showed() {
+    let entries = [
+        ("DU", 0.0, Some(20.0), 0.0, 0.0),
+        ("DD", 20.0, Some(34.0), 5.0, 24.0),
+    ];
+    let cu = Position::CrownUp;
+    let (before, after, saved) = changed_and_opened("past-end", &entries, 60.0, |s, now| {
+        s.paint(30.0, 38.0, cu, now, 60.0)
+    });
+    assert_eq!(before, after, "{saved:?}");
+    assert_eq!(before.0.last(), Some(&(30.0, 38.0, cu)));
+    let last = ("CU".to_string(), 30.0, Some(38.0), 0.0, 24.0);
+    assert_eq!(saved.last(), Some(&last));
+    let (_, _, saved) = changed_and_opened("short-of-end", &entries, 60.0, |s, now| {
+        s.paint(5.0, 10.0, cu, now, 60.0)
+    });
+    let second = ("DD".to_string(), 20.0, Some(34.0), 5.0, 24.0);
+    assert_eq!(saved.last(), Some(&second));
 }

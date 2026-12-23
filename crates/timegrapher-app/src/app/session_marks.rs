@@ -1,6 +1,6 @@
 //! Masks and positions saved into a take's session file.
 
-use super::take_io::{folder_layout, manifest_positions};
+use super::take_io::{folder_layout, listed_in, manifest_positions};
 use super::*;
 use timegrapher_core::take_context::{in_files, EntryWindow, FilePart};
 
@@ -271,11 +271,12 @@ impl Listed {
         order.sort_by(|a, b| start(a).total_cmp(&start(b)));
         let said = entries.iter().map(said).collect();
         let shown = manifest_positions(m, entries, None, layout);
+        let end = timegrapher_core::take::read_to(listed_in(m, entries, None, layout).into_iter());
         if shown.0.len() == entries.len() {
             Listed {
                 order,
                 began: shown.0.iter().map(|s| s.0).collect(),
-                was: entries_in(&shown),
+                was: entries_in(&shown, end),
                 said,
             }
         } else {
