@@ -28,16 +28,11 @@ impl TimegrapherApp {
     /// Whether the card's stand is set up and connected and nobody knows
     /// where it is.
     fn stand_not_known(&self) -> bool {
-        use position_card::StandDoing;
-        let motion = (self.station().stand.as_ref()).and_then(|id| self.stands.motions.get(id));
-        // Held by the E-STOP since: no better known.
-        let lost = motion.is_none_or(|m| m.lost() && !m.moving());
-        let nowhere = match self.stand_doing() {
-            Some(StandDoing::NotKnown) => true,
-            Some(StandDoing::EStopped) => lost,
-            _ => false,
-        };
-        nowhere && self.position_editable() && self.stand_turns_picks()
+        use position_card::StandDoing::{EStopped, NotKnown};
+        // Held by the E-STOP since, it is no better known.
+        matches!(self.stand_doing(), Some(NotKnown | EStopped))
+            && self.position_editable()
+            && self.stand_lost()
     }
 
     /// Whether the station's stand is set up, so it turns to a position
@@ -119,7 +114,8 @@ impl TimegrapherApp {
     /// position isn't known and nothing else has the stand.
     fn open_not_known(&mut self) {
         // A look or Find on the Stations page changes nothing here: the
-        // position isn't known all the same.
+        // position isn't known all the same. A pick's turn under way, held
+        // or not, says where the take will be.
         let free = self.stands.setup.is_none()
             && !self.plan_running()
             && self.stands.hold.is_none()

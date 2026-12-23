@@ -614,6 +614,31 @@ fn stopped_on_the_first_turn_all_clear_says_not_known() {
     assert!(w.resumes.contains("finishes the turn to"), "{}", w.resumes);
 }
 
+/// Listen pressed while the E-STOP holds the first pick's turn part way:
+/// the take is in the position picked, where the turn ends after All
+/// Clear, not in none.
+#[test]
+fn a_take_started_with_the_first_turn_held_is_in_the_position_picked() {
+    let log = Log::default();
+    let release = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let mut app = idle();
+    app.list_stands();
+    app.pick_position(Position::CrownDown);
+    let began = std::time::Instant::now();
+    while log.lock().unwrap().is_empty() {
+        assert!(began.elapsed().as_secs() < 60, "never turned");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    app.e_stop();
+    let mut b = Heard::from(app, "held-turn");
+    b.hears(5.0);
+    assert!(b.app.held_part_way());
+    assert_eq!(b.app.not_known_open(), None);
+    assert_eq!(b.app.position_code(), "CD");
+    release.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// A turn fails with sound still to come in: that is masked with the
 /// turn, not read in the position the watch was in before it (#3515).
 #[test]
