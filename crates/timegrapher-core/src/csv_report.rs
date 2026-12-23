@@ -211,7 +211,8 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
     out
 }
 
-/// The table's head, a row for each position and the Average row.
+/// The table's head, a row for each position and the Average row, which
+/// comes with the second position read ([`session::has_mean`], #1959).
 fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> String {
     let mut out = line(
         &[
@@ -227,10 +228,12 @@ fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> Str
         .map(String::from),
         sep,
     );
-    // From Average only once there is an average (#1959).
     let averaged = session::has_mean(ix.positions.iter().map(|v| v.rate_s_per_day));
     for v in &ix.positions {
         out += &line(&row(v, ix.x.filter(|_| averaged), name), sep);
+    }
+    if !averaged {
+        return out;
     }
     let blank = String::new;
     out += &line(
