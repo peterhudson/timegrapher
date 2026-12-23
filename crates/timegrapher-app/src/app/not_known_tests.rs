@@ -728,6 +728,8 @@ fn a_stand_set_up_left_moved_and_not_set_up_is_not_known_until_a_pick() {
     let by_hand =
         "The watch's position isn't known. Pick where it is on the Current Position card.";
     assert_eq!(start.as_deref(), Some(by_hand));
+    let hover = app.picker_hover("Arrows", "");
+    assert!(hover.starts_with("Where the watch is. "), "{hover}");
 
     // A look into Set Up again moves nothing, and tells nothing.
     set_up_left(&mut app, false);

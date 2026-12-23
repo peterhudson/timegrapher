@@ -740,25 +740,28 @@ impl TimegrapherApp {
         let motion = self.stand_motion(&id);
         motion.live.clear();
         motion.set_lost(true);
-        // A test's own stands: Set Up opens no controller of its own.
-        #[cfg(test)]
-        if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
-            let mut s = StandSetup::opening(&self.station_title(i));
-            self.stand_motion(&id).set_up_opens(&s.moved);
-            (s.id, s.rematch) = (Some(id), at_match);
-            // Which Motor moves a servo as soon as Set Up opens.
-            s.moved.store(true, Ordering::Relaxed);
-            self.stands.setup = Some(s);
-            return;
-        }
-        let motion = self.stand_motion(&id);
-        let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
+        let mut s = self.set_up_sheet(ctx, id, i);
         motion.set_up_opens(&s.moved);
-        s.mark = Some(self.station_mark(i));
         s.rematch = at_match;
         self.stands.set_ups.retain(|f| f.strong_count() > 0);
         self.stands.set_ups.push(Arc::downgrade(&s.changed));
         self.stands.setup = Some(s);
+    }
+
+    /// Set Up opening on stand `id`, station `i`'s.
+    fn set_up_sheet(&self, ctx: &egui::Context, id: StandId, i: usize) -> StandSetup {
+        // A test's own stands: Set Up opens no controller of its own.
+        #[cfg(test)]
+        if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
+            let mut s = StandSetup::opening(&self.station_title(i));
+            s.id = Some(id);
+            // Which Motor moves a servo as soon as Set Up opens.
+            s.moved.store(true, Ordering::Relaxed);
+            return s;
+        }
+        let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
+        s.mark = Some(self.station_mark(i));
+        s
     }
 
     /// [`Self::set_up_stand`], going straight to Match once open: the

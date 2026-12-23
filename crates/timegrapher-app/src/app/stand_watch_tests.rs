@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::card_turn::tests::{found, idle};
 use crate::app::not_known::tests::{card_texts, names_any, opened, waits, Heard};
-use crate::app::stand_turn::tests::{open_fakes, Log};
+use crate::app::stand_turn::tests::{begun, open_fakes, ready, Log};
 use std::cell::RefCell;
 
 thread_local! {
@@ -138,41 +138,57 @@ fn a_stand_is_lost_only_by_a_read_away_from_the_card() {
     assert_eq!(asked(), before, "nothing listens");
 }
 
+/// A test that stays in one position isn't checked (the user guide says
+/// so), though its stand is held and known.
+#[test]
+fn a_test_in_one_position_reads_no_stand() {
+    for kind in [NewTake::Complication, NewTake::PowerReserve] {
+        let (mut app, _log) = ready(kind, open_fakes);
+        app.bench.test.reserve_positions = RunDownPositions::Current;
+        app.stands.lister = |ids| ids.iter().map(found).collect();
+        app.list_stands();
+        let _input = begun(&mut app, "one-position");
+        assert_eq!(app.stand_doing(), Some(StandDoing::Held), "{kind:?}");
+        reads(Ok(false));
+        later(&mut app);
+        assert_eq!(ASKED.with(|a| a.borrow().len()), 0, "{kind:?}");
+    }
+}
+
 /// Norm 262 on #3658: a knock while nothing reads the stand, Set Up open on
-/// another one or its reads failing, is masked from the last good read
+/// another one, Find running or its reads failing, is masked from the last good read
 /// before, not from the read that finds it.
 #[test]
 fn a_knock_while_the_stand_isnt_read_is_masked_from_the_last_good_read() {
-    for set_up in [true, false] {
+    for why in ["set-up", "find", "failed"] {
         reads(Ok(true));
-        let (mut b, _log) = held(
-            Position::DialDown,
-            if set_up { "put-off" } else { "failed" },
-        );
+        let (mut b, _log) = held(Position::DialDown, why);
         b.hears(30.0);
         later(&mut b.app);
         let good = b.now();
-        if set_up {
-            b.app.stands.setup = Some(stand_setup::StandSetup::opening("Station 2"));
-            reads(Ok(false));
-        } else {
-            reads(Err("no answer".into()));
+        reads(Ok(false));
+        match why {
+            "set-up" => {
+                b.app.stands.setup = Some(stand_setup::StandSetup::opening("Station 2"));
+            }
+            "find" => b.app.stands.find = stand_find::Finds::held(),
+            _ => reads(Err("no answer".into())),
         }
         for _ in 0..3 {
             b.hears(20.0);
             later(&mut b.app);
         }
         assert_eq!(b.app.stand_doing(), Some(StandDoing::Held));
-        b.app.stands.setup = None;
+        (b.app.stands.setup, b.app.stands.find) = (None, Default::default());
         reads(Ok(false));
         later(&mut b.app);
         assert_eq!(b.app.stand_doing(), Some(StandDoing::NotKnown));
-        assert_eq!(b.app.masked_drawn(), [(good, b.now())], "{set_up}");
+        assert_eq!(b.app.masked_drawn(), [(good, b.now())], "{why}");
         // A new take has no second of the one before.
         b.app.stop();
         b.app.take_starts();
-        let known = b.app.bench.test.stand_watch.good.as_ref();
-        assert_eq!(known.map(|g| g.1), Some(0.0));
+        let known = b.app.bench.test.stand_watch.good;
+        assert_eq!(known, Some(0.0));
     }
 }
 
@@ -237,6 +253,6 @@ fn a_stand_knocked_while_nothing_listens_is_not_known_from_before() {
     b.hears(4.0);
     b.app.pause();
     b.app.follow_stand_watch();
-    let known = b.app.bench.test.stand_watch.good.as_ref();
-    assert_eq!(known.map(|g| g.1), Some(good));
+    let known = b.app.bench.test.stand_watch.good;
+    assert_eq!(known, Some(good));
 }
