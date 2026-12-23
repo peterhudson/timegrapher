@@ -51,9 +51,8 @@ class Workflow(unittest.TestCase):
                 self.assertIn("    name: test (${{ matrix.os }})\n", text)
                 # Not run when cancelled; not run (so never "passing") when
                 # its halves were skipped; run after a failed half, to fail.
-                # macOS's also runs, to say so, when its halves skipped on a
-                # push to main whose tree already passed (tested_at.py), and
-                # so needs the mode job.
+                # macOS's also runs, to say so, when its halves skipped as
+                # already tested (tested_at.py), and so needs the mode job.
                 if name == "test-macos-result":
                     self.assertIn("    needs: [mode, test-macos]\n", text)
                     self.assertIn("    if: ${{ !cancelled() && (needs.test-macos.result != 'skipped'"

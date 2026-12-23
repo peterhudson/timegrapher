@@ -110,6 +110,11 @@ pub(super) fn signal_label(signal: Option<f32>) -> String {
     format!("signal {s}")
 }
 
+/// "Not saved"'s hover for a Quick Listen, which nothing asks about
+/// ([`TimegrapherApp::quick_unsaved`], Hugh 211 on #3457).
+const QUICK_GOES: &str = "Save keeps this Quick Listen. Quitting, New Session, listening again \
+     or opening a recording throw it away without a question.";
+
 /// The Listen card where the reading cards keep their full width beside
 /// it: wide enough for its Wind box's second form, "Wind: full 2.0 h
 /// ago" or "Wind: 2.0 h at start", or its third, "Wind 2.0 h" (Hugh on
@@ -1809,7 +1814,7 @@ impl TimegrapherApp {
     /// closed unexpectedly, sound kept from an earlier session, a newer
     /// release) and the take's USB lines and clock log disagreeing, each
     /// opening its whole message and buttons over the window. The bar keeps its height whatever it shows.
-    fn status_notices(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn status_notices(&mut self, ui: &mut egui::Ui) {
         // Rightmost, while the E-STOP holds a stand (#3285).
         self.e_stop_chip(ui);
         let popover = |resp: &egui::Response, body: &mut dyn FnMut(&mut egui::Ui)| {
@@ -1841,7 +1846,11 @@ impl TimegrapherApp {
                 }
                 false => "Sound from an earlier session was never saved: click to open, move or delete it",
             };
-            let resp = status_item(ui, "Unsaved Take Found…", Some(theme::Alert::Warning), tip);
+            let words = match self.bench.keeping.kept.len() {
+                1 => "Unsaved Take Found…".to_string(),
+                n => format!("{n} Unsaved Takes Found…"),
+            };
+            let resp = status_item(ui, &words, Some(theme::Alert::Warning), tip);
             popover(&resp, &mut |ui| self.kept_notice(ui));
         }
         if self.bench.keeping.crash.is_some() {
@@ -2040,17 +2049,26 @@ impl TimegrapherApp {
                     (
                         format!("Not saved; {kept}"),
                         pal.text_secondary,
-                        format!(
-                            "The analysis of the first {} was kept without the sound in {}. \
+                        if self.quick_unsaved() {
+                            QUICK_GOES.to_string()
+                        } else {
+                            format!(
+                                "The analysis of the first {} was kept without the sound in {}. \
                              The sound itself isn't saved: Save keeps it. New Session and \
                              quitting ask before throwing it away, and a quit that can't \
                              ask keeps it when there is more than 5 s of it, \
                              to offer back at the next start.",
-                            length_text(through_s),
-                            dir.display()
-                        ),
+                                length_text(through_s),
+                                dir.display()
+                            )
+                        },
                     )
                 }
+                None if self.quick_unsaved() => (
+                    "Not saved".to_string(),
+                    pal.text_secondary,
+                    QUICK_GOES.to_string(),
+                ),
                 None => (
                     "Not saved".to_string(),
                     pal.text_secondary,
@@ -2116,7 +2134,7 @@ impl TimegrapherApp {
         if let Some(r) = &self.bench.session.recorder {
             let (text, color, hint) = self.recording_state(r, pal);
             let failed = self.bench.session.recording_fault().is_some();
-            ui.horizontal(|ui| {
+            let shown = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if failed {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
@@ -2131,10 +2149,11 @@ impl TimegrapherApp {
                         },
                     );
                 }
-                ui.label(RichText::new(text).small().color(color));
-            })
-            .response
-            .on_hover_text(hint);
+                ui.label(RichText::new(text).small().color(color))
+            });
+            // Its words take the pointer from the row, so the hover is
+            // theirs as well as the dot's (#3457).
+            (shown.response | shown.inner).on_hover_text(hint);
         }
         if self.running() {
             // Always in its place while listening, so what follows it

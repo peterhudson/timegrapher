@@ -10,11 +10,12 @@ Sound
   ↓ beats found (M1)
 Beats: time, number, quality
   ↓ placed on true time (M3); cuts and masks applied
-Rate fit: one line through every good beat in the span (M2)
+Rate fit: one line through every good beat in the span; from 35 min
+heard, the time gained over the time heard (M2)
 10 s rate windows: a rate fit every 5 s, overlapping by half
 2 s windows: each side's beats averaged into one shape (M4, M5)
   ↓
-Reading: rate as fitted; amplitude and beat error as the median of
+Reading: the rate from above; amplitude and beat error as the median of
 the 2 s windows; each with its ± (M7) and chips
 ```
 
@@ -45,7 +46,8 @@ Two rules cover them all:
 
 - **Nothing is fitted, windowed or averaged across a cut.** Each stretch
   between cuts is read on its own. The rate and the drop's beat error
-  combine the stretches, weighted by the beats each used; amplitude and
+  combine the stretches, weighted by the beats each used (from 35 min
+  heard, the rate adds up the time gained in each); amplitude and
   the beat error from the unlock are the median over every 2 s window of
   every stretch.
 - **Nothing is filled in.** A window that reaches into a cut is left out.

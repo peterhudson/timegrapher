@@ -4,7 +4,7 @@
 //! its `session.json` marked with the watch's rate (#2450).
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
-use timegrapher_core::library::{file_take_under, Watch};
+use timegrapher_core::library::{file_take_under, unname_take, Library, Watch, TAKES};
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
 
@@ -150,4 +150,133 @@ fn a_user_calibres_wheels_go_with_the_take() {
         ]
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take moved back to Unsorted Takes names no watch, and keeps the rest
+/// of its session file (#3506); filed again, it takes that watch's name
+/// and rate. One already there stays where it is.
+#[test]
+fn a_take_goes_back_to_unsorted_with_no_watchs_name() {
+    let root = scratch("unfile").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    lib.add(&own(28_800)).unwrap();
+    let w = lib.find("Own").unwrap().clone();
+    let at = w.dir.join(TAKES).join("a take");
+    std::fs::create_dir_all(&at).unwrap();
+    take(
+        &at,
+        "watch = \"Own\"\n# kept\nbph = 28800\nlift = 55\n",
+        "{}",
+    );
+    // The lock of a recording that never finished goes with it.
+    let lock = at.with_file_name("a take.lock");
+    std::fs::write(&lock, "").unwrap();
+    lib.scan();
+    let to = lib.unfile_take(&at).unwrap();
+    assert!(lib.is_unsorted(&to) && !at.exists() && !lock.exists());
+    assert_eq!(lib.unfile_take(&to), Ok(to.clone()));
+    let text = || std::fs::read_to_string(to.join(MANIFEST)).unwrap();
+    assert!(text().contains("watch = \"Own\""));
+    unname_take(&to).unwrap();
+    assert_eq!(text(), "# kept\nbph = 28800\nlift = 55\n");
+    unname_take(&to).unwrap();
+    // No session file: nothing to change.
+    std::fs::remove_file(to.join(MANIFEST)).unwrap();
+    assert_eq!(unname_take(&to), Ok(()));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// A custom calibre renamed stays the calibre of every watch of it, and
+/// one deleted leaves them the lift angle and beat rate it last gave, in
+/// their files; no other watch changes, and a file that can't be written
+/// is said while the others are done (#3556).
+#[test]
+fn a_custom_calibre_renamed_or_deleted_is_followed_in_its_watches() {
+    let root = scratch("follow-calibre").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    for (name, calibre) in [
+        ("Mine", "Rn A"),
+        ("Mine too", "rn a"),
+        ("Other", "Rolex 3135"),
+    ] {
+        let mut w = Watch::new(name);
+        w.calibre = Some(calibre.into());
+        w.lift = Some(44.0);
+        w.bph = Some(21600);
+        w.notes = Some("kept".into());
+        lib.add(&w).unwrap();
+    }
+    let mut cal: timegrapher_core::calibre_store::CustomCalibre =
+        serde_json::from_str(r#"{"name":"Rn A","bph":28800,"lift_angle_deg":60.0}"#).unwrap();
+    let read = |name: &str| {
+        let w = Library::open(&root)
+            .unwrap()
+            .find(name)
+            .unwrap()
+            .watch
+            .clone();
+        assert_eq!(w.notes.as_deref(), Some("kept"));
+        (w.calibre, w.lift, w.bph)
+    };
+    let other = read("Other");
+
+    assert_eq!(lib.follow_calibre(&cal, Some("Rn B")), []);
+    for name in ["Mine", "Mine too"] {
+        assert_eq!(read(name), (Some("Rn B".into()), Some(44.0), Some(21600)));
+        let w = &lib.find(name).unwrap().watch;
+        assert_eq!(w.calibre.as_deref(), Some("Rn B"), "the list on show");
+    }
+    assert_eq!(read("Other"), other);
+
+    cal.name = "Rn B".into();
+    // A watch file replaced by a folder can't be read or written.
+    let file = lib.find("Mine").unwrap().dir.join("watch.toml");
+    let aside = file.with_extension("aside");
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let failed = lib.follow_calibre(&cal, None);
+    let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names, ["Mine"], "{failed:?}");
+    assert_eq!(read("Mine too"), (None, Some(60.0), Some(28800)));
+    assert_eq!(read("Other"), other);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Following a calibre goes by each watch's file as it is now, not as last
+/// listed: what was changed in it since stays, and a watch no longer of the
+/// calibre is left alone. A library that can only be read is not written
+/// (Vernon 411 on PR #3607).
+#[test]
+fn a_calibre_is_followed_in_the_files_as_they_are_now() {
+    let root = scratch("follow-now").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    for name in ["Mine", "Changed"] {
+        let mut w = Watch::new(name);
+        (w.calibre, w.notes) = (Some("Rn A".into()), Some("before".into()));
+        lib.add(&w).unwrap();
+    }
+    let cal = serde_json::from_str(r#"{"name":"Rn A","bph":28800}"#).unwrap();
+    let file = |name: &str| root.join(name).join("watch.toml");
+    let edit = |name: &str, was: &str, now: &str| {
+        let text = std::fs::read_to_string(file(name)).unwrap();
+        assert!(text.contains(was), "{text}");
+        std::fs::write(file(name), text.replace(was, now)).unwrap();
+    };
+
+    let mut listed = Library::read(&root).unwrap();
+    let files = || ["Mine", "Changed"].map(|n| std::fs::read(file(n)).unwrap());
+    let before = files();
+    assert_eq!(listed.follow_calibre(&cal, Some("Rn B")).len(), 2);
+    assert_eq!(files(), before);
+
+    edit("Mine", "before", "since");
+    edit("Changed", "Rn A", "Rolex 3135");
+    assert_eq!(lib.follow_calibre(&cal, Some("Rn B")), []);
+    let of = |name: &str| {
+        let w = lib.find(name).unwrap().watch.clone();
+        (w.calibre.unwrap(), w.notes.unwrap())
+    };
+    assert_eq!(of("Mine"), ("Rn B".into(), "since".into()));
+    assert_eq!(of("Changed"), ("Rolex 3135".into(), "before".into()));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
