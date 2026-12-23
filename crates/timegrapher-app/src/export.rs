@@ -15,14 +15,14 @@ pub fn is_svg(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
 
-/// The save dialog, titled `title`, for a pane's picture, starting in
-/// `dir` with the file name `name`.
-pub fn dialog(title: &str, name: &str, dir: Option<&Path>) -> rfd::FileDialog {
+/// The save dialog for a pane's picture, starting in `dir` with the pane's
+/// name.
+pub fn dialog(title: &str, dir: Option<&Path>) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
-        .set_title(title)
+        .set_title(format!("Export {title}"))
         .add_filter("PNG Picture", &["png", "PNG"])
         .add_filter("SVG Drawing", &["svg", "SVG"])
-        .set_file_name(name);
+        .set_file_name(format!("{title}.png"));
     if let Some(dir) = dir.filter(|d| d.is_dir()) {
         d = d.set_directory(dir);
     }

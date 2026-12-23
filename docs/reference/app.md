@@ -857,8 +857,8 @@ pane but the Watches and Power Reserve panes has **Export…** (an arrow rising
 out of an open box, as Share is drawn on a Mac) in its toolbar, which saves the pane as a picture: a PNG of it as it is on the
 screen, or, with a name ending `.svg`, an SVG drawing whose lines and
 text stay sharp at any size. A name with
-neither ending gets `.png`, and a file already there under that whole name is
-asked about first.
+neither ending gets `.png`; a file already there under that whole name is left as
+it is, the status bar saying so.
 In the picture the pane's name (with its own averaging time, if it has
 one) and the charts' key take the place of its controls. The save starts
 in the folder last chosen for a picture, else in the folder of the

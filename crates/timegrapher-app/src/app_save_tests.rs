@@ -919,9 +919,9 @@ fn a_file_dialog_lets_listening_carry_on_while_it_is_open() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Export adds `.png` to a name without `.png` or `.svg` at its end,
-/// and a file already there under the whole name, which the dialog never
-/// asked about, is asked about in a second one (#3651).
+/// Export adds `.png` to a name without `.png` or `.svg` at its end. A
+/// file already there under the whole name, which the dialog never asked
+/// about, is left, saying so; typed whole, it is replaced (#3651).
 #[test]
 fn an_exported_picture_never_replaces_a_file_not_asked_about() {
     use crate::export::png_unless_named as named;
@@ -937,25 +937,18 @@ fn an_exported_picture_never_replaces_a_file_not_asked_about() {
     let dir = std::env::temp_dir().join(format!("otg-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("there.png"), "kept").unwrap();
-    let app = std::sync::Mutex::new(synthetic(2.0, 0.0));
-    let asked = |typed: &str| {
-        let typed = vec![dir.join(typed)];
-        crate::pick::answer(&app, |_, _| typed);
-        let mut app = app.lock().unwrap();
+    let mut app = synthetic(2.0, 0.0);
+    let mut to = |typed: &str| {
+        app.message = None;
+        app.export_to(Pane::Scope, dir.join(typed));
         let to = app.bench.panes_view.export.take().map(|e| e.path);
-        (app.picking(), to)
+        (to, app.message.take().map(|m| m.0))
     };
-    let pick = || {
-        let mut app = app.lock().unwrap();
-        app.pick_export(Pane::Scope, rfd::FileDialog::new())
-    };
-    pick();
-    assert_eq!(asked("new"), (false, Some(dir.join("new.png"))));
-    pick();
-    assert_eq!(asked("there"), (true, None), "asked again");
-    // The second dialog asks about the whole name itself.
-    let there = Some(dir.join("there.png"));
-    assert_eq!(asked("there.png"), (false, there));
+    assert_eq!(to("new"), (Some(dir.join("new.png")), None));
+    let (none, said) = to("there");
+    assert_eq!(none, None);
+    assert!(said.unwrap().starts_with("there.png is already there\n"));
+    assert_eq!(to("there.png"), (Some(dir.join("there.png")), None));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

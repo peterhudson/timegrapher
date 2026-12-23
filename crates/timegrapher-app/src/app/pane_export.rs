@@ -13,28 +13,27 @@ impl TimegrapherApp {
                     .parent()
                     .map(Path::to_path_buf)
             });
-            let title = format!("Export {}", pane.title());
-            let d = export::dialog(&title, &format!("{}.png", pane.title()), dir.as_deref());
-            self.pick_export(pane, d);
+            let d = export::dialog(pane.title(), dir.as_deref());
+            self.pick(Picker::one(d, Pick::Save, move |a, path| {
+                a.export_to(pane, path);
+            }));
         }
     }
 
-    /// Ask in `dialog` where `pane`'s picture goes, then draw it. The
-    /// dialog asks before it replaces the name typed, not the one `.png`
-    /// is added to: a file there already is asked about in a second one,
-    /// opened on its whole name (#3651).
-    pub(super) fn pick_export(&mut self, pane: Pane, dialog: rfd::FileDialog) {
-        self.pick(Picker::one(dialog, Pick::Save, move |a, typed| {
-            let path = export::png_unless_named(typed.clone());
-            let dir = path.parent().map(Path::to_path_buf);
-            if path != typed && path.exists() {
-                let name = (path.file_name().unwrap_or_default()).to_string_lossy();
-                let title = format!("{name} Is Already There");
-                return a.pick_export(pane, export::dialog(&title, &name, dir.as_deref()));
-            }
-            a.bench.panes_view.export_dir = dir;
-            a.start_export(pane, path);
-        }));
+    /// Save `pane`'s picture where the dialog's `typed` says. The dialog
+    /// asked before it replaced that name, not the one `.png` is added
+    /// to: a file there already is left, saying so (#3651).
+    pub(super) fn export_to(&mut self, pane: Pane, typed: PathBuf) {
+        let path = export::png_unless_named(typed.clone());
+        self.bench.panes_view.export_dir = path.parent().map(Path::to_path_buf);
+        if path != typed && path.exists() {
+            let name = (path.file_name().unwrap_or_default()).to_string_lossy();
+            return self.error(format!(
+                "{name} is already there\nNothing was exported. Type another name, or {name} \
+                 whole to replace it."
+            ));
+        }
+        self.start_export(pane, path);
     }
 
     /// Draw `pane` for a picture on the next frames and save it to `path`.
