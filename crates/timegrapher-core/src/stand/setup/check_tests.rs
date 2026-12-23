@@ -654,14 +654,11 @@ fn a_stand_outside_its_limits_is_asked_back() {
 }
 
 #[test]
-fn a_recentred_servo_keeps_its_taught_counts_where_they_were() {
+fn a_recentred_servo_keeps_its_zero_where_it_was() {
     let mut s = StandSettings::new(key(), HIGH, LOW);
     s.rotation.zero = Some(4000);
-    s.teach(Position::H3, [-1000, 90]);
     s.shift(HIGH, 200);
     assert_eq!(s.rotation.zero, Some(104));
-    // Counted from the zero, which moved with the counts (Norm 192).
-    assert_eq!(s.taught[0].at(), [-1000, 90]);
     s.shift(9, 50);
     assert_eq!(s.rotation.zero, Some(104), "another servo changes nothing");
 }
@@ -1377,4 +1374,27 @@ fn match_after_a_stop_that_lost_an_answer_works() {
         assert!(again.is_ok(), "after {after}: {again:?}");
     }
     assert!(forgotten > 0, "some runs forget a zero");
+}
+
+/// A stand found past its seam stays so through a jog, the long way round
+/// among them, until Match, where the person sees its lead (Norm 262 on
+/// #3659).
+#[test]
+fn only_match_makes_a_stand_past_its_seam_known_again() {
+    let p = scratch("past-seam");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    let zero = i32::from(kept(&p).rotation.zero.unwrap());
+    let at = |deg: f64| (zero + counts_of(deg).round() as i32).rem_euclid(4096) as u16;
+    assert!(bus.bus().turn_by_hand(HIGH, at(180.0)));
+    assert!(s.bench.controller().read_known(HIGH).is_ok());
+    assert!(bus.bus().turn_by_hand(HIGH, at(-162.0)));
+    assert!(s.bench.controller().read_known(HIGH).is_err());
+    for _ in 0..11 {
+        assert_eq!(s.jog(Role::Rotation, 15.0), Ok(true));
+        assert!(s.bench.controller().past(&[LOW, HIGH]));
+    }
+    s.bench.controller().recentre_here(HIGH).unwrap();
+    assert!(s.bench.controller().read_known(HIGH).is_err(), "recentred");
+    s.matched().unwrap();
+    assert!(!s.bench.controller().past(&[LOW, HIGH]));
 }

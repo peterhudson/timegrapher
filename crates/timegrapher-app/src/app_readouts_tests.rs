@@ -1796,6 +1796,7 @@ fn an_opened_take_moved_back_into_its_first_ten_seconds_says_under_ten_seconds_h
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: live.duration_s(),
         bph: live.bph().expect("bph"),
@@ -2361,6 +2362,7 @@ fn an_opened_recording_of_silence_says_no_beats_heard() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 60.0,
         bph: 21_600,
@@ -2471,6 +2473,7 @@ fn silence_gives_the_strip_and_the_cards_one_verdict() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 60.0,
         bph: 21_600,
@@ -2622,6 +2625,7 @@ fn under_ten_seconds_heard_and_over_says_so_on_every_card() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 6.0,
         bph: live.bph().expect("bph"),

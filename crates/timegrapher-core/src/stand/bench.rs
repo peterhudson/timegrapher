@@ -662,6 +662,27 @@ pub fn sim_slow(n: usize, counts: u16) {
     }
 }
 
+/// Simulated controller `n` as one unplugged part way through a move: its
+/// rotation servo under way, and nothing driving it.
+#[cfg(feature = "sim")]
+pub fn sim_left_turning(n: usize) {
+    use super::feetech::{Bus, Torque, MID_POSITION};
+    let mut bus = Bus::new(port::sim_stream(n, false));
+    let id = port::SIM_ROTATION_ID;
+    let sent = (bus.set_goal_speed(id, 1))
+        .and_then(|_| bus.set_torque(id, Torque::On))
+        .and_then(|_| bus.set_goal_position(id, MID_POSITION / 2));
+    sent.expect("a simulated bus answers");
+}
+
+/// Turn the rotation of simulated controller `n` by hand to raw count
+/// `count`.
+#[cfg(feature = "sim")]
+pub fn sim_turn_by_hand(n: usize, count: u16) {
+    let sim = port::sim_stream(n, false);
+    assert!(sim.bus().turn_by_hand(port::SIM_ROTATION_ID, count));
+}
+
 /// Whether a servo of simulated controller `n` has its torque on, seen
 /// without a word on its bus.
 #[cfg(feature = "sim")]
@@ -1431,28 +1452,7 @@ impl Bench {
         Ok((moved, out.travel_counts.signum()))
     }
 
-    /// Recentre the servo on `id` where it stands, and move what the
-    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
-    /// every angle stays where it was. Its seam goes half a turn from
-    /// where it stands. Moves nothing.
-    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
-        self.need_store()?;
-        match self.ctl.recentre_here(id) {
-            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
-            // The servo may have recentred without its answer coming back:
-            // its counts can't be trusted, so they are dropped (Felix 38).
-            Err(e) => {
-                self.update_kept(|s| s.forget(id))?;
-                Err(format!(
-                    "{}, so the stand no longer knows where 6 Down is, nor its limits: set it up \
-                     again from Match",
-                    control(e)
-                ))
-            }
-        }
-    }
-
-    /// Move the kept zero and taught counts of the servo on `id` by
+    /// Move the kept zero of the servo on `id` by
     /// `shift` counts, in the store and here.
     fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
         self.update_kept(|s| s.shift(id, shift))
@@ -1516,8 +1516,8 @@ impl Bench {
 
     /// Put the seam of the servo on `id`, now set up, in the middle of
     /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
-    /// limits. Its zero and taught counts move with each recentring, kept
-    /// even when a later step fails, so they stay true to the servo
+    /// limits. Its zero moves with each recentring, kept
+    /// even when a later step fails, so it stays true to the servo
     /// (Felix 38).
     pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
         let axis = match self.axis(id) {

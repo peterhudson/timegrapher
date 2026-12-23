@@ -138,8 +138,8 @@ impl TimegrapherApp {
     /// the hover (#3162); no stand; a step with no positions of its own
     /// yet (#3705); a 24 Hours After step with no Full Wind Positions Test
     /// before it to pair with; a fall with no full-wind visit before it;
-    /// the stand not set up, or set up by Teach, as a test begun on it
-    /// would refuse it (#3107); no watch picked.
+    /// the stand not set up, as a test begun on it would refuse it
+    /// (#3107); no watch picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
         let Some(p) = self.plan_picked() else {
             return Some(plan::words::NEEDS_PLAN.into());
@@ -167,8 +167,8 @@ impl TimegrapherApp {
         if lacking.is_some() {
             return lacking;
         }
-        if let Some(why) = stand_turn::unready(stand) {
-            return Some(plan::words::unready_hover(why).into());
+        if stand_turn::unready(stand) {
+            return Some(plan::words::STAND_NOT_SET_UP.into());
         }
         if self.open_watch().is_none() {
             return Some(plan::words::NEEDS_WATCH.into());

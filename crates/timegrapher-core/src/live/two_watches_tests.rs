@@ -309,3 +309,15 @@ fn the_same_rate_found_again_is_no_cut() {
     assert_eq!(live.rate_stretch_at(90.0), all);
     assert_eq!(live.windows_in(all), 0..live.amp.len());
 }
+
+/// Once the second watch is lost too and no rate is held, each watch's
+/// points stand as they were read (#3569).
+#[test]
+fn both_watches_points_stand_once_both_are_lost() {
+    let (mut live, _) = swapped((28_800, 21_600), 45.0);
+    hear(&mut live, &stand(5.0));
+    let before = live.trend(10.0);
+    hear(&mut live, &stand(15.0));
+    assert_eq!(live.bph(), None);
+    assert_eq!(live.trend(10.0)[..before.len()], before[..]);
+}

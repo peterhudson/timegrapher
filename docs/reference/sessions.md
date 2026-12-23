@@ -343,8 +343,12 @@ in its Settle. Such an entry keeps only where it ended, so its left-out
 line reads `audio-001.flac, Dial Up (DU), to 13 s, left out: ended in
 Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
-also lists it, and any entry whose given `settle_s` leaves it nothing, under
-"Left out" in its summary and report and in `left_out` in its JSON), the Watches list reads
+also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
+take of two or more, any that holds under 10 s after its Settle, less masked
+time (#3006), under
+"Left out" in its summary and report and in `left_out` in its JSON).
+`regress` counts an entry left out for its given `settle_s` or for under
+10 s as a failed reading. The Watches list reads
 the last entry that has something to read, and a session file with
 nothing else to read is refused.
 
@@ -499,7 +503,10 @@ Scope pane and Replay) can't come back."), `sample_rate`,
 `bytes_per_frame` (of the sound, for reading `clock.csv`), `duration_s`,
 `bph`, `lift_deg`, `clipped_samples`, `jumps` (audio seconds where the
 beats jumped), `sided` (the jumps whose sides the sound told apart; the
-others are named by the beat count alone), `settings` (the analysis settings that shaped the beats:
+others are named by the beat count alone), `other_rates` (each part where
+another watch was heard at another beat rate, left out of the beats:
+`bph`, `from_s`, `to_s`, audio seconds; left out with none, #3450),
+`settings` (the analysis settings that shaped the beats:
 `bph` as given, `lift_deg`, `lift_known`, `onset_fraction`,
 `escape_teeth`, `rate_window_s`, `amplitude_window_s`, the `envelope`'s
 `highpass_hz`, `notch_hz`, `smooth_s` and `burst_gate`, the stream's
@@ -620,8 +627,9 @@ After `settle_s` (default 20 s: the "20 s stabilisation time" of Witschi's
 of the recording or for `measure_s`. A `settle_s` given (on the entry, the
 session file or `--settle`) is kept as it is: an entry it leaves nothing
 of is left out with a note naming it, and the rest are read. The 20 s
-default takes at most half a stretch, so a short one still has something
-to read.
+default takes at most half a stretch, so a short recording of its own
+still has something to read. In a take of two or more, a stretch holding
+under 10 s after its Settle is left out.
 Each reading is:
 
 - rate from one fit over every beat (Tick and Tock fitted together),

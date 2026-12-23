@@ -5,6 +5,7 @@
 //! closes Set Up.
 
 use super::*;
+use crate::app::stand_turn::tests::{open_fakes, UNREADY};
 use crate::app::tests::themed;
 use timegrapher_core::stand::pairing::{Found, FoundStand};
 
@@ -125,17 +126,21 @@ fn yes_closes_set_up_and_the_card_says_set_up_and_what_its_limits_miss() {
         stands: vec![stand(1), stand(2)],
         ..Default::default()
     });
-    let (mut s, _asked, answer) = at_match();
-    s.id = Some(sim_stand(1));
-    s.step = Step::TryIt(3);
     let missed = "Rotation needs to reach 12 Down (+180°). Your limits stop at +170°.";
-    answer
-        .send(Answer::Finished(Ok(vec![missed.into()])))
-        .unwrap();
-    app.stands.setup = Some(s);
-    let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
-    assert!(app.stands.setup.is_none(), "Set Up closes at once");
-    assert_eq!(app.stand_caption(0), (format!("Set up. {missed}"), false));
+    // Finished again with nothing missed, the card says "Set up." alone.
+    for (misses, caption) in [
+        (vec![missed.to_string()], format!("Set up. {missed}")),
+        (Vec::new(), "Set up.".to_string()),
+    ] {
+        let (mut s, _asked, answer) = at_match();
+        s.id = Some(sim_stand(1));
+        s.step = Step::TryIt(3);
+        answer.send(Answer::Finished(Ok(misses))).unwrap();
+        app.stands.setup = Some(s);
+        let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+        assert!(app.stands.setup.is_none(), "Set Up closes at once");
+        assert_eq!(app.stand_caption(0), (caption, false));
+    }
     let set_up: Vec<bool> = app
         .stands
         .found
@@ -148,36 +153,89 @@ fn yes_closes_set_up_and_the_card_says_set_up_and_what_its_limits_miss() {
     assert_eq!(set_up, [true, false]);
 }
 
-/// #3449: Yes, the Same Way leaves the stand at 6 down, so the card says
-/// so; a taught stand ends in no named position, and Set Up closed
-/// before it finishes leaves the card alone.
+/// A click outside closes Set Up (Esc is the E-STOP alone, #3285), and
+/// the stand set up before still is.
 #[test]
-fn finishing_set_up_puts_the_card_at_6_down_unless_taught() {
+fn a_click_outside_closes_set_up() {
+    open_fakes(&Default::default());
+    assert!(set_up_after_close());
+}
+
+/// #3657: a stand set up before, Which Motor answered otherwise and Set Up
+/// closed there, is no longer.
+#[test]
+fn a_stand_closed_with_its_motors_answered_otherwise_is_not_set_up() {
+    open_fakes(&Default::default());
+    UNREADY.with(|u| u.set(true));
+    let after = set_up_after_close();
+    UNREADY.with(|u| u.set(false));
+    assert!(!after);
+}
+
+/// Whether the row of a stand set up before says it is, once a click
+/// outside has closed Set Up at Match.
+fn set_up_after_close() -> bool {
     let ctx = themed();
-    for (finished, taught, at) in [
-        (true, false, crate::app::Position::CrownRight),
-        (true, true, crate::app::Position::DialUp),
-        (false, false, crate::app::Position::DialUp),
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stands.found = Some(Found {
+        stands: vec![FoundStand {
+            id: sim_stand(1),
+            name: "Stand 1".into(),
+            detail: String::new(),
+            set_up: true,
+        }],
+        ..Default::default()
+    });
+    let (mut s, _asked, answer) = at_match();
+    // The turn to 6 Down is over: while it runs, a click only stops it.
+    done(&mut s, &answer);
+    s.id = Some(sim_stand(1));
+    app.stands.setup = Some(s);
+    let at = egui::pos2(1.0, 1.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+    let moved = vec![egui::Event::PointerMoved(at)];
+    for events in [vec![], moved, vec![button(true)], vec![button(false)]] {
+        assert!(app.stands.setup.is_some(), "open until the click");
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+    }
+    assert!(app.stands.setup.is_none(), "a click outside closes it");
+    app.stands.found.as_ref().unwrap().stands[0].set_up
+}
+
+/// #3449: Yes, the Same Way leaves the stand at 6 down, so the card says
+/// so; Set Up closed before it finishes leaves the card alone.
+#[test]
+fn finishing_set_up_puts_the_card_at_6_down() {
+    let ctx = themed();
+    for (finished, at) in [
+        (true, crate::app::Position::CrownRight),
+        (false, crate::app::Position::DialUp),
     ] {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.station_mut().stand = Some(sim_stand(1));
         let (mut s, _asked, answer) = at_match();
         s.id = Some(sim_stand(1));
         s.step = Step::TryIt(3);
-        s.differently = taught;
         if finished {
             answer.send(Answer::Finished(Ok(Vec::new()))).unwrap();
         }
         app.stands.setup = Some(s);
         let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
         assert_eq!(app.stands.setup.is_none(), finished);
-        assert_eq!(
-            app.shown_position(),
-            at,
-            "finished {finished}, taught {taught}"
-        );
+        assert_eq!(app.shown_position(), at, "finished {finished}");
         let known = !app.stand_motion(&sim_stand(1)).lost();
-        assert_eq!(known, finished && !taught);
+        assert_eq!(known, finished);
     }
 }
 

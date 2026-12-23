@@ -1209,6 +1209,7 @@ fn heard(hours: f64, drift: f64, lift_deg: f64, masked: &[(f64, f64)]) -> BeatLo
     let mut log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: long,
         bph: 18_000,
@@ -1494,6 +1495,28 @@ fn beats_read_again_have_the_visits_measured_again() {
         kept.read(&spans, 60.0, from, log)
     };
     assert_eq!((read(1), read(1), read(2)), (3, 0, 3));
+}
+
+/// Only the sound since a lock read again (#3644): the visits that ended
+/// before it are kept, unless the beats changed otherwise besides.
+#[test]
+fn a_lock_read_again_keeps_the_visits_before_it() {
+    let spans = closed(3, 20.0);
+    let mut kept = Kept::default();
+    let mut read = |past_gen: u64, past_since: (u64, u64, f64)| {
+        let from = ReadFrom {
+            past_gen,
+            past_since,
+            ..read_from(52.0, &[], &[])
+        };
+        let log = || Some(heard(0.1, 1.0, 52.0, &[]));
+        kept.read(&spans, 60.0, from, log)
+    };
+    let from_s = spans[1].to_s;
+    assert_eq!(read(1, (0, 0, 0.0)), 3);
+    assert_eq!(read(2, (1, 2, from_s)), 1);
+    assert_eq!(read(2, (1, 2, from_s)), 0);
+    assert_eq!(read(4, (2, 3, from_s)), 3);
 }
 
 /// Norm 262 on #3415: a visit left out is never whole, so the means pass

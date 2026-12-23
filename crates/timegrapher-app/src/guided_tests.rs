@@ -400,6 +400,7 @@ fn a_jump_inside_a_position_is_cut() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: duration,
         bph: 28800,
@@ -2636,6 +2637,7 @@ fn a_finished_test_read_again_waits_for_nothing() {
         quality: 1.0,
     };
     let log = BeatLog {
+        other_rates: Vec::new(),
         lock_template_kept: false,
         rate_guessed: false,
         sample_rate: 48000,

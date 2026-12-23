@@ -116,6 +116,9 @@ pub(super) struct GuidedTest {
     /// The Current Position card's stand is set up and connected, and
     /// nobody knows where it is ([`super::not_known`], #3449).
     pub(super) not_known: bool,
+    /// The station's stand looked for and read now and then (#3656,
+    /// #3658).
+    pub(super) stand_watch: super::stand_watch::StandWatch,
     /// Set Up changed the held stand's set-up (#3348): the measurement
     /// held part way measures its whole time again at the resume.
     pub(super) set_up_changed: bool,
@@ -176,6 +179,7 @@ impl Default for GuidedTest {
             card_turn: None,
             e_stop_from: None,
             not_known: false,
+            stand_watch: Default::default(),
             set_up_changed: false,
             plan_run: None,
             run_down: None,

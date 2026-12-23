@@ -75,6 +75,7 @@ impl TimegrapherApp {
         };
         let from = until::ReadFrom {
             past_gen: live.past_gen(),
+            past_since: live.past_since(),
             bph,
             lift_deg: watch.lift_deg,
             escapement: watch.escapement,

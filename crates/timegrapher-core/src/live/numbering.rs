@@ -45,19 +45,15 @@ impl Numbering {
     }
 
     /// The beats of a reading of the sound again took over from these
-    /// (#1327), moved by `shift` (`LiveAnalyzer::template_shift`): the
-    /// run goes on with the move added. Beats that could not be paired
-    /// start a new run.
-    pub(super) fn taken_over(self, shift: Option<(f64, i64)>) -> Numbering {
+    /// (#1327) from the beat numbered `from` on, moved by `shift`
+    /// (`LiveAnalyzer::template_shift`): the run goes on with the move
+    /// added. Beats that could not be paired start a new run.
+    pub(super) fn taken_over(self, shift: Option<(f64, i64)>, from: i64) -> Numbering {
         let Some((dt_s, di)) = shift else {
             return Numbering::default();
         };
         let mut moves = self.moves;
-        moves.push(Move {
-            from: i64::MIN,
-            dt_s,
-            di,
-        });
+        moves.push(Move { from, dt_s, di });
         Numbering {
             run: self.run,
             moves,
@@ -227,11 +223,11 @@ mod tests {
     #[test]
     fn a_takeover_moves_the_anchor_and_a_new_run_drops_it() {
         let (mut live, mut anchor, mut seen) = anchored();
-        live.numbering = std::mem::take(&mut live.numbering).taken_over(Some((0.002, 1)));
+        live.numbering = std::mem::take(&mut live.numbering).taken_over(Some((0.002, 1)), i64::MIN);
         assert!(live.follow_numbering(&mut anchor, &mut seen));
         let a = anchor.expect("kept");
         assert!((a.time - 5.002).abs() < 1e-12 && a.index == 41, "{a:?}");
-        live.numbering = std::mem::take(&mut live.numbering).taken_over(None);
+        live.numbering = std::mem::take(&mut live.numbering).taken_over(None, i64::MIN);
         assert!(live.follow_numbering(&mut anchor, &mut seen));
         assert!(anchor.is_none());
         let mut anchor = Some(a);

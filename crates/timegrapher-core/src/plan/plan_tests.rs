@@ -1106,19 +1106,13 @@ fn the_reserve_pickers_item_names_the_position_now() {
     );
 }
 
-/// Start Plan's hover for a station's stand that can't turn the watch:
-/// one for each reason, the taught stand's saying what is true (#3107,
-/// Walter 199).
+/// Start Plan's hover for a station's stand that can't turn the watch,
+/// not set up (#3107).
 #[test]
 fn start_plan_says_why_the_stand_cant_turn_the_watch() {
-    use crate::stand::turn::Unready;
     assert_eq!(
-        words::unready_hover(Unready::NotSetUp),
+        words::STAND_NOT_SET_UP,
         "A plan turns the watch: set up this station's stand first, in Settings > Stations"
-    );
-    assert_eq!(
-        words::unready_hover(Unready::Taught),
-        "A plan turns the watch: a taught stand doesn't turn the watch in a test yet"
     );
 }
 

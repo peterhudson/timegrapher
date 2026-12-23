@@ -306,7 +306,10 @@ fn left(position: Position, measured_s: f64, own: &[&Visit], end_s: f64) -> Opti
         why: if let Some(why) = last.left_out {
             NoReading::Slipped(why)
         } else if measured_s > 0.0 {
-            NoReading::Short { measured_s }
+            NoReading::Short {
+                measured_s,
+                length_s: last.to_s.unwrap_or(end_s).min(end_s) - last.from_s,
+            }
         } else {
             NoReading::Nothing
         },

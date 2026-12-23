@@ -327,6 +327,7 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         lock_template_kept: live.lock_template_kept(),
         // Live gives a rate only from its lock: never a guess.
         rate_guessed: false,
+        other_rates: live.log_other_rates().to_vec(),
         sample_rate: live.sample_rate(),
         duration_s: live.duration_s(),
         bph: bph?,

@@ -907,6 +907,7 @@ fn the_live_hours_match_a_fresh_read_after_each_refresh() {
     let log = |duration_s: f64| BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s,
         bph: 28_800,
@@ -981,6 +982,7 @@ fn long_log(run_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: run_s + 60.0,
         bph: 3600,
@@ -2821,4 +2823,57 @@ fn the_line_before_a_cycled_run_names_the_stands_first_position() {
         reserve::set_up_words("Current Position", None),
         "Wind fully, set the position on the Current Position card, then press Start Test."
     );
+}
+
+/// Results waiting to be written follow their take into the watch it is
+/// moved to, and are written there: at the move, or, with no room yet, a
+/// minute later (#3508).
+#[test]
+fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
+    let base = std::env::temp_dir().join(format!("tg-app-reserve-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut lib = library::Library::create(&base.join("Timegrapher Data")).unwrap();
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    let takes = lib.unsorted_dir().unwrap();
+    drop(lib);
+    for room in [true, false] {
+        let take = takes.join(format!("room {room}"));
+        crate::take_readings::clock_take(&take, 8000);
+        // No room: the results' name is taken by a folder.
+        if !room {
+            std::fs::create_dir(take.join(power_reserve::FILE)).unwrap();
+        }
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(base.join("Timegrapher Data")));
+        let mut t = crown_left_test();
+        t.ending = Some(power_reserve::Ending::RecordingFailed);
+        t.finish(|s| s);
+        t.unwritten = Some((take.clone(), Instant::now()));
+        app.bench.test.reserve = Some(t);
+        app.move_take(&take, &pepsi);
+        assert!(!take.exists(), "{:?}", app.message);
+        if !room {
+            let t = app.bench.test.reserve.as_mut().unwrap();
+            let (at, tried) = t.unwritten.as_mut().expect("still to write");
+            std::fs::remove_dir(at.join(power_reserve::FILE)).unwrap();
+            *tried -= STREAM_RETRY;
+            app.reserve_tick(&egui::Context::default());
+        }
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        assert!(t.unwritten.is_none(), "{room}");
+        let now = t.saved.clone().expect("where it is now");
+        assert_eq!(now.file_name(), take.file_name());
+        let kept = power_reserve::read_in(&now).unwrap().expect("its results");
+        assert_eq!(Some(kept), t.results, "{room}");
+        // Written, and moved again: the pane still says where they are.
+        app.move_take(&now, "");
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        assert_eq!(
+            t.saved.as_ref(),
+            Some(&takes.join(now.file_name().unwrap()))
+        );
+        drop(app);
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }

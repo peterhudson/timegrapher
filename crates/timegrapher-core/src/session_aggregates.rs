@@ -510,9 +510,8 @@ impl StateIndices {
     }
 }
 
-/// "A", "A and B", "A, B and C". Also names the positions a taught
-/// stand left out (#3310).
-pub(crate) fn and_list(items: &[String]) -> String {
+/// "A", "A and B", "A, B and C".
+fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -545,7 +544,8 @@ pub struct PositionRow {
     /// Seconds marked in the position, after each stretch's settling and
     /// less masked time.
     pub duration_s: f64,
-    /// Its reading, once `duration_s` reaches the least asked for.
+    /// Its reading, over its stretches that each hold the least asked for
+    /// ([`holds_reading`]); with none, `duration_s` is its longest's.
     pub measurement: Option<Measurement>,
 }
 
@@ -667,24 +667,41 @@ fn every_stop(log: &BeatLog, stretches: impl Iterator<Item = (f64, f64)>) -> Vec
     read
 }
 
+/// The seconds of the stretch `from_s` to `to_s`, settled, that a reading
+/// of it holds: less the time in it that is `masked`.
+pub fn settled_s(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> f64 {
+    to_s - from_s - masked_within(masked, from_s, to_s)
+}
+
+/// Whether a stretch of a test holding `held_s` ([`settled_s`]) is read:
+/// it holds `min_s`, [`POSITION_MIN_S`] everywhere outside tests. Each
+/// stretch is asked by itself, as no rate window crosses from one to the
+/// next (Norm 263 on #3006). The one rule for a table's rows, `session`'s
+/// entries and where the Dial rests; exact to a microsecond, as times
+/// read from a session file differ by less.
+pub fn holds_reading(held_s: f64, min_s: f64) -> bool {
+    held_s + 1e-6 >= min_s
+}
+
 /// One row's seconds and reading, as [`position_rows`] reads each row: its
-/// settled `spans` together, less masked time, read once the seconds
-/// reach `min_s`, borrowing noise from `read` ([`every_stop`]).
+/// settled `spans` that each hold `min_s` ([`holds_reading`]) together,
+/// less masked time, borrowing noise from `read` ([`every_stop`]). With
+/// none that long, no reading, and the seconds of the longest.
 fn read_row(
     (log, clock, breaks, masked): TakeRead<'_>,
     read: &[(f64, f64)],
     spans: impl Iterator<Item = (f64, f64)>,
     min_s: f64,
 ) -> (f64, Option<Measurement>) {
-    let spans = every_stop(log, spans);
-    let duration_s = spans
-        .iter()
-        .map(|&(a, b)| b - a - masked_within(masked, a, b))
-        .sum::<f64>()
-        .max(0.0);
-    let measurement = (duration_s >= min_s)
-        .then(|| measure_together(log, clock, breaks, masked, (&spans, read)))
-        .flatten();
+    let mut spans = every_stop(log, spans);
+    let held = |&(a, b): &(f64, f64)| settled_s(masked, a, b);
+    let longest = spans.iter().map(held).fold(0.0, f64::max);
+    if !holds_reading(longest, min_s) {
+        return (longest, None);
+    }
+    spans.retain(|s| holds_reading(held(s), min_s));
+    let duration_s = spans.iter().map(held).sum();
+    let measurement = measure_together(log, clock, breaks, masked, (&spans, read));
     (duration_s, measurement)
 }
 
@@ -1418,6 +1435,7 @@ mod tests {
         let log = crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 60.0,
             bph: 28_800,
