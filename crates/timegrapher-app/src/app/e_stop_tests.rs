@@ -20,7 +20,7 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 thread_local! {
     /// The test's stands aren't plugged in.
-    pub(super) static UNPLUGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(in crate::app) static UNPLUGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A stand in a test: its first turn runs until `stop` is set, as a long
@@ -896,6 +896,42 @@ fn only_a_stand_not_known_is_read_back_and_only_as_set_up_closes() {
     assert!(e.rows[0].tick);
     assert!(matches!(e.rows[1].read, Some(Read::Done(Ok(())))));
     assert!(!e.rows[1].tick, "the known one keeps its untick");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Walter 299 on #3687: a stand not known is read back as the sheet opens,
+/// so one turned by hand meanwhile shows where it is. And with the sheet
+/// closed and nobody at the window, frames still come, for a stand plugged
+/// in again to be let go.
+#[test]
+fn a_held_stand_is_followed_with_the_sheet_closed_and_read_as_it_opens() {
+    let mut app = one_known_one_not();
+    let ctx = themed();
+    let shown =
+        |app: &mut TimegrapherApp| ctx.run(Default::default(), |ctx| app.all_clear_dialog(ctx));
+    let mut wait = Duration::ZERO;
+    for _ in 0..4 {
+        let out = shown(&mut app);
+        wait = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert!(wait <= Duration::from_secs(2), "{wait:?}");
+    let read = |app: &TimegrapherApp| {
+        let r = &app.e_stop.as_ref().unwrap().rows[0].read;
+        matches!(r, Some(Read::Done(Ok(()))))
+    };
+    assert!(!read(&app), "not read while closed");
+    // Its port not free, it goes on saying why it isn't known.
+    app.stands.finding = Some(mpsc::channel().1);
+    app.e_stop.as_mut().unwrap().open = true;
+    shown(&mut app);
+    let known = app.row_words(0).unwrap();
+    assert!(known.unknown(), "read during a look");
+    app.stands.finding = None;
+    app.e_stop.as_mut().unwrap().open = false;
+    shown(&mut app);
+    app.e_stop.as_mut().unwrap().open = true;
+    shown(&mut app);
+    assert!(read(&app));
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 

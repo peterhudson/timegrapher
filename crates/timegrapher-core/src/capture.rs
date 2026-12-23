@@ -367,6 +367,27 @@ pub fn replay_file(path: &Path) -> Result<Capture, String> {
 /// Replay several files one after the other as one recording, as a take
 /// saved in parts was heard: they must share a sample rate.
 pub fn replay_files(paths: &[PathBuf], label: String) -> Result<Capture, String> {
+    let parts = paths.to_vec();
+    // A file waits for room rather than dropping sound.
+    from_files(
+        paths,
+        label,
+        |_| QUEUE_BLOCKS,
+        move |fs, tx, stop, speed| {
+            replay(&parts, fs, tx, stop, speed);
+        },
+    )
+}
+
+/// The recording that `send`, on a thread of its own, reads from `paths`
+/// into a queue of `queue` blocks: it is given their sample rate, the
+/// queue, and the capture's stop and speed.
+fn from_files(
+    paths: &[PathBuf],
+    label: String,
+    queue: impl Fn(u32) -> usize,
+    send: impl FnOnce(u32, &SyncSender<Event>, &AtomicBool, &AtomicU32) + Send + 'static,
+) -> Result<Capture, String> {
     let first = paths.first().ok_or("No recordings to replay")?;
     // Each error names its file when there are several.
     let named = |p: &Path, e: String| match paths.len() {
@@ -386,14 +407,12 @@ pub fn replay_files(paths: &[PathBuf], label: String) -> Result<Capture, String>
             ));
         }
     }
-    // A file waits for room rather than dropping sound.
-    let (tx, rx) = sync_channel(QUEUE_BLOCKS);
+    let (tx, rx) = sync_channel(queue(fs));
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let speed = Arc::new(AtomicU32::new(1.0f32.to_bits()));
     let speed2 = speed.clone();
-    let paths = paths.to_vec();
-    std::thread::spawn(move || replay(&paths, fs, &tx, &stop2, &speed2));
+    std::thread::spawn(move || send(fs, &tx, &stop2, &speed2));
     Ok(Capture {
         rx,
         sample_rate: fs,
@@ -463,6 +482,13 @@ fn replay(
     let _ = tx.send(Event::End);
     read
 }
+
+/// For the app's long take test alone.
+#[cfg(feature = "sim")]
+#[path = "capture_as_mic.rs"]
+mod as_mic;
+#[cfg(feature = "sim")]
+pub use as_mic::{take_as_microphone, AsMic};
 
 #[path = "capture_port.rs"]
 mod port;
@@ -553,6 +579,15 @@ pub struct InputChoice {
     /// One or two sentences on when to use it.
     pub detail: String,
     pub is_default: bool,
+}
+
+/// Under a microphone menu that offers the system default as an entry of
+/// its own beside the microphones it stands for: which one it is, the app
+/// can't tell (#3462). None where the default is one of the microphones,
+/// marked so: only ALSA's list has a system default of its own.
+pub fn default_note(offered: &[InputChoice]) -> Option<&'static str> {
+    (offered.len() > 1 && offered.iter().any(|c| c.id == "alsa:default"))
+        .then_some("System default may be one of these microphones.")
 }
 
 /// The inputs worth offering a person, from a device list (see `list`).
@@ -2017,6 +2052,9 @@ mod tests {
         // The inputs' menu says "input" in the same words.
         let inputs = choices(&[dev("alsa:default", pulse, true)]);
         assert!(inputs[0].detail.starts_with("Whichever input "));
+        // Alone it repeats no other; beside others it may be one (#3462).
+        assert_eq!(default_note(&inputs), None);
+        assert!(default_note(&c).is_some());
         assert_eq!(inputs[0].label, c[0].label);
         // Elsewhere the list is kept, the default first and so named.
         let mac = output_choices(&[

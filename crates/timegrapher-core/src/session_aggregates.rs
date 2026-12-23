@@ -94,6 +94,19 @@ pub fn sourced_indices(wind_h: Option<f64>, figures: &[SourcedFigures]) -> State
     sourced_indices_over(wind_h, figures, &Position::ALL)
 }
 
+/// Which positions a session's characteristic values are over
+/// ([`sourced_indices`]), said where it read any other (#3153).
+pub const SIX_ONLY_NOTE: &str = "The characteristic values take in only Dial Up, Dial Down, \
+    Crown Up, Crown Down, Crown Left and Crown Right; the other positions read are not in them.";
+
+/// [`SIX_ONLY_NOTE`] where `read` holds a position outside
+/// [`Position::ALL`]: a 45° stop or typed angles.
+pub fn six_only_note(read: impl IntoIterator<Item = Position>) -> Option<&'static str> {
+    read.into_iter()
+        .any(|p| !Position::ALL.contains(&p))
+        .then_some(SIX_ONLY_NOTE)
+}
+
 /// [`sourced_indices`] over `over`, the positions a test takes in: the
 /// six for the Positions Test and `session`, the eight upright stops
 /// ([`Position::UPRIGHT`]) for a Dynamic Poise test. Figures of other
@@ -168,6 +181,7 @@ pub fn sourced_indices_over(
     let beat_errors: Vec<_> = selected.values.iter().map(|(_, value)| *value).collect();
     let mut ix = StateIndices {
         wind_h,
+        run: None,
         x: group_mean(&positions, Rate, None),
         xh,
         xv,
@@ -330,6 +344,25 @@ pub fn group_count(
     group_values(positions, kind, group).map_or(0, |v| v.iter().filter(|x| x.is_finite()).count())
 }
 
+/// What a mean over `over` of the `measured` positions is of, to follow
+/// its figure's name: "the mean of 5 of the 6 positions measured"; `mean`,
+/// whether there is one, as a list of stops has none from one reading
+/// (#2922).
+pub fn mean_of_words(over: usize, measured: usize, mean: bool) -> String {
+    match (over, measured) {
+        (0, 1) => "the one position measured gives none".into(),
+        (0, n) => format!("none of the {n} positions measured gives one"),
+        (1, 1) if !mean => "one position measured is too few for a mean".into(),
+        (1, n) if !mean => {
+            format!("only 1 of the {n} positions measured gives one, too few for a mean")
+        }
+        (1, 1) => "from the one position measured".into(),
+        (1, n) => format!("from 1 of the {n} positions measured"),
+        (o, n) if o == n => format!("the mean of the {n} positions measured"),
+        (o, n) => format!("the mean of {o} of the {n} positions measured"),
+    }
+}
+
 /// The values [`group_mean`] takes its mean of, or `None` where it gives
 /// none: a beat error's of the one source [`select_beat_errors`] picks
 /// over every position, and only from [`MEAN_LEAST_POSITIONS`] of them.
@@ -364,6 +397,11 @@ fn group_values(
 }
 
 impl StateIndices {
+    /// The state in words ([`crate::reading_text::state_words`]).
+    pub fn words(&self) -> String {
+        crate::reading_text::state_words(self.wind_h, self.run.as_deref())
+    }
+
     /// The ± of the largest beat error ([`Self::beat_error_max`]): the ±
     /// of its named position's figure, the mean of that position's
     /// readings ([`mean_se`]); for a position read once, the ± its row
@@ -485,9 +523,8 @@ impl StateIndices {
     }
 }
 
-/// "A", "A and B", "A, B and C". Also names the positions a taught
-/// stand left out (#3310).
-pub(crate) fn and_list(items: &[String]) -> String {
+/// "A", "A and B", "A, B and C".
+fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -520,7 +557,8 @@ pub struct PositionRow {
     /// Seconds marked in the position, after each stretch's settling and
     /// less masked time.
     pub duration_s: f64,
-    /// Its reading, once `duration_s` reaches the least asked for.
+    /// Its reading, over its stretches that each hold the least asked for
+    /// ([`holds_reading`]); with none, `duration_s` is its longest's.
     pub measurement: Option<Measurement>,
 }
 
@@ -642,24 +680,41 @@ fn every_stop(log: &BeatLog, stretches: impl Iterator<Item = (f64, f64)>) -> Vec
     read
 }
 
+/// The seconds of the stretch `from_s` to `to_s`, settled, that a reading
+/// of it holds: less the time in it that is `masked`.
+pub fn settled_s(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> f64 {
+    to_s - from_s - masked_within(masked, from_s, to_s)
+}
+
+/// Whether a stretch of a test holding `held_s` ([`settled_s`]) is read:
+/// it holds `min_s`, [`POSITION_MIN_S`] everywhere outside tests. Each
+/// stretch is asked by itself, as no rate window crosses from one to the
+/// next (Norm 263 on #3006). The one rule for a table's rows, `session`'s
+/// entries and where the Dial rests; exact to a microsecond, as times
+/// read from a session file differ by less.
+pub fn holds_reading(held_s: f64, min_s: f64) -> bool {
+    held_s + 1e-6 >= min_s
+}
+
 /// One row's seconds and reading, as [`position_rows`] reads each row: its
-/// settled `spans` together, less masked time, read once the seconds
-/// reach `min_s`, borrowing noise from `read` ([`every_stop`]).
+/// settled `spans` that each hold `min_s` ([`holds_reading`]) together,
+/// less masked time, borrowing noise from `read` ([`every_stop`]). With
+/// none that long, no reading, and the seconds of the longest.
 fn read_row(
     (log, clock, breaks, masked): TakeRead<'_>,
     read: &[(f64, f64)],
     spans: impl Iterator<Item = (f64, f64)>,
     min_s: f64,
 ) -> (f64, Option<Measurement>) {
-    let spans = every_stop(log, spans);
-    let duration_s = spans
-        .iter()
-        .map(|&(a, b)| b - a - masked_within(masked, a, b))
-        .sum::<f64>()
-        .max(0.0);
-    let measurement = (duration_s >= min_s)
-        .then(|| measure_together(log, clock, breaks, masked, (&spans, read)))
-        .flatten();
+    let mut spans = every_stop(log, spans);
+    let held = |&(a, b): &(f64, f64)| settled_s(masked, a, b);
+    let longest = spans.iter().map(held).fold(0.0, f64::max);
+    if !holds_reading(longest, min_s) {
+        return (longest, None);
+    }
+    spans.retain(|s| holds_reading(held(s), min_s));
+    let duration_s = spans.iter().map(held).sum();
+    let measurement = measure_together(log, clock, breaks, masked, (&spans, read));
     (duration_s, measurement)
 }
 
@@ -1383,6 +1438,7 @@ mod tests {
         let log = crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 60.0,
             bph: 28_800,
@@ -1533,6 +1589,28 @@ mod tests {
             .unwrap();
         assert_eq!(ch.ses.rate, Some(0.3));
         assert_eq!(ch.ses.amplitude, Some(1.5));
+    }
+
+    /// Each form of what a mean is of, whole (#2922, Hugh 211 on #3590).
+    #[test]
+    fn a_mean_says_how_many_positions_it_is_of() {
+        for (over, measured, mean, words) in [
+            (5, 6, true, "the mean of 5 of the 6 positions measured"),
+            (3, 3, true, "the mean of the 3 positions measured"),
+            (1, 3, true, "from 1 of the 3 positions measured"),
+            (
+                1,
+                3,
+                false,
+                "only 1 of the 3 positions measured gives one, too few for a mean",
+            ),
+            (1, 1, true, "from the one position measured"),
+            (1, 1, false, "one position measured is too few for a mean"),
+            (0, 2, false, "none of the 2 positions measured gives one"),
+            (0, 1, false, "the one position measured gives none"),
+        ] {
+            assert_eq!(mean_of_words(over, measured, mean), words);
+        }
     }
 
     /// The count behind each mean is the positions it is taken over: a

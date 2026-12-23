@@ -53,6 +53,11 @@ fn the_date_is_the_take_folders_start() {
     assert_eq!(take_date("ym42 copied"), None);
 }
 
+/// The heading with no readings to give a beat rate.
+fn heading(title: &str, h: &Header) -> String {
+    heading_of(title, h, &[])
+}
+
 /// A missing fact's line is left out of the heading, never filled in.
 #[test]
 fn a_heading_leaves_out_what_is_not_known() {
@@ -149,6 +154,7 @@ fn a_reports_notes_name_a_stop_as_its_table_does() {
             bph: 28_800,
             bph_set: None,
             bph_set_from: None,
+            run: None,
             measurement: m,
             cycles: Vec::new(),
             shape: None,
@@ -279,6 +285,7 @@ fn the_poise_reports_words_name_hours_as_chosen() {
                 bph: 28_800,
                 bph_set: None,
                 bph_set_from: None,
+                run: None,
                 measurement: m,
                 cycles: Vec::new(),
                 shape: None,
@@ -384,6 +391,7 @@ fn at_rate(position: Position, rate: f64) -> Reading {
         bph: 28_800,
         bph_set: None,
         bph_set_from: None,
+        run: None,
         measurement: m,
         cycles: Vec::new(),
         shape: None,

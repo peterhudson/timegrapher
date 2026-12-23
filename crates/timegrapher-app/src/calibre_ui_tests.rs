@@ -1058,6 +1058,99 @@ fn a_custom_calibres_name_is_kept_on_enter_not_on_each_key() {
     assert_eq!(c.user.custom[0].name, "Bench 8500 co-axial");
 }
 
+/// A rename hands on the calibre as it was, for its watches to follow, once
+/// the catalogue is saved: not saved, a restart brings back the old name,
+/// so they keep it (#3556).
+#[test]
+fn a_rename_is_followed_only_once_it_is_saved() {
+    let (dir, path) = store_fixture("rename-saved");
+    for (path, followed) in [(None, false), (Some(path), true)] {
+        let mut c = Calibres::in_memory();
+        let name = c.new_custom("Rn A");
+        c.path = path;
+        let t = Typing::new();
+        t.type_into(&mut c, &name, "custom name", "Rn B");
+        let change = t.enter(&mut c, &name);
+        assert_eq!(change.renamed.as_deref(), Some("Rn B"));
+        assert_eq!(change.was.map(|c| c.name), followed.then_some(name));
+        // Any other edit is no rename: its watches have nothing to follow.
+        t.type_into(&mut c, "Rn B", "custom bph", "21600");
+        let change = t.enter(&mut c, "Rn B");
+        assert_eq!(c.user.custom[0].bph, Some(21_600));
+        assert_eq!((change.renamed, change.was), (None, None));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Delete Calibre, once it has asked, hands on the calibre as it was, for its watches to keep
+/// what it gave, once the catalogue is saved (#3556).
+#[test]
+fn delete_calibre_hands_on_what_it_gave() {
+    let (dir, path) = store_fixture("delete-saved");
+    for (path, saved) in [(None, false), (Some(path), true)] {
+        let mut c = Calibres::in_memory();
+        c.path = path;
+        let name = c.new_custom("Bench 9");
+        c.user.custom[0].lift_angle_deg = Some(60.0);
+        c.selected = Some(name.clone());
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let frame = |c: &mut Calibres, events: Vec<egui::Event>, words: &str| {
+            let mut change = Change::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 2400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    change = c.contents(ui, "", "test").change;
+                });
+            });
+            let at = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+            (change, at)
+        };
+        let press = |c: &mut Calibres, words: &str| {
+            for _ in 0..2 {
+                frame(c, Vec::new(), words);
+            }
+            let at = frame(c, Vec::new(), words).1.expect(words);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(c, vec![egui::Event::PointerMoved(at), button(true)], words);
+            frame(c, vec![button(false)], words).0
+        };
+        // It asks first, and Cancel keeps the calibre (#3462).
+        let asks = |c: &mut Calibres| {
+            frame(c, Vec::new(), "Cancel");
+            frame(c, Vec::new(), "Cancel").1.is_some()
+        };
+        for words in ["Delete Calibre…", "Cancel", "Delete Calibre…"] {
+            assert_eq!(press(&mut c, words), Change::default(), "{words}");
+            assert_eq!(c.user.custom.len(), 1, "{words}");
+            assert_eq!(asks(&mut c), words != "Cancel", "{words}");
+        }
+        let change = press(&mut c, "Delete Calibre");
+        assert!(!asks(&mut c), "answered: the question goes");
+        assert!(change.deleted && c.user.custom.is_empty());
+        let was = change.was.map(|w| (w.name, w.lift_angle_deg));
+        assert_eq!(was, saved.then_some((name, Some(60.0))));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A name the list already has goes back to the calibre's own on Enter,
 /// saying why under the box (#2481).
 #[test]
@@ -1471,6 +1564,29 @@ fn the_detail_shows_specs_and_documents_and_leaves_out_empty_parts() {
                 .any(|p| p.ends_with(" jewels"))
         };
         assert!(!seen.iter().any(|(s, _)| jewels(s)), "{size:?}: {seen:?}");
+    }
+}
+
+/// Its sources and notes name the project's own pages, never as a file,
+/// and give no issue number (#3505).
+#[test]
+fn the_details_sources_show_no_file_name_or_issue_number() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let pointer = |s: &str| s.contains("docs/") || s.contains(".md") || s.contains("(#");
+    let own = (timegrapher_core::calibres::all().iter())
+        .find(|c| {
+            c.sources.iter().any(|s| s.starts_with("docs/research/"))
+                && c.notes.as_deref().is_some_and(pointer)
+        })
+        .expect("a calibre counted by this project");
+    let mut c = Calibres::in_memory();
+    c.selected = Some(own.calibre.clone());
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    let named = |s: &str| s.starts_with("This project: ");
+    assert!(seen.iter().any(|(s, _)| named(s)), "{seen:?}");
+    for (s, _) in &seen {
+        assert!(!pointer(s), "{s}");
     }
 }
 

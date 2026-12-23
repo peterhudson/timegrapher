@@ -19,7 +19,8 @@ pub(super) struct GuidedTest {
     pub(super) reserve_plan_positions: Option<RunDownPositions>,
     /// The stand turning a cycled run, from its start until it ends.
     pub(super) reserve_stand: Option<reserve_cycle::ReserveStand>,
-    /// Why the stand stopped turning the run's watch, until the next run.
+    /// Why the stand stopped turning the run's watch, in a sentence, until
+    /// the next run.
     pub(super) reserve_fault: Option<String>,
     /// The Choose Positions sheet, while it is open: the positions in
     /// their order.
@@ -115,6 +116,12 @@ pub(super) struct GuidedTest {
     /// Where in the take's sound the E-STOP held this bench's stand,
     /// until All Clear masks the stretch (#3285).
     pub(super) e_stop_from: Option<f64>,
+    /// The Current Position card's stand is set up and connected, and
+    /// nobody knows where it is ([`super::not_known`], #3449).
+    pub(super) not_known: bool,
+    /// The station's stand looked for and read now and then (#3656,
+    /// #3658).
+    pub(super) stand_watch: super::stand_watch::StandWatch,
     /// Set Up changed the held stand's set-up (#3348): the measurement
     /// held part way measures its whole time again at the resume.
     pub(super) set_up_changed: bool,
@@ -175,6 +182,8 @@ impl Default for GuidedTest {
             stand: None,
             card_turn: None,
             e_stop_from: None,
+            not_known: false,
+            stand_watch: Default::default(),
             set_up_changed: false,
             plan_run: None,
             run_down: None,

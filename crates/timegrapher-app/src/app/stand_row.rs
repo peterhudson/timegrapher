@@ -30,6 +30,9 @@ pub(crate) struct Stands {
     pub(super) finding: Option<Receiver<Found>>,
     /// The Set Up sheet open, if one is: it holds its stand's controller.
     pub(super) setup: Option<StandSetup>,
+    /// Each Set Up's flag its thread lets go of as it ends, its stand's
+    /// torque off and its controller closed ([`StandSetup::changed`]).
+    pub(super) set_ups: Vec<std::sync::Weak<std::sync::atomic::AtomicBool>>,
     /// Find, which wiggles each stand while the free microphones listen.
     pub(super) find: Finds,
     /// The pairing screen, and when it opens (#3220).
@@ -47,16 +50,25 @@ pub(crate) struct Stands {
     pub(super) card_drawings: Vec<Option<super::stand_drawing::StandDrawing>>,
     /// The Stand pane's drawing (#3286), made when first drawn.
     pub(super) pane_drawing: Option<super::stand_drawing::StandDrawing>,
-    /// The Stand pane's stand, position and pose as last read from Set
+    /// The Stand pane's stand, position (as it turns, where it goes)
+    /// and pose as last read from Set
     /// Up's settings, so they are read once for each position.
     pub(super) pane_pose: Option<(
         timegrapher_core::stand::pairing::StandId,
         super::position::Position,
         Option<timegrapher_core::stand::setup::Pose>,
     )>,
-    /// The Stand pane's Details fold is open (#3342), kept in the
-    /// settings.
+    /// The stand and pose the Stand pane last drew, which it keeps while
+    /// a turn under way hasn't read its servos yet.
+    pub(super) pane_drawn: Option<(
+        timegrapher_core::stand::pairing::StandId,
+        timegrapher_core::stand::setup::Pose,
+    )>,
+    /// The Stand pane shows Details (#3342), over its drawing or not, and
+    /// how often it reads them (#3510): kept in the settings.
     pub(super) details_open: bool,
+    pub(super) details_on_drawing: bool,
+    pub(super) read_every: super::stand_pane::ReadEvery,
     /// The Stand pane's Details: what was read last, and a read under way.
     pub(super) details: super::stand_pane::PaneDetails,
     /// What each stand is doing, by its id ([`super::stand_turn::Motion`]).
@@ -78,6 +90,7 @@ impl Default for Stands {
             connected: None,
             finding: None,
             setup: None,
+            set_ups: Vec::new(),
             find: Finds::default(),
             pairing: Pairing::default(),
             set_up_again: None,
@@ -86,7 +99,10 @@ impl Default for Stands {
             card_drawings: Vec::new(),
             pane_drawing: None,
             pane_pose: None,
+            pane_drawn: None,
             details_open: false,
+            details_on_drawing: false,
+            read_every: Default::default(),
             details: Default::default(),
             motions: Default::default(),
             missed: Default::default(),
@@ -286,10 +302,15 @@ impl TimegrapherApp {
     /// opens for one at a time (Hugh 195 on #3237, Hugh 197 on #3246).
     pub(super) fn card_turning_words(&self) -> Option<String> {
         let b = self.benches().find(|b| b.test.card_turn.is_some())?;
-        Some(format!(
+        Some(self.wait_for_turn(b.station))
+    }
+
+    /// Wait for station `i`'s stand, which turns the watch.
+    pub(super) fn wait_for_turn(&self, i: usize) -> String {
+        format!(
             "Wait for {}'s stand to stop turning the watch",
-            self.station_title(b.station)
-        ))
+            self.station_title(i)
+        )
     }
 
     /// Whether the stations show their Stand rows: once a stand is found

@@ -14,12 +14,14 @@
 //! move crosses it. Set Up does that once a servo's limits are known.
 //!
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
 use super::geometry::{self, Axis, Move, PlanError, Reading};
-use super::port::{self, ControllerInfo, PortError, Stream};
+use super::live::Feed;
+use super::port::{self, ControllerInfo, ControllerKey, PortError, Stream};
+use super::window::{window, Window};
 
 /// How often a moving servo is asked whether it has arrived.
 pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
@@ -31,6 +33,25 @@ pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
 /// servo's top speed ([`Pace::Top`]). The longest move on the bench took
 /// 11.8 s (#3199).
 pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A moving servo gets on by at least this toward its goal, degrees, in
+/// each [`STALL_AFTER`], or it has stalled (Norm 262 on #3142): a
+/// thirtieth of a turn's pace ([`TURN_DEG_PER_S`]), and well over the 0
+/// counts a servo at rest wavers.
+const PROGRESS_DEG: f64 = 1.0;
+
+/// How long a move may gain less than [`PROGRESS_DEG`] before its torque
+/// goes off (Norm 262 on #3142): against whatever stopped it, a servo
+/// pushes with all it has. [`MOVE_TIMEOUT`] still ends one that creeps.
+const STALL_AFTER: Duration = Duration::from_secs(1);
+
+/// The longest a good move may take to be seen moving: its slowest start
+/// on the bench (#3099), two lost replies and two checks.
+const SLOWEST_START: Duration = Duration::from_millis(600);
+const _: () = assert!(
+    SLOWEST_START.as_millis() + 2 * port::REPLY_TIMEOUT.as_millis() + 2 * ARRIVAL_POLL.as_millis()
+        <= STALL_AFTER.as_millis()
+);
 
 /// The most a turn between positions turns a servo in a second, degrees
 /// (#3061): a twelfth of a turn, so a half turn with a watch in the clamp
@@ -51,6 +72,42 @@ pub(crate) const LEFT_COUNTS: u16 = 3;
 /// left reading `left`: within [`LEFT_COUNTS`], in plain counts.
 pub(crate) fn untouched(present: u16, left: u16) -> bool {
     present.abs_diff(left) <= LEFT_COUNTS
+}
+
+/// Where a servo could be with nobody touching it, from the lowest count
+/// to the highest (Norm 262 on #3659): both the count it rests on after a
+/// move that arrived; while one is under way, or where one failed, the
+/// count it left and the one it was sent to. None once it may have been
+/// turned past its seam ([`past_seam`]), until [`Controller::forget_known`].
+type Known = (u8, Option<[u16; 2]>);
+
+/// The servos of one controller, each as last [`Known`].
+type KnownServos = Arc<Mutex<Vec<Known>>>;
+
+/// What is known of the servos on the controller known by `key`, kept
+/// until the app quits however often it is opened or unplugged.
+fn known_on(key: &ControllerKey) -> KnownServos {
+    static KNOWN: Mutex<Vec<(ControllerKey, KnownServos)>> = Mutex::new(Vec::new());
+    let mut all = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = all.iter().find(|k| k.0 == *key) {
+        return Arc::clone(&k.1);
+    }
+    let new = KnownServos::default();
+    all.push((key.clone(), Arc::clone(&new)));
+    new
+}
+
+/// Whether a servo that could be at `lo` to `hi` and reads `raw` may have
+/// been turned by hand past its encoder's seam: the way there is shorter
+/// over the seam than along the counts, which no move of the app's leaves
+/// (Norm 262 on #3659).
+fn past_seam([lo, hi]: [u16; 2], raw: u16) -> bool {
+    let turn = geometry::COUNTS_PER_TURN;
+    match raw {
+        _ if raw < lo => turn - hi + raw < lo - raw,
+        _ if raw > hi => turn - raw + lo < raw - hi,
+        _ => false,
+    }
 }
 
 /// How many times one command to a servo is sent before a move gives up
@@ -119,13 +176,18 @@ pub(crate) enum ControlError {
         past_high_deg: f64,
         short_of_low_deg: f64,
     },
+    /// The servo reads as turned by hand past its encoder's seam since it
+    /// was last known ([`past_seam`]): its lead may be wound a turn
+    /// further than the count says.
+    PastSeam,
     /// After recentring, the seam still isn't in the gap.
     SeamNotInGap { id: u8 },
     /// The move was stopped part way ([`Controller::stop_on`]): the
     /// servo's torque is off where it stood.
     Stopped { id: u8 },
     /// The servo stopped away from its goal ([`Controller::run_arriving`],
-    /// Norm 200 on #3182): `at` is the count it reads, `goal` the count it
+    /// Norm 200 on #3182), or stalled on its way there, in any move
+    /// ([`STALL_AFTER`]): `at` is the count it reads, `goal` the count it
     /// was sent to; `limp` when it was found once its torque was off and
     /// it had settled ([`REST_DEG`]), else under torque ([`ARRIVE_DEG`]).
     /// Its torque is off where it stands.
@@ -154,6 +216,11 @@ impl std::fmt::Display for ControlError {
             ControlError::Outside { id, .. } => write!(
                 f,
                 "servo on bus ID {id} is outside its limits: jog it back between them"
+            ),
+            ControlError::PastSeam => write!(
+                f,
+                "the stand may have been turned past the end of its range. Turn it to 6 Down by hand, \
+                 its lead not wound round it"
             ),
             ControlError::SeamNotInGap { id } => write!(
                 f,
@@ -201,8 +268,15 @@ pub(crate) struct Controller {
     /// Servos this controller has sent a command to: the ones whose
     /// torque goes off on [`Controller::release`] and on drop.
     touched: Vec<u8>,
+    /// Whether it has sent a servo anywhere ([`Controller::drive`]).
+    moved: bool,
     /// Set to stop a move part way ([`Controller::stop_on`]).
     stop: Option<Arc<AtomicBool>>,
+    /// The app's window: a move holds while it can't hear Esc.
+    window: &'static Window,
+    /// How long a move, a hold, or the wait for either may take:
+    /// [`MOVE_TIMEOUT`].
+    limit: Duration,
     /// Where this controller last left each servo it drove or recentred,
     /// with its turns known: the count read then.
     left: Vec<(u8, u16)>,
@@ -210,6 +284,23 @@ pub(crate) struct Controller {
     /// didn't finish: written back, not read afresh, on the next try, as
     /// the one read then may be the recentre's (Norm 174 on #3052).
     kept: Vec<(u8, u16)>,
+    /// Where each servo could be, shared with every opening of this
+    /// controller ([`known_on`]).
+    known: KnownServos,
+    /// Shown both servos at each check of a move ([`Controller::follow`]).
+    feed: Option<Feed>,
+    /// The heaviest load the servo driven last read on its way, %.
+    heaviest_pct: f64,
+}
+
+/// Held while a stand no one holds open is read for the Stand pane
+/// ([`super::bench::details`]): a port opens for one at a time, so
+/// [`Controller::open`] waits for the read, a few milliseconds, where it
+/// would otherwise be refused.
+static READING_ALONE: Mutex<()> = Mutex::new(());
+
+pub(super) fn reading_alone() -> MutexGuard<'static, ()> {
+    READING_ALONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Controller {
@@ -217,10 +308,31 @@ impl Controller {
         Controller {
             bus: Bus::new(stream),
             touched: Vec::new(),
+            moved: false,
             stop: None,
+            window: window(),
+            limit: MOVE_TIMEOUT,
             left: Vec::new(),
             kept: Vec::new(),
+            known: KnownServos::default(),
+            feed: None,
+            heaviest_pct: 0.0,
         }
+    }
+
+    /// Whether it has sent any servo a move, arrived or not.
+    pub(crate) fn moved(&self) -> bool {
+        self.moved
+    }
+
+    /// From now on, show `feed` both servos at each check of a move.
+    pub(crate) fn follow(&mut self, feed: Feed) {
+        self.feed = Some(feed);
+    }
+
+    /// Whether a feed is shown each move ([`Controller::follow`]).
+    pub(crate) fn followed(&self) -> bool {
+        self.feed.is_some()
     }
 
     /// Wait `d`.
@@ -247,9 +359,61 @@ impl Controller {
             .is_some_and(|s| s.load(Ordering::Relaxed))
     }
 
-    /// Open the controller `info` lists.
+    /// An Esc was heard: the torque of the servo on `id` goes off, tried
+    /// again until it has, and the move ends once the E-STOP has run, so
+    /// that whoever asked for the move knows it held when it ends.
+    fn end_for_esc(&mut self, id: u8) -> ControlError {
+        let heard = Instant::now();
+        loop {
+            let off = self.again(|b| b.set_torque(id, Torque::Off));
+            let waits = self.window.esc_waits() && !self.stopped();
+            if !waits || heard.elapsed() > self.limit {
+                return match off {
+                    Ok(_) => ControlError::Stopped { id },
+                    Err(e) => e.into(),
+                };
+            }
+            std::thread::sleep(ARRIVAL_POLL);
+        }
+    }
+
+    /// Wait until the servo on `id` may start: the window can hear an Esc,
+    /// none is heard, and no stop is set.
+    fn may_start(&mut self, id: u8) -> Result<()> {
+        let asked = Instant::now();
+        while self.window.unanswered() && !self.stopped() && !self.window.esc_waits() {
+            if asked.elapsed() > self.limit {
+                return Err(ControlError::NotArrived { id });
+            }
+            std::thread::sleep(ARRIVAL_POLL);
+        }
+        self.go_on(id)
+    }
+
+    /// Refused once an Esc is heard or a stop is set, the servo's torque
+    /// off at an Esc ([`Controller::end_for_esc`]).
+    fn go_on(&mut self, id: u8) -> Result<()> {
+        if self.window.esc_waits() {
+            return Err(self.end_for_esc(id));
+        }
+        match self.stopped() {
+            true => Err(ControlError::Stopped { id }),
+            false => Ok(()),
+        }
+    }
+
+    /// Open the controller `info` lists, once no stand is being read alone
+    /// ([`reading_alone`]).
     pub(crate) fn open(info: &ControllerInfo) -> std::result::Result<Self, PortError> {
-        port::open(info).map(Controller::new)
+        let _wait = reading_alone();
+        Controller::open_now(info)
+    }
+
+    /// [`Controller::open`] for the one that reads alone.
+    pub(super) fn open_now(info: &ControllerInfo) -> std::result::Result<Self, PortError> {
+        let mut opened = Controller::new(port::open(info)?);
+        opened.known = known_on(&info.key);
+        Ok(opened)
     }
 
     /// The bus IDs in `ids` a servo answers to. Moves nothing.
@@ -285,11 +449,59 @@ impl Controller {
         one_turn(id, value)
     }
 
+    /// The heaviest load the servo this controller drove last read at any
+    /// check of that move ([`Controller::arrive`]), %.
+    pub(crate) fn heaviest_pct(&self) -> f64 {
+        self.heaviest_pct
+    }
+
+    /// [`Controller::read`], refused where the servo may have been turned
+    /// by hand past its encoder's seam ([`past_seam`]).
+    pub(crate) fn read_known(&mut self, id: u8) -> Result<u16> {
+        let raw = self.read(id)?;
+        match self.know(id, raw, [raw; 2]) {
+            true => Ok(raw),
+            false => Err(ControlError::PastSeam),
+        }
+    }
+
+    /// The servo on `id`, reading `raw`, could be at `now` from here.
+    /// False where it may be past its seam, and from then on, whatever
+    /// moves it, until it is forgotten: the long way round leads back to
+    /// where it reads as known (Norm 262 on #3659).
+    pub(crate) fn know(&mut self, id: u8, raw: u16, now: [u16; 2]) -> bool {
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        match known.iter_mut().find(|k| k.0 == id) {
+            Some(k) => {
+                k.1 = k.1.filter(|&at| !past_seam(at, raw)).map(|_| now);
+                k.1.is_some()
+            }
+            None => {
+                known.push((id, Some(now)));
+                true
+            }
+        }
+    }
+
+    /// Whether a servo on `ids` was found past its seam and not forgotten
+    /// since.
+    pub(crate) fn past(&self, ids: &[u8]) -> bool {
+        let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        known.iter().any(|k| ids.contains(&k.0) && k.1.is_none())
+    }
+
+    /// Forget where the servos on `ids` were: the person says the stand is
+    /// as they read, its lead running free.
+    pub(crate) fn forget_known(&mut self, ids: &[u8]) {
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        known.retain(|k| !ids.contains(&k.0));
+    }
+
     /// Everything the servo on `id` reports of itself, and its count,
     /// checked as [`Controller::read`] checks it. Moves nothing.
     pub(crate) fn report(&mut self, id: u8) -> Result<(u16, feetech::Report)> {
         let report = self.again(|b| b.report(id))?.value;
-        Ok((one_turn(id, report.position)?, report))
+        Ok((one_turn(id, report.present.position)?, report))
     }
 
     /// Whether the servo on `id` has its torque on, and the fault bits it
@@ -311,6 +523,26 @@ impl Controller {
             }
         }
         first.map_or(Ok(()), |e| Err(e.into()))
+    }
+
+    /// Before anything drives them, switch the torque off on the servos on
+    /// `ids`, each asked again until it reads off, up to [`REPLY_TRIES`]
+    /// times: one whose controller was unplugged part way through a move
+    /// goes on, and holds there, with nothing driving it (#3655).
+    pub(crate) fn let_go(&mut self, ids: &[u8]) -> Result<()> {
+        let mut all = Ok(());
+        // Every one is asked, though one fails.
+        for &id in ids {
+            let off = self.again(|b| {
+                b.set_torque(id, Torque::Off)?;
+                match b.torque(id)?.value {
+                    Torque::Off => Ok(()),
+                    Torque::On => Err(feetech::Error::NoReply),
+                }
+            });
+            all = all.and(off.map_err(ControlError::from));
+        }
+        all
     }
 
     /// Give the servo on `id` the bus ID `new_id`, kept through power off
@@ -357,6 +589,7 @@ impl Controller {
         let moved = self.drive(id, mv.goal, pace);
         let off = self.again(|b| b.set_torque(id, Torque::Off));
         let held = moved?;
+        self.know(id, held, [held; 2]);
         off?;
         let end = self.limp_reading(id)?;
         self.leave(id, end);
@@ -410,10 +643,9 @@ impl Controller {
     /// Drive the servo on `id` to `goal` and wait for it to stop: gives
     /// the count it read as it stopped, its torque still on.
     fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
-        if self.stopped() {
-            return Err(ControlError::Stopped { id });
-        }
+        self.may_start(id)?;
         let present = self.turns_known(id)?;
+        self.know(id, present, [present.min(goal), present.max(goal)]);
         let unit = self.again(|b| b.speed_unit(id))?.value;
         let speed = match pace {
             Pace::Turn => unit.speed(geometry::counts_of(TURN_DEG_PER_S)),
@@ -421,33 +653,111 @@ impl Controller {
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
         self.again(|b| b.set_goal_position(id, present))?;
+        // Again: reading the turns, or forgetting them, takes its time. No
+        // wait for the window here, where a servo still limp could be
+        // turned by hand: [`Controller::arrive`] holds it.
+        self.go_on(id)?;
         self.again(|b| b.set_torque(id, Torque::On))?;
+        self.moved = true;
         self.again(|b| b.set_goal_position(id, goal))?;
-        self.arrive(id)
+        self.arrive(id, goal)
     }
 
-    /// Poll the servo on `id` until it stops, the move is stopped or
-    /// [`MOVE_TIMEOUT`] passes. Gives the count it stopped on: stopped is not
-    /// arrived, which [`Controller::run_arriving`] checks.
-    fn arrive(&mut self, id: u8) -> Result<u16> {
-        let started = Instant::now();
+    /// Poll the servo on `id`, sent to `goal`, until it stops, the move is
+    /// stopped, it stalls or [`MOVE_TIMEOUT`] passes. Gives the count it
+    /// stopped on: stopped is not arrived, which
+    /// [`Controller::run_arriving`] checks. One that gets no nearer within
+    /// [`ARRIVE_DEG`] of its goal has stopped; further off, it has stalled
+    /// ([`ControlError::Missed`]). While the window can't hear Esc
+    /// ([`Window::unanswered`]) the servo holds where it is, its torque on,
+    /// and then goes on: that time counts for neither a stall nor
+    /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move.
+    fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
+        let mut started = Instant::now();
+        self.heaviest_pct = 0.0;
         let mut last = None;
+        let mut held: Option<Instant> = None;
+        // How far off it was as it last got on, and when. In plain counts:
+        // a move never crosses the seam, so its way may be over half a turn.
+        let mut got_on: Option<(f64, Instant)> = None;
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
-            let moving = self.again(|b| b.is_moving(id))?.value;
-            let now = self.read(id)?;
-            if !moving && last == Some(now) {
+            let asked = Instant::now();
+            let read = self.again(|b| b.present(id))?;
+            let now = one_turn(id, read.value.position)?;
+            self.heaviest_pct = self.heaviest_pct.max(read.value.load_pct);
+            if let Some(f) = &mut self.feed {
+                f.read(id, now, &read, Some(true));
+            }
+            if held.is_none() && !read.value.moving && last == Some(now) {
                 return Ok(now);
             }
             last = Some(now);
-            if self.stopped() {
-                return Err(ControlError::Stopped { id });
+            self.go_on(id)?;
+            match (self.window.unanswered(), held) {
+                (true, None) => {
+                    self.again(|b| b.set_goal_position(id, now))?;
+                    held = Some(Instant::now());
+                }
+                (false, Some(since)) => {
+                    self.again(|b| b.set_goal_position(id, goal))?;
+                    started += since.elapsed();
+                    (held, last, got_on) = (None, None, None);
+                }
+                (_, since) if since.unwrap_or(started).elapsed() > self.limit => {
+                    return Err(ControlError::NotArrived { id });
+                }
+                (true, Some(since)) => self.window.note_held(since.elapsed()),
+                (false, None) => {
+                    // Judged by the time it was asked, never later than the reading:
+                    // the computer may pause after the servo answers (Norm 262 on
+                    // #3627).
+                    let left = geometry::deg_of(f64::from(now.abs_diff(goal)));
+                    match got_on {
+                        Some((was, since)) if was - left < PROGRESS_DEG => {
+                            if asked.saturating_duration_since(since) >= STALL_AFTER {
+                                if left <= ARRIVE_DEG {
+                                    return Ok(now);
+                                }
+                                return Err(ControlError::Missed {
+                                    id,
+                                    at: now,
+                                    goal,
+                                    limp: false,
+                                });
+                            }
+                        }
+                        _ => got_on = Some((left, Instant::now())),
+                    }
+                }
             }
-            if started.elapsed() > MOVE_TIMEOUT {
-                return Err(ControlError::NotArrived { id });
-            }
-            std::thread::sleep(ARRIVAL_POLL);
+            // The resting servo's read takes its time out of the wait, so
+            // the next check comes no later for it.
+            let checked = Instant::now();
+            self.read_resting(id);
+            std::thread::sleep(ARRIVAL_POLL.saturating_sub(checked.elapsed()));
+        }
+    }
+
+    /// Show the feed, where there is one, the servo resting while the one
+    /// on `moving` moves. Only shown, so nothing here fails or slows the
+    /// move: a lost reply isn't asked for again, and is waited for no
+    /// longer than a check ([`ARRIVAL_POLL`]).
+    fn read_resting(&mut self, moving: u8) {
+        let Some(feed) = &mut self.feed else {
+            return;
+        };
+        let Some(id) = feed.resting(moving) else {
+            return;
+        };
+        let Ok(read) = self.bus.present_within(id, ARRIVAL_POLL) else {
+            return;
+        };
+        if let Ok(raw) = one_turn(id, read.value.position) {
+            // One this controller drove was left limp ([`Self::run`]).
+            let torque = self.touched.contains(&id).then_some(false);
+            feed.read(id, raw, &read, torque);
         }
     }
 
@@ -576,6 +886,12 @@ impl Controller {
         let raw = self.read(id)?;
         let centred = self.bus.centre_here(id).map_err(ControlError::from);
         let mid = centred.and_then(|a| one_turn(id, a.value))?;
+        // Its counts start again from here, but it is as past as it was.
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        for k in known.iter_mut().filter(|k| k.0 == id) {
+            k.1 = k.1.map(|_| [mid; 2]);
+        }
+        drop(known);
         // A recentre clears the servo's turn count too (#3056).
         self.leave(id, mid);
         Ok((raw, mid))
@@ -623,4 +939,4 @@ impl Drop for Controller {
 
 #[cfg(test)]
 #[path = "controller_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -14,8 +14,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::breaks::Break;
+use crate::escapement::Escapement;
 use crate::power_reserve::{Pause, Visit};
 use crate::session::Position;
+use crate::stream::BeatLog;
 
 /// The verticals' mean amplitude at or under which a Dynamic Poise may
 /// start, degrees: the default of [`Until::VerticalsAtOrUnder`] (Norm 242
@@ -189,8 +192,11 @@ pub struct Span {
 /// `visits` heard to audio second `end_s` with the run's `pauses`: each
 /// closed visit's measured span ([`crate::power_reserve::cycle::measured`]),
 /// whole when it ran its `each_s` and no pause fell in it; with one
-/// position, its one visit's whole `each_s` stretches after its Settle,
-/// each whole when no pause fell in it. A visit still open isn't read.
+/// position, each visit's whole `each_s` stretches after its Settle, each
+/// whole when no pause fell in it, as far as the stand was last read in
+/// place (`end_s`, [`crate::power_reserve::cycle::Cycle::read_to`]). A
+/// visit still open isn't read. One left out is never whole, so the means
+/// pass over it and Steady starts again after it (Norm 262 on #3415).
 pub fn spans(
     visits: &[Visit],
     positions: usize,
@@ -210,35 +216,169 @@ pub fn spans(
     for v in visits {
         let a = v.measure_from_s;
         match v.to_s {
-            Some(b) if b > a => out.push(span(v, v.from_s, a, b, b - a >= each_s)),
-            Some(_) => {}
-            None if positions == 1 && each_s > 0.0 => {
-                let n = ((end_s - a) / each_s).floor().max(0.0) as usize;
+            Some(b) if !v.counts() => out.push(span(v, v.from_s, a.min(b), b, false)),
+            None if !v.counts() => {}
+            to if positions == 1 && each_s > 0.0 => {
+                let n = ((to.unwrap_or(end_s) - a) / each_s).floor().max(0.0) as usize;
                 out.extend((0..n).map(|j| {
                     let from = a + j as f64 * each_s;
                     let at = if j == 0 { v.from_s } else { from };
                     span(v, at, from, from + each_s, true)
                 }));
             }
-            None => {}
+            Some(b) if b > a => out.push(span(v, v.from_s, a, b, b - a >= each_s)),
+            _ => {}
         }
     }
     out
 }
 
+/// A visit's amplitude and rate, none where it can't be read.
+pub type Figures = (Option<f64>, Option<f64>);
+
 /// A span's amplitude and rate, from the take's beats read at the run's
 /// test rate (`log`), as `timegrapher session` measures a stretch
 /// ([`crate::session::measure_masked`]): the one figure of a visit that
-/// every rule reads.
-pub fn figures(
-    log: &crate::stream::BeatLog,
-    clock: Option<&crate::clock::ClockFit>,
-    breaks: &[crate::breaks::Break],
-    masked: &[(f64, f64)],
-    span: &Span,
-) -> (Option<f64>, Option<f64>) {
-    let m = crate::session::measure_masked(log, clock, breaks, masked, span.from_s, span.to_s);
+/// every rule reads. On no clock fit, so a fit that moves as the take
+/// goes on changes none already read: a clock's error is the same in
+/// both of Steady's windows, and no other rule reads the rate (Norm 263
+/// on #3407). The breaks and masks that start after the span are left
+/// out: they can't reach it, but any cut at all turns the last bit of
+/// the rate ([`crate::timing::fit_pieces`]).
+fn figures(log: &BeatLog, from: &ReadFrom, span: &Span) -> Figures {
+    let end_s = span.to_s;
+    let breaks = &from.breaks[..from.breaks.partition_point(|b| b.audio_s < end_s)];
+    let masked = &from.masked[..from.masked.partition_point(|m| m.0 < end_s)];
+    let m = crate::session::measure_masked(log, None, breaks, masked, span.from_s, end_s);
     (m.amplitude_deg, m.rate_s_per_day)
+}
+
+/// What a Cycle's visits are read from now, besides the beats: the
+/// breaks and masks in time order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReadFrom {
+    /// Which reading of the beats heard so far
+    /// ([`crate::live::LiveAnalyzer::past_gen`]).
+    pub past_gen: u64,
+    /// Which two of them read the beats before a time alike
+    /// ([`crate::live::LiveAnalyzer::past_since`]).
+    pub past_since: (u64, u64, f64),
+    /// The beat rate the beats are read at.
+    pub bph: u32,
+    pub lift_deg: f64,
+    pub escapement: Escapement,
+    pub breaks: Vec<Break>,
+    pub masked: Vec<(f64, f64)>,
+}
+
+impl ReadFrom {
+    /// The time from which figures read from `self` may differ from those
+    /// read from `other`: where the beats read again start, 0 for another
+    /// beat rate, lift angle or escapement, or where the first break or
+    /// mask that isn't in both starts, the earliest; none when the two are
+    /// the same.
+    fn differs_from_s(&self, other: &ReadFrom) -> Option<f64> {
+        fn first<T: PartialEq>(a: &[T], b: &[T], start: fn(&T) -> f64) -> Option<f64> {
+            let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+            (a[same..].iter().chain(&b[same..]))
+                .map(start)
+                .min_by(f64::total_cmp)
+        }
+        let watch = |r: &ReadFrom| (r.bph, r.lift_deg, r.escapement);
+        if watch(self) != watch(other) {
+            return Some(0.0);
+        }
+        let beats = (self.past_gen != other.past_gen).then(|| {
+            let (was, now, from_s) = self.past_since;
+            let known = (was, now) == (other.past_gen, self.past_gen);
+            if known {
+                from_s
+            } else {
+                0.0
+            }
+        });
+        let breaks = first(&self.breaks, &other.breaks, |b| b.audio_s);
+        let masks = first(&self.masked, &other.masked, |m| m.0);
+        (beats.into_iter().chain(breaks).chain(masks)).min_by(f64::total_cmp)
+    }
+}
+
+/// The figures of a Cycle's closed visits, each measured as it closes and
+/// kept (#3407), so a visit that ends costs a measurement or a few,
+/// however long the run.
+#[derive(Clone, Debug, Default)]
+pub struct Kept {
+    from: ReadFrom,
+    visits: Vec<(Span, Figures)>,
+    /// The amplitudes each of `visits` was measured from.
+    sides: Vec<Vec<[Option<f64>; 2]>>,
+}
+
+/// Each side's amplitude in the windows of `log` that reach into `span`.
+fn sides_in<'a>(log: &'a BeatLog, span: &Span) -> impl Iterator<Item = [Option<f64>; 2]> + 'a {
+    let w = &log.amplitude_windows;
+    let from = w.partition_point(|w| w.end_s <= span.from_s);
+    let to = w.partition_point(|w| w.start_s < span.to_s).max(from);
+    w[from..to].iter().map(|w| [w.even_deg, w.odd_deg])
+}
+
+impl Kept {
+    /// The visits measured, oldest first.
+    pub fn visits(&self) -> &[(Span, Figures)] {
+        &self.visits
+    }
+
+    /// Measures those of the closed `spans` not measured yet whose beats
+    /// are final (up to `final_s`), and again those a change in what they
+    /// are read `from` reaches: all of them for the beat rate,
+    /// lift angle or escapement, else those ending after the beats read
+    /// again, or the mask or break that changed, start (Norm 263 on #3407). With one to measure it
+    /// reads `log`, the whole take's, and measures again too each visit
+    /// kept whose amplitude windows have changed. Listening judges a
+    /// window against the sound up to about 80 s after it (its chunk
+    /// closing, its neighbours; Norm 263 on #3600), and a co-axial's
+    /// against the take so far, at any later time
+    /// ([`crate::amplitude::screen_unlock_beat_error`]). How many were
+    /// measured.
+    pub fn read(
+        &mut self,
+        spans: &[Span],
+        final_s: f64,
+        from: ReadFrom,
+        log: impl FnOnce() -> Option<BeatLog>,
+    ) -> usize {
+        let changed_s = from.differs_from_s(&self.from).unwrap_or(f64::INFINITY);
+        let keep = (self.visits.iter().zip(spans))
+            .take_while(|((v, _), s)| v == *s && v.to_s <= changed_s)
+            .count();
+        let new = spans[keep..].iter().take_while(|s| s.to_s <= final_s);
+        let log = match new.clone().next() {
+            Some(_) => match log() {
+                Some(log) => Some(log),
+                None => return 0,
+            },
+            None => None,
+        };
+        self.visits.truncate(keep);
+        self.sides.truncate(keep);
+        let mut n = 0;
+        if let Some(log) = log {
+            for ((span, f), sides) in self.visits.iter_mut().zip(&mut self.sides) {
+                if !sides_in(&log, span).eq(sides.iter().copied()) {
+                    *f = figures(&log, &from, span);
+                    *sides = sides_in(&log, span).collect();
+                    n += 1;
+                }
+            }
+            for s in new {
+                self.visits.push((s.clone(), figures(&log, &from, s)));
+                self.sides.push(sides_in(&log, s).collect());
+                n += 1;
+            }
+        }
+        self.from = from;
+        n
+    }
 }
 
 /// How many of each position's latest whole visits a mean over `k`

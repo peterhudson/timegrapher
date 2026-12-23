@@ -2,13 +2,13 @@
 # of each of the six positions of one watch (a Dandong 3235) played in turn.
 output = "positions-test.png"
 
-actions = [["sleep", 5], ["click", 395, 105], ["sleep", 1], ["type", "Dandong 3235"], ["sleep", 1], ["key", "Return"], ["sleep", 1], ["stand", "DU"], ["click", 65, 469], ["sleep", 1], ["click", 571, 107], ["sleep", 32], ["stand", "DD"], ["sleep", 1], ["click", 1497, 525], ["sleep", 32], ["stand", "CD"], ["sleep", 1], ["click", 1497, 525], ["sleep", 32], ["stand", "CL"], ["sleep", 1], ["click", 1497, 525], ["sleep", 32], ["stand", "CU"], ["sleep", 1], ["click", 1497, 525], ["sleep", 32], ["stand", "CR"], ["sleep", 1], ["click", 1497, 525], ["sleep", 14]]
+actions = [["sleep", 5], ["click", 395, 105], ["sleep", 1], ["type", "Dandong 3235"], ["sleep", 1], ["key", "Return"], ["sleep", 1], ["stand", "DU"], ["click", 160, 463], ["sleep", 2], ["click", 572, 106], ["sleep", 32], ["stand", "DD"], ["sleep", 1], ["click", 201, 547], ["sleep", 32], ["stand", "CD"], ["sleep", 1], ["click", 201, 547], ["sleep", 32], ["stand", "CL"], ["sleep", 1], ["click", 201, 547], ["sleep", 32], ["stand", "CU"], ["sleep", 1], ["click", 201, 547], ["sleep", 32], ["stand", "CR"], ["sleep", 1], ["click", 201, 547], ["sleep", 17]]
 
-marks = [[1, 200, 520], [2, 330, 520], [3, 430, 520], [4, 525, 520], [5, 300, 592], [6, 1450, 592],
-         [7, 1595, 592], [8, 1190, 642], [9, 680, 832], [10, 680, 922], [11, 680, 952], [12, 492, 976],
-         [13, 628, 352], [14, 1208, 352], [15, 1395, 352], [16, 395, 1030]]
+marks = [[1, 296, 518], [2, 478, 518], [3, 585, 518], [4, 672, 518], [5, 362, 586], [6, 268, 615],
+         [7, 534, 615], [8, 156, 686], [9, 656, 878], [10, 656, 964], [11, 656, 993], [12, 456, 1042],
+         [13, 500, 352], [14, 1035, 352], [15, 1300, 352], [16, 330, 1060]]
 
-layout = ["column", [0.3, "Strip"], [0.7, "PositionsTest"]]
+layout = ["column", [0.28, "Strip"], [0.72, "PositionsTest"]]
 
 [data]
 corpus = "ym42_DU_2h"
@@ -28,7 +28,7 @@ CR = { corpus = "ym42_CR_long", file = "take_part01-001.flac", start = 300, seco
 exact = 1
 
 [window]
-size = [1800, 1000]
+size = [1800, 1030]
 
 [settings]
 positions_settle_s = 5.0

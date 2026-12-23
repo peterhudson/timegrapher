@@ -121,7 +121,7 @@ fn notices_sit_in_the_status_bar_and_never_move_the_readings() {
     );
     let crash = std::env::temp_dir().join(format!("tg-crash-{}.log", std::process::id()));
     std::fs::write(&crash, "panicked").unwrap();
-    app.bench.keeping.crash = Some(crash.clone());
+    app.last_run.crash = Some(crash.clone());
     app.message = Some(("The microphone couldn't be opened.".into(), true));
     let after = draw(&mut app);
     assert_eq!(top(&after, "Rate"), rate, "the readings didn't move");
@@ -137,7 +137,7 @@ fn the_status_bar_cuts_its_left_side_short_of_the_notices() {
     let (mut app, base) = save_failure_fixture("status-bar");
     let crash = base.join("crash.log");
     std::fs::write(&crash, "panicked").unwrap();
-    app.bench.keeping.crash = Some(crash);
+    app.last_run.crash = Some(crash);
     // A passing message, which is cut short on the left, not a notice.
     app.message = Some((
         "Saved the take and its analysis into the watch's folder in the library".into(),
@@ -217,7 +217,7 @@ fn a_long_take_name_ends_in_an_ellipsis() {
         "a take with a name far wider than the status bar has room for at 800 by 600.wav".into();
     let crash = std::env::temp_dir().join(format!("tg-crash-name-{}.log", std::process::id()));
     std::fs::write(&crash, "panicked").unwrap();
-    app.bench.keeping.crash = Some(crash.clone());
+    app.last_run.crash = Some(crash.clone());
     let words = app.status_words();
     let (_, tail) = words.split_once(" · ").unwrap();
     let mut found = Vec::new();
@@ -406,4 +406,144 @@ fn the_status_bar_says_while_watches_takes_are_read() {
     app.watches_view.take_readings.set_now(None);
     let text = facts(&app);
     assert!(!text.contains(fact), "{text}");
+}
+
+/// What Show the Record shows and Make a Report… copies has this
+/// computer's home folder taken out: the issue it is pasted into is
+/// public (#3411).
+#[test]
+fn a_crash_record_is_shown_and_copied_without_the_home_folder() {
+    let mut here = timegrapher_core::redact::Redactor::from_env();
+    let home = here.home.pop().expect("a home folder");
+    assert!(home.len() > 1, "{home}");
+    let crash = std::env::temp_dir().join(format!("tg-crash-home-{}.txt", std::process::id()));
+    std::fs::write(&crash, format!("couldn't read {home}/Takes/a.flac")).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.last_run.crash = Some(crash.clone());
+    app.last_run.crash_shown = true;
+    let ctx = themed();
+    let mut at = egui::Pos2::ZERO;
+    let mut copied = None;
+    let mut hint = false;
+    for frame in 0..10 {
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let events = match frame {
+            3 => vec![egui::Event::PointerMoved(at)],
+            9 => vec![press(true), press(false)],
+            _ => Vec::new(),
+        };
+        let input = egui::RawInput {
+            time: Some(f64::from(frame)),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.crash_notice(ui));
+        });
+        let texts: Vec<_> = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()).center(),
+                )),
+                _ => None,
+            })
+            .collect();
+        if frame == 2 {
+            let shown = |w: &str| texts.iter().find(|t| t.0.contains(w));
+            assert!(shown("~/…/….flac").is_some(), "{texts:?}");
+            assert!(shown(&home).is_none(), "{texts:?}");
+            at = shown("Make a Report…").expect("the button").1;
+        }
+        hint |= texts.iter().any(|t| {
+            t.0 == "Copy the crash record, without your user and computer names, and open a new \
+                    bug report on GitHub to paste it into. Bug reports are public: read it before \
+                    you submit it."
+        });
+        copied = copied.or_else(|| {
+            (out.platform_output.commands.iter()).find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+        });
+    }
+    assert!(hint, "Make a Report…'s hover");
+    assert_eq!(copied.as_deref(), Some("couldn't read ~/…/….flac"));
+    assert!(app.last_run.crash.is_none(), "not offered again");
+    let _ = std::fs::remove_file(crash.with_extension("seen.txt"));
+}
+
+/// Show the Record opens the crash record under the notice's buttons,
+/// which still work: pressed there, Hide the Record hides it (#3595).
+#[test]
+fn a_crash_record_shown_leaves_the_buttons_clear() {
+    let crash = std::env::temp_dir().join(format!("tg-crash-clear-{}.txt", std::process::id()));
+    let lines: Vec<String> = (0..60).map(|i| format!("record line {i}")).collect();
+    std::fs::write(&crash, lines.join("\n")).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.last_run.crash = Some(crash.clone());
+    let ctx = themed();
+    let mut time = 0.0;
+    // A few frames, the first pressing `at`: the words drawn in the last,
+    // each with the part of it that shows.
+    let mut draw = |app: &mut TimegrapherApp, at: Option<egui::Pos2>| {
+        let mut found: Vec<(String, egui::Rect)> = Vec::new();
+        for frame in 0..4 {
+            time += 0.5;
+            let mut events = Vec::new();
+            if let (Some(pos), 0) = (at, frame) {
+                events.push(egui::Event::PointerMoved(pos));
+                events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }));
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1280.0, 800.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| app.panels(ctx));
+            found = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_string(),
+                        t.visual_bounding_rect().intersect(c.clip_rect),
+                    )),
+                    _ => None,
+                })
+                .collect();
+        }
+        found
+    };
+    let at = |found: &[(String, egui::Rect)], text: &str| {
+        (found.iter().find(|(t, _)| t.starts_with(text)))
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("{text}: {found:?}"))
+    };
+    let bar = at(&draw(&mut app, None), "Closed Unexpectedly…").center();
+    let notice = draw(&mut app, Some(bar));
+    let shown = draw(&mut app, Some(at(&notice, "Show the Record").center()));
+    let record = at(&shown, "record line 0");
+    assert!(record.height() > 100.0, "{record:?}");
+    let hide = at(&shown, "Hide the Record");
+    for button in ["Dismiss", "Hide the Record", "Make a Report…"] {
+        let b = at(&shown, button);
+        assert!(b.bottom() < record.top(), "{button} {b:?} on {record:?}");
+    }
+    let hidden = draw(&mut app, Some(hide.center()));
+    assert!(!hidden.iter().any(|(t, _)| t.starts_with("record line")));
+    at(&hidden, "Show the Record");
+    let _ = std::fs::remove_file(crash);
 }

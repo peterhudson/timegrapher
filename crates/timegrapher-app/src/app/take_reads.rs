@@ -17,6 +17,7 @@ const FREE_TABLE_STEP_S: f64 = 1.0;
 /// A reading under way in the background, and what it is read from.
 pub(super) struct Job<K, T> {
     pub(super) key: K,
+    pub(super) asked: std::time::Instant,
     rx: std::sync::mpsc::Receiver<T>,
     /// Held while the reading is wanted: one let go before its turn is
     /// never read.
@@ -77,6 +78,7 @@ impl<K, T: Send + 'static> Job<K, T> {
         }
         Job {
             key,
+            asked: std::time::Instant::now(),
             rx,
             _wanted: wanted,
         }
@@ -102,15 +104,17 @@ pub(super) struct Background {
     /// A long take's run for the Power reserve pane, once it is wanted:
     /// `Some(None)` until its reading starts (#1014).
     pub(super) reserve: Option<Option<Job<Revision, Option<reserve::Test>>>>,
-    /// While listening, a long take's run so far being read, keyed by
-    /// the take's second it was asked for at.
-    pub(super) reserve_live: Option<Job<f64, Option<reserve::Test>>>,
+    /// While listening, a long take's run so far being read, and what it
+    /// is read from.
+    pub(super) reserve_live: Option<Job<Revision, Option<reserve::Test>>>,
     /// The take's second the run so far was last asked for at.
     pub(super) reserve_live_s: f64,
     /// What the run on show from a long take was read from, so it is
     /// read again when the take, its masks or its settings change after
     /// it came (#1644).
     pub(super) reserve_of: Option<Revision>,
+    /// An opened old run's hours being read again (#3430).
+    pub(super) old_hours: Option<Job<Revision, Option<power_reserve::Results>>>,
     /// The window's last pass that drew a Steadiness pane, and an STFT or
     /// Wavelet one: the tests, and their maps, are read only while one is
     /// shown; an Isochronism pane alone reads the isochronism alone (#1830).
@@ -119,6 +123,8 @@ pub(super) struct Background {
     pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
     /// A finished guided test being read again from its saved take (#1958).
     pub(super) test_read: Option<super::test_read::TestRead>,
+    /// An opened test's results being read again (#3696).
+    pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<Vec<(f64, f64, &'static str)>>,
@@ -298,9 +304,7 @@ impl TimegrapherApp {
             return None;
         }
         let stopped = self.stopped_take();
-        let live = stopped
-            .map(|s| &s.live)
-            .or(self.bench.recording.live.as_ref())?;
+        let live = self.engine_read()?;
         let end = self
             .opened_end_s()
             .unwrap_or_else(|| self.last_heard_s().min(live.duration_s()));
@@ -487,6 +491,7 @@ impl TimegrapherApp {
             ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
+            opened_test: self.opened_test(),
         }
     }
 
@@ -553,7 +558,7 @@ impl TimegrapherApp {
 
     /// Each position's settled stretches: a run's turned through positions
     /// on a stand from its visits, as its session names only the first.
-    fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
+    pub(super) fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
         if let Some(visits) = self.reserve_stretches() {
             return visits;
         }
@@ -611,6 +616,8 @@ impl TimegrapherApp {
                 .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
+        // And those heard at another beat rate, another watch's (#3450).
+        let masked = core_session::with_holes(&masked, &self.other_rate());
         Some((clipped(stretches, end), masked))
     }
 
@@ -675,10 +682,22 @@ impl TimegrapherApp {
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
         );
         let bph_set = live.config().analysis.bph;
+        // Not for a cycled run, one entry, as `session` reads it (#3440).
+        let ask = !running && self.reserve_visits().is_none();
+        let folder = self.take_on_show().filter(|_| ask);
+        let stream = timegrapher_core::stream::StreamConfig {
+            analysis: live.config().analysis.clone(),
+            ..Default::default()
+        };
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
-            read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set)
+            let mut t = read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set);
+            if let Some(files) = folder.and_then(|f| timegrapher_core::take::sound_files(&[f]).ok())
+            {
+                name_rates_heard(&mut t, (&files, &stream), &masked, &stretches);
+            }
+            t
         };
         let log = steady::log_of(live);
         let shown = self
@@ -713,15 +732,23 @@ impl TimegrapherApp {
     /// the new one comes. While listening too: read here, a long take's
     /// 4,000 readings held the window and the listening (1.6 s at 4 h,
     /// #1825). The readings heard after the sound it was read on are on
-    /// the new footing already and are kept after it.
+    /// the new footing already and are kept after it. In a take's first
+    /// minute each read as a file reads the whole of it afresh, so the run
+    /// is read again on each: points of one read beside another's drew the
+    /// lines jagged (Walter on #3718).
     pub(super) fn refresh_trend_shown(&mut self, ctx: &egui::Context) {
         let key = self.trend_now();
-        if self.bench.recording.live.is_none() {
+        let Some(live) = &self.bench.recording.live else {
             self.bench.results.bg.trend = None;
             self.refresh_trend();
             return;
-        }
-        if self.bench.results.trend_key == key {
+        };
+        let read_to = live.read_as_file_to();
+        let reading = |j: &Job<_, _>| j.key == key;
+        if self.bench.results.trend_key == key
+            && self.bench.results.trend_read_to == read_to
+            && !self.bench.results.bg.trend.as_ref().is_some_and(reading)
+        {
             self.bench.results.bg.trend = None;
             return;
         }
@@ -736,7 +763,10 @@ impl TimegrapherApp {
             self.bench.results.bg.trend = None;
         }
         let Some(job) = &self.bench.results.bg.trend else {
-            let (live, average_s) = (self.bench.recording.live.clone(), self.bench.take.average_s);
+            // The read alone, not the sound kept for the next one.
+            let live = (self.engine_read()).map(|l| l.figures().unwrap_or(l).clone());
+            let average_s = self.bench.take.average_s;
+            self.bench.results.trend_read_to = read_to;
             self.bench.results.bg.trend = Some(Job::start(key, ctx, move || {
                 live.map_or_else(
                     || (Vec::new(), 0.0),
@@ -749,14 +779,10 @@ impl TimegrapherApp {
             Ok((mut points, read_to)) => {
                 self.bench.results.bg.trend = None;
                 let first = self.bench.results.trend.is_empty();
-                points.extend(
-                    self.bench
-                        .results
-                        .trend
-                        .iter()
-                        .filter(|p| p.t > read_to)
-                        .copied(),
-                );
+                if self.running() {
+                    let heard_since = self.bench.results.trend.iter().filter(|p| p.t > read_to);
+                    points.extend(heard_since.copied());
+                }
                 self.put_trend(points);
                 if first {
                     self.refit_opened();
@@ -765,6 +791,23 @@ impl TimegrapherApp {
             Err(true) => {}
             Err(false) => self.bench.results.bg.trend = None,
         }
+    }
+
+    /// How long the charts have been behind a change made by hand (a mask,
+    /// a position, the lift angle, Average Over), their old curves on show
+    /// until the new run is read. None for a clock measured while
+    /// listening, the run read again at a stop, or before the first run (Hugh 211 on #3535).
+    pub(super) fn charts_behind(&self) -> Option<std::time::Duration> {
+        let job = self.bench.results.bg.trend.as_ref()?;
+        let mut shown = self.bench.results.trend_key;
+        (shown.rev.clock, shown.rev.opens) = (job.key.rev.clock, job.key.rev.opens);
+        (shown != job.key && !self.bench.results.trend.is_empty()).then(|| job.asked.elapsed())
+    }
+
+    /// The Average Over the charts' run on show was read at: the one set,
+    /// but while a new run is being read.
+    pub(super) fn charted_average_s(&self) -> f64 {
+        f64::from_bits(self.bench.results.trend_key.average)
     }
 
     /// The charts' run, read again from the engine just settled (#2210,
@@ -776,7 +819,7 @@ impl TimegrapherApp {
     pub(super) fn read_run_again(&mut self) {
         if self.bench.recording.live.is_some() {
             self.bench.results.bg.trend = None;
-            self.bench.results.trend_key = TrendKey::unread();
+            self.bench.results.trend_key = self.bench.results.trend_key.unread();
         }
     }
 
@@ -785,6 +828,40 @@ impl TimegrapherApp {
     pub(super) fn take_reads_shown(&mut self, ctx: &egui::Context) {
         self.refresh_trend_shown(ctx);
         self.long_reserve_shown(ctx);
+        self.old_hours_shown(ctx);
+    }
+
+    /// The hours of a run kept before they were read over whole rounds,
+    /// read again in the background once its take has opened and shown,
+    /// never written into the take (#3430).
+    fn old_hours_shown(&mut self, ctx: &egui::Context) {
+        let key = self.bench.take.rev;
+        let Some(read) = self.old_hours_reader() else {
+            self.bench.results.bg.old_hours = None;
+            return;
+        };
+        match (self.bench.results.bg.old_hours.as_ref())
+            .filter(|j| j.key == key)
+            .map(Job::done)
+        {
+            Some(Ok(Some(r))) => self.old_hours_read(r),
+            // Still being read, or it can't be: left out.
+            Some(Ok(None) | Err(_)) => {}
+            None => self.bench.results.bg.old_hours = Some(Job::start(key, ctx, read)),
+        }
+    }
+
+    /// Show the run `r`, its hours read again, with room for its charts.
+    pub(super) fn old_hours_read(&mut self, r: power_reserve::Results) {
+        let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.results = Some(r);
+        }
+        grow_row(
+            &mut self.bench.panes_view.panes.tiles,
+            Pane::PowerReserve,
+            h,
+        );
     }
 
     /// [`Self::reserve_from_long_take`] for the window, read in the
@@ -834,21 +911,32 @@ impl TimegrapherApp {
     /// While listening, a take of [`power_reserve::LONG_TAKE_S`] or more
     /// that isn't a test fills the Power reserve pane as an opened one
     /// does, as the Positions Test pane fills while listening: its run so
-    /// far, read in the background once a minute, the last reading kept
-    /// until the next comes. A take that goes into a second position
-    /// leaves the pane as before a test. Where listening stops, it is
-    /// read once more ([`Self::long_reserve_shown`]).
+    /// far, read in the background once a minute while the pane is shown,
+    /// the last reading kept until the next comes and its settled hours
+    /// not measured again ([`power_reserve::from_long_take_so_far`]). A take
+    /// that goes into a second position leaves the pane as before a test.
+    /// Where listening stops, it is read once more
+    /// ([`Self::long_reserve_shown`]).
     fn long_reserve_listening(&mut self, ctx: &egui::Context) {
         self.bench.results.bg.reserve = Some(None);
         if let Some(job) = &self.bench.results.bg.reserve_live {
             match job.done() {
                 Ok(t) => {
+                    let first = self.bench.test.reserve.is_none() && t.is_some();
+                    self.bench.results.bg.reserve_of = Some(job.key);
                     self.bench.test.reserve = t;
                     self.bench.results.bg.reserve_live = None;
+                    // The pane, shown before its run was read, makes room.
+                    if first {
+                        self.grow_reserve_row();
+                    }
                 }
                 Err(true) => return,
                 Err(false) => self.bench.results.bg.reserve_live = None,
             }
+        }
+        if !pane_visible(&self.bench.panes_view.panes.tiles, Pane::PowerReserve) {
+            return;
         }
         let now = self
             .bench
@@ -865,7 +953,7 @@ impl TimegrapherApp {
         self.bench.results.bg.reserve_live_s = now;
         // Read as a run so far: the take hasn't ended.
         self.bench.results.bg.reserve_live = self.long_take_reader().map(|read| {
-            Job::start(now, ctx, move || {
+            Job::start(self.bench.take.rev, ctx, move || {
                 read().map(|mut t| {
                     t.results = t.results.map(power_reserve::Results::still_listening);
                     t.ending = t.results.as_ref().map(|r| r.ending);
@@ -873,6 +961,15 @@ impl TimegrapherApp {
                 })
             })
         });
+    }
+
+    /// Whether a long take's run is being read for the first time while
+    /// listening, or since what it rests on changed, with none to show.
+    pub(super) fn first_reading_of_run(&self) -> bool {
+        let bg = &self.bench.results.bg;
+        bg.reserve_live.is_some()
+            && self.bench.test.reserve.is_none()
+            && bg.reserve_of != Some(self.bench.take.rev)
     }
 }
 
@@ -914,6 +1011,32 @@ pub(super) fn clipped(
         .map(|(p, a, b)| (p, a.max(0.0), b.min(end)))
         .filter(|s| s.1 < s.2)
         .collect()
+}
+
+/// Name in an opened take's table `t` the rate a position with no regular
+/// beat was heard at instead, from the sound of each visit that is read,
+/// as `session` names it (core `take::name_rate_heard`, #2844).
+fn name_rates_heard(
+    t: &mut guided::FreeTable,
+    sound: (&[PathBuf], &timegrapher_core::stream::StreamConfig),
+    masked: &[(f64, f64)],
+    stretches: &[(core_session::Position, f64, f64)],
+) {
+    if stretches.len() < 2 {
+        return;
+    }
+    for r in t.six.0.iter_mut().chain(&mut t.upright.0) {
+        let mut own: Vec<(f64, f64)> = (stretches.iter())
+            .filter(|s| s.0 == r.position)
+            .map(|s| (s.1, s.2))
+            .filter(|&(a, b)| {
+                let held = core_session::settled_s(masked, a, b);
+                core_session::holds_reading(held, core_session::POSITION_MIN_S)
+            })
+            .collect();
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
+        timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, &own, masked);
+    }
 }
 
 /// The Positions Test table of `log` over `stretches`, on `clock`, cut

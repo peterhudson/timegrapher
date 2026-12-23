@@ -203,6 +203,16 @@ impl Limits {
         }
     }
 
+    /// An angle typed, `deg` itself: refused outside the limits, no whole
+    /// turns taken off or added.
+    pub(crate) fn typed(self, deg: f64) -> Result<f64, PlanError> {
+        if (self.low_deg..=self.high_deg).contains(&deg) {
+            Ok(deg)
+        } else {
+            Err(PlanError::Unreachable { deg })
+        }
+    }
+
     /// The one angle equal to `deg` give or take whole turns that lies
     /// inside the limits; `None` when it falls in the gap.
     pub(crate) fn place(self, deg: f64) -> Option<f64> {
@@ -276,7 +286,7 @@ pub(crate) const fn counts_of(deg: f64) -> f64 {
     deg * COUNTS_PER_TURN as f64 / DEG_PER_TURN
 }
 
-fn deg_of(counts: f64) -> f64 {
+pub(crate) fn deg_of(counts: f64) -> f64 {
     counts * DEG_PER_TURN / f64::from(COUNTS_PER_TURN)
 }
 

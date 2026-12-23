@@ -7,7 +7,7 @@ when they differ, the issue wins. Updated 10 December 2026.
 If you'd like to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first. Issues
 labelled [`agent-ready`](https://github.com/peterhudson/timegrapher/labels/agent-ready)
 are ready for someone outside the core team to claim, whether you write the
-code yourself or with an AI agent.
+code yourself or with an AI agent. New ones come after 1.3 is out.
 
 ## Now: 1.2 is out; 1.3 is next
 
@@ -28,7 +28,7 @@ Since 1.2, the app reads co-axial escapements as a beta
 ([#2313](https://github.com/peterhudson/timegrapher/issues/2313)): the rate
 and beat error, and an amplitude marked as an estimate.
 
-Issues labelled `agent-ready` are open to outside contributors now.
+New `agent-ready` issues, open to outside contributors, come after 1.3 is out.
 
 ## Next: one headline per point release
 

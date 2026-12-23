@@ -12,6 +12,7 @@
 //! rate read at sounds alike at every oscillation.
 
 use crate::beats::Beat;
+use std::collections::BTreeMap;
 
 /// The longest cycle looked for, in oscillations: 5, the 4:5 of two
 /// standard rates (14,400 to 18,000, 17,280 to 21,600, 28,800 to 36,000).
@@ -20,8 +21,11 @@ use crate::beats::Beat;
 /// oscillations of one side.
 pub const LONGEST_CYCLE: i64 = 5;
 
-/// The fewest beats, on average, each place in a cycle must hold for a
-/// side to be judged: a side with fewer is not judged at that cycle.
+/// The fewest good beats, on average, each place must hold on both sides
+/// for the beats to be known to fall on every place
+/// ([`holds_every_place`]): fewer can't show that none is skipped. A
+/// place is skipped by [`SHORT_BY_SD`] alone, however few the beats
+/// (#3551).
 pub const LEAST_BEATS_PER_PLACE: usize = 5;
 
 /// The share of the best place's weight under which a place holds none
@@ -53,24 +57,25 @@ pub const SHORT_BY_SD: f64 = 2.5;
 /// holds fewer good beats ([`Beat::is_good`]) than the fullest place by
 /// [`SHORT_BY_SD`] standard deviations or more (Norm 142 on #2904: no
 /// false alarm on a watch at the rate read at, down to 6 dB). Each beat's
-/// side and oscillation come from its number ([`Beat::index`]). A side is
-/// judged at a cycle only where it holds [`LEAST_BEATS_PER_PLACE`] good
-/// beats per place. `beats` are in time order. The one rule every
-/// reader's verdict takes ([`super::no_watch_reason_of`]).
+/// side and oscillation come from its number ([`Beat::index`]). `beats`
+/// are in time order. The one rule every reader's verdict takes
+/// ([`super::no_watch_reason_of`]).
 pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
     // In time order, so a live reading's look back is read alone.
     let beats = &beats[beats.partition_point(|b| b.time < from_s)..];
-    let sides: [Vec<&Beat>; 2] = [0, 1].map(|side| {
-        beats
-            .iter()
-            .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
-            .collect()
-    });
-    let judged = sides.map(|side| {
-        (2..=LONGEST_CYCLE)
-            .filter_map(|c| skipped_at(&side, c).map(|n| (n, c)))
-            .collect::<Vec<_>>()
-    });
+    // The medians are exact here, so the answer is never left open.
+    skips(&Sides::of(beats), beats).unwrap_or(false)
+}
+
+/// The one rule of [`skips_places`] on the good beats `held` of `beats`;
+/// None where their medians are known too loosely to tell.
+fn skips(held: &impl Places, beats: &[Beat]) -> Option<bool> {
+    let mut judged = [Vec::new(), Vec::new()];
+    for (side, judged) in judged.iter_mut().enumerate() {
+        for c in 2..=LONGEST_CYCLE {
+            judged.push((skipped_at(held, side, c)?, c));
+        }
+    }
     let skips = |s: usize| judged[s].iter().any(|&(n, _)| n > 0);
     // A side alone where it skips half a cycle's places or more, and more
     // than a sound once a second could empty there (`ticks_in`): at
@@ -82,7 +87,7 @@ pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
             .iter()
             .any(|&(n, c)| 2 * n >= places(c) && n > ticks(c))
     };
-    skips(0) && skips(1) || alone(0) || alone(1)
+    Some(skips(0) && skips(1) || alone(0) || alone(1))
 }
 
 /// Whether the beats of `beats` from `from_s` on are known to fall on
@@ -92,15 +97,18 @@ pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
 /// then is a fit at that rate the watch's own beats, whose rate is a
 /// measurement (Norm 142 on #2904, #2918).
 pub fn holds_every_place(beats: &[Beat], from_s: f64) -> bool {
-    let from = &beats[beats.partition_point(|b| b.time < from_s)..];
+    let beats = &beats[beats.partition_point(|b| b.time < from_s)..];
+    holds(&Sides::of(beats), beats).unwrap_or(false)
+}
+
+/// The one rule of [`holds_every_place`] on the good beats `held` of
+/// `beats`; None as [`skips`] gives it.
+fn holds(held: &impl Places, beats: &[Beat]) -> Option<bool> {
     let least = LEAST_BEATS_PER_PLACE.saturating_mul(places(LONGEST_CYCLE));
-    let enough = |side: i64| {
-        from.iter()
-            .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
-            .count()
-            >= least
-    };
-    enough(0) && enough(1) && !skips_places(beats, from_s)
+    if (0..2).any(|side| good_in(held, side, LONGEST_CYCLE) < least) {
+        return Some(false);
+    }
+    skips(held, beats).map(|skips| !skips)
 }
 
 /// How many places of a `cycle` of oscillations a sound once a second,
@@ -133,37 +141,234 @@ fn places(cycle: i64) -> usize {
     usize::try_from(cycle).unwrap_or(usize::MAX)
 }
 
-/// How many places of a `cycle` of oscillations one side's beats, `side`,
-/// skip ([`skips_places`]); None where the side holds too few good beats
-/// to be judged at it.
-fn skipped_at(side: &[&Beat], cycle: i64) -> Option<usize> {
-    if side.len() < LEAST_BEATS_PER_PLACE.saturating_mul(places(cycle)) {
-        return None;
-    }
-    let at = |place: i64| {
-        side.iter()
-            .filter(move |b| b.index.div_euclid(2).rem_euclid(cycle) == place)
-    };
-    let held: Vec<(usize, f64)> = (0..cycle)
-        .map(|place| {
-            let median = crate::dsp::median_of(at(place).map(|b| f64::from(b.quality)));
-            (at(place).count(), median.unwrap_or(0.0))
-        })
+/// How many places of a `cycle` of oscillations `side`'s good beats skip
+/// ([`skips_places`]); None where their medians are known too loosely to
+/// tell.
+fn skipped_at(held: &impl Places, side: usize, cycle: i64) -> Option<usize> {
+    let good = |place| held.good(side, cycle, place) as f64;
+    let most = (0..cycle).map(good).fold(0.0, f64::max);
+    let short: Vec<i64> = (0..cycle)
+        .filter(|&p| (most - good(p)) >= SHORT_BY_SD * (most + good(p)).sqrt())
         .collect();
-    let weights: Vec<f64> = held.iter().map(|&(n, m)| n as f64 * m).collect();
-    let best = weights.iter().copied().fold(0.0, f64::max);
-    let most = held.iter().map(|h| h.0).max().unwrap_or(0) as f64;
-    Some(
-        held.iter()
-            .zip(&weights)
-            .filter(|&(&(n, _), &w)| {
-                let n = n as f64;
-                best > 0.0
-                    && w < PLACE_WEIGHT_SHARE * best
-                    && (most - n) >= SHORT_BY_SD * (most + n).sqrt()
+    if short.is_empty() {
+        return Some(0);
+    }
+    let weight = |place| {
+        let (low, high) = held.median(side, cycle, place);
+        (good(place) * low, good(place) * high)
+    };
+    let (low, high) = (0..cycle)
+        .map(weight)
+        .fold((0.0, 0.0), |(l, h): (f64, f64), w| (l.max(w.0), h.max(w.1)));
+    let mut skipped = 0;
+    for w in short.into_iter().map(weight) {
+        if w.1 < PLACE_WEIGHT_SHARE * low {
+            skipped += 1;
+        } else if w.0 < PLACE_WEIGHT_SHARE * high {
+            return None;
+        }
+    }
+    Some(skipped)
+}
+
+/// The good beats `side` holds, counted over a `cycle`'s places.
+fn good_in(held: &impl Places, side: usize, cycle: i64) -> usize {
+    (0..cycle).map(|p| held.good(side, cycle, p)).sum()
+}
+
+/// Good beats ([`Beat::is_good`]) by the place each falls at: its `side`
+/// (0 or 1) and its oscillation in a cycle of 2 to [`LONGEST_CYCLE`].
+trait Places {
+    /// How many fall at `place` of a `cycle`.
+    fn good(&self, side: usize, cycle: i64, place: i64) -> usize;
+    /// Two values their median quality is between, one and the same where
+    /// it is known exactly; 0 where none falls there.
+    fn median(&self, side: usize, cycle: i64, place: i64) -> (f64, f64);
+}
+
+/// The good beats of each side, read through each time.
+struct Sides<'a>([Vec<&'a Beat>; 2]);
+
+impl<'a> Sides<'a> {
+    fn of(beats: &'a [Beat]) -> Self {
+        Self([0, 1].map(|side| {
+            beats
+                .iter()
+                .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
+                .collect()
+        }))
+    }
+
+    fn at(&self, side: usize, cycle: i64, place: i64) -> impl Iterator<Item = &Beat> {
+        self.0[side]
+            .iter()
+            .filter(move |b| b.index.div_euclid(2).rem_euclid(cycle) == place)
+            .copied()
+    }
+}
+
+impl Places for Sides<'_> {
+    fn good(&self, side: usize, cycle: i64, place: i64) -> usize {
+        self.at(side, cycle, place).count()
+    }
+
+    fn median(&self, side: usize, cycle: i64, place: i64) -> (f64, f64) {
+        let quality = self.at(side, cycle, place).map(|b| f64::from(b.quality));
+        let median = crate::dsp::median_of(quality).unwrap_or(0.0);
+        (median, median)
+    }
+}
+
+/// [`holds_every_place`] kept up as beats come in, so asking it again
+/// costs the beats since, not all of them (#3553). It counts the good
+/// beats at each place in fine steps of quality, which gives each median
+/// to within a step; where that can't tell, the beats are gone through as
+/// ever, so the answer is always [`holds_every_place`]'s.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RunningPlaces {
+    /// The run of beats counted, by place in the list.
+    counted: std::ops::Range<usize>,
+    at: [Place; PLACES],
+    /// Good beats of no finite quality, which no median counts.
+    not_finite: usize,
+}
+
+/// The good beats at one place: how many, and how many in each step of
+/// quality ([`step_of`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Place {
+    good: usize,
+    steps: BTreeMap<u32, usize>,
+}
+
+/// The places of every cycle of 2 to [`LONGEST_CYCLE`], on both sides.
+const PLACES: usize = 28;
+
+/// Where a place is in [`RunningPlaces::at`].
+fn slot(side: usize, cycle: i64, place: i64) -> usize {
+    side * (PLACES / 2) + places(cycle * (cycle - 1) / 2 - 1 + place)
+}
+
+/// The step of quality a good beat's `quality` lies in: 128 to each
+/// doubling, its leading bits, which sort as the qualities do.
+fn step_of(quality: f32) -> u32 {
+    quality.to_bits() >> 16
+}
+
+/// The least quality of a [`step_of`].
+fn step_from(step: u32) -> f64 {
+    f64::from(f32::from_bits(step << 16))
+}
+
+impl RunningPlaces {
+    /// Count the beats `run` of `beats`, going only through those that
+    /// join or leave the run counted before. Whoever changes beats already
+    /// counted starts again from [`Self::default`].
+    pub(crate) fn count(&mut self, beats: &[Beat], run: std::ops::Range<usize>) {
+        let was = self.counted.clone();
+        if Self::moves(&was, &run) > run.len() {
+            *self = Self::default();
+            self.add(&beats[run.clone()]);
+        } else {
+            self.take(&beats[was.start..run.start.clamp(was.start, was.end)]);
+            self.take(&beats[run.end.clamp(was.start, was.end)..was.end]);
+            self.add(&beats[run.start..was.start.max(run.start)]);
+            self.add(&beats[was.end.min(run.end)..run.end]);
+        }
+        self.counted = run;
+    }
+
+    /// The first `n` beats of `beats` are about to be dropped.
+    pub(crate) fn drop_first(&mut self, beats: &[Beat], n: usize) {
+        let run = self.counted.start.max(n)..self.counted.end.max(n);
+        self.count(beats, run.clone());
+        self.counted = run.start - n..run.end - n;
+    }
+
+    /// [`holds_every_place`] of the beats `run` of `beats`.
+    pub(crate) fn holds(&self, beats: &[Beat], run: std::ops::Range<usize>) -> bool {
+        let told = if self.counted == run {
+            self.told(&beats[run.clone()])
+        } else if Self::moves(&self.counted, &run) < run.len() {
+            let mut moved = self.clone();
+            moved.count(beats, run.clone());
+            moved.told(&beats[run.clone()])
+        } else {
+            None
+        };
+        told.unwrap_or_else(|| holds_every_place(&beats[run], f64::NEG_INFINITY))
+    }
+
+    fn told(&self, beats: &[Beat]) -> Option<bool> {
+        (self.not_finite == 0).then(|| holds(self, beats)).flatten()
+    }
+
+    /// How many beats join or leave going from one run to the other.
+    fn moves(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> usize {
+        if a.end <= b.start || b.end <= a.start {
+            return usize::MAX;
+        }
+        a.start.abs_diff(b.start) + a.end.abs_diff(b.end)
+    }
+
+    fn add(&mut self, beats: &[Beat]) {
+        self.each(beats, |p, step| {
+            p.good += 1;
+            *p.steps.entry(step).or_default() += 1;
+        });
+        self.not_finite += not_finite(beats);
+    }
+
+    fn take(&mut self, beats: &[Beat]) {
+        self.each(beats, |p, step| {
+            p.good -= 1;
+            if let Some(n) = p.steps.get_mut(&step) {
+                *n -= 1;
+                if *n == 0 {
+                    p.steps.remove(&step);
+                }
+            }
+        });
+        self.not_finite -= not_finite(beats);
+    }
+
+    fn each(&mut self, beats: &[Beat], f: impl Fn(&mut Place, u32)) {
+        for b in beats.iter().filter(|b| b.is_good()) {
+            let side = usize::from(b.index.rem_euclid(2) == 1);
+            for c in 2..=LONGEST_CYCLE {
+                let place = b.index.div_euclid(2).rem_euclid(c);
+                f(&mut self.at[slot(side, c, place)], step_of(b.quality));
+            }
+        }
+    }
+}
+
+fn not_finite(beats: &[Beat]) -> usize {
+    let odd = |b: &&Beat| b.is_good() && !b.quality.is_finite();
+    beats.iter().filter(odd).count()
+}
+
+impl Places for RunningPlaces {
+    fn good(&self, side: usize, cycle: i64, place: i64) -> usize {
+        self.at[slot(side, cycle, place)].good
+    }
+
+    fn median(&self, side: usize, cycle: i64, place: i64) -> (f64, f64) {
+        let p = &self.at[slot(side, cycle, place)];
+        // The step the beat of rank `rank` lies in, the least first.
+        let step = |rank: usize| {
+            let mut below = 0;
+            p.steps.iter().find_map(|(&step, &n)| {
+                below += n;
+                (below > rank).then_some(step)
             })
-            .count(),
-    )
+        };
+        // The median is the middle beat's, or half way between the middle two.
+        match (step(p.good.saturating_sub(1) / 2), step(p.good / 2)) {
+            (Some(low), Some(high)) => (step_from(low), step_from(high + 1)),
+            _ => (0.0, 0.0),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -322,8 +527,10 @@ mod tests {
     }
 
     /// The 4:5 ratio, a cycle of 5 oscillations, is looked for; beats
-    /// before `from_s` are not judged; too few beats per place are not
-    /// judged either.
+    /// before `from_s` are not judged. A few beats are judged like many
+    /// (#3551): on one side alone, 7 at every other oscillation are 2.65
+    /// standard deviations more than none, past [`SHORT_BY_SD`], and
+    /// skip; 6 are 2.45 and don't.
     #[test]
     fn the_cycle_the_beats_and_the_start_are_as_given() {
         let five: Vec<Beat> = (0..600)
@@ -342,10 +549,111 @@ mod tests {
         );
         assert!(!skips_places(&late, 0.0));
         assert!(skips_places(&late, 1000.0 * 0.125));
-        let few: Vec<Beat> = (0..36)
-            .filter(|i| i % 4 == 1)
-            .map(|i| beat(i, 1.0))
+        let few = |n: i64| -> Vec<Beat> { (0..n).map(|i| beat(4 * i + 1, 1.0)).collect() };
+        assert!(skips_places(&few(9), 0.0));
+        assert!(skips_places(&few(7), 0.0));
+        assert!(!skips_places(&few(6), 0.0));
+    }
+
+    /// The answer kept up as beats come in is [`holds_every_place`]'s for
+    /// every run asked, whatever was counted before: runs that grow, go
+    /// back, start later and lose their first beats, over beats at every
+    /// place, at some of them, and at places so near the two lines that
+    /// the steps of quality can't tell.
+    #[test]
+    fn the_running_answer_is_the_same() {
+        let mut x: u64 = 11;
+        let mut random = move || {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (x >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let (mut yes, mut no, mut open) = (0, 0, 0);
+        for take in 0..60 {
+            // One place of a cycle weaker and emptier than the rest.
+            let cycle = 2 + take % 4;
+            let (kept, quality) = (random(), 0.41 + 0.7 * random());
+            let mut beats: Vec<Beat> = (0..1_500)
+                .filter_map(|i: i64| {
+                    let weak = i.div_euclid(2).rem_euclid(cycle) == 0 && take % 5 != 0;
+                    let q = if weak { quality } else { 1.0 } * (0.9 + 0.2 * random());
+                    (random() < if weak { kept } else { 0.95 }).then(|| beat(i, q as f32))
+                })
+                .collect();
+            let mut running = RunningPlaces::default();
+            for step in 0..60 {
+                let n = beats.len();
+                let end = (n * (step + 1) / 60).max(1);
+                let start = if step > 40 { n / 4 } else { 0 };
+                running.count(&beats, start.min(end)..end);
+                for run in [start.min(end)..end, 0..end, end / 9..end - end / 7, 0..n] {
+                    let is = holds_every_place(&beats[run.clone()], f64::NEG_INFINITY);
+                    assert_eq!(running.holds(&beats, run.clone()), is, "{take} {run:?}");
+                    if is {
+                        yes += 1;
+                    } else {
+                        no += 1;
+                    }
+                }
+                let counted = running.counted.clone();
+                open += usize::from(running.told(&beats[counted]).is_none());
+                if step % 20 == 19 {
+                    running.drop_first(&beats, n / 30);
+                    beats.drain(..n / 30);
+                    let c = running.counted.clone();
+                    let is = holds_every_place(&beats[c.clone()], f64::NEG_INFINITY);
+                    assert_eq!(running.holds(&beats, c), is, "{take} dropped");
+                }
+            }
+        }
+        assert!(yes > 1_000 && no > 1_000 && open > 0, "{yes} {no} {open}");
+    }
+
+    /// A median half way between two beats far apart is known only to lie
+    /// between them.
+    #[test]
+    fn a_median_between_two_beats_far_apart_is_left_open() {
+        // Half the places hold 4 beats in 9, half of them faint.
+        let beats: Vec<Beat> = (0..2_592)
+            .filter(|i: &i64| i.div_euclid(2) % 2 == 1 || i.div_euclid(4) % 9 < 4)
+            .map(|i| {
+                let faint = i.div_euclid(2) % 2 == 0 && i.div_euclid(36) % 2 == 0;
+                beat(i, if faint { 0.45 } else { 1.0 })
+            })
             .collect();
-        assert!(!skips_places(&few, 0.0));
+        let mut running = RunningPlaces::default();
+        running.count(&beats, 0..beats.len());
+        let is = holds_every_place(&beats, 0.0);
+        assert_eq!(running.holds(&beats, 0..beats.len()), is);
+        assert!(!is);
+    }
+
+    /// A good beat of no finite quality is in no median, so the count kept
+    /// leaves the answer to the beats themselves while it holds one.
+    #[test]
+    fn a_quality_that_is_no_number_is_no_median() {
+        // A place with a quarter of the beats, faint but for three that
+        // have no finite quality.
+        let beats: Vec<Beat> = (0..2_000)
+            .filter(|i: &i64| i.div_euclid(2) % 2 == 1 || i.div_euclid(8) % 4 == 0)
+            .map(|i| {
+                let weak = i.div_euclid(2) % 2 == 0;
+                let odd = weak && i.div_euclid(8) % 8 == 0;
+                let q = if odd { f32::INFINITY } else { 0.45 };
+                beat(i, if weak { q } else { 1.0 })
+            })
+            .collect();
+        let mut running = RunningPlaces::default();
+        running.count(&beats, 0..beats.len());
+        assert!(running.not_finite > 0 && skips_places(&beats, 0.0));
+        assert!(!running.holds(&beats, 0..beats.len()));
+        // With them out of the count, the count alone tells.
+        let good: Vec<Beat> = (beats.iter().copied())
+            .filter(|b| b.quality.is_finite())
+            .collect();
+        running.count(&good, 0..0);
+        running.count(&good, 0..good.len());
+        assert_eq!(running.told(&good), Some(false));
     }
 }

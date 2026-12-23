@@ -29,6 +29,7 @@ fn log(scatter_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 60.0,
         bph: 28800,
@@ -49,6 +50,7 @@ fn reading(log: &BeatLog, bph_set: Option<u32>) -> Reading {
     Reading {
         bph_set,
         bph_set_from: None,
+        run: None,
         label: "DU.wav".into(),
         position: Position::CH,
         wind_h: None,

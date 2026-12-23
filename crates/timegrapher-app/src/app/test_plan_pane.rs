@@ -180,7 +180,7 @@ impl TimegrapherApp {
         if edit_plans {
             self.open_settings(Tab::TestPlans);
         }
-        let none = picked.is_none().then_some(NO_PLAN);
+        let why = (picked.is_none().then_some(NO_PLAN)).or(self.new_test_why_not());
         let running = self.plan_running();
         if !self.test_listening() && !running {
             theme::bar_gap(ui);
@@ -201,7 +201,7 @@ impl TimegrapherApp {
                 "New Test",
                 "Set the plan up on a clear Bench, then press Start Plan on the Listen card",
                 true,
-                none,
+                why,
             ) {
                 self.new_take(NewTake::TestPlan, false);
             }
@@ -234,20 +234,21 @@ impl TimegrapherApp {
                     }
                     if self.run_down_offered() {
                         ui.add_space(8.0);
-                        let reading = matches!(
-                            self.bench.test.run_down,
-                            Some(super::run_down_view::RunDownView::Reading(_))
-                        );
+                        let busy = self.watches_busy();
                         let open = ui
-                            .add_enabled(!reading, egui::Button::new(run_down::OPEN_RUN_DOWN))
+                            .add_enabled(busy.is_none(), egui::Button::new(run_down::OPEN_RUN_DOWN))
                             .on_hover_text(run_down::OPEN_RUN_DOWN_HINT)
+                            .on_disabled_hover_text(busy.unwrap_or_default())
                             .clicked();
                         if open {
-                            self.open_run_down(ui.ctx());
+                            self.open_run_down();
                         }
                     }
                     return;
                 }
+                let testing = self.test_listening();
+                let ready = self.ready_test() == Some(NewTake::TestPlan);
+                let cant = self.start_plan_why_not().filter(|_| !testing);
                 let Some(p) = self.plan_picked() else {
                     ui.add(
                         egui::Label::new(RichText::new(NO_PLANS_KEPT).color(pal.text_secondary))
@@ -263,14 +264,28 @@ impl TimegrapherApp {
                     )
                     .wrap(),
                 );
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(words::BEFORE_START)
-                            .size(SMALL_PT)
-                            .color(pal.text_secondary),
-                    )
-                    .wrap(),
-                );
+                // What to do next, or why Start Plan can't yet: in plain
+                // sight, not in its hover alone (#3530). Never to wind the
+                // watch while a test runs, nor to press a Start Plan that
+                // isn't there (#3431).
+                match &cant {
+                    Some(why) => {
+                        theme::alert_label(ui, theme::Alert::Warning, why, true);
+                    }
+                    None => {
+                        let next = match (testing, ready) {
+                            (true, _) => words::TEST_RUNNING,
+                            (false, true) => words::BEFORE_START,
+                            (false, false) => words::BEFORE_NEW_TEST,
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(next).size(SMALL_PT).color(pal.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                    }
+                }
                 ui.add_space(8.0);
                 let list_n = self.positions_list_n();
                 let rows: Vec<StepRow> = (0..p.steps.len())
@@ -280,6 +295,7 @@ impl TimegrapherApp {
                         state: plan::row_before_start(p, i, list_n).map(words::row_state),
                         mark: None,
                         progress: None,
+                        left_out: Vec::new(),
                     })
                     .collect();
                 step_rows(ui, &rows, window_w);
@@ -297,6 +313,8 @@ pub(super) struct StepRow {
     pub(super) mark: Option<&'static str>,
     /// The step running now, where its length is known: how far through.
     pub(super) progress: Option<f32>,
+    /// The visits a Cycle left out, a line each, under its settings.
+    pub(super) left_out: Vec<String>,
 }
 
 /// The pane while a plan runs, or once it has: its title line and its
@@ -361,6 +379,7 @@ impl TimegrapherApp {
                     state: state.map(words::row_state),
                     mark,
                     progress,
+                    left_out: words::left_out_lines(&r.run, i, names),
                 }
             })
             .collect();
@@ -507,6 +526,14 @@ fn step_rows(ui: &mut egui::Ui, rows: &[StepRow], window_w: f32) {
                                     .wrap(),
                                 );
                                 progress_bar(ui, r.progress, name_w);
+                            }
+                            for line in &r.left_out {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line).size(SMALL_PT).color(pal.text),
+                                    )
+                                    .wrap(),
+                                );
                             }
                         },
                     );

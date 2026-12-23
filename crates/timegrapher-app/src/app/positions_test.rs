@@ -71,7 +71,7 @@ impl TimegrapherApp {
     /// The guided test of `kind` (with `half`, as [`Self::start_guided_test`])
     /// begins on the input listening; `fresh` when this Start began the
     /// take. Nothing when the input didn't open.
-    fn begin_guided_test(
+    pub(super) fn begin_guided_test(
         &mut self,
         kind: guided::Kind,
         half: Option<guided::FullWind>,
@@ -110,6 +110,7 @@ impl TimegrapherApp {
         {
             self.bench.test.ten_positions = true;
         }
+        self.test_places();
         // Thrown away before the stand gets anywhere, the watch is where
         // the card has it now (#3447).
         if self.station().stand.is_some() {
@@ -242,13 +243,14 @@ impl TimegrapherApp {
     }
 
     /// [`Self::guided_tick`] with no window to draw, as the listening
-    /// thread follows a plan's test ([`Self::pump`]). Whether its phase
+    /// thread follows a test ([`Self::pump`]). Whether its phase
     /// counts, so shows a new time soon.
     pub(super) fn guided_follow(&mut self) -> bool {
         self.note_take_carries_on();
         let Some(now) = self.bench.recording.live.as_ref().map(|l| l.duration_s()) else {
             return false;
         };
+        let ppm = self.reading_clock(now).map(|c| c.ppm);
         let Some(test) = self.bench.test.guided.as_mut() else {
             return false;
         };
@@ -256,7 +258,8 @@ impl TimegrapherApp {
         let live = self.bench.recording.live.as_ref();
         let settled = live.map_or(0.0, |l| l.settled_s());
         let switch = live.and_then(|l| l.template_switch_s());
-        if test.needs_reading() || test.read_after(switch) {
+        let another_clock = test.read_on_another_clock(ppm);
+        if test.needs_reading() || test.read_after(switch) || another_clock {
             if let Some(log) = self.guided_log() {
                 let clock = self.reading_clock(log.duration_s);
                 if let Some(test) = self.bench.test.guided.as_mut() {
@@ -362,11 +365,15 @@ impl TimegrapherApp {
     pub(super) fn guided_bph(&self) -> Option<u32> {
         let live = self.bench.recording.live.as_ref();
         live.and_then(|l| l.config().analysis.bph)
-            .or_else(|| {
-                let test = self.bench.test.guided.as_ref()?;
-                test.readings_so_far().first().map(|r| r.bph)
-            })
+            .or_else(|| self.tested_bph())
             .or_else(|| live.and_then(|l| l.bph()))
+    }
+
+    /// The beat rate the guided test's first position was read at; none
+    /// with no test, or before one is read.
+    pub(super) fn tested_bph(&self) -> Option<u32> {
+        let test = self.bench.test.guided.as_ref()?;
+        test.readings_so_far().first().map(|r| r.bph)
     }
 
     /// The take's beats as the guided test on the Bench reads them: at
@@ -380,11 +387,18 @@ impl TimegrapherApp {
     /// or a test of My List's, whose stops (typed angles among them) only
     /// its own table has rows for (#3062 step A1d2, Walter 213 on #2348);
     /// and the test's marks, so its strip shows it as it ran (#1957).
+    /// Results the take isn't read as any more are read again first
+    /// ([`results_again`], #3696).
     pub(super) fn load_saved_test(&mut self, dir: &Path) {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
             .filter(|f| f.against.is_some() || f.list() == guided::List::Mine);
+        self.bench.results.bg.results_again = None;
+        if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
+            self.bench.test.guided_saved = None;
+            self.read_results_again(dir);
+        }
         self.load_test_marks(dir);
     }
 
@@ -451,7 +465,7 @@ impl TimegrapherApp {
                     self.next_list().0.name().to_lowercase()
                 ),
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::Positions, false);
             }
@@ -903,12 +917,22 @@ impl TimegrapherApp {
         &self,
         ctx: &egui::Context,
     ) -> Option<Vec<timegrapher_core::session::Reading>> {
-        if self.bench.test.guided.is_some() || self.bench.test.guided_saved.is_some() {
+        let saved = self.bench.test.guided_saved.is_some() || self.results_reading();
+        if self.bench.test.guided.is_some() || saved {
             return None;
         }
         self.free_table_shown(ctx)
-            .map(|t| t.six.0)
+            .map(|t| match self.opened_test() {
+                true => guided::opened_readings(&t),
+                false => t.six.0,
+            })
             .filter(|k| !k.is_empty())
+    }
+
+    /// Whether the take on show is a Positions Test's, opened again: its
+    /// table and exports are the test's, not This Take's (#2348).
+    pub(super) fn opened_test(&self) -> bool {
+        self.bench.test.positions_take && self.bench.test.guided.is_none() && !self.running()
     }
 
     /// Save as Text…: the plain-text report (core `text_report`) of the
@@ -981,7 +1005,8 @@ impl TimegrapherApp {
             .as_ref()
             .map(|t| (t.position().core(), phase));
         let free = self.shown_position().core();
-        let now = crate::position_lanes::worked_on(self.running(), test, free);
+        let listening = self.running() && !self.never_placed();
+        let now = crate::position_lanes::worked_on(listening, test, free);
         crate::position_lanes::set_now(ctx, now);
     }
 
@@ -1000,23 +1025,16 @@ impl TimegrapherApp {
             ui.ctx(),
             phase.filter(|_| self.bench.test.guided.as_ref().is_some_and(ours)),
         );
-        let free = if self.bench.test.guided.is_none() {
+        let free = if self.bench.test.guided.is_none() && !self.results_reading() {
             self.free_table_shown(ui.ctx())
         } else {
             None
         };
         // A take on show being read again: that alone, not the words for
         // a pane with no take.
-        if self.bench.test.guided.is_none() && free.is_none() && self.free_table_reading() {
-            let pal = theme::pal(ui);
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(12.0).color(pal.text_secondary));
-                ui.label(
-                    RichText::new("Reading the take…")
-                        .small()
-                        .color(pal.text_secondary),
-                );
-            });
+        let reading = self.free_table_reading() || self.results_reading();
+        if self.bench.test.guided.is_none() && free.is_none() && reading {
+            theme::reading_line(ui, "Reading the take…");
             return;
         }
         let live = match phase {

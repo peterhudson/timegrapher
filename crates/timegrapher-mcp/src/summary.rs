@@ -122,10 +122,7 @@ pub fn lead(doc: &Value) -> Option<String> {
     if schema.starts_with("timegrapher.analyze/") {
         lines.extend(take_lines(&doc["take"]));
         if doc["take"]["readings"].is_array() {
-            lines.push(
-                "The whole file read alone (no settling, at the take's beat rate and lift angle):"
-                    .to_string(),
-            );
+            lines.push("The whole file read alone (no settling):".to_string());
         }
         if doc["watch_heard"] == false {
             lines.push(crate::caveats::no_regular_beat(
@@ -148,8 +145,19 @@ pub fn lead(doc: &Value) -> Option<String> {
         }
         lines.push("Readings by position:".to_string());
         lines.extend(position_lines(&doc["readings"]));
-        for s in doc["report"]["states"].as_array().into_iter().flatten() {
-            lines.push(characteristic_values(s));
+        lines.extend(left_out_lines(&doc["left_out"]));
+        let states = doc["report"]["states"].as_array();
+        for s in states.into_iter().flatten() {
+            lines.push(characteristic_values(s, &doc["report"]));
+        }
+        // A test of other positions has its values over its own (#3727).
+        let of_the_six = !doc["report"]["test_positions"].is_array();
+        if of_the_six && states.is_some_and(|s| !s.is_empty()) {
+            // Core's own words for what they leave out (#3153).
+            let read = doc["readings"].as_array().into_iter().flatten();
+            let read = read.filter_map(|r| r["position"].as_str());
+            let read = read.filter_map(timegrapher_core::session::Position::parse);
+            lines.extend(timegrapher_core::session::six_only_note(read).map(String::from));
         }
         lines.extend(poise_lines(&doc["poise"]));
         // The two-amplitude comparison, whole, in core's words (#2672).
@@ -183,7 +191,10 @@ fn poise_lines(list: &Value) -> Vec<String> {
         .filter_map(|p| {
             let text = p["fit"]["text"].as_str()?;
             // `wind_h` null: the wind was not given (#1665).
-            let when = timegrapher_core::reading_text::wind_state_words(p.get("wind_h")?.as_f64());
+            let when = timegrapher_core::reading_text::state_words(
+                p.get("wind_h")?.as_f64(),
+                p["run"].as_str(),
+            );
             Some(format!("Dynamic Poise, {when} (`poise`): {text}"))
         })
         .collect()
@@ -200,6 +211,8 @@ fn position_lines(list: &Value) -> Vec<String> {
             let mut name = position_name(r["position"].as_str().unwrap_or(""));
             if let Some(h) = r["wind_h"].as_f64().filter(|h| *h > 0.0) {
                 name += &format!(" after {h} h");
+            } else if let Some(run) = r["run"]["text"].as_str() {
+                name += &format!(" {run}");
             }
             let said = timegrapher_core::reading_text::measurement(m);
             format!("- {name}: {said}")
@@ -228,14 +241,17 @@ fn take_lines(take: &Value) -> Vec<String> {
     let mut lines =
         vec!["The take's session file lists this file; `session` reads it:".to_string()];
     lines.extend(position_lines(&take["readings"]));
-    for l in take["left_out"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "- {}: left out, {}",
-            position_name(l["position"].as_str().unwrap_or("")),
-            l["why"].as_str().unwrap_or("")
-        ));
-    }
+    lines.extend(left_out_lines(&take["left_out"]));
     lines
+}
+
+/// A line for each position left out (`left_out[]`), with its reason.
+fn left_out_lines(list: &Value) -> Vec<String> {
+    let line = |l: &Value| {
+        let name = position_name(l["position"].as_str().unwrap_or(""));
+        format!("- {name}: left out, {}", l["why"].as_str().unwrap_or(""))
+    };
+    list.as_array().into_iter().flatten().map(line).collect()
 }
 
 /// The figures the lead gives for each reading of an `analyze`
@@ -276,7 +292,7 @@ fn power_reserve(p: &Value) -> Option<String> {
     // a plan Cycle's from the plan's full wind (#3272). As core words it,
     // a long take's run is never a power reserve, and a run no beat ended
     // names when its last beat was heard (#1895).
-    let r: timegrapher_core::power_reserve::Results = serde_json::from_value(p.clone()).ok()?;
+    let r = timegrapher_core::power_reserve::Results::from_json(&p.to_string()).ok()?;
     let mut s = r.sentence(&position_name(&r.position));
     let pauses = r.pauses.len() as u64;
     if pauses > 0 {
@@ -296,6 +312,9 @@ fn power_reserve(p: &Value) -> Option<String> {
             count(hours, "hour", "hours")
         );
     }
+    if let Some(w) = r.hours_words() {
+        s += &format!(" {w}");
+    }
     Some(s)
 }
 
@@ -314,12 +333,15 @@ fn take(doc: &Value) -> String {
         _ => String::new(),
     };
     if c["watch_heard"] == false {
-        let bph = c["bph_set"].as_u64().map(|b| b as u32);
-        let said = timegrapher_core::session::no_regular_beat(
-            c["timing_scatter_ms"].as_f64().map(|ms| ms * 1000.0),
-            bph,
-        );
-        lines.push(format!("{said} over the whole take."));
+        let m = crate::caveats::check_measured(c);
+        let said = crate::caveats::no_watch_said(&m, c["bph_set"].as_f64());
+        // The beat rate heard, where one is named, is not the whole take's.
+        let named = |c: &Value| c["code"] == "set_rate_disagrees";
+        let over = match c["caveats"].as_array() {
+            Some(a) if a.iter().any(named) => "",
+            _ => " over the whole take",
+        };
+        lines.push(format!("{said}{over}."));
     } else if let Some(reading) = figures(
         c,
         values(c, c["rate_s_per_day"].as_f64(), c["beat_error_ms"].as_f64()),
@@ -488,11 +510,25 @@ fn series(doc: &Value) -> Option<String> {
 
 /// Witschi's characteristic values for one state of wind, each named by
 /// what it compares, with its field in the JSON.
-fn characteristic_values(s: &Value) -> String {
+fn characteristic_values(s: &Value, report: &Value) -> String {
     let at = match s["wind_h"].as_f64() {
         Some(h) if h > 0.0 => format!(" after {h} h"),
         Some(_) => String::new(),
-        None => format!(", {}", timegrapher_core::reading_text::WIND_NOT_GIVEN),
+        None => {
+            let run = s["run"].as_str();
+            format!(
+                ", {}",
+                timegrapher_core::reading_text::state_words(None, run)
+            )
+        }
+    };
+    // A test not of the six names what its largest difference is over.
+    let read = s["positions"].as_array().into_iter().flatten();
+    let read = read.filter(|p| p["rate_s_per_day"].is_number()).count();
+    let difference = if report["test_positions"].is_array() {
+        format!("largest rate difference over {read} stops")
+    } else {
+        "largest rate difference between any two positions".into()
     };
     let mut parts = Vec::new();
     let mut say = |key: &str, what: &str, unit: &str, digits: usize, sign: bool| {
@@ -506,13 +542,7 @@ fn characteristic_values(s: &Value) -> String {
         }
     };
     say("x", "mean rate over the positions", " s/d", 1, true);
-    say(
-        "d_rate",
-        "largest rate difference between any two positions",
-        " s/d",
-        1,
-        false,
-    );
+    say("d_rate", &difference, " s/d", 1, false);
     say(
         "dvh_rate",
         "vertical minus horizontal rate (mean of the crown positions minus mean of dial up and dial down)",
@@ -678,7 +708,7 @@ mod tests {
                 "The take's session file lists this file; `session` reads it:\n\
                  - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
                  - Crown Up (CU, 3H): left out, nothing after settling\n\
-                 The whole file read alone (no settling, at the take's beat rate and lift angle):\n\
+                 The whole file read alone (no settling):\n\
                  Readings: rate +6.0 s/d, amplitude 270°, beat error 0.39 ms."
             ),
             "{s}"
@@ -696,6 +726,29 @@ mod tests {
                 "The session file in this file's folder couldn't be read for it (bad toml); \
                  the readings below are the whole file's.\nReadings: rate +6.0 s/d"
             ),
+            "{s}"
+        );
+    }
+
+    /// A session leads with each stop left out and why, after those read
+    /// (Max 102 on #3606).
+    #[test]
+    fn a_session_leads_with_the_stops_left_out() {
+        let why = "5 s measured after settling, 10 s needed";
+        let doc = json!({
+            "schema": "timegrapher.session/1",
+            "readings": [{ "position": "DU", "measurement": {
+                "rate_s_per_day": 5.2, "amplitude_deg": 281.0,
+                "beat_error_unlock_ms": null, "beat_error_ms": -0.3 } }],
+            "left_out": [{ "position": "6H", "why": why }],
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.starts_with(&format!(
+                "Readings by position:\n\
+                 - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
+                 - Crown Left (CL, 6H): left out, {why}"
+            )),
             "{s}"
         );
     }
@@ -785,6 +838,27 @@ mod tests {
         }
         assert!(s.contains("largest amplitude difference between any two positions (not vertical against horizontal): 28.4° (d_amplitude)"), "{s}");
         assert!(s.contains("vertical minus horizontal amplitude (mean of the crown positions minus mean of dial up and dial down): -15.6° (dvh_amplitude)"), "{s}");
+    }
+
+    /// A test not of the six names how many stops its largest rate
+    /// difference is over (#3727).
+    #[test]
+    fn a_chosen_sets_difference_names_its_stops() {
+        let row = |p: &str, rate: f64| json!({ "position": p, "rate_s_per_day": rate });
+        let state = json!({ "wind_h": 0.0, "x": 1.0, "d_rate": 4.0,
+            "positions": [row("CB", 3.0), row("10H30", -1.0)] });
+        let doc = |report: Value| json!({ "schema": "timegrapher.session/1", "readings": [], "report": report });
+        let of_two = json!({ "test_positions": ["CB", "10H30"], "states": [state.clone()] });
+        let s = lead(&doc(of_two)).unwrap();
+        assert!(
+            s.contains("- largest rate difference over 2 stops: 4.0 s/d (d_rate)"),
+            "{s}"
+        );
+        let s = lead(&doc(json!({ "states": [state] }))).unwrap();
+        assert!(
+            s.contains("- largest rate difference between any two positions: 4.0"),
+            "{s}"
+        );
     }
 
     #[test]
@@ -878,6 +952,88 @@ mod tests {
         assert!(!s.contains("full wind"), "{s}");
     }
 
+    /// The characteristic values are over the six positions: a session
+    /// that also read a 45° stop or typed angles says they are not in
+    /// them, once, after the values. One of the six says nothing (#3153),
+    /// nor does a test of other positions, whose values are over its own.
+    #[test]
+    fn figures_that_leave_out_a_position_read_say_so() {
+        use timegrapher_core::session::{Position, SIX_ONLY_NOTE};
+        let typed = "Wrist Out (tilt 30°, rotation 90°)";
+        assert!(Position::parse(typed).unwrap().is_typed());
+        let read = |positions: &[&str]| {
+            let readings: Vec<Value> = positions
+                .iter()
+                .map(|p| {
+                    json!({ "position": p, "wind_h": null,
+                        "measurement": { "watch_heard": true, "rate_s_per_day": 4.0 } })
+                })
+                .collect();
+            json!({
+                "schema": "timegrapher.session/4",
+                "readings": readings,
+                "report": { "states": [{ "wind_h": null, "x": 4.0 }, { "wind_h": 24.0, "x": 5.0 }] },
+            })
+        };
+        let six = ["CH", "CB", "9H", "6H", "3H", "12H"];
+        for other in ["1H30", typed] {
+            let positions = [&six[..], &[other]].concat();
+            let mut doc = read(&positions);
+            let s = lead(&doc).unwrap();
+            assert_eq!(s.matches(SIX_ONLY_NOTE).count(), 1, "{other}: {s}");
+            let after = s.find("Characteristic values after 24 h").unwrap();
+            assert!(s.find(SIX_ONLY_NOTE).unwrap() > after, "{other}: {s}");
+            doc["report"]["test_positions"] = json!(positions);
+            let s = lead(&doc).unwrap();
+            assert!(!s.contains(SIX_ONLY_NOTE), "{other}: {s}");
+        }
+        let s = lead(&read(&six)).unwrap();
+        assert!(!s.contains(SIX_ONLY_NOTE), "{s}");
+    }
+
+    /// Positions read over a run the stand turned through them are said to
+    /// be over the run, never at full wind, with core's note once (#3440),
+    /// and without it for a run read in one position (#3627).
+    #[test]
+    fn a_cycled_runs_readings_are_said_to_be_over_the_run() {
+        let run = "over a 24 h run from full wind";
+        let reading = |p: &str| {
+            json!({ "position": p, "wind_h": null, "run": { "text": run },
+                "measurement": { "watch_heard": true, "rate_s_per_day": 4.0 } })
+        };
+        let mut doc = json!({
+            "schema": "timegrapher.session/4",
+            "readings": [reading("CH"), reading("CB")],
+            "poise": [{ "wind_h": null, "run": run, "fit": { "text": "Fastest at 3H." } }],
+            "report": { "states": [{ "wind_h": null, "run": run, "x": 4.0 }] },
+        });
+        let s = lead(&doc).unwrap();
+        for said in [
+            "- Dial Up (DU) over a 24 h run from full wind: ",
+            "Dynamic Poise, over a 24 h run from full wind (`poise`)",
+            "Characteristic values, over a 24 h run from full wind:",
+        ] {
+            assert!(s.contains(said), "{said}: {s}");
+        }
+        assert!(!s.contains("not given"), "{s}");
+        assert_eq!(
+            s.matches(timegrapher_core::take::RUN_NOTE).count(),
+            1,
+            "{s}"
+        );
+        let mut one = doc.clone();
+        one["readings"].as_array_mut().unwrap().truncate(1);
+        let s = lead(&one).unwrap();
+        assert!(s.contains(&format!("- Dial Up (DU) {run}: ")), "{s}");
+        assert!(!s.contains(timegrapher_core::take::RUN_NOTE), "{s}");
+        for r in doc["readings"].as_array_mut().unwrap() {
+            r.as_object_mut().unwrap().remove("run");
+        }
+        assert!(!lead(&doc)
+            .unwrap()
+            .contains(timegrapher_core::take::RUN_NOTE));
+    }
+
     #[test]
     fn a_power_reserve_take_leads_with_its_run() {
         let hour = |h: u32| {
@@ -941,6 +1097,19 @@ mod tests {
         assert!(lead(&cycled)
             .unwrap()
             .starts_with("Power reserve 41 h 12 min in Dial Up (DU). Stopped by hand"));
+        // Through two positions, its hours are the mean of them; those
+        // kept before they were are left out, and that is said (#3430).
+        let mut turned = doc.clone();
+        turned["power_reserve"]["cycle"] = json!({
+            "positions": ["DU", "DD"], "settle_s": 20.0, "each_s": 60.0,
+            "visits": [], "pause_positions": [null], "stopped_in": null,
+        });
+        let s = lead(&turned).unwrap();
+        assert!(s.contains(timegrapher_core::power_reserve::rounds::OLD_HOURS));
+        assert!(!s.contains("Measured hour by hour"), "{s}");
+        turned["power_reserve"]["hours_read"] = json!("whole_rounds");
+        let s = lead(&turned).unwrap();
+        assert!(s.contains("3 hours in `hours`. Each hour is the mean of 2 positions"));
         let mut plain = doc.clone();
         plain.as_object_mut().unwrap().remove("power_reserve");
         assert!(lead(&plain).unwrap().starts_with("Readings by position:"));
@@ -1028,6 +1197,25 @@ mod tests {
              beats (2.5%) were clipped. The take was added to the test."
         );
         assert!(!s.contains("not added"));
+    }
+
+    /// A take recorded at a wrong beat rate names the rate heard, never a
+    /// timing scatter of 0.0% as no regular beat (#3472).
+    #[test]
+    fn a_take_at_a_wrong_beat_rate_names_the_rate_heard() {
+        let doc = json!({
+            "schema": "timegrapher.record/3",
+            "position": "DU", "seconds": 40.0,
+            "check": { "from_s": 20.0, "to_s": 40.0, "watch_heard": false,
+                "timing_scatter_ms": 0.06, "bph": 28800, "bph_set": 28800,
+                "beats_found": 0, "beats_expected": null,
+                "caveats": [{ "code": "no_watch", "reason": "scatter" },
+                    { "code": "set_rate_disagrees", "heard": 21600 }] },
+        });
+        assert_eq!(
+            lead(&doc).unwrap(),
+            "Recorded Dial Up (DU) for 40 s. Heard at 21600 bph, not at the beat rate set."
+        );
     }
 
     /// A check that counts no beats of a watch gives no beats expected

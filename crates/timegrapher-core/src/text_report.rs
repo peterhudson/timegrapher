@@ -42,6 +42,9 @@ pub struct Header {
     /// ([`take_date`]).
     pub date: Option<String>,
     pub calibre: Option<String>,
+    /// The beat rate set or found. On Auto off every standard rate the
+    /// Beat Rate line gives the first reading's rate heard instead
+    /// ([`crate::set_rate::off_standard_text`]).
     pub bph: Option<u32>,
     pub lift_angle_deg: Option<f64>,
     pub settle_s: Option<f64>,
@@ -129,7 +132,7 @@ pub fn positions_listed(
     (order, list): (&[Position], &[Position]),
     readings: &[Reading],
 ) -> String {
-    let mut out = heading("Positions Test", header);
+    let mut out = heading_of("Positions Test", header, readings);
     let pf = crate::stop::table::positions_figures(figures, order, list);
     let ix = pf.ix;
     let name = |p: Position| p.label_in(header.names);
@@ -144,19 +147,21 @@ pub fn positions_listed(
     ]);
     out += &table(&rows, 2, 2);
     out.push('\n');
-    out += &facts(&[
-        (
+    let mut lines = Vec::new();
+    if pf.six {
+        lines.push((
             "Vertical less horizontal rate",
             unit(signed(ix.dvh_rate, base_digits::RATE), " s/d"),
-        ),
-        (
+        ));
+        lines.push((
             "Vertical less horizontal amplitude",
             unit(signed(ix.dvh_amplitude, base_digits::AMPLITUDE), "°"),
-        ),
-        ("Largest beat error", largest_beat_error(&ix, header.names)),
-    ]);
+        ));
+    }
+    lines.push(("Largest beat error", largest_beat_error(&ix, header.names)));
+    out += &facts(&lines);
     if let Some(e) = earlier {
-        out += &comparison(e, figures, &name);
+        out += &comparison(e, (figures, list), &name);
     }
     out += &notes(readings, &ix, &name);
     out
@@ -170,7 +175,7 @@ pub fn positions_listed(
 /// the once-round wave and the heavy spot ([`poise::PoiseFit::sentence`])
 /// with its caveats, and the conditions found in the sound. No picture.
 pub fn poise(header: &Header, readings: &[Reading]) -> String {
-    let mut out = heading("Dynamic Poise Test", header);
+    let mut out = heading_of("Dynamic Poise Test", header, readings);
     let figures = figures(readings);
     let ix = session::sourced_indices_over(None, &figures, &Position::UPRIGHT);
     let name = |p: Position| p.poise_label_in(header.names);
@@ -198,8 +203,9 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
 }
 
 /// The heading: the test's name, then the watch and how it was read, a
-/// line each, with the names lined up.
-fn heading(title: &str, h: &Header) -> String {
+/// line each, with the names lined up. The beat rate heard is the first
+/// reading's with a watch in it: a first stop can be empty.
+fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     let mut lines: Vec<(&str, String)> = Vec::new();
     let mut add = |k, v: Option<String>| {
         if let Some(v) = v.filter(|v| !v.trim().is_empty()) {
@@ -211,7 +217,11 @@ fn heading(title: &str, h: &Header) -> String {
     add("Calibre", h.calibre.clone());
     add(
         "Beat Rate",
-        h.bph.map(|b| format!("{} bph", grouped(u64::from(b)))),
+        readings
+            .iter()
+            .find(|r| r.measurement.watch_heard)
+            .and_then(crate::set_rate::off_standard_text)
+            .or_else(|| h.bph.map(|b| format!("{} bph", grouped(u64::from(b))))),
     );
     add(
         "Lift Angle",
@@ -358,8 +368,13 @@ fn table(rows: &[Vec<String>], head: usize, summary: usize) -> String {
 /// The 24 hour half set against the full-wind test
 /// ([`session::comparison`], as the app's pane reads it): each position's
 /// rate and amplitude at full wind and now, and the change, then Im and
-/// Ie. Positions read in only one of the two are left out.
-fn comparison(e: Earlier, later: &[SourcedFigures], name: &dyn Fn(Position) -> String) -> String {
+/// Ie. Positions read in only one of the two are left out, and Im and Ie
+/// where the later test's `list` doesn't hold the six.
+fn comparison(
+    e: Earlier,
+    (later, list): (&[SourcedFigures], &[Position]),
+    name: &dyn Fn(Position) -> String,
+) -> String {
     let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts) else {
         return String::new();
     };
@@ -412,11 +427,13 @@ fn comparison(e: Earlier, later: &[SourcedFigures], name: &dyn Fn(Position) -> S
     }
     let mut out = format!("\nAgainst the Full-Wind Test, {now}\n\n");
     out += &table(&rows, 3, 0);
-    out.push('\n');
-    out += &facts(&[
-        (session::IM_NAME, unit(signed(c.im, r), " s/d")),
-        (session::IE_NAME, unit(plain(c.ie, r), " s/d")),
-    ]);
+    if crate::stop::table::holds_the_six(list) {
+        out.push('\n');
+        out += &facts(&[
+            (session::IM_NAME, unit(signed(c.im, r), " s/d")),
+            (session::IE_NAME, unit(plain(c.ie, r), " s/d")),
+        ]);
+    }
     if let Some(n) = c.amplitude_note(e.hours) {
         out += &wrap(&n, "");
     }
@@ -428,6 +445,7 @@ fn comparison(e: Earlier, later: &[SourcedFigures], name: &dyn Fn(Position) -> S
 /// named by `name`.
 fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> String) -> String {
     let mut lines = ix.beat_error_lines(name);
+    lines.extend(crate::take::run_note(readings).map(String::from));
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
     }

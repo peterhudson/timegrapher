@@ -1,7 +1,7 @@
 //! The Power Reserve test, headless: where it runs, what it keeps and
 //! how its take is filed.
 
-use super::tests::{painted_text, queued_capture};
+use super::tests::{painted_text, queued_capture, screen};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -907,6 +907,7 @@ fn the_live_hours_match_a_fresh_read_after_each_refresh() {
     let log = |duration_s: f64| BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s,
         bph: 28_800,
@@ -981,6 +982,7 @@ fn long_log(run_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: run_s + 60.0,
         bph: 3600,
@@ -1555,6 +1557,56 @@ fn the_listening_thread_ends_a_power_reserve_test_without_frames() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Let the frames come until a long take's run is read for the Power
+/// Reserve pane.
+fn reserve_read(app: &mut TimegrapherApp, ctx: &egui::Context) {
+    let start = Instant::now();
+    app.take_reads_shown(ctx);
+    let reading = |app: &TimegrapherApp| {
+        let bg = &app.bench.results.bg;
+        bg.reserve_live.is_some() || !app.running() && bg.reserve.is_some()
+    };
+    while reading(app) {
+        assert!(start.elapsed() < Duration::from_secs(60), "never came");
+        std::thread::sleep(Duration::from_millis(5));
+        app.take_reads_shown(ctx);
+    }
+}
+
+/// Ten minutes masked while listening, in an hour of a long take read
+/// before: that hour is not kept from the reading before, but reads as the
+/// opened take's does (#3494).
+#[test]
+fn a_mask_drawn_on_a_long_quick_listen_reaches_the_hours_read_before() {
+    let base = std::env::temp_dir().join(format!("tg-live-reserve-mask-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let log = || long_log(power_reserve::LONG_TAKE_S + 1800.0);
+    let hours = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref();
+        t.and_then(|t| t.results.as_ref()).unwrap().hours.clone()
+    };
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.land_log(log(), "long".into(), vec![], vec![]);
+    let _tx = queued_capture(&mut app, &base);
+    app.show_pane(Pane::PowerReserve, true);
+    reserve_read(&mut app, &ctx);
+    let heard = hours(&app)[1].read_s;
+    let mask = vec![(5000.0, 5600.0)];
+    app.set_masked(mask.clone());
+    app.bench.results.bg.reserve_live_s -= power_reserve::READ_AGAIN_S;
+    reserve_read(&mut app, &ctx);
+    let mut here = TimegrapherApp::with_devices(Vec::new(), None);
+    here.show_log(log(), "long".into(), vec![], vec![]);
+    here.set_masked(mask);
+    reserve_read(&mut here, &ctx);
+    assert!(hours(&app)[1].read_s < heard - 500.0);
+    assert_eq!(hours(&app), hours(&here));
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a
@@ -1566,15 +1618,7 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     std::fs::create_dir_all(&base).unwrap();
     let ctx = egui::Context::default();
     theme::install(&ctx);
-    let settle = |app: &mut TimegrapherApp| {
-        let start = Instant::now();
-        app.take_reads_shown(&ctx);
-        while app.bench.results.bg.reserve_live.is_some() {
-            assert!(start.elapsed() < Duration::from_secs(60), "never came");
-            std::thread::sleep(Duration::from_millis(5));
-            app.take_reads_shown(&ctx);
-        }
-    };
+    let settle = |app: &mut TimegrapherApp| reserve_read(app, &ctx);
 
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.land_log(
@@ -1585,6 +1629,7 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     );
     let _tx = queued_capture(&mut app, &base);
     assert!(app.running());
+    app.show_pane(Pane::PowerReserve, true);
     settle(&mut app);
     assert!(
         app.bench.test.reserve.is_none(),
@@ -1595,7 +1640,20 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.land_log(long_log(run), "long".into(), vec![], vec![]);
     let _tx = queued_capture(&mut app, &base);
+    // Its pane hidden, no reading of it is made (#3494).
+    app.take_reads_shown(&ctx);
+    assert!(app.bench.results.bg.reserve_live.is_none());
+    app.show_pane(Pane::PowerReserve, true);
+    // While it is first read, that is said, never the words for no run.
+    app.take_reads_shown(&ctx);
+    let words = |app: &mut TimegrapherApp| {
+        painted_text(&ctx.run(screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.reserve_pane(ui));
+        }))
+    };
+    assert_eq!(words(&mut app), "Reading the run so far…");
     settle(&mut app);
+    assert!(!words(&mut app).contains("Reading the run"));
     assert!(!app.reserve_running());
     assert!(!app.reserve_is_test());
     let r = app
@@ -1616,26 +1674,12 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     assert!(!r.sentence("DU").contains("The take ended"));
     let mut here = TimegrapherApp::with_devices(Vec::new(), None);
     here.show_log(long_log(run), "long".into(), vec![], vec![]);
-    let text = |a: &TimegrapherApp| {
-        let r = a
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-            .unwrap();
-        reserve::results_text(r, "", ',')
+    let run = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref();
+        t.and_then(|t| t.results.clone()).unwrap()
     };
-    let so_far = |a: &TimegrapherApp| {
-        let r = a
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-            .unwrap();
-        reserve::results_text(&r.clone().still_listening(), "", ',')
-    };
+    let text = |a: &TimegrapherApp| reserve::results_text(&run(a), "", ',');
+    let so_far = |a: &TimegrapherApp| reserve::results_text(&run(a).still_listening(), "", ',');
     assert_eq!(text(&app), so_far(&here), "as the opened take reads it");
     // Nothing of it goes into the take.
     assert!(app.results_files().unwrap().is_empty());
@@ -1653,12 +1697,7 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     // Stopped: read once more, and kept.
     app.bench.recording.capture = None;
     assert!(app.bench.results.bg.reserve.is_some());
-    let start = Instant::now();
-    while app.bench.results.bg.reserve.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(60), "never came");
-        std::thread::sleep(Duration::from_millis(5));
-        app.take_reads_shown(&ctx);
-    }
+    settle(&mut app);
     assert_eq!(text(&app), text(&here));
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -2465,7 +2504,7 @@ fn a_running_tests_hours_are_read_at_the_rate_it_holds() {
     let mut t = reserve::Test::new(Position::DialUp, true, String::new(), 0.0);
     t.bph = Some(28_800);
     app.bench.test.reserve = Some(t);
-    let hours = app.reserve_hours(1.0, 29.0, 0);
+    let (hours, _) = app.reserve_hours((1.0, 29.0), 0).unwrap();
     assert!(!hours.is_empty(), "the hour so far");
     assert!(hours.iter().all(|h| h.bph == Some(28_800)), "{hours:?}");
 }
@@ -2853,4 +2892,57 @@ fn a_my_list_with_no_named_position_cant_be_cycled() {
     // Six: the menu's own hover.
     app.bench.test.positions_list = crate::guided::List::Six;
     assert_eq!(app.cycle_list_hover(), None);
+}
+
+/// Results waiting to be written follow their take into the watch it is
+/// moved to, and are written there: at the move, or, with no room yet, a
+/// minute later (#3508).
+#[test]
+fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
+    let base = std::env::temp_dir().join(format!("tg-app-reserve-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut lib = library::Library::create(&base.join("Timegrapher Data")).unwrap();
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    let takes = lib.unsorted_dir().unwrap();
+    drop(lib);
+    for room in [true, false] {
+        let take = takes.join(format!("room {room}"));
+        crate::take_readings::clock_take(&take, 8000);
+        // No room: the results' name is taken by a folder.
+        if !room {
+            std::fs::create_dir(take.join(power_reserve::FILE)).unwrap();
+        }
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(base.join("Timegrapher Data")));
+        let mut t = crown_left_test();
+        t.ending = Some(power_reserve::Ending::RecordingFailed);
+        t.finish(|s| s);
+        t.unwritten = Some((take.clone(), Instant::now()));
+        app.bench.test.reserve = Some(t);
+        app.move_take(&take, &pepsi);
+        assert!(!take.exists(), "{:?}", app.message);
+        if !room {
+            let t = app.bench.test.reserve.as_mut().unwrap();
+            let (at, tried) = t.unwritten.as_mut().expect("still to write");
+            std::fs::remove_dir(at.join(power_reserve::FILE)).unwrap();
+            *tried -= STREAM_RETRY;
+            app.reserve_tick(&egui::Context::default());
+        }
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        assert!(t.unwritten.is_none(), "{room}");
+        let now = t.saved.clone().expect("where it is now");
+        assert_eq!(now.file_name(), take.file_name());
+        let kept = power_reserve::read_in(&now).unwrap().expect("its results");
+        assert_eq!(Some(kept), t.results, "{room}");
+        // Written, and moved again: the pane still says where they are.
+        app.move_take(&now, "");
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        assert_eq!(
+            t.saved.as_ref(),
+            Some(&takes.join(now.file_name().unwrap()))
+        );
+        drop(app);
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -15,7 +15,7 @@ use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
 
 /// What a test's read again gives: for each position measured, in order,
 /// its seconds measured, beat rate and measurement; or why it failed.
-type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
+pub(super) type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
 
 /// The status bar once a finished test's saved take is analysed again
 /// (Hugh 5 on #2067).
@@ -34,7 +34,7 @@ pub(super) struct TestRead {
 
 /// Each entry of the take saved in `dir`, read as `timegrapher session`
 /// reads it on `settings`.
-fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
     timegrapher_core::take_context::measure_entries(
         dir,
         m,
@@ -325,5 +325,40 @@ impl TimegrapherApp {
         self.bench.test.guided.is_none()
             && !self.bench.test.guided_unused.is_empty()
             && self.bench.results.bg.opened_marks.as_ref() == Some(&self.bench.test.guided_unused)
+    }
+
+    /// Every settling the engine culls ([`super::masks::settlings`]). On a
+    /// test's take opened, whose marks say what each stretch was, the gaps
+    /// the session file leaves between its entries are settling only where
+    /// the test settled (#1957).
+    pub(super) fn settlings_marked(&self) -> Vec<(f64, f64)> {
+        let unused = &self.bench.test.guided_unused;
+        let settling = super::masks::settlings(&self.bench.session, unused);
+        if !self.marks_opened() {
+            return settling;
+        }
+        let marked = (unused.iter())
+            .filter(|s| s.2 != guided::SETTLING)
+            .map(|&(a, b, _)| (a, b));
+        settling
+            .iter()
+            .flat_map(|&(a, b)| crate::strip::showing(a, b, marked.clone()))
+            .collect()
+    }
+
+    /// On a test's take opened, what its marks say of a moment `at` that
+    /// the session file leaves unread, in a gap or past its last position,
+    /// and the test didn't settle in: the strip's own words, for the cards
+    /// and the Tick Tock Profile (#3392, #3684).
+    pub(super) fn not_used_at(&self, at: f64) -> Option<&'static str> {
+        let past_the_last = || self.opened_end_s().is_some_and(|end| at > end);
+        if !self.marks_opened()
+            || (self.bench.session.settling_left(at).is_none() && !past_the_last())
+        {
+            return None;
+        }
+        (self.bench.test.guided_unused.iter())
+            .find(|s| s.2 != guided::SETTLING && at >= s.0 && at < s.1)
+            .map(|s| s.2)
     }
 }

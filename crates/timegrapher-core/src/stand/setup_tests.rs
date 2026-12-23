@@ -267,13 +267,12 @@ fn a_jog_waits_for_the_roles_then_goes_the_way_the_user_sees() {
 }
 
 #[test]
-fn roles_kept_again_keep_each_servos_settings_and_taught_counts() {
+fn roles_kept_again_keep_each_servos_settings() {
     let p = scratch("swap");
     let (_bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     StandStore::update_at(&p, |st| {
         st.stands[0].tilt.zero = Some(100);
-        st.stands[0].teach(crate::session::Position::H12, [22, 11]);
         Ok(())
     })
     .unwrap();
@@ -291,7 +290,6 @@ fn roles_kept_again_keep_each_servos_settings_and_taught_counts() {
         "the zero stays with its servo"
     );
     assert_eq!(kept[0].tilt.zero, None);
-    assert_eq!(kept[0].taught[0].at(), [11, 22]);
     assert!(s
         .keep_roles(Roles {
             rotation: LOW,
@@ -381,6 +379,24 @@ fn set_up_changed_the_stand_only_where_it_kept_something() {
     s.jog(Role::Rotation, 1.0).unwrap();
     s.matched().unwrap();
     assert!(s.changed(), "Match kept new zeros");
+}
+
+/// Hugh 211 on #3625: Set Up says whether it sent a servo a move. Looking,
+/// reading and keeping what is there send none; a jog does, and so does
+/// Which Motor.
+#[test]
+fn set_up_moved_the_stand_once_it_sent_a_servo_a_move() {
+    let p = scratch("moved");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.angles();
+    s.outside("Stand A").unwrap();
+    assert!(!s.moved(), "only read and kept");
+    s.jog(Role::Rotation, 1.0).unwrap();
+    assert!(s.moved(), "a jog");
+    let (_bus, mut s) = set_up([2048, 2048], &scratch("moved-shown"));
+    s.show(HIGH).unwrap();
+    assert!(s.moved(), "Which Motor");
 }
 
 #[test]
@@ -1026,8 +1042,7 @@ fn which_motor_keeps_each_servos_home_apart() {
 }
 
 /// Vernon 347 on #3257: where neither way makes the whole 5°, the
-/// longer way. A tilt at +0.5° between ±1° limits (as Teach sets them)
-/// goes the 1.5° down to −1° and back, not the 0.5° up.
+/// longer way. A tilt at +0.5° between ±1° limits goes the 1.5° down to −1° and back, not the 0.5° up.
 #[test]
 fn which_motor_with_neither_way_whole_takes_the_longer() {
     let (bus, mut s) = tilt_set_up_within("longer-way", 0.5, 0, 1.0);

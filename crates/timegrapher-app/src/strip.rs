@@ -322,6 +322,9 @@ pub struct Extras<'a> {
     /// Stretches masked out of the readings: start and end. They are
     /// shaded and their beats drawn faintly.
     pub masked: &'a [(f64, f64)],
+    /// The stretch of `masked` heard before the stand's position was known,
+    /// named so on the track (#3449).
+    pub not_known: Option<(f64, f64)>,
     /// The Mask tool is on: dragging along the strip masks a stretch in
     /// place of looking back, and a click brings one back.
     pub masking: bool,
@@ -626,6 +629,7 @@ pub fn paint_track(
     track: &[(f64, f64, &str, &str)],
     settles: &[(f64, f64, &str)],
     masked: &[(f64, f64)],
+    not_known: Option<(f64, f64)>,
     covered: Option<(f64, f64)>,
     at: impl Fn(f64) -> Pos2,
     horizontal: bool,
@@ -728,14 +732,57 @@ pub fn paint_track(
             }
         }
     }
-    track_masked(&painter, lane, masked, &at, horizontal, vis, pal);
+    let hidden: Vec<(f64, f64)> = masked.iter().copied().chain(covered).collect();
+    let off_track = settles_off_track(settles, track);
+    paint_off_track(&painter, lane, &off_track, &hidden, &at, horizontal, pal);
+    track_masked(&painter, lane, masked, not_known, &at, horizontal, vis, pal);
 }
 
-/// Masked stretches in the track's `lane`: hatched grey, named "Masked".
+/// Draw each settle in `off_track`, which no stretch in a position holds,
+/// on the track `lane` as a stretch's own settle band is, in each part of
+/// it `hidden` doesn't cover.
+fn paint_off_track(
+    painter: &egui::Painter,
+    lane: Rect,
+    off_track: &[(f64, f64)],
+    hidden: &[(f64, f64)],
+    at: &impl Fn(f64) -> Pos2,
+    horizontal: bool,
+    pal: &crate::theme::Palette,
+) {
+    let teal = pal.positions.gamma_multiply(pal.track[0]);
+    for &(a, b) in off_track {
+        for (from, to) in showing(a, b, hidden.iter().copied()) {
+            if let Some(seg) = along_rect(lane, from, to, at, horizontal) {
+                painter.rect_filled(seg, 0.0, teal);
+                settle_word(painter, seg, horizontal);
+            }
+        }
+    }
+}
+
+/// The parts of the settlings in `settles` that no stretch of `track`
+/// holds: an opened test's settle before a position it didn't finish,
+/// which its session file doesn't list (Walter 297 on #3650).
+fn settles_off_track(
+    settles: &[(f64, f64, &str)],
+    track: &[(f64, f64, &str, &str)],
+) -> Vec<(f64, f64)> {
+    (settles.iter())
+        .filter(|s| s.2 == SETTLING)
+        .flat_map(|s| showing(s.0, s.1, track.iter().map(|t| (t.0, t.1))))
+        .collect()
+}
+
+/// Masked stretches in the track's `lane`: hatched grey, named "Masked",
+/// or as heard before the stand's position was known, where one holds
+/// `not_known`.
+#[allow(clippy::too_many_arguments)]
 fn track_masked(
     painter: &egui::Painter,
     lane: Rect,
     masked: &[(f64, f64)],
+    not_known: Option<(f64, f64)>,
     at: &impl Fn(f64) -> Pos2,
     horizontal: bool,
     vis: &egui::Visuals,
@@ -747,12 +794,16 @@ fn track_masked(
         if let Some(seg) = along_rect(lane, a, b, at, horizontal) {
             painter.rect_filled(seg, 0.0, vis.extreme_bg_color);
             crate::theme::hatch(painter, seg, pal.text_tertiary, 2.5, 6.0);
+            let name = match not_known.is_some_and(|n| n.0 < b && n.1 > a) {
+                true => timegrapher_core::stand::position_not_known::STRIP,
+                false => "Masked",
+            };
             track_label(
                 painter,
                 lane,
                 seg,
                 along(at(a)),
-                "Masked",
+                name,
                 "",
                 ink,
                 pal.card,
@@ -1298,10 +1349,19 @@ impl Frame<'_> {
             return None;
         }
         let t = self.g.time_at(p);
-        self.extras.track.iter().find_map(|&(a, b, name, _)| {
-            let (s0, s1) = settle_band(a, b, self.extras.settles, self.extras.masked)?;
-            (t >= s0 && t < s1).then(|| band_hover(a, b, (s0, s1), name, self.extras.ended))
-        })
+        self.extras
+            .track
+            .iter()
+            .find_map(|&(a, b, name, _)| {
+                let (s0, s1) = settle_band(a, b, self.extras.settles, self.extras.masked)?;
+                (t >= s0 && t < s1).then(|| band_hover(a, b, (s0, s1), name, self.extras.ended))
+            })
+            .or_else(|| {
+                settles_off_track(self.extras.settles, self.extras.track)
+                    .into_iter()
+                    .find(|s| t >= s.0 && t < s.1)
+                    .map(|(a, b)| timegrapher_core::take::settling_band_hover(b - a))
+            })
     }
 
     /// Over a stretch on the track: its position's name, so a stretch too
@@ -1739,6 +1799,7 @@ impl Frame<'_> {
             &dragged_track(self.extras.track, drags),
             extras.settles,
             &track_masked,
+            extras.not_known,
             drags.painting_now.filter(|_| extras.brush.is_some()),
             place,
             horizontal,
@@ -2722,6 +2783,7 @@ mod tests {
                         &track,
                         &settles,
                         &[],
+                        None,
                         None,
                         at,
                         true,

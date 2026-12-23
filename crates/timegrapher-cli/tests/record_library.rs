@@ -284,3 +284,33 @@ fn a_refused_run_leaves_no_take_in_the_watch() {
     }
     let _ = fs::remove_dir_all(&d);
 }
+
+/// A run whose input can't be opened leaves no session folder behind,
+/// given as FOLDER or made in a watch; a folder already there stays, even
+/// an empty one (#2840).
+#[test]
+fn a_run_whose_input_fails_leaves_no_folder() {
+    let d = scratch("no-input");
+    let missing = d.join("missing.wav");
+    let root = d.join("Timegrapher Data");
+    let mut lib = Library::create(&root).unwrap();
+    let dir = lib.add(&Watch::new("Pepsi")).unwrap();
+    drop(lib);
+    let refused = |args: &[&str]| {
+        let out = record(args, &missing);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert!(err.contains("missing.wav: "), "{args:?}: {err}");
+    };
+    let new = d.join("tests").join("new");
+    refused(&[new.to_str().unwrap(), "--position", "DU"]);
+    assert!(!d.join("tests").exists());
+    let mine = d.join("mine");
+    fs::create_dir(&mine).unwrap();
+    refused(&[mine.to_str().unwrap(), "--position", "DU"]);
+    assert!(mine.is_dir(), "a folder already there is kept");
+    let library = root.to_str().unwrap();
+    refused(&["--watch", "Pepsi", "--library", library, "--position", "DU"]);
+    assert_eq!(fs::read_dir(dir.join(TAKES)).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(&d);
+}

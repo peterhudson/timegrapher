@@ -32,6 +32,9 @@ the controls each read in one line across:
 - **When the picker only shows:** with a take on show, or during a
   Positions Test or Power Reserve Test, the picker shows the position but
   can't change it. A saved take's positions are fixed.
+- **Not known:** with a servo stand set up, the app doesn't know where it
+  is until it turns. The picker says **Not known**, and no figure shows
+  until you pick a position and the stand gets there (chapter 3c).
 - **Settling:** after each change of position, the first seconds aren't
   read while the watch settles. The picture's hover gives the time.
 
@@ -255,6 +258,11 @@ the first and how many more ("12 s of Beats +1").
 | **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: the Unlock's Signs Disagree Beyond Their Spread**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
 | **First 12 s Left Out** | Noise before the watch was heard is left out of a whole take's reading. | Nothing. |
+
+On a stopped or opened take, a card may show **21600 bph Heard** where its
+figure would be: the beats there are another watch's, at a beat rate
+other than the take's. To read that watch, set the beat rate to its own in
+the opened take. [M6](m6-averaging-windows-and-cuts.md) says what is left out.
 
 ### Listening
 

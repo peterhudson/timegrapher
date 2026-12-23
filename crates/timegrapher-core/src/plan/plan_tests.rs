@@ -1059,19 +1059,13 @@ fn the_reserve_positions_menu_says_each_item_whole() {
     assert_eq!(words::CHOOSE_POSITIONS, "Choose Positions…");
 }
 
-/// Start Plan's hover for a station's stand that can't turn the watch:
-/// one for each reason, the taught stand's saying what is true (#3107,
-/// Walter 199).
+/// Start Plan's hover for a station's stand that can't turn the watch,
+/// not set up (#3107).
 #[test]
 fn start_plan_says_why_the_stand_cant_turn_the_watch() {
-    use crate::stand::turn::Unready;
     assert_eq!(
-        words::unready_hover(Unready::NotSetUp),
+        words::STAND_NOT_SET_UP,
         "A plan turns the watch: set up this station's stand first, in Settings > Stations"
-    );
-    assert_eq!(
-        words::unready_hover(Unready::Taught),
-        "A plan turns the watch: a taught stand doesn't turn the watch in a test yet"
     );
 }
 
@@ -1287,4 +1281,24 @@ fn a_24_hours_after_step_due_while_held_starts_after_the_settle() {
     run.unhold(&utc(25.0));
     assert_eq!(next(&run, at(24.75), &[]), waits(25.0));
     assert_eq!(next(&run, at(25.0), &[]), Next::Start(1));
+}
+
+/// A Cycle visit left out is kept with its step and read back; a run with
+/// none is written without the key, so older builds still open it (#3415).
+#[test]
+fn a_visit_left_out_is_kept_with_its_step() {
+    use crate::power_reserve::LeftOut;
+    let mut step = StepRun::default();
+    let clean = serde_json::to_string(&step).unwrap();
+    assert!(!clean.contains("left_out"), "{clean}");
+    step.left_out = vec![
+        ("DD".into(), LeftOut::Moved),
+        ("CD".into(), LeftOut::NotRead),
+    ];
+    let kept = serde_json::to_string(&step).unwrap();
+    assert!(
+        kept.contains(r#""left_out":[["DD","moved"],["CD","not_read"]]"#),
+        "{kept}"
+    );
+    assert_eq!(serde_json::from_str::<StepRun>(&kept).unwrap(), step);
 }

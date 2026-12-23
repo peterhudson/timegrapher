@@ -68,13 +68,22 @@ fn readable(sample_rate: u32, channels: u32, bits: u32) -> Result<(), AudioError
     Ok(())
 }
 
+/// Why a file whose name ends in `extension` is not read: it isn't there,
+/// or it is no kind of sound file read here.
+pub(crate) fn unsupported(path: &Path, extension: &str) -> AudioError {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => AudioError::Io(e),
+        _ => AudioError::Unsupported(format!("file extension '{extension}'")),
+    }
+}
+
 /// Load a WAV or FLAC file (chosen by extension), averaging channels to mono
 /// and scaling integers to [-1, 1).
 pub fn load(path: &Path) -> Result<Audio, AudioError> {
     kept(path, |path| match extension(path).as_str() {
         "wav" => load_wav(path),
         "flac" => load_flac(path),
-        other => Err(AudioError::Unsupported(format!("file extension '{other}'"))),
+        other => Err(unsupported(path, other)),
     })
 }
 
@@ -110,16 +119,29 @@ fn delete_pending(e: &AudioError) -> bool {
 /// The FLAC holds the same samples, checked before the WAV went.
 /// On Windows a WAV deleted while another reader still holds it open
 /// isn't "not found" but refused until that reader lets go (#2652): it
-/// is read from its FLAC too, as one already gone is.
+/// is read from its FLAC too, as one already gone is. For a moment Windows
+/// can refuse such a WAV and still list it (#3585), so one refused beside
+/// its FLAC is tried again for up to about a second, until it opens or goes.
 /// A folder, such as a take folder, is read as its one recording
 /// ([`recording_of`]).
-pub(crate) fn kept<T>(
+pub fn kept<T>(
     path: &Path,
     mut read: impl FnMut(&Path) -> Result<T, AudioError>,
 ) -> Result<T, AudioError> {
     let path = recording(path)?;
     let path = path.as_path();
-    match read(path) {
+    let mut got = read(path);
+    for _ in 0..100 {
+        let refused = got.as_ref().is_err_and(delete_pending);
+        let listed = crate::flac::is_wav(path) && path.exists();
+        let going = refused && listed && crate::flac::flac_path(path).is_file();
+        if !going {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        got = read(path);
+    }
+    match got {
         Err(e) if not_found(&e) || delete_pending(&e) => match kept_path(path) {
             Some(flac) => read(&flac),
             None => Err(e),
@@ -157,8 +179,8 @@ fn recording_of(dir: &Path) -> Result<std::path::PathBuf, AudioError> {
 }
 
 /// The FLAC that `path` was kept as, when `path` names a WAV that is no
-/// longer there and that FLAC is ([`kept`]'s rule, for a reader of its
-/// own such as the app's Scope).
+/// longer there and that FLAC is ([`kept`]'s rule). A reader of the
+/// sound uses [`kept`], as the WAV can go between this look and its open.
 pub fn kept_path(path: &Path) -> Option<std::path::PathBuf> {
     if !crate::flac::is_wav(path) || path.exists() {
         return None;
@@ -415,7 +437,7 @@ fn info_of(path: &Path) -> Result<AudioInfo, AudioError> {
                 bytes_per_frame: i.channels * i.bits_per_sample.div_ceil(8),
             })
         }
-        other => Err(AudioError::Unsupported(format!("file extension '{other}'"))),
+        other => Err(unsupported(path, other)),
     }
 }
 
@@ -783,12 +805,60 @@ mod tests {
             false => load(p),
         });
         assert!(delete_pending(&read.unwrap_err()));
+        // One refused a few times while still listed, then gone, is read
+        // from its FLAC (#3585); one that opens after all is read itself.
+        for goes in [true, false] {
+            let mut tries = 0;
+            let read = kept(&both, |p| {
+                if !crate::flac::is_wav(p) {
+                    return load(p);
+                }
+                tries += 1;
+                if tries == 5 && goes {
+                    std::fs::rename(&both, dir.join("gone")).unwrap();
+                }
+                match tries < 5 || goes {
+                    true => Err(refused()),
+                    false => load(p),
+                }
+            });
+            assert_eq!(read.unwrap().samples, heard, "{goes}");
+            assert_eq!(tries, 5, "{goes}");
+            if goes {
+                std::fs::rename(dir.join("gone"), &both).unwrap();
+            }
+        }
+        // One with no FLAC beside it is not on its way out: refused at once.
+        let plain = dir.join("audio-004.wav");
+        write_wav(&plain, &sound).unwrap();
+        let mut tries = 0;
+        let read = kept(&plain, |_| {
+            tries += 1;
+            Err::<Audio, _>(refused())
+        });
+        assert!(delete_pending(&read.unwrap_err()));
+        assert_eq!(tries, 1);
         // A WAV gone with no FLAC kept, refused, stays refused.
         let alone = dir.join("audio-002.wav");
         assert!(!alone.exists());
         let read = kept(&alone, |_| Err::<Audio, _>(refused()));
         assert!(delete_pending(&read.unwrap_err()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A name with no sound file's ending says the file isn't there when it
+    /// isn't, and what is wrong with it when it is (#3475).
+    #[test]
+    fn a_missing_file_of_any_name_is_said_to_be_missing() {
+        let gone = std::env::temp_dir().join(format!("tg-audio-nope-{}", std::process::id()));
+        for e in [load(&gone).unwrap_err(), info(&gone).unwrap_err()] {
+            assert!(not_found(&e), "{e}");
+        }
+        std::fs::write(&gone, "x").unwrap();
+        for e in [load(&gone).unwrap_err(), info(&gone).unwrap_err()] {
+            assert_eq!(e.to_string(), "unsupported audio: file extension ''");
+        }
+        std::fs::remove_file(&gone).unwrap();
     }
 
     /// A take folder holding one recording is read as that recording by

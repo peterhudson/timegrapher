@@ -228,6 +228,47 @@ fn analyze_and_session_agree_on_real_takes() {
     }
 }
 
+/// 30 s of a real watch, a 28,800 and a 21,600 one, read at 36,000 bph is
+/// no watch at that rate. Few of its beats fall on that grid, fewer than 5
+/// for each place of a cycle of 5, but they fall at some places alone. The
+/// two read +9.1 and +7.0 s/d (#3551). At its own rate each piece keeps
+/// the figure it had. Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_short_piece_at_a_wrong_rate_is_no_watch() {
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(
+            std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_none(),
+            "TIMEGRAPHER_CORPUS is not set"
+        );
+        eprintln!("SKIP a short piece at a wrong rate: TIMEGRAPHER_CORPUS not set");
+        return;
+    };
+    for (take, from_s, own, rate) in [
+        ("eta2824_bare_DU_10min_g4", 0, 28_800, 9.313),
+        ("reverso21600_DU_20min_newstand", 20, 21_600, 6.553),
+    ] {
+        let a = load(&root.join("takes").join(take).join(REAL_FILE)).unwrap();
+        let fs = a.sample_rate as usize;
+        let read = |bph| {
+            let mut cfg = StreamConfig::default();
+            cfg.analysis.bph = Some(bph);
+            let piece = &a.samples[from_s * fs..(from_s + 30) * fs];
+            whole(&analyze_samples(piece, a.sample_rate, &cfg))
+        };
+        let m = read(36_000);
+        assert!(!m.watch_heard, "{take}: {m:?}");
+        assert_eq!(
+            (m.rate_s_per_day, m.beat_error_ms, m.amplitude_deg),
+            (None, None, None),
+            "{take}"
+        );
+        let m = read(own);
+        assert!(m.watch_heard, "{take}: {m:?}");
+        let read = m.rate_s_per_day.expect("a rate");
+        assert!((read - rate).abs() < 0.001, "{take}: {read}");
+    }
+}
+
 // 2. Chunk and block sizes.
 
 #[test]
@@ -898,6 +939,7 @@ fn a_look_back_with_no_beats_judges_nothing() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 25.0,
         bph: 28_800,

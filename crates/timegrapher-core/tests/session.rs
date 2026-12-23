@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use timegrapher_core::audio::write_wav;
 use timegrapher_core::longterm::Harmonic;
-use timegrapher_core::session::{self, evaluate, Cycle, Position, Reading};
+use timegrapher_core::session::{self, evaluate, evaluate_test, Cycle, Position, Reading};
 use timegrapher_core::stream::{analyze_file, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -42,6 +42,7 @@ fn reading(position: Position, wind_h: f64, rate: f64, amp: f64, beat_error: f64
     Reading {
         bph_set: Some(cfg.bph),
         bph_set_from: None,
+        run: None,
         label: format!("{}.wav", position.code()),
         position,
         wind_h: Some(wind_h),
@@ -320,7 +321,7 @@ fn clipped_recording_is_flagged() {
     let f = rep.findings.iter().find(|f| f.code == "clipping").unwrap();
     assert!(f.title.starts_with("Clipped on "), "{}", f.title);
     assert!(
-        f.evidence.contains(" beats in Dial Up (CH)"),
+        f.evidence.contains(" beats in Dial Up (DU)"),
         "{}",
         f.evidence
     );
@@ -406,7 +407,7 @@ fn an_empty_stand_gives_no_readings() {
         "{}",
         f.title
     );
-    assert!(f.evidence.starts_with("in Dial Up (CH)"), "{}", f.evidence);
+    assert!(f.evidence.starts_with("in Dial Up (DU)"), "{}", f.evidence);
 
     // A watch is still heard.
     assert!(
@@ -562,6 +563,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_mask() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 44_100,
         duration_s: 240.0,
         bph,
@@ -620,6 +622,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_break() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 44_100,
         duration_s: 240.0 - brk.gap_s,
         bph,
@@ -708,6 +711,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_pause_in_a_clock_log() {
         let log = timegrapher_core::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 44_100,
             duration_s: 240.0 - gap_s - short.unwrap_or(0.0),
             bph,
@@ -763,6 +767,7 @@ fn a_break_with_no_gap_keeps_its_single_cut() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 44_100,
         duration_s: 120.0,
         bph,
@@ -822,6 +827,7 @@ fn a_pause_at_either_end_of_a_reading_is_no_missing_beat() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 44_100,
         duration_s: 120.0,
         bph,
@@ -873,6 +879,7 @@ fn a_reversed_stretch_reads_as_empty_rather_than_panicking() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 44_100,
         duration_s: 60.0,
         bph: 28_800,
@@ -957,6 +964,7 @@ fn a_clock_step_no_listed_pause_explains_is_cut() {
         let log = timegrapher_core::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 44_100,
             duration_s: 156.0 - g,
             bph,
@@ -987,6 +995,7 @@ fn a_stretch_of_exactly_ten_seconds_is_heard() {
         let log = timegrapher_core::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: duration,
             bph: 28_800,
@@ -1470,6 +1479,7 @@ fn a_listed_pause_the_clock_log_did_not_see_is_said() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 44_100,
         duration_s: 240.0,
         bph,
@@ -1556,6 +1566,7 @@ fn a_hole_is_left_out_and_cut_like_a_mask() {
     let mut log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 100.0,
         bph: 28800,
@@ -1677,6 +1688,120 @@ fn the_largest_isochronism_leaves_crown_right_out() {
     assert!(close(rep.im_all, 10.0, 1e-9), "{:?}", rep.im_all);
 }
 
+/// A test of chosen positions is evaluated over them, at both states of
+/// wind: Norm 262's known answer on #3705, with no Im or Ie, though Dial
+/// Down was read in both. The six are as [`evaluate`] gives them (#3727).
+#[test]
+fn a_chosen_set_is_evaluated_over_its_own_positions() {
+    use Position::{H1h30, CB, CH, H12};
+    let at = |p: Position, wind_h: f64, rate: f64| {
+        let mut r = reading(p, wind_h, 2.0, 280.0, 0.1);
+        r.measurement.rate_s_per_day = Some(rate);
+        r
+    };
+    let readings = [
+        at(CB, 0.0, 3.0),
+        at(H1h30, 0.0, -1.0),
+        at(CB, 24.0, 1.0),
+        at(H1h30, 24.0, -4.0),
+        // Read, and not one of the test's.
+        at(H12, 24.0, 50.0),
+    ];
+    let rep = evaluate_test(&readings, &[CB, H1h30]);
+    let got: Vec<_> = rep
+        .states
+        .iter()
+        .map(|s| (s.wind_h, s.x, s.d_rate))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Some(0.0), Some(1.0), Some(4.0)),
+            (Some(24.0), Some(-1.5), Some(5.0))
+        ]
+    );
+    for s in &rep.states {
+        assert_eq!((s.xh, s.xv, s.dvh_rate, s.di), (None, None, None, None));
+        assert_eq!(rep.d_over(s), " over 2 stops");
+    }
+    assert_eq!((rep.im, rep.im_all, rep.ie), (None, None, None));
+    // The charts' Average is the values' own, and no other is drawn.
+    for (lines, x) in rep.position_lines.iter().zip([1.0, -1.5]) {
+        let averages: Vec<f64> = lines.rate.averages.iter().map(|a| a.value).collect();
+        assert_eq!(averages, [x]);
+    }
+    let shown = rep.groups_shown();
+    assert!(!shown.horizontal && !shown.vertical && !shown.six && !shown.di);
+    let json = serde_json::to_value(&rep).unwrap();
+    assert_eq!(json["test_positions"], serde_json::json!(["CB", "1H30"]));
+
+    let six = [at(CH, 0.0, 2.0), at(CB, 0.0, 4.0), at(H1h30, 0.0, 9.0)];
+    let plain = serde_json::to_value(evaluate(&six)).unwrap();
+    let test = evaluate_test(&six, &Position::ALL);
+    assert!(test.groups_shown().six);
+    assert_eq!(serde_json::to_value(test).unwrap(), plain);
+    assert!(plain.get("test_positions").is_none());
+    // Each position read in both keeps its own change.
+    let changes: Vec<_> = (rep.isochronism.iter())
+        .map(|i| (i.position, i.rate_change))
+        .collect();
+    assert_eq!(changes, [(CB, -2.0), (H1h30, -3.0)]);
+    // All six and one more: Im and Ie are given, over the six alone, though
+    // the other changed far more.
+    let more: Vec<Position> = Position::ALL.into_iter().chain([H1h30]).collect();
+    let both = [
+        at(CH, 0.0, 2.0),
+        at(CB, 0.0, 2.0),
+        at(CH, 24.0, 5.0),
+        at(CB, 24.0, 7.0),
+        at(H1h30, 0.0, 2.0),
+        at(H1h30, 24.0, -30.0),
+    ];
+    let rep = evaluate_test(&both, &more);
+    assert_eq!(
+        (rep.im, rep.im_all, rep.ie),
+        (Some(5.0), Some(5.0), Some(4.0))
+    );
+    let changes = rep.isochronism.iter().map(|i| i.rate_change);
+    assert_eq!(changes.collect::<Vec<_>>(), [3.0, 5.0, -32.0]);
+}
+
+/// What a chosen set's report says it is over: each state's chart by the
+/// list, not only the last's; D's count only from two stops of a test; and
+/// a lane for a typed angle the test was of (Vernon 412 on #3737).
+#[test]
+fn a_chosen_sets_charts_and_count_are_of_its_list() {
+    use Position::{CH, H6, H9};
+    let at = |p: Position, wind_h: f64, rate: f64| {
+        let mut r = reading(p, wind_h, 2.0, 280.0, 0.1);
+        r.measurement.rate_s_per_day = Some(rate);
+        r
+    };
+    let both = [
+        at(H9, 0.0, 3.0),
+        at(H6, 0.0, 1.0),
+        at(H9, 24.0, 2.0),
+        at(H6, 24.0, -1.0),
+    ];
+    let rep = evaluate_test(&both, &[H9, H6]);
+    for lines in &rep.position_lines {
+        let names: Vec<&str> = (lines.rate.averages.iter()).map(|a| a.name).collect();
+        assert_eq!(names, ["Average"], "{}", lines.name);
+    }
+    let by_hand = evaluate(&both);
+    assert_eq!(by_hand.d_over(&by_hand.states[0]), "");
+    let one = evaluate_test(&both[..1], &[H9, H6]);
+    assert_eq!(one.d_over(&one.states[0]), "");
+
+    let typed = Position::parse("Wrist Out (tilt 30°, rotation 90°)").unwrap();
+    assert!(typed.is_typed());
+    let rep = evaluate_test(&[at(CH, 0.0, 2.0), at(typed, 0.0, 4.0)], &[CH, typed]);
+    assert_eq!(rep.states[0].x, Some(3.0));
+    let lanes = &rep.position_lines[0].rate.lanes;
+    let lane = lanes.iter().find(|l| l.name.contains("Wrist Out"));
+    assert_eq!(lane.and_then(|l| l.value), Some(4.0));
+}
+
 /// Im compares only the changes from the fullest to the least wound
 /// state: a position read at full wind and 12 h but not 24 h keeps its own
 /// row, and its 12 h change is not set beside the others' 24 h ones (#1896).
@@ -1770,6 +1895,27 @@ fn a_measurement_under_forty_seconds_is_listed() {
     assert_eq!(short(40.0), None);
 }
 
+/// A finding names its position as the table beside it does, in every
+/// choice of names (#2866).
+#[test]
+fn a_finding_names_the_position_as_its_table_row_does() {
+    use timegrapher_core::position_names::PositionNames;
+    for p in [Position::CH, Position::H3, Position::H1h30] {
+        let mut r = reading(p, 0.0, 2.0, 280.0, 0.1);
+        r.measurement.unlock_coverage = Some(0.2);
+        r.label = "take.wav".into();
+        let readings = [r];
+        let rep = evaluate(&readings);
+        let find = |f: &&session::Finding| f.code == "unlock_unreliable";
+        let f = rep.findings.iter().find(find).unwrap();
+        for names in PositionNames::ALL {
+            let e = f.named_in(&readings, names).evidence;
+            let want = format!(" in {} (take.wav", p.label_in(names));
+            assert!(e.contains(&want), "{want}: {e}");
+        }
+    }
+}
+
 /// A finding names the recording by its file name, from a Windows path
 /// too, and says the hours after winding only when there are some.
 #[test]
@@ -1787,7 +1933,7 @@ fn a_finding_names_the_file_and_any_hours_after_winding() {
         f.unwrap().evidence.clone()
     };
     let e = evidence("C:\\takes\\du.wav", Some(0.0));
-    assert!(e.contains("Dial Up (CH) (du.wav)"), "{e}");
+    assert!(e.contains("Dial Up (DU) (du.wav)"), "{e}");
     assert!(!e.contains("after winding"), "{e}");
     let e = evidence("takes/du.wav", None);
     assert!(e.contains("(du.wav)"), "{e}");
@@ -2129,6 +2275,7 @@ fn a_saved_stretch_looks_back_past_a_mask() {
         let log = timegrapher_core::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 35.0,
             bph: 28_800,
@@ -2201,7 +2348,8 @@ fn beats_heard_at_another_rate_give_no_readings_at_the_tests() {
     );
     assert!(
         m.caveats
-            .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+            .iter()
+            .any(|c| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. })),
         "{:?}",
         m.caveats
     );
@@ -2412,7 +2560,11 @@ fn heard_at_another_rate_clears_every_figure() {
     assert_eq!(
         m.caveats,
         [
-            Caveat::OtherRateHeard { heard: 21_600 },
+            Caveat::OtherRateHeard {
+                heard: 21_600,
+                from_s: m.start_s,
+                to_s: m.end_s,
+            },
             Caveat::Breaks { count: 1 }
         ]
     );

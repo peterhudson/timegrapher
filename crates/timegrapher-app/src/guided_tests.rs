@@ -400,6 +400,7 @@ fn a_jump_inside_a_position_is_cut() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: duration,
         bph: 28800,
@@ -574,7 +575,7 @@ fn six_positions_read_their_own_rates() {
     };
     let csv = csv_report::comparison(
         against([full.lift_angle_deg; 2]),
-        &later_figs,
+        (&later_figs, &session::Position::ALL),
         Default::default(),
         ',',
     )
@@ -616,9 +617,14 @@ fn six_positions_read_their_own_rates() {
         "named as the heads name it: {note}"
     );
     assert!(
-        csv_report::comparison(against(test.lifts()), &later_figs, Default::default(), ',')
-            .unwrap()
-            .contains(&format!("\"{note}\"")),
+        csv_report::comparison(
+            against(test.lifts()),
+            (&later_figs, &session::Position::ALL),
+            Default::default(),
+            ','
+        )
+        .unwrap()
+        .contains(&format!("\"{note}\"")),
         "{note}"
     );
     // A 24 hour half keeps its own rows, the hours since full wind and
@@ -1422,6 +1428,7 @@ pub(super) fn six_readings() -> Vec<Reading> {
                 bph: 28800,
                 bph_set: Some(28800),
                 bph_set_from: None,
+                run: None,
                 measurement: session::measure(&log, None, from, from + 10.0),
                 cycles: Vec::new(),
                 shape: None,
@@ -1550,7 +1557,8 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     assert!(
         csv.ends_with(&format!(
             "\n\n{}",
-            csv_report::comparison(e, &rows, Default::default(), ',').unwrap()
+            csv_report::comparison(e, (&rows, &session::Position::ALL), Default::default(), ',')
+                .unwrap()
         )),
         "{csv}"
     );
@@ -1956,7 +1964,7 @@ fn every_tests_table_says_its_saved_take_is_analysed_again() {
         assert!(
             texts
                 .iter()
-                .any(|(s, _)| s == "Analysing the saved take: these figures may change slightly."),
+                .any(|(s, _)| s == "Analysing the saved take: these figures may change."),
             "{:?}: {texts:?}",
             t.kind
         );
@@ -2404,6 +2412,8 @@ fn the_start_hover_and_footer_write_each_length_as_its_field_does() {
     assert!(t
         .footer_text()
         .starts_with("Each position settles 20 s and is measured for 45 s. Beat"));
+    // It asks for no save: a test is kept by itself or asked about (#3505).
+    assert!(!t.footer_text().contains("Save"), "{}", t.footer_text());
 }
 
 /// The Positions Test's table writes each figure's ± after it where core
@@ -2613,6 +2623,48 @@ fn ended_whole(settle: f64, measure: f64) -> Test {
     }
     t.end_unread();
     t
+}
+
+/// A finished test read again (a new lift angle, a mask, a moved position)
+/// waits for nothing: the app must not work out its beats on every frame
+/// (#3535). Its last position measured again, the others are read afresh.
+#[test]
+fn a_finished_test_read_again_waits_for_nothing() {
+    let mut t = ended_whole(20.0, 60.0);
+    assert!(!t.needs_reading());
+    let period = timegrapher_core::timing::period_s(0.125, 3.0);
+    let beat = |index| timegrapher_core::beats::Beat {
+        index,
+        time: index as f64 * period,
+        quality: 1.0,
+    };
+    let log = BeatLog {
+        other_rates: Vec::new(),
+        lock_template_kept: false,
+        rate_guessed: false,
+        sample_rate: 48000,
+        duration_s: 800.0,
+        bph: 28800,
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        beats: (0..6400).map(beat).collect(),
+        amplitude_windows: Vec::new(),
+        clipped_beats: Vec::new(),
+        clipped_samples: 0,
+        jumps: Vec::new(),
+        sided: Vec::new(),
+        by_count: Vec::new(),
+        snippets: Vec::new(),
+    };
+    t.finish(&log, None, &[]);
+    t.reread(&log, None, &[], f64::INFINITY);
+    assert_eq!(t.readings_so_far().len(), 6);
+    assert!(!t.needs_reading(), "read on every frame");
+    assert!(t.measure_last_again(700.0));
+    assert!(t.needs_reading());
+    t.read_on(&log, None, &[], f64::INFINITY, None);
+    assert_eq!(t.readings_so_far().len(), 5);
+    assert!(!t.needs_reading());
 }
 
 /// Ended whole, the last position is measured again in the take carried

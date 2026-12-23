@@ -416,15 +416,19 @@ fn a_station_left_empty_keeps_its_number_when_one_before_it_goes() {
     assert_eq!(app.station_title(1), "Station 3");
 }
 
-/// The accent and the tertiary text colour.
-fn accent_and_grey() -> (egui::Color32, egui::Color32) {
+/// The colours the Settings window is drawn in.
+fn palette() -> &'static theme::Palette {
     let mut pal = None;
     let _ = themed().run(Default::default(), |ctx| {
-        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| {
-            pal = Some((theme::pal(ui).accent, theme::pal(ui).text_tertiary));
-        });
+        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| pal = Some(theme::pal(ui)));
     });
     pal.unwrap()
+}
+
+/// The accent and the tertiary text colour.
+fn accent_and_grey() -> (egui::Color32, egui::Color32) {
+    let pal = palette();
+    (pal.accent, pal.text_tertiary)
 }
 
 /// Three frames of the Settings window, `w` by `h`, seconds apart, so the
@@ -442,14 +446,12 @@ fn faded_in(app: &mut TimegrapherApp, ctx: &egui::Context, (w, h): (f32, f32)) -
     out.unwrap()
 }
 
-/// Every headphones button drawn lit: a 22 by 20 pt rect filled in the
+/// Every headphones button drawn lit: an [`EARS`] square filled in the
 /// accent.
 fn lit_buttons(out: &egui::FullOutput, accent: egui::Color32) -> Vec<egui::Rect> {
     (out.shapes.iter())
         .filter_map(|c| match &c.shape {
-            egui::Shape::Rect(r)
-                if r.fill == accent && r.rect.size() == Vec2::new(EARS_W, EARS_H) =>
-            {
+            egui::Shape::Rect(r) if r.fill == accent && r.rect.size() == Vec2::splat(EARS) => {
                 Some(r.rect)
             }
             _ => None,
@@ -482,12 +484,11 @@ fn the_selected_card_starts_on_the_tab_on_show_and_follows_a_click() {
     let out = faded_in(&mut app, &ctx, size);
     assert_eq!(app.selected_card(), Some(1));
     let state = placed(&out, "Not listening");
-    // Lit on the selected card alone, in its header's top row, right of
-    // its state words.
+    // Lit on the selected card alone, right of its state words.
     let lit = lit_buttons(&out, accent);
     assert_eq!(lit.len(), 1, "{lit:?}");
     let pitch = state[1].left() - state[0].left();
-    assert!(lit[0].left() > state[1].right() && lit[0].bottom() < state[1].top());
+    assert!(lit[0].left() > state[1].right());
     assert!(
         lit[0].right() < state[1].left() + pitch,
         "{lit:?} {state:?}"
@@ -517,6 +518,78 @@ fn the_selected_card_starts_on_the_tab_on_show_and_follows_a_click() {
     assert_eq!(app.selected_card(), Some(1));
 }
 
+/// Each card's headphones button is as tall as the station's icon and
+/// centred up and down on its title bar, at the right end, right of the
+/// colour dots where they are beside the name; the name and its state
+/// stay clear of it, and it makes no title bar taller (#3529).
+#[test]
+fn each_cards_headphones_button_is_centred_in_its_title_bar() {
+    let ctx = themed();
+    let (accent, _) = accent_and_grey();
+    for (w, n) in [2560.0, 1000.0, 800.0]
+        .into_iter()
+        .flat_map(|w| [1, 2, 3].map(|n| (w, n)))
+    {
+        let mut app = three();
+        while app.stations.len() < n {
+            app.add_station();
+        }
+        app.bench.recording.hearing.on = true;
+        let out = faded_in(&mut app, &ctx, (w, 1440.0));
+        let lit = lit_buttons(&out, accent);
+        assert_eq!(lit.len(), 1, "{w}, {n} stations: {lit:?}");
+        let b = lit[0];
+        assert_eq!(b.size(), Vec2::splat(32.0));
+        // The title bar: rounded at its top corners alone.
+        let bar = (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.contains_rect(b)
+                        && r.corner_radius.nw == theme::CARD_RADIUS
+                        && r.corner_radius.sw == 0 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("the title bar");
+        let dots: Vec<egui::Pos2> = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Circle(d) if bar.contains(d.center) && d.radius > 4.0 => {
+                    Some(d.center)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            dots.len() >= crate::settings::Tape::ALL.len(),
+            "{w}, {n}: {dots:?}"
+        );
+        let at = format!("{w}, {n} stations: {b:?} in {bar:?}, dots {dots:?}");
+        assert!(
+            (bar.right() - settings_cards::CARD_PAD - b.right()).abs() < 1.0,
+            "{at}"
+        );
+        let (name, state) = (
+            placed(&out, "Station 1")[0],
+            placed(&out, "Not listening")[0],
+        );
+        assert!(name.right() < b.left() && state.right() < b.left(), "{at}");
+        // The row the name and its state fill, which the button doesn't
+        // stretch.
+        let row = (name.top() + state.bottom()) / 2.0;
+        assert!((b.center().y - row).abs() < 2.0, "{at}, row {row}");
+        if bar.width() >= DOTS_BESIDE_W {
+            assert!((b.center().y - bar.center().y).abs() < 1.0, "{at}");
+            for d in &dots {
+                assert!((d.y - b.center().y).abs() < 1.0 && d.x < b.left(), "{at}");
+            }
+        } else {
+            assert!(dots.iter().all(|d| d.y > state.bottom()), "{at}");
+        }
+    }
+}
+
 /// A dim headphones button selects its card and hears it, the
 /// headphones on or not; the lit one stops them (#3341).
 #[test]
@@ -531,6 +604,15 @@ fn a_cards_headphones_button_hears_it_and_the_lit_one_stops() {
     assert_eq!(app.selected_card(), Some(0));
     let lit = lit_buttons(&out, accent)[0];
     let second = button_on(&out, lit, 0, 1);
+    // A dim button is in the text colour, not greyed (#3529).
+    let text_ink = |out: &egui::FullOutput, button: egui::Rect| {
+        let on = inks(out, button);
+        assert!(
+            !on.is_empty() && on.iter().all(|&c| c == palette().text),
+            "{on:?}"
+        );
+    };
+    text_ink(&out, second);
     // On: a click on Station 2's dim button moves the headphones there.
     click(&mut app, &ctx, second.center(), size);
     assert_eq!(app.selected_card(), Some(1));
@@ -541,6 +623,8 @@ fn a_cards_headphones_button_hears_it_and_the_lit_one_stops() {
     assert!(!app.bench.recording.hearing.on);
     let out = faded_in(&mut app, &ctx, size);
     assert!(lit_buttons(&out, accent).is_empty(), "none lit while off");
+    text_ink(&out, lit);
+    text_ink(&out, second);
     let text = painted_text(&hovered(&mut app, second.center(), size));
     assert!(text.contains(HEADPHONES_OFF_HINT), "{text}");
     // Off: a click on Station 1's dim button selects it and hears it.
@@ -682,6 +766,36 @@ fn show_every_input_and_rescan_are_in_the_menu() {
     assert!(app.bench.recording.all_inputs, "Show Every Input picked");
 }
 
+/// With two stations, a station's microphone menu says System default may
+/// be one of the others, so one microphone isn't given to both; with one
+/// station it doesn't matter and isn't said (#3462).
+#[test]
+fn the_menu_says_system_default_may_be_another_microphone_here() {
+    for two in [false, true] {
+        let ctx = themed();
+        let mut app = three();
+        let ids = [
+            "alsa:hw:CARD=A,DEV=0",
+            "alsa:hw:CARD=B,DEV=0",
+            "alsa:default",
+        ];
+        for (d, id) in app.bench.recording.devices.iter_mut().zip(ids) {
+            d.id = id.into();
+        }
+        app.bench.recording.device = Some(ids[0].into());
+        if two {
+            app.add_station();
+        }
+        let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+        let menu = placed(&out, &app.mic_label(0))[0].center();
+        click(&mut app, &ctx, menu, (2560.0, 1440.0));
+        let text = painted_text(&settled(&mut app, &ctx, 2560.0, 1440.0));
+        assert!(text.contains(SHOW_EVERY_INPUT), "the menu is open: {text}");
+        let said = text.contains("System default may be one of these microphones.");
+        assert_eq!(said, two, "{text}");
+    }
+}
+
 /// Clocks kept for microphones no station has are counted under the
 /// grid, and open to their rows, each with Forget; a station's own is on
 /// its card.
@@ -820,6 +934,78 @@ fn the_shown_cards_whine_switch_keys_on_the_device_heard() {
         size,
     );
     assert_eq!(app.usb_whine_on, vec!["alsa:hw:2".to_string()]);
+}
+
+/// Reduce USB Whine changed while a station listens: its own card says the
+/// take isn't read the way the switch shows, until they agree again, by
+/// the switch or by the next Listen. The take, and the other station's
+/// card, stay as they were (Hugh 211 and Norm 262 on #3230).
+#[test]
+fn a_whine_switch_changed_mid_take_says_how_the_take_is_read() {
+    use timegrapher_core::whine::UsbWhine;
+    const WITHOUT: &str = "This take is read without it. Stop, then Listen, to read with it.";
+    const WITH: &str = "This take is read with it. Stop, then Listen, to read without it.";
+    const NORMAL: &str = "Lowers a USB stand's 1 kHz whine.";
+    let base = std::env::temp_dir().join(format!("otg-whine-says-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
+    let mut inputs = Vec::new();
+    let mut listen = |app: &mut TimegrapherApp| {
+        app.start_microphone();
+        assert!(app.opening_input(), "{:?}", app.message);
+        let (capture, tx) = quiet_input(&base.join(inputs.len().to_string()));
+        app.opened_with(capture);
+        inputs.push(tx);
+        app.poll();
+        assert!(app.running(), "{:?}", app.message);
+    };
+    let ctx = themed();
+    // Each card's caption, Station 1's first.
+    let captions = |app: &mut TimegrapherApp| -> Vec<&'static str> {
+        let out = settled(app, &ctx, 2560.0, 1440.0);
+        let mut at: Vec<(f32, &str)> = ([WITHOUT, WITH, NORMAL].into_iter())
+            .flat_map(|w| placed(&out, w).into_iter().map(move |r| (r.left(), w)))
+            .collect();
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        at.into_iter().map(|(_, w)| w).collect()
+    };
+    let (a, b) = ("coreaudio:a".to_string(), "coreaudio:b".to_string());
+    let mut app = three();
+    app.bench.recording.quick_listen = true;
+    listen(&mut app);
+    let other = app.add_station_on(Some(b.clone()));
+    let at = app.add_bench(other).unwrap();
+    app.show_bench(at);
+    app.bench.recording.quick_listen = true;
+    listen(&mut app);
+    app.show_bench(0);
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL]);
+
+    // Station 2's switch, its bench not on show.
+    app.usb_whine_on = vec![b.clone()];
+    assert_eq!(captions(&mut app), [NORMAL, WITHOUT]);
+    app.usb_whine_on = vec![a.clone()];
+    assert_eq!(captions(&mut app), [WITHOUT, NORMAL]);
+    assert!(app.bench.take.usb_whine.is_off(), "the take as it was");
+    app.usb_whine_on = Vec::new();
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL], "switched back");
+
+    // Stopped, the next Listen would read with it: nothing to say.
+    app.usb_whine_on = vec![a];
+    app.stop();
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL], "stopped");
+    app.new_session();
+    listen(&mut app);
+    assert_eq!(app.take_manifest().usb_whine, Some(UsbWhine::V2));
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL], "the next Listen");
+    app.usb_whine_on = Vec::new();
+    assert_eq!(captions(&mut app), [WITH, NORMAL]);
+    assert_eq!(app.take_manifest().usb_whine, Some(UsbWhine::V2));
+
+    app.stop();
+    app.with_bench(at, |a| a.stop());
+    crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A station with no microphone says how its clock gets timed, not that

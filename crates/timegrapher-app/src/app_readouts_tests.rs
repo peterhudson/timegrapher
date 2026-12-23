@@ -1796,6 +1796,7 @@ fn an_opened_take_moved_back_into_its_first_ten_seconds_says_under_ten_seconds_h
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: live.duration_s(),
         bph: live.bph().expect("bph"),
@@ -2361,6 +2362,7 @@ fn an_opened_recording_of_silence_says_no_beats_heard() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 60.0,
         bph: 21_600,
@@ -2471,6 +2473,7 @@ fn silence_gives_the_strip_and_the_cards_one_verdict() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 60.0,
         bph: 21_600,
@@ -2622,6 +2625,7 @@ fn under_ten_seconds_heard_and_over_says_so_on_every_card() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 6.0,
         bph: live.bph().expect("bph"),
@@ -3173,6 +3177,55 @@ fn quick_listen_at_800_holds_three_icons_inside_the_listen_card() {
         right - pad
     );
     assert_eq!(captions, ["Rate", "Amp.", "B.E."]);
+}
+
+/// During a test, with one set up, and while a plan waits between its
+/// steps ("Stop Plan…", Vernon 407), the button in words and the
+/// headphones lie inside the Listen card at 1000 and 800 wide (#3488):
+/// "Stop Test…" pushed the headphones over the Rate card's figure.
+#[test]
+fn a_tests_words_and_the_headphones_lie_inside_the_listen_card() {
+    let pad = f32::from(theme::CARD_PADDING);
+    for (words, w) in [
+        ("Stop Test…", 1000.0),
+        ("Stop Test…", 800.0),
+        ("Start Test", 800.0),
+        ("Stop Plan…", 1000.0),
+    ] {
+        let mut waiting = (words == "Stop Plan…").then(crate::app::plan_run::tests::waiting_plan);
+        let mut own = TimegrapherApp::with_devices(Vec::new(), None);
+        let app = waiting.as_mut().map_or(&mut own, |b| &mut b.app);
+        app.bench.panes_view.readings_pinned = true;
+        let _tx = (words == "Stop Test…").then(|| {
+            app.reset_session(48000, "words".into());
+            app.bench.session.listen();
+            app.bench.test.guided = Some(crate::guided::Test::poise());
+            crate::app::tests::queued_capture(app, &std::env::temp_dir())
+        });
+        if words == "Start Test" {
+            app.bench.test.test_ready = Some(NewTake::Poise);
+        }
+        assert!(app.listen_icons().headphones && !app.listen_icons().save);
+        let (left, right, _) = listen_card_at(app, w);
+        let ctx = themed();
+        let mut end = 0.0;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.x = LISTEN_GAP;
+                ui.horizontal(|ui| {
+                    let from = ui.cursor().left();
+                    app.listen_go(ui, None);
+                    end = ui.cursor().left() - from + LISTEN_BUTTON;
+                });
+            });
+        });
+        assert!(end > 2.0 * LISTEN_BUTTON + LISTEN_GAP, "{words}: {end}");
+        assert!(
+            left + pad + end <= right - 8.0,
+            "{words} at {w}: to {}, the card to {right}",
+            left + pad + end
+        );
+    }
 }
 
 /// A watch's take on the microphone at 800, the headphones shown: the

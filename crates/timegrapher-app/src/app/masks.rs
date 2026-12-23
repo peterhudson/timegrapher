@@ -55,9 +55,20 @@ impl TimegrapherApp {
     /// seconds) in place of those masked before: the readings, the charts
     /// and the steadiness tests are worked out again without them.
     pub(super) fn set_masked(&mut self, spans: Vec<(f64, f64)>) {
-        let pairs: Vec<[f64; 2]> = spans.iter().map(|&(a, b)| [a, b]).collect();
+        // What was heard before the stand's position was known stays
+        // masked, whatever else changes (#3449).
+        let not_known = self.bench.take.not_known.map(|n| [n.from, n.to]);
+        let pairs: Vec<[f64; 2]> = (spans.iter().map(|&(a, b)| [a, b]))
+            .chain(not_known.filter(|n| n[1] > n[0]))
+            .collect();
         self.put_masked(timegrapher_core::session::masked_spans(&pairs));
+        if !self.bench.session.mic() {
+            self.opened_not_known(self.bench.session.unplaced());
+        }
         self.mask_engine();
+        // The Stop read's engine too, before a profile is worked out from
+        // it for these masks (#3373).
+        self.poll_stop_read();
         self.reread_guided();
         // The charts are read again for the next frame, a take on show's
         // in the background ([`Self::refresh_trend_shown`]).
@@ -346,7 +357,6 @@ impl TimegrapherApp {
         }
         self.mask_engine();
         self.bench.take.rev.breaks += 1;
-        self.refresh_trend();
     }
 
     /// The engine's masks: those by hand with each settling left out as a
@@ -354,10 +364,12 @@ impl TimegrapherApp {
     /// the strip shades, so no reading falls where the watch was just
     /// handled (#1233). While the E-STOP holds, from its press on: the
     /// hold is masked when it ends, so nothing in it is read before then
-    /// either (#3298).
+    /// either (#3298); so too from where the stand's position isn't known
+    /// (#3449).
     pub(super) fn engine_masked(&self) -> Vec<(f64, f64)> {
         let mut by_hand = self.bench.take.masked.clone();
         by_hand.extend(self.bench.test.e_stop_from.map(|from| (from, f64::MAX)));
+        by_hand.extend(self.not_known_open().map(|from| (from, f64::MAX)));
         engine_masks(
             &by_hand,
             &self.bench.session,

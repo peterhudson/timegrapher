@@ -236,6 +236,84 @@ fn no_question_is_asked_about_a_take_recorded_on_a_bench_not_on_show() {
     assert_eq!(stopped, [(true, None), (true, None)]);
 }
 
+/// A take a bench not on show records is being recorded for the Watches
+/// list too: it isn't read while it grows, only once it stops (#3479).
+#[test]
+fn a_take_recorded_on_a_bench_not_on_show_is_read_once_it_stops() {
+    let b = base("writing");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 1, &b);
+    let take = library::Take {
+        name: "2026-12-22 08.30".into(),
+        bytes: 96_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(1.0),
+        positions: vec!["DU".into()],
+        by_position: false,
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let e = library::WatchEntry {
+        dir: b.join("Pepsi"),
+        watch: library::Watch::new("Pepsi"),
+        takes: vec![take],
+        photos: Vec::new(),
+        plan_runs: Vec::new(),
+    };
+    let dir = e.take_dir(&e.takes[0]);
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, dir.clone(), m);
+    });
+    let ctx = egui::Context::default();
+    let recording = app.takes_writing();
+    app.want_take_readings(&e, &ctx);
+    let read_early = app.watches_view.take_readings.of(&dir).is_some();
+    app.show_bench(1);
+    let on_show = app.takes_writing();
+    app.show_bench(0);
+    app.with_bench(1, |a| a.bench.recording.capture = None);
+    let stopped = app.takes_writing();
+    app.want_take_readings(&e, &ctx);
+    let read = app.watches_view.take_readings.of(&dir).is_some();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    let here = watches::Recording::on_show(&dir);
+    assert_eq!(on_show, [here], "its own bench on show");
+    let there = watches::Recording {
+        take: dir,
+        station: Some("Station 2".into()),
+    };
+    assert_eq!(recording, [there]);
+    assert!(!read_early, "read while it grows");
+    assert!(stopped.is_empty() && read, "{stopped:?}");
+}
+
+/// The only station's take, a take's own tab on show: no station is named,
+/// as there is no other (#3479).
+#[test]
+fn a_take_recorded_on_the_only_station_names_no_station() {
+    let b = base("only");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let _tx = listening(&mut app, 0, &b);
+    let dir = b.join("t");
+    let m = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, dir.clone(), m);
+    let tab = app.add_take_bench(&b.join("other"));
+    app.show_bench(tab);
+    let recording = app.takes_writing();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(recording, [watches::Recording::on_show(&dir)]);
+}
+
 /// A take busy with what ends by itself, a read for the list, still gets
 /// each question: it may have ended by the answer (#2870).
 #[test]
@@ -961,5 +1039,421 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
         "the whole run was read again on its return"
     );
     drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// Bench `i`'s save under way held until the returned sender is dropped,
+/// as a long take's is.
+fn hold_save(app: &mut TimegrapherApp, i: usize) -> Sender<()> {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    app.with_bench(i, |a| {
+        let s = a.bench.keeping.saving.as_mut().expect("a save under way");
+        let ended = std::thread::spawn(|| Err(std::io::Error::other("held")));
+        let write = std::mem::replace(&mut s.thread, ended);
+        s.thread = std::thread::spawn(move || {
+            let _ = rx.recv();
+            write.join().unwrap()
+        });
+    });
+    tx
+}
+
+/// The takes kept in the watch `name` under `root`.
+fn takes_of(root: &Path, name: &str) -> Vec<PathBuf> {
+    let dir = std::fs::read_dir(root.join(name).join(library::TAKES));
+    (dir.into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+/// A Watches folder in `b` with a Daytona (lift 52) and a Reverso (44),
+/// and the Reverso's id.
+fn daytona_and_reverso(b: &Path) -> (PathBuf, String) {
+    let root = b.join("Watches");
+    let mut lib = library::Library::create(&root).unwrap();
+    for (name, lift) in [("Daytona", 52.0), ("Reverso", 44.0)] {
+        let mut w = library::Watch::new(name);
+        w.lift = Some(lift);
+        lib.add(&w).unwrap();
+    }
+    let mut w = lib.find("Reverso").unwrap().watch.clone();
+    (w.bph, w.calibre) = (Some(28_800), Some("Test 1".into()));
+    lib.update(&w).unwrap();
+    (root, w.id)
+}
+
+/// The watch, its calibre, the lift angle and whether it is known, as
+/// `take`'s session file has them.
+fn filed(take: &Path) -> (String, String, f64, bool) {
+    let (m, _) = read_manifest(take).unwrap().unwrap();
+    let known = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
+    let known = known.contains("lift_known = true");
+    let calibre = m.calibre.unwrap_or_default();
+    (m.watch.unwrap(), calibre, m.lift.unwrap(), known)
+}
+
+/// [`filed`] for a take in Reverso, with the lift angle known.
+fn as_reverso(lift: f64) -> (String, String, f64, bool) {
+    ("Reverso".into(), "Test 1".into(), lift, true)
+}
+
+/// A take still being saved, on a station not on show, is neither moved
+/// nor deleted under the save, which would put it back: a move waits for
+/// it, and a Delete is refused with nothing let go of. Moved, it is in the
+/// new watch alone and whole, and its station reads it with that watch's
+/// settings (#3663).
+#[test]
+fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
+    let b = base("saving");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let tx = listening(&mut app, 1, &b);
+    send_watch(&tx, 28_800, 12.0);
+    let daytona = root.join("Daytona").join(library::TAKES);
+    app.with_bench(1, |a| {
+        while a.poll_for(Duration::from_secs(5)) > 0 {}
+        a.bench.recording.capture = None;
+        a.bench.take.watch = "Daytona".into();
+        a.stop();
+        a.save_into(&daytona);
+    });
+    let held = hold_save(&mut app, 1);
+    let take = app
+        .with_bench(1, |a| a.bench.keeping.saving.as_ref().unwrap().dest.clone())
+        .unwrap();
+    let name = file_name(&take);
+
+    let said = |app: &mut TimegrapherApp| app.message.take().map(|m| m.0);
+    app.move_take(&take, &reverso);
+    assert_eq!(
+        said(&mut app),
+        Some(format!("\"{name}\" moves to Reverso once it is saved."))
+    );
+    app.move_when_read();
+    assert!(app.watches_view.move_waiting.is_some(), "still waits");
+    assert!(app.repaint_every().is_some(), "draws on, to move it");
+    assert_eq!(takes_of(&root, "Reverso"), [] as [PathBuf; 0]);
+    let delete = |take: &Path| watches::Ask::Delete {
+        take: take.to_path_buf(),
+        bytes: 0,
+    };
+    let refused = |app: &mut TimegrapherApp, why: &str| {
+        app.answer_take_ask(delete(&take));
+        assert!(said(app).is_some_and(|m| m.starts_with(why)));
+        app.answer_take_ask(watches::Ask::Keep {
+            take: take.clone(),
+            bytes: 0,
+            sound: 0,
+        });
+        assert!(said(app).is_some_and(|m| m.starts_with(why)));
+        assert!(app.bench.keeping.take_keep.is_none());
+        app.with_bench(1, |a| {
+            assert!(a.bench.recording.live.is_some(), "the bench keeps its take");
+            assert!(a.bench.session.recorder.is_some());
+        });
+    };
+    refused(&mut app, "This take is still being saved.");
+
+    drop(held);
+    app.with_bench(1, TimegrapherApp::wait_for_save);
+    app.watches_view.take_readings.set_now(Some(take.clone()));
+    refused(&mut app, "This take is being read");
+    app.watches_view.take_readings.set_now(None);
+    // Its own figures are read next, and the move waits for those too.
+    let began = Instant::now();
+    while app.watches_view.move_waiting.is_some() && began.elapsed().as_secs() < 300 {
+        app.poll();
+        app.tend_hidden_benches();
+        app.move_when_read();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(takes_of(&root, "Daytona"), [] as [PathBuf; 0]);
+    let to = takes_of(&root, "Reverso");
+    assert_eq!(to.len(), 1, "{:?}", app.message);
+    assert!(to[0].join(MANIFEST).is_file());
+    app.with_bench(1, |a| {
+        let began = Instant::now();
+        while a.bench.recording.batch.is_some() && began.elapsed().as_secs() < 300 {
+            a.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(a.bench.take.watch, "Reverso");
+        assert_eq!(a.bench.take.lift_deg, 44.0);
+        assert!(!a.metadata_unsaved(), "nothing left to save over it");
+    });
+    app.answer_take_ask(delete(&to[0]));
+    app.with_bench(1, TimegrapherApp::wait_for_save);
+    assert_eq!(takes_of(&root, "Reverso"), [] as [PathBuf; 0]);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A Stop's save waiting behind the one being written counts too: the
+/// take isn't free between them (#3663).
+#[test]
+fn a_take_with_a_save_waiting_is_still_being_saved() {
+    let mut app = two_benches();
+    let take = std::env::temp_dir().join("Takes").join("2026-12-23 08.00");
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+        a.bench.keeping.after_save.push(Box::new(|_| {}));
+    });
+    let ends = |app: &mut TimegrapherApp| app.take_refusal(&take, false).map(|r| r.ends);
+    assert_eq!(ends(&mut app), Some(true));
+    app.tend_hidden_benches();
+    assert_eq!(ends(&mut app), None);
+}
+
+/// A save that fails stays said: the move waiting for it is off, and the
+/// take stays where it is (#3663).
+#[test]
+fn a_failed_save_calls_off_the_move_waiting_for_it() {
+    let mut app = two_benches();
+    let take = std::env::temp_dir().join("Takes").join("2026-12-23 09.00");
+    let failed = "Saving the recording failed: No space left";
+    for (dest, waits) in [
+        (take.join("other"), false),
+        (take.with_extension("2"), true),
+    ] {
+        app.watches_view.move_waiting = Some((take.clone(), String::new()));
+        app.with_bench(1, |a| {
+            a.save_failed(Streamed::No, &dest, "No space left".into())
+        });
+        assert_eq!(app.watches_view.move_waiting.is_some(), waits);
+        assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some(failed));
+    }
+}
+
+/// A take moved while its station, on show or not, holds what the take
+/// lacks keeps it: sound a failed save left out, or a mask and a position
+/// changed since. It takes its new watch's settings, though the take's own
+/// file couldn't be given them (a full disk), and Save Again writes them all
+/// into the take where it is now (#3669, Walter 299).
+#[test]
+fn a_move_keeps_what_its_station_has_not_saved() {
+    let ways = [(true, false), (true, true), (false, false), (false, true)];
+    for (station, (sound, damaged)) in [0, 1].into_iter().flat_map(|s| ways.map(|w| (s, w))) {
+        let what = format!("station {station}, sound {sound}, damaged {damaged}");
+        let b = base(&format!("left-out-{station}-{sound}-{damaged}"));
+        let (root, reverso) = daytona_and_reverso(&b);
+        let mut app = two_benches();
+        app.use_library(Some(root.clone()));
+        let tx = listening(&mut app, station, &b);
+        let daytona = root.join("Daytona").join(library::TAKES);
+        send_watch(&tx, 28_800, 6.0);
+        let take = app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.bench.take.watch = "Daytona".into();
+            a.save_into(&daytona);
+            a.wait_for_save();
+            a.bench.session.saved_to().unwrap().to_path_buf()
+        });
+        let take = take.unwrap();
+        if sound {
+            send_watch(&tx, 28_800, 9.0);
+        }
+        let mask = vec![(1.0, 2.5)];
+        let left = app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.stop();
+            if sound {
+                a.save_failed(Streamed::No, &take, "No space left".into());
+            } else {
+                a.change_position(Position::from_name("CU").unwrap());
+                a.put_masked(mask.clone());
+            }
+            // Only the move may start it again.
+            a.bench.results.bg.stop_read = None;
+            a.unsaved_s()
+        });
+        assert_eq!(left.unwrap() > 8.0, sound, "{what}: {left:?}");
+        let bytes = |take: &Path| -> u64 {
+            (std::fs::read_dir(take).unwrap().flatten())
+                .filter(|e| e.file_name().to_string_lossy().starts_with("audio-"))
+                .map(|e| e.metadata().unwrap().len())
+                .sum()
+        };
+        let was = bytes(&take);
+        // The take can't be filed, as on a disk with no room (Walter 299).
+        let damage = |take: &Path| {
+            if damaged {
+                std::fs::write(take.join(MANIFEST), "[not").unwrap();
+            }
+        };
+        damage(&take);
+        app.move_take(&take, &reverso);
+        let to = takes_of(&root, "Reverso");
+        assert_eq!(to.len(), 1, "{what}: {:?}", app.message);
+        assert_eq!(
+            app.message.as_ref().unwrap().1,
+            damaged,
+            "{:?}",
+            app.message
+        );
+        app.with_bench(station, |a| {
+            assert_eq!(Some(a.unsaved_s()), left, "{what}");
+            assert_eq!(a.bench.session.saved_to(), Some(to[0].as_path()));
+            assert_eq!(a.bench.take.lift_deg, 44.0, "{what}");
+            assert_eq!(a.bench.take.bph, Some(28_800), "{what}");
+            // Its sound is read with them, and the file it would be offered
+            // back from after a crash has them too.
+            assert!(a.bench.results.bg.stop_read.is_some(), "{what}");
+            let kept = a.bench.session.recorder.as_ref().unwrap().dir();
+            let kept = std::fs::read_to_string(kept.join("session.json")).unwrap();
+            let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+            assert_eq!(kept["bph"], 28_800, "{what}: {kept}");
+            if !sound {
+                assert_eq!(a.bench.take.masked, mask, "{what}");
+                assert_eq!(a.position_code(), "CU", "{what}");
+                assert!(a.metadata_unsaved(), "{what}: still says so");
+            }
+            a.save_again();
+            a.wait_for_save();
+            assert_eq!(a.unsaved_s(), 0.0, "{what}: {:?}", a.message);
+            assert!(!a.metadata_unsaved(), "{what}");
+        });
+        assert_eq!(filed(&to[0]), as_reverso(44.0), "{what}");
+        if sound {
+            // 6 s of the 15 before, as WAV; whole, it is FLAC, about two
+            // thirds of that a second.
+            assert!(2 * bytes(&to[0]) > 3 * was, "{} of {was}", bytes(&to[0]));
+        } else {
+            let toml = std::fs::read_to_string(to[0].join(MANIFEST)).unwrap();
+            assert!(toml.contains("CU") && toml.contains("2.5"), "{toml}");
+        }
+        assert_eq!(takes_of(&root, "Daytona"), [] as [PathBuf; 0]);
+        let _ = std::fs::remove_dir_all(&b);
+    }
+}
+
+/// After such a move the take ends with its new watch's settings however
+/// it goes on: listened to again and stopped, listened to again and quit,
+/// quit while it is being saved, moved with nothing unsaved but its file
+/// not written, moved to a watch with the lift angle it assumed (Vernon
+/// 411), or with a lift angle corrected by hand, which stands (Felix 89 on
+/// #3669).
+#[test]
+fn a_moved_take_keeps_its_new_settings_however_it_goes_on() {
+    for (station, how) in [
+        (0, "stop"),
+        (1, "stop"),
+        (0, "quit"),
+        (1, "saving"),
+        (0, "damaged"),
+        (0, "same lift"),
+        (0, "edit"),
+    ] {
+        let what = format!("station {station}, {how}");
+        let b = base(&format!("goes-on-{station}-{how}"));
+        let (root, reverso) = daytona_and_reverso(&b);
+        if how == "same lift" {
+            let mut lib = library::Library::open(&root).unwrap();
+            let mut w = lib.find("Reverso").unwrap().watch.clone();
+            w.lift = Some(52.0);
+            lib.update(&w).unwrap();
+        }
+        let mut app = two_benches();
+        app.use_library(Some(root.clone()));
+        let tx = listening(&mut app, station, &b);
+        send_watch(&tx, 28_800, 6.0);
+        let take = app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.bench.take.watch = "Daytona".into();
+            a.save_into(&root.join("Daytona").join(library::TAKES));
+            a.wait_for_save();
+            a.bench.session.saved_to().unwrap().to_path_buf()
+        });
+        let take = take.unwrap();
+        assert!(!filed(&take).3, "{what}: a lift angle assumed");
+        if how != "damaged" {
+            send_watch(&tx, 28_800, 3.0);
+        }
+        app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.stop();
+            if how == "damaged" {
+                assert_eq!(a.unsaved_s(), 0.0, "{what}");
+                std::fs::write(take.join(MANIFEST), "[not").unwrap();
+            } else {
+                a.save_failed(Streamed::No, &take, "No space left".into());
+            }
+        });
+        app.move_take(&take, &reverso);
+        let to = takes_of(&root, "Reverso").remove(0);
+        app.with_bench(station, |a| {
+            let written = |a: &mut TimegrapherApp| {
+                a.wait_for_save();
+                a.run_after_save();
+                a.wait_for_save();
+            };
+            if how == "saving" {
+                a.save_again();
+                return a.bench_exit(false);
+            } else if how == "edit" {
+                a.set_lift(48.0);
+            } else if how != "same lift" {
+                let (capture, tx) = quiet_input(&b);
+                a.bench.recording.capture = Some(capture);
+                a.bench.recording.opened_at = Instant::now();
+                a.bench.session.listen();
+                send_watch(&tx, 28_800, 3.0);
+                while a.poll_for(Duration::from_secs(5)) > 0 {}
+                if how == "quit" {
+                    return a.bench_exit(false);
+                }
+                a.save_again_as(Streamed::Yes);
+                written(a);
+                a.stop();
+            }
+            a.save_again();
+            written(a);
+            assert_eq!(a.unsaved_s(), 0.0, "{what}: {:?}", a.message);
+        });
+        let lift = match how {
+            "edit" => 48.0,
+            "same lift" => 52.0,
+            _ => 44.0,
+        };
+        assert_eq!(filed(&to), as_reverso(lift), "{what}");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+}
+
+/// Masks painted on an opened take and not saved yet stay when it is
+/// moved, and it is read with its new watch's settings (#3669).
+#[test]
+fn a_move_keeps_the_masks_painted_on_an_opened_take() {
+    let b = base("painted");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let take = root.join("Daytona").join(library::TAKES).join("2026-12-23");
+    drop(super::tests::opened_recording(&take, "audio-001.wav", 12.0));
+    std::fs::write(
+        take.join(MANIFEST),
+        "watch = \"Daytona\"\nlift = 52.0\n\n[[recording]]\nfile = \"audio-001.wav\"\nposition = \"DU\"\n",
+    )
+    .unwrap();
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let read = |app: &mut TimegrapherApp| {
+        let began = Instant::now();
+        while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    app.open_recording(&take, false);
+    read(&mut app);
+    let mask = vec![(2.0, 4.0)];
+    app.set_masked(mask.clone());
+    assert!(app.marks_unsaved(), "{:?}", app.message);
+    app.move_take(&take, &reverso);
+    assert_eq!(takes_of(&root, "Reverso").len(), 1, "{:?}", app.message);
+    assert!(app.bench.recording.batch.is_some(), "read again");
+    read(&mut app);
+    assert_eq!(app.bench.take.masked, mask);
+    assert!(app.marks_unsaved(), "still to save");
+    assert_eq!(app.bench.take.lift_deg, 44.0);
     let _ = std::fs::remove_dir_all(&b);
 }

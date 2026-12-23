@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::*;
 use crate::session::Position;
@@ -373,6 +374,20 @@ fn finish_refuses_limits_it_cant_keep_and_keeps_nothing() {
         e.starts_with("Rotation: the limits leave 5° of the turn."),
         "{e}"
     );
+    // Over a full turn is said so, never a negative angle left, and a gap
+    // just short of the least never reads as enough (#3108).
+    for (rotation, words) in [
+        ([-400.0, 30.0], "span 430°, more than a full turn"),
+        ([-170.0, 200.0], "span 370°, more than a full turn"),
+        ([-163.8, 186.3], "leave 9.9° of the turn"),
+        ([-163.8, 186.24], "leave 9.9° of the turn"),
+    ] {
+        let e = reach(&StandLimits { rotation, ..ROOMY }, PositionNames::Crown).unwrap_err();
+        assert_eq!(
+            e,
+            format!("Rotation: the limits {words}. Leave at least 10° the stand never enters.")
+        );
+    }
     assert_eq!(kept(&p).rotation.limits_deg, None);
     // A servo standing outside limits typed now is refused too.
     s.jog(Role::Rotation, 15.0).unwrap();
@@ -639,14 +654,11 @@ fn a_stand_outside_its_limits_is_asked_back() {
 }
 
 #[test]
-fn a_recentred_servo_keeps_its_taught_counts_where_they_were() {
+fn a_recentred_servo_keeps_its_zero_where_it_was() {
     let mut s = StandSettings::new(key(), HIGH, LOW);
     s.rotation.zero = Some(4000);
-    s.teach(Position::H3, [-1000, 90]);
     s.shift(HIGH, 200);
     assert_eq!(s.rotation.zero, Some(104));
-    // Counted from the zero, which moved with the counts (Norm 192).
-    assert_eq!(s.taught[0].at(), [-1000, 90]);
     s.shift(9, 50);
     assert_eq!(s.rotation.zero, Some(104), "another servo changes nothing");
 }
@@ -678,10 +690,7 @@ fn try_its_poses_turn_then_tilt_then_come_back() {
         try_words(2, PositionNames::HourDown),
         "Coming back to 6 Down…"
     );
-    assert_eq!(
-        try_words(0, PositionNames::HourUp),
-        "Turning to 10H30 at the top…"
-    );
+    assert_eq!(try_words(0, PositionNames::HourUp), "Turning to 10:30 Up…");
 }
 
 /// A bus that answers until `left` more packets have been sent, then
@@ -708,6 +717,9 @@ impl ByteStream for Failing {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
     }
 }
 
@@ -1252,4 +1264,137 @@ fn match_stopped_keeps_where_it_was_matched() {
     assert_eq!(shaft(&bus), matched_at, "back where it was matched");
     let [r, t] = s.angles().unwrap();
     assert!(r.abs() < 0.1 && t.abs() < 0.1, "{r}, {t}");
+}
+
+/// A bus that sets the E-STOP as the packet after `left` more goes out,
+/// and with `lost`, loses every answer while the E-STOP is on.
+struct Stopping {
+    bus: SharedSim,
+    left: Arc<AtomicUsize>,
+    lost: bool,
+    e_stop: Arc<AtomicBool>,
+}
+
+impl ByteStream for Stopping {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        match self.left.load(Ordering::Relaxed) {
+            0 => self.e_stop.store(true, Ordering::Relaxed),
+            usize::MAX => {}
+            left => self.left.store(left - 1, Ordering::Relaxed),
+        }
+        self.bus.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if self.lost && self.e_stop.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.bus.read_exact(buf)
+    }
+    fn set_reply_wait(&mut self, wait: std::time::Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.bus.clear_input()
+    }
+}
+
+/// A stand set up before, at 3 Down, whose next Match is stopped after
+/// `after` packets ([`Stopping`]). Gives the Set Up it was pressed in, the
+/// E-STOP lifted again, and whether Match failed.
+fn match_cut_short(after: usize, lost: bool, store: &std::path::Path) -> (SetUp, bool) {
+    let (bus, mut s) = matched([2048, 300], store);
+    s.finish(StandLimits::REFERENCE, PositionNames::Crown)
+        .unwrap();
+    let three = Target::Position(Position::H9.code());
+    s.bench.move_to(three, Some(HIGH)).unwrap();
+    let e_stop = Arc::new(AtomicBool::new(false));
+    let left = Arc::new(AtomicUsize::new(after));
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let stream = Stopping {
+        bus,
+        left: Arc::clone(&left),
+        lost,
+        e_stop: Arc::clone(&e_stop),
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(stream)), store);
+    let mut s = SetUp::on(bench, id(), store.to_path_buf());
+    s.stop_on(Arc::clone(&e_stop));
+    let failed = s.matched().is_err();
+    left.store(usize::MAX, Ordering::Relaxed);
+    e_stop.store(false, Ordering::Relaxed);
+    (s, failed)
+}
+
+/// Match stopped at each packet in turn, then Set Up closed: the stand
+/// either makes every turn a plan can ask for, or isn't set up until it is
+/// matched again, so no plan starts on it and ends at 180° (#3571).
+#[test]
+fn a_stand_ready_after_a_stopped_match_refuses_no_turn() {
+    let (mut ready, mut not) = (0, 0);
+    for after in 0..120 {
+        let p = scratch(&format!("match-cut-{after}"));
+        let (mut s, failed) = match_cut_short(after, false, &p);
+        if !kept(&p).set_up() {
+            not += 1;
+            s.matched().unwrap();
+            assert!(kept(&p).set_up(), "matched again, after {after}");
+        } else if failed {
+            ready += 1;
+        }
+        for deg in [-90.0, 90.0, 180.0, 0.0] {
+            let to = Target::Angles {
+                tilt_deg: Some(0.0),
+                rotation_deg: Some(deg),
+            };
+            let turned = s.bench.move_to(to, Some(HIGH));
+            assert!(turned.is_ok(), "after {after}, to {deg}°: {turned:?}");
+        }
+    }
+    assert!(ready > 0 && not > 0, "{ready} ready, {not} not");
+}
+
+/// The E-STOP on and an answer lost at the same packet of Match: a zero
+/// may be forgotten, and the next Match works all the same (#3571).
+#[test]
+fn match_after_a_stop_that_lost_an_answer_works() {
+    let mut forgotten = 0;
+    for after in 0..120 {
+        let p = scratch(&format!("match-lost-{after}"));
+        let (mut s, failed) = match_cut_short(after, true, &p);
+        let k = kept(&p);
+        if failed && k.rotation.zero.and(k.tilt.zero).is_none() {
+            forgotten += 1;
+        }
+        let again = s.matched();
+        assert!(again.is_ok(), "after {after}: {again:?}");
+    }
+    assert!(forgotten > 0, "some runs forget a zero");
+}
+
+/// A stand found past its seam stays so through a jog, the long way round
+/// among them, until Match, where the person sees its lead (Norm 262 on
+/// #3659).
+#[test]
+fn only_match_makes_a_stand_past_its_seam_known_again() {
+    let p = scratch("past-seam");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    let zero = i32::from(kept(&p).rotation.zero.unwrap());
+    let at = |deg: f64| (zero + counts_of(deg).round() as i32).rem_euclid(4096) as u16;
+    assert!(bus.bus().turn_by_hand(HIGH, at(180.0)));
+    assert!(s.bench.controller().read_known(HIGH).is_ok());
+    assert!(bus.bus().turn_by_hand(HIGH, at(-162.0)));
+    assert!(s.bench.controller().read_known(HIGH).is_err());
+    for _ in 0..11 {
+        assert_eq!(s.jog(Role::Rotation, 15.0), Ok(true));
+        assert!(s.bench.controller().past(&[LOW, HIGH]));
+    }
+    s.bench.controller().recentre_here(HIGH).unwrap();
+    assert!(s.bench.controller().read_known(HIGH).is_err(), "recentred");
+    s.matched().unwrap();
+    assert!(!s.bench.controller().past(&[LOW, HIGH]));
 }

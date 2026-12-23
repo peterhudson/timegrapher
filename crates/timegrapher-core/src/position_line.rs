@@ -454,7 +454,7 @@ pub fn pm_bar(kind: SeriesKind, lane: &Lane) -> Option<[f64; 2]> {
 pub struct StateLines {
     pub wind_h: Option<f64>,
     /// The state's heading: "Full wind", "24 h after winding", "Wind not
-    /// given" ([`crate::reading_text::wind_state_title`]).
+    /// given", or the cycled run it is over ([`StateIndices::words`]).
     pub name: String,
     pub rate: PositionLine,
     pub amplitude: PositionLine,
@@ -509,26 +509,24 @@ pub fn state_lines_over(states: &[StateIndices], every: &[StateIndices]) -> Vec<
     state_lines_listed(states, every, None)
 }
 
-/// [`state_lines_over`] with the last state a test of `list`, its
-/// averages its table's ([`average_lines`]).
-fn state_lines_listed(
+/// [`state_lines_over`] with each state a test of `list`, its averages
+/// its table's ([`average_lines`]).
+pub(crate) fn state_lines_listed(
     states: &[StateIndices],
     every: &[StateIndices],
     list: Option<&[Stop]>,
 ) -> Vec<StateLines> {
     let full = every.first().filter(|s| s.wind_h == Some(0.0));
-    let last = states.len().saturating_sub(1);
     states
         .iter()
         .zip(every)
         .enumerate()
         .map(|(i, (s, e))| {
             let earlier = full.filter(|_| i > 0 && s.wind_h.is_some_and(|h| h > 0.0));
-            let list = list.filter(|_| i == last);
             let line = |kind| position_line_listed(s, e, earlier, kind, list);
             StateLines {
                 wind_h: s.wind_h,
-                name: crate::reading_text::wind_state_title(s.wind_h),
+                name: crate::reading_text::capitalised(&s.words()),
                 rate: line(SeriesKind::Rate),
                 amplitude: line(SeriesKind::Amplitude),
                 beat_error: line(SeriesKind::BeatError),

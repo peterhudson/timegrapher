@@ -28,6 +28,23 @@ pub(super) struct KeptSound {
     /// in the take it was recording into alone (#2040), and that take has
     /// since been moved or deleted. `duration_s` is then not given.
     pub(super) partial: bool,
+    /// The input it was heard on, its endpoint id, where its session.json
+    /// gives one: the station's microphone (#3453).
+    pub(super) device_id: Option<String>,
+}
+
+/// What an earlier run of the app left behind, which the status bar offers
+/// on every station's tab (#3685).
+#[derive(Default)]
+pub(super) struct LastRun {
+    /// A crash record from an earlier run not yet looked at, and whether
+    /// its text is showing.
+    pub(super) crash: Option<PathBuf>,
+    pub(super) crash_shown: bool,
+    /// Sound kept from earlier sessions, offered back one at a time.
+    pub(super) kept: Vec<KeptSound>,
+    /// The kept sound Delete… is asking about.
+    pub(super) kept_delete_ask: Option<PathBuf>,
 }
 
 impl KeptSound {
@@ -92,6 +109,46 @@ pub(super) const HOURS_GONE: &str =
     "Its earlier part was kept only in its take, and the take no longer holds it.";
 
 impl TimegrapherApp {
+    /// The station the unsaved take `k` was recorded on, by its
+    /// microphone, while a station still has it.
+    fn kept_station(&self, k: &KeptSound) -> Option<usize> {
+        (self.stations.iter()).position(|s| s.mic.is_some() && s.mic == k.device_id)
+    }
+
+    /// Open the first unsaved take, `k`, from `path` (its take, or its own
+    /// sound) on the tab of the station that recorded it, else on the
+    /// bench on show (#3532). A station that listens, or has a test set
+    /// up, is left at it.
+    pub(super) fn open_kept(&mut self, k: &KeptSound, path: &Path) {
+        self.last_run.kept.remove(0);
+        let own = self.kept_station(k);
+        if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
+            self.show_station(s);
+        }
+        self.bench.recording.input = Input::File;
+        self.bench.recording.file_path = path.display().to_string();
+        self.open_recording(path, true);
+    }
+
+    /// What leads the notice of the unsaved take `k`: how many are left to
+    /// look at, with more than one, and the station it was recorded on,
+    /// by its microphone, with several stations (#3453).
+    pub(super) fn kept_lead(&self, k: &KeptSound) -> String {
+        let left = self.last_run.kept.len();
+        let station = (self.stations.len() > 1)
+            .then(|| self.kept_station(k))
+            .flatten()
+            .map(|i| self.station_title(i));
+        match (left > 1, station) {
+            (false, None) => String::new(),
+            (false, Some(s)) => format!("This take was recorded on {s}. "),
+            (true, None) => format!("{left} unsaved takes were found. "),
+            (true, Some(s)) => {
+                format!("{left} unsaved takes were found. This one was recorded on {s}. ")
+            }
+        }
+    }
+
     /// Let go of the session's own copy of each hour its take holds
     /// whole, once that copy is kept as FLAC (#2040): listening does it as
     /// it writes, this does it after a Stop.
@@ -305,6 +362,9 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 streamed_to,
                 parts,
                 partial,
+                device_id: (about.as_ref())
+                    .and_then(|a| a["device_id"].as_str())
+                    .map(str::to_string),
                 dir,
             })
         })

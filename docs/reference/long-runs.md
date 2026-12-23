@@ -164,7 +164,9 @@ milliseconds or nanoseconds, told apart by size), and the audio column's
 unit is whichever of seconds, frames or bytes makes it advance one second
 per second. Only the slope matters, so a constant offset in the audio
 count (a WAV header, a pipe buffer) does no harm. An entry every minute is plenty. Entries more than five
-robust SDs off the fit (a timestamp taken late) are dropped. Runs over
+robust SDs off the fit (a timestamp taken late) are dropped, unless they
+are more than a quarter of the log: its times then fall in groups, and all
+are kept, so the standard error is the whole log's. Runs over
 four hours are mapped with a local straight-line fit every ten minutes
 over two hours, which follows the crystal's drift with temperature.
 
@@ -175,8 +177,9 @@ leaves in. A log every minute for half an hour measures to about 13 ppm. A
 log of a minute or two can't: its entries carry tens of ms
 of jitter each, so six entries over 42 s put a card's error at 63 ± 276
 ppm, and applying that would move the rate by 5.5 s/d on noise. Such a log
-still places its breaks, but the rates stay on the sound card's clock,
-and the fit's `withheld` says what was measured and why (`few_entries`
+still places its breaks, but the rates are corrected by the card's error
+given or stored, as without a log (below), or stay on the sound card's
+clock when there is none; the fit's `withheld` says what was measured and why (`few_entries`
 or `unsure`).
 
 When the recording has USB lines (see
@@ -186,7 +189,7 @@ against the computer's USB clock to about 0.1 ppm. The log then only
 places its breaks, the report names both, and `withheld` gives what the
 log measured with `reason` `usb_lines`.
 
-Without a log, `long` uses the card's error stored with `timegrapher
+Without a log, or with one that corrects nothing, `long` uses the card's error stored with `timegrapher
 clock` (see [agent-interface.md](agent-interface.md#clock)): the one for
 `--device NAME`, else the one for the input the recording's sidecar or
 `session.json` names. `--card-ppm N` gives the error directly, ppm fast (negative: slow). A stored

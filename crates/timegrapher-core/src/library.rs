@@ -66,7 +66,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// ([`Clocks::Later`]) is listed as such (#2413). 7: a take gained its
 /// note, `notes` (#2222). 8: a take gained its Test Plan run, `plan_run`
 /// (#3062). 9: a take gained its stand's notes, `stand_notes` (#3053).
-const CACHE_FORMAT: u32 = 9;
+/// 10: a take a stand turned lists every position it measured, and gained
+/// `by_position` (#3593).
+const CACHE_FORMAT: u32 = 10;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -108,6 +110,31 @@ pub fn default_location() -> Option<PathBuf> {
     };
     home.filter(|h| !h.is_empty())
         .map(|h| PathBuf::from(h).join(DEFAULT_NAME))
+}
+
+/// `path` as the library at `root` names it, when it is in it by another
+/// name (through a link, with `..`, or from the folder worked in), so a
+/// take is known for the one it is.
+pub fn named_in(root: &Path, path: &Path) -> PathBuf {
+    let plain = |p: &Path| !(p.components()).any(|c| c == std::path::Component::ParentDir);
+    if path.starts_with(root) && plain(path) {
+        return path.to_path_buf();
+    }
+    let real = |p: &Path| fs::canonicalize(p).ok();
+    let inside = real(path).zip(real(root)).and_then(|(p, real_root)| {
+        let inside = p.strip_prefix(&real_root).ok()?;
+        Some(root.join(inside))
+    });
+    inside.unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Have a report made without the app know the names of the watches in the
+/// library at `root`, to take them out ([`crate::redact::know_watch`],
+/// which [`Watch::read`] tells): only their own files are read.
+pub fn know_watches(root: &Path) {
+    for dir in folders(root, true) {
+        let _ = Watch::read(&dir);
+    }
 }
 
 /// `library.toml`.
@@ -367,10 +394,12 @@ impl Watch {
         if w.name.trim().is_empty() {
             return Err(format!("{}: the watch has no name", p.display()));
         }
+        crate::redact::know_watch(&w.name);
         Ok(w)
     }
 
     fn write(&self, dir: &Path) -> Result<(), String> {
+        crate::redact::know_watch(&self.name);
         let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         write_atomic(&dir.join(WATCH_FILE), text.as_bytes())
     }
@@ -666,8 +695,14 @@ pub struct Take {
     /// From `session.json`, else the length of the sound its files'
     /// headers give ([`sound_length`], #1272).
     pub duration_s: Option<f64>,
-    /// The positions `session.toml` names, in order, each once.
+    /// The positions `session.toml` names, in order, each once; for a take
+    /// read a position at a time (`by_position`), those its run measured.
     pub positions: Vec<String>,
+    /// Whether a stand turned the watch through positions during the take,
+    /// so that it has no one reading: `session` gives each position's
+    /// ([`crate::take::cycled_run`], #3593).
+    #[serde(default)]
+    pub by_position: bool,
     pub at_end: Option<AtEnd>,
     /// For a Power Reserve Test's take, its run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -811,6 +846,37 @@ pub fn figure_texts(
 /// keeps the test's results ([`POSITIONS_TEST_FILE`]) beside its sound.
 pub fn is_positions_test(take_dir: &Path) -> bool {
     take_dir.join(POSITIONS_TEST_FILE).is_file()
+}
+
+/// The positions the Positions Test kept in `take_dir` was of
+/// ([`crate::stop::table::kept_list`]); `None` for a take that isn't one.
+/// A results file that can't be read is an error, as a Power Reserve
+/// Test's is: which positions the test was of isn't known.
+pub fn positions_test_list(take_dir: &Path) -> Result<Option<Vec<Position>>, String> {
+    #[derive(serde::Deserialize)]
+    struct Kept {
+        #[serde(default)]
+        positions: Vec<Row>,
+        // Absent for the six or ten; a later build's stop reads as absent.
+        #[serde(default)]
+        stops: serde_json::Value,
+    }
+    #[derive(serde::Deserialize)]
+    struct Row {
+        position: String,
+    }
+    if !is_positions_test(take_dir) {
+        return Ok(None);
+    }
+    let path = take_dir.join(POSITIONS_TEST_FILE);
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let text = fs::read_to_string(&path).map_err(|e| failed(&e))?;
+    let kept: Kept = serde_json::from_str(&text).map_err(|e| failed(&e))?;
+    let stops: Vec<crate::stop::Stop> = serde_json::from_value(kept.stops).unwrap_or_default();
+    let read = kept.positions.iter().map(|r| Position::parse(&r.position));
+    let read: Vec<Position> = read.flatten().collect();
+    Ok((!stops.is_empty() || !read.is_empty())
+        .then(|| crate::stop::table::kept_list(&stops, &read)))
 }
 
 /// The guided test a take was made by, known by the file it keeps beside
@@ -1330,6 +1396,53 @@ impl Library {
         Ok(())
     }
 
+    /// Follow the user's calibre `was`, renamed `now` or, with none,
+    /// deleted, in the file of every watch of it (#3556). Renamed, it stays
+    /// their calibre. Deleted, they have no calibre, and keep as their own
+    /// the lift angle and beat rate it last gave. Each file is read again
+    /// first, so nothing else in it changes. Gives each watch that couldn't
+    /// be written, by name, and why; the others are still done.
+    pub fn follow_calibre(
+        &mut self,
+        was: &crate::calibre_store::CustomCalibre,
+        now: Option<&str>,
+    ) -> Vec<(String, String)> {
+        let of = |w: &Watch| w.calibre.as_deref().is_some_and(|c| was.is_called(c));
+        let dirs: Vec<(String, PathBuf)> = (self.watches.iter())
+            .filter(|e| of(&e.watch))
+            .map(|e| (e.watch.name.clone(), e.dir.clone()))
+            .collect();
+        if dirs.is_empty() {
+            return Vec::new();
+        }
+        if let Err(e) = self.writable() {
+            return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
+        }
+        let entry = crate::calibre_store::Entry::Custom(was);
+        let gave = FromCalibre {
+            lift: entry.lift_angle_deg(),
+            bph: entry.bph(),
+        };
+        let mut failed = Vec::new();
+        for (name, dir) in dirs {
+            let done = Watch::read(&dir).and_then(|mut w| {
+                if !of(&w) {
+                    return Ok(());
+                }
+                if now.is_none() {
+                    w.hold_calibre(gave);
+                }
+                w.calibre = now.map(str::to_string);
+                w.write(&dir)
+            });
+            if let Err(e) = done {
+                failed.push((name, e));
+            }
+        }
+        self.scan();
+        failed
+    }
+
     /// The watch whose `takes/` holds the take folder `take`. A path that
     /// isn't plain ([`plain`]) is no take: `<watch>/takes/..` has
     /// `takes/` for its parent but is the watch's own folder (Felix on
@@ -1348,6 +1461,15 @@ impl Library {
             && self
                 .unsorted_dir()
                 .is_ok_and(|d| take.parent() == Some(d.as_path()))
+    }
+
+    /// The watch `path` is a take of, or a file in one (Unsorted, whose id
+    /// is empty, for one there); none for a recording outside.
+    pub fn owner_of(&self, path: &Path) -> Option<&WatchEntry> {
+        path.ancestors().take(2).find_map(|p| {
+            let unsorted = || self.is_unsorted(p).then_some(&self.unsorted);
+            self.watch_of(p).or_else(unsorted)
+        })
     }
 
     /// `take`'s watch (Unsorted for one there), where this copy of the app
@@ -1374,32 +1496,6 @@ impl Library {
         Ok(())
     }
 
-    /// Rename a take's folder to `name` (cleaned for every system, as a
-    /// watch's is). Returns the folder.
-    pub fn rename_take(&mut self, take: &Path, name: &str) -> Result<PathBuf, String> {
-        self.take_to_change(take)?;
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("A take needs a name".into());
-        }
-        let to = take.with_file_name(folder_name(name));
-        if to == take {
-            return Ok(to);
-        }
-        // Another take of that name; a change of case alone renames.
-        if fs::symlink_metadata(&to).is_ok()
-            && !file_name(&to).eq_ignore_ascii_case(&file_name(take))
-        {
-            return Err(format!(
-                "There is already a take called \"{}\"",
-                file_name(&to)
-            ));
-        }
-        fs::rename(take, &to).map_err(|e| format!("Renaming {}: {e}", take.display()))?;
-        self.scan();
-        Ok(to)
-    }
-
     /// Move a take into another watch (by its id), keeping its name, or
     /// with a number added where that watch has a take of that name. A
     /// take in Unsorted is filed under a watch this way.
@@ -1411,6 +1507,18 @@ impl Library {
             .find(|w| w.watch.id == watch_id)
             .ok_or("That watch is no longer in your watches")?;
         let takes = to_watch.dir.join(TAKES);
+        self.move_into(take, takes)
+    }
+
+    /// Move a take back to Unsorted Takes (#3506). Returns the folder; its
+    /// session file still names the watch until [`unname_take`].
+    pub fn unfile_take(&mut self, take: &Path) -> Result<PathBuf, String> {
+        self.take_to_change(take)?;
+        let takes = self.unsorted_dir()?;
+        self.move_into(take, takes)
+    }
+
+    fn move_into(&mut self, take: &Path, takes: PathBuf) -> Result<PathBuf, String> {
         if take.parent() == Some(takes.as_path()) {
             return Ok(take.to_path_buf());
         }
@@ -1530,13 +1638,8 @@ impl Library {
     /// deleted. On an error the take is as it was, and so is `kept`, unless
     /// the take couldn't be moved back either: then the error names the
     /// hidden folder its sound is in (#1890).
-    pub fn replace_take(&mut self, take: &Path, kept: &Path) -> Result<Option<String>, String> {
-        self.replace_take_with(take, kept, &SWAP_ON_DISK)
-    }
-
-    /// [`Library::replace_take`] with `steps`, so a test can make any one
-    /// of its moves or deletes fail (#1890).
-    pub(crate) fn replace_take_with(
+    /// `steps` are the disk's, but a test's, which makes any one fail.
+    fn replace_take(
         &mut self,
         take: &Path,
         kept: &Path,
@@ -1603,14 +1706,14 @@ impl Library {
         self.put_kept_with(take, kept, &SWAP_ON_DISK)
     }
 
-    /// [`Library::put_kept`] with `steps` ([`Library::replace_take_with`]).
+    /// [`Library::put_kept`] with `steps` ([`Library::replace_take`]).
     pub(crate) fn put_kept_with(
         &mut self,
         take: &Path,
         kept: &Path,
         steps: &SwapSteps,
     ) -> Result<Option<String>, String> {
-        let placed = self.replace_take_with(take, kept, steps);
+        let placed = self.replace_take(take, kept, steps);
         let sound_aside = !take.is_dir() && aside_of(take).exists();
         if placed.is_err() && kept == crate::analysis_take::kept_beside(take) && !sound_aside {
             let _ = fs::remove_dir_all(kept);
@@ -2275,6 +2378,29 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
     read_take_with(dir, bytes, Clocks::Now).map(|(t, _)| t)
 }
 
+/// The positions of the take whose session file is `m` and whose Power
+/// Reserve results are `run`, each once, and whether it is read a position
+/// at a time ([`Take::by_position`]).
+fn positions_of(
+    m: Option<&Manifest>,
+    run: Option<&crate::power_reserve::Results>,
+) -> (Vec<String>, bool) {
+    if let Some(over) = m.zip(run).and_then(|(m, r)| take::positions_measured(m, r)) {
+        return (over, true);
+    }
+    let mut positions: Vec<String> = Vec::new();
+    // A position left at once, unread, is not one of the take's (#1980).
+    let read = m
+        .into_iter()
+        .flat_map(|m| m.recordings.iter().filter(|r| !take::listed_unread(r, m)));
+    for p in read.filter_map(|r| r.position.as_ref()) {
+        if !positions.contains(p) {
+            positions.push(p.clone());
+        }
+    }
+    (positions, false)
+}
+
 /// What a take folder says about itself, and whether its clock was left
 /// for later (`clocks`): it then keeps no corrected end rate.
 fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool), String> {
@@ -2303,18 +2429,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         }),
         None => false,
     };
-    let mut positions: Vec<String> = Vec::new();
-    // A position left at once, unread, is not one of the take's (#1980).
-    let read = manifest
-        .iter()
-        .flat_map(|m| m.recordings.iter().filter(|r| !take::listed_unread(r, m)));
-    for r in read {
-        if let Some(p) = &r.position {
-            if !positions.contains(p) {
-                positions.push(p.clone());
-            }
-        }
-    }
+    let run = fs::read_to_string(dir.join(crate::power_reserve::FILE))
+        .ok()
+        .and_then(|t| crate::power_reserve::Results::from_json(&t).ok());
+    let (positions, by_position) = positions_of(manifest.as_ref(), run.as_ref());
     let at = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_f64);
     // The rate kept is as heard, on the sound card's clock; the take's
     // clock reads it again as reading the take does
@@ -2377,11 +2495,9 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
             })
             .or_else(|| (!audio && !incomplete).then(|| kept_length(dir)).flatten()),
         positions,
+        by_position,
         at_end,
-        power_reserve: fs::read_to_string(dir.join(crate::power_reserve::FILE))
-            .ok()
-            .and_then(|t| crate::power_reserve::Results::from_json(&t).ok())
-            .map(|r| r.summary()),
+        power_reserve: run.map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
@@ -2416,14 +2532,9 @@ pub fn file_take_under(
     user: &crate::calibre_store::UserCalibres,
 ) -> Result<bool, String> {
     let file = take.join(take::MANIFEST);
-    let text = match crate::recorder::read_settled(&file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{}: {e}", file.display())),
+    let Some((text, mut doc)) = session_doc(&file)? else {
+        return Ok(false);
     };
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
     if !w.name.is_empty() {
         doc["watch"] = toml_edit::value(w.name.as_str());
     }
@@ -2436,6 +2547,31 @@ pub fn file_take_under(
         changed |= crate::set_rate::mark_watch_rate(take)?;
     }
     Ok(changed)
+}
+
+/// The take in `take`, moved to Unsorted Takes, names no watch in its
+/// session file (#3506). It keeps the calibre, lift angle and beat rate it
+/// was read with, until it is filed under a watch again.
+pub fn unname_take(take: &Path) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((_, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    match doc.remove("watch") {
+        Some(_) => write_atomic(&file, doc.to_string().as_bytes()),
+        None => Ok(()),
+    }
+}
+
+/// A take's session file, as written and to edit; none where it has none.
+fn session_doc(file: &Path) -> Result<Option<(String, toml_edit::DocumentMut)>, String> {
+    let text = match crate::recorder::read_settled(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let doc = (text.parse()).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    Ok(Some((text, doc)))
 }
 
 /// [`file_take_under`]'s settings: the watch's calibre (with its own

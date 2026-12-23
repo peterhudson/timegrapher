@@ -61,7 +61,7 @@ use new_take::{NewTake, NEW_TAKES};
 mod dialogs;
 mod distributions;
 mod dock;
-mod e_stop;
+pub(crate) mod e_stop;
 mod guided_test;
 mod input_meter;
 mod keeping;
@@ -84,6 +84,7 @@ mod menus;
 mod my_list;
 mod new_take;
 mod no_beat_stop;
+mod not_known;
 mod pane_export;
 mod pane_room;
 mod pane_view;
@@ -103,6 +104,7 @@ mod recording;
 mod reserve_cycle;
 mod result_keys;
 mod results;
+mod results_again;
 mod run_down_view;
 use readouts::caveat_facts;
 mod redraw;
@@ -120,6 +122,7 @@ pub(crate) mod stand_pane;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
+mod stand_watch;
 mod station_card;
 mod stations;
 mod steadiness_panes;
@@ -132,6 +135,7 @@ mod test_plan_pane;
 use take_settings::WatchSetup;
 mod test_body;
 mod test_read;
+mod to_open;
 mod watches_pane;
 mod wind;
 
@@ -366,11 +370,14 @@ fn sheet_field(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut
 }
 
 /// What a question before throwing away unsaved sound is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Confirm {
     NewSession,
     /// A new take of the watch picked, of the kind asked for.
     NewTake(NewTake),
+    /// A new take of the kind asked for on a watch's page (its id), over a
+    /// take not saved: the watch is picked once that is put away.
+    PageTake(NewTake, String),
     /// Another watch, or No Watch (`None`), picked on the Watch line
     /// while a take is on show: the take is put away.
     PickWatch(Option<String>),
@@ -388,6 +395,12 @@ enum Confirm {
         path: PathBuf,
         /// Just Open It's: no watch stays picked once it opens.
         no_watch: bool,
+    },
+    /// Open an ended plan run, kept in the watch folder `dir`, as one
+    /// run-down (#3437).
+    OpenRun {
+        dir: PathBuf,
+        run: Box<timegrapher_core::plan::Run>,
     },
     /// Start Test on the Power Reserve pane: a new take of the watch.
     ReserveStart,
@@ -789,7 +802,8 @@ const SAVE_HINT: &str = "Save the sound of this session so far, with its clock l
      that, Save Again adds the sound since into the same take without asking. Listening \
      carries on, and so does the window: the copy is written in the background, with \
      Saving… in the status bar until it is done, and the take saved before stays as it was \
-     until then. New Session and quitting ask before unsaved sound is thrown away; a quit \
+     until then. New Session and quitting ask before unsaved sound is thrown away, except a \
+     Quick Listen's, which goes without a question; a quit \
      that can't ask (on macOS, Cmd+Q, the app menu or the Dock) keeps it when there is \
      more than 5 s of it, to offer back at the next start.";
 
@@ -1281,20 +1295,12 @@ fn batch_words(frac: f64, known: bool) -> String {
     }
 }
 
-/// Bring the row holding `pane` (its tabs, or the pane itself) down to
-/// `h` points where it is taller, the other rows sharing the rest as they
-/// did; from where the panes were last laid out.
-fn fit_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, false);
-}
-
-/// Bring the row holding `pane` up to `h` points where it is shorter, no
-/// more than half the rows' room, so the rows above keep the larger part.
+/// Bring the row holding `pane` (its tabs, or the pane itself) up to `h`
+/// points where it is shorter, no more than half the rows' room, so the
+/// rows above keep the larger part, the other rows sharing the rest as
+/// they did; from where the panes were last laid out. Never down: other
+/// panes share the row (#3501).
 fn grow_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, true);
-}
-
-fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let Some(id) = tiles.find_pane(&pane) else {
         return;
     };
@@ -1326,17 +1332,8 @@ fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let room = rect.height() - 8.0 * (shown.len() as f32 - 1.0);
     // Grown, never past half the room, nor into another row's least.
     let others_least = MIN_PANE_H * (shown.len() as f32 - 1.0);
-    let h = if grow {
-        h.min(room / 2.0).min(room - others_least)
-    } else {
-        h
-    };
-    let wrong_way = if grow {
-        now.height() >= h
-    } else {
-        now.height() <= h
-    };
-    if l.dir != LinearDir::Vertical || shown.len() < 2 || wrong_way || room <= h {
+    let h = h.min(room / 2.0).min(room - others_least);
+    if l.dir != LinearDir::Vertical || shown.len() < 2 || now.height() >= h {
         return;
     }
     let others: f32 = shown
@@ -1474,6 +1471,15 @@ const MS: Format = Format {
     show: fields::plain,
     parse: fields::parse_number,
 };
+/// A Cycle's hours, with their h, typed as hours or as any length
+/// ("30 min").
+const HOURS: Format = Format {
+    show: show_hours,
+    parse: fields::parse_hours,
+};
+fn show_hours(v: f64) -> String {
+    format!("{} h", fields::hours(v))
+}
 /// An angle in whole or half degrees, with its °.
 const DEGREES: Format = Format {
     show: show_degrees,
@@ -1608,6 +1614,8 @@ pub struct TimegrapherApp {
     /// Report a Problem.
     report: ReportDialog,
     updates: crate::update::Updates,
+    /// What an earlier run left unsaved, and its crash (#3685).
+    last_run: unsaved::LastRun,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1639,6 +1647,8 @@ pub struct TimegrapherApp {
     e_stop: Option<e_stop::EStop>,
     /// Esc pressed this frame, caught before egui read the input.
     esc_pressed: bool,
+    /// Keys held as Esc was pressed, until each is let go (#3649).
+    esc_let_go: std::collections::HashSet<egui::Key>,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
     /// My List: the Positions Test's own stops, and its sheet (#3062).
@@ -1675,6 +1685,9 @@ pub struct TimegrapherApp {
     station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
+    /// The window's close waits for a test plan to be stopped, or goes on
+    /// with it ([`Self::quit_asks_about_plans`]).
+    quit_stops_plan: bool,
     /// Light, dark or following the system, kept for the next start.
     theme: egui::ThemePreference,
 
@@ -1712,6 +1725,10 @@ pub struct TimegrapherApp {
 impl TimegrapherApp {
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
+        // A take in Watches is opened by its name there, however it was given.
+        let library =
+            (saved.as_ref().and_then(|s| s.library.clone())).or_else(library::default_location);
+        let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
         let mut app = Self::with_devices(Vec::new(), file);
         app.bench.recording.devices_listed = false;
         app.cal = calibre_ui::Calibres::open(timegrapher_core::calibre_store::default_path());
@@ -1719,9 +1736,11 @@ impl TimegrapherApp {
             app.apply_settings(s);
         }
         app.at_launch();
-        app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
-        app.bench.keeping.kept = kept_sounds(&scratch_dir());
+        app.last_run.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
+        app.last_run.kept = kept_sounds(&scratch_dir());
         app.read_library();
+        // The take asked for at launch, once its watch is known.
+        app.pick_owner(false);
         app.plans =
             test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
         app.stop_cut_short_plans();
@@ -1768,6 +1787,8 @@ impl TimegrapherApp {
             no_beat_stop_min: self.no_beat_stop_min,
             listen_at_open: self.listen_at_open,
             stand_details_open: self.stands.details_open,
+            stand_details_on_drawing: self.stands.details_on_drawing,
+            stand_read_every: self.stands.read_every,
             mic_set_up: first.mic_set_up,
             setup_declined: first.setup_declined,
             stations,
@@ -1809,6 +1830,8 @@ impl TimegrapherApp {
             no_beat_stop_min,
             listen_at_open,
             stand_details_open,
+            stand_details_on_drawing,
+            stand_read_every,
             mic_set_up,
             setup_declined,
             library,
@@ -1825,6 +1848,8 @@ impl TimegrapherApp {
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.stands.details_open = stand_details_open;
+        self.stands.details_on_drawing = stand_details_on_drawing;
+        self.stands.read_every = stand_read_every;
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
         self.my_list = my_list::MyList::of_kept(my_list);
@@ -1885,7 +1910,7 @@ impl TimegrapherApp {
 
     /// The app with a given device list. Tests pass an empty one: listing
     /// devices from several test threads at once crashes on Windows.
-    fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
+    pub(crate) fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
@@ -1897,6 +1922,7 @@ impl TimegrapherApp {
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
+            last_run: Default::default(),
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -1909,6 +1935,7 @@ impl TimegrapherApp {
             stands: Default::default(),
             e_stop: None,
             esc_pressed: false,
+            esc_let_go: Default::default(),
             plans: Default::default(),
             my_list: Default::default(),
             setup_sheet: false,
@@ -1926,6 +1953,7 @@ impl TimegrapherApp {
             confirm: None,
             station_removing: None,
             may_close: false,
+            quit_stops_plan: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
             agc_on: Vec::new(),
@@ -1962,19 +1990,23 @@ impl TimegrapherApp {
     /// Work the charts out again over the whole session, for a new
     /// averaging time or lift angle.
     fn rebuild_trend(&mut self) {
+        let average_s = self.bench.take.average_s;
         let points = self
-            .bench
-            .recording
-            .live
-            .as_ref()
-            .map_or_else(Vec::new, |l| l.trend(self.bench.take.average_s));
+            .engine_read()
+            .map_or_else(Vec::new, |l| l.trend(average_s));
         self.put_trend(points);
     }
 
     /// The charts from the engine's readings at the averaging time,
-    /// `points`, read here or off the window's thread.
+    /// `points`, read here or off the window's thread. A stopped take's
+    /// come in its saved sound's time, which leaves the pauses out.
     fn put_trend(&mut self, mut points: Vec<TrendPoint>) {
         self.bench.results.strip_points = None;
+        if self.stopped_take().is_some() {
+            for p in &mut points {
+                p.t = self.bench.session.elapsed_of(p.t).unwrap_or(p.t);
+            }
+        }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
         self.bench.results.trend_key = self.trend_now();
@@ -1989,7 +2021,7 @@ impl TimegrapherApp {
     }
 
     /// Live's first chunk read again with the file's template took over (#1327): the charts'
-    /// points are read again and a run being read in the background on the old one dropped.
+    /// points from its sound on are read again and a run being read in the background on the old one dropped.
     /// The strip's anchor moves with every renumbering of the beats (that one, and the sides
     /// named), so the view stays (#2318). A given-up rebuild is logged.
     fn follow_rebuild(&mut self) {
@@ -2001,8 +2033,14 @@ impl TimegrapherApp {
         let now = recording::RebuildSeen::of(live);
         // A template only dropped (the beat lost) leaves the points as they were read.
         if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
-            self.bench.results.bg.trend = None;
-            self.bench.results.trend = live.trend(self.bench.take.average_s);
+            // The points before the sound read again stand, but where the whole run was being read.
+            let from_s = match self.bench.results.bg.trend.take() {
+                Some(_) => 0.0,
+                None => live.past_since().2,
+            };
+            let trend = &mut self.bench.results.trend;
+            trend.retain(|p| p.t < from_s);
+            trend.extend(live.trend_from(from_s, self.bench.take.average_s));
         }
         if let Some(why) = now
             .given_up
@@ -2049,9 +2087,10 @@ impl TimegrapherApp {
     fn reading_over(&self, average: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
         // Stopped inside a settle: the last readings of the position before
-        // the move, rather than nothing.
+        // the move, rather than nothing: up to it, as at it the readings
+        // start again.
         if let Some(at) = self.stopped_in_settle() {
-            return Some(live.reading_at(at, average));
+            return Some(live.reading_at(at.next_down(), average));
         }
         // Nothing is read while the watch settles after a move.
         if self.settling_left().is_some() {
@@ -2069,11 +2108,12 @@ impl TimegrapherApp {
     }
 
     /// The reading at `t` in the session, as the newest is read: none
-    /// while the watch settles. The reading cards show it at the strip's
+    /// while the watch settles, or where an opened test's take says the
+    /// test didn't use it. The reading cards show it at the strip's
     /// newest edge when the strip is moved off the newest beats.
     fn reading_at_time(&self, t: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
-        if self.settle_left_at(t).is_some() {
+        if self.settle_left_at(t).is_some() || self.not_used_at(t).is_some() {
             return None;
         }
         let average = self.bench.take.average_s;
@@ -2204,7 +2244,7 @@ impl TimegrapherApp {
             Pane::Complication => self.complication_tools(ui, title),
             Pane::PowerReserve => self.reserve_toolbar(ui, title),
             Pane::TestPlan => self.plan_tools(ui, title),
-            Pane::Stand => theme::pane_toolbar(ui, title, stand_pane::HELP, |_| {}),
+            Pane::Stand => self.stand_tools(ui, title),
             Pane::Distributions => theme::pane_toolbar(ui, title, &help::HISTOGRAMS, |ui| {
                 steady::series_switches(ui, &mut self.bench.panes_view.dist_series);
                 theme::bar_gap(ui);
@@ -2388,9 +2428,9 @@ impl TimegrapherApp {
         }
         set_pane_visible(&mut self.bench.panes_view.panes.tiles, pane, true);
         self.drop_hid_note();
-        // A test's pane opens at its content's height, or its run's.
+        // With a run read before it showed, its charts get room.
         if pane == Pane::PowerReserve && !was {
-            self.fit_reserve_row();
+            self.grow_reserve_row();
         }
         let Some(id) = self.bench.panes_view.panes.tiles.find_pane(&pane) else {
             return;
@@ -3104,6 +3144,9 @@ impl TimegrapherApp {
                     .into(),
             );
         }
+        if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
+            return;
+        }
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
         // Nothing is unsaved, so nothing is asked.
@@ -3147,7 +3190,8 @@ impl TimegrapherApp {
 impl eframe::App for TimegrapherApp {
     /// Esc is caught here, before egui or any widget reads the input: it
     /// is the E-STOP and nothing else (#3285).
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.let_go_at_esc(ctx, raw_input);
         self.catch_esc(raw_input);
     }
 
@@ -3225,19 +3269,15 @@ impl eframe::App for TimegrapherApp {
         self.draw_again(ctx, was_working);
     }
 
-    /// What shows where no panel paints (the seams between panels): the
-    /// window colour, not eframe's near-black.
-    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        theme::palette(visuals.dark_mode)
-            .window
-            .to_normalized_gamma_f32()
-    }
-
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         crate::settings::store(storage, &self.settings());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Every moving stand is told to stop before anything is saved: a
+        // long take takes time to save. Set Up's and Find Pairs' are
+        // waited for after (#3587).
+        let ending = self.stop_stands_to_quit();
         // Benches not on show were never asked about at Close: each keeps
         // its unsaved sound for the next start to offer back (#1862).
         let shown = self.shown_at;
@@ -3245,6 +3285,7 @@ impl eframe::App for TimegrapherApp {
             self.with_bench(i, |a| a.bench_exit(false));
         }
         self.bench_exit(self.may_close);
+        Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
     }
 }
 
@@ -3327,7 +3368,8 @@ type Entries = Vec<(Option<f64>, Option<f64>, String)>;
 /// The session file's entries for `spans` (start, end, position) and the
 /// settling that begins them: one per stretch, from the end of its
 /// settling to the next change or where the take stops being read; one
-/// with no times while the watch stayed put and is read to the end.
+/// with no end while the watch stayed put and is read to the end, and no
+/// start unless it settled first.
 fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries {
     let one = matches!(spans, [s] if s.1.is_infinite());
     spans
@@ -3341,12 +3383,26 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
                 .map_or(a, |s| s.1.min(b));
             let end = b.is_finite().then_some(b);
             (
-                (!one).then_some(start),
+                (!one || start > 0.0).then_some(start),
                 end.filter(|_| !one),
                 p.code().to_string(),
             )
         })
         .collect()
+}
+
+/// [`entries_of`] a layer of positions and their settling, read to `end`.
+fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
+    let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
+        .map(|i| {
+            let (a, p) = stretches[i];
+            let b = (stretches.get(i + 1).map(|s| s.0))
+                .or(end)
+                .unwrap_or(f64::INFINITY);
+            (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
+        })
+        .collect();
+    entries_of(&spans, settles)
 }
 
 /// The breaks a whole take is read across, in the caveat's words: a
@@ -3397,6 +3453,10 @@ mod tests;
 #[cfg(test)]
 #[path = "app_layout_tests.rs"]
 mod layout_tests;
+
+#[cfg(test)]
+#[path = "app_long_take_tests.rs"]
+mod long_take_tests;
 
 #[cfg(test)]
 #[path = "app_corpus_tests.rs"]
@@ -3514,6 +3574,10 @@ mod poise_tests;
 mod masks_tests;
 
 #[cfg(test)]
+#[path = "app_failed_open_tests.rs"]
+mod failed_open_tests;
+
+#[cfg(test)]
 #[path = "app_open_tests.rs"]
 mod open_tests;
 
@@ -3524,6 +3588,10 @@ mod replay_tests;
 #[cfg(test)]
 #[path = "app_cards_tests.rs"]
 mod cards_tests;
+
+#[cfg(test)]
+#[path = "app_opened_test_tests.rs"]
+mod opened_test_tests;
 
 #[cfg(test)]
 #[path = "app_read_end_tests.rs"]

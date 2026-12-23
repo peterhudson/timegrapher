@@ -758,9 +758,12 @@ function sessionView(doc, limits, reserve, pm) {
   const state = (rep.states || [])[0];
   const maxPm = ((((pm || {}).states || [])[0]) || {}).beat_error_max;
   if (state) {
+    // A test not of the six says how many stops it is over, as core does.
+    const read = (state.positions || []).filter((p) => Number.isFinite(p.rate_s_per_day)).length;
+    const over = rep.test_positions && read >= 2 ? ` over ${read} stops` : "";
     html += `<div class="tiles">
       ${tile("Mean Rate", "--rate", signed(state.x, 1), "s/d", "")}
-      ${tile("Largest Difference", "--rate", num(state.d_rate, 1), "s/d", "between positions")}
+      ${tile(`Largest Difference${over}`, "--rate", num(state.d_rate, 1), "s/d", "between positions")}
       ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "°", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "")}
       ${state.beat_error_max ? tile("Largest Beat Error", "--beat-error", num(state.beat_error_max.beat_error_ms, 2), typeof maxPm === "string" ? `± ${esc(maxPm)} ms` : "ms", `in ${esc(positionName(state.beat_error_max.position))}`) : ""}
     </div>`;
@@ -1180,6 +1183,7 @@ function reservePane(r, id) {
     }).join("")}<td>${esc(h.read || "–")}</td></tr>`;
   });
   table += `</tbody></table>`;
+  if (r.hours_words) table += `<div class="map-key">${esc(r.hours_words)}</div>`;
   if (r.grey_key) table += `<div class="map-key">${esc(r.grey_key)}</div>`;
   const charts = series.filter((s) => paneShown[s.series]).map((s) => stepChart(s, r.hours, `${id}-${s.series}`)).join("");
   const titles = Object.fromEntries(series.map((s) => [s.series, s.title]));
@@ -1311,7 +1315,7 @@ function profileView(doc, facts) {
 const STEADY_VIEWS = [
   ["readings", "Readings", "Every reading in time order, with the stretches of constant level the change finder split them into, and the two levels when there are two states"],
   ["periods", "Periods", "How strongly the readings repeat at each period, from the period search: the horizontal dashed line is the score a period needs for the search to list it, and the strongest line it lists is labelled with its period and with the wheel whose turn it matches, when it matches one; the headline names any cycle the tests found"],
-  ["cycle", "Cycle", "The readings folded at the cycle the tests found: every cycle's readings as dots, coloured by when the cycle came (purple first, yellow-green last), a box round the middle half of each phase's readings, and their median shape as the line; the note gives the line's swing beside a box's median height"],
+  ["cycle", "Cycle", "The readings folded at the cycle the tests found or, with none found, at the turn of the longest wheel that fits, as the note says: every cycle's readings as dots, coloured by when the cycle came (purple first, yellow-green last), a box round the middle half of each phase's readings, and their median shape as the line; the note gives the line's swing beside a box's median height"],
   ["autocorrelation", "Autocorrelation", "How much each reading resembles the one a lag later: independent readings stay inside the dashed band; a rise back to a peak means they repeat"],
   ["allan", "Allan Deviation", "How much the rate's average scatters when averaged over longer and longer times; lower is steadier. On or below the dashed line, the rate only jitters from moment to moment; above it towards the right, it wanders or drifts, and a cycle puts a bump near 0.37 of its period. Both axes are logarithmic"],
   ["cusum", "CUSUM", "The running sum of each reading's distance from the mean, scaled by their long-run spread: readings with no change of level, correlated or not, stay inside the dashed lines about 95 times in 100; a step in the level bends it into a V or a tent. The corner is marked only where the headline names a level change"],

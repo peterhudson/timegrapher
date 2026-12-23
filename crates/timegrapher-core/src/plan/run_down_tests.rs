@@ -17,6 +17,7 @@ fn visits(positions: &[&str], settle_s: f64, each_s: f64, end_s: f64) -> Vec<Vis
                 measure_from_s: from_s + settle_s,
                 to_s: Some(from_s + step),
                 held: Vec::new(),
+                left_out: None,
             }
         })
         .collect()
@@ -86,6 +87,7 @@ fn take(
         visits,
         wind_h: None,
         hours: Vec::new(),
+        mean_over: None,
         first_beat_h: 0.0,
         reserve_s: None,
     }
@@ -276,7 +278,7 @@ fn the_caption_says_the_run_is_joined() {
     let run = walk_run();
     let reserve = 41.0 * 3600.0 + 12.0 * 60.0 + 30.0;
     assert_eq!(
-        caption("Morning Check", 6, run_s(&run, Some(reserve))),
+        caption("Morning Check", 6, run_s(&run, 1, Some(reserve))),
         "Run-down of Morning Check: 6 takes, 41 h 12 min from the wind"
     );
     assert_eq!(caption("One", 1, None), "Run-down of One: 1 take");
@@ -314,9 +316,9 @@ fn a_take_with_unreadable_results_is_an_error() {
 }
 
 /// A run ended by Stop Plan in its Cycle counts to that Cycle's own power
-/// reserve, from the wind (Norm 250 on #3295, (a)); a run whose last take
-/// is a Positions Test counts in whole seconds to its end, never "0 s"
-/// ((c), Walter 256's run).
+/// reserve, from the wind (Norm 250 on #3295, (a)); one cut without
+/// results counts in whole seconds to its step's end, never "0 s" ((c),
+/// Walter 256's run).
 #[test]
 fn the_caption_counts_true_seconds_from_the_wind() {
     let mut run = walk_run();
@@ -326,22 +328,21 @@ fn the_caption_counts_true_seconds_from_the_wind() {
     run.stopped = Some("2026-12-18T13:49:40Z".into());
     // (a) Its Cycle's results: 163 s from the wind to its first beat, and
     // 215 s run.
-    let cycled = run_s(&run, Some(power_reserve::reserve_s(163.0, 215.0)));
+    let cycled = run_s(&run, 1, Some(power_reserve::reserve_s(163.0, 215.0)));
     assert_eq!(
         caption("Run Walk", 2, cycled),
         "Run-down of Run Walk: 2 takes, 6 min 18 s from the wind"
     );
-    // (c) No Cycle results: the last step's end, else the Stop Plan.
-    let stopped = caption("Run Walk", 2, run_s(&run, None));
+    // (c) No results: the Cycle's own end, else the Stop Plan.
+    let stopped = caption("Run Walk", 2, run_s(&run, 1, None));
     assert_eq!(
         stopped,
         "Run-down of Run Walk: 2 takes, 6 min 19 s from the wind"
     );
-    run.steps.truncate(1);
     run.stopped = None;
-    run.steps[0].ended = Some("2026-12-18T13:49:40Z".into());
+    run.steps[1].ended = Some("2026-12-18T13:49:40Z".into());
     assert_eq!(
-        caption("Run Walk", 1, run_s(&run, None)),
+        caption("Run Walk", 1, run_s(&run, 1, None)),
         "Run-down of Run Walk: 1 take, 6 min 19 s from the wind"
     );
 }
@@ -421,21 +422,26 @@ fn a_stretch_the_e_stop_held_is_left_out_of_the_curve() {
     assert_ne!(read(held), in_pieces);
 }
 
-/// A run of a Positions Test, a Dynamic Poise and a Cycle, each with a
-/// take: the run-down reads the test and the Cycle, never the poise's
-/// stops (Vernon 363 on #3295, (a)); one take read offers no button and
-/// two do ((b), Hugh 199's rule).
-#[test]
-fn the_run_down_reads_every_take_but_a_dynamic_poises() {
+/// A plan of a Positions Test, a Cycle in Dial Up, a Positions Test, a
+/// Cycle in Crown Left, a Dynamic Poise and the Cycle `last`, run, each
+/// step's take named for its number.
+fn mixed_run(last: RunDownPositions) -> Run {
+    let one = |p: &str| {
+        Step::cycle(
+            RunDownPositions::One(p.into()),
+            super::super::Until::ForH { h: 1.0 },
+        )
+    };
+    let test = || Step::positions_test(super::super::Wind::FullWind);
     let plan = Plan {
-        name: "Three".into(),
+        name: "Mixed".into(),
         steps: vec![
-            Step::positions_test(super::super::Wind::FullWind),
+            test(),
+            one("DU"),
+            test(),
+            one("CL"),
             Step::dynamic_poise(),
-            Step::cycle(
-                super::super::RunDownPositions::CycleSix,
-                super::super::Until::Stops,
-            ),
+            Step::cycle(last, super::super::Until::Stops),
         ],
     };
     let mut run = Run::new(
@@ -446,20 +452,146 @@ fn the_run_down_reads_every_take_but_a_dynamic_poises() {
         None,
     )
     .unwrap();
-    assert!(!offered(&plan, &run), "no take yet");
-    run.steps[1].take = Some("poise".into());
-    run.steps[2].take = Some("cycle".into());
-    assert_eq!(read_steps(&plan, &run), [(2, "cycle".to_string())]);
+    for (i, s) in run.steps.iter_mut().enumerate() {
+        s.take = Some(format!("take {}", i + 1));
+    }
+    run
+}
+
+/// The run-down reads the Cycles only, never a Positions Test's take or a
+/// Dynamic Poise's (#3437); one Cycle's take opens no run-down and two do
+/// (Hugh 199's rule).
+#[test]
+fn the_run_down_reads_the_cycles_only() {
+    let mut run = mixed_run(RunDownPositions::CycleSix);
+    let steps = |run: &Run| -> Vec<usize> {
+        let read = read_steps(&run.plan, run);
+        assert!(read.iter().all(|(i, t)| *t == format!("take {}", i + 1)));
+        read.into_iter().map(|(i, _)| i).collect()
+    };
+    assert_eq!(steps(&run), [1, 3, 5]);
+    assert!(offered(&run.plan, &run));
+    run.steps[3].take = None;
+    assert_eq!(steps(&run), [1, 5]);
+    assert!(offered(&run.plan, &run), "two Cycles");
+    run.steps[1].take = None;
+    assert_eq!(steps(&run), [5]);
     assert!(
-        !offered(&plan, &run),
-        "a Cycle and a Dynamic Poise: one take read"
+        !offered(&run.plan, &run),
+        "one Cycle, beside two Positions Tests and a Dynamic Poise"
     );
-    run.steps[0].take = Some("test".into());
+}
+
+/// What counts as a Cycle through several positions, read only with its
+/// results (Vernon 411 on #3496).
+#[test]
+fn a_cycle_turns_through_two_positions_or_more() {
+    let turned = |p: RunDownPositions| turns(&mixed_run(p).plan, 5);
+    let chosen =
+        |codes: &[&str]| RunDownPositions::Chosen(codes.iter().map(|c| c.to_string()).collect());
+    assert!(!turned(RunDownPositions::Current));
+    assert!(!turned(RunDownPositions::One("DU".into())));
+    assert!(!turned(chosen(&["DU"])));
+    assert!(turned(chosen(&["DU", "CL"])));
+    assert!(turned(RunDownPositions::CycleSix));
+    assert!(turned(RunDownPositions::CycleList));
+}
+
+/// A Cycle whose take is no longer in the watch's folder is left out and
+/// named, as is one through several positions cut before its results were
+/// written, whose session file names only the first; the rest are read,
+/// and the caption counts them alone. Neither a Positions Test's take nor
+/// a Dynamic Poise's is looked for (#3437).
+#[test]
+fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
+    let watch = std::env::temp_dir().join(format!("otg-run-down-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&watch);
+    let cfg = crate::synth::SynthConfig {
+        bph: 28_800,
+        duration_s: 10.0,
+        ..Default::default()
+    };
+    let audio = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
+    let keep = |step: usize, position: &str| {
+        let dir = watch
+            .join(crate::library::TAKES)
+            .join(format!("take {step}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::audio::write_wav(&dir.join("a.wav"), &audio).unwrap();
+        let toml =
+            format!("bph = 28800\n\n[[recording]]\nfile = 'a.wav'\nposition = '{position}'\n");
+        std::fs::write(dir.join(take::MANIFEST), toml).unwrap();
+    };
+    keep(2, "DU");
+    keep(4, "CL");
+    let names =
+        |r: &RunDown| -> Vec<String> { r.by_position.iter().map(|p| p.position.clone()).collect() };
+    // The last Cycle's take gone. The one before it, with no results, ended
+    // 3 h after the wind; the Dynamic Poise after it, not read, at 5 h.
+    let mut run = mixed_run(RunDownPositions::CycleSix);
+    run.steps[3].ended = Some("2026-12-18T16:43:21Z".into());
+    run.steps[4].began = Some("2026-12-18T16:43:21Z".into());
+    run.steps[4].ended = Some("2026-12-18T18:43:21Z".into());
+    let r = read(&watch, &run.plan, &run).unwrap();
     assert_eq!(
-        read_steps(&plan, &run),
-        [(0, "test".to_string()), (2, "cycle".to_string())]
+        r.unread,
+        ["Step 6 is left out: its take is no longer here."]
     );
-    assert!(offered(&plan, &run), "two takes read");
+    assert_eq!(
+        r.caption,
+        "Run-down of Mixed: 2 takes, 3 h 00 min from the wind"
+    );
+    assert_eq!(names(&r), ["DU", "CL"]);
+    // There, but cut short: its beats never count as Dial Up's.
+    keep(6, "DU");
+    let r = read(&watch, &run.plan, &run).unwrap();
+    assert_eq!(
+        r.unread,
+        ["Step 6 is left out: it was cut short before its positions were kept."]
+    );
+    assert!(
+        r.caption.starts_with("Run-down of Mixed: 2 takes"),
+        "{}",
+        r.caption
+    );
+    // In one position, the session file's is its own: read.
+    let run = mixed_run(RunDownPositions::One("DU".into()));
+    let r = read(&watch, &run.plan, &run).unwrap();
+    assert!(r.unread.is_empty(), "{:?}", r.unread);
+    assert!(
+        r.caption.starts_with("Run-down of Mixed: 3 takes"),
+        "{}",
+        r.caption
+    );
+    // Through several, read once its results are there.
+    let results = serde_json::json!({
+        "schema": power_reserve::SCHEMA, "started_utc": "2026-12-18T19:00:00Z",
+        "position": "DU CL", "sound_kept": true, "ending": "stopped",
+        "first_beat_s": 0.1, "last_beat_s": 9.0, "run_s": 8.9,
+        "cycle": {
+            "positions": ["DU", "CL"], "settle_s": 1.0, "each_s": 4.0,
+            "visits": visits(&["DU", "CL"], 1.0, 4.0, 10.0),
+            "pause_positions": [], "stopped_in": "CL",
+        },
+    });
+    let last = watch.join(crate::library::TAKES).join("take 6");
+    std::fs::write(last.join(power_reserve::FILE), results.to_string()).unwrap();
+    let run = mixed_run(RunDownPositions::CycleSix);
+    let r = read(&watch, &run.plan, &run).unwrap();
+    assert!(
+        r.caption.starts_with("Run-down of Mixed: 3 takes"),
+        "{} {:?}",
+        r.caption,
+        r.unread
+    );
+    // All gone: opened, saying so, with no time from the wind.
+    std::fs::remove_dir_all(&watch).unwrap();
+    let r = read(&watch, &run.plan, &run).unwrap();
+    assert_eq!(
+        r.unread,
+        ["Steps 2, 4, 6 are left out: their takes are no longer here."]
+    );
+    assert_eq!(r.caption, "Run-down of Mixed: 0 takes");
 }
 
 /// The run is read at its last Cycle's rate, the take that ran down

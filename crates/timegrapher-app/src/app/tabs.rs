@@ -133,11 +133,15 @@ impl TimegrapherApp {
     }
 
     /// Bench `i`'s tab name: its station's name as shown; on a take's own
-    /// tab, the take's folder or file name.
+    /// tab, the take's folder or file name, or the plan whose run is open
+    /// there (#3437).
     pub(super) fn tab_name(&self, i: usize) -> String {
         let b = self.bench_at(i);
         if !b.take_only {
             return self.station_title(b.station);
+        }
+        if let Some(r) = &b.test.run_down {
+            return r.plan().to_string();
         }
         let k = &b.keeping.opened_path;
         let path = if k.is_empty() {
@@ -153,8 +157,12 @@ impl TimegrapherApp {
     pub(super) fn tab_hint(&self, i: usize) -> String {
         let b = self.bench_at(i);
         if b.take_only {
+            let what = match b.test.run_down {
+                Some(_) => "run-down",
+                None => "take",
+            };
             return format!(
-                "{} is a take in a tab of its own. It doesn't listen.",
+                "{} is a {what} in a tab of its own. It doesn't listen.",
                 self.tab_name(i)
             );
         }
@@ -511,7 +519,7 @@ impl TimegrapherApp {
 
     /// "+"'s microphones no station has, each adding a station on it; or,
     /// with none, a dim line saying why. The one picked, if any.
-    fn free_mics_menu(&mut self, ui: &mut egui::Ui) -> Option<PlusPick> {
+    pub(super) fn free_mics_menu(&mut self, ui: &mut egui::Ui) -> Option<PlusPick> {
         if !self.bench.recording.devices_listed {
             ui.weak("Looking for microphones…");
             self.ensure_devices();
@@ -523,12 +531,14 @@ impl TimegrapherApp {
             ui.weak("No microphone found");
             return None;
         }
+        let note = timegrapher_core::capture::default_note(&choices);
         let free: Vec<_> = choices
             .into_iter()
             .filter(|c| matches!(self.plus_pick(&c.id), PlusPick::New(_)))
             .collect();
-        if free.is_empty() {
-            ui.weak(EVERY_MIC_HAS_A_STATION);
+        match free.is_empty() {
+            true => drop(ui.weak(EVERY_MIC_HAS_A_STATION)),
+            false => drop(note.map(|n| ui.weak(n))),
         }
         let mut chosen = None;
         for c in free {
@@ -587,7 +597,8 @@ impl TimegrapherApp {
             theme::submenu_on_top(ui);
             for t in e.takes.iter().take(TAKES_LISTED) {
                 let dir = e.take_dir(t);
-                let mut b = egui::Button::new(watches::take_menu_words(t, &dir));
+                let mut b =
+                    egui::Button::new(watches::take_menu_words(t, &dir, self.position_names));
                 if self.take_recorded_on(&dir).is_some() {
                     b = b.shortcut_text(RECORDING);
                 }
@@ -661,8 +672,8 @@ impl TimegrapherApp {
         self.take_tab_settled();
     }
 
-    /// A take's own tab holds its take and nothing else, so a take tab
-    /// with no take on show and nothing left that could open one (no read
+    /// A take's own tab holds its take, or a plan run opened over it, and
+    /// nothing else, so a take tab with neither on show and nothing left that could open one (no read
     /// under way, no Open question, no add to a watch, no question asked
     /// on it) goes. That is an open that failed or was called off, or a
     /// take let go later: New Session, another watch picked, the take
@@ -679,6 +690,7 @@ impl TimegrapherApp {
             b.take_only
                 && b.take_on_show().is_none()
                 && b.recording.batch.is_none()
+                && b.test.run_down.is_none()
                 && k.open_ask.is_none()
                 && k.take_add.is_none()
                 && !asked
@@ -774,9 +786,10 @@ impl TimegrapherApp {
     }
 
     /// Whether closing the bench on show asks first: it is recording, or
-    /// holds sound or changes not saved.
+    /// holds sound or changes not saved, a Quick Listen's sound too: its
+    /// tab goes with it, and removing a station says nothing of sound.
     pub(super) fn close_asks(&self) -> bool {
-        self.running() || self.needs_save_confirmation()
+        self.running() || self.line_pick_asks()
     }
 
     /// The × on bench `i`'s tab, a take's own: it shows, then closes,

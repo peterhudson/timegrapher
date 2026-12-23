@@ -41,17 +41,10 @@ impl TimegrapherApp {
             .map(|f| f.description());
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
-            // Remove Station's own words while it closes the station's
-            // tab (Hugh 198); a take tab's × keeps the close words. Only
-            // Remove Station closes a station's tab.
-            let removing = what == Confirm::CloseBench && !self.bench.take_only;
-            let title = match removing {
-                true => REMOVE_UNSAVED.0,
-                false => confirm_title(&what),
-            };
+            let (title, text) = self.confirm_says(&what, fault.as_deref(), masks, metadata);
             ui.label(RichText::new(title).font(theme::semibold(15.0)));
             ui.add_space(4.0);
-            ui.label(self.confirm_text(fault.as_deref(), masks, metadata));
+            ui.label(text);
             ui.add_space(8.0);
             {
                 let save = if masks { "Save" } else { "Save…" };
@@ -62,14 +55,16 @@ impl TimegrapherApp {
                         None,
                         Confirm::NewSession
                         | Confirm::NewTake(_)
+                        | Confirm::PageTake(..)
                         | Confirm::ReserveStart
                         | Confirm::PickWatch(_)
                         | Confirm::Open { .. }
+                        | Confirm::OpenRun { .. }
                         | Confirm::Microphone
                         | Confirm::QuickListen
                         | Confirm::CloseToListen(_),
                     ) => "Don't Save",
-                    (None, Confirm::CloseBench) if removing => REMOVE_UNSAVED.1,
+                    (None, Confirm::CloseBench) if !self.bench.take_only => REMOVE_UNSAVED.1,
                     (None, Confirm::CloseBench) => "Close Without Saving",
                     (None, Confirm::Quit) => "Quit Without Saving",
                 };
@@ -127,7 +122,9 @@ impl TimegrapherApp {
     /// rule for showing the question and for carrying on after Save….
     pub(super) fn confirm_asks(&self, what: &Confirm) -> bool {
         match what {
-            Confirm::PickWatch(_) | Confirm::ReserveStart => self.line_pick_asks(),
+            Confirm::PickWatch(_) | Confirm::ReserveStart | Confirm::PageTake(..) => {
+                self.line_pick_asks()
+            }
             Confirm::NewTake(kind) => self.new_take_asks(*kind),
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
             Confirm::CloseBench => self.close_asks(),
@@ -135,10 +132,44 @@ impl TimegrapherApp {
         }
     }
 
+    /// The question's title and words. Remove Station has its own title
+    /// while it closes the station's tab (Hugh 198), and names the station
+    /// for a stopped Quick Listen, which goes with it (Hugh 211 on #3624).
+    fn confirm_says(
+        &self,
+        what: &Confirm,
+        fault: Option<&str>,
+        masks: bool,
+        metadata: bool,
+    ) -> (&'static str, String) {
+        let text = || self.confirm_text(fault, masks, metadata);
+        // A take tab's × keeps the close words. Only Remove Station
+        // closes a station's tab.
+        if *what != Confirm::CloseBench || self.bench.take_only {
+            return (confirm_title(what), text());
+        }
+        match self.station_removing.and_then(|i| self.stations.get(i)) {
+            Some(s) if fault.is_none() && !masks && self.quick_unsaved() => (
+                REMOVE_QUICK_TITLE,
+                format!(
+                    "{}'s Quick Listen of {} hasn't been saved and will be thrown away.",
+                    s.name,
+                    length_text(self.unsaved_s())
+                ),
+            ),
+            _ => (REMOVE_UNSAVED.0, text()),
+        }
+    }
+
     /// What the question before throwing away unsaved sound says will be
     /// lost: the files' fault, the unsaved masks, or the sound and settings.
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
+        let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
+        let into_unsorted = self.unsaved_held()
+            && self.open_watch().is_none()
+            && !test
+            && self.watch_takes_dir().is_some();
         if let Some(fault) = fault {
             fault.to_string()
         } else if masks {
@@ -149,6 +180,11 @@ impl TimegrapherApp {
             "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
         } else if metadata {
             format!("This session's {unsaved} of sound and changes to its settings or position history haven't been saved and will be thrown away.")
+        } else if into_unsorted {
+            format!(
+                "This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
+                 Unsorted Takes; otherwise it is thrown away."
+            )
         } else {
             format!("This session's {unsaved} of sound hasn't been saved and will be thrown away.")
         }
@@ -298,13 +334,28 @@ impl TimegrapherApp {
         match what {
             Confirm::NewSession => self.new_session(),
             Confirm::NewTake(kind) => self.new_take(kind, true),
+            Confirm::PageTake(kind, id) => self.page_take(kind, id),
             Confirm::ReserveStart => self.start_reserve_asked(true),
             Confirm::PickWatch(id) => {
                 // Not asked while listening since #2107; were it, it stops.
                 self.pause();
                 self.line_pick(id, true)
             }
-            Confirm::Open { path, no_watch } => self.open_recording_as(&path, false, no_watch),
+            Confirm::OpenRun { dir, run } => self.open_run(dir, *run, false),
+            Confirm::Open { path, no_watch } => {
+                // Opened on its watch's page, or in Unsorted Takes: picked
+                // now, not before.
+                let page = self.watches_view.shown();
+                let on_page = match (&self.library, &page.watch) {
+                    (Ok(Some(l)), Some(id)) => l.watch_of(&path).is_some_and(|e| e.watch.id == *id),
+                    (Ok(Some(l)), None) => page.unsorted && l.is_unsorted(&path),
+                    _ => false,
+                };
+                if on_page && !self.pick_shown(page) {
+                    return;
+                }
+                self.open_recording_as(&path, false, no_watch)
+            }
             Confirm::Microphone => self.listen_after_ask(),
             Confirm::QuickListen => self.quick_listen(true),
             // Not asked: what else Listen asks about still is.
@@ -562,7 +613,7 @@ impl TimegrapherApp {
             _ => (egui::Align2::CENTER_TOP, [0.0, 48.0]),
         };
         let area = egui::Modal::default_area(id).anchor(anchor.0, anchor.1);
-        egui::Modal::new(id)
+        theme::sheet(id)
             .area(area)
             .backdrop_color(egui::Color32::from_black_alpha(40))
             .show(ctx, |ui| {
@@ -738,7 +789,7 @@ impl TimegrapherApp {
         match self.add_opened(&a, need) {
             Ok((take, id, fill_error)) => {
                 self.bench.keeping.keep_back = None;
-                self.watches_view.pick(watches_view::Picked::watch(id));
+                self.pick_answered(watches_view::Picked::watch(id));
                 match fill_error {
                     Some(e) => self.error(e),
                     None => self.info_msg(format!(
@@ -746,7 +797,11 @@ impl TimegrapherApp {
                         file_name(&take)
                     )),
                 }
-                self.open_recording(&take, true);
+                // Not opened over a plan's step begun since: that goes on
+                // (#3642).
+                if self.plan_step_under_way().is_none() {
+                    self.open_recording(&take, true);
+                }
             }
             Err(e) => {
                 a.error = Some(e);
@@ -885,7 +940,7 @@ impl TimegrapherApp {
         }
         match move_kept(dir, parent) {
             Ok(to) => {
-                self.bench.keeping.kept.retain(|k| k.dir != dir);
+                self.last_run.kept.retain(|k| k.dir != dir);
                 self.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
             }
             Err(e) => self.error(e),
@@ -895,18 +950,18 @@ impl TimegrapherApp {
     /// Sound kept from an earlier session that was never saved: Open,
     /// Move To… or Delete…, one kept recording at a time.
     pub(super) fn kept_notice(&mut self, ui: &mut egui::Ui) {
-        let Some(k) = self.bench.keeping.kept.first().cloned() else {
+        let Some(k) = self.last_run.kept.first().cloned() else {
             return;
         };
         if let Some(to) = k.streamed_to.clone() {
             return self.streamed_notice(ui, &k, &to);
         }
         let (mut open, mut move_to, mut delete, mut later) = (false, false, false, false);
-        let what = k.notice();
+        let what = self.kept_lead(&k) + &k.notice();
         notice(ui, Some(theme::Alert::Warning), &what, |ui| {
             later = ui
                 .add(egui::Button::new("Later").frame_when_inactive(false))
-                .on_hover_text("Leave it where it is: it is offered again next time")
+                .on_hover_text(LATER_HINT)
                 .clicked();
             delete = ui
                 .add(egui::Button::new("Delete…"))
@@ -928,10 +983,7 @@ impl TimegrapherApp {
                 .clicked();
         });
         if open {
-            self.bench.keeping.kept.remove(0);
-            self.bench.recording.input = Input::File;
-            self.bench.recording.file_path = k.dir.display().to_string();
-            self.open_recording(&k.dir, true);
+            self.open_kept(&k, &k.dir);
         } else if move_to {
             let title = format!("Move the Unsaved {} Into a Folder", k.what_title());
             let d = rfd::FileDialog::new().set_title(title);
@@ -941,9 +993,9 @@ impl TimegrapherApp {
                 a.move_kept_into(&dir, &parent, what)
             }));
         } else if delete {
-            self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
+            self.last_run.kept_delete_ask = Some(k.dir.clone());
         } else if later {
-            self.bench.keeping.kept.clear();
+            self.last_run.kept.remove(0);
         }
     }
 
@@ -956,8 +1008,9 @@ impl TimegrapherApp {
         let name = to
             .file_name()
             .map_or_else(|| to.display().to_string(), |n| n.to_string_lossy().into());
+        let lead = self.kept_lead(k);
         let what = format!(
-            "Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
+            "{lead}Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
              there holds all but its last few seconds. A copy with those seconds is \
              kept too, {}. Open the take, or delete the copy?",
             size_text(k.bytes),
@@ -965,7 +1018,7 @@ impl TimegrapherApp {
         notice(ui, Some(theme::Alert::Warning), &what, |ui| {
             later = ui
                 .add(egui::Button::new("Later").frame_when_inactive(false))
-                .on_hover_text("Leave the copy where it is: it is offered again next time")
+                .on_hover_text(LATER_HINT)
                 .clicked();
             delete = ui
                 .add(egui::Button::new("Delete Copy…"))
@@ -977,28 +1030,24 @@ impl TimegrapherApp {
                 .clicked();
         });
         if open {
-            self.bench.keeping.kept.remove(0);
-            self.bench.recording.input = Input::File;
-            self.bench.recording.file_path = to.display().to_string();
-            self.open_recording(to, true);
+            self.open_kept(k, to);
         } else if delete {
-            self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
+            self.last_run.kept_delete_ask = Some(k.dir.clone());
         } else if later {
-            self.bench.keeping.kept.clear();
+            self.last_run.kept.remove(0);
         }
     }
 
     /// Delete… on kept sound asks first: it can't be got back.
     pub(super) fn kept_delete_dialog(&mut self, ctx: &egui::Context) {
-        let Some(dir) = self.bench.keeping.kept_delete_ask.clone() else {
+        let Some(dir) = self.last_run.kept_delete_ask.clone() else {
             return;
         };
         let mut choice = None;
         let modal = theme::sheet(egui::Id::new("delete kept sound")).show(ctx, |ui| {
             ui.set_width(380.0);
             let what = self
-                .bench
-                .keeping
+                .last_run
                 .kept
                 .iter()
                 .find(|k| k.dir == dir)
@@ -1008,7 +1057,7 @@ impl TimegrapherApp {
             ui.add_space(4.0);
             // A copy of a take recording into its folder: the take keeps
             // all but its last few seconds. One rule, the notice's.
-            let kept = self.bench.keeping.kept.iter().find(|k| k.dir == dir);
+            let kept = self.last_run.kept.iter().find(|k| k.dir == dir);
             let copy = kept.is_some_and(|k| k.streamed_to.is_some());
             let partial = kept.is_some_and(|k| k.partial);
             ui.label(if copy {
@@ -1032,11 +1081,11 @@ impl TimegrapherApp {
             }
         });
         if let Some(go) = yes_no(choice, &modal) {
-            self.bench.keeping.kept_delete_ask = None;
+            self.last_run.kept_delete_ask = None;
             if go {
                 timegrapher_core::recorder::remove_stale_lock(&dir);
                 match std::fs::remove_dir_all(&dir) {
-                    Ok(()) => self.bench.keeping.kept.retain(|k| k.dir != dir),
+                    Ok(()) => self.last_run.kept.retain(|k| k.dir != dir),
                     Err(e) => self.error(format!("Couldn't delete {}: {e}", dir.display())),
                 }
             }
@@ -1047,12 +1096,13 @@ impl TimegrapherApp {
     /// is a GitHub issue the user opens with the crash record pasted in;
     /// nothing is sent from the app.
     pub(super) fn crash_notice(&mut self, ui: &mut egui::Ui) {
-        let Some(path) = self.bench.keeping.crash.clone() else {
+        let Some(path) = self.last_run.crash.clone() else {
             return;
         };
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut private = timegrapher_core::redact::Redactor::from_env();
+        let text = applog::crash_text(&path, &mut private);
         let (mut report, mut show, mut dismiss) = (false, false, false);
-        notice(
+        let notice = notice(
             ui,
             Some(theme::Alert::Warning),
             "The timegrapher closed unexpectedly last time. Make a report?",
@@ -1062,7 +1112,7 @@ impl TimegrapherApp {
                     .on_hover_text("Don't ask about this crash again")
                     .clicked();
                 show = ui
-                    .add(egui::Button::new(if self.bench.keeping.crash_shown {
+                    .add(egui::Button::new(if self.last_run.crash_shown {
                         "Hide the Record"
                     } else {
                         "Show the Record"
@@ -1072,24 +1122,31 @@ impl TimegrapherApp {
                 report = ui
                     .add(theme::primary(ui, "Make a Report…"))
                     .on_hover_text(
-                        "Copy the crash record and open a new bug report on GitHub in \
-                     your browser, to paste it into. Nothing is sent until you submit it.",
+                        "Copy the crash record, without your user and computer names, and open a \
+                         new bug report on GitHub to paste it into. Bug reports are public: read \
+                         it before you submit it.",
                     )
                     .clicked();
             },
         );
-        if self.bench.keeping.crash_shown {
-            crate::theme::scroll(egui::ScrollArea::vertical())
-                .id_salt("crash-record")
-                .max_height(200.0)
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&text).monospace().small()).selectable(true),
-                    );
-                });
+        if self.last_run.crash_shown {
+            // Placed under the notice by hand: the pop-over leaves no height
+            // there, and egui would start it halfway back up the notice, over
+            // its buttons (#3595).
+            let below = notice.rect.height() + ui.spacing().item_spacing.y;
+            let mut under = notice.rect.translate(Vec2::Y * below);
+            under.set_height(200.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(under), |ui| {
+                crate::theme::scroll(egui::ScrollArea::vertical())
+                    .id_salt("crash-record")
+                    .show(ui, |ui| {
+                        let text = RichText::new(&text).monospace().small();
+                        ui.add(egui::Label::new(text).selectable(true));
+                    });
+            });
         }
         if show {
-            self.bench.keeping.crash_shown = !self.bench.keeping.crash_shown;
+            self.last_run.crash_shown = !self.last_run.crash_shown;
         }
         if report {
             ui.ctx().copy_text(text);
@@ -1102,8 +1159,8 @@ impl TimegrapherApp {
         }
         if report || dismiss {
             applog::mark_seen(&path);
-            self.bench.keeping.crash = None;
-            self.bench.keeping.crash_shown = false;
+            self.last_run.crash = None;
+            self.last_run.crash_shown = false;
         }
     }
 
@@ -1151,6 +1208,9 @@ pub(super) fn yes_no<R>(choice: Option<bool>, modal: &egui::ModalResponse<R>) ->
     choice.or_else(|| modal.should_close().then_some(false))
 }
 
+/// Later's hover on an unsaved take's notice, which goes on to the next.
+const LATER_HINT: &str = "Leave it where it is: it is offered again at the next start";
+
 /// The title of the question before Remove Station closes a listening
 /// station's tab (Hugh 198).
 pub(super) const CLOSE_BENCH_TITLE: &str = "Stop listening and remove this station?";
@@ -1163,15 +1223,22 @@ pub(super) const REMOVE_UNSAVED: (&str, &str) = (
     "Remove Without Saving",
 );
 
+/// The title in place of [`REMOVE_UNSAVED`]'s for a stopped Quick Listen
+/// (Hugh 211 on #3624).
+const REMOVE_QUICK_TITLE: &str = "Remove this station?";
+
 /// The question before throwing away unsaved sound, for what was asked.
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
     match what {
         Confirm::NewSession => "Start a new session?",
-        Confirm::NewTake(_) | Confirm::ReserveStart => "Start a new take without saving?",
+        Confirm::NewTake(_) | Confirm::PageTake(..) | Confirm::ReserveStart => {
+            "Start a new take without saving?"
+        }
         // A watch picked on the Watch line is the next take's.
         Confirm::PickWatch(_) => "Start a new take without saving?",
         Confirm::Quit => "Quit without saving?",
         Confirm::Open { .. } => "Open the recording without saving?",
+        Confirm::OpenRun { .. } => "Open the run without saving?",
         Confirm::Microphone | Confirm::QuickListen => "Start listening without saving?",
         Confirm::CloseToListen(_) => "Close the recording and listen?",
         Confirm::CloseBench => "Close this tab without saving?",

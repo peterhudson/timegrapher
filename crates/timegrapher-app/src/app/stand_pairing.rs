@@ -582,9 +582,6 @@ impl TimegrapherApp {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 act = self.pairing_page(ui, room.x);
             });
-        if !egui::Popup::is_any_open(ctx) {
-            ctx.move_to_top(modal.response.layer_id);
-        }
         if self.stands.find.running() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -622,11 +619,14 @@ impl TimegrapherApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new(title).font(theme::semibold(20.0)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(theme::secondary(ui, "Not Now"))
-                    .on_hover_text(NOT_NOW_HINT)
-                    .clicked()
-                {
+                // With no stand to pair there is nothing to put off (#3462).
+                let close = match n == 0 && !looking {
+                    true => ui.add(theme::secondary(ui, "Close")),
+                    false => ui
+                        .add(theme::secondary(ui, "Not Now"))
+                        .on_hover_text(NOT_NOW_HINT),
+                };
+                if close.clicked() {
                     act = Some(Act::NotNow);
                 }
             });
@@ -681,6 +681,24 @@ impl TimegrapherApp {
                     ui.label(RichText::new(note).size(12.0).color(pal.text_secondary));
                 }
             });
+        if n == 0 {
+            return act;
+        }
+        act.or(self.pairing_foot(ui, finding, held))
+    }
+
+    /// The page's foot, while there are stands to pair: how many are, and
+    /// Pair Only and Pair and Set Up, greyed while `finding` or where
+    /// `held` says why.
+    fn pairing_foot(
+        &self,
+        ui: &mut egui::Ui,
+        finding: bool,
+        held: Option<&'static str>,
+    ) -> Option<Act> {
+        let pal = *theme::pal(ui);
+        let mut act = None;
+        let n = self.stands.pairing.tiles.len();
         let paired = self.stands.pairing.paired();
         let heard = self.stands.pairing.heard();
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {

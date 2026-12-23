@@ -20,13 +20,16 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller, Pace, REST_DEG};
-use super::feetech::{Status, MAX_ID};
+use super::controller::{self, ControlError, Controller, Pace, REST_DEG};
+#[cfg(any(test, feature = "sim"))]
+use super::feetech::ByteStream;
+use super::feetech::{Answer, Present, SpeedUnit, Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
 };
-use super::port::{self, ControllerInfo, ControllerKey};
-use super::setup::angle_words;
+use super::live::{Feed, Heaviest, Live};
+use super::port::{self, ControllerInfo, ControllerKey, PortError};
+use super::setup::{angle_words, Pose};
 use super::store::{self, StandSettings, StandStore};
 use super::turn::{self, Ids, Leg, Refused};
 use crate::session::Position;
@@ -67,7 +70,7 @@ pub const MAX_READ_FOR_S: f64 = 3600.0;
 pub(crate) const MAX_UNSET_JOG_DEG: f64 = 15.0;
 
 /// The words for a servo's role.
-fn role_name(role: Role) -> &'static str {
+pub(crate) fn role_name(role: Role) -> &'static str {
     match role {
         Role::Rotation => "rotation",
         Role::Tilt => "tilt",
@@ -293,7 +296,7 @@ pub struct OutsideRow {
 }
 
 /// One servo as read.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ServoRow {
     bus_id: u8,
     /// The raw count, 0 to 4095.
@@ -338,9 +341,66 @@ pub struct ServoRow {
     voltage_range_v: [f64; 2],
     /// The most torque it gives, % of its own top.
     max_torque_pct: f64,
+    /// Whether its own protection from an overload is on (#3537): a load
+    /// above `overload_torque_pct` for `protection_time_s` then drops it to
+    /// `holding_torque_pct`, each % of its top torque.
+    overload_protection: bool,
+    overload_torque_pct: u8,
+    protection_time_s: f64,
+    holding_torque_pct: u8,
+    /// The heaviest load of its finished turns, where the app turned it
+    /// ([`Live::with_loads`]): the servo doesn't keep it, so `stand read`
+    /// has none.
+    #[serde(skip)]
+    heaviest: Option<Heaviest>,
+    /// What its speed register counts in.
+    #[serde(skip)]
+    unit: SpeedUnit,
 }
 
 impl ServoRow {
+    /// What the servo reads `now`, at count `raw`, in place of what it
+    /// read before: everything that can change, its angle by `axis`; its
+    /// torque only where `torque_on` says.
+    pub(super) fn now(
+        &mut self,
+        raw: u16,
+        now: &Answer<Present>,
+        torque_on: Option<bool>,
+        axis: Option<&Axis>,
+    ) {
+        let p = &now.value;
+        self.raw = raw;
+        self.torque_on = torque_on.unwrap_or(self.torque_on);
+        self.faults = faults(now.status);
+        (self.angle_deg, self.outside) = match axis.map(|a| a.reading(raw)) {
+            Some(Reading::Inside { deg }) => (Some(deg), None),
+            Some(Reading::Outside {
+                past_high_deg,
+                short_of_low_deg,
+            }) => (
+                None,
+                Some(OutsideRow {
+                    past_high_deg,
+                    short_of_low_deg,
+                }),
+            ),
+            None => (None, None),
+        };
+        let counts_per_s = f64::from(p.speed_steps) * f64::from(self.unit.counts_per_s);
+        self.speed_deg_per_s = counts_per_s * 360.0 / f64::from(geometry::COUNTS_PER_TURN);
+        self.load_pct = p.load_pct;
+        self.voltage_v = p.voltage_v;
+        self.temperature_c = p.temperature_c;
+        self.current_ma = p.current_ma;
+        self.moving = p.moving;
+    }
+
+    /// Its turns' heaviest load is `h`.
+    pub(super) fn keep_heaviest(&mut self, h: Heaviest) {
+        self.heaviest = Some(h);
+    }
+
     /// `rotation` or `tilt` when a stand in the store has this servo.
     pub fn role(&self) -> Option<&'static str> {
         self.role
@@ -366,7 +426,7 @@ impl ServoRow {
 
     /// Everything read from it, named, in the order the Stand pane's
     /// Details and Copy Details list them: its bus ID, count, torque and
-    /// faults, then [`ServoRow::reported`].
+    /// faults, the heaviest load of its turns, then [`ServoRow::reported`].
     pub fn facts(&self) -> Vec<(&'static str, String)> {
         let faults = match self.faults.is_empty() {
             true => "none".to_string(),
@@ -377,6 +437,10 @@ impl ServoRow {
             ("Count", self.raw.to_string()),
             ("Torque", on_off(self.torque_on).into()),
             ("Faults", faults),
+            (
+                HEAVIEST,
+                self.heaviest.map_or("no turns yet".into(), heaviest_words),
+            ),
         ];
         v.extend(self.reported());
         v
@@ -386,6 +450,17 @@ impl ServoRow {
     /// faults, named, in the units of the ST table's registers.
     fn reported(&self) -> Vec<(&'static str, String)> {
         let [low_v, high_v] = self.voltage_range_v;
+        let (protection, holds) = match self.overload_protection {
+            true => (
+                format!(
+                    "{}% for {} s",
+                    self.overload_torque_pct, self.protection_time_s
+                ),
+                format!("{}%", self.holding_torque_pct),
+            ),
+            // Off, nothing makes it drop (Walter 297 on #3675).
+            false => ("off".into(), "—".into()),
+        };
         vec![
             ("Speed", format!("{:.1}°/s", self.speed_deg_per_s)),
             ("Load", format!("{:.1}%", self.load_pct)),
@@ -398,8 +473,20 @@ impl ServoRow {
             ("Fault above", format!("{} °C", self.max_temperature_c)),
             ("Fault outside", format!("{low_v:.1} to {high_v:.1} V")),
             ("Torque limit", format!("{:.1}%", self.max_torque_pct)),
+            // On two rows: a wider value would push Details under the drawing.
+            ("Overload protection", protection),
+            ("Then holds at", holds),
         ]
     }
+}
+
+/// [`ServoRow::facts`]' name for the heaviest load of a servo's turns.
+const HEAVIEST: &str = "Heaviest load";
+
+/// "8.6% in 12 turns".
+fn heaviest_words(h: Heaviest) -> String {
+    let turns = if h.turns == 1 { "turn" } else { "turns" };
+    format!("{:.1}% in {} {turns}", h.load_pct, h.turns)
 }
 
 /// How far a `role` servo reads outside its limits, in words.
@@ -453,12 +540,15 @@ impl fmt::Display for ServoRow {
         for (name, value) in self.reported() {
             write!(f, ", {} {value}", name.to_lowercase())?;
         }
+        if let Some(h) = self.heaviest {
+            write!(f, ", {} {}", HEAVIEST.to_lowercase(), heaviest_words(h))?;
+        }
         Ok(())
     }
 }
 
 /// `timegrapher stand read`.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Read {
     controller: String,
     servos: Vec<ServoRow>,
@@ -501,7 +591,7 @@ impl fmt::Display for Read {
 
 /// The Stand pane's Details (#3342): one stand's two servos as read, and
 /// what Set Up kept of it. Moves nothing to make.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Details {
     read: Read,
     /// The stand's settings as the store keeps them, as JSON; None when
@@ -513,6 +603,24 @@ impl Details {
     /// Both servos as read, as `timegrapher stand read` reads them.
     pub fn read(&self) -> &Read {
         &self.read
+    }
+
+    /// The angles both servos read, to draw the stand there; None where
+    /// either reads none.
+    pub fn pose(&self) -> Option<Pose> {
+        let at = |role: Role| {
+            let mut servos = self.read.servos.iter();
+            servos.find(|s| s.role == Some(role_name(role)))?.angle_deg
+        };
+        Some(Pose {
+            tilt_deg: at(Role::Tilt)?,
+            rotation_deg: at(Role::Rotation)?,
+        })
+    }
+
+    /// The servo on `id`, to bring up to date.
+    pub(super) fn servo_mut(&mut self, id: u8) -> Option<&mut ServoRow> {
+        self.read.servos.iter_mut().find(|s| s.bus_id == id)
     }
 
     /// Copy Details' text, for a bug report: `software`'s line, the read
@@ -535,17 +643,63 @@ pub fn details(id: &store::StandId) -> Result<Details, String> {
     let info = (infos.iter())
         .find(|i| i.has(&id.controller))
         .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
-    Bench::open(Some(&info.port))?.details(id.bus_ids)
+    // A stand asked to turn meanwhile opens its port once this has closed.
+    let reading = controller::reading_alone();
+    let read = Bench::open_by(Some(&info.port), Controller::open_now)
+        .and_then(|mut b| b.details(id.bus_ids));
+    drop(reading);
+    read
 }
 
-/// [`Details`] of a stand on a simulated bus of its own, kept by no
-/// store: set up with rotation on bus ID 2 (limits −163.75° to
-/// +186.25°) at −90° and tilt on bus ID 1 (±90°) at 0°, both zeroed at
-/// count 2048. For the app's tests, which leave the process's simulated
-/// controllers alone. Moves nothing.
+/// From now on the servos of simulated controller `n`, as `OTG_SIM_STAND`
+/// lists it, turn at most `counts` between two checks of a move: for the
+/// app's tests of what happens part way.
 #[cfg(feature = "sim")]
-pub fn sim_details() -> Details {
-    use super::feetech::sim::{SimBus, SimServo};
+pub fn sim_slow(n: usize, counts: u16) {
+    let sim = port::sim_stream(n, false);
+    for id in [port::SIM_TILT_ID, port::SIM_ROTATION_ID] {
+        sim.bus().set_crawl(id, counts);
+    }
+}
+
+/// Simulated controller `n` as one unplugged part way through a move: its
+/// rotation servo under way, and nothing driving it.
+#[cfg(feature = "sim")]
+pub fn sim_left_turning(n: usize) {
+    use super::feetech::{Bus, Torque, MID_POSITION};
+    let mut bus = Bus::new(port::sim_stream(n, false));
+    let id = port::SIM_ROTATION_ID;
+    let sent = (bus.set_goal_speed(id, 1))
+        .and_then(|_| bus.set_torque(id, Torque::On))
+        .and_then(|_| bus.set_goal_position(id, MID_POSITION / 2));
+    sent.expect("a simulated bus answers");
+}
+
+/// Turn the rotation of simulated controller `n` by hand to raw count
+/// `count`.
+#[cfg(feature = "sim")]
+pub fn sim_turn_by_hand(n: usize, count: u16) {
+    let sim = port::sim_stream(n, false);
+    assert!(sim.bus().turn_by_hand(port::SIM_ROTATION_ID, count));
+}
+
+/// Whether a servo of simulated controller `n` has its torque on, seen
+/// without a word on its bus.
+#[cfg(feature = "sim")]
+pub fn sim_torque_on(n: usize) -> bool {
+    let sim = port::sim_stream(n, false);
+    let bus = sim.bus();
+    [port::SIM_TILT_ID, port::SIM_ROTATION_ID]
+        .into_iter()
+        .any(|id| bus.torque_on(id) == Some(true))
+}
+
+/// A stand on `bus`, the simulated servos on their own bus IDs, kept by no
+/// store: set up with rotation on bus ID 2 (limits −163.75° to +186.25°)
+/// and tilt on bus ID 1 (±90°), both zeroed at count 2048. For tests,
+/// which leave the process's simulated controllers alone.
+#[cfg(any(test, feature = "sim"))]
+pub(super) fn sim_bench(bus: Box<dyn ByteStream + Send>) -> (Bench, Stand) {
     use super::feetech::MID_POSITION;
     use super::geometry::Direction;
     let servo = |id, low, high| {
@@ -557,29 +711,59 @@ pub fn sim_details() -> Details {
     };
     let (tilt, rotation) = (port::SIM_TILT_ID, port::SIM_ROTATION_ID);
     let key = ControllerKey::Sim(1);
-    let mut stand = StandSettings::new(key.clone(), rotation, tilt);
-    stand.rotation = servo(rotation, -163.75, 186.25);
-    stand.tilt = servo(tilt, -90.0, 90.0);
-    // A quarter turn below the zero: −90°.
-    let quarter = MID_POSITION / 2;
-    let bus = SimBus::new(vec![
-        SimServo::new(tilt, MID_POSITION),
-        SimServo::new(rotation, MID_POSITION - quarter),
-    ]);
-    let mut b = Bench {
+    let mut kept = StandSettings::new(key.clone(), rotation, tilt);
+    kept.rotation = servo(rotation, -163.75, 186.25);
+    kept.tilt = servo(tilt, -90.0, 90.0);
+    let axis = |role, s: &store::ServoSettings| s.axis(role).expect("set up");
+    let stand = Stand::new(
+        axis(Role::Rotation, &kept.rotation),
+        axis(Role::Tilt, &kept.tilt),
+    )
+    .expect("a stand");
+    let bench = Bench {
         info: ControllerInfo {
             port: "sim:1".into(),
             key,
             product: None,
             usb_ids: None,
         },
-        ctl: Controller::new(Box::new(port::SharedSim::new(bus))),
-        stands: vec![stand],
+        ctl: Controller::new(bus),
+        stands: vec![kept],
         store: None,
         store_error: None,
     };
-    b.details([tilt, rotation])
+    (bench, stand)
+}
+
+/// The bus of [`sim_bench`]'s stand: rotation at −90°, tilt at 0°.
+#[cfg(any(test, feature = "sim"))]
+pub(super) fn sim_bus() -> super::feetech::sim::SimBus {
+    use super::feetech::sim::{SimBus, SimServo};
+    use super::feetech::MID_POSITION;
+    // A quarter turn below the zero: −90°.
+    let quarter = MID_POSITION / 2;
+    SimBus::new(vec![
+        SimServo::new(port::SIM_TILT_ID, MID_POSITION),
+        SimServo::new(port::SIM_ROTATION_ID, MID_POSITION - quarter),
+    ])
+}
+
+/// [`Details`] of [`sim_bench`]'s stand, for the app's tests. Moves
+/// nothing.
+#[cfg(feature = "sim")]
+pub fn sim_details() -> Details {
+    let (mut b, _) = sim_bench(Box::new(port::SharedSim::new(sim_bus())));
+    b.details([port::SIM_TILT_ID, port::SIM_ROTATION_ID])
         .expect("a simulated bus answers")
+}
+
+/// [`sim_details`]' stand opened to turn, its servos taking as long as
+/// real ones and its moves stopped by `stop`, for the app's tests.
+#[cfg(feature = "sim")]
+pub fn sim_turner(stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> turn::Turner {
+    let (mut b, stand) = sim_bench(Box::new(port::SharedSim::new(sim_bus().paced())));
+    b.controller().stop_on(Some(stop));
+    turn::Turner::new(b, stand, port::SIM_TILT_ID, port::SIM_ROTATION_ID)
 }
 
 /// One servo's move as made.
@@ -892,10 +1076,17 @@ impl Bench {
     /// `COM3`, `sim:1`) or its USB serial number. With none named, the one
     /// controller listed; several are refused, naming each.
     pub fn open(which: Option<&str>) -> Result<Bench, String> {
+        Bench::open_by(which, Controller::open)
+    }
+
+    fn open_by(
+        which: Option<&str>,
+        open: fn(&ControllerInfo) -> Result<Controller, PortError>,
+    ) -> Result<Bench, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = pick(&infos, which)?;
         let (store, s, store_error) = load_store();
-        let ctl = Controller::open(&info).map_err(|e| e.to_string())?;
+        let ctl = open(&info).map_err(|e| e.to_string())?;
         Ok(Bench {
             stands: s
                 .stands
@@ -1033,43 +1224,40 @@ impl Bench {
             let (raw, report) = self.ctl.report(id).map_err(control)?;
             let (torque_on, status) = self.ctl.torque(id).map_err(control)?;
             let (role, axis) = self.axis(id);
-            let (angle_deg, outside) = match axis.map(|a| a.reading(raw)) {
-                Some(Reading::Inside { deg }) => (Some(deg), None),
-                Some(Reading::Outside {
-                    past_high_deg,
-                    short_of_low_deg,
-                }) => (
-                    None,
-                    Some(OutsideRow {
-                        past_high_deg,
-                        short_of_low_deg,
-                    }),
-                ),
-                None => (None, None),
-            };
-            servos.push(ServoRow {
+            let mut row = ServoRow {
                 bus_id: id,
                 raw,
                 torque_on,
-                faults: faults(status),
+                faults: Vec::new(),
                 role: role.map(role_name),
                 set_up: axis.is_some(),
-                angle_deg,
-                outside,
+                angle_deg: None,
+                outside: None,
                 limits_deg: axis.map(|a| [a.limits().low_deg(), a.limits().high_deg()]),
-                speed_deg_per_s: report.speed_counts_per_s * 360.0
-                    / f64::from(geometry::COUNTS_PER_TURN),
-                load_pct: report.load_pct,
-                voltage_v: report.voltage_v,
-                temperature_c: report.temperature_c,
-                current_ma: report.current_ma,
-                moving: report.moving,
+                speed_deg_per_s: 0.0,
+                load_pct: 0.0,
+                voltage_v: 0.0,
+                temperature_c: 0,
+                current_ma: 0.0,
+                moving: false,
                 firmware: format!("{}.{}", report.firmware.0, report.firmware.1),
                 servo_version: format!("{}.{}", report.servo.0, report.servo.1),
                 max_temperature_c: report.max_temperature_c,
                 voltage_range_v: [report.voltage_range_v.0, report.voltage_range_v.1],
                 max_torque_pct: report.max_torque_pct,
-            });
+                overload_protection: report.overload.on,
+                overload_torque_pct: report.overload.above_pct,
+                protection_time_s: report.overload.for_s,
+                holding_torque_pct: report.overload.holds_pct,
+                heaviest: None,
+                unit: report.unit,
+            };
+            let now = Answer {
+                value: report.present,
+                status,
+            };
+            row.now(raw, &now, None, axis.as_ref());
+            servos.push(row);
         }
         Ok(Read {
             controller: self.info.port.clone(),
@@ -1086,6 +1274,17 @@ impl Bench {
         let settings = kept.map(|k| serde_json::to_string_pretty(k).unwrap_or_default());
         let read = self.read(&pair, false)?;
         Ok(Details { read, settings })
+    }
+
+    /// From now on, tell `live` what both servos of the stand on bus IDs
+    /// `ids` read as they move, after reading both whole ([`Feed`]).
+    /// Nothing moves.
+    pub(super) fn follow(&mut self, ids: [u8; 2], live: &Live) -> Result<(), String> {
+        let details = self.details(ids)?;
+        let servos = ids.map(|id| (id, self.axis(id).1));
+        let feed = Feed::new(live.clone(), details, servos);
+        self.ctl.follow(feed);
+        Ok(())
     }
 
     /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it
@@ -1253,28 +1452,7 @@ impl Bench {
         Ok((moved, out.travel_counts.signum()))
     }
 
-    /// Recentre the servo on `id` where it stands, and move what the
-    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
-    /// every angle stays where it was. Its seam goes half a turn from
-    /// where it stands. Moves nothing.
-    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
-        self.need_store()?;
-        match self.ctl.recentre_here(id) {
-            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
-            // The servo may have recentred without its answer coming back:
-            // its counts can't be trusted, so they are dropped (Felix 38).
-            Err(e) => {
-                self.update_kept(|s| s.forget(id))?;
-                Err(format!(
-                    "{}, so the stand no longer knows where 6 Down is, nor its limits: set it up \
-                     again from Match",
-                    control(e)
-                ))
-            }
-        }
-    }
-
-    /// Move the kept zero and taught counts of the servo on `id` by
+    /// Move the kept zero of the servo on `id` by
     /// `shift` counts, in the store and here.
     fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
         self.update_kept(|s| s.shift(id, shift))
@@ -1338,8 +1516,8 @@ impl Bench {
 
     /// Put the seam of the servo on `id`, now set up, in the middle of
     /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
-    /// limits. Its zero and taught counts move with each recentring, kept
-    /// even when a later step fails, so they stay true to the servo
+    /// limits. Its zero moves with each recentring, kept
+    /// even when a later step fails, so it stays true to the servo
     /// (Felix 38).
     pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
         let axis = match self.axis(id) {
@@ -1472,12 +1650,14 @@ impl Bench {
                     )
                 })?;
                 let unreached = |u: Unreached| {
+                    // The angle on the side of the limit nearer it (#3111).
+                    let (_, need_deg) = u.limits.nearer(u.need_deg);
                     format!(
                         "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
                          its limits {:.1}° to {:.1}°",
                         p.label_as_typed(name),
                         role_name(u.role),
-                        u.need_deg,
+                        need_deg,
                         u.limits.low_deg(),
                         u.limits.high_deg()
                     )
@@ -1502,11 +1682,13 @@ impl Bench {
                 tilt_deg,
                 rotation_deg,
             } => {
-                // An angle left out: where the servo reads, which must be
-                // inside its limits (if either is in its gap, nothing moves).
+                // An angle given must itself lie inside the limits: 400 is a
+                // slip of the finger, never 40 (#3473). One left out: where
+                // the servo reads, which must be inside its limits (if
+                // either is in its gap, nothing moves).
                 let angle = |role: Role, deg: Option<f64>| match deg {
-                    Some(d) if d.is_finite() => Ok(d),
-                    Some(_) => Err("an angle is a number of degrees".to_string()),
+                    Some(d) if !d.is_finite() => Err("an angle is a number of degrees".to_string()),
+                    Some(d) => (stand.axis(role).limits().typed(d)).map_err(|e| refusal(role, e)),
                     None => match stand.axis(role).reading(raw_of(role)) {
                         Reading::Inside { deg } => Ok(deg),
                         Reading::Outside {

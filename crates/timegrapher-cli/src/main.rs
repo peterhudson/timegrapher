@@ -328,13 +328,15 @@ enum Command {
         /// entry.
         #[arg(long)]
         clock: Option<PathBuf>,
-        /// Without a clock log: correct with the clock error stored for
+        /// Without a clock log, or with one too short or uneven to correct
+        /// by, and no USB lines: correct with the clock error stored for
         /// this input, by its name or its id (see `clock list`); a name
         /// several stored inputs share is refused.
         #[arg(long)]
         device: Option<String>,
-        /// Without a clock log: correct for a sound card this many ppm fast
-        /// (negative if slow).
+        /// Without a clock log, or with one too short or uneven to correct
+        /// by, and no USB lines: correct for a sound card this many ppm
+        /// fast (negative if slow).
         #[arg(long, allow_hyphen_values = true, value_parser = parse_card_ppm)]
         card_ppm: Option<f64>,
         /// Beat rate in beats per hour (guessed if omitted).
@@ -680,7 +682,9 @@ enum Command {
         #[arg(long)]
         calibre: Option<String>,
         /// Seconds skipped at the start of each recording while the watch
-        /// settles (overrides the session file; default 20).
+        /// settles (overrides the session file; default 20). It changes
+        /// nothing where the stand turned the watch through positions: the
+        /// run's visits say where each began to be measured.
         #[arg(long, value_parser = parse_non_negative)]
         settle: Option<f64>,
         /// Skip the beat-shape measurement.
@@ -768,7 +772,9 @@ enum Command {
     },
     /// Make a zip to attach to an issue: an excerpt of the recording, what
     /// was measured, the system, clock corrections and logs, with the home
-    /// folder, user and host names removed. Never opens the microphone.
+    /// folder, user and host names removed, and the names of the watches
+    /// in ~/Timegrapher Data or in the Watches folder the recording is in:
+    /// look through it for any other name. Never opens the microphone.
     /// With --replay, run a bundle's commands again and show what moved.
     Report {
         /// The recording (a file, or a folder of segments), if the report
@@ -826,7 +832,8 @@ enum Command {
         /// The recording (a file, or a take folder of segments).
         #[arg(required = true)]
         recording: Vec<PathBuf>,
-        /// The FLAC file to write. It must not exist yet.
+        /// The FLAC file to write, its name ending in .flac. It must not
+        /// exist yet.
         #[arg(long)]
         out: PathBuf,
         /// Start of the excerpt, seconds into the recording.
@@ -1217,7 +1224,9 @@ fn run(c: Command) -> Result<(), String> {
             to,
             json,
         } => {
-            if let Err(e) = excerpt_cmd::check_span(from, to) {
+            if let Err(e) =
+                excerpt_cmd::check_span(from, to).and_then(|()| excerpt_cmd::check_out(&out))
+            {
                 usage_error("excerpt", &e)
             }
             excerpt_cmd::run(&excerpt_cmd::Options {
@@ -1932,8 +1941,9 @@ fn run_analyze(
 }
 
 /// The line between a listed file's take readings and the whole file's.
-const WHOLE_FILE: &str =
-    "Whole file   read alone, with no settling, at the take's beat rate and lift angle:";
+/// The Calibre and Beat rate lines say what it is read at: a flag may have
+/// replaced the take's own (#3475).
+const WHOLE_FILE: &str = "Whole file   read alone, with no settling:";
 
 /// What `session` reads of a take's file ([`session_cmd::take_of`]), one
 /// line for each entry naming it ([`take_lines`]).
@@ -1952,7 +1962,9 @@ fn print_take(t: &serde_json::Value) {
 
 /// The take block's lines: who lists the file, then each entry's rate,
 /// amplitude and beat error with their ± (core's `pm_text`), as the MCP
-/// lead gives them, and each entry left out.
+/// lead gives them, and each entry left out. A position of a run the stand
+/// turned the watch in names the run, not the stretch from its first visit
+/// to its last, which holds other positions, and the run's note follows.
 fn take_lines(t: &serde_json::Value) -> Vec<String> {
     let mut lines = vec![format!(
         "Take         {} lists this file; `timegrapher session` reads it:",
@@ -1962,12 +1974,12 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
         let m = &r["measurement"];
         let at = |k: &str| m[k].as_f64().map_or("-".into(), |x| fixed_text(x, 0));
         let said = timegrapher_core::reading_text::measurement(m);
-        lines.push(format!(
-            "             {} from {} to {} s: {said}",
-            position_label(&r["position"]),
-            at("start_s"),
-            at("end_s"),
-        ));
+        let over = match r["run"]["text"].as_str() {
+            Some(run) => run.to_string(),
+            None => format!("from {} to {} s", at("start_s"), at("end_s")),
+        };
+        let position = position_label(&r["position"]);
+        lines.push(format!("             {position} {over}: {said}"));
     }
     for l in t["left_out"].as_array().into_iter().flatten() {
         lines.push(format!(
@@ -1975,6 +1987,12 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
             position_label(&l["position"]),
             l["why"].as_str().unwrap_or("")
         ));
+    }
+    let of_a_run = (t["readings"].as_array().into_iter().flatten())
+        .filter(|r| r["run"].is_object())
+        .count();
+    if let Some(note) = timegrapher_core::take::run_note_over(of_a_run) {
+        lines.push(format!("             {note}"));
     }
     lines
 }
@@ -2250,7 +2268,7 @@ fn print_summary(
         "Jitter       {} us per beat (within 10 s windows)",
         opt(s.jitter_us, 0)
     );
-    if measure::off_standard(&s.caveats).is_none() {
+    if s.gives_rate() {
         println!(
             "{}",
             rate_spread_line(s.rate_p05, s.rate_p95, clock.map(|c| c.0))
@@ -2356,6 +2374,11 @@ fn print_rate(s: &timegrapher_core::analysis::Summary, clock: Option<&(f64, Stri
                 beat_error_text(s.beat_error_unlock_ms, drop, &s.caveats)
             ),
         }
+    } else if s.awaiting {
+        println!(
+            "Rate         {}",
+            timegrapher_core::session::no_readings_yet(&s.caveats)
+        );
     } else {
         println!("Rate         not enough clean beats to fit");
     }
@@ -2386,6 +2409,8 @@ fn print_conditions(
                     None => w,
                 }
             }),
+            // With its times, and how to read it.
+            Caveat::OtherRateHeard { .. } => c.long(None),
             _ => c.short(s.lift_deg, s.beats_found),
         })
         .collect();
@@ -2682,6 +2707,33 @@ mod take_lines_tests {
             lines[2].contains("is left out: nothing to read"),
             "{}",
             lines[2]
+        );
+    }
+
+    /// A position of a run the stand turned the watch in names the run: the
+    /// stretch from its first visit to its last holds other positions. The
+    /// run's note follows, once (Max 102 on #3592), and not for a run read
+    /// in one position (Vernon 415 on #3627).
+    #[test]
+    fn take_lines_of_a_cycled_run_name_the_run() {
+        let read = |position: &str| {
+            serde_json::json!({
+                "position": position,
+                "run": { "text": "over a 2 min run from full wind" },
+                "measurement": { "watch_heard": false, "start_s": 5.0, "end_s": 79.0 }
+            })
+        };
+        let one = take_lines(&serde_json::json!({ "readings": [read("DU")] }));
+        let lines = take_lines(&serde_json::json!({ "readings": [read("DU"), read("DD")] }));
+        assert_eq!(one[1..], lines[1..2]);
+        assert_eq!(
+            lines[1..],
+            [
+                "             Dial Up (DU) over a 2 min run from full wind: no regular beat found",
+                "             Dial Down (DD) over a 2 min run from full wind: no regular beat found",
+                "             The positions were read at different stages of the run, so the \
+                 differences between them can include some of the watch running down.",
+            ]
         );
     }
 }

@@ -928,6 +928,56 @@ fn full_wind_named(watch: &str) -> guided::FullWind {
     }
 }
 
+/// With no watch there is no Compare With, and a full-wind table loaded
+/// can be below This Take, out of sight: the status bar says the take is
+/// being read, then where its table is (#2911). A read let go, or a watch
+/// picked, whose Compare With says both, leaves nothing said.
+#[test]
+fn loading_a_full_wind_take_with_no_watch_is_said_in_the_status_bar() {
+    let base = std::env::temp_dir().join(format!("otg-2911-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir = base.join("kept take");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(timegrapher_core::take::MANIFEST), "").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let said = |app: &TimegrapherApp| app.message.as_ref().map(|m| m.0.clone());
+    app.read_compare_take(dir.clone());
+    assert_eq!(said(&app).as_deref(), Some("Reading kept take…"));
+    app.set_compare_with(None, false);
+    assert_eq!(said(&app), None, "let go");
+    app.read_compare_take(dir.clone());
+    app.error("Something else".into());
+    app.set_compare_with(None, false);
+    assert_eq!(said(&app).as_deref(), Some("Something else"));
+    let read = |app: &mut TimegrapherApp| {
+        app.read_compare_take(dir.clone());
+        // Stood in for by a read under the test's own hand.
+        let (tx, reading) = super::compare_take::Reading::pending("kept take");
+        app.bench.test.compare_take = Some(reading);
+        tx.send(Ok(full_wind_named("A"))).unwrap();
+        app.poll_compare_take();
+        assert!(app.bench.test.guided_earlier.is_some());
+    };
+    read(&mut app);
+    assert_eq!(
+        said(&app).as_deref(),
+        Some("Loaded kept take as the Full Wind table, the last in the Positions Test pane.")
+    );
+    app.message = None;
+    app.use_library(Some(base.join("Timegrapher Data")));
+    app.watches_view.watch_form = Some(watches::Form {
+        watch: library::Watch::new("Pepsi"),
+        new: true,
+        error: None,
+    });
+    app.save_watch_form();
+    assert!(app.open_watch().is_some());
+    read(&mut app);
+    assert_eq!(said(&app), None);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Compare With is empty, a take being read, or a choice made: a take
 /// still being read when another full-wind test is picked never lands
 /// over it, whichever finishes first, and Start Test waits for a take
@@ -2350,7 +2400,8 @@ fn other_rate_rows(app: &TimegrapherApp, when: &str) {
     );
     assert!(
         m.caveats
-            .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+            .iter()
+            .any(|c| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. })),
         "{when}: {:?}",
         m.caveats
     );
@@ -2757,6 +2808,61 @@ fn the_window_draws_ended_in_settle_hovers_and_a_test_draws_none() {
     assert!(app.in_test());
     assert!(app.strip_ended().is_empty());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Positions Test stopped while it measured Dial Down, opened again: the
+/// session file ends with Dial Up, so no position's stretch holds Dial
+/// Down's settle. The strip still names it, as the cards count it down
+/// (Walter 297 on #3650).
+#[test]
+fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let dir = std::env::temp_dir().join(format!("otg-settle-off-track-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 70.0,
+        snr_db: 30.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+    let toml = "settle_s = 0.0\n[[recording]]\nfile = \"audio-001.wav\"\n\
+                position = \"DU\"\nstart_s = 5.0\nend_s = 25.0\n";
+    std::fs::write(dir.join("session.toml"), toml).unwrap();
+    let marks = [
+        (0.0, 5.0, Mark::Settling),
+        (25.0, 28.0, Mark::NotUsed),
+        (28.0, 48.0, Mark::Settling),
+        (48.0, 70.0, Mark::NotUsed),
+    ];
+    let marks = marks.map(|(start_s, end_s, mark)| Marked {
+        start_s,
+        end_s,
+        mark,
+    });
+    let marks = TestMarks::new(Test::Positions, marks.to_vec(), vec![(5.0, 25.0)]);
+    std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+    let mut app = super::whole_tests::opened_take(&dir);
+    assert!(app.marks_opened(), "{:?}", app.message);
+    app.bench.panes_view.strip.span_s = 20.0;
+    // What Stop Test cut short says so too (#3684); not moved back, the
+    // cards read the last figures measured.
+    let mut says = |at: Option<f64>| {
+        app.bench.panes_view.strip_end = at;
+        app.cards_unheard().map(|c| c.0)
+    };
+    assert_eq!(says(None), None);
+    for at in [26.0, 50.0, 60.0] {
+        assert_eq!(says(Some(at)).as_deref(), Some(guided::NOT_USED), "{at}");
+    }
+    assert_eq!(says(Some(24.0)), None, "measured");
+    assert_eq!(says(Some(46.0)).as_deref(), Some("Settling, 2 s"));
+    let said = hovers_over(&mut app, |app, ui| app.strip_pane(ui), &["Settling"]);
+    let want = "Settling, 20 s: not read";
+    assert!(said.iter().any(|h| h == want), "{said:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Each hover the pane `draw` shows over a piece of its text that is one

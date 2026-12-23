@@ -50,7 +50,13 @@ it holds the position, and the run ends as any run does. The stand's
 motors are off between moves. The Current Position card shows where the
 stand last held the watch, and the Info panel says the positions it turns
 through, in your Position Names, and, once the watch stops, the position
-it stopped in. If the stand fails part way, the run goes on with the
+it stopped in.
+
+The stand is read as each visit's Settle ends and again as the visit
+ends. If it moved during a visit, or a turn didn't end where it should,
+that visit is left out of the figures, the status bar says so, and the
+stand turns the watch to the next position. If that turn fails too, or the
+stand can't be read, it turns no more: the run goes on with the
 watch where the stand left it, in no named position. Isochronism
 (chapter 19) then draws one curve and one walk for each position.
 
@@ -113,7 +119,7 @@ own.
 | 9 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step for its figure. |
 | 10 | The amplitude | The amplitude against the same hours. |
 | 11 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |
-| 12 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. |
+| 12 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. In a run a stand turns through several positions, each hour is the mean of the positions, read over whole rounds; an hour with no whole round shows dashes and a Read of 0%. |
 
 **BE Angle** is the hour's beat error as an angle of the balance's
 swing: amplitude × π × beat rate / 7200 × beat error. The beat error in
@@ -151,9 +157,9 @@ charts start from the first whole hour.
 A take that isn't a Power Reserve Test, in one position, with six hours
 or more from its first beat to its last, fills the pane the same way, as
 in the picture: one opened whole, or a Quick Listen still listening,
-whose run so far is read again once a minute and says "Still listening,
-no stop found yet" until listening stops. Its wind at the start
-isn't known, so its run is never called a power reserve: a grey chip
+whose run so far is read again once a minute while the pane is shown and
+says "Still listening, no stop found yet" until listening stops. Its wind
+at the start isn't known, so its run is never called a power reserve: a grey chip
 under the title reads "From a long take, not a Power Reserve Test", and
 the title reads "Ran at least …" when the watch was still running at the
 take's end. The Info panel says it in full: "Ran 59 h 46 min in … from
@@ -214,8 +220,9 @@ movements built for it.
   it ran down, not why.
 - **The calibre's rated reserve.** Compare with the maker's figure; the
   app gives what this watch did.
-- **Other positions.** A test runs in one position. A Positions Test
-  (chapter 20) compares positions.
+- **Other positions**, from a run with Current Position Only. A Cycle on
+  a motorised stand visits several, and a Positions Test (chapter 20)
+  compares them.
 - **A wind it didn't see.** A run from a long take starts wherever the
   take started, not at full wind.
 

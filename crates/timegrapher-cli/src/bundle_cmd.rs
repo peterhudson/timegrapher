@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 use timegrapher_core::library::fixed_text;
-use timegrapher_core::redact::{os_version, recent_files, Redactor};
+use timegrapher_core::redact::{
+    os_version, recent_files, without_watches, without_watches_in, Redactor,
+};
 use timegrapher_core::stream::StreamConfig;
-use timegrapher_core::{analysis_take, clockstore, excerpt, recorder};
+use timegrapher_core::{analysis_take, clockstore, excerpt, library, recorder};
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -95,6 +97,29 @@ fn settings_args(o: &Options) -> Vec<String> {
     a
 }
 
+/// Have the names of the watches taken out: those in `~/Timegrapher Data`,
+/// and in the Watches folder a recording is in, wherever that is. The app
+/// alone knows a Watches folder moved in its Settings.
+fn know_watches(o: &Options) {
+    let of = |p: &PathBuf| {
+        let real = library::resolved(&std::path::absolute(p).ok()?);
+        let root = real.ancestors().find(|a| library::Library::is_library(a));
+        root.map(Path::to_path_buf)
+    };
+    let roots = o.recording.iter().filter_map(of);
+    for root in library::default_location().into_iter().chain(roots) {
+        library::know_watches(&root);
+    }
+}
+
+/// `v` as the report writes it, with the names of the watches and this
+/// computer's taken out.
+fn private(mut v: Value, red: &mut Redactor) -> Vec<u8> {
+    without_watches_in(&mut v);
+    red.apply(&serde_json::to_string_pretty(&v).unwrap())
+        .into_bytes()
+}
+
 fn name_of(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -110,6 +135,7 @@ pub fn run(o: &Options) -> Result<(), String> {
         .take(15)
         .collect();
     let mut red = Redactor::from_env();
+    know_watches(o);
     let mut parts = Parts {
         entries: Vec::new(),
         commands: Vec::new(),
@@ -131,7 +157,7 @@ pub fn run(o: &Options) -> Result<(), String> {
             parts.left_out.push(analysis_take::REPORT_NO_SOUND.into());
             whole_into(o, true, take, &name, &work, &mut red, &mut parts)?;
             recording = json!({
-                "name": red.apply(&name),
+                "name": without_watches(&red.apply(&name)),
                 "files": 0,
                 "excerpt": null,
             });
@@ -144,7 +170,7 @@ pub fn run(o: &Options) -> Result<(), String> {
             let excerpt_info = excerpt_into(o, &files, &source_name, &work, &mut red, &mut parts)?;
             whole_into(o, folder, source, &source_name, &work, &mut red, &mut parts)?;
             recording = json!({
-                "name": red.apply(&source_name),
+                "name": without_watches(&red.apply(&source_name)),
                 "files": files.len(),
                 "excerpt": excerpt_info,
             });
@@ -213,7 +239,7 @@ fn excerpt_into(
             json!({ "of": source_name, "from_s": o.at, "span_s": pcm.duration_s() }),
         );
     }
-    let side_text = red.apply(&serde_json::to_string_pretty(&side).unwrap());
+    let side_text = private(side, red);
     std::fs::write(work.join("audio/excerpt.flac.json"), &side_text).map_err(|e| e.to_string())?;
     parts.entries.push((
         "audio/excerpt.flac".into(),
@@ -221,7 +247,7 @@ fn excerpt_into(
     ));
     parts
         .entries
-        .push(("audio/excerpt.flac.json".into(), side_text.into_bytes()));
+        .push(("audio/excerpt.flac.json".into(), side_text));
     let mut args = vec![
         "analyze".to_string(),
         "audio/excerpt.flac".into(),
@@ -230,11 +256,9 @@ fn excerpt_into(
     args.extend(settings_args(o));
     eprintln!("analysing the excerpt");
     let v = run_self(&args, work)?;
-    parts.entries.push((
-        "results/analyze-excerpt.json".into(),
-        red.apply(&serde_json::to_string_pretty(&v).unwrap())
-            .into_bytes(),
-    ));
+    parts
+        .entries
+        .push(("results/analyze-excerpt.json".into(), private(v, red)));
     parts.commands.push(Recorded {
         args,
         cwd: "bundle".into(),
@@ -295,13 +319,11 @@ fn whole_into(
         } else {
             "results/analyze-whole.json"
         };
-        parts.entries.push((
-            out.into(),
-            red.apply(&serde_json::to_string_pretty(&v).unwrap())
-                .into_bytes(),
-        ));
+        parts.entries.push((out.into(), private(v, red)));
         parts.commands.push(Recorded {
-            args: args.iter().map(|a| red.apply(a)).collect(),
+            args: (args.iter())
+                .map(|a| without_watches(&red.apply(a)))
+                .collect(),
             cwd: "recording".into(),
             output: out.into(),
             replayable: false,
@@ -351,7 +373,7 @@ fn analysis_into(o: &Options, red: &mut Redactor, parts: &mut Parts) {
         // As the app's report does: the rest of the report still helps.
         Err(e) => parts
             .left_out
-            .push(analysis_take::report_analysis_failed(&e)),
+            .push(analysis_take::report_analysis_failed(&red.apply_log(&e))),
     }
 }
 
@@ -415,7 +437,7 @@ fn env_into(red: &mut Redactor, parts: &mut Parts) {
             if let Ok(t) = std::fs::read_to_string(&f) {
                 parts.entries.push((
                     format!("logs/{}", red.apply(&name_of(&f))),
-                    red.apply(&t).into_bytes(),
+                    red.apply_log(&t).into_bytes(),
                 ));
             }
         }
@@ -436,7 +458,7 @@ fn write_report(
         commands,
         left_out,
     } = parts;
-    let note = o.note.as_deref().map(|n| red.apply(n));
+    let note = o.note.as_deref().map(|n| without_watches(&red.apply(n)));
     let files: Vec<FileEntry> = entries
         .iter()
         .map(|(p, d)| FileEntry {
@@ -486,6 +508,11 @@ fn write_report(
         if audio {
             println!("Audio      audio/excerpt.flac: listen to it before you send the report");
         }
+        println!(
+            "Names      a watch's is taken out when it is in {} or in the Watches folder the \
+             recording is in: look for any other yourself",
+            library::default_location().map_or("~".into(), |d| red.apply(&d.display().to_string()))
+        );
         println!("Open it to see everything it holds; nothing is sent anywhere.");
     }
     if bytes > analysis_take::ATTACHMENT_LIMIT_BYTES {

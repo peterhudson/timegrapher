@@ -1107,6 +1107,274 @@ fn a_watch_another_station_listens_to_can_be_picked_with_nothing_heard() {
     }
 }
 
+/// A custom calibre renamed in Settings stays the calibre of its watches,
+/// in their files and on each station set to it, so after a restart too;
+/// deleted, they keep the lift angle and beat rate it last gave, not those
+/// saved when it was picked. A watch that can't be written is named, with
+/// why (#3556, Hugh 211).
+#[test]
+fn a_custom_calibre_renamed_or_deleted_is_followed_in_every_watch_and_station() {
+    type Custom = timegrapher_core::calibre_store::CustomCalibre;
+    let custom = |name: &str, lift: f64| -> Custom {
+        let text = format!(r#"{{"name":"{name}","bph":28800,"lift_angle_deg":{lift}}}"#);
+        serde_json::from_str(&text).unwrap()
+    };
+    const WATCHES: [&str; 2] = ["Pepsi", "Seiko"];
+    let (mut app, base) = two("follow-calibre");
+    let root = base.join("Timegrapher Data");
+    app.cal.user.custom = vec![custom("Rn A", 44.0)];
+    for (s, name) in WATCHES.into_iter().enumerate() {
+        let mut w = library::Watch::new(name);
+        w.id = watch_id(&app, name);
+        (w.calibre, w.lift, w.bph) = (Some("Rn A".into()), Some(44.0), Some(28800));
+        match &mut app.library {
+            Ok(Some(l)) => l.update(&w).unwrap(),
+            _ => panic!("no library"),
+        }
+        app.show_station(s);
+        app.pick_watch(&w.id);
+        assert_eq!(app.bench.take.calibre, "Rn A");
+    }
+    let on = |app: &TimegrapherApp| -> Vec<(String, f64, Option<u32>)> {
+        let of =
+            |b: &crate::app::bench::Bench| (b.take.calibre.clone(), b.take.lift_deg, b.take.bph);
+        app.benches().map(of).collect()
+    };
+    // The app started again: what each watch picked is read with.
+    let restarted = |user: &[Custom]| {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.cal.user.custom = user.to_vec();
+        app.use_library(Some(root.clone()));
+        WATCHES.map(|name| {
+            app.pick_watch(&watch_id(&app, name));
+            on(&app).remove(0)
+        })
+    };
+
+    // Its lift edited to 60 since, then renamed.
+    app.cal.user.custom = vec![custom("Rn B", 60.0)];
+    let renamed = calibre_ui::Change {
+        renamed: Some("Rn B".into()),
+        was: Some(custom("Rn A", 60.0)),
+        ..Default::default()
+    };
+    // A take on the bench has the new name in its session file too.
+    let info = app.info("Seiko", 48000, 16);
+    let recorder = Recorder::start(&base.join("scratch"), info).unwrap();
+    let session = recorder.dir().join("session.json");
+    app.bench.session.recorder = Some(recorder);
+    app.calibre_changed("Rn A", &renamed);
+    assert_eq!(app.message, None);
+    app.bench.session.recorder = None;
+    let session = std::fs::read_to_string(session).unwrap();
+    assert!(session.contains("Rn B"), "{session}");
+    assert!(on(&app).iter().all(|b| b.0 == "Rn B"), "{:?}", on(&app));
+    let read = ("Rn B".to_string(), 60.0, Some(28800));
+    assert_eq!(restarted(&app.cal.user.custom), [read.clone(), read]);
+
+    app.cal.user.custom.clear();
+    let deleted = calibre_ui::Change {
+        deleted: true,
+        was: Some(custom("Rn B", 60.0)),
+        ..Default::default()
+    };
+    let files = WATCHES.map(|name| root.join(name).join("watch.toml"));
+    let before = files.clone().map(|f| std::fs::read(f).unwrap());
+    app.calibre_changed("Rn B", &deleted);
+    assert_eq!(app.message, None);
+    let read = (String::new(), 60.0, Some(28800));
+    assert_eq!(on(&app), [read.clone(), read.clone()]);
+    assert_eq!(restarted(&[]), [read.clone(), read]);
+
+    // Files that can't be read or written: folders in their place.
+    for (blocked, line) in [
+        (1, "Couldn't update Pepsi's calibre"),
+        (2, "Couldn't update the calibre of 2 watches: Pepsi, Seiko"),
+    ] {
+        for (f, was) in files.iter().zip(&before) {
+            let _ = std::fs::remove_dir(f);
+            std::fs::write(f, was).unwrap();
+        }
+        app.use_library(Some(root.clone()));
+        for f in &files[..blocked] {
+            std::fs::remove_file(f).unwrap();
+            std::fs::create_dir(f).unwrap();
+        }
+        app.calibre_changed("Rn B", &deleted);
+        let (said, _) = app.message.take().expect(line);
+        let mut lines = said.lines();
+        assert_eq!(lines.next(), Some(line));
+        assert_eq!(lines.count(), blocked, "why, for each: {said}");
+    }
+    // Another copy of the app has the folder: one reason for them all.
+    for (f, was) in files.iter().zip(&before) {
+        let _ = std::fs::remove_dir(f);
+        std::fs::write(f, was).unwrap();
+    }
+    app.library = Ok(None);
+    let other = library::Library::open(&root).unwrap();
+    app.use_library(Some(root.clone()));
+    app.calibre_changed("Rn B", &deleted);
+    let (said, _) = app.message.take().expect("read only");
+    assert_eq!(said.lines().count(), 2, "why, once: {said}");
+    drop(other);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The takes of the watch, or Unsorted Takes, on the page shown.
+fn takes_of(app: &TimegrapherApp, name: &str) -> usize {
+    match &app.library {
+        Ok(Some(l)) if name.is_empty() => l.unsorted.takes.len(),
+        Ok(Some(l)) => l.find(name).unwrap().takes.len(),
+        _ => panic!("no library"),
+    }
+}
+
+/// The question on show answered with Return, its default (Save…), and
+/// what it waits for carried through as the frames do.
+fn answer_with_save(app: &mut TimegrapherApp) {
+    let ctx = themed();
+    let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.confirm_dialog(ctx));
+    };
+    frame(app, Vec::new());
+    frame(
+        app,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }],
+    );
+    assert!(app.bench.keeping.saving.is_some(), "Save… saves");
+    app.wait_for_save();
+    app.run_after_save();
+    frame(app, Vec::new());
+    assert_eq!(app.confirm, None);
+}
+
+/// Walter 299 on #3565, ruled by Hugh 211: a Quick Listen with no watch
+/// is never named after, or filed in, a watch clicked in Watches, whether
+/// clicked once it stopped or while it listened (#3489). New Take on that
+/// watch's page says Save… keeps it in Unsorted Takes, and it does; the
+/// new take is the watch's. So does a take opened there.
+#[test]
+fn a_stopped_quick_listen_is_never_filed_in_the_watch_looked_at() {
+    for (tag, listening, unsorted_first, open) in [
+        ("held", false, false, false),
+        ("held-heard", true, false, false),
+        ("held-unsorted", false, true, false),
+        ("held-open", false, true, true),
+    ] {
+        let (mut app, base) = two(tag);
+        app.stations.truncate(1);
+        let seiko = watch_id(&app, "Seiko");
+        assert!(app.quick_listen_ready(true));
+        if listening {
+            let _tx = queued_capture(&mut app, &base);
+            app.list_pick(seiko.clone());
+        }
+        heard_and_stopped(&mut app, &base, 12.0);
+        if unsorted_first {
+            app.unsorted_clicked();
+        }
+        app.list_pick(seiko.clone());
+        assert_eq!(page(&app), Some(seiko.clone()), "{tag}");
+        assert_eq!(app.watches_view.watch_open, None, "{tag}: only looked at");
+        assert_eq!(app.status_words(), "Quick Listen · No watch · Stopped");
+        if open {
+            let take = base.join("Timegrapher Data/Seiko/takes/earlier");
+            std::fs::create_dir_all(&take).unwrap();
+            app.take_action(Some(watches::TakeAction::Open(take)));
+            assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
+        } else {
+            app.new_take_on(NewTake::Positions, None);
+            assert_eq!(
+                app.confirm,
+                Some(Confirm::PageTake(NewTake::Positions, seiko.clone()))
+            );
+        }
+        assert_eq!(app.status_words(), "Quick Listen · No watch · Stopped");
+        let heard = length_text(app.unsaved_s());
+        assert_eq!(
+            app.confirm_text(None, false, false),
+            format!(
+                "This Quick Listen's {heard} of sound hasn't been saved. Save… keeps it in \
+                 Unsorted Takes; otherwise it is thrown away."
+            )
+        );
+        answer_with_save(&mut app);
+        assert_eq!(
+            (takes_of(&app, "Seiko"), takes_of(&app, "")),
+            (0, 1),
+            "{tag}"
+        );
+        assert_eq!(app.watches_view.watch_open, Some(seiko), "{tag}");
+        if !open {
+            assert_eq!(app.ready_test(), Some(NewTake::Positions));
+            assert_eq!(app.bench.take.watch, "Seiko");
+            assert!(app.bench.session.recorder.is_none(), "put away");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Only a Quick Listen that Save… can keep in Unsorted Takes is asked about
+/// in those words (#3565): not a test's take, nor one with no Watches
+/// folder, or one that can only be read.
+#[test]
+fn only_a_quick_listen_that_can_go_to_unsorted_takes_says_so() {
+    let (mut app, base) = two("held-words");
+    app.stations.truncate(1);
+    assert!(app.quick_listen_ready(true));
+    heard_and_stopped(&mut app, &base, 12.0);
+    let into_unsorted =
+        |app: &TimegrapherApp| app.confirm_text(None, false, false).contains("Unsorted");
+    assert!(into_unsorted(&app));
+    app.bench.test.guided = Some(guided::Test::poise());
+    assert!(!into_unsorted(&app), "a test");
+    app.bench.test.guided = None;
+    if let Ok(Some(l)) = &mut app.library {
+        l.read_only = Some("another copy has it".into());
+    }
+    assert!(!into_unsorted(&app), "read only");
+    app.library = Ok(None);
+    assert!(!into_unsorted(&app), "no Watches folder");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Quick Listen under 5 s goes without a question: New Take, or a take
+/// opened, on a watch's page picks that watch at once (#3565).
+#[test]
+fn a_short_quick_listen_is_let_go_and_the_pages_watch_picked() {
+    for open in [false, true] {
+        let (mut app, base) = two("held-short");
+        app.stations.truncate(1);
+        let seiko = watch_id(&app, "Seiko");
+        assert!(app.quick_listen_ready(true));
+        heard_and_stopped(&mut app, &base, 3.0);
+        app.list_pick(seiko.clone());
+        assert_eq!(app.watches_view.watch_open, None, "only looked at");
+        if open {
+            let take = base.join("Timegrapher Data/Seiko/takes/earlier");
+            std::fs::create_dir_all(&take).unwrap();
+            app.take_action(Some(watches::TakeAction::Open(take)));
+        } else {
+            app.new_take_on(NewTake::Positions, None);
+            assert_eq!(app.ready_test(), Some(NewTake::Positions));
+        }
+        assert_eq!(app.confirm, None);
+        assert_eq!(app.watches_view.watch_open, Some(seiko));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A page looked at goes with the bench it was looked at over, and New
 /// Take with nothing shown leaves the free station its own watch (#3489).
 #[test]
@@ -1137,5 +1405,394 @@ fn a_page_looked_at_stays_with_its_bench() {
     app.new_take_on(NewTake::Positions, None);
     assert_eq!(app.shown_station(), Some(1));
     assert_eq!(app.watches_view.watch_open, Some(pepsi));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Walter 294 on #3577: a plan or test set up for a watch stays that
+/// watch's when another, or Unsorted Takes, is clicked in Watches, which
+/// only shows its page. New Take there sets up for the watch shown.
+#[test]
+fn a_test_set_up_keeps_its_watch_when_another_is_clicked() {
+    for kind in [NewTake::TestPlan, NewTake::Positions, NewTake::PowerReserve] {
+        let (mut app, base) = two("ready-kept");
+        let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+        app.list_pick(pepsi.clone());
+        app.new_take_on(kind, Some(0));
+        app.watches_view.view = View::Watches;
+        let before = app.status_words();
+        assert!(before.contains(" · Pepsi · "), "{before}");
+        app.list_pick(seiko.clone());
+        assert_eq!(page(&app), Some(seiko.clone()));
+        assert_eq!(
+            (app.status_words(), app.ready_test()),
+            (before.clone(), Some(kind))
+        );
+        assert_eq!(app.bench.take.watch, "Pepsi");
+        app.unsorted_clicked();
+        assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+        assert_eq!(app.status_words(), before);
+        app.list_pick(seiko.clone());
+        app.new_take_on(kind, Some(0));
+        assert_eq!(app.watches_view.watch_open, Some(seiko));
+        assert_eq!(app.status_words(), before.replace("Pepsi", "Seiko"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A take of Pepsi's of 15 s stopped before it could be saved.
+fn unsaved_pepsi(tag: &str) -> (TimegrapherApp, PathBuf) {
+    let (mut app, base) = two(tag);
+    app.list_pick(watch_id(&app, "Pepsi"));
+    app.bench.session.listen();
+    let info = app.info("Pepsi", 48000, 16);
+    let mut r = Recorder::start(&base.join("scratch"), info).unwrap();
+    r.write(&capture::Block {
+        samples: vec![0.0; 48000 * 15],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Paused {
+        since: Instant::now(),
+    });
+    let words = app.status_words();
+    assert!(words.contains(" · Pepsi · "), "{words}");
+    (app, base)
+}
+
+/// Vernon 411 on PR #3607: a take opened over a watch's unsaved take is
+/// shown under its own watch, or none in Unsorted Takes, once Save… has
+/// kept that one; the page looked at is picked only for a take on it.
+#[test]
+fn a_take_opened_over_an_unsaved_one_keeps_its_own_watch() {
+    let pepsis = ("Pepsi", "old one · Pepsi · Opened", Some("Pepsi"));
+    let unsorted = ("Unsorted", "old one · No watch picked · Opened", None);
+    for ((folder, words, picked), looked_at) in
+        [(unsorted, None), (pepsis, None), (pepsis, Some("Seiko"))]
+    {
+        let (mut app, base) = unsaved_pepsi("unsaved-open");
+        let take = base
+            .join("Timegrapher Data")
+            .join(folder)
+            .join("takes/old one");
+        drop(super::tests::opened_recording(
+            &take,
+            "take_part01-001.wav",
+            10.0,
+        ));
+        app.scan_library();
+        match looked_at {
+            Some(name) => app.list_pick(watch_id(&app, name)),
+            None => app.unsorted_clicked(),
+        }
+        if picked.is_none() {
+            app.take_action(Some(watches::TakeAction::Open(take)));
+        } else {
+            // From the File menu, with another page looked at.
+            app.open_picked(take);
+        }
+        assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
+        answer_with_save(&mut app);
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        assert_eq!(app.status_words(), words);
+        let id = picked.map(|n| watch_id(&app, n));
+        assert_eq!(app.watches_view.watch_open, id);
+        assert_eq!(app.watches_view.unsorted_open, id.is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A watch's take stopped before it could be saved stays that watch's
+/// when another is clicked: New Take there asks, and Save… saves it in
+/// its own watch (Hugh 211 on #3577).
+#[test]
+fn a_watchs_unsaved_take_is_never_filed_in_another() {
+    let (mut app, base) = unsaved_pepsi("unsaved-watch");
+    let seiko = watch_id(&app, "Seiko");
+    let before = app.status_words();
+    app.unsorted_clicked();
+    assert_eq!(app.status_words(), before);
+    app.list_pick(seiko.clone());
+    assert_eq!(page(&app), Some(seiko.clone()));
+    assert_eq!(app.status_words(), before);
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(
+        app.confirm,
+        Some(Confirm::PageTake(NewTake::Positions, seiko.clone()))
+    );
+    assert!(app
+        .confirm_text(None, false, false)
+        .ends_with("hasn't been saved and will be thrown away."));
+    answer_with_save(&mut app);
+    let takes = ["Pepsi", "Seiko", ""].map(|w| takes_of(&app, w));
+    assert_eq!(takes, [1, 0, 0]);
+    assert_eq!(app.watches_view.watch_open, Some(seiko));
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Opening a recording over a stopped Quick Listen asks once Unsorted
+/// Takes is clicked, and not before, so the "Not saved" hover doesn't
+/// name it as unasked (#3624).
+#[test]
+fn opening_over_a_stopped_quick_listen_asks_once_unsorted_is_clicked() {
+    for clicked in [false, true] {
+        let (mut app, base) = two(&format!("open-over-{clicked}"));
+        app.stations.truncate(1);
+        assert!(app.quick_listen_ready(true));
+        heard_and_stopped(&mut app, &base, 6.0);
+        assert!(app.quick_unsaved() && app.unsaved_s() > 5.0);
+        if clicked {
+            app.unsorted_clicked();
+        }
+        let take = base.join("Timegrapher Data/Unsorted/earlier");
+        std::fs::create_dir_all(&take).unwrap();
+        app.take_action(Some(watches::TakeAction::Open(take)));
+        let asks = matches!(app.confirm, Some(Confirm::Open { .. }));
+        assert_eq!(asks, clicked);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #3662: a take of one watch opened with another picked, by every way a
+/// take is opened, opens as its own watch, and a lift angle set then goes
+/// to that watch, or to none, and never to the one that was picked.
+#[test]
+fn a_take_opens_as_its_own_watch_however_it_is_opened() {
+    type Way = (
+        &'static str,
+        fn(&mut TimegrapherApp, &Path),
+        &'static str,
+        &'static str,
+    );
+    let own = "old one · Pepsi · Opened";
+    let ways: [Way; 7] = [
+        ("Open Folder…", |a, t| a.open_picked(t.into()), "Pepsi", own),
+        (
+            "Unsaved Take Found, or a drop",
+            |a, t| a.open_recording(t, true),
+            "Pepsi",
+            own,
+        ),
+        (
+            "Open…, its sound file",
+            |a, t| a.open_picked(t.join("take_part01-001.wav")),
+            "Pepsi",
+            "take_part01-001.wav · Pepsi · Opened",
+        ),
+        (
+            "by another name",
+            |a, t| {
+                let up = t.parent().unwrap().parent().unwrap();
+                a.open_picked(up.join("takes/../takes/old one"));
+            },
+            "Pepsi",
+            own,
+        ),
+        (
+            "Unsorted's",
+            |a, t| a.open_picked(t.into()),
+            "Unsorted",
+            "old one · No watch picked · Opened",
+        ),
+        (
+            "outside, dropped: to be kept in the watch picked",
+            |a, t| a.open_recording(t, true),
+            "",
+            "old one · Seiko · Opened",
+        ),
+        (
+            "with nothing picked, by the page",
+            |a, t| {
+                a.watches_view.pick(watches_view::Picked::NOTHING);
+                a.open_recording(t, true);
+            },
+            "Pepsi",
+            own,
+        ),
+    ];
+    for (way, open, folder, words) in ways {
+        let (mut app, base) = two("own-watch");
+        let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+        let data = base.join("Timegrapher Data");
+        let take = match folder {
+            "" => base.join("elsewhere/old one"),
+            f => data.join(f).join("takes/old one"),
+        };
+        let name = "take_part01-001.wav";
+        drop(super::tests::opened_recording(&take, name, 10.0));
+        app.scan_library();
+        app.list_pick(seiko.clone());
+        app.set_lift(53.0);
+        app.save_card_to_watch();
+        let lift = |app: &TimegrapherApp, id: &str| {
+            let Ok(Some(l)) = &app.library else {
+                panic!("a library")
+            };
+            let e = l.watches.iter().find(|e| e.watch.id == id).unwrap();
+            e.watch.lift
+        };
+        assert_eq!(lift(&app, &seiko), Some(53.0));
+        let before = std::fs::read(data.join("Seiko/watch.toml")).unwrap();
+        app.bench.recording.input = Input::File;
+        open(&mut app, &take);
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        assert_eq!(app.status_words(), words, "{way}");
+        let of_pepsi = folder == "Pepsi";
+        let picked = match folder {
+            "Pepsi" => Some(pepsi.clone()),
+            "" => Some(seiko.clone()),
+            _ => None,
+        };
+        assert_eq!(app.watches_view.watch_open, picked, "{way}");
+        app.set_lift(44.0);
+        app.save_card_to_watch();
+        assert_eq!(lift(&app, &pepsi), of_pepsi.then_some(44.0), "{way}");
+        // Even with the other watch picked again behind it.
+        app.watches_view
+            .pick(watches_view::Picked::watch(seiko.clone()));
+        app.set_lift(45.0);
+        app.save_card_to_watch();
+        let after = std::fs::read(data.join("Seiko/watch.toml")).unwrap();
+        assert_eq!(after, before, "{way}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The next take after one opened is of the watch it opened as, with that
+/// watch's own settings, none of the one picked before (#3662).
+#[test]
+fn the_take_after_one_opened_is_its_watchs() {
+    let (mut app, base) = two("own-next");
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    let name = "take_part01-001.wav";
+    drop(super::tests::opened_recording(&take, name, 10.0));
+    app.scan_library();
+    app.list_pick(watch_id(&app, "Seiko"));
+    app.set_lift(53.0);
+    app.save_card_to_watch();
+    // Put away as a Quick Listen, which the take opened is not.
+    app.bench.recording.quick_listen = true;
+    app.open_picked(take.join(name));
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    assert!(!app.bench.recording.quick_listen);
+    // Its watch picked again leaves it on show, and another puts it away:
+    // its sound file alone is one of the watch's takes too.
+    app.pick_watch(&watch_id(&app, "Pepsi"));
+    assert!(app.take_on_show().is_some() && !app.shown_outside_watches());
+    app.pick_watch(&watch_id(&app, "Seiko"));
+    assert_eq!(app.take_on_show(), None);
+    app.open_picked(take);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    app.take_setup();
+    assert_eq!(app.bench.take.watch, "Pepsi");
+    assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
+    assert!(!app.bench.recording.quick_listen);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Sound found unsaved after a crash opens as the watch it was heard
+/// with, whichever is picked, so Save… can only keep it there; one of a
+/// watch no longer in Watches, or opened with Just Open It, as none
+/// (#3662).
+#[test]
+fn sound_found_unsaved_opens_as_the_watch_it_was_heard_with() {
+    for (heard, just_open, picked) in [
+        ("Pepsi", false, Some("Pepsi")),
+        ("Pepsi", true, None),
+        ("Gone", false, None),
+        // Two watches of that name, one copied in by hand.
+        ("Twin", false, None),
+        ("", false, None),
+    ] {
+        let (mut app, base) = two("own-unsaved");
+        let dir = base.join("scratch-of-it");
+        drop(super::tests::opened_recording(&dir, "audio-001.wav", 10.0));
+        let record = format!(r#"{{"watch":"{heard}","position":"DU","lift_deg":52.0,"bph":null}}"#);
+        std::fs::write(dir.join("session.json"), record).unwrap();
+        for (n, folder) in ["Twin", "Twin copy"].iter().enumerate() {
+            let watch = base.join("Timegrapher Data").join(folder);
+            std::fs::create_dir_all(&watch).unwrap();
+            let toml = format!("id = \"0123456789abcde{n}\"\nname = \"Twin\"\n");
+            std::fs::write(watch.join("watch.toml"), toml).unwrap();
+        }
+        app.scan_library();
+        let Ok(Some(l)) = &app.library else {
+            panic!("a library")
+        };
+        assert_eq!(
+            l.watches.iter().filter(|e| e.watch.name == "Twin").count(),
+            2
+        );
+        app.list_pick(watch_id(&app, "Seiko"));
+        app.open_recording_as(&dir, true, just_open);
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        let id = picked.map(|n| watch_id(&app, n));
+        assert_eq!(app.watches_view.watch_open, id, "{heard:?} {just_open}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A take given at launch opens as its own watch's, by its folder or a path
+/// to it with `..` in it or through a link (#3662).
+#[test]
+fn a_take_given_at_launch_opens_as_its_own_watch() {
+    let (app, base) = two("own-launch");
+    let pepsi = watch_id(&app, "Pepsi");
+    let settings = Settings {
+        library: Some(base.join("Timegrapher Data")),
+        ..app.settings()
+    };
+    drop(app);
+    let takes = base.join("Timegrapher Data/Pepsi/takes");
+    let take = takes.join("old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    let given = vec![take.clone(), takes.join("../takes/old one")];
+    #[cfg(unix)]
+    let given = {
+        let link = base.join("link to it");
+        std::os::unix::fs::symlink(&take, &link).unwrap();
+        [given, vec![link]].concat()
+    };
+    for path in given {
+        let mut app = TimegrapherApp::new(Some(path.clone()), Some(settings.clone()));
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        assert_eq!(app.watches_view.watch_open, Some(pepsi.clone()), "{path:?}");
+        assert_eq!(app.status_words(), "old one · Pepsi · Opened", "{path:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A report knows the name of the watch a take from outside Watches gives
+/// itself, to take it out (#3645).
+#[test]
+fn a_report_takes_out_the_name_an_outside_takes_own_file_gives() {
+    let (mut app, base) = two("own-report");
+    app.bench.take.watch = "Qv Lindqvist".into();
+    assert_eq!(
+        timegrapher_core::redact::without_watches("Qv Lindqvist"),
+        "Qv Lindqvist"
+    );
+    app.open_report();
+    assert_eq!(
+        timegrapher_core::redact::without_watches("Qv Lindqvist"),
+        "<watch>"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }

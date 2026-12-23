@@ -18,7 +18,7 @@ use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use timegrapher_core::calibre_page::{self, figure_words};
+use timegrapher_core::calibre_page::{self, figure_words, without_pointers};
 use timegrapher_core::calibre_store::{
     Catalog, CustomCalibre, CustomWheel, Entry, Origin, Slot, UserCalibres,
 };
@@ -53,6 +53,8 @@ pub struct Calibres {
     /// and the calibre selected in it.
     pub manager_open: bool,
     selected: Option<String>,
+    /// The custom calibre Delete Calibre… asks about, while it asks.
+    deleting: Option<String>,
     /// What is typed in the Calibre menu's own search box.
     menu_search: String,
     /// What is typed in the search over Manage Calibres' table.
@@ -326,8 +328,12 @@ pub const MANAGE_HELP: &[&str] = &[
     "- New Custom Calibre…, at the right of the search, adds one the list doesn't have, with \
      no wheels assumed.",
     "- Its name, maker, beat rate and lift angle are edited here, and its balance's period \
-     follows the beat rate typed. Delete Calibre is at the foot.",
+     follows the beat rate typed. Delete Calibre… is at the foot.",
 ];
+
+/// Delete Calibre…'s hover (Hugh 211 on #3556).
+const DELETE_HINT: &str = "Forget this calibre and the wheels typed for it. Its watches keep its \
+     lift angle and beat rate.";
 
 /// What the panel changed that the app acts on.
 #[derive(Debug, Default, PartialEq)]
@@ -338,6 +344,11 @@ pub struct Change {
     pub renamed: Option<String>,
     /// A custom calibre deleted.
     pub deleted: bool,
+    /// The custom calibre as it was before it was renamed or deleted, for
+    /// the watches of it (#3556). None where the catalogue couldn't be
+    /// saved: after a restart it still has the calibre as it was, and so
+    /// must they.
+    pub was: Option<CustomCalibre>,
     /// A custom calibre's lift angle, typed in its panel.
     pub lift: Option<f64>,
 }
@@ -378,6 +389,7 @@ impl Calibres {
             short_removed: Vec::new(),
             manager_open: false,
             selected: None,
+            deleting: None,
             menu_search: String::new(),
             search: String::new(),
             sort: (Col::Maker, false),
@@ -897,6 +909,7 @@ impl Calibres {
     pub fn contents(&mut self, ui: &mut egui::Ui, current: &str, version: &str) -> Managed {
         let mut out = Managed::default();
         self.manager_body(ui, current, version, &mut out);
+        self.delete_dialog(ui.ctx(), &mut out);
         out
     }
 
@@ -1954,24 +1967,56 @@ impl Calibres {
             }
             if custom {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Delete Calibre")
-                        .on_hover_text("Forget this calibre and the wheels typed for it")
-                        .clicked()
-                    {
-                        self.user.remove_custom(&name);
-                        self.save();
-                        out.change.deleted = true;
+                    // It asks first ([`Self::delete_dialog`], #3462).
+                    let delete = ui.button("Delete Calibre…").on_hover_text(DELETE_HINT);
+                    if delete.clicked() {
+                        self.deleting = Some(name.clone());
                     }
                 });
             }
         });
-        if out.change.deleted {
-            self.selected = None;
-        } else if let Some(n) = &out.change.renamed {
+        if let Some(n) = &out.change.renamed {
             self.selected = Some(n.clone());
         }
         out.name = name;
+    }
+
+    /// Delete Calibre…'s question, asked once: the custom calibre and its
+    /// wheels go for good.
+    fn delete_dialog(&mut self, ctx: &egui::Context, out: &mut Managed) {
+        let Some(name) = self.deleting.clone() else {
+            return;
+        };
+        let choice = theme::sheet(egui::Id::new("delete calibre"))
+            .show(ctx, |ui| {
+                ui.set_max_width(theme::DELETE_W);
+                let asked = format!(
+                    "Delete the calibre \"{name}\" and the wheels typed for it? Its watches \
+                     keep its lift angle and beat rate."
+                );
+                ui.add(egui::Label::new(asked).wrap());
+                ui.add_space(12.0);
+                let button = theme::DialogButton::new;
+                theme::dialog_buttons(
+                    ui,
+                    &[
+                        button(theme::Role::Destructive, "Delete Calibre", "Delete it"),
+                        button(theme::Role::Cancel, "Cancel", "Keep the calibre"),
+                    ],
+                )
+            })
+            .inner;
+        if choice.is_some() {
+            self.deleting = None;
+        }
+        if choice == Some(0) {
+            let was = self.user.custom.iter().find(|c| c.name == name).cloned();
+            self.user.remove_custom(&name);
+            out.change.was = was.filter(|_| self.save());
+            out.change.deleted = true;
+            out.name = name;
+            self.selected = None;
+        }
     }
 
     /// What the calibre is: the list's photos and Specs, or a custom
@@ -2076,7 +2121,8 @@ impl Calibres {
                     .find(&renamed)
                     .is_none_or(|e| e.is_custom() && e.name() == self.user.custom[i].name);
             if free {
-                self.user.custom[i].name = renamed.clone();
+                self.user.custom[i].name = before.name.clone();
+                self.user.rename_custom(&before.name, &renamed);
                 ui.data_mut(|d| d.remove::<String>(taken_id));
                 change.renamed = Some(renamed);
             } else {
@@ -2087,8 +2133,9 @@ impl Calibres {
                 }
             }
         }
-        if change.deleted || self.user.custom.get(i) != Some(&before) {
-            self.save();
+        if self.user.custom.get(i) != Some(&before) {
+            let saved = self.save();
+            change.was = (saved && change.renamed.is_some()).then_some(before);
         }
         change
     }
@@ -2352,15 +2399,17 @@ fn slot_tip(s: &Slot, worked: Option<&train::Worked>) -> String {
         let given = slot_tip(s, None);
         return format!("{}. The teeth give {how}", given.trim_end_matches('.'));
     }
+    // Read here, its papers are named, not pointed to (#3505).
+    let basis = s.basis.as_deref().map(without_pointers);
     match s.origin {
-        Origin::Counts => s.basis.clone().unwrap_or_default(),
+        Origin::Counts => basis.unwrap_or_default(),
         Origin::Shipped => format!(
             "From the list: {}",
-            s.basis.clone().unwrap_or_else(|| "no basis given".into())
+            basis.unwrap_or_else(|| "no basis given".into())
         ),
         Origin::User => match s.shipped_period_s {
             Some(p) => format!("Custom; the list says {} s", (PERIOD.show)(p)),
-            None => match &s.basis {
+            None => match &basis {
                 Some(b) => format!("Custom: {b}"),
                 None => "Custom, typed in".into(),
             },

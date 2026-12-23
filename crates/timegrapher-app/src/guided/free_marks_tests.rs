@@ -128,6 +128,7 @@ fn settling(p: session::Position, left_s: f64) -> FreeMarks {
         ended: Vec::new(),
         settle_s: 30.0,
         stand_notes: Vec::new(),
+        opened_test: false,
     }
 }
 
@@ -270,6 +271,7 @@ fn a_free_poise_table_says_each_stops_state() {
         ended: vec![(10.0, 20.0, ended)],
         settle_s: 30.0,
         stand_notes: Vec::new(),
+        opened_test: false,
     };
     let shorts = vec![(Kind::Poise.row_label(short), 6.0)];
     let t = free_poise_table(&[], (&shorts, &m));
@@ -321,6 +323,7 @@ fn a_poise_stops_state_is_the_first_that_holds() {
         ended: vec![(1.0, 2.0, p)],
         settle_s: 20.0,
         stand_notes: Vec::new(),
+        opened_test: false,
     };
     assert_eq!(Unread::of(&m, &label, Some(5.0)), Unread::Settling(3.0));
     m.settling = None;
@@ -363,6 +366,7 @@ fn poise_stop_read() -> Vec<Reading> {
         bph: 28_800,
         bph_set: None,
         bph_set_from: None,
+        run: None,
         measurement: m,
         cycles: Vec::new(),
         shape: None,
@@ -526,4 +530,86 @@ fn this_take_shows_the_stand_notes_kept_with_it() {
     };
     assert_eq!(shown(&m), [note]);
     assert!(shown(&FreeMarks::default()).is_empty());
+}
+
+/// An opened test of ten: Dial Up, Crown Down and 7:30 Up at 5, 6 and
+/// 7 s/d, Crown Left and 1:30 Up under 10 s, with a note of the stand's. The lines
+/// beside its table average what the table does, over the ten; the table
+/// has the short stops' words and the note; and a full-wind test under it
+/// lists its rows in the same order, not the card's (Vernon 415 on #3606,
+/// #1853).
+#[test]
+fn an_opened_test_of_ten_is_one_test_in_its_table_lines_and_full_wind() {
+    use session::Position as P;
+    let six = crate::guided::tests::six_readings();
+    let at = |p: P, rate: f64| {
+        let mut r = six[0].clone();
+        r.position = p;
+        r.label = p.common().into();
+        r.measurement.rate_s_per_day = Some(rate);
+        r
+    };
+    let mut t = dial_up_read();
+    t.six = TakeReadings(vec![at(P::CH, 5.0), at(P::H9, 6.0)]);
+    t.upright = TakeReadings(vec![at(P::H9, 6.0), at(P::H7h30, 7.0)]);
+    let cell = FreeCell::Read(Some(7.0), None, None);
+    let label = Kind::Positions.row_label(P::H7h30);
+    let too_short = Kind::Positions.row_label(P::H1h30);
+    let short_cell = FreeCell::Short;
+    t.extra = vec![
+        (label, P::H7h30.common(), 60.0, cell, FigureSes::NONE),
+        (
+            too_short,
+            P::H1h30.common(),
+            6.0,
+            short_cell,
+            FigureSes::NONE,
+        ),
+    ];
+    let short = position_label(P::H6);
+    for r in t.rows.iter_mut().filter(|r| r.0 == short) {
+        (r.1, r.2) = (6.0, FreeCell::Short);
+    }
+    let marks = FreeMarks {
+        stand_notes: vec!["the stand moved".into()],
+        opened_test: true,
+        ..FreeMarks::default()
+    };
+    let mut full = Test::new();
+    full.readings = Some(six);
+    let full = full.kept(&About::default()).expect("six read");
+    let body = Body {
+        test: None,
+        phase: None,
+        earlier: Some(&full),
+        saved: None,
+        free: Some(&t),
+        marks: Some(&marks),
+        live: None,
+        watch: true,
+        note: None,
+        card: "",
+        ready: false,
+        list: List::Ten,
+        first: "",
+    };
+    let shown = opened_test_table(&t, &marks);
+    assert_eq!(shown.mean_rate, Some(6.0));
+    let lines = body.lines([true; 3]);
+    let of_test = lines[0].averages.iter().find(|a| a.name == "Average");
+    assert_eq!(of_test.map(|a| a.value), shown.mean_rate);
+
+    let texts = drawn(|ui| {
+        body.show(ui);
+    });
+    assert_eq!(count(&texts, UNDER_10_S), 2, "{texts:?}");
+    assert_eq!(count(&texts, "the stand moved"), 1, "{texts:?}");
+    let under = rect_of(&texts, "Full Wind").bottom();
+    let y = |p: P| {
+        let name = position_label(p);
+        let below = texts.iter().filter(|x| x.0 == name && x.1.top() > under);
+        below.map(|x| x.1.top()).next().expect("a full-wind row")
+    };
+    let order = [P::H9, P::H6, P::H3, P::H12].map(y);
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
 }

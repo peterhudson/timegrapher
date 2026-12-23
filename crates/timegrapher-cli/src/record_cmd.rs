@@ -48,7 +48,7 @@ use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
-use timegrapher_core::measure;
+use timegrapher_core::measure::{self, Caveat, NoWatchReason};
 use timegrapher_core::power_reserve;
 use timegrapher_core::recorder::{self, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
@@ -117,6 +117,11 @@ struct Check {
     amplitude_deg: Option<f64>,
     beat_error_ms: Option<f64>,
     clipping: Clipping,
+    /// Why no regular beat is heard: `no_watch` with its reason, and the
+    /// beat rate heard where the one set disagrees with it (#3472). Empty
+    /// where one is heard, and where the reason is the beats' own sound
+    /// (`no_beat_sound`), for which the check states its scatter.
+    caveats: Vec<Caveat>,
 }
 
 #[derive(Serialize)]
@@ -130,6 +135,7 @@ struct Report {
     session_file: String,
     position: &'static str,
     wind_h: Option<f64>,
+    /// Seconds of sound recorded.
     seconds: f64,
     /// The recording was ended early by `--stop-file`.
     stopped_early: bool,
@@ -352,9 +358,17 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
             ));
         }
     }
+    // Without a FOLDER, place() makes the session folder; one given is
+    // made with its first take, once the input has opened (#2840).
+    let made = o.folder.is_none() && !o.power_reserve;
     let placed = place(&mut o)?;
     let aside = placed.bph_set_aside.as_deref();
-    let (rep, settings) = record_in(&o, placed.watch, placed.reserve_take.as_deref(), aside)?;
+    let recorded = record_in(&o, placed.watch, placed.reserve_take.as_deref(), aside);
+    if recorded.is_err() && made {
+        // Only an empty folder goes: one holding a take is kept.
+        let _ = fs::remove_dir(o.dir());
+    }
+    let (rep, settings) = recorded?;
     Ok((o, rep, settings))
 }
 
@@ -407,12 +421,13 @@ fn record_in(
     watch_aside: Option<&str>,
 ) -> Result<(Report, serde_json::Value), String> {
     let pos = recorded_position(&o.position)?;
-    fs::create_dir_all(o.dir()).map_err(|e| format!("{}: {e}", o.dir().display()))?;
     let set = settings(o)?;
     say_watch_set_aside(&set, watch_aside);
 
     let started = recorder::utc(SystemTime::now());
     let (mut station, source, sample_rate, ending, stopped_early) = capture(o, pos, &set)?;
+    // The sound recorded, not the time asked for (#3475).
+    let seconds = station.recorded_s();
     // The take ends here: its last hour is kept as FLAC too.
     let dir = station.stop()?;
     // Filed into a library, a Power Reserve Test's recording is its take.
@@ -466,7 +481,7 @@ fn record_in(
         session_file: session_file.display().to_string(),
         position: pos.common(),
         wind_h: o.wind_h,
-        seconds: o.seconds,
+        seconds,
         stopped_early,
         source,
         sample_rate,
@@ -1195,12 +1210,17 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
     // take not much longer than its settling may leave too little.
     let check = |from_s: f64, to_s: f64, bph: u32, m: Option<&session::Measurement>| {
         let heard = whole.watch_heard && m.is_some_and(|m| m.watch_heard);
+        // Whether a regular beat is heard, from the stretch read.
+        let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
         // The scatter of the stretch read, with its breaks and masks, as
         // `session` gives it; over the whole take when that stretch gives
-        // none (nothing read once settled, or too short for a window).
-        let scatter_us = m.and_then(|m| m.jitter_us).or(whole.jitter_us);
-        // Whether a regular beat is heard, from the same stretch.
-        let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
+        // none (nothing read once settled, or too short for a window),
+        // unless only the whole take hears a watch: a watch's scatter is
+        // no reason for none (#3472).
+        let whole_us = whole
+            .jitter_us
+            .filter(|_| watch_heard || !whole.watch_heard);
+        let scatter_us = m.and_then(|m| m.jitter_us).or(whole_us);
         // The beats of a watch, as the session's JSON counts them for the
         // take it saves (`Measurement::watch_counts`), none with nothing
         // read; and the rate as every reading gives it, from the stretch
@@ -1216,8 +1236,19 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         let given =
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
                 .then_some(bph);
+        // Why no watch is heard, from the stretch read. Where it is the
+        // beats' own sound, the check states its scatter instead.
+        let why = |c: &&Caveat| {
+            !watch_heard
+                && match c {
+                    Caveat::NoWatch { reason } => *reason != NoWatchReason::NoBeatSound,
+                    c => matches!(c, Caveat::SetRateDisagrees { .. }),
+                }
+        };
+        let caveats = r.caveats.iter().filter(why).cloned().collect();
         let m = m.filter(|_| heard);
         Check {
+            caveats,
             bph_set: set.bph,
             bph_set_from: set.bph.and(set.bph_from),
             from_s,
@@ -1487,7 +1518,8 @@ fn add_to_session(
 fn facts(c: &Check) -> Vec<String> {
     let mut f = Vec::new();
     if !c.watch_heard {
-        f.push(session::no_regular_beat(
+        f.push(measure::no_watch_said(
+            &c.caveats,
             c.timing_scatter_ms.map(|ms| ms * 1000.0),
             c.bph_set,
         ));
@@ -2261,6 +2293,7 @@ mod tests {
         };
         let check = || Check {
             bph_set_from: None,
+            caveats: Vec::new(),
             from_s: 0.0,
             to_s: 1.0,
             watch_heard: true,

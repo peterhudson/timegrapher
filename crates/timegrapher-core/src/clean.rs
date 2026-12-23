@@ -387,7 +387,10 @@ impl<'a> Cuts<'a> {
 
     /// Whether audio second `t` falls in a masked stretch, ends included.
     pub fn is_masked(&self, t: f64) -> bool {
-        crate::session::in_mask(&self.masked, t)
+        // Cleaned: in order and joined, so the first to end at or after
+        // `t` is the only one that can hold it.
+        let at = self.masked.partition_point(|m| m.1 < t);
+        self.masked.get(at).is_some_and(|m| m.0 <= t)
     }
 
     /// The beats a reading may use: those outside every masked stretch,
@@ -711,16 +714,19 @@ mod tests {
     /// hundred: every reading of a long take builds its cuts again.
     #[test]
     fn cuts_cost_no_more_a_break_in_a_take_with_many() {
-        let least = |n: u32| {
+        let time = |n: u32| {
             let breaks: Vec<Break> = (0..n).map(|i| brk(f64::from(i), 0.0)).collect();
-            let time = |_| {
-                let since = std::time::Instant::now();
-                std::hint::black_box(Cuts::new(None, &breaks, &[]));
-                since.elapsed().as_secs_f64()
-            };
-            (0..5).map(time).fold(f64::INFINITY, f64::min)
+            let since = std::time::Instant::now();
+            std::hint::black_box(Cuts::new(None, &breaks, &[]));
+            since.elapsed().as_secs_f64()
         };
-        let ratio = least(20_000) / least(2_000);
+        // The least of many, in turn: a busy machine slows some of each.
+        let (mut few, mut many) = (f64::INFINITY, f64::INFINITY);
+        for _ in 0..25 {
+            few = few.min(time(2_000));
+            many = many.min(time(20_000));
+        }
+        let ratio = many / few;
         assert!(
             ratio < 40.0,
             "ten times the breaks took {ratio:.0} times as long"

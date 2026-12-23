@@ -757,6 +757,41 @@ fn a_takes_first_second_is_under_ten_seconds_heard_not_a_beat_being_found() {
     }
 }
 
+/// Read as a file, as the app and `record --live` read, the guide clip with
+/// its sound lost for 1.5 or 3 s from 20 s says at every reading what the
+/// newest read says: a rate, or a beat being found until it has one, never
+/// a watch heard with neither, for about 5 s (Norm 261, #3434). Average
+/// Over 10 s, every 0.5 s from 18 to 45 s.
+#[test]
+fn after_a_dropout_a_reading_as_a_file_has_a_rate_or_finds_the_beat() {
+    let clip = guide_clip_paused(0.0, 45.0);
+    for gap_s in [1.5, 3.0] {
+        let mut s = clip.clone();
+        s[20 * FS as usize..((20.0 + gap_s) * FS as f64) as usize].fill(0.0);
+        let mut live = LiveAnalyzer::new(FS, cfg_at(None)).with_figures_as_file();
+        let mut found = 0;
+        for (k, c) in s.chunks(FS as usize / 2).enumerate() {
+            live.push(c);
+            let t = (k + 1) as f64 / 2.0;
+            if t < 18.0 {
+                continue;
+            }
+            assert!(live.reads_as_file(), "{gap_s} s gap at {t} s");
+            let r = live.reading(10.0);
+            let rated = r.rate_s_per_day.is_some();
+            assert_eq!(
+                (r.watch_heard, r.finding_beat),
+                (rated, !rated),
+                "{gap_s} s gap at {t} s: {r:?}"
+            );
+            found += usize::from(r.finding_beat);
+        }
+        let r = live.reading(10.0);
+        assert!(r.rate_s_per_day.is_some(), "{gap_s} s gap, at the end");
+        assert!((4..=16).contains(&found), "{gap_s} s gap: {found} found");
+    }
+}
+
 /// The quick-listen guide clip with `gap_s` of digital silence put in at
 /// 40 s, cut to `len_s` (Walter 288 on #3371).
 fn guide_clip_paused(gap_s: f64, len_s: f64) -> Vec<f32> {
@@ -963,4 +998,197 @@ fn the_run_after_a_short_pause_follows_a_long_one_and_stays_heard() {
         }
     }
     assert!(rated.is_some_and(|t| t <= 70.5), "rated from {rated:?}");
+}
+
+/// Norm 261 on #3375: the guide clip's first 30 s, then the watch gone,
+/// with only a faint hiss. From 30 to 50 s at Average Over 10 s, every
+/// reading gives a rate, or says why not: a beat being found, no watch
+/// heard, no beats heard, or under 10 s heard. Never a watch heard with no
+/// figures, as the cards drew a bare unit for 1.5 s. Read live as it came
+/// (its own figures and read as a file, as the app and `record --live`
+/// read them), stopped and opened. A watch whose beats stop early in the
+/// window says so, as no regular beat ([`NoWatchReason::StopsEarly`]).
+#[test]
+fn a_watch_that_stops_reads_no_regular_beat_never_a_bare_unit() {
+    let s = clip_then_hiss(30, 30);
+    let ends: Vec<f64> = (60..=100).map(|k| 0.5 * f64::from(k)).collect();
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    let mut as_file = LiveAnalyzer::new(FS, cfg_at(None)).with_figures_as_file();
+    let mut came = Vec::new();
+    let mut next = 0;
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+        as_file.push(c);
+        while next < ends.len() && live.settled_s() + 1e-9 >= ends[next] {
+            let t = ends[next];
+            came.push((t, "live", live.reading_at(t, 10.0)));
+            came.push((t, "as a file", as_file.reading_at(t, 10.0)));
+            next += 1;
+        }
+    }
+    live.settle();
+    let log = crate::stream::analyze_samples(&s, FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, cfg_at(None));
+    for &t in &ends {
+        came.push((t, "stopped", live.reading_at(t, 10.0)));
+        came.push((t, "opened", opened.reading_at(t, 10.0)));
+    }
+    assert_eq!(came.len(), 4 * ends.len());
+    let mut stops = std::collections::BTreeSet::new();
+    for (t, who, r) in &came {
+        let says = r.rate_s_per_day.is_some()
+            || r.finding_beat
+            || !r.watch_heard
+            || r.no_beat()
+            || r.listening.is_some();
+        assert!(says, "{who} at {t} s: {r:?}");
+        let reason = measure::no_watch_reason_in(&r.caveats);
+        if r.fit_waiting && !r.watch_heard && !r.finding_beat {
+            assert_eq!(
+                reason,
+                Some(NoWatchReason::StopsEarly),
+                "{who} at {t} s: {r:?}"
+            );
+            stops.insert(*who);
+        }
+        if reason == Some(NoWatchReason::StopsEarly) {
+            assert!(
+                !r.watch_heard && r.amplitude_deg.is_none(),
+                "{who} at {t} s: {r:?}"
+            );
+        }
+    }
+    // Opened, no reading over this hiss rests on a short fit; live,
+    // stopped and read as a file, some do.
+    for who in ["live", "as a file", "stopped"] {
+        assert!(stops.contains(who), "{who}: {stops:?}");
+    }
+}
+
+/// The guide clip's first `watch_s` seconds, then a faint hiss for
+/// `hiss_s`: the input of the #3375 tests.
+fn clip_then_hiss(watch_s: usize, hiss_s: usize) -> Vec<f32> {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let mut s = crate::audio::load(&clip).expect("the guide clip").samples;
+    s.truncate(watch_s * FS as usize);
+    let mut seed = 1u32;
+    s.extend((0..hiss_s * FS as usize).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) as f32 * 1e-3
+    }));
+    s
+}
+
+/// Vernon 406's mutant M2 on #3397: a reading withheld by the fit-span
+/// rule whose beats are a watch arriving, back after a short dropout of
+/// hiss, is a beat being found, never [`NoWatchReason::StopsEarly`]
+/// (Norm 261 on #3375, item 1: only the arriving case is Finding the
+/// Beat).
+#[test]
+fn a_watch_arriving_on_a_short_fit_is_found_not_stopped() {
+    let mut found = 0;
+    for gap in [1, 2, 3] {
+        let mut s = clip_then_hiss(30, gap);
+        let back = s[..15 * FS as usize].to_vec();
+        s.extend(back);
+        let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+        for c in s.chunks(FS as usize / 10) {
+            live.push(c);
+        }
+        live.settle();
+        let from = (30 + gap) as f64;
+        for k in 0..=32 {
+            let t = from + 0.25 * f64::from(k);
+            let r = live.reading_at(t, 10.0);
+            let reason = measure::no_watch_reason_in(&r.caveats);
+            assert_ne!(
+                reason,
+                Some(NoWatchReason::StopsEarly),
+                "{gap} s gap, {t} s: {r:?}"
+            );
+            found += usize::from(r.fit_waiting && r.finding_beat);
+        }
+    }
+    assert!(found > 0, "no reading arrived on a short fit");
+}
+
+/// Vernon 406's mutant M3 on #3397: hiss alone, no watch from the start,
+/// is no watch for its own reason, never a watch whose beats stop early:
+/// no reading carries [`NoWatchReason::StopsEarly`], and none carries two
+/// no-watch reasons.
+#[test]
+fn hiss_alone_is_no_watch_for_its_own_reason_only() {
+    let s = clip_then_hiss(0, 30);
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+    }
+    live.settle();
+    let mut unheard = 0;
+    for k in 0..=36 {
+        let t = 12.0 + 0.5 * f64::from(k);
+        let r = live.reading_at(t, 10.0);
+        let reasons: Vec<_> = (r.caveats.iter())
+            .filter_map(|c| match c {
+                Caveat::NoWatch { reason } => Some(*reason),
+                _ => None,
+            })
+            .collect();
+        assert!(reasons.len() <= 1, "{t} s: {r:?}");
+        assert!(
+            !reasons.contains(&NoWatchReason::StopsEarly),
+            "{t} s: {r:?}"
+        );
+        unheard += usize::from(!r.watch_heard && !r.finding_beat);
+    }
+    assert!(unheard > 0, "the hiss was heard as a watch");
+}
+
+/// A watch that pauses, with only a faint hiss, and comes back (#3520),
+/// read as it comes, its own figures and read as a file as the app shows
+/// them: once it is back each reading gives a rate, or says it is finding
+/// the beat, hears no regular one or no beats, never a watch heard with no
+/// figures, which the cards drew as a bare unit. 20 s back its figures are
+/// the watch's own rate.
+#[test]
+fn a_watch_back_after_a_pause_is_found_never_a_bare_unit() {
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        rate_s_per_day: SYNTH_RATE,
+        ..Default::default()
+    };
+    let tick = generate(&cfg, |_| 270.0, |_| 0.0).samples;
+    for gap in [2, 4, 6] {
+        let mut s = tick.clone();
+        let mut seed = 1u32;
+        s.extend((0..gap * FS as usize).map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) as f32 * 1e-3
+        }));
+        s.extend_from_slice(&tick[..21 * FS as usize]);
+        let back = (30 + gap) as f64;
+        let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+        let mut as_file = LiveAnalyzer::new(FS, cfg_at(None)).with_figures_as_file();
+        let (mut t, mut withheld) = (back + 0.5, 0);
+        for c in s.chunks(FS as usize / 10) {
+            live.push(c);
+            as_file.push(c);
+            while t <= back + 20.0 && live.settled_s() + 1e-9 >= t {
+                for (who, l) in [("live", &live), ("as a file", &as_file)] {
+                    let r = l.reading_at(t, 10.0);
+                    let at = format!("{gap} s pause, {who} at {t} s: {r:?}");
+                    let says = r.rate_s_per_day.is_some() || !r.watch_heard || r.no_beat();
+                    assert!(says, "{at}");
+                    withheld += usize::from(who == "as a file" && r.fit_waiting);
+                    if t == back + 20.0 {
+                        let rate = r.rate_s_per_day.expect(&at);
+                        assert!((rate - SYNTH_RATE).abs() < RATE_MARGIN, "{at}");
+                    }
+                }
+                t += 0.25;
+            }
+        }
+        assert!(withheld > 0, "{gap} s pause: no reading was withheld");
+    }
 }

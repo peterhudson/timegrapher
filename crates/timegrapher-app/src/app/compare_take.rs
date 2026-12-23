@@ -231,12 +231,25 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
         .collect()
 }
 
+/// The words while the take `name` is read to compare with.
+fn reading_words(name: &str) -> String {
+    format!("Reading {name}…")
+}
+
 impl TimegrapherApp {
     /// Set the next test against `earlier` (`file`: loaded from a file or
     /// a take), or against none. A take still being read to compare with
     /// is let go, so it can't land over this newer choice (#2411).
     pub(super) fn set_compare_with(&mut self, earlier: Option<guided::FullWind>, file: bool) {
-        self.bench.test.compare_take = None;
+        let reading = self.bench.test.compare_take.take();
+        let said = |r: Reading| {
+            self.message
+                .as_ref()
+                .is_some_and(|m| m.0 == reading_words(&r.name))
+        };
+        if reading.is_some_and(said) {
+            self.message = None;
+        }
         self.bench.test.guided_earlier = earlier;
         self.bench.test.guided_earlier_file = file;
     }
@@ -289,6 +302,10 @@ impl TimegrapherApp {
         // Nothing is set against while it is read: Start waits for it,
         // never taking the choice it replaces (#2411).
         self.set_compare_with(None, false);
+        // With a watch, Compare With says so.
+        if self.open_watch().is_none() {
+            self.info_msg(reading_words(&name));
+        }
         self.bench.test.compare_take = Some(Reading { name, rx });
     }
 
@@ -306,10 +323,23 @@ impl TimegrapherApp {
         let name = r.name.clone();
         self.bench.test.compare_take = None;
         match read {
-            Ok(full) => self.set_compare_with(Some(full), true),
+            Ok(full) => self.full_wind_loaded(full, &name),
             Err(e) => self.error(format!(
                 "Couldn't read the take {name} to compare with: {e}"
             )),
+        }
+    }
+
+    /// The full-wind test loaded from `name`, set against. With no watch
+    /// there is no Compare With to name it, and its table can be below the
+    /// pane's This Take, out of sight: the status bar says where it is
+    /// (#2911).
+    pub(super) fn full_wind_loaded(&mut self, full: guided::FullWind, name: &str) {
+        self.set_compare_with(Some(full), true);
+        if self.open_watch().is_none() {
+            self.info_msg(format!(
+                "Loaded {name} as the Full Wind table, the last in the Positions Test pane."
+            ));
         }
     }
 
@@ -320,7 +350,7 @@ impl TimegrapherApp {
         if let Some(r) = &self.bench.test.compare_take {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
-            return format!("Reading {}…", r.name);
+            return reading_words(&r.name);
         }
         match &self.bench.test.guided_earlier {
             Some(e) if self.bench.test.guided_earlier_file => {
@@ -366,5 +396,85 @@ mod stand_tests {
         note_rows(&mut rows, &m);
         let notes: Vec<Option<&str>> = rows.iter().map(|r| r.stand_note.as_deref()).collect();
         assert_eq!(notes, [None, Some("DD moved"), None]);
+    }
+}
+
+#[cfg(test)]
+mod cycled_tests {
+    use super::*;
+    use timegrapher_core::session::FigureSes;
+    use timegrapher_core::synth::{generate, SynthConfig};
+
+    /// The This Take table of a take the stand turned through positions
+    /// and the readings `session` gives of it are the same figures to the
+    /// bit, each with its ± (Norm 263 on #3440).
+    #[test]
+    fn a_cycled_takes_table_is_what_session_reads() {
+        let dir = std::env::temp_dir().join(format!("tg-cycled-table-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Dial Up, Dial Down, Dial Up, Dial Down: 5 s, then 20 s measured.
+        let visit = |i: usize| {
+            let from = 27.0 * i as f64;
+            serde_json::json!({ "position": (["DU", "DD"][i % 2]), "from_s": from,
+                "measure_from_s": from + 5.0, "to_s": from + 25.0 })
+        };
+        let up = |t: f64| ((t / 27.0) as usize).is_multiple_of(2);
+        let cfg = SynthConfig {
+            duration_s: 106.0,
+            ..Default::default()
+        };
+        let audio = generate(
+            &cfg,
+            |t| if up(t) { 280.0 } else { 250.0 },
+            |t| if up(t) { 6.0 } else { -4.0 },
+        );
+        timegrapher_core::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
+        let run = serde_json::json!({
+            "schema": "power-reserve/1", "started_utc": "2026-12-20T10:00:00Z",
+            "position": "DU DD", "sound_kept": true, "ending": "by_hand",
+            "first_beat_s": 0.05, "last_beat_s": 105.9, "run_s": 105.85,
+            "cycle": { "positions": ["DU", "DD"], "settle_s": 5.0, "each_s": 20.0,
+                "visits": (0..4).map(visit).collect::<Vec<_>>(),
+                "pause_positions": [], "stopped_in": null },
+        });
+        std::fs::write(dir.join("power-reserve.json"), run.to_string()).unwrap();
+        for bph in ["", "bph = 28800\n"] {
+            let m: Manifest = toml::from_str(&format!(
+                "{bph}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n\
+                 masked = [[60.0, 65.0]]\n"
+            ))
+            .unwrap();
+            let settings = || take::EntrySettings {
+                stream: take::stream_settings(&m, None, take::Given::default()),
+                card_clock: false,
+                settle_s: None,
+            };
+            let table = table_of_take(&dir, &m, settings()).unwrap();
+            let run = take::cycled_run(&dir, &m).unwrap().unwrap();
+            let read = take::measure_cycled(
+                &dir,
+                &m,
+                &m.recordings[0],
+                &run,
+                &settings(),
+                take::usb,
+                |_| Ok(None),
+            )
+            .unwrap();
+            assert_eq!(read.positions.len(), 2);
+            assert_eq!(table.six.0.len(), 2);
+            for p in &read.positions {
+                let row = table.six.0.iter().find(|r| r.position == p.position);
+                let (row, own) = (&row.unwrap().measurement, &p.measurement);
+                assert!(own.rate_s_per_day.is_some() && own.amplitude_deg.is_some());
+                assert_eq!(row.rate_s_per_day, own.rate_s_per_day);
+                assert_eq!(row.amplitude_deg, own.amplitude_deg);
+                assert_eq!(row.beat_error(), own.beat_error());
+                assert_eq!(FigureSes::of(row), FigureSes::of(own));
+                assert_eq!(row.measured_s(), own.measured_s());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

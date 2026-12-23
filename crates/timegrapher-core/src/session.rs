@@ -621,6 +621,35 @@ impl Measurement {
     /// What says what was heard (`beats`, `jitter_us`, the clock and the
     /// cuts) stays. The caller finds the rate; this never does.
     pub fn heard_at_another_rate(&mut self, heard: u32) {
+        self.no_figures_of_another_rate();
+        let (from_s, to_s) = (self.start_s, self.end_s);
+        crate::measure::add(
+            &mut self.caveats,
+            crate::measure::Caveat::OtherRateHeard {
+                heard,
+                from_s,
+                to_s,
+            },
+        );
+    }
+
+    /// The other watches of its take in this reading, `others`, named; one
+    /// that hears no watch at the take's rate gives no figures (Norm on
+    /// #3450).
+    fn name_other_rates(&mut self, others: &[crate::other_rate::OtherRate]) {
+        let read = self.heard_as_watch() && self.beats_fitted > 0;
+        if !others.is_empty() && !read {
+            self.no_figures_of_another_rate();
+            self.awaiting = false;
+        }
+        for o in others {
+            crate::measure::add(&mut self.caveats, (*o).into());
+        }
+    }
+
+    /// No figures, as where no regular beat is found, for beats heard at
+    /// another rate than the one read at: no "no regular beat" either.
+    fn no_figures_of_another_rate(&mut self) {
         use crate::measure::Caveat;
         self.watch_heard = false;
         self.rate_s_per_day = None;
@@ -640,7 +669,8 @@ impl Measurement {
         // Caveats on figures no longer given go with them.
         self.caveats
             .retain(|c| c.scopes() == [crate::measure::Scope::Take]);
-        crate::measure::add(&mut self.caveats, Caveat::OtherRateHeard { heard });
+        self.caveats
+            .retain(|c| !matches!(c, Caveat::NoWatch { .. }));
     }
 
     /// The lift angle was a default, not the calibre's: the caveat is
@@ -722,6 +752,21 @@ pub fn masked_within(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> f64 {
         .iter()
         .map(|&(a, b)| (b.min(to_s) - a.max(from_s)).max(0.0))
         .sum()
+}
+
+/// Seconds of sound from the first to the last of `beats` outside the
+/// masks, less what is masked between them. On audio time, as the masks
+/// are, so a break's gap is never in it (#3550).
+fn heard_span_s(beats: &[Beat], masked: &[(f64, f64)]) -> f64 {
+    let mut heard = beats
+        .iter()
+        .map(|b| b.time)
+        .filter(|&t| !in_mask(masked, t));
+    let Some(first) = heard.next() else {
+        return 0.0;
+    };
+    let last = heard.next_back().unwrap_or(first);
+    last - first - masked_within(masked, first, last)
 }
 
 /// Leave the masked stretches out of a beat log: their beats, the
@@ -821,10 +866,13 @@ pub fn window_figures(wins: &[&AmplitudeWindow], turned: bool) -> WindowFigures 
 
 /// Whether no window of `wins` gives an unlock beat error and more than
 /// half of those that found both sides' edges were withheld for their
-/// sides ([`WindowFigures::sides_disagree`]).
+/// sides ([`WindowFigures::sides_disagree`]), on their times or on the
+/// sounds they read ([`AmplitudeWindow::side_misread`]).
 fn sides_disagree_most(wins: &[&AmplitudeWindow]) -> bool {
-    let found = wins.iter().filter(|w| w.found_both()).count();
-    let withheld = wins.iter().filter(|w| w.sides_disagree()).count();
+    let count = |f: fn(&AmplitudeWindow) -> bool| wins.iter().filter(|w| f(w)).count();
+    let misread = count(AmplitudeWindow::side_misread);
+    let found = count(AmplitudeWindow::found_both) + misread;
+    let withheld = count(AmplitudeWindow::sides_disagree) + misread;
     wins.iter().all(|w| w.beat_error_unlock_ms.is_none()) && 2 * withheld > found
 }
 
@@ -912,8 +960,9 @@ impl WindowFigures {
 /// (#512, one engine reads a stretch).
 #[derive(Debug, Clone)]
 pub struct StretchFits {
-    /// Rate and beat error, fitted piece by piece between the cuts
-    /// ([`timing::fit_pieces`]); none with no beat rate.
+    /// Rate and beat error, fitted piece by piece between the cuts, a long
+    /// stretch's rate the time gained over the time heard
+    /// ([`timing::fit_run`]); none with no beat rate.
     pub fit: Option<timing::TimingFit>,
     /// Whether the beat error's sign turns between pieces
     /// ([`timing::sign_turns`]).
@@ -934,7 +983,7 @@ pub fn stretch_fits(
 ) -> StretchFits {
     let turned = bph.is_some_and(|bph| timing::sign_turns(beats, bph, cuts));
     StretchFits {
-        fit: bph.and_then(|bph| timing::fit_pieces(beats, bph, cuts)),
+        fit: bph.and_then(|bph| timing::fit_run(beats, bph, cuts)),
         turned,
         figures: window_figures(wins, turned),
     }
@@ -1209,6 +1258,16 @@ pub(crate) fn measure_reading_joined(
     // A reversed or out-of-range stretch reads as an empty one.
     let to_s = to_s.min(log.duration_s).max(0.0);
     let from_s = from_s.max(0.0).min(to_s);
+    // Another watch's part of the take, heard at another beat rate, is
+    // left out as a mask is, but named and not said to be masked (Norm on
+    // #3450).
+    let others = crate::other_rate::within(&log.other_rates, masked, (from_s, to_s));
+    let by_hand_s = masked_within(masked, from_s, to_s);
+    let others_at = crate::other_rate::spans(&log.other_rates);
+    let (masked, take_masked) = (
+        &with_holes(masked, &others_at)[..],
+        &with_holes(take_masked, &others_at)[..],
+    );
     let masked_s = masked_within(masked, from_s, to_s);
     // Every cut (each gap, each mask, each clock step no break explains),
     // the beats outside the masks on true time, and which bins are whole:
@@ -1281,19 +1340,6 @@ pub(crate) fn measure_reading_joined(
         .filter(|b| b.audio_s > from_s && b.audio_s <= to_s)
         .map(|b| b.gap_s)
         .sum();
-    // The gaps `map` puts between the first and the last beat read: a
-    // pause at either end of the stretch is outside them.
-    let read = |t: f64| t >= from_s && t < to_s && !in_mask(masked, t);
-    let first_s = log.beats.iter().map(|b| b.time).find(|&t| read(t));
-    let last_s = log.beats.iter().rev().map(|b| b.time).find(|&t| read(t));
-    let gaps_between: f64 = match (first_s, last_s) {
-        (Some(a), Some(b)) => on_time
-            .iter()
-            .filter(|g| g.audio_s > a && g.audio_s <= b)
-            .map(|g| g.gap_s)
-            .sum(),
-        _ => 0.0,
-    };
     let span = map(to_s) - map(from_s) - gaps - masked_s;
     let expected = crate::beats::expected_beats(span, log.bph);
     let clean = beats.iter().filter(|b| b.is_good()).count();
@@ -1446,12 +1492,7 @@ pub(crate) fn measure_reading_joined(
             beats: beats.len(),
             expected,
             clipped_fraction: m.clipped_fraction,
-            span_s: match (beats.first(), beats.last()) {
-                (Some(a), Some(b)) => {
-                    b.time - a.time - gaps_between - masked_within(masked, a.time, b.time)
-                }
-                _ => 0.0,
-            },
+            span_s: heard_span_s(&in_range, masked),
             listened_s,
             breaks: crate::breaks::events(
                 &m.breaks.iter().map(|b| b.audio_s).collect::<Vec<_>>(),
@@ -1475,10 +1516,10 @@ pub(crate) fn measure_reading_joined(
     if log.lock_template_kept {
         crate::measure::add(&mut m.caveats, crate::measure::Caveat::LockTemplateKept);
     }
-    if masked_s > 0.0 {
+    if by_hand_s > 0.0 {
         crate::measure::add(
             &mut m.caveats,
-            crate::measure::Caveat::Masked { seconds: masked_s },
+            crate::measure::Caveat::Masked { seconds: by_hand_s },
         );
     }
     if let Some(d) = clock.and_then(ClockFit::sources_disagree) {
@@ -1554,6 +1595,7 @@ pub(crate) fn measure_reading_joined(
     }
     let read = m.heard_as_watch();
     say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
+    m.name_other_rates(&others);
     m
 }
 
@@ -1680,6 +1722,10 @@ pub struct Reading {
     pub cycles: Vec<Cycle>,
     pub shape: Option<ShapeSummary>,
     pub reference: Option<Reference>,
+    /// The cycled run this is one position of, read over all its visits,
+    /// where it is one ([`crate::take::cycled_run`]); `wind_h` is then
+    /// `None`, as the reading is of no one state of wind.
+    pub run: Option<crate::take::RunRead>,
 }
 
 impl Reading {
@@ -1720,6 +1766,10 @@ pub struct StateIndices {
     /// Hours since the watch was fully wound, 0 at full wind; `None` for
     /// the readings whose wind was not given, a state of its own.
     pub wind_h: Option<f64>,
+    /// The cycled run its readings are over, in words
+    /// ([`crate::take::RunRead`]); left out for any other state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub positions: Vec<PositionValue>,
     /// Mean rate over the positions, and over the horizontal and the
     /// vertical ones.
@@ -1804,6 +1854,55 @@ pub struct SessionReport {
     /// Each state's position lines, as every surface draws the Positions
     /// Test (#1729).
     pub position_lines: Vec<crate::position_line::StateLines>,
+    /// What to know of positions read over a cycled run
+    /// ([`crate::take::run_note`]); left out for one read in one position
+    /// and for any other take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_note: Option<&'static str>,
+    /// The positions the test was of, read or not, where they are not the
+    /// six: each state's values are over these ([`evaluate_test`]). Left
+    /// out for the six and for recordings not of a test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_positions: Option<Vec<Position>>,
+}
+
+/// Which figures over some of the six a report names: those whose
+/// positions its test was of, a dash where one wasn't read. The others
+/// are left out, with no row, line or dash (Norm 262 on #3705).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupsShown {
+    pub horizontal: bool,
+    pub vertical: bool,
+    /// Vertical less horizontal, Im and Ie.
+    pub six: bool,
+    pub di: bool,
+}
+
+impl SessionReport {
+    /// [`GroupsShown`] for its test: all for the six, and for recordings
+    /// not of a test.
+    pub fn groups_shown(&self) -> GroupsShown {
+        let list = self.test_positions.as_deref();
+        let of = |ps: &[Position]| list.is_none_or(|l| ps.iter().all(|p| l.contains(p)));
+        GroupsShown {
+            horizontal: of(&[Position::CH, Position::CB]),
+            vertical: of(&[Position::H9, Position::H6, Position::H3, Position::H12]),
+            six: of(&Position::ALL),
+            di: of(&[Position::H6, Position::CH]),
+        }
+    }
+
+    /// What the largest differences of its state `st` are over, " over 2
+    /// stops", for a test not of the six: the stops with a rate, as
+    /// [`crate::stop::table::largest_difference_label`] counts them. Empty
+    /// for the six and where there is none.
+    pub fn d_over(&self, st: &StateIndices) -> String {
+        let read = st.positions.iter().filter(|v| v.rate_s_per_day.is_some());
+        match read.count() {
+            n if n >= 2 && self.test_positions.is_some() => format!(" over {n} stops"),
+            _ => String::new(),
+        }
+    }
 }
 
 pub(crate) fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
@@ -1819,14 +1918,17 @@ pub(crate) fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
 #[path = "session_wind.rs"]
 mod session_wind;
 pub use session_wind::{in_wind_state, report_states};
-pub(crate) use session_wind::{wind_key, wind_keys};
+pub(crate) use session_wind::{run_of, wind_key, wind_keys};
 
 fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> StateIndices {
     let figures: Vec<SourcedFigures> = readings
         .iter()
         .map(|r| sourced(r.position, &r.measurement))
         .collect();
-    sourced_indices_over(wind_h, &figures, over)
+    StateIndices {
+        run: run_of(readings.iter().copied()),
+        ..sourced_indices_over(wind_h, &figures, over)
+    }
 }
 
 /// Witschi's characteristic values for one state of wind `wind_h`, from
@@ -1834,12 +1936,12 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 /// values `session` gives, for any interface that shows them.
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
-pub(crate) use session_aggregates::and_list;
 pub use session_aggregates::{
-    comparison, group_count, group_mean, has_mean, judge_rows_lock, largest_beat_error, mean_se,
-    position_rows, positions_table, sourced, sourced_indices, sourced_indices_over, Comparison,
-    FigureSes, LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable,
-    SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
+    comparison, group_count, group_mean, has_mean, holds_reading, judge_rows_lock,
+    largest_beat_error, mean_of_words, mean_se, position_rows, positions_table, settled_s,
+    six_only_note, sourced, sourced_indices, sourced_indices_over, Comparison, FigureSes,
+    LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable, SourcedFigures,
+    TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S, SIX_ONLY_NOTE,
 };
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
@@ -1889,6 +1991,22 @@ pub fn measure_together(
 /// Witschi's characteristic values for the readings, and the conditions
 /// found in each recording.
 pub fn evaluate(readings: &[Reading]) -> SessionReport {
+    evaluate_over(readings, None)
+}
+
+/// [`evaluate`] for the readings of a test of the positions `list`
+/// ([`crate::take::test_positions`]): as [`evaluate`] where they are the
+/// six; over any other list, each state's values are its table's in the
+/// app ([`crate::stop::table::positions_figures`]), and Im and Ie are
+/// given only where all six are in it (#3727).
+pub fn evaluate_test(readings: &[Reading], list: &[Position]) -> SessionReport {
+    evaluate_over(readings, Some(list))
+}
+
+fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionReport {
+    let stops =
+        |l: &[Position]| -> Vec<crate::stop::Stop> { l.iter().map(|&p| p.into()).collect() };
+    let list = list.filter(|l| !crate::stop::table::is_the_six(&stops(l)));
     // States of wind, fullest first, then wind not given: over the six,
     // and over all ten for the position lines' lanes.
     let over = |positions: &[Position]| -> Vec<StateIndices> {
@@ -1903,9 +2021,33 @@ pub fn evaluate(readings: &[Reading]) -> SessionReport {
             })
             .collect()
     };
-    let mut report = evaluate_states(over(&Position::ALL), findings(readings));
-    report.position_lines =
-        crate::position_line::state_lines_over(&report.states, &over(&Position::TEN));
+    let mut states = over(list.unwrap_or(&Position::ALL));
+    if let Some(l) = list {
+        for st in &mut states {
+            let rs = readings
+                .iter()
+                .filter(|r| in_wind_state(r.wind_h, st.wind_h));
+            let figures: Vec<_> = rs.map(|r| sourced(r.position, &r.measurement)).collect();
+            *st = StateIndices {
+                wind_h: st.wind_h,
+                run: st.run.take(),
+                ..crate::stop::table::positions_figures(&figures, l, l).ix
+            };
+        }
+    }
+    let mut report = evaluate_states(states, findings(readings));
+    report.run_note = crate::take::run_note(readings);
+    let mut lanes = Position::TEN.to_vec();
+    lanes.extend(list.into_iter().flatten().filter(|p| p.is_typed()));
+    report.position_lines = crate::position_line::state_lines_listed(
+        &report.states,
+        &over(&lanes),
+        list.map(stops).as_deref(),
+    );
+    if list.is_some_and(|l| !crate::stop::table::holds_the_six(l)) {
+        (report.im, report.im_all, report.ie) = (None, None, None);
+    }
+    report.test_positions = list.map(<[Position]>::to_vec);
     report
 }
 
@@ -1914,10 +2056,17 @@ pub fn evaluate(readings: &[Reading]) -> SessionReport {
 /// readings, such as a saved Positions Test's.
 pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> SessionReport {
     // Isochronism: each position from the fullest to the least wound
-    // state it was measured in, over the states whose wind was given.
+    // state it was measured in, over the states whose wind was given: the
+    // six, then any other position a test's states are over (#3727).
     let given: Vec<&StateIndices> = states.iter().filter(|s| s.wind_h.is_some()).collect();
     let mut isochronism = Vec::new();
-    for p in Position::ALL {
+    let mut each = Position::ALL.to_vec();
+    for v in given.iter().flat_map(|s| &s.positions) {
+        if !each.contains(&v.position) {
+            each.push(v.position);
+        }
+    }
+    for p in each {
         let at: Vec<(&StateIndices, &PositionValue)> = given
             .iter()
             .copied()
@@ -1951,13 +2100,16 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
     }
     // Im over the positions read in both the fullest and the least wound
     // state, so every change it compares spans the same hours; a position
-    // missing from either keeps its own row, beside it (#1896).
+    // missing from either keeps its own row, beside it (#1896). Im, Im* and
+    // Ie are of the six alone (Norm 262 on #3737).
+    let of_six = |p: Position| Position::ALL.contains(&p);
     let span = given
         .first()
         .zip(given.last())
         .map(|(a, b)| (a.wind_h, b.wind_h));
     let spanning: Vec<&Isochronism> = isochronism
         .iter()
+        .filter(|i| of_six(i.position))
         .filter(|i| span == Some((Some(i.from_wind_h), Some(i.to_wind_h))))
         .collect();
     let im = largest(
@@ -1975,6 +2127,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
                 mean_of(
                     s.positions
                         .iter()
+                        .filter(|v| of_six(v.position))
                         .filter(|v| {
                             o.positions
                                 .iter()
@@ -1995,6 +2148,8 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         im_all,
         ie,
         findings,
+        run_note: None,
+        test_positions: None,
     }
 }
 
@@ -2031,6 +2186,16 @@ pub fn no_regular_beat(jitter_us: Option<f64>, bph_set: Option<u32>) -> String {
 /// amplitude or beat error readings."
 pub const NO_READINGS: &str = "There are no rate, amplitude or beat error readings.";
 
+/// What a reading still waiting under 10 s says in its rate's place: how
+/// long its beats span, from its `caveats`, and [`NO_READINGS`].
+pub fn no_readings_yet(caveats: &[crate::measure::Caveat]) -> String {
+    let span = caveats
+        .iter()
+        .find(|c| matches!(c, crate::measure::Caveat::ShortSpan { .. }))
+        .and_then(|c| c.long(None));
+    span.map_or_else(|| NO_READINGS.into(), |s| format!("{s} {NO_READINGS}"))
+}
+
 /// [`crate::measure::no_watch_text`] for a measurement, by its no-watch
 /// reason ([`crate::measure::NoWatchReason::Scatter`] where it gives none).
 /// One heard at another beat rate than its take's
@@ -2038,7 +2203,7 @@ pub const NO_READINGS: &str = "There are no rate, amplitude or beat error readin
 /// on #2448): "Heard at 21600 bph, not at the test's beat rate".
 pub fn no_regular_beat_in(m: &Measurement, bph_set: Option<u32>) -> String {
     let other = m.caveats.iter().find_map(|c| match c {
-        crate::measure::Caveat::OtherRateHeard { heard } => Some(*heard),
+        crate::measure::Caveat::OtherRateHeard { heard, .. } => Some(*heard),
         _ => None,
     });
     if let Some(heard) = other {
@@ -2070,7 +2235,20 @@ fn findings(readings: &[Reading]) -> Vec<Finding> {
             .rsplit(['/', '\\'])
             .find(|s| !s.is_empty())
             .unwrap_or(&r.label);
-        format!("{} ({name}{w})", r.position.label())
+        // The whole take, "." or ". (17–77 s)", has no name to give (#3475).
+        let name = match name.strip_prefix('.') {
+            Some("") => "",
+            Some(s) if s.starts_with(" (") => s.trim_matches([' ', '(', ')']),
+            _ => name,
+        };
+        let of = format!("{name}{w}");
+        let of = of.trim_start_matches(", ");
+        let position = r.position.display_label();
+        if of.is_empty() {
+            position
+        } else {
+            format!("{position} ({of})")
+        }
     };
 
     for (ri, r) in readings.iter().enumerate() {

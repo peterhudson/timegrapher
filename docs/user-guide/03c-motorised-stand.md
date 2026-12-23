@@ -15,8 +15,8 @@ in a test is in [chapter 20](20-positions-test.md#on-a-motorised-stand),
 
 **Find Stands**, in **Settings > Stations**, finds the stands, and its
 **Find Pairs** finds which microphone hears which: it wiggles one stand
-at a time while the free microphones listen, and pairs nothing until you
-press **Pair Only** or **Pair and Set Up**.
+at a time while the free microphones listen, and keeps no pair
+until you say so.
 
 ## The Words
 
@@ -57,31 +57,82 @@ The stand reaches Dial Up and Dial Down by rotating first, then tilting.
 
 ## Connect the Stand
 
-1. Plug the controller into the computer and switch on the servos'
-   power.
-2. Open **Settings > Stations** (chapter 3) and press **Look for
-   Stands**. It asks each controller which servos answer, and moves
-   nothing. If it finds none, it says "No stand found." and why, such as
-   only one servo answering.
-3. A **Stand** row now shows under each station's **Microphone**. Pick
-   the stand in its menu, on the station whose microphone is on that
-   stand.
+Plug the controller into the computer and switch on the servos' power.
+The app looks for stands every few seconds, without opening or moving
+one. When a stand no station has is plugged in, it opens the pairing screen:
+once each time the app starts, and once more when you plug in a
+controller.
 
-![Settings at Stations after Look for Stands found one stand, picked for Station 1, marks 1 to 5](images/stand-row.png)
+**With one stand and one free microphone** there is nothing to find: the
+screen shows the two together already, and nothing moves. Press **Pair
+Only** or **Pair and Set Up** (below).
 
-The picture is the app's simulated stand, which stands in for a real
-one when there is none to hand.
+**With more**, the app can't tell which microphone sits on which stand.
+**Find Pairs** moves each stand and listens for it:
+
+![The pairing screen: two stands found, neither paired yet, marks 1 to 5](images/stand-pairing.png)
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | The caption | Such as **Not set up yet.**, **Set up.**, **Wiggling…**, or **Not connected:** with the controller and bus IDs. | To see whether the stand is ready. |
-| 2 | **Stand** menu | **No Stand**, then each stand found. A stand serves one station, so a paired stand goes by its station: this station's own is **This station's stand**, and one another station has is greyed and named by that station (**Station 1's stand**). A stand no station has is named **Stand A**, **Stand B** in the order of their controllers. Its hover names the controller and the servos' bus IDs. | To tell the app which stand this station's watch sits on. |
-| 3 | **Wiggle** | Turns the stand a few degrees and back. | To see which stand is which when there are several. |
-| 4 | **Set Up…** | Opens the Set Up sheet (below). | Once, before the stand turns a watch. |
-| 5 | **Look for Stands** | Asks each controller plugged in which servos answer. Moves nothing. | After plugging a controller in. |
+| 1 | The question | "Find which microphone hears each stand?" | |
+| 2 | **Find Pairs** | Turns each stand a few degrees and back, one stand at a time, while every free microphone listens. | So you needn't trace cables or know which port is which. |
+| 3 | A stand's tile | The stand, and where it has got to: "Not paired yet.", "Waiting", "Wiggling…", "Wiggled", then the station and microphone that heard it. | To see which stand is which: watch the one that moves. |
+| 4 | How many are paired | Such as "1 of 2 paired". | |
+| 5 | **Not Now** | Closes the screen until the next launch, or the next stand plugged in. | To time a watch first. |
 
-- **Nothing moves on its own.** A stand moves only for Wiggle, Set Up
-  and a test you start. Wiggle and Set Up move one stand at a time.
+The pictures on this page are the app's simulated stands, which stand in
+for real ones when there are none to hand.
+
+When every stand has moved, choose:
+
+- **Pair Only** keeps each stand with the station whose microphone heard
+  it.
+- **Pair and Set Up** does the same, then runs Set Up (below) for each
+  new pair in turn.
+
+No pair is kept until you press one of these, or **Pick by Hand** (below).
+A microphone with no station that hears a stand gets a new station.
+
+- **"Couldn't tell"** means no one microphone clearly heard that stand.
+  **Wiggle Again** tries that stand once more. **Pick by Hand** keeps the
+  pairs already heard and opens **Settings > Stations**, where you choose
+  this one in its station's **Stand** menu.
+- **A Check tile** is for a stand the app has paired before but can't
+  tell from another just like it. Find Pairs checks which is which.
+- **A watch's take goes on.** Find Pairs leaves its microphone alone,
+  but stops a Quick Listen. On a Check tile whose station is timing a
+  watch, **Stop and Find** stops that take first.
+- **"No free microphone to listen on."** Plug one in, or stop a watch's
+  take.
+
+**To open the screen yourself**, press **Find Stands** in **Settings >
+Stations**. If it finds none, it says "No stand found" and why, such as
+only one servo answering.
+
+### Naming the Stand
+
+A stand has no name of its own. Until it is paired it is **Stand A**,
+**Stand B** and so on; once paired it goes by its station's name. So name
+the station: click its name on its card in **Settings > Stations** and
+type, say, "Left Stand". The tabs, the pairing screen and All Clear then
+all say Left Stand. Tape of the station's colour on the stand helps too.
+
+### The Stand Row
+
+Once a stand is found, each station's card has a **Stand** row.
+
+![A station's card in Settings at Stations, with its Stand row, marks 1 to 3](images/stand-row.png)
+
+| Mark | Control | What it does | Why you'd use it |
+| --- | --- | --- | --- |
+| 1 | **Stand** menu | **No Stand**, then each stand found. This station's own is **This station's stand**; one another station has is greyed and named by it (**Station 2's stand**); a free one is **Stand A**. Its hover names the controller and the servos' bus IDs. | To pair a stand by hand, or take one off a station. |
+| 2 | The caption | Such as **Not set up yet.**, **Set up.**, or **Not connected:** with the controller and bus IDs. | To see whether the stand is ready. |
+| 3 | **Set Up…** | Opens the Set Up sheet (below). | Once, before the stand turns a watch. |
+
+- **Nothing moves on its own.** A stand moves only for Find Pairs, Set Up,
+  a test or plan you start, and a position you pick on the Current
+  Position card, listening or not. Find Pairs and Set Up move one stand at
+  a time.
 - **Set Up during a take:** Set Up… on a station that is listening
   holds that stand, as the E-STOP holds it, and the take goes on.
   Nothing heard from the click until the watch has settled again
@@ -90,12 +141,15 @@ one when there is none to hand.
   card had (asking first whether it matches its drawing, if the app
   lost track of it), the watch settles, and the test goes on. If Set Up
   changed the stand's zero, direction or limits, the position it was
-  measuring is measured again in full. Other stations aren't touched.
+  measuring is measured again in full. If the stand can't turn back,
+  listening stops, and the status bar says why. If Set Up
+  moved nothing, listening goes on. Other stations aren't
+  touched.
 - **A station keeps its stand** by the controller's USB serial number,
   so it stays paired when the controller goes into another USB port. A
   controller that reports no serial number is kept by its port.
-- Until a look finds it, a stand a station keeps is **Kept Stand**, or
-  **Kept Stand (not connected)** when its controller isn't plugged in.
+- **A paired stand that is unplugged** stays in its station's menu as
+  **This station's stand (not connected)**.
 
 ## Set Up
 
@@ -113,7 +167,7 @@ hand.
 
 ### 1. Which Motor
 
-![Set Up at Which Motor: four pictures of the stand, each moving one way, marks 1 to 6](images/stand-setup-which-motor.png)
+![Set Up at Which Motor: four pictures of the stand, each moving one way, marks 1 to 5](images/stand-setup-which-motor.png)
 
 | Mark | Part | What it does |
 | --- | --- | --- |
@@ -122,7 +176,6 @@ hand.
 | 3 | The pictures | Each moves the drawing one way. Tap the one that moved like your stand. |
 | 4 | **Nothing Moved** | Says to check the controller cable, the tilt cable and the controller's power. |
 | 5 | **Move It Again** | Moves the same motor out and back again now. |
-| 6 | **My stand is built differently** | For a stand not built like the drawing (below). |
 
 The stand moves one motor a little way out and back, and again every
 few seconds until you pick. Watch the real stand from the front, then tap the picture
@@ -133,12 +186,13 @@ which way each goes. The other motor moves next, with only its two
 pictures.
 
 A new stand on the same bus IDs as one already set up starts at
-Match with its motors copied ("Motors copied from Stand A."). **Ask me
-instead** goes back to Which Motor.
+Match with its motors copied, and says which station's stand they came
+from ("Motors copied from Station 2."). **Ask me instead** goes back to
+Which Motor.
 
 ### 2. Match
 
-![Set Up at Match: the reference stand at 6 down with its arrows, and the column beside it, marks 1 to 4](images/stand-setup-match.png)
+![Set Up at Match: the reference stand at 6 down and the column beside it, marks 1 to 4](images/stand-setup-match.png)
 
 | Mark | Part | What it does |
 | --- | --- | --- |
@@ -163,7 +217,9 @@ For a perfect match, lay a phone level on the cradle.
   you and ↓ away from you. **Space** stops.
 - **Drag** the drawing to turn the view; **double-click** turns it back.
 
-Then press **It Looks Like This**.
+Then press **It Looks Like This**. If you stop it before it finishes, the
+stand may need Set Up again before it turns the watch: finish Match and
+Try It.
 
 ### 3. Try It
 
@@ -175,8 +231,9 @@ Then press **It Looks Like This**.
 | 2 | **Yes, the Same Way** | Keeps the stand's limits and closes Set Up. The stand is set up, and the Current Position card says 6 down, where it is. |
 | 3 | **No** | Goes back to Which Motor. |
 
-The stand turns to 4:30 down, tilts the clamp toward you, then comes
-back to 6 down, and the drawing moves with it. If your stand moved the
+The stand turns to 10:30 Up (4:30 Down where **Position Names** is Hour
+Down), tilts the clamp toward you, then comes back to 6 down, and the
+drawing moves with it. If your stand moved the
 same way, press **Yes, the Same Way**: Set Up closes, and the station
 card says "Set up." under its Stand row. **No** turns the motors' torque off and goes
 back to Which Motor.
@@ -188,24 +245,18 @@ spare past dial up and dial down. Each servo's two limits span less than
 a full turn, with a gap of at least 10° between them that the stand
 never enters.
 
-### A Stand Built Differently
+### The E-STOP During Set Up
 
-With **My stand is built differently** chosen, Which Motor leads to
-**Teach**, instead of Match and Try It. The angles are from where
-teaching started, and each servo jogs up to about half a turn each way
-from there.
+**Esc** stops the stand at any step. After it, nothing moves by itself:
 
-- Jog the stand to each position in the list and press its **Save
-  Here**. The jog buttons are **−** and **+**, by the angle the rows
-  show, since the app can't know which way your stand turns the watch.
-- Each row says **Saved** with both servos' angles, or **Not yet**.
-- **Finish** keeps the positions saved and closes Set Up. Under its
-  Stand row, the station card says "Set up." and names each position
-  not taught.
-- **Not yet:** a stand taught this way doesn't yet turn the watch in a
-  test. The test stops before it begins and says why. To test the watch
-  meanwhile, take it out of the clamp and test it on a station with no
-  stand.
+- **At Which Motor** the repeated moves stop. Press **Move It Again**, or
+  tap a picture, to go on.
+- **At Match** the stand moves again only when you tap or hold a jog
+  button, or press **It Looks Like This**.
+
+You can finish Set Up meanwhile. The stand still counts as held once Set
+Up closes, until you press **All Clear…**
+([below](#e-stop-and-all-clear)).
 
 ### A Stand Outside Its Limits
 
@@ -213,6 +264,34 @@ If a stand set up before is now outside its limits, Set Up… opens on
 that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
 Which Motor** sets the stand up again from the start.
+
+## When the Position Isn't Known
+
+The app can't know where a stand is until it turns. After you open the
+app, after a turn that failed, or after you close Set Up before the end,
+the Current Position card says **Not known**. Pick a position there and
+the stand turns to it. A stand you plug in later is found by itself, and
+is not known either.
+
+If Set Up moved the stand and you closed it before the stand was set up,
+the stand can't turn yet: turn the watch by hand, and pick where it is.
+
+While you listen, the app checks every 5 seconds that the stand still
+holds the watch where the card says. If it was knocked, the position is
+**Not known** from the last good check on, until you pick one. A test
+that stays in one position isn't checked this way.
+
+If the stand was knocked past the end of its range, it doesn't turn,
+since that could wind its lead round it. The app says "the stand may have
+been turned past the end of its range." Turn it to 6 down by hand, with
+the lead not wound round it. Then start a test and press **Yes, It
+Matches** when it asks, or do Match in **Set Up…**.
+
+You can listen before that, but no figure shows: the cards say **Position
+Not Known**, and the strip hatches the time. Figures start once the
+position is known and the watch has settled. What was heard before
+stays out of every figure. A take saved before you pick names no
+position.
 
 ## The Stand Pane
 
@@ -225,21 +304,43 @@ stand at a glance. Beside the drawing, or under it where that makes the
 drawing larger, are the station's stand, where it is in words, and its two
 angles while it is still ("Still · rotation +90°, tilt 0°"),
 or **Turning** while it moves; **Not known until Set Up** before its Set
-Up; **Not known until it turns** when it is set up but hasn't turned
-anywhere since the app started, or its last turn didn't get there; or
+Up; or
 **Not connected** when its controller isn't plugged in; or **Held by
-E-STOP**. Under it, **Set Up…**, then, when the stand is drawn, the
-line "If the real stand doesn't look like this drawing, click Set Up.",
-and while the station listens, "The take keeps recording."
+E-STOP**. A set-up stand's position reads **Not known** until the stand's
+first turn since the app started gets there, with where it is going under
+it ("Turning to Dial Down…"). Before that turn, the drawing's place says
+"Pick a position on the Current Position card. The stand turns there and
+is drawn here." When the stand is drawn, the pane also has the line "If the real stand
+doesn't look like this drawing, click Set Up.", and while the station
+listens, "The take keeps recording."
 Drag the drawing to turn the view; double-click for the front.
 
-**Details**, at the foot of the words, shows what the stand's two servos
-report: where the app believes each should be, where each reads, its
-limits, and every value the servo gives (count, torque, faults, speed,
-load, voltage, temperature, current, versions and its own fault limits),
-with the controller and when it was read. It reads when you open it,
-after each turn, and on **Read Again**. **Copy Details** copies it all,
-with the stand's Set Up settings and the app's version, for a bug report.
+While the stand turns, the drawing turns with it, at the angles its
+servos report. If the stand doesn't get there, the drawing stays where
+the servos last were, its position reads **Not known**, and the pane says
+"Pick a position on the Current Position card to turn the stand there."
+
+The pane's toolbar has, from the left:
+
+- **Set Up…** opens the stand's Set Up.
+- **On Drawing** puts Details over the drawing, which suits a small pane:
+  Rotation's values at the left edge, Tilt's at the right. Rest the
+  pointer on a value for its name.
+- **Read Every** sets how often Details reads the servos while the stand
+  is still: **After Turns**, **1 s**, **5 s** (as it starts out), **30 s**
+  or **1 min**. They are read as the stand turns, and after each turn,
+  whichever you pick.
+- **Copy Details** copies all Details has, with the stand's Set Up
+  settings and the app's version, for a bug report.
+- **Details**, the "i" at the right, shows what the two servos report.
+
+**Details** starts with the values that change: where the app believes
+each servo should be, where it reads, its count, torque, whether it is
+moving, faults, speed, load, the heaviest load of its turns since you
+opened the app, current, voltage and temperature. A value on blue has just
+changed. Then come its limits, its bus ID, its versions, its own fault
+limits, and whether its own overload protection is on and at what figures,
+with the controller and when it was read.
 
 The pane only shows the stand: the Current Position card moves it.
 Esc, or the card's red button, stops every stand (E-STOP). For a
@@ -249,7 +350,8 @@ station with no servo stand its icon and its View menu item are greyed
 ## E-STOP and All Clear
 
 **Esc**, anywhere in the app, is the E-STOP: every stand on every
-station stops where it is and stays held. Takes keep recording. The
+station stops where it is and stays held. A jog button or key still held
+down does nothing more until you let go and press it again. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
 red **All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
@@ -261,13 +363,19 @@ time counted from Start Plan doesn't move: a Cycle **until hours after
 winding…** that falls due while held ends at All Clear, and a 24 Hours
 After step starts once the stand has settled after it.
 
+If the window stops answering, a stand part way through a turn holds
+still until it answers again. To stop it for certain, switch off the
+servos' power supply. While an Open or Save dialog is open, Esc
+closes the dialog and the stand keeps turning: press Esc again once it
+has closed.
+
 A row can be ticked once the app has read back where its stand stopped:
 
 | The row says | What it means | What to do |
 | --- | --- | --- |
 | **Reading where it stopped…** | The app is reading the stand's servos. | Wait a moment. |
 | **Not known** | The stand couldn't be read back. | Open **Set Up…** first. |
-| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. |
+| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. If Set Up had moved the watch, **Resume** stops listening. |
 
 Esc also stops **Find Pairs**: the stand wiggling stops, no other stand
 moves, and nothing is paired. While any stand is held, Find Pairs, a

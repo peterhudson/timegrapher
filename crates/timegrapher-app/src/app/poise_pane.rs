@@ -313,7 +313,7 @@ impl TimegrapherApp {
                 "New Test",
                 &poise_new_test_hint(self.position_names),
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::Poise, false);
             }
@@ -1348,9 +1348,11 @@ fn plot_waves(
         plot_wave(painter, area, (x, y), f, (pal, hollow, named));
         if let Some((my, name)) = mean {
             // Above the line at the slowest hour, where the wave is below
-            // it (Hugh, #1499).
+            // it (Hugh, #1499), and between the plot's ends, clear of the
+            // rates' numbers (#2986).
+            let up = painter.clip_rect().y_range();
             backed(
-                painter,
+                &painter.with_clip_rect(egui::Rect::from_x_y_ranges(area.x_range(), up)),
                 egui::pos2(x(f.slowest().0), my - 3.0),
                 egui::Align2::CENTER_BOTTOM,
                 name,
@@ -1930,10 +1932,6 @@ mod tests {
                 ])
             })
             .collect();
-        assert_eq!(
-            mean_name_off(&dial, (bearing, mean, size), (&[], &line), false),
-            bearing + half
-        );
         let moved = mean_name_off(&dial, (bearing, mean, size), (&[], &line), true);
         assert!((moved - bearing).abs() >= half, "{moved}");
         let r = egui::Align2::CENTER_CENTER
@@ -1980,6 +1978,29 @@ mod tests {
             assert_ne!(moved, bearing, "{under:?}");
             assert_eq!((moved - bearing).abs(), hours().1 / 2.0);
         }
+    }
+
+    /// The slowest bearing and half a stop either side all over a point:
+    /// the name goes further round, clear of every one (#3018).
+    #[test]
+    fn the_mean_name_goes_further_round_where_the_near_places_are_covered() {
+        let dial = Dial {
+            centre: egui::pos2(300.0, 300.0),
+            inner: 30.0,
+            outer: 200.0,
+            scale: (0.0, 20.0, 5.0),
+            top: 0.0,
+            from_top: 0.0,
+        };
+        let size = Vec2::new(60.0, 13.0);
+        let (bearing, mean) = (180.0, 10.0);
+        let half = hours().1 / 2.0;
+        let points = [-half, 0.0, half].map(|d| dial.at(bearing + d, dial.radius(mean)));
+        let deg = mean_name_off(&dial, (bearing, mean, size), (&points, &[]), false);
+        let name = egui::Align2::CENTER_CENTER
+            .anchor_size(dial.at(deg, dial.radius(mean)), size)
+            .expand(BACKING + DOT_R);
+        assert!(!points.iter().any(|p| name.contains(*p)), "{deg}");
     }
 
     /// What `poise_body` is drawn with in a test: the views, a kept take's
@@ -2143,6 +2164,63 @@ mod tests {
                 "both ends and the fastest at {size:?}: {shapes:?}"
             );
         }
+    }
+
+    /// Wherever round the plot a test is fastest, the fastest hour's name
+    /// and each Average's keep off the rate axis's "s/d" and numbers
+    /// (#2974, #2986): one test, and two whose rates sit far apart.
+    #[test]
+    fn the_plots_names_keep_off_the_rate_axis() {
+        let round = |mean: f64, fastest: f64, amp: f64| {
+            let mut stops = eight_stops();
+            for r in &mut stops {
+                let deg = r.position.top_deg().expect("upright");
+                r.measurement.rate_s_per_day =
+                    Some(mean + 6.0 * (deg - fastest).to_radians().cos());
+                r.measurement.amplitude_deg = Some(amp);
+            }
+            stops
+        };
+        let (mut fastest_seen, mut averages_seen) = (0, 0);
+        for fastest in [
+            0.0, 5.0, 10.0, 90.0, 170.0, 175.0, 180.0, 185.0, 190.0, 270.0, 350.0, 355.0,
+        ] {
+            let this = round(-1.9, fastest, 290.0);
+            let other = poise_compare::Other {
+                readings: round(-32.8, fastest, 170.0),
+                wind_h: None,
+                marked: None,
+            };
+            let two = poise_compare::compared(&this, (None, None), Some(other)).expect("compared");
+            for compared in [None, Some(&two)] {
+                let texts = case_texts(&Case {
+                    compared,
+                    ..Case::new([true; 3], Some(&this))
+                });
+                let axis: Vec<_> = texts
+                    .iter()
+                    .filter(|(t, _)| t == "s/d" || t.replace('−', "-").parse::<f64>().is_ok())
+                    .collect();
+                assert!(axis.len() > 3, "{texts:?}");
+                for (name, at) in &texts {
+                    if name.starts_with("Fastest ") {
+                        fastest_seen += 1;
+                    } else if name.starts_with("Average ") {
+                        averages_seen += 1;
+                    } else {
+                        continue;
+                    }
+                    for (t, r) in &axis {
+                        assert!(
+                            !at.intersects(*r),
+                            "{name} on {t}, fastest at {fastest}: {at:?} {r:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(fastest_seen >= 12, "{fastest_seen}");
+        assert!(averages_seen >= 36, "{averages_seen}");
     }
 
     /// In Hour Down the plot's axis names each hour alone, "7:30", under
@@ -2474,6 +2552,7 @@ mod tests {
                 bph: 28_800,
                 bph_set: None,
                 bph_set_from: None,
+                run: None,
                 measurement: m.clone(),
                 cycles: Vec::new(),
                 shape: None,

@@ -71,7 +71,7 @@ Settle and Each Position are kept between runs, and shared with the other guided
 
 | Mark | Part | What it does or shows |
 | --- | --- | --- |
-| 5 | The banner | The position under way and how far through: "Crown Right (CR, 6 of 6)", "Measuring, 11 s of 1 min". |
+| 5 | The banner | The position under way and how far through: "Crown Right (CR, 6 of 6)", "Measuring, 11 s of 1 min". Where the pane is wide enough, a chip for each position shows it measured, under way or to come. |
 | 6 | **Pause** | Holds the test, leaving out what this position measured so far. **Resume** settles and measures it again from the start. |
 | 7 | **Restart CR Measurement** | Names the position under way, or the one just measured, and settles and measures it again, after a knock for instance. |
 | 8 | The bar | How far through the settle or the measurement. |
@@ -139,8 +139,8 @@ Lines below the table name any condition found in a position's sound: no
 regular beat, clipping, under 10 s of beats, or a beat error read as a
 size. The table gives no verdict and no pass or fail.
 
-**In the picture,** the five positions measured so far range from −21.4
-s/d crown up to +74.8 s/d crown left, a largest difference of 96.2 s/d,
+**In the picture,** the five positions measured so far range from −22.7
+s/d crown up to +73.4 s/d crown left, a largest difference of 96.1 s/d,
 with the amplitude 242° to 267°.
 
 ## On the Strip
@@ -167,7 +167,8 @@ way, filling in as you press the Current Position card. So a free take,
 in which you mark each position as you turn the watch, becomes a partial
 or full positions test. **Duration** is the time marked in each position,
 less the Settle at the start of each stretch and any masked time. Each figure carries its ± as the test's table writes it. A
-position needs 10 s before it shows figures ("Under 10 s"), and one never
+position needs 10 s in one go before it shows figures ("Under 10 s"): two
+shorter visits are not added up. One never
 marked reads "Not marked". While the watch settles after you move it,
 its position's row counts the Settle down, "Settling, 25 s", as the
 cards do, then shows its time climbing. A position you marked but never read,
@@ -184,7 +185,9 @@ position the Beat Error figures leave out.
 a take opened from the Watches view can be kept or sent as a test's
 results are. As the take had no guided test, they leave out when a test
 began and its settling and measuring times, and list the rows in the
-table's own order. They are greyed ("Nothing measured yet") only while
+table's own order. A Positions Test's take opened again shows the test's
+own table instead, headed **This Test**, with its rows in the test's order
+and From Average. The three are greyed ("Nothing measured yet") only while
 the table has no readings.
 
 Under the tables, one line says what to do next, such as "New Test leads

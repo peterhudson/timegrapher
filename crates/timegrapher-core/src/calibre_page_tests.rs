@@ -332,6 +332,76 @@ fn a_source_is_its_name_and_what_it_says() {
     let (name, url, _) = source_parts("project's bench recordings: a 5.00 s rate");
     assert_eq!(name, "project's bench recordings: a 5.00 s rate");
     assert!(url.is_none());
+    // One of this project's pages is named and linked, no file name shown.
+    for (s, want) in [
+        (
+            "docs/research/32xx-train-wheel-counts.md (this project, 2026-10-19: counts)",
+            "this project, 2026-10-19: counts",
+        ),
+        (
+            "docs/research/32xx-train-wheel-counts.md — eight photographs, 2026-10-21",
+            "eight photographs, 2026-10-21",
+        ),
+        ("docs/research/32xx-train-wheel-counts.md", ""),
+    ] {
+        let (name, url, says) = source_parts(s);
+        assert_eq!(name, "This project: 32xx train wheel counts");
+        assert_eq!(
+            url.as_deref(),
+            Some(
+                "https://github.com/peterhudson/timegrapher/blob/main/docs/research/\
+                 32xx-train-wheel-counts.md"
+            )
+        );
+        assert_eq!(says, want);
+    }
+}
+
+/// No source, note or basis in the table reads with one of this project's
+/// file names or issue numbers in it, and each page linked is there (#3505).
+#[test]
+fn the_tables_words_show_no_file_name_or_issue_number() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let pointer = |s: &str| {
+        ["docs/", ".md", "(#", "issue #"]
+            .iter()
+            .any(|p| s.contains(p))
+    };
+    let (mut noted, mut linked) = (0, 0);
+    for c in all() {
+        let basis = c.wheels.iter().filter_map(|w| w.basis.as_ref());
+        for s in c.notes.iter().chain(basis) {
+            let read = without_pointers(s);
+            noted += usize::from(read != *s);
+            assert!(!pointer(&read) && !read.contains("  "), "{read}");
+        }
+        for s in &c.sources {
+            let (name, url, says) = source_parts(s);
+            assert!(!pointer(&name) && !pointer(&says), "{s}");
+            assert_ne!(name, "github.com", "{s}");
+            let ours = url.as_deref().and_then(|u| u.split_once("/blob/main/"));
+            if let Some((_, page)) = ours.filter(|_| s.starts_with("docs/")) {
+                linked += 1;
+                assert!(
+                    std::path::Path::new(&format!("{root}/{page}")).is_file(),
+                    "{page}"
+                );
+            }
+        }
+    }
+    assert!(noted > 100 && linked > 100, "{noted} {linked}");
+    assert_eq!(
+        without_pointers("Its own row (#1820). About 70 h."),
+        "Its own row. About 70 h."
+    );
+    assert_eq!(
+        without_pointers("Counted (sample 1); see docs/research/x-y.md"),
+        "Counted (sample 1)"
+    );
+    assert_eq!(
+        without_pointers("Plain (see the maker)."),
+        "Plain (see the maker)."
+    );
 }
 
 #[test]

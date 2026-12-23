@@ -63,9 +63,10 @@ pub struct ClockFit {
     pub breaks: Vec<Break>,
     /// Set when the log measures the clock too loosely to correct rates
     /// by ([`ClockFit::for_rates`]): what it measured, and why that was
-    /// not applied. `ppm` and `rate_error_s_per_day` are then 0, so rates
-    /// stay as heard on the sound card's clock, and the mapping keeps only
-    /// the log's breaks.
+    /// not applied. The mapping then keeps only the log's breaks, and
+    /// `ppm` and `rate_error_s_per_day` are the known correction's
+    /// ([`ClockFit::or_correction`]), else 0, so rates stay as heard on
+    /// the sound card's clock.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld: Option<Withheld>,
     /// For a take with no clock log whose USB lines set the rate over a
@@ -73,6 +74,10 @@ pub struct ClockFit {
     /// that correction, ppm fast, left out of the rates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub correction_set_aside_ppm: Option<f64>,
+    /// The correction known for the take's input, ppm fast, which rates
+    /// are on where the log is withheld ([`ClockFit::or_correction`]).
+    #[serde(skip)]
+    correction_ppm: Option<f64>,
     /// For each of `breaks`, the audio seconds of the log's last entry
     /// before its step: a listed break must fall at or after it to be that
     /// break.
@@ -340,7 +345,8 @@ fn line_sd(p: &[(f64, f64)]) -> (f64, f64, f64) {
 type Entry = (f64, f64);
 
 /// The finite entries of `pairs` in audio order, measured from the first
-/// one, which is returned as the origin.
+/// one, which is returned as the origin. Whether the system time ran on is
+/// for [`ClockFit::fit_at`], once it knows where that clock was set back.
 fn from_origin(pairs: &[Entry]) -> Result<(Vec<Entry>, Entry), ClockError> {
     let mut p: Vec<(f64, f64)> = pairs
         .iter()
@@ -355,7 +361,7 @@ fn from_origin(pairs: &[Entry]) -> Result<(Vec<Entry>, Entry), ClockError> {
     for q in p.iter_mut() {
         *q = (q.0 - origin.0, q.1 - origin.1);
     }
-    if p[p.len() - 1].0 <= 0.0 || p[p.len() - 1].1 <= 0.0 {
+    if p[p.len() - 1].0 <= 0.0 {
         return Err(ClockError::NotIncreasing);
     }
     if p[p.len() - 1].0 > MAX_SPAN_S {
@@ -493,6 +499,9 @@ pub const PAUSE_PAIR_S: f64 = 1.0;
 /// it would step drift knots across years.
 pub const MAX_SPAN_S: f64 = 31.0 * 86400.0;
 
+/// The largest share of a log's entries a fit drops as late.
+const MAX_DROPPED: f64 = 0.25;
+
 /// Runs longer than this get a mapping that follows drift.
 const DRIFT_SPAN_S: f64 = 4.0 * 3600.0;
 /// Half-width of each local fit when following drift.
@@ -501,7 +510,8 @@ const DRIFT_HALF_S: f64 = 3600.0;
 impl ClockFit {
     /// Fit `(audio_s, true_s)` pairs. Entries more than 5 robust SDs off a
     /// first straight-line fit are dropped (a timestamp taken late because
-    /// the logger was descheduled). Runs over four hours are mapped with
+    /// the logger was descheduled), unless they are more than
+    /// [`MAX_DROPPED`] of the log: then all are kept. Runs over four hours are mapped with
     /// local line fits over two hours, every ten minutes, so slow
     /// temperature drift of the crystal is followed.
     pub fn new(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
@@ -511,8 +521,9 @@ impl ClockFit {
     /// [`ClockFit::new`] for correcting rates: the clock error is applied
     /// only when the log measures it from at least [`MIN_POINTS`] entries
     /// with a standard error of at most [`MAX_SD_PPM`].
-    /// Otherwise the fit keeps the log's breaks but corrects nothing, and
-    /// says why in [`ClockFit::withheld`]. A few entries over a minute
+    /// Otherwise the fit keeps the log's breaks but corrects nothing, unless
+    /// a correction is known ([`ClockFit::or_correction`]), and says why in
+    /// [`ClockFit::withheld`]. A few entries over a minute
     /// carry jitter of tens of ms each, so they can put the error at
     /// 63 ± 276 ppm: applied, that moves a rate by 5.5 s/d on noise.
     /// Left out, the rate keeps the crystal's own error, typically
@@ -525,9 +536,22 @@ impl ClockFit {
     }
 
     /// Whether the fit corrects rates: from a log measured well enough,
-    /// the recording's USB lines, or a correction given.
+    /// the recording's USB lines, or a correction known.
     pub fn corrects(&self) -> bool {
-        self.withheld.is_none_or(|w| w.reason == "usb_lines")
+        self.correction_ppm.is_some() || self.withheld.is_none_or(|w| w.reason == "usb_lines")
+    }
+
+    /// Where the log is withheld, correct rates by the correction known for
+    /// the take's input (`ppm`, fast positive), keeping the log only for its
+    /// breaks: a log that can't measure the card says nothing against it
+    /// (#3623). [`ClockFit::withheld`] still says what the log measured and
+    /// why it isn't applied. A log that corrects keeps its own rate; the
+    /// correction is kept for a fit [`ClockFit::place_breaks`] makes again.
+    pub fn or_correction(&mut self, ppm: f64) {
+        self.correction_ppm = Some(ppm);
+        if let Some(w) = self.withheld.filter(|w| w.reason != "usb_lines") {
+            self.withhold(w.reason);
+        }
     }
 
     /// Correct rates by the card's error read from the recording's USB
@@ -607,10 +631,11 @@ impl ClockFit {
         }
     }
 
-    /// Keep the breaks, and map audio time onto true time one for one
-    /// between them, through the middle of the fitted line.
+    /// Keep the breaks, and map audio time onto true time by the known
+    /// correction, else one for one, between them, through the middle of
+    /// the fitted line.
     fn withhold(&mut self, reason: &'static str) {
-        self.hold(reason, 0.0);
+        self.hold(reason, self.correction_ppm.unwrap_or(0.0));
     }
 
     /// Keep the breaks, and map audio time onto true time at a card
@@ -647,6 +672,7 @@ impl ClockFit {
     /// stretch's offset.
     fn fit_at(pairs: &[(f64, f64)], at: &[f64], known: &[Break]) -> Result<ClockFit, ClockError> {
         let (mut p, origin) = from_origin(pairs)?;
+        let ran_s = p[p.len() - 1].1;
         let stepped = |x: f64| -> f64 {
             known
                 .iter()
@@ -661,8 +687,11 @@ impl ClockFit {
         // Fitted across, it would read as a huge clock error, so each
         // stretch is brought down by its own offset first (the gaps), and
         // the gaps are then set from where each stretch sits about one line.
+        // The system clock set back steps it the other way: the entries
+        // after it have their own offset too, but it is no break, as the
+        // sound and true time ran on (#3406).
         let at: Vec<f64> = at.iter().map(|a| a - origin.0).collect();
-        let mut gaps: Vec<Break> = breaks::from_clock_at(&p, &at);
+        let gaps: Vec<Break> = breaks::from_clock_at(&p, &at);
         let entry_before: Vec<f64> = gaps
             .iter()
             .map(|g| {
@@ -673,8 +702,14 @@ impl ClockFit {
                     + origin.0
             })
             .collect();
-        if !gaps.is_empty() {
-            take_out_offsets(&mut p, &mut gaps);
+        let back = breaks::steps_back(&p, &gaps);
+        if ran_s - back.iter().map(|b| b.gap_s).sum::<f64>() <= 0.0 {
+            return Err(ClockError::NotIncreasing);
+        }
+        let mut steps: Vec<Break> = gaps.iter().chain(&back).copied().collect();
+        steps.sort_by(|a, b| a.audio_s.total_cmp(&b.audio_s));
+        if !steps.is_empty() {
+            take_out_offsets(&mut p, &mut steps);
         }
         let total = p.len();
         let (a, b) = line(&p);
@@ -682,18 +717,24 @@ impl ClockFit {
         let sd = robust_sd(&res).max(1e-4);
         let mut med = res.clone();
         let m = median(&mut med);
-        p = p
-            .into_iter()
-            .zip(&res)
-            .filter(|(_, r)| (*r - m).abs() < 5.0 * sd)
-            .map(|(q, _)| q)
-            .collect();
+        let near = |r: &f64| (*r - m).abs() < 5.0 * sd;
+        // Late entries are few. Where more would go, the log falls in
+        // groups, and the rest would claim a ± it hasn't got (#3637).
+        let far = res.iter().filter(|r| !near(r)).count();
+        if far as f64 <= MAX_DROPPED * total as f64 {
+            p = p
+                .into_iter()
+                .zip(&res)
+                .filter(|(_, r)| near(r))
+                .map(|(q, _)| q)
+                .collect();
+        }
         if p.len() < 3 {
             return Err(ClockError::TooFewPoints(p.len()));
         }
         let (a, b, mut b_sd) = line_sd(&p);
-        if !gaps.is_empty() {
-            b_sd = slope_sd_within(&p, &gaps, b);
+        if !steps.is_empty() {
+            b_sd = slope_sd_within(&p, &steps, b);
         }
         let span = p[p.len() - 1].0 - p[0].0;
         let mut knots = if span > DRIFT_SPAN_S {
@@ -720,6 +761,7 @@ impl ClockFit {
             breaks: Vec::new(),
             withheld: None,
             correction_set_aside_ppm: None,
+            correction_ppm: None,
             entry_before,
             entries: pairs.to_vec(),
             judged: false,
@@ -742,7 +784,8 @@ impl ClockFit {
         // its line for the first block after the resume, written once that
         // block is in. The sound after the earlier line is already the
         // resumed sound, so the break goes there.
-        fit.breaks = placed_breaks(gaps, &fit.entry_before, origin.0);
+        steps.retain(|s| !back.iter().any(|b| b.audio_s == s.audio_s));
+        fit.breaks = placed_breaks(steps, &fit.entry_before, origin.0);
         fit.add_known(known);
         Ok(fit)
     }
@@ -790,6 +833,7 @@ impl ClockFit {
             breaks: Vec::new(),
             withheld: None,
             correction_set_aside_ppm: None,
+            correction_ppm: None,
             entry_before: Vec::new(),
             entries: Vec::new(),
             judged: false,
@@ -855,7 +899,8 @@ impl ClockFit {
     /// lost sound, #2605), the step is known: it is taken out with that
     /// gap, not fitted, and stays at its listed second (#2613). A fit made
     /// again from one of [`ClockFit::for_rates`] is judged by its rule
-    /// again, whichever way the first went (#3404).
+    /// again, whichever way the first went (#3404), and a known correction
+    /// is applied or not by that answer (#3623).
     pub fn place_breaks(&mut self, listed: &[Break]) {
         let (mut known, missed): (Vec<Break>, Vec<Break>) = listed
             .iter()
@@ -884,8 +929,10 @@ impl ClockFit {
             if let Ok(f) = Self::fit_at(&self.entries, &at, &known) {
                 let usb = self.withheld.filter(|w| w.reason == "usb_lines");
                 let (judged, ppm) = (self.judged, self.ppm);
+                let correction_ppm = self.correction_ppm;
                 *self = f;
                 self.judged = judged;
+                self.correction_ppm = correction_ppm;
                 if usb.is_some() {
                     self.rate_from_usb(ppm);
                 } else if judged {
@@ -1728,6 +1775,97 @@ unix_s,frames
     }
 
     #[test]
+    fn a_log_in_two_groups_keeps_all_its_entries() {
+        // Entries every 60 s; `late` says how late each was written, on top
+        // of 0.2 ms of scatter.
+        let log = |late: fn(usize) -> f64| -> Vec<(f64, f64)> {
+            (0..20)
+                .map(|i| {
+                    let x = 60.0 * i as f64;
+                    let scatter = 0.0002 * ((i * 7) % 5) as f64;
+                    (x, x + late(i) + scatter)
+                })
+                .collect()
+        };
+        // Nine of twenty 80 ms late, in no order: two groups, so no entry
+        // is an outlier and the ± is the whole log's.
+        let two = |i: usize| if (i * 9) % 20 < 9 { 0.080 } else { 0.0 };
+        let fit = ClockFit::for_rates(&log(two)).unwrap();
+        let withheld = fit.withheld.expect("not withheld");
+        assert_eq!(withheld.points, 20);
+        assert!(withheld.ppm_sd > 20.0, "{}", withheld.ppm_sd);
+        // Three late of twenty are dropped as before.
+        let few = |i: usize| if i % 7 == 3 { 0.080 } else { 0.0 };
+        let fit = ClockFit::for_rates(&log(few)).unwrap();
+        assert_eq!((fit.points, fit.rejected), (17, 3));
+        assert!(fit.corrects() && fit.ppm.abs() < 1.0, "{}", fit.ppm);
+    }
+
+    /// A known correction takes the rate from a log that can't correct, and
+    /// from no other: judged on the last fit, whichever way a break listed
+    /// sent it, with the log's own pause kept as it was (#3623).
+    #[test]
+    fn a_known_correction_rates_a_withheld_log() {
+        let known = -20.0;
+        let cut = |gap_s| {
+            [Break {
+                audio_s: 95.0,
+                gap_s,
+            }]
+        };
+        // Withheld from the first: ten seconds apart, 27 ms of jitter, and
+        // a pause of 30 s.
+        let short = noisy_log(12, 10.0, 0.0, 0.027, 5, 30.0, 7);
+        let mut fit = ClockFit::for_rates(&short).unwrap();
+        let alone = fit.clone();
+        assert!(!alone.corrects());
+        fit.or_correction(known);
+        assert!(fit.corrects());
+        assert_eq!((fit.ppm, fit.ppm_sd), (known, 0.0));
+        assert_eq!(fit.withheld, alone.withheld);
+        assert_eq!(fit.breaks, alone.breaks);
+        assert_eq!(fit.sources_disagree(), None);
+        let run = |f: &ClockFit| f.map(40.0) - f.map(10.0);
+        assert!((run(&fit) - 30.0 * card_scale(known)).abs() < 1e-9);
+        assert!((run(&alone) - 30.0).abs() < 1e-9);
+
+        // Passing at first, and withheld once the listed break is in.
+        let pairs = noisy_log(20, 10.0, 0.0, 0.004, 0, 0.0, 3);
+        let mut fit = ClockFit::for_rates(&pairs).unwrap();
+        let ppm = fit.ppm;
+        fit.or_correction(known);
+        assert_eq!((fit.ppm, fit.withheld), (ppm, None), "a good log wins");
+        fit.place_breaks(&cut(0.0));
+        assert_eq!(fit.withheld.unwrap().reason, UNSURE);
+        assert!(fit.corrects());
+        assert_eq!(fit.ppm, known);
+
+        // Withheld at first, and passing once it is in: the log's own.
+        let stepped = noisy_log(20, 10.0, 15.0, 0.0001, 9, 0.2, 3);
+        let mut fit = ClockFit::for_rates(&stepped).unwrap();
+        fit.or_correction(known);
+        assert_eq!(fit.ppm, known);
+        fit.place_breaks(&cut(0.2));
+        assert!(fit.withheld.is_none(), "{fit:?}");
+        assert!((fit.ppm - 15.0).abs() < 5.0, "{fit:?}");
+
+        // The USB lines keep the rate, whichever is told first.
+        for lines_first in [true, false] {
+            let mut fit = ClockFit::for_rates(&short).unwrap();
+            if lines_first {
+                fit.rate_from_usb(12.0);
+                fit.or_correction(known);
+            } else {
+                fit.or_correction(known);
+                fit.rate_from_usb(12.0);
+            }
+            fit.place_breaks(&cut(0.0));
+            assert_eq!(fit.ppm, 12.0);
+            assert_eq!(fit.withheld.unwrap().reason, "usb_lines");
+        }
+    }
+
+    #[test]
     fn usb_lines_read_a_parts_lines_as_they_were_read_before() {
         // 40 s of quiet noise and three lines a card 20 ppm slow hears,
         // saved as a 16-bit part: the lines read off the part are those of
@@ -2321,6 +2459,152 @@ unix_s,frames
         assert!(fit.breaks[0].gap_s >= 0.0, "{:?}", fit.breaks);
         assert!(fit.map(300.0) >= fit.map(300.0 - 1e-6), "{:?}", fit.breaks);
         assert!((fit.ppm + 20.0).abs() < 0.5, "ppm {}", fit.ppm);
+    }
+
+    /// #3406's log: an hour, a line every 10 s, a card `ppm` fast, and the
+    /// system clock set back for good halfway, by `back_s`.
+    fn set_back(back_s: f64, ppm: f64) -> Vec<(f64, f64)> {
+        (0..=360)
+            .map(|i| {
+                let a = i as f64 * 10.0;
+                let back = if i >= 180 { back_s } else { 0.0 };
+                (a, 1.79e9 + a * card_scale(ppm) - back)
+            })
+            .collect()
+    }
+
+    /// The system clock set back for good mid-take is its own offset in
+    /// the fit, never card error, a break or negative time (#3406): half a
+    /// second back read as 208 ppm. So is a step longer than the log.
+    #[test]
+    fn a_clock_set_back_is_not_card_error() {
+        for (back_s, ppm) in [
+            (0.5, 0.0),
+            (0.6, 0.0),
+            (0.6, 30.0),
+            (0.6, -30.0),
+            (86_400.0, 30.0),
+        ] {
+            let fit = ClockFit::for_rates(&set_back(back_s, ppm)).unwrap();
+            let what = format!("{back_s} s at {ppm} ppm: {fit:?}");
+            assert!(fit.withheld.is_none(), "{what}");
+            assert!((fit.ppm - ppm).abs() < 0.01, "{what}");
+            assert!(fit.residual_ms < 0.01 && fit.rejected == 0, "{what}");
+            assert!(fit.breaks.is_empty() && fit.entry_before.is_empty());
+            for a in [1790.0, 1800.0, 3600.0] {
+                assert!((fit.map(a) - a * card_scale(ppm)).abs() < 1e-3, "{what}");
+            }
+        }
+        // Set back twice, each step is its own.
+        let mut pairs = set_back(0.6, 30.0);
+        for q in &mut pairs[270..] {
+            q.1 -= 0.7;
+        }
+        let fit = ClockFit::new(&pairs).unwrap();
+        assert!((fit.ppm - 30.0).abs() < 0.01, "{fit:?}");
+    }
+
+    /// A step back is taken out beside a sleep before it or after it, and
+    /// again when a listed short pause has the log fitted a second time.
+    #[test]
+    fn a_clock_set_back_leaves_a_pause_its_gap() {
+        for woke in [120, 270] {
+            let mut pairs = set_back(0.6, 30.0);
+            for q in &mut pairs[woke..] {
+                q.1 += 100.0;
+            }
+            let mut fit = ClockFit::new(&pairs).unwrap();
+            let slept = |fit: &ClockFit| {
+                let b = fit.breaks.iter().find(|b| b.gap_s > 50.0).unwrap();
+                assert!((b.gap_s - 100.0).abs() < 1e-3, "{fit:?}");
+                assert_eq!(b.audio_s, woke as f64 * 10.0);
+                assert!((fit.ppm - 30.0).abs() < 0.01, "{fit:?}");
+            };
+            slept(&fit);
+            assert_eq!(fit.breaks.len(), 1);
+            fit.place_breaks(&[Break {
+                audio_s: 2505.0,
+                gap_s: 0.0,
+            }]);
+            slept(&fit);
+            assert_eq!(fit.breaks.len(), 2, "{:?}", fit.breaks);
+        }
+        // Set back within a listed pause, it is that break's step alone.
+        let pairs = set_back(0.6, 0.0);
+        let found = breaks::from_clock_at(&pairs, &[1795.0]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(breaks::steps_back(&pairs, &found), []);
+    }
+
+    /// The entries after a step back have their own offset, so the error
+    /// is only as sure as the scatter within each stretch makes it.
+    #[test]
+    fn a_clock_set_back_widens_the_standard_error() {
+        let mut pairs = noisy_log(40, 10.0, 0.0, 0.002, 0, 0.0, 3);
+        for q in &mut pairs[20..] {
+            q.1 -= 0.6;
+        }
+        let back = ClockFit::new(&pairs).unwrap();
+        for q in &mut pairs[20..] {
+            q.1 += 60.0;
+        }
+        let paused = ClockFit::new(&pairs).unwrap();
+        let ratio = back.ppm_sd / paused.ppm_sd;
+        assert!((ratio - 1.0).abs() < 1e-6, "{back:?} {paused:?}");
+    }
+
+    /// Entries that come in late and fall back are not the clock set back:
+    /// a late one or two, one far later than the drain after it (too little
+    /// of that rise is kept for a break), and a 60 s stall read 60, 50, …
+    /// 0 s late (the entries after it pull its gap down).
+    #[test]
+    fn late_entries_falling_back_are_no_step_back() {
+        for late in [
+            &[0.8][..],
+            &[0.8, 0.8],
+            &[45.0, 6.5, 5.5, 4.5, 3.5, 2.5, 1.5, 0.5],
+            &[60.0, 50.0, 40.0, 30.0, 20.0, 10.0],
+        ] {
+            let mut pairs = set_back(0.0, 0.0);
+            for (q, l) in pairs[180..].iter_mut().zip(late) {
+                q.1 += l;
+            }
+            let found = breaks::from_clock_at(&pairs, &[]);
+            assert_eq!(breaks::steps_back(&pairs, &found), [], "{late:?}");
+            let fit = ClockFit::new(&pairs).unwrap();
+            let lost: f64 = fit.breaks.iter().map(|b| b.gap_s).sum();
+            assert!(lost < 5.0, "{late:?}: {:?}", fit.breaks);
+        }
+        // A step back under the limit is none for a late entry before it,
+        // and late entries after a longer one are one step still.
+        let mut pairs = set_back(0.3, 0.0);
+        pairs[179].1 += 0.3;
+        assert_eq!(breaks::steps_back(&pairs, &[]), []);
+        let mut pairs = set_back(100.0, 0.0);
+        for (q, l) in pairs[180..].iter_mut().zip([40.0, 30.0, 20.0, 10.0]) {
+            q.1 += l;
+        }
+        assert_eq!(breaks::steps_back(&pairs, &[]).len(), 1);
+        let listed = breaks::from_clock_at(&pairs, &[1795.0]);
+        assert_eq!(breaks::steps_back(&pairs, &listed), []);
+        // Nor is a card's own drift, over a long run.
+        let slow: Vec<(f64, f64)> = (0..5000)
+            .map(|i| (i as f64 * 60.0, i as f64 * 60.0 * card_scale(150.0)))
+            .collect();
+        assert_eq!(breaks::steps_back(&slow, &[]), []);
+    }
+
+    /// A system time that stands still, or runs back all through, is no
+    /// clock, and no run of steps back.
+    #[test]
+    fn a_system_time_that_does_not_run_on_is_no_clock() {
+        for speed in [0.0, -1.0] {
+            let pairs: Vec<(f64, f64)> = (0..60)
+                .map(|i| (i as f64 * 10.0, 1.79e9 + i as f64 * 10.0 * speed))
+                .collect();
+            let e = ClockFit::new(&pairs).unwrap_err();
+            assert_eq!(e, ClockError::NotIncreasing);
+        }
     }
 
     #[test]

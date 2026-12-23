@@ -52,6 +52,7 @@ mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{mend_stopped, sound_on_disk_s};
+pub(crate) use recorded::heard_longest;
 pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
@@ -133,6 +134,10 @@ struct SessionFile<'a> {
     /// Another input offered had its name (#2406).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     device_twin: bool,
+    /// On Auto, where watches at two beat rates or more were heard, the
+    /// one heard the longest, which the take is read at (#3450).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bph_heard_longest: Option<u32>,
     /// The position it started in; `position` is the latest (#2397).
     first_position: &'a str,
     started_utc: &'a str,
@@ -272,6 +277,8 @@ pub struct Recorder {
     /// its name ([`Recorder::on_endpoint`]).
     device_id: Option<String>,
     device_twin: bool,
+    /// See [`Recorder::heard_longest`].
+    bph_heard_longest: Option<u32>,
     breaks: Vec<Break>,
     notes: Vec<Note>,
     /// The folder name the first copy was saved under, so Save Again lands
@@ -373,7 +380,10 @@ impl Recorder {
         if !watch.is_empty() {
             name = format!("{name}_{watch}");
         }
-        name = format!("{name}_{}", safe_name(&info.position));
+        // None where nobody knows it (#3449).
+        if !info.position.is_empty() {
+            name = format!("{name}_{}", safe_name(&info.position));
+        }
         let dir = new_dir(parent, &name)?;
         // Best effort: a system that can't lock only loses the in-use check.
         let lock = File::create(lock_path(&dir))
@@ -409,6 +419,7 @@ impl Recorder {
             resumed_on: None,
             device_id: None,
             device_twin: false,
+            bph_heard_longest: None,
             breaks: Vec::new(),
             notes: Vec::new(),
             saved_name: None,
@@ -440,6 +451,14 @@ impl Recorder {
         self.device_id = id;
         self.device_twin = twin;
         self.write_session(None, None)
+    }
+
+    /// The beat rate heard the longest where watches at two or more were
+    /// heard on Auto ([`crate::live::LiveAnalyzer::rate_heard_longest`]):
+    /// `session.json` names it from its next write, the pause's, and the
+    /// take is read at it ([`crate::set_rate::read_as_recorded`]).
+    pub fn heard_longest(&mut self, bph: Option<u32>) {
+        self.bph_heard_longest = bph;
     }
 
     /// Write none of the sound from the start: the recording keeps its
@@ -700,6 +719,33 @@ impl Recorder {
         self.note(&format!("{MOVED_TO}{code}"))
     }
 
+    /// Nobody knows where the watch is from `audio_s` on, until the next
+    /// move: noted as one to no position (#3658). From its start, it never
+    /// began in the one it was started in.
+    pub fn not_known_from(&mut self, audio_s: f64) -> io::Result<()> {
+        if audio_s <= 0.0 {
+            return self.never_moved(0.0, "");
+        }
+        self.notes.push(Note {
+            audio_s,
+            utc: utc(SystemTime::now()),
+            text: MOVED_TO.to_string(),
+        });
+        self.write_session(None, None)
+    }
+
+    /// The moves noted from `audio_s` on never came about: a stand that
+    /// couldn't turn the watch (#3515). Their notes go, and a take that
+    /// began with one begins at `was` instead.
+    pub fn never_moved(&mut self, audio_s: f64, was: &str) -> io::Result<()> {
+        self.notes
+            .retain(|n| n.audio_s < audio_s || !n.text.starts_with(MOVED_TO));
+        if audio_s <= 0.0 {
+            self.first_position = was.to_string();
+        }
+        self.write_session(None, None)
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre).
     pub fn set_info(&mut self, info: SessionInfo) -> io::Result<()> {
@@ -748,6 +794,7 @@ impl Recorder {
             info: &self.info,
             device_id: self.device_id.as_deref(),
             device_twin: self.device_twin,
+            bph_heard_longest: self.bph_heard_longest,
             first_position: &self.first_position,
             started_utc: &self.started_utc,
             ended_utc: ended,

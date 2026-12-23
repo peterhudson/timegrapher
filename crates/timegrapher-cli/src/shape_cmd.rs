@@ -27,8 +27,16 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
     }
     let s = &a.summary;
     if o.json {
+        // The rate set, or none on Auto where no watch is heard, as
+        // `profile` gives it (#3413).
+        let (_, given) = timegrapher_core::measure::watch_beats(
+            s.heard_as_watch(),
+            s.beats_found,
+            s.bph,
+            s.bph_set,
+        );
         let mut settings = serde_json::json!({
-            "bph": s.bph,
+            "bph": given,
             "lift_deg": o.cfg.amplitude.lift_deg,
             "notch_hz": o.cfg.envelope.notch_hz,
             "highpass_hz": o.cfg.envelope.highpass_hz,
@@ -36,10 +44,12 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
         if !o.cfg.usb_whine.is_off() {
             settings["usb_whine"] = serde_json::json!(o.cfg.usb_whine);
         }
+        let mut body = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+        body["watch_heard"] = s.watch_heard.into();
         crate::output::print(
             "shape",
             crate::output::input(&[file.to_path_buf()], settings),
-            &r,
+            &body,
         )?;
     } else if s.shape.is_none() {
         // No shape where `analyze` reads none, and no table: `analyze`'s

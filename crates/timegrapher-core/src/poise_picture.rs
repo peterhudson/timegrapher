@@ -136,7 +136,7 @@ pub fn rest_top_deg(readings: &[Reading]) -> Option<f64> {
 ///
 /// [`POSITION_MIN_S`]: crate::session::POSITION_MIN_S
 pub fn read_for_rest(measured_s: f64) -> bool {
-    measured_s >= crate::session::POSITION_MIN_S
+    crate::session::holds_reading(measured_s, crate::session::POSITION_MIN_S)
 }
 
 /// [`rest_top_deg`] for a take whose readings are in table order, one
@@ -166,7 +166,7 @@ pub fn rest_top_deg_heard(
         .iter()
         .rev()
         .filter(|&&(p, a, b)| {
-            read_for_rest(b - a - crate::session::masked_within(masked, a, b))
+            read_for_rest(crate::session::settled_s(masked, a, b))
                 && readings.iter().any(|r| r.position == p)
         })
         .find_map(|(p, _, _)| p.top_deg())
@@ -555,6 +555,7 @@ mod tests {
             bph: 28_800,
             bph_set: None,
             bph_set_from: None,
+            run: None,
             measurement: m,
             cycles: Vec::new(),
             shape: None,

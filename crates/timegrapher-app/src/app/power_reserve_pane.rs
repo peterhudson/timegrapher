@@ -188,7 +188,7 @@ impl TimegrapherApp {
                  position on the Position card, then press Start Test on the Listen card. It \
                  runs until the watch stops, keeping the computer awake.",
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::PowerReserve, false);
             }
@@ -292,6 +292,7 @@ impl TimegrapherApp {
     /// The test itself, once its session is listening: in the position the
     /// card has now, which it then holds.
     pub(super) fn begin_reserve(&mut self) {
+        self.test_places();
         // A Power Reserve Test begins at full wind.
         self.started_from_full_wind(true);
         let wind_h = self.take_wind_h();
@@ -320,6 +321,11 @@ impl TimegrapherApp {
         self.bench.test.reserve = Some(t);
         self.bench.test.reserve_read_s = now;
         self.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+        // Thrown away before a stand turns it anywhere, or in one position,
+        // the watch is where the card has it now (#3447, #3667).
+        if self.station().stand.is_some() {
+            self.bench_before_at(self.card_has_watch_at());
+        }
         // With a stand and a cycle, it turns the watch to the first
         // position, and the run begins there.
         self.reserve_stand_begins();
@@ -335,24 +341,15 @@ impl TimegrapherApp {
         self.reveal_pane(Pane::PowerReserve);
     }
 
-    /// Keep listening while the window isn't drawing: save and read the
-    /// sound that has come in, follow a Power Reserve Test to its end,
-    /// and stop a take with no beat heard (Stop With No Beat). A test
-    /// plan is followed too, listening or waiting for a step's time, so
-    /// each step starts and ends when due (#3424). Called from
-    /// [`crate::pump`]'s thread.
+    /// The bench's work whether it is drawn or not, behind another tab or
+    /// with the window minimised (#3512): save and read the sound that has
+    /// come in, see its saves end, move its test and its test plan on, and
+    /// stop a take with no beat heard (Stop With No Beat). No part of it
+    /// may wait for a frame. Called from [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
-        let plan = self.plan_goes_on();
-        if self.bench.recording.capture.is_none() && !plan {
-            return 0;
-        }
-        // With no input too: a step's save is seen to end there, which the
-        // plan waits for (#3481).
         let taken = self.poll_for(super::PUMP_BUDGET);
-        if plan {
-            self.guided_follow();
-            self.bench_frame(false);
-        }
+        self.guided_follow();
+        self.bench_frame(false);
         self.reserve_follow();
         self.no_beat_follow();
         taken
@@ -414,27 +411,35 @@ impl TimegrapherApp {
         }
         self.reserve_cycle_turn(now, beat_s);
         self.keep_cycle_so_far();
-        // The hours so far, about once a minute: the whole hours kept,
+        // The hours so far, about once a minute: the settled hours kept,
         // the newest measured again.
         if now - self.bench.test.reserve_hours_s < power_reserve::READ_AGAIN_S {
             return;
         }
         self.bench.test.reserve_hours_s = now;
-        let Some((first, last, whole)) = self.bench.test.reserve.as_ref().and_then(|t| {
-            let whole = t.so_far.iter().take_while(|h| h.whole()).count();
-            Some((t.heard.first_s?, t.heard.last_s?, whole))
-        }) else {
+        let Some((run, kept)) = self
+            .bench
+            .test
+            .reserve
+            .as_ref()
+            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_hours())))
+        else {
             return;
         };
         // On core's grid of true hours, so a pause or a card running
         // fast or slow doesn't shift the hours measured again (#642).
-        let fresh = self.reserve_hours(first, last, whole as u32);
+        let Some((fresh, settled)) = self.reserve_hours(run, kept) else {
+            return;
+        };
         let mut first_chart = false;
         if let Some(t) = self.bench.test.reserve.as_mut() {
-            t.so_far.truncate(whole);
+            let whole = |t: &reserve::Test| t.so_far.iter().any(|h| h.whole());
+            let had = whole(t);
+            t.so_far.truncate(kept as usize);
             t.so_far.extend(fresh);
+            t.settled = settled;
             // The first whole hour brings the charts: room for them, once.
-            first_chart = whole == 0 && t.so_far.iter().any(|h| h.whole());
+            first_chart = !had && whole(t);
         }
         if first_chart {
             let h = self.bench.test.reserve.as_ref().map_or(0.0, |t| {
@@ -479,50 +484,45 @@ impl TimegrapherApp {
         Some((log, fit, breaks))
     }
 
-    /// The run's hours from its first beat at audio second `first` to
-    /// `to`, from hour `from_hour` on ([`power_reserve::hours_from`]), as
-    /// `timegrapher session` reads each stretch, on the session's clock,
-    /// breaks and masks.
+    /// The running test's hours over the audio seconds `run`, from hour
+    /// `from` on ([`power_reserve::hours_of_run`]), on the session's
+    /// clock, breaks and masks; for one turned through several positions,
+    /// how many of its hours no later round can change
+    /// ([`power_reserve::rounds::Rounds::settled`]).
     pub(super) fn reserve_hours(
         &self,
-        first: f64,
-        to: f64,
-        from_hour: u32,
-    ) -> Vec<power_reserve::Hour> {
-        let Some((log, fit, breaks)) = self.reserve_inputs() else {
-            return Vec::new();
+        run: (f64, f64),
+        from: u32,
+    ) -> Option<(Vec<power_reserve::Hour>, Option<u32>)> {
+        let (log, fit, breaks) = self.reserve_inputs()?;
+        let sound = power_reserve::Sound {
+            log: &log,
+            clock: fit.as_ref(),
+            breaks: &breaks,
+            masked: &self.bench.take.masked,
         };
-        power_reserve::hours_from(
-            &log,
-            fit.as_ref(),
-            &breaks,
-            &self.bench.take.masked,
-            first,
-            to,
-            from_hour,
-        )
+        let visits = self.reserve_visits().unwrap_or_default();
+        let t = self.bench.test.reserve.as_ref()?;
+        let rounds = (t.cycle.as_ref()).and_then(|c| c.rounds(&t.heard.pauses));
+        let hours = power_reserve::hours_of_run(&sound, run, from, visits, rounds.as_ref());
+        Some((hours, rounds.map(|r| r.settled(&sound, run.0))))
     }
 
-    /// The Power Reserve pane's row as the pane is first shown: at its
-    /// content's height, no less than a pane's least, the Paper Strip
-    /// keeping the rest until dragged; with a run already read (a long
-    /// take's, read before the pane showed), grown to show its charts and
-    /// table, as an opened run's take is.
-    pub(super) fn fit_reserve_row(&mut self) {
-        let pane = Pane::PowerReserve;
-        match self
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-        {
-            Some(r) => grow_row(
+    /// The Power Reserve pane's row as the pane is first shown: with a
+    /// run already read (a long take's, read before the pane showed, or a
+    /// plan's run-down, Hugh 213 on #3496), grown to show its charts and
+    /// table, as an opened run's take is; with none, left as it is, for
+    /// the panes beside it (#3501).
+    pub(super) fn grow_reserve_row(&mut self) {
+        let test = self.bench.test.reserve.as_ref();
+        let own = test.and_then(|t| t.results.as_ref()).map(|r| &r.hours);
+        if let Some(hours) = self.run_down_read().map(|s| &s.hours).or(own) {
+            let h = reserve::run_h(hours, false, self.bench.panes_view.reserve_series);
+            grow_row(
                 &mut self.bench.panes_view.panes.tiles,
-                pane,
-                reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series),
-            ),
-            None => fit_row(&mut self.bench.panes_view.panes.tiles, pane, MIN_PANE_H),
+                Pane::PowerReserve,
+                h,
+            );
         }
     }
 
@@ -586,24 +586,72 @@ impl TimegrapherApp {
             .no_sound
             .as_ref()
             .map(|_| PathBuf::from(&self.bench.keeping.opened_path));
+        // Heard here and still listening, the run read a minute ago, where
+        // nothing it rests on has changed since.
+        let heard_on = (self.running() && take.is_none()).then(|| {
+            let same = self.bench.results.bg.reserve_of == Some(self.bench.take.rev);
+            (self.bench.test.reserve.as_ref())
+                .filter(|_| same)
+                .and_then(|t| t.results.clone())
+        });
         Some(move || {
             let log = steady::log_masked(&live, &by_hand)?;
             let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
-            let r = power_reserve::of_take(
-                take.as_deref(),
-                &log,
-                fit.as_ref(),
-                &breaks,
-                &masked,
-                &codes,
-                sound,
-            )?;
+            let (fit, breaks) = (fit.as_ref(), &breaks[..]);
+            let r = match heard_on {
+                Some(before) => power_reserve::from_long_take_so_far(
+                    &log,
+                    fit,
+                    breaks,
+                    &masked,
+                    &codes,
+                    before.as_ref(),
+                ),
+                None => power_reserve::of_take(
+                    take.as_deref(),
+                    &log,
+                    fit,
+                    breaks,
+                    &masked,
+                    &codes,
+                    sound,
+                ),
+            }?;
             let position = Position::from_name(&r.position).unwrap_or(position);
             let mut t = reserve::Test::new(position, r.sound_kept, String::new(), 0.0);
             t.ending = Some(r.ending);
             t.results = Some(r);
             Some(t)
+        })
+    }
+
+    /// The hours of a run kept before they were read over whole rounds
+    /// ([`power_reserve::Results::hours_left_out`], #3430), read again
+    /// from the opened take's beats, ready for the background: none when
+    /// the pane's run has its hours.
+    pub(super) fn old_hours_reader(
+        &self,
+    ) -> Option<impl FnOnce() -> Option<power_reserve::Results> + Send + 'static> {
+        let mut r = (self.bench.test.reserve.as_ref()?.results.clone())
+            .filter(power_reserve::Results::hours_left_out)?;
+        let live = self.bench.recording.live.clone()?;
+        let take = &self.bench.take;
+        let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());
+        let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
+        let masked = take.masked.clone();
+        Some(move || {
+            let log = steady::log_masked(&live, &masked)?;
+            let opened = take_breaks.is_some();
+            let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
+            let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
+            r.read_hours(&power_reserve::Sound {
+                log: &log,
+                clock: fit.as_ref(),
+                breaks: &breaks,
+                masked: &masked,
+            });
+            Some(r)
         })
     }
 
@@ -622,6 +670,15 @@ impl TimegrapherApp {
         self.save_reserve();
     }
 
+    /// The plan ends the run under way, its step's Until met or the plan
+    /// stopping on its own: not said to be stopped by hand (#3318).
+    pub(super) fn plan_ends_reserve(&mut self) {
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.ending = Some(power_reserve::Ending::PlanEnded);
+        }
+        self.end_reserve();
+    }
+
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
     fn finish_reserve(&mut self) {
@@ -638,7 +695,14 @@ impl TimegrapherApp {
         }
         let mut results = t.finish(to_true).cloned();
         if let Some(r) = results.as_mut() {
-            r.hours = self.reserve_hours(r.first_beat_s, r.last_beat_s, 0);
+            if let Some((log, fit, breaks)) = self.reserve_inputs() {
+                r.read_hours(&power_reserve::Sound {
+                    log: &log,
+                    clock: fit.as_ref(),
+                    breaks: &breaks,
+                    masked: &self.bench.take.masked,
+                });
+            }
             r.wind_s = wind_s;
         }
         let h = results
@@ -773,7 +837,7 @@ impl TimegrapherApp {
 
     /// Write the ended run's results into its take `take`; when that
     /// fails, tried again a minute later ([`Self::reserve_write_again`]).
-    fn write_reserve_into(&mut self, take: PathBuf) {
+    pub(super) fn write_reserve_into(&mut self, take: PathBuf) {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
@@ -812,6 +876,18 @@ impl TimegrapherApp {
         if at.elapsed() >= STREAM_RETRY {
             self.write_reserve_into(take);
         }
+    }
+
+    /// Write now, on every bench, the results whose write failed: whether
+    /// none waits any more.
+    pub(super) fn reserve_written_now(&mut self) -> bool {
+        self.any_bench(|a| {
+            let waiting = |a: &Self| a.bench.test.reserve.as_ref()?.unwritten.clone();
+            let (take, _) = waiting(a)?;
+            a.write_reserve_into(take);
+            waiting(a)
+        })
+        .is_none()
     }
 
     /// How long until the next try at results whose write failed, for
@@ -917,6 +993,10 @@ impl TimegrapherApp {
                 .insert(Pane::PowerReserve, above + least);
         } else {
             self.bench.panes_view.pane_need.remove(&Pane::PowerReserve);
+        }
+        if self.first_reading_of_run() {
+            theme::reading_line(ui, "Reading the run so far…");
+            return;
         }
         let set_up = self.reserve_set_up_line(self.bench.test.position_card_title);
         reserve::pane_first(

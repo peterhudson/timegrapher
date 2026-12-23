@@ -219,7 +219,7 @@ fn session_takes() -> Vec<EdgeTake> {
             id: "edge_clock_back",
             summary: "120 s with the computer's clock set back 0.6 s at 60 s, as a time \
                       server does: true time does not step, so nothing is lost",
-            caveats: &[&["clock_unknown"]],
+            caveats: &[&[]],
             truth: Some(MADE),
             known: None,
         },

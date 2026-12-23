@@ -42,6 +42,7 @@ fn paused_take() -> (BeatLog, Vec<Break>) {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 240.0,
         bph: 28800,
@@ -1403,7 +1404,19 @@ fn a_stopped_strip_ends_where_its_file_opened_does() {
     let resumed = live.duration_s();
     app.bench.session.resumed_at(resumed);
     hear(&mut app, &tx, &once, 23_300);
+    // The charts' run is read as the window reads it: on live until the
+    // Stop read is in.
+    let ctx = super::tests::themed();
+    let read_run = |app: &mut TimegrapherApp| {
+        let start = std::time::Instant::now();
+        while !app.trend_current() {
+            app.refresh_trend_shown(&ctx);
+            assert!(start.elapsed().as_secs() < 120, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
     app.stop();
+    read_run(&mut app);
     let t = std::time::Instant::now();
     while app.stop_read_waits().is_some() {
         app.poll_stop_read();
@@ -1433,4 +1446,170 @@ fn a_stopped_strip_ends_where_its_file_opened_does() {
         assert_eq!(app.take_span(), Some((0.0, stopped)));
         assert_eq!(app.strip_end_s(), stopped);
     }
+    // The strip's lines read the stopped take too, in the session's time:
+    // each reading its file gives, none in the pause (#3693).
+    read_run(&mut app);
+    file.refresh_trend();
+    let run = |a: &TimegrapherApp| -> Vec<_> {
+        (a.bench.results.trend.iter())
+            .map(|p| (p.t, p.amplitude_deg, p.rate_s_per_day))
+            .collect()
+    };
+    let (run, of_file) = (run(&app), run(&file));
+    assert_eq!(run.len(), of_file.len());
+    assert!(run.iter().any(|p| p.0 > resumed && p.1.is_some()));
+    let paused = resumed - pause_s;
+    for (p, f) in run.iter().zip(&of_file) {
+        let t = if f.0 > paused { f.0 + pause_s } else { f.0 };
+        assert!((p.0 - t).abs() < 1e-6, "{p:?} is {f:?}");
+        assert_eq!((p.1, p.2), (f.1, f.2), "at {} s", p.0);
+    }
+    // And those worked out for a window alone.
+    app.bench.results.trend.clear();
+    let (own, _) = app.strip_trend(0.0, stopped, 10.0);
+    let average_s = app.bench.take.average_s;
+    assert_eq!(average_s, 10.0);
+    assert!(own
+        .iter()
+        .any(|p| p.t > resumed && p.amplitude_deg.is_some()));
+    for p in &own {
+        assert!(p.t <= paused + 1e-6 || p.t > resumed, "in the pause: {p:?}");
+        let r = app.reading_at_time(p.t).expect("a reading");
+        assert_eq!(*p, TrendPoint::of(p.t, &r));
+    }
+    // Listening again, they are live's again.
+    read_run(&mut app);
+    app.bench.session.resume("test").unwrap();
+    app.poll_stop_read();
+    assert!(!app.trend_current(), "the stopped take's run is kept");
+}
+
+/// Two watches at two beat rates in one listen: once stopped, the take is
+/// read at one rate, and where the cards then hear no watch the strip's
+/// lines have no figures either, live's own there let go (#3693).
+#[test]
+fn a_stopped_strips_lines_read_as_the_cards() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let watch = |bph, duration_s| {
+        let cfg = SynthConfig {
+            bph,
+            duration_s,
+            ..Default::default()
+        };
+        generate(&cfg, |_| 280.0, |_| 0.0)
+    };
+    let mut sound = watch(28_800, 45.0);
+    sound.samples.extend(vec![0.0; 3 * 48_000]);
+    sound.samples.extend(watch(21_600, 75.0).samples);
+    let base = std::env::temp_dir().join(format!("tg-strip-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = super::whole_tests::stopped_listened(&base, &sound, |_| {});
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let average_s = app.bench.take.average_s;
+    let of_live = live.trend(average_s);
+    app.refresh_trend();
+    let run = app.bench.results.trend.clone();
+    let _ = std::fs::remove_dir_all(&base);
+    let mut let_go = 0;
+    for p in &run {
+        let r = app.reading_at_time(p.t).expect("a reading");
+        assert_eq!(*p, TrendPoint::of(p.t, &r));
+        let near = (of_live.iter()).min_by(|a, b| (a.t - p.t).abs().total_cmp(&(b.t - p.t).abs()));
+        let_go += usize::from(
+            p.amplitude_deg.is_none() && near.is_some_and(|l| l.amplitude_deg.is_some()),
+        );
+    }
+    assert!(let_go > 5, "live read a watch there: {let_go}");
+}
+
+/// In a take's first minute a reading's time is the end of the newest read
+/// as a file, the same until the next lands: kept once, so the amplitude
+/// line is not cut into dashes at each one given twice (#3683).
+#[test]
+fn no_reading_heard_is_kept_twice_at_one_time() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-strip-once-{}", std::process::id()));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48_000, "watch".into());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let cfg = SynthConfig {
+        duration_s: 24.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 270.0, |_| 0.0).samples;
+    for second in sound.chunks(48_000) {
+        for samples in second.chunks(960) {
+            tx.send(Event::Audio(Block {
+                samples: samples.to_vec(),
+                at: std::time::SystemTime::now(),
+            }))
+            .unwrap();
+        }
+        app.poll();
+    }
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert!(live.reads_as_file(), "still in its first minute");
+    let times: Vec<f64> = app.bench.results.trend.iter().map(|p| p.t).collect();
+    assert!(times.len() > 2, "{times:?}");
+    assert!(times.windows(2).all(|w| w[0] < w[1]), "{times:?}");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// In a take's first minute each read as a file reads the whole of it
+/// afresh, its figures some degrees off the read before: the charts' run is
+/// the newest read's own, never points of several, which drew the lines
+/// jagged (Walter on #3718).
+#[test]
+fn a_first_minutes_lines_are_the_newest_reads_own() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-strip-reads-{}", std::process::id()));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48_000, "watch".into());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let cfg = SynthConfig {
+        duration_s: 20.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |t| 270.0 + 10.0 * (t / 3.0).sin(), |_| 0.0).samples;
+    let ctx = super::tests::themed();
+    let mut shown = Vec::new();
+    for half in sound.chunks(24_000) {
+        for samples in half.chunks(960) {
+            tx.send(Event::Audio(Block {
+                samples: samples.to_vec(),
+                at: std::time::SystemTime::now(),
+            }))
+            .unwrap();
+        }
+        app.poll();
+        // Nothing is added beside a read's run.
+        if !shown.is_empty() {
+            assert_eq!(app.bench.results.trend, shown);
+        }
+        let start = std::time::Instant::now();
+        let live = app.bench.recording.live.as_mut().unwrap();
+        while live.read_as_file_to() < Some(live.duration_s()) {
+            assert!(start.elapsed().as_secs() < 120, "never read as a file");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            live.push_without_waiting(&[]);
+        }
+        app.refresh_trend_shown(&ctx);
+        while app.bench.results.bg.trend.is_some() {
+            assert!(start.elapsed().as_secs() < 120, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            app.refresh_trend_shown(&ctx);
+        }
+        // It is read once for each read, not on every frame.
+        app.refresh_trend_shown(&ctx);
+        assert!(app.bench.results.bg.trend.is_none(), "read again");
+        let live = app.bench.recording.live.as_ref().unwrap();
+        assert!(live.reads_as_file(), "still in its first minute");
+        shown = live.figures().unwrap().trend(app.bench.take.average_s);
+        assert_eq!(app.bench.results.trend, shown);
+    }
+    assert!(shown.iter().any(|p| p.amplitude_deg.is_some()), "{shown:?}");
+    let _ = std::fs::remove_dir_all(base);
 }

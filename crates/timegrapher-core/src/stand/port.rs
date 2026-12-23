@@ -38,6 +38,11 @@ pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_millis(100);
 /// 1 to [`MAX_SIM_CONTROLLERS`]; any other value that isn't empty gives one.
 pub(crate) const SIM_ENV: &str = "OTG_SIM_STAND";
 
+/// The environment variable that, set to any value but empty, has the
+/// simulated controllers' servos take as long over a turn as real ones
+/// do, so the Stand pane can be walked while the stand turns.
+pub(crate) const SIM_PACED_ENV: &str = "OTG_SIM_STAND_PACED";
+
 /// The environment variable that, set to any value but empty, leaves real
 /// USB boards out of [`list`]: tests use it so a board plugged into the
 /// computer running them doesn't make "the only controller" ambiguous.
@@ -143,10 +148,10 @@ pub(crate) fn list() -> Result<Vec<ControllerInfo>, PortError> {
 }
 
 /// The USB ports among `ports`, each known by its serial number or, when
-/// it reports none, its path. One board listed twice under one serial
-/// number (macOS lists `/dev/cu.*` and `/dev/tty.*` for each) is one
-/// controller, opened by its `cu.` name: the `tty.` one waits for a
-/// modem line a USB board never raises.
+/// it reports none, its path. One board listed twice (macOS lists
+/// `/dev/cu.*` and `/dev/tty.*` for each, #3631) is one controller,
+/// opened by its `cu.` name: the `tty.` one waits for a modem line a USB
+/// board never raises.
 fn usb_controllers(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
     let mut out: Vec<ControllerInfo> = Vec::new();
     for c in usb_ports(ports) {
@@ -173,7 +178,7 @@ fn usb_ports(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
                     .filter(|s| !s.is_empty());
                 let key = match serial {
                     Some(s) => ControllerKey::Serial(s),
-                    None => ControllerKey::Port(p.port_name.clone()),
+                    None => ControllerKey::Port(p.port_name.replacen("/dev/tty.", "/dev/cu.", 1)),
                 };
                 Some(ControllerInfo {
                     port: p.port_name,
@@ -251,22 +256,27 @@ impl<T: ByteStream + ?Sized> ByteStream for Box<T> {
     fn clear_input(&mut self) -> io::Result<()> {
         (**self).clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        (**self).set_reply_wait(wait)
+    }
 }
 
 /// Open `info`'s port at [`BUS_BAUD`]. A simulated controller is opened
 /// only while `OTG_SIM_STAND` still lists it.
 pub(crate) fn open(info: &ControllerInfo) -> Result<Stream, PortError> {
-    open_with(info, sim_count(std::env::var(SIM_ENV).ok().as_deref()))
+    let sims = sim_count(std::env::var(SIM_ENV).ok().as_deref());
+    let paced = std::env::var_os(SIM_PACED_ENV).is_some_and(|v| !v.is_empty());
+    open_with(info, sims, paced)
 }
 
-/// [`open`] with `sims` simulated controllers listed.
-fn open_with(info: &ControllerInfo, sims: usize) -> Result<Stream, PortError> {
+/// [`open`] with `sims` simulated controllers listed, `paced` or not.
+fn open_with(info: &ControllerInfo, sims: usize, paced: bool) -> Result<Stream, PortError> {
     match info.key {
         ControllerKey::Sim(n) => {
             if n == 0 || n > sims {
                 return Err(PortError::NoSim(n));
             }
-            Ok(Box::new(sim_stream(n)))
+            Ok(Box::new(sim_stream(n, paced)))
         }
         _ => {
             let port = serialport::new(&info.port, BUS_BAUD)
@@ -297,11 +307,15 @@ impl ByteStream for SerialStream {
             .clear(serialport::ClearBuffer::Input)
             .map_err(io::Error::other)
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.0.set_timeout(wait).map_err(io::Error::other)
+    }
 }
 
 /// Simulated controller `n`'s bus, one per process, so a stand moved
-/// through one opening is still there at the next.
-fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
+/// through one opening is still there at the next; its first opening says
+/// whether it is `paced`.
+fn sim_bus(n: usize, paced: bool) -> Arc<Mutex<SimBus>> {
     static BUSES: OnceLock<Mutex<HashMap<usize, Arc<Mutex<SimBus>>>>> = OnceLock::new();
     let mut buses = BUSES
         .get_or_init(Mutex::default)
@@ -314,14 +328,15 @@ fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
                 SimServo::new(SIM_TILT_ID, MID_POSITION),
                 SimServo::new(SIM_ROTATION_ID, MID_POSITION),
             ]);
+            let bus = if paced { bus.paced() } else { bus };
             Arc::new(Mutex::new(bus))
         })
         .clone()
 }
 
 /// A stream to simulated controller `n`'s bus.
-pub(crate) fn sim_stream(n: usize) -> SharedSim {
-    SharedSim(sim_bus(n))
+pub(crate) fn sim_stream(n: usize, paced: bool) -> SharedSim {
+    SharedSim(sim_bus(n, paced))
 }
 
 /// A simulated bus shared between openings, and with a test that looks
@@ -353,6 +368,9 @@ impl ByteStream for SharedSim {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus().clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus().set_reply_wait(wait)
     }
 }
 

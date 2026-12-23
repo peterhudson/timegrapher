@@ -126,6 +126,12 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn headless(a: &Args) -> Result<(), String> {
+    headless_to(a, &mut std::io::stdout().lock())
+}
+
+/// [`headless`], its lines written to `out`: one every `every_s` of the
+/// file, and one more at its end where sound came in after the last.
+fn headless_to(a: &Args, out: &mut impl Write) -> Result<(), String> {
     let path = a.file.as_ref().ok_or("--headless needs a FILE")?;
     let info = audio::info(path).map_err(|e| e.to_string())?;
     let mut cfg = LiveConfig::default();
@@ -134,8 +140,9 @@ fn headless(a: &Args) -> Result<(), String> {
     let mut live = LiveAnalyzer::new(info.sample_rate, cfg);
     let mut next = a.every_s;
     // Stop printing quietly if the reader goes away (`| head`).
-    let mut out = std::io::stdout().lock();
     let mut open = true;
+    // Whether sound came in after the last line printed.
+    let mut unsaid = true;
     let mut print = |live: &LiveAnalyzer| {
         if open {
             let r = live.reading(a.average_s);
@@ -144,13 +151,16 @@ fn headless(a: &Args) -> Result<(), String> {
     };
     audio::stream(path, 4800, |block| {
         live.push(block);
-        if live.duration_s() >= next {
+        unsaid = live.duration_s() < next;
+        if !unsaid {
             print(&live);
             next += a.every_s;
         }
     })
     .map_err(|e| e.to_string())?;
-    print(&live);
+    if unsaid {
+        print(&live);
+    }
     Ok(())
 }
 
@@ -189,6 +199,16 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    // Linux (glibc) gives each new thread a memory pool of its own, up to
+    // eight for every core, and a pool keeps what its thread has let go:
+    // finding a watch's beat on every core left 2 GB held on 20 of them
+    // (#3722). Four are enough that the window and listening seldom wait
+    // for one. Set before any thread starts.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: a plain setting of the C library's allocator.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 4);
     }
     // The log and crash records live beside the settings.
     // The settings folder `timegrapher report` collects logs from.
@@ -357,4 +377,37 @@ const ICON: &[u8] = include_bytes!("../../../brand/logo/png/app-icon-512.png");
 /// The window's icon.
 fn icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(ICON).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One line every `--every` seconds, and one at the end only where
+    /// sound came in after the last (#3432).
+    #[test]
+    fn headless_prints_the_last_reading_once() {
+        let file = std::env::temp_dir().join(format!("tg-headless-{}.wav", std::process::id()));
+        for (tenths, lines) in [(399, 4), (400, 4), (401, 5), (50, 1)] {
+            let sound = audio::Audio {
+                sample_rate: 48_000,
+                samples: vec![0.0; tenths * 4_800],
+            };
+            audio::write_wav(&file, &sound).unwrap();
+            let a = Args {
+                file: Some(file.clone()),
+                headless: true,
+                devices: false,
+                bph: None,
+                lift: 52.0,
+                average_s: 10.0,
+                every_s: 10.0,
+            };
+            let mut out = Vec::new();
+            headless_to(&a, &mut out).unwrap();
+            let n = out.iter().filter(|b| **b == b'\n').count();
+            assert_eq!(n, lines, "{} s", tenths as f64 / 10.0);
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
 }

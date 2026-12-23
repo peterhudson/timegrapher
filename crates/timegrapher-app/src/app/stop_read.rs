@@ -3,8 +3,9 @@
 //! thread of its own, with the session file a save would write, by core's
 //! `TakeContext::open` as an open reads it. Until it is read, the reading
 //! cards show the open's own Analysing wait (Hugh); then the cards, their
-//! sparklines and the whole take read that reading, and nothing else on
-//! show is read again (Gordon). Listening again, or anything that ends
+//! sparklines, the whole take and, in the background, the charts' run
+//! (#3693) read that reading, and nothing else on show is read again
+//! (Gordon). Listening again, or anything that ends
 //! the paused take, drops it. Once the take is saved, the beats it read
 //! are kept in core's beat cache as the saved copy's, so opening the copy
 //! straight after finds them rather than reading its sound again (#2167).
@@ -46,6 +47,10 @@ pub(in crate::app) struct StoppedTake {
     pub(in crate::app) live: LiveAnalyzer,
     inputs: OpenInputs,
     pub(in crate::app) clock: Option<timegrapher_core::clock::ClockFit>,
+    /// Where the clock came from, in core's words.
+    pub(in crate::app) clock_source: Option<String>,
+    /// Its USB lines, when core keeps them out of its clock (#2298).
+    pub(in crate::app) usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(in crate::app) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(in crate::app) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     /// The beats as the sound gave them, which core kept no copy of while
@@ -153,7 +158,10 @@ impl TimegrapherApp {
             return;
         }
         if !self.stop_read_holds() {
-            self.bench.results.bg.stop_read = None;
+            let dropped = self.bench.results.bg.stop_read.take();
+            if dropped.is_some_and(|s| s.read.is_some()) {
+                self.read_run_again();
+            }
             return;
         }
         let length_s = self
@@ -180,7 +188,10 @@ impl TimegrapherApp {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("it stopped part way".into()),
         };
         match done {
-            Ok(Some(o)) => s.read = Some(Box::new(StoppedTake::of(o))),
+            Ok(Some(o)) => {
+                s.read = Some(Box::new(StoppedTake::of(o)));
+                self.read_run_again();
+            }
             Ok(None) => self.bench.results.bg.stop_read = None,
             Err(e) => {
                 self.bench.results.bg.stop_read = None;
@@ -196,6 +207,15 @@ impl TimegrapherApp {
             .flatten()
     }
 
+    /// The engine the readings are of: the take just stopped as its saved
+    /// take opens, once read, in the saved sound's time; else the one on
+    /// show.
+    pub(in crate::app) fn engine_read(&self) -> Option<&LiveAnalyzer> {
+        self.stopped_take()
+            .map(|s| &s.live)
+            .or(self.bench.recording.live.as_ref())
+    }
+
     /// The take just stopped couldn't be read whole, for `e`: the cards
     /// read the live engine, as before, and say so (Hugh on #2164). When
     /// listening stopped because the input failed, why it stopped is the
@@ -203,7 +223,7 @@ impl TimegrapherApp {
     fn stop_read_failed(&mut self, e: &str) {
         let m = format!(
             "The take stopped couldn't be analysed whole\nThe cards show the figures heard \
-             while listening ({e}). Saved and opened again, the take may read slightly \
+             while listening ({e}). Saved and opened again, the take may read \
              differently."
         );
         if self.bench.recording.input_fault.is_some() {
@@ -254,6 +274,8 @@ impl StoppedTake {
             live,
             inputs,
             clock,
+            clock_source,
+            usb_not_used,
             breaks,
             unlisted,
             unkept,
@@ -263,6 +285,8 @@ impl StoppedTake {
             live,
             inputs,
             clock,
+            clock_source,
+            usb_not_used,
             breaks,
             unlisted,
             unkept: unkept.map(Arc::new),

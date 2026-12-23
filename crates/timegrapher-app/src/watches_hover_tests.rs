@@ -20,6 +20,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         named_start: None,
         duration_s: None,
         positions: Vec::new(),
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -48,7 +49,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
             picked: None,
             on_show: None,
             held: None,
-            writing: None,
+            writing: &[],
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
@@ -83,6 +84,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         named_start: None,
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -111,7 +113,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             picked: None,
             on_show: None,
             held: None,
-            writing: None,
+            writing: &[],
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
@@ -160,7 +162,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         picked: None,
         on_show: None,
         held: None,
-        writing: None,
+        writing: &[],
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
@@ -197,6 +199,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         named_start: None,
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CL".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -292,7 +295,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             picked: None,
             on_show: None,
             held: None,
-            writing: None,
+            writing: &[],
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
@@ -308,6 +311,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             named_start: None,
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -386,7 +390,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             picked: None,
             on_show: None,
             held: None,
-            writing: None,
+            writing: &[],
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
@@ -402,6 +406,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             named_start: None,
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -435,6 +440,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         named_start: None,
         duration_s: Some(60.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -459,7 +465,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         picked: None,
         on_show,
         held,
-        writing: None,
+        writing: &[],
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
@@ -490,6 +496,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         named_start: None,
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -525,19 +532,27 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         now_unix: 0.0,
         list_n: 6,
     };
-    let rec = cx(Some(dir.as_path()));
+    let now = [Recording::on_show(&dir)];
+    let rec = cx(&now);
     assert_eq!(take_tags(&e, &take, &rec), "Recording");
-    let (cells, dim) = row_cells(&take, &dir, &rec);
+    let (cells, dim) = row_cells(&take, &dir, &rec, Names::Crown);
     assert!(dim);
     assert!(cells[1..].iter().all(|c| c == "—"), "{cells:?}");
     let h = take_hover(&take, &rec, &dir, None, readings.reading(&dir));
     assert!(h.contains("being recorded") && !h.contains("+5.4"), "{h}");
     // Stopped: its row is the take's own again.
-    let done = cx(None);
+    let done = cx(&[]);
     assert_eq!(take_tags(&e, &take, &done), "On Show");
-    let (cells, dim) = row_cells(&take, &dir, &done);
+    let (cells, dim) = row_cells(&take, &dir, &done, Names::Crown);
     assert!(!dim);
     assert_eq!((cells[2].as_str(), cells[3].as_str()), ("0:05", "+5.4"));
+    // Its row and "+" › Open a Take name its position as the strip does
+    // (#3462).
+    for (names, at) in [(Names::Crown, "DU"), (Names::HourUp, "CH")] {
+        assert_eq!(row_cells(&take, &dir, &done, names).0[1], at);
+        let words = take_menu_words(&take, &dir, names);
+        assert!(words.ends_with(&format!(" · {at}")), "{words}");
+    }
 }
 
 /// A watch's size in the list is a dash while the Bench records into
@@ -555,6 +570,7 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         named_start: None,
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -572,7 +588,9 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
     let dir = e.take_dir(&take);
     let what = "Show this watch's details and takes.";
     assert_eq!(
-        crate::size_wait::size_or_wait(&e.dir, Some(dir.as_path()), what, || list_size(e.bytes())),
+        crate::size_wait::size_or_wait(&e.dir, &[Recording::on_show(&dir)], what, || list_size(
+            e.bytes()
+        )),
         (
             "—".to_string(),
             "Show this watch's details and takes. Its size is given once the take being \
@@ -580,14 +598,20 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
                 .to_string()
         )
     );
-    let other = std::path::Path::new("/nowhere/Pepsi 2/takes/2026-11-19 05.40");
+    let other = PathBuf::from("/nowhere/Pepsi 2/takes/2026-11-19 05.40");
+    // Two stations recording, the other watch's take first (#3479).
+    let both = [Recording::on_show(&other), Recording::on_show(&dir)];
+    let size = crate::size_wait::size_or_wait(&e.dir, &both, what, || list_size(e.bytes()));
+    assert_eq!(size.0, "—");
     let shown = ("3.9 MB".to_string(), what.to_string());
     assert_eq!(
-        crate::size_wait::size_or_wait(&e.dir, Some(other), what, || list_size(e.bytes())),
+        crate::size_wait::size_or_wait(&e.dir, &[Recording::on_show(&other)], what, || list_size(
+            e.bytes()
+        )),
         shown
     );
     assert_eq!(
-        crate::size_wait::size_or_wait(&e.dir, None, what, || list_size(e.bytes())),
+        crate::size_wait::size_or_wait(&e.dir, &[], what, || list_size(e.bytes())),
         shown
     );
 }
@@ -616,6 +640,7 @@ fn open_greyed_out_gives_the_real_reason() {
         named_start: None,
         duration_s: None,
         positions: Vec::new(),
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -642,6 +667,7 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
         named_start: None,
         duration_s: Some(20.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -651,11 +677,11 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
     };
     let none = Some((TakeTest::Positions, [None; 3]));
     assert!(dashed(&take, none));
-    let cells = take_cells(&take, none, None);
+    let cells = take_cells(&take, none, None, Names::Crown);
     assert_eq!(&cells[3..6], ["—", "—", "—"], "{cells:?}");
     let one = Some((TakeTest::Positions, [Some(4.0), Some(280.0), Some(0.3)]));
     assert!(!dashed(&take, one));
-    assert!(!take_cells(&take, one, None)[3..6].contains(&"—".to_string()));
+    assert!(!take_cells(&take, one, None, Names::Crown)[3..6].contains(&"—".to_string()));
 }
 
 /// A Dynamic Poise Test's take, marked by its file, in a folder of its
@@ -678,6 +704,7 @@ fn poise_take(name: &str) -> (PathBuf, Take) {
         named_start: None,
         duration_s: Some(500.0),
         positions: ["9H", "7H30", "6H"].map(String::from).to_vec(),
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -703,14 +730,14 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         picked: None,
         on_show: None,
         held: None,
-        writing: None,
+        writing: &[],
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
         list_n: 6,
     };
-    let (cells, dim) = row_cells(take, dir, &cx);
+    let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
     (cells, dim, take_hover(take, &cx, dir, None, None))
 }
 
@@ -961,7 +988,7 @@ fn menu_after(
 }
 
 /// The menu of the take the Bench is recording into greys out Keep
-/// Analysis Only, Move to Another Watch and Delete, saying to press Stop
+/// Analysis Only, Move To and Delete, saying to press Stop
 /// first, so nobody confirms what is then refused; stopped, each works
 /// (#2870).
 #[test]
@@ -975,6 +1002,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         named_start: None,
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -992,24 +1020,25 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     let dir = e.take_dir(&e.takes[0]);
     let readings = TakeReadings::default();
     let others = [("id".to_string(), "Reverso".to_string())];
-    let cx = |writing| TakesContext {
+    let now = [Recording::on_show(&dir)];
+    let cx = |recording: bool| TakesContext {
         others: &others,
         writable: true,
         keeping: None,
         unsorted: false,
         picked: None,
         on_show: None,
-        held: writing,
-        writing,
+        held: recording.then_some(dir.as_path()),
+        writing: &now[..usize::from(recording)],
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
         list_n: 6,
     };
-    let (recording, stopped) = (cx(Some(dir.as_path())), cx(None));
+    let (recording, stopped) = (cx(true), cx(false));
     let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
-    for item in ["Keep Analysis Only…", "Move to Another Watch", "Delete…"] {
+    for item in ["Keep Analysis Only…", "Move To", "Delete…"] {
         let (act, texts) = menu_after(&e, &recording, item, true);
         assert_eq!(act, None, "{item}");
         assert!(!has(&texts, "Reverso"), "{item}: {texts:?}");
@@ -1023,18 +1052,302 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     assert_eq!(act, Some(TakeAction::KeepAnalysis(dir.clone())));
     let (act, _) = menu_after(&e, &stopped, "Delete…", true);
     assert_eq!(act, Some(TakeAction::Delete(dir.clone())));
-    let (_, texts) = menu_after(&e, &stopped, "Move to Another Watch", true);
+    let (_, texts) = menu_after(&e, &stopped, "Move To", true);
     assert!(has(&texts, "Reverso"), "{texts:?}");
-    // With nowhere to move it, Stop wouldn't help, so the hover doesn't
-    // say to press it.
+    // Recorded on another station, its row says Recording as well (#3479),
+    // but the menu stays live: the status bar names the station to stop
+    // (Hugh 211 on #3441).
+    let there = [Recording {
+        station: Some("Station 2".into()),
+        ..Recording::on_show(&dir)
+    }];
+    let elsewhere = TakesContext {
+        held: None,
+        writing: &there,
+        ..cx(true)
+    };
+    assert_eq!(take_tags(&e, &e.takes[0], &elsewhere), "Recording");
+    let (cells, dim) = row_cells(&e.takes[0], &dir, &elsewhere, Names::Crown);
+    assert!(dim && cells[1..].iter().all(|c| c == "—"), "{cells:?}");
+    for (cx, place) in [(&elsewhere, "Station 2"), (&recording, "the Bench")] {
+        assert_eq!(
+            take_hover(&e.takes[0], cx, &dir, None, None),
+            format!(
+                "This take is being recorded on {place}. Its positions, length, figures and size \
+                 are given here once it stops. Right-click for more."
+            )
+        );
+    }
+    let (act, _) = menu_after(&e, &elsewhere, "Delete…", true);
+    assert_eq!(act, Some(TakeAction::Delete(dir.clone())));
+    // With no other watch it can still go to Unsorted Takes (#3506), so the
+    // hover says to press Stop.
     let alone = TakesContext {
         others: &[],
-        ..cx(Some(dir.as_path()))
+        ..cx(true)
     };
-    let (_, texts) = menu_after(&e, &alone, "Move to Another Watch", false);
+    let (_, texts) = menu_after(&e, &alone, "Move To", false);
+    assert!(has(&texts, crate::take_note::RECORDING), "{texts:?}");
+    // In Unsorted Takes with nowhere to move it, Stop wouldn't help, so the
+    // hover doesn't say to press it.
+    let nowhere = TakesContext {
+        unsorted: true,
+        ..alone
+    };
+    let (_, texts) = menu_after(&e, &nowhere, "File Under a Watch", false);
     assert!(
-        has(&texts, "There is no other watch to move it to"),
+        has(&texts, "There is no watch yet: New Watch… adds one"),
         "{texts:?}"
     );
-    assert!(!has(&texts, crate::take_note::RECORDING), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Stop")), "{texts:?}");
+}
+
+/// The hover's figures lines for a Positions Test of `read`, positions
+/// measured in `order`, each with a rate and with an amplitude or not, and
+/// its row's mean rate; `mine`, a test of My List's `order`.
+fn positions_hover(
+    name: &str,
+    order: &[&str],
+    mine: bool,
+    read: &[(bool, bool)],
+) -> (String, Option<f64>) {
+    use crate::guided::{FullWind, KeptRow, RESULTS_FILE, RESULTS_FORMAT};
+    use timegrapher_core::session;
+    // A folder each, as the results are read again only when changed.
+    let (dir, take) = poise_take(&format!("positions-{name}"));
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE));
+    let full = FullWind {
+        format: RESULTS_FORMAT.into(),
+        began_utc: String::new(),
+        began_unix: 0.0,
+        watch: String::new(),
+        calibre: String::new(),
+        bph: None,
+        lift_angle_deg: None,
+        settle_s: None,
+        measure_s: None,
+        positions: (order.iter().zip(read))
+            .enumerate()
+            .map(|(k, (p, &(rate, amp)))| KeptRow {
+                position: p.to_string(),
+                rate_s_per_day: rate.then_some(k as f64),
+                amplitude_deg: amp.then_some(270.0),
+                beat_error_ms: None,
+                beat_error_source: None,
+                ses: session::FigureSes::NONE,
+                stand_note: None,
+            })
+            .collect(),
+        wind_h: None,
+        against: None,
+        listened: false,
+        stops: (order.iter().filter(|_| mine))
+            .map(|p| session::Position::parse(p).unwrap().into())
+            .collect(),
+    };
+    std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
+    let (count, means) = positions_means(&dir).unwrap();
+    assert_eq!(count, read.len(), "the positions measured");
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        list_n: 6,
+        now_unix: 0.0,
+    };
+    let text = take_hover(&take, &cx, &dir, Some(count), None);
+    let lines: Vec<&str> = (text.lines())
+        .filter(|l| l.starts_with("Rate") || l.starts_with("Amplitude"))
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    (lines.join("\n"), means[0])
+}
+
+/// A Positions Test whose take is read at another lift angle or beat rate
+/// now shows its results read again, never those it kept: blank while
+/// they are read, or where they can't be, its hover saying which (#3691).
+#[test]
+fn a_positions_test_read_again_never_shows_what_it_kept() {
+    use crate::guided::{FullWind, KeptRow, RESULTS_FILE, RESULTS_FORMAT};
+    let (dir, take) = poise_take("positions-again");
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE));
+    let row = |position: &str, amplitude| KeptRow {
+        position: position.into(),
+        rate_s_per_day: Some(4.0),
+        amplitude_deg: Some(amplitude),
+        ..Default::default()
+    };
+    let results = |amplitude| {
+        serde_json::from_value::<FullWind>(serde_json::json!({
+            "format": RESULTS_FORMAT, "began_utc": "", "began_unix": 0.0, "watch": "",
+            "calibre": "", "positions": [row("DU", amplitude), row("DD", amplitude)],
+        }))
+        .unwrap()
+    };
+    std::fs::write(dir.join(RESULTS_FILE), results(239.0).to_json()).unwrap();
+    let again = crate::watches::test_summary(&results(275.0));
+    let shown = |state| {
+        let (cells, _, hover) = poise_row(&take, &dir, state);
+        let figures = hover.split_once("Rate").map_or("", |(_, f)| f);
+        let figures = figures.split("\n\n").next().unwrap_or_default().to_string();
+        (cells[1].clone(), cells[4].clone(), figures)
+    };
+    let mean = " and Amplitude: Mean of the 2 positions measured.";
+    let row = |amplitude: &str, hover: &str| {
+        (
+            "Positions Test".to_string(),
+            amplitude.to_string(),
+            hover.to_string(),
+        )
+    };
+    let kept = shown(None);
+    let read = shown(Some(PoiseRow::Positions(again)));
+    let reading = shown(Some(PoiseRow::Reading));
+    let failed = shown(Some(PoiseRow::Read(Err("no sound".into()))));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(kept, row("239", mean));
+    assert_eq!(read, row("275", mean));
+    let why = ", Amplitude and Beat Error: being read from the take's sound.";
+    assert_eq!(reading, row("", why));
+    let why = ", Amplitude and Beat Error: the take couldn't be read: no sound";
+    assert_eq!(failed, row("", why));
+}
+
+/// A Positions Test's hover counts the positions its mean is over, as its
+/// table does: one measured but with no reading is in no mean (#2922).
+#[test]
+fn a_positions_tests_hover_counts_the_positions_with_a_reading() {
+    let six = ["DU", "DD", "CU", "CR", "CD", "CL"];
+    let hover =
+        |i: usize, read: &[(bool, bool)]| positions_hover(&format!("six-{i}"), &six, false, read);
+    let (yes, no) = ((true, true), (false, false));
+    let all = "Rate and Amplitude: Mean of the six positions.";
+    assert_eq!(hover(0, &[yes; 6]), (all.into(), Some(2.5)));
+    // Dial Down gave no reading: the mean is of 0, 2, 3, 4 and 5.
+    let (text, rate) = hover(1, &[yes, no, yes, yes, yes, yes]);
+    assert_eq!(
+        text,
+        "Rate and Amplitude: the mean of 5 of the 6 positions measured."
+    );
+    assert_eq!(rate, Some(2.8));
+    let rates = |i, read: &[(bool, bool)]| hover(i, read).0;
+    assert_eq!(
+        rates(2, &[yes, (false, true), yes]),
+        "Rate: the mean of 2 of the 3 positions measured.\nAmplitude: the mean of the 3 positions \
+         measured."
+    );
+    assert_eq!(
+        rates(3, &[yes, no, (true, false)]),
+        "Rate: the mean of 2 of the 3 positions measured.\nAmplitude: from 1 of the 3 positions \
+         measured."
+    );
+    assert_eq!(
+        rates(4, &[no, no]),
+        "Rate: none of the 2 positions measured gives one.\nAmplitude: none of the 2 positions \
+         measured gives one."
+    );
+    assert_eq!(
+        rates(5, &[(true, false)]),
+        "Rate: from the one position measured.\nAmplitude: the one position measured gives none."
+    );
+}
+
+/// Core gives a list other than the six, here with a 45° stop, no mean of
+/// one reading: the row has no figure, and the hover says there is no mean
+/// (Vernon 411 on #3590).
+#[test]
+fn a_test_of_my_lists_hover_gives_no_mean_of_one_reading() {
+    let mine = |i: usize, read: &[(bool, bool)]| {
+        positions_hover(&format!("mine-{i}"), &["DU", "1H30", "DD"], true, read)
+    };
+    let (yes, no) = ((true, true), (false, false));
+    let amp = (false, true);
+    assert_eq!(
+        mine(0, &[yes, amp, amp]),
+        (
+            "Rate: only 1 of the 3 positions measured gives one, too few for a mean.\nAmplitude: \
+             the mean of the 3 positions measured."
+                .into(),
+            None
+        )
+    );
+    assert_eq!(
+        mine(1, &[yes, no, yes]),
+        (
+            "Rate and Amplitude: the mean of 2 of the 3 positions measured.".into(),
+            Some(1.0)
+        )
+    );
+    assert_eq!(
+        mine(2, &[yes]),
+        (
+            "Rate and Amplitude: one position measured is too few for a mean.".into(),
+            None
+        )
+    );
+}
+
+/// A take a stand turned through positions says its figures are given by
+/// position too, and names those it measured (Hugh 211 on #3593).
+#[test]
+fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
+    let take = Take {
+        name: "test".into(),
+        bytes: 1_900_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(111.0),
+        positions: vec!["DU".into(), "DD".into()],
+        by_position: true,
+        at_end: None,
+        power_reserve: Some(timegrapher_core::power_reserve::Summary {
+            run_s: 110.0,
+            wind_s: 0.0,
+            ending: timegrapher_core::power_reserve::Ending::Stopped,
+            position: "DU DD CU".into(),
+        }),
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+        list_n: 6,
+    };
+    let h = take_hover(&take, &cx, &PathBuf::from("watch/test"), None, None);
+    assert!(
+        h.starts_with("Power Reserve 1 min 50 s · Dial Up, Dial Down\n"),
+        "{h}"
+    );
+    assert!(
+        h.contains(
+            "\n\nRate, Amplitude and Beat Error are given hour by hour, and by position, in \
+             the take: open it to see them.\n\n"
+        ),
+        "{h}"
+    );
 }

@@ -16,7 +16,8 @@ session file: `report.html` (self-contained), `summary.json` (every number
 in the report) and `readings.csv` (one row per recording), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
-read or no 45° stop was, and `poise-report.txt` when a 45° stop was
+read, no 45° stop was, or the take is a test of
+[other positions](#a-test-of-other-positions), and `poise-report.txt` when a 45° stop was
 (core `Position::is_poise_only`; the eight upright stops' table, then
 the Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
@@ -54,7 +55,7 @@ bph = 28800
 lift = 55             # 32xx: probably 55° (maybe 58°), project value
 settle_s = 20          # skipped at the start of each recording
 # measure_s = 60       # measure only this long after settling
-card_ppm_fast = -19.3  # sound card's known error, ppm fast (here 19.3 slow), for takes without a clock log
+card_ppm_fast = -19.3  # sound card's known error, ppm fast (here 19.3 slow), used where no clock log or USB lines correct
 
 [[recording]]
 file = "dandong_DU.flac"        # a file, or a folder of segments
@@ -198,7 +199,9 @@ them, the lift angle is the default 52°, and each reading carries the
 `lift_unknown` caveat. A calibre's beat rate outside 12000 to 72000 bph is set
 aside: the session's takes are read on Auto, `calibre_notes` says so, and
 `session --init` writes the same note as a comment in place of the `bph` line (see
-`--bph` in [agent-interface.md](agent-interface.md)).
+`--bph` in [agent-interface.md](agent-interface.md)). Given no `--bph` and
+no calibre with a beat rate, `session --init` leaves the `bph` line out,
+with a comment to fill in, and the takes are read on Auto (#3471).
 
 A take recorded on Auto is read on Auto. Its `session.json` beside the
 session file says so (its `bph` is `null`), and the session file's `bph`
@@ -238,7 +241,9 @@ differently unseen.
 `plan_run = { run = "0123456789abcdef", step = 2 }` (#3062) says the take
 is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
-when it began and ended, and any stop. The app writes it as a plan's step
+when it began and ended, any stop, and in `left_out` the position of each
+Cycle visit left out and why (`moved` or `not_read`, #3415; absent when
+none, and an older build can't read a file with it). The app writes it as a plan's step
 begins its take, and keeps it when the take is saved again. Absent, no
 plan made the take. A run id is 16 hex digits; any other is never read as
 a path. Older builds refuse a session file with the key.
@@ -339,8 +344,12 @@ in its Settle. Such an entry keeps only where it ended, so its left-out
 line reads `audio-001.flac, Dial Up (DU), to 13 s, left out: ended in
 Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
-also lists it, and any entry whose given `settle_s` leaves it nothing, under
-"Left out" in its summary and report and in `left_out` in its JSON), the Watches list reads
+also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
+take of two or more, any that holds under 10 s after its Settle, less masked
+time (#3006), under
+"Left out" in its summary and report and in `left_out` in its JSON).
+`regress` counts an entry left out for its given `settle_s` or for under
+10 s as a failed reading. The Watches list reads
 the last entry that has something to read, and a session file with
 nothing else to read is refused.
 
@@ -382,10 +391,9 @@ Witschi's codes count round the dial with the crown at 3 o'clock, so crown
 up is 3H and crown right 12H. The report's tables and the text table
 name each position as the app does: in words with the common code, and
 Witschi's beside it for the crown positions: "Crown Up (CU, 3H)", "Dial
-Down (DD)". A finding's `evidence`, shown as it is in the JSON and in
-the findings of the summary and the report, keeps Witschi's code alone:
-"Crown Up (3H)", "Dial Down (CB)"; the charts, the facts line and the
-Im line ("excluding 12H") show Witschi's codes.
+Down (DD)". A finding's `evidence` names it the same way, in the JSON
+too. The charts, the facts line and the Im line ("excluding 12H") show
+Witschi's codes.
 
 `wind_h` is the hours since the watch was fully wound: 0 just after
 winding, 24 a day later. The report says it in words ("full wind", "24 h
@@ -395,6 +403,54 @@ as fully wound, and it takes no part in the isochronism, Im or Ie. In the
 JSON its state's `wind_h` is null. `session --init` leaves it commented
 out, so a take whose winding is unknown is not logged as freshly
 wound.
+
+## A take the stand turned through positions
+
+A take of a Power Reserve Test or a test plan's Cycle step whose stand
+turned the watch through several positions has one entry in its session
+file, for the whole take in the first position; the turns are the run's
+visits, `cycle` in its `power-reserve.json`. Where the stand had to turn
+the watch to the first position after the take had begun, there is an
+entry before it, for the position the watch was in. `session` reads each position
+over all its visits together, each from the end of its Settle to the next
+turn, as the app's This Take table does, and gives one reading for each.
+
+- Such a reading covers the whole run, so it is of no one state of wind:
+  its `wind_h` is null (empty in `readings.csv`), whatever the entry's is.
+  The Wind column gives the run instead: "over a 24 h run from full
+  wind", "over a 24 h run from 295.7 h after winding", or "over a 24 h run"
+  where the wind was not given. The readings are one state together, and
+  take no part in the isochronism, Im or Ie.
+- In the JSON its `run` gives `from_wind_h` (the entry's `wind_h`, or
+  null), `length_h` (true hours from the first beat to the last),
+  `visits` (how many were read), `middle_h` (the middle of the time
+  measured in the position, true hours from the first beat, each visit
+  weighted by its measured seconds) and `text`, the Wind column's words.
+- A note says, for such a take read in two or more positions, that they
+  were read at different stages of the run, so the differences between them can include
+  some of the watch running down (`run_note` in the JSON's `report`).
+- A position whose every visit ended in its Settle, or with under 10 s
+  measured, is left out, and said. A visit the stand slipped in is in no
+  reading; a position with no other visits is left out as "the stand moved
+  during it". The position the watch was in before the stand turned it to
+  the first is left out too, however long it was there: "before the run
+  began".
+- The beat shape is measured inside one of the position's own visits: the
+  longest stretch clear of masks, up to a minute. A take kept as its
+  analysis alone gives its one kept shape to the position whose visit it
+  was measured in, if any.
+- There is no search for repeating changes (`cycles` is empty): the gaps
+  between the visits repeat as the stand turned. `long` and `series` read
+  the take whole.
+- `--settle` changes nothing, as the visits say where measuring began.
+  Masks are left out as everywhere, every entry's. The `reference` of the
+  first position's entry is set beside that position alone.
+
+A session file with any other times for such a take is read as it is
+written: one whose last entry has an `end_s`, or starts later than the
+first visit's Settle ends, or whose entries have a `measure_s` or a
+`settle_s` above 0. A `measure_s` or `settle_s` at the top of the file
+counts as an entry's where the entry gives none.
 
 ## A take kept as its analysis alone
 
@@ -416,7 +472,8 @@ know.
 
 `timegrapher session` reads such a take's beats from `analysis/` instead
 of finding them in the sound, and everything after that is read as for
-the sound: the breaks from `session.json` (or the clock log), the masks,
+the sound: the breaks from `session.json` (or the clock log), the clock (the
+correction stored for the input `session.json` names included), the masks,
 the readings, the two states and the cycles. A lift angle other than the
 one kept (`--lift`, `--calibre`, or one edited into `session.toml`)
 rescales the kept amplitudes to it, as the sound would read at that
@@ -447,7 +504,10 @@ Scope pane and Replay) can't come back."), `sample_rate`,
 `bytes_per_frame` (of the sound, for reading `clock.csv`), `duration_s`,
 `bph`, `lift_deg`, `clipped_samples`, `jumps` (audio seconds where the
 beats jumped), `sided` (the jumps whose sides the sound told apart; the
-others are named by the beat count alone), `settings` (the analysis settings that shaped the beats:
+others are named by the beat count alone), `other_rates` (each part where
+another watch was heard at another beat rate, left out of the beats:
+`bph`, `from_s`, `to_s`, audio seconds; left out with none, #3450),
+`settings` (the analysis settings that shaped the beats:
 `bph` as given, `lift_deg`, `lift_known`, `onset_fraction`,
 `escape_teeth`, `rate_window_s`, `amplitude_window_s`, the `envelope`'s
 `highpass_hz`, `notch_hz`, `smooth_s` and `burst_gate`, the stream's
@@ -568,20 +628,25 @@ After `settle_s` (default 20 s: the "20 s stabilisation time" of Witschi's
 of the recording or for `measure_s`. A `settle_s` given (on the entry, the
 session file or `--settle`) is kept as it is: an entry it leaves nothing
 of is left out with a note naming it, and the rest are read. The 20 s
-default takes at most half a stretch, so a short one still has something
-to read.
+default takes at most half a stretch, so a short recording of its own
+still has something to read. In a take of two or more, a stretch holding
+under 10 s after its Settle is left out.
 Each reading is:
 
 - rate from one fit over every beat (Tick and Tock fitted together),
   corrected for the sound card's clock: by the clock log the session file
   names, with the recording's USB lines setting its rate when it has them;
   without a log, by the USB lines, else by `card_ppm_fast` or a correction
-  stored for the input, as `series` and `long` correct it; where the USB
+  stored for the input, which is also used where the log is too short or
+  too uneven to correct by and there are no USB lines, as `series` and `long` correct it; where the USB
   lines and a known correction are more than 5 ppm apart, the caveat
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is
   fitted on its own, a stretch whose beats span under 10 s is left out,
-  and the rest are combined weighted by their beats;
+  and the rest are combined weighted by their beats. A reading that
+  hears 35 min or more gives the time the watch gained over the time
+  heard instead, from the beats at each stretch's two ends, as `long`
+  does;
 - beat error measured from the unlock, as tg and bench timegraphers do
   (median of the 2 s windows); this is the value the report shows first.
   The beat error from the drop (the same fit as the rate) is
@@ -597,8 +662,8 @@ Each reading is:
   windows: how steady the rate is. A 10 s window is used only when each
   2 s of it holds a good beat (one the fit times from) and it reaches
   into no cut (#1432); it needs no beat at
-  or after its end, so a stretch of exactly 10 s has one. The headline rate is the fit over
-  every beat (over the stretches between cuts, as above), the average the
+  or after its end, so a stretch of exactly 10 s has one. The headline rate covers
+  the whole reading (each stretch between cuts, as above), the average the
   hands keep; where the rate wanders with dips (the Yacht-Master crown
   left), the 10 s median sits a few s/d above it, as tg's median reading
   sits above its mean, so compare tg's mean with the headline and tg's
@@ -689,14 +754,41 @@ the reader; the watchmaker skill discusses it.
 ## Characteristic values
 
 Per state of wind (readings with the same `wind_h` to a tenth of an
-hour, and those with none as one state of their own), following Witschi:
+hour, and those with none as one state of their own), over the six
+positions alone (DU, DD, CU, CD, CL, CR; readings at a 45° stop or typed
+angles are not in them) but in [a test of other
+positions](#a-test-of-other-positions), following Witschi:
 
 | Value | Meaning |
 | --- | --- |
-| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each a line fit over its own settled stretch, not from the time gained over the time heard (`long`'s rate over the run gives that) |
+| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each over its own settled stretch (from 35 min heard, the time gained in it), not from the time gained over the whole take (`long`'s rate over the run gives that) |
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |
+
+### A test of other positions
+
+Recordings you list yourself are averaged over the six positions. The
+take of a Positions Test of other positions (its `positions-test.json`
+says which), or of a Cycle through several, is over the positions the
+test was of, as the app's table is (core
+`stop::table::positions_figures`), and `report.test_positions` lists
+them:
+
+- X, D, the mean amplitude and the largest beat error need two of its
+  positions read. D names how many it is over: "D over 2 stops".
+- XH and DH are given only when Dial Up and Dial Down are both among
+  them, and XV and DV only when all four of 3, 6, 9 and 12 Down are; the
+  45° positions are never in XV. Di needs its own two positions.
+- DVH, Im, Im\* and Ie need all six, and are over those alone. Each of
+  the test's positions read in two states has its own isochronism row.
+
+A value over positions the test wasn't of is left out of the text and of
+`report.html`, and is null in the JSON. One it was of, and which couldn't
+be read, is a dash. A position in the take that isn't one of the test's
+has its own reading and is in none of the values.
+
+### Between states of wind
 
 Across states of wind: isochronism per position (the change in rate,
 amplitude and beat error from the fullest to the least wound reading

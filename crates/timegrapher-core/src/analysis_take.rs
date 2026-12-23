@@ -141,6 +141,10 @@ pub struct Header {
     /// every take kept before it was.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rate_guessed: bool,
+    /// The beat log's `other_rates` (#3450): left out when empty, as in
+    /// every take kept before it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_rates: Vec<crate::other_rate::OtherRate>,
 }
 
 /// [`crate::usbclock::UsbClock`], as kept.
@@ -160,6 +164,17 @@ pub struct StoredShape {
     pub from_s: f64,
     pub to_s: f64,
     pub summary: ShapeSummary,
+}
+
+impl StoredShape {
+    /// The shape with where it was measured from, which takes kept before
+    /// the summary gave it hold only beside it.
+    pub fn summary_from(&self) -> ShapeSummary {
+        ShapeSummary {
+            from_s: self.summary.from_s.or(Some(self.from_s)),
+            ..self.summary.clone()
+        }
+    }
 }
 
 /// The Tick Tock profiles of one stretch.
@@ -290,7 +305,7 @@ pub fn plan_keep(
 }
 
 /// Where Keep Analysis Only writes the take `take` kept as its analysis,
-/// beside it, before [`crate::library::Library::replace_take`] puts it in
+/// beside it, before [`crate::library::Library::put_kept`] puts it in
 /// the take's place: a hidden folder the library's scan passes over.
 pub fn kept_beside(take: &Path) -> PathBuf {
     let name = take
@@ -304,7 +319,7 @@ pub fn kept_beside(take: &Path) -> PathBuf {
 /// ([`measure`], `progress` as there), and kept as its analysis alone in
 /// a new folder beside it ([`kept_beside`], any left from an earlier try
 /// cleared first, [`save`] writing it whole). Nothing of the take itself
-/// is touched: [`crate::library::Library::replace_take`] then puts the
+/// is touched: [`crate::library::Library::put_kept`] then puts the
 /// returned folder in its place, and only that deletes the sound.
 pub fn write_kept(
     take: &Path,
@@ -393,6 +408,17 @@ pub fn shape_stretches(m: &Manifest, duration_s: f64) -> Vec<Option<(f64, f64)>>
 /// unmasked stretch from `from_s` to `to_s` that is [`SHAPE_S`] long, else
 /// the longest; start and length, seconds. None when all of it is masked.
 pub fn shape_stretch(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> Option<(f64, f64)> {
+    let clear = clear_of(masked, from_s, to_s);
+    let pick = clear.iter().find(|(a, b)| b - a >= SHAPE_S).or_else(|| {
+        clear
+            .iter()
+            .max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
+    })?;
+    Some((pick.0, SHAPE_S.min(pick.1 - pick.0)))
+}
+
+/// What of `from_s` to `to_s` is clear of the `masked` stretches, in order.
+pub(crate) fn clear_of(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> Vec<(f64, f64)> {
     let mut clear = Vec::new();
     let mut at = from_s;
     for &(a, b) in masked {
@@ -402,13 +428,8 @@ pub fn shape_stretch(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> Option<(f
         at = at.max(b);
     }
     clear.push((at, to_s));
-    let clear: Vec<(f64, f64)> = clear.into_iter().filter(|(a, b)| b > a).collect();
-    let pick = clear.iter().find(|(a, b)| b - a >= SHAPE_S).or_else(|| {
-        clear
-            .iter()
-            .max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
-    })?;
-    Some((pick.0, SHAPE_S.min(pick.1 - pick.0)))
+    clear.retain(|(a, b)| b > a);
+    clear
 }
 
 /// Measure the take whose sound is `files` (in the order it is read) for
@@ -763,6 +784,7 @@ pub fn from_log(
         shape: Vec::new(),
         lock_template_kept: log.lock_template_kept,
         rate_guessed: log.rate_guessed,
+        other_rates: log.other_rates.clone(),
     };
     log.snippets.clear();
     Stored {
@@ -891,6 +913,7 @@ pub(crate) fn stored_from(
     let log = BeatLog {
         lock_template_kept: header.lock_template_kept,
         rate_guessed: header.rate_guessed,
+        other_rates: header.other_rates.clone(),
         sample_rate: header.sample_rate,
         duration_s: header.duration_s,
         bph: header.bph,
@@ -966,6 +989,13 @@ pub(crate) fn check_header(h: &Header) -> Result<(), String> {
     for (i, sh) in h.shape.iter().enumerate() {
         let what = |f: &str| format!("shape {} {f}", i + 1);
         if finite(&what("from_s"), sh.from_s)? > finite(&what("to_s"), sh.to_s)? {
+            return Err(format!("{} ends before it starts", what("stretch")));
+        }
+    }
+    for (i, o) in h.other_rates.iter().enumerate() {
+        let what = |f: &str| format!("other rate {} {f}", i + 1);
+        above_0(&what("bph"), o.bph as f64)?;
+        if finite(&what("from_s"), o.from_s)? > finite(&what("to_s"), o.to_s)? {
             return Err(format!("{} ends before it starts", what("stretch")));
         }
     }

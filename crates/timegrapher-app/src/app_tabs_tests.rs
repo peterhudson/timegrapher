@@ -217,6 +217,36 @@ fn remove_station_asks_while_its_tab_records() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// A stopped Quick Listen not saved is asked about before Remove Station
+/// throws it away, in the question any unsaved take gets there; Remove
+/// Without Saving then takes the station (#3624).
+#[test]
+fn remove_station_asks_about_a_stopped_quick_listen() {
+    let b = base("quick");
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, &b);
+    app.bench.recording.quick_listen = true;
+    hear(&mut app, 117);
+    app.stop();
+    assert!(!app.running() && app.quick_unsaved());
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.remove_station_asked(1);
+    assert_eq!(app.confirm, Some(Confirm::CloseBench));
+    assert_eq!((app.bench_count(), app.stations.len()), (2, 2));
+    let lines = question(&mut app);
+    for want in ["Save…", "Remove Without Saving", "Cancel"] {
+        assert!(lines.iter().any(|l| l == want), "{want}: {lines:?}");
+    }
+    let asked = "Remove this station? Station 2's Quick Listen of 1:57 hasn't been saved and \
+                 will be thrown away.";
+    assert!(lines.join(" ").contains(asked), "{lines:?}");
+    app.confirm = None;
+    app.close_bench_now(true);
+    assert_eq!((app.bench_count(), app.stations.len()), (1, 1));
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// Cancel on Remove Station's question keeps the station and its tab,
 /// and a take's tab closed later takes no station with it.
 #[test]
@@ -709,6 +739,36 @@ fn plus_adds_a_station_on_the_microphone_picked() {
     );
 }
 
+/// "+" says System default may be one of the other microphones it offers,
+/// on Linux, where it is an entry of its own; with every microphone taken
+/// it says that alone (#3462).
+#[test]
+fn plus_says_system_default_may_be_another_microphone() {
+    let mut app = three();
+    let menu = |app: &mut TimegrapherApp| {
+        let ctx = themed();
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.free_mics_menu(ui));
+        });
+        painted_text(&out)
+    };
+    let note = "System default may be one of these microphones.";
+    let text = menu(&mut app);
+    assert!(text.contains("B Mic") && !text.contains(note), "{text}");
+    let ids = ["alsa:hw:CARD=A,DEV=0", "alsa:default"];
+    app.bench.recording.devices.truncate(ids.len());
+    for (d, id) in app.bench.recording.devices.iter_mut().zip(ids) {
+        d.id = id.into();
+    }
+    app.bench.recording.device = Some(ids[0].into());
+    assert!(menu(&mut app).contains(note));
+    app.add_station();
+    app.stations[1].mic = Some(ids[1].into());
+    let text = menu(&mut app);
+    assert!(text.contains(tabs::EVERY_MIC_HAS_A_STATION), "{text}");
+    assert!(!text.contains(note), "{text}");
+}
+
 /// Station 2's tab listening, then stopped with 8 s not saved, a watch's
 /// take (not a Quick Listen); Station 1 on show.
 fn stopped_unsaved(b: &Path) -> TimegrapherApp {
@@ -952,4 +1012,103 @@ fn opening_a_test_pane_never_moves_the_bar() {
     assert!(open.0.iter().any(|(t, _)| t == "Tests ⏷"), "{:?}", open.0);
     assert_eq!(closed.0, open.0);
     assert_eq!(closed.1, open.1, "the gear moved");
+}
+
+/// A question asked from Settings shows above it: Remove Station's and
+/// Delete Plan…'s, though the click that asks lands in one frame, so
+/// Settings is lifted with it, and Settings was last above (#3452, #3485).
+#[test]
+fn a_question_asked_from_settings_shows_above_it() {
+    let b = base("over-settings");
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, &b);
+    // Heard until the end: a sender let go would end the input.
+    let (capture, _tx) = quiet_input(&b);
+    app.bench.recording.capture = Some(capture);
+    app.bench.recording.quick_listen = false;
+    app.settings_tab = Some(Tab::Stations);
+    let ctx = themed();
+    let mut window = eframe::Frame::_new_kittest();
+    let mut frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let size = egui::vec2(1600.0, 1000.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut window))
+    };
+    let press = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    // Where Settings has nothing to press.
+    let idle = egui::pos2(800.0, 900.0);
+    type Ask = fn(&mut TimegrapherApp);
+    let asks: [(&str, Ask, Ask); 2] = [
+        (
+            "confirm",
+            |a| a.remove_station_asked(1),
+            |a| a.confirm = None,
+        ),
+        (
+            "delete plan",
+            |a| a.card_asked("Overnight", plan_cards::CardAsk::Delete),
+            |a| a.plans.deleting = None,
+        ),
+    ];
+    let centre = egui::pos2(800.0, 500.0);
+    let on_top = |ctx: &egui::Context| ctx.layer_id_at(centre).map(|l| l.id);
+    for (id, ask, answered) in asks {
+        // Asked and answered with Settings shut, then asked again from
+        // Settings: the question opened last, though it was there first.
+        app.settings_tab = None;
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        answered(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        app.settings_tab = Some(Tab::Stations);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        assert_eq!(on_top(&ctx), Some(egui::Id::new(id)), "asked before");
+        answered(&mut app);
+        frame(&mut app, Vec::new());
+        // Asked and answered once, then Settings pressed.
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        answered(&mut app);
+        frame(&mut app, Vec::new());
+        frame(&mut app, vec![egui::Event::PointerMoved(idle)]);
+        frame(&mut app, vec![press(idle, true)]);
+        frame(&mut app, vec![press(idle, false)]);
+        assert_eq!(on_top(&ctx), Some(egui::Id::new("settings")), "{id}");
+        // The whole click in the frame that asks.
+        ask(&mut app);
+        frame(&mut app, vec![press(idle, true), press(idle, false)]);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        assert_eq!(on_top(&ctx), Some(egui::Id::new(id)));
+        assert!(app.settings_tab.is_some(), "Settings stays open under it");
+        answered(&mut app);
+        for _ in 0..2 {
+            frame(&mut app, Vec::new());
+        }
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
 }

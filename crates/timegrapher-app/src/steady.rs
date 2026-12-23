@@ -168,7 +168,8 @@ impl View {
                  the tests found"
             }
             View::Cycle => {
-                "The readings folded at the cycle the tests found: every cycle's readings as \
+                "The readings folded at the cycle the tests found or, with none found, at the \
+                 turn of the longest wheel that fits, as the note says: every cycle's readings as \
                  dots, coloured by when the cycle came (purple first, yellow-green last), a box \
                  round the middle half of each phase's readings, and their median shape as \
                  the line; the note gives the line's swing beside a box's median height"
@@ -277,15 +278,22 @@ pub struct ByPosition {
 /// a take it opens, and also renumbers the beats across them; a live log
 /// is renumbered by the live engine as it goes, so only the cuts are
 /// added here.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a live log: core take::breaks would renumber beats the live engine already numbered"
-)]
 pub fn reading_breaks(
     listed: Vec<timegrapher_core::breaks::Break>,
     log: &BeatLog,
 ) -> Vec<timegrapher_core::breaks::Break> {
-    timegrapher_core::breaks::with_jumps(listed, &log.jumps)
+    with_cuts(listed, &log.jumps)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a live log: core take::breaks would renumber beats the live engine already numbered"
+)]
+fn with_cuts(
+    listed: Vec<timegrapher_core::breaks::Break>,
+    cuts: &[f64],
+) -> Vec<timegrapher_core::breaks::Break> {
+    timegrapher_core::breaks::with_jumps(listed, cuts)
 }
 
 /// The session's beats and amplitude windows so far, as a recording's
@@ -294,16 +302,20 @@ pub fn log_of(live: &LiveAnalyzer) -> Option<BeatLog> {
     log_masked(live, live.masked())
 }
 
-/// [`log_of`], with only the stretches `masked` left out of it: a long
+/// [`log_of`], with only the stretches `masked` left out of it, and those
+/// heard at another beat rate, another watch's (core
+/// `LiveAnalyzer::other_rate_spans`, #3450): a long
 /// take's run reads its log with the masks by hand alone, so a settling
 /// culled from its hours never moves where it starts (#1233).
 pub fn log_masked(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Option<BeatLog> {
-    log_masked_at(live, masked, live.bph())
+    let out = timegrapher_core::session::with_holes(masked, &live.other_rate_spans());
+    log_masked_at(live, &out, live.bph())
 }
 
 /// [`log_of`] at `bph`, when the session's rate is no longer locked: a
 /// Power Reserve Test reads its hours at the rate it ran at, though the
-/// silence after the watch stopped let an automatic rate go (#1394).
+/// silence after the watch stopped let an automatic rate go (#1394). Every
+/// beat is read at that rate, whatever was locked on to on the way.
 pub fn log_of_at(live: &LiveAnalyzer, bph: Option<u32>) -> Option<BeatLog> {
     log_masked_at(live, live.masked(), bph)
 }
@@ -315,6 +327,7 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         lock_template_kept: live.lock_template_kept(),
         // Live gives a rate only from its lock: never a guess.
         rate_guessed: false,
+        other_rates: live.log_other_rates().to_vec(),
         sample_rate: live.sample_rate(),
         duration_s: live.duration_s(),
         bph: bph?,
@@ -330,7 +343,7 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         // Imported jumps, current position/settling boundaries and both
         // ends of each masked stretch are all known cuts, not extra
         // elapsed time or newly detected jumps.
-        jumps: live.breaks().to_vec(),
+        jumps: cuts(live, masked),
         // The sides an opened take named by the beat count alone, so its
         // readings carry core's caveat; `sided` only feeds that list.
         sided: Vec::new(),
@@ -344,14 +357,26 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
     // one (a 10 s reading over the end of a mask would have only the beats
     // after it).
     timegrapher_core::session::mask_log(&mut log, masked);
-    log.jumps.extend(
-        timegrapher_core::clean::mask_breaks(masked)
-            .iter()
-            .map(|b| b.audio_s),
-    );
-    log.jumps.sort_by(f64::total_cmp);
-    log.jumps.dedup();
     Some(log)
+}
+
+/// Where the session's beats are cut, seconds, oldest first: its jumps
+/// and boundaries, and both ends of each stretch `masked`.
+fn cuts(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Vec<f64> {
+    let mut at = live.breaks().to_vec();
+    at.extend((timegrapher_core::clean::mask_breaks(masked).iter()).map(|b| b.audio_s));
+    at.sort_by(f64::total_cmp);
+    at.dedup();
+    at
+}
+
+/// The breaks a reading of [`log_of_at`]'s log is cut at
+/// ([`reading_breaks`]), without making the log.
+pub fn live_breaks(
+    listed: Vec<timegrapher_core::breaks::Break>,
+    live: &LiveAnalyzer,
+) -> Vec<timegrapher_core::breaks::Break> {
+    with_cuts(listed, &cuts(live, live.masked()))
 }
 
 /// Run the tests over a session. Slow for long sessions (a 2 h take takes

@@ -621,7 +621,7 @@ fn sound_left_with_its_earlier_hours_gone_says_only_its_last_part_is_here() {
     let notice = kept[0].notice();
     assert!(notice.contains("Only its last part is here"), "{notice}");
     assert!(!notice.contains(" long"), "{notice}");
-    app.bench.keeping.kept = kept;
+    app.last_run.kept = kept;
     let ctx = theme_ctx();
     let said = delete_says(&ctx, &mut app);
     assert!(
@@ -1054,6 +1054,33 @@ fn a_quit_with_a_stop_waiting_saves_the_last_seconds() {
     assert_eq!(h.take_s(), 11.0);
 }
 
+/// A plan run opened while a save is written waits its turn, and stops the
+/// take resumed meanwhile: the microphone is not opened again over it
+/// (Vernon 411 on #3496).
+#[test]
+fn a_run_opened_behind_a_save_stops_the_take_resumed_meanwhile() {
+    use timegrapher_core::plan::{Plan, Run, RunDownPositions, Step, Until};
+    let mut h = held_save("run-behind");
+    h.app.pause();
+    let plan = Plan {
+        name: "Morning Check".into(),
+        steps: vec![Step::cycle(RunDownPositions::CycleSix, Until::Stops)],
+    };
+    let id = "0123456789abcdef".to_string();
+    let run = Run::new(id, "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
+    h.app.open_run(h.base.clone(), run, false);
+    assert!(h.held(), "waited on the copy");
+    assert!(!h.app.run_down_reading());
+    let _tx = queued_capture(&mut h.app, &h.base);
+    h.release();
+    // An input opened again would stay opening, to be seen.
+    recording::opening::HOLD_OPEN.with(|h| h.set(true));
+    h.app.run_after_save();
+    assert!(h.app.run_down_reading(), "{:?}", h.app.message);
+    assert!(!h.app.running() && !h.app.opening_input());
+    assert!(h.app.bench.recording.capture.is_none());
+}
+
 /// Each ask that would wait on a save into the take waits its turn
 /// instead (Trevor's HOLD on #1214).
 #[test]
@@ -1092,12 +1119,12 @@ fn each_ask_waits_its_turn_behind_a_save_into_its_take() {
 
 /// What the delete dialog for the first kept sound says.
 fn delete_says(ctx: &egui::Context, app: &mut TimegrapherApp) -> Vec<(String, egui::Pos2)> {
-    app.bench.keeping.kept_delete_ask = Some(app.bench.keeping.kept[0].dir.clone());
+    app.last_run.kept_delete_ask = Some(app.last_run.kept[0].dir.clone());
     let mut drawn = Vec::new();
     for _ in 0..2 {
         drawn = drawn_at(&ctx.run(egui::RawInput::default(), |ctx| app.kept_delete_dialog(ctx)));
     }
-    app.bench.keeping.kept_delete_ask = None;
+    app.last_run.kept_delete_ask = None;
     drawn
 }
 
@@ -1175,7 +1202,7 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].streamed_to.as_deref(), Some(take.as_path()));
     // Its notice offers the take, not the copy as sound never saved.
-    app.bench.keeping.kept = kept;
+    app.last_run.kept = kept;
     let ctx = theme_ctx();
     let mut drawn = Vec::new();
     for _ in 0..2 {
@@ -1196,8 +1223,8 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     // Vernon's HOLD: with the take gone, the copy is the only one, and
     // everything says so; the note goes, so a move takes none with it.
     std::fs::remove_dir_all(&take).unwrap();
-    app.bench.keeping.kept = kept_sounds(&left);
-    assert_eq!(app.bench.keeping.kept[0].streamed_to, None);
+    app.last_run.kept = kept_sounds(&left);
+    assert_eq!(app.last_run.kept[0].streamed_to, None);
     assert!(!copy.join(note).exists());
     let said = delete_says(&ctx, &mut app);
     assert!(

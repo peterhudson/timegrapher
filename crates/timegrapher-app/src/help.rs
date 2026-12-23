@@ -216,8 +216,9 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      1:30 Up (1H30), 4:30 Up, 7:30 Up and 10:30 Up, for a stand that stops every 45°."
             .into(),
         "## Controls".into(),
-        "- While you listen, the picker under the name sets it, and a servo stand turns the \
-     watch there: pick from its menu to set it at once, or step with ‹ and ›."
+        "- The picker under the name sets the position: pick from its menu to set it at once, \
+     or step with ‹ and ›. With a servo stand, the stand turns the watch there, listening or \
+     not."
             .into(),
         "- Cmd + arrows on a Mac, Ctrl + arrows elsewhere, step the same way, on the Bench and \
      not while typing: → and ↓ forward, ← and ↑ back, Dial Up, Dial Down, then round the \
@@ -458,6 +459,8 @@ const STEADY_PERIODS: &[&str] = &[
 const STEADY_CYCLE: &[&str] = &[
     "The readings folded at the cycle the tests found, as if every turn were laid on top of \
      the first.",
+    "- With no cycle found, they are folded at the turn of the longest wheel that fits, and \
+     the note says so: that is not a cycle found.",
     "## What It Shows",
     "- Each turn's readings as dots, coloured by when the turn came: purple first, \
      yellow-green last.",
@@ -1171,6 +1174,23 @@ mod tests {
 
     fn has(t: &[&str], line: &str) -> bool {
         t.contains(&line)
+    }
+
+    /// Cycle's hover and "?" say what it is folded at when no cycle was
+    /// found, so its chart isn't read as one (#3503).
+    #[test]
+    fn cycles_words_say_what_no_cycle_found_is_folded_at() {
+        let hint = steady::View::Cycle.hint();
+        let wheel = "at the turn of the longest wheel that fits";
+        assert!(
+            hint.contains(&format!("with none found, {wheel}")),
+            "{hint}"
+        );
+        let line = format!(
+            "- With no cycle found, they are folded {wheel}, and the note says so: that is not \
+             a cycle found."
+        );
+        assert!(has(STEADY_CYCLE, &line), "{STEADY_CYCLE:#?}");
     }
 
     /// The Dynamic Poise "?" under Crown, Hour Up and Pendant reads as it

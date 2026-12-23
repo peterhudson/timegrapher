@@ -46,6 +46,22 @@ gives one command's options. `timegrapher --version` gives the version.
 | `clock measure` | Times a sound input against the computer's clock, kept by NTP. Twenty minutes gives its error to a fraction of a ppm. `clock list`, `set` and `forget` manage what is stored. | Once per sound input, so every rate is corrected for the card's clock (M3). |
 | `record FOLDER --position DU` | Records one position into a session folder, as the app saves a take, checks it and adds it to `session.toml`. `--power-reserve` records until the watch stops. `--stop-file PATH` ends it early once that file appears, as Stop does in the app. | A positions test from a script, or with no screen. |
 
+**A motorised stand** (chapter 3c)
+
+| Command | What it does | When you'd use it |
+| --- | --- | --- |
+| `stand list` | Lists the stand controllers plugged in. Opens none. | To find the name for `--controller`. |
+| `stand read` | Each servo's count, voltage, temperature and faults, and its angle once the stand is set up. `--every 500 --for 60` reads every 500 ms for 60 s. | When a stand misbehaves, or to log it. |
+| `stand move "6 down"` | Turns a stand already set up to a position, or to `--tilt` and `--rotation` angles. | To turn the watch from a script. |
+| `stand jog --id 1 5` | Turns one servo by degrees; a minus sign goes the other way. At most 15° at a time on a stand not yet set up. | To move a stand not yet set up, or bring one back between its limits. |
+| `stand wiggle --id 2` | Turns one servo 5° and back. | To see which stand or servo it is. |
+| `stand release` | Switches the servos' torque off. | After a command was interrupted. |
+| `stand set-bus-id 1 2` | Gives the servo on ID 1 the ID 2, kept through power off. | Once, when building a stand ([chapter 3d](03d-diy-reference-stand.md)): new servos all come as ID 1, so connect them one at a time. |
+
+Only `move`, `jog` and `wiggle` move anything, and each ends with the
+torque off. On a stand set up, `move` refuses a target past a limit before
+anything turns; `jog` turns as far as the limit and stops there.
+
 **Watches, calibres and the rest**
 
 | Command | What it does | When you'd use it |
@@ -53,6 +69,7 @@ gives one command's options. `timegrapher --version` gives the version.
 | `watches list`, `watches show NAME` | The watches in the app's Watches folder, and each one's takes with the folder to pass to `session`, `long` or `series`. It only reads. | To find a take's folder. |
 | `watches new`, `edit`, `add-take`, `move-take`, `note`, `keep-analysis-only`, `delete-take`, `add-photos`, `delete-photo` | What the Watches view does: add or edit a watch, add a take folder to a watch, move one, write a note on one, keep its analysis only, delete one, add or delete photos. Close the app first; adding a take works while it is open. | To file takes from another program, such as a shop's records, or from a script. |
 | `calibres` | The calibre table, with what the app added (chapter 24). `--search "dd 3235"` finds one; a name prints its entry. | To check a calibre's beat rate, lift angle and wheels. |
+| `train` | Works out how long each wheel takes to turn from its teeth and pinion leaves, such as `--bph 28800 --escape 15/8 --fourth 80/8`. `--calibre` starts from the table's counts. Nothing is saved. | To check a count, or a movement the table lacks (chapter 24). |
 | `report` | Makes a zip to attach to an issue (chapter 27). | When something looks wrong. |
 | `excerpt RECORDING --out FILE.flac` | Writes a stretch of a recording or take (`--from`, `--to`, in seconds) as one FLAC file, its samples untouched, and never over a file already there. `--json` gives its size and SHA-256. | To keep the sound of a test beside its readings, in another program. |
 | `update` | Asks GitHub whether a newer release is out. Nothing is downloaded. | To check by hand. |
@@ -63,7 +80,7 @@ gives one command's options. `timegrapher --version` gives the version.
 
 | Option | What it does |
 | --- | --- |
-| `--calibre "Dandong 3235"` | Takes the beat rate, lift angle and wheels from the calibre table. An unknown name lists the known ones. |
+| `--calibre "Dandong 3235"` | Takes the beat rate, lift angle and wheels from the calibre table. For a name it doesn't know, `timegrapher calibres --search` finds the table's. |
 | `--bph 28800` | The beat rate. Left out, a file in a take uses the take's; otherwise `analyze` takes the calibre's, and else it is found from the beats. |
 | `--lift 52` | The lift angle in degrees. Left out, a file in a take uses the take's; otherwise the calibre's, else 52. The amplitude depends on it (M4). |
 | `--device NAME` | Corrects the rate with the clock error stored for that input. |
@@ -78,7 +95,7 @@ $ timegrapher analyze take_part01-001.flac --calibre "Dandong 3235"
 Calibre      Dandong 3235: 28800 bph, lift 59°, unless a flag or the take's session file says otherwise
 Take         …/session.toml lists this file; `timegrapher session` reads it:
              Dial Up (DU) from 20 to 600 s: rate -0.7 ± 0.5 s/d, amplitude 282 ± 2°, beat error 0.24 ± 0.05 ms
-Whole file   read alone, with no settling, at the take's beat rate and lift angle:
+Whole file   read alone, with no settling:
 Duration     600.0 s at 48000 Hz
 Beat rate    28800 bph, 4711 beats found (98.1% of those expected)
 Rate         -0.7 ± 0.4 s/d, corrected for the sound card's clock (18.9 ppm slow, …); +0.9 s/d on the card's clock

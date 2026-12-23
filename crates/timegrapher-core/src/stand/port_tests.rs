@@ -63,9 +63,15 @@ fn one_board_listed_twice_is_one_controller_on_its_cu_port() {
         ["/dev/tty.usbmodem5A7B", "/dev/cu.usbmodem5A7B"],
         ["/dev/cu.usbmodem5A7B", "/dev/tty.usbmodem5A7B"],
     ] {
-        let found = usb_controllers(order.iter().map(|p| usb(p, Some("5A7B"))).collect());
-        assert_eq!(found.len(), 1, "{order:?}");
-        assert_eq!(found[0].port, "/dev/cu.usbmodem5A7B", "{order:?}");
+        // With a serial number and with none (#3631).
+        for serial in [Some("5A7B"), None] {
+            let found = usb_controllers(order.iter().map(|p| usb(p, serial)).collect());
+            assert_eq!(found.len(), 1, "{order:?} {serial:?}");
+            assert_eq!(
+                found[0].port, "/dev/cu.usbmodem5A7B",
+                "{order:?} {serial:?}"
+            );
+        }
     }
     // Two boards with no serial number are two controllers.
     let two = usb_controllers(vec![usb("/dev/ttyUSB0", None), usb("/dev/ttyUSB1", None)]);
@@ -108,13 +114,13 @@ fn a_simulated_controller_not_asked_for_does_not_open() {
 #[test]
 fn a_simulated_stand_keeps_where_it_was_moved_between_openings() {
     // Number 6 is this test's alone.
-    let mut first = Bus::new(sim_stream(6));
+    let mut first = Bus::new(sim_stream(6, false));
     assert_eq!(first.present_position(SIM_ROTATION_ID).unwrap().value, 2048);
     assert!(first.ping(SIM_TILT_ID).unwrap().is_some());
     first.set_torque(SIM_ROTATION_ID, Torque::On).unwrap();
     first.set_goal_position(SIM_ROTATION_ID, 1500).unwrap();
     drop(first);
-    let mut second = Bus::new(sim_stream(6));
+    let mut second = Bus::new(sim_stream(6, false));
     assert_eq!(
         second.present_position(SIM_ROTATION_ID).unwrap().value,
         1500
@@ -146,10 +152,66 @@ fn a_simulated_controller_opens_only_while_listed() {
         usb_ids: None,
     };
     // OTG_SIM_STAND=1 lists one: the second doesn't open.
-    assert!(open_with(&sim(1), 1).is_ok());
-    assert!(matches!(open_with(&sim(2), 1), Err(PortError::NoSim(2))));
-    assert!(open_with(&sim(2), 2).is_ok());
-    assert!(matches!(open_with(&sim(1), 0), Err(PortError::NoSim(1))));
+    assert!(open_with(&sim(1), 1, false).is_ok());
+    assert!(matches!(
+        open_with(&sim(2), 1, false),
+        Err(PortError::NoSim(2))
+    ));
+    assert!(open_with(&sim(2), 2, false).is_ok());
+    assert!(matches!(
+        open_with(&sim(1), 0, false),
+        Err(PortError::NoSim(1))
+    ));
+}
+
+/// `OTG_SIM_STAND_PACED` does nothing to a real stand (#3510): over a
+/// serial port, a servo's reply sent at once is read as it came, and the
+/// same bytes go out, with it set or not. On Linux only: a macOS
+/// pseudo-terminal refuses the bus's speed.
+#[cfg(target_os = "linux")]
+#[test]
+fn pacing_leaves_a_real_controller_alone() {
+    use serialport::{SerialPort, TTYPort};
+    use std::io::{Read, Write};
+    let asked = |paced| {
+        let (mut servo, computer) = TTYPort::pair().unwrap();
+        servo.set_timeout(REPLY_TIMEOUT).unwrap();
+        let port = ControllerInfo {
+            port: computer.name().unwrap(),
+            key: ControllerKey::Serial("5A7B012345".to_string()),
+            product: None,
+            usb_ids: None,
+        };
+        drop(computer);
+        // Even with a simulated controller listed too.
+        let mut stream = open_with(&port, 1, paced).unwrap();
+        stream.write_all(&[0xFF, 0xFF, 1, 2, 1, 0xFB]).unwrap();
+        let mut sent = [0; 6];
+        servo.read_exact(&mut sent).unwrap();
+        servo.write_all(&[0xFF, 0xFF, 1, 2, 0, 0xFC]).unwrap();
+        let mut reply = [0; 6];
+        stream.read_exact(&mut reply).unwrap();
+        (sent, reply)
+    };
+    let as_it_came = ([0xFF, 0xFF, 1, 2, 1, 0xFB], [0xFF, 0xFF, 1, 2, 0, 0xFC]);
+    assert_eq!(asked(true), as_it_came);
+    assert_eq!(asked(false), as_it_came);
+}
+
+/// On every system, a real stand is opened at its own port, never as a
+/// paced simulated one: with no such port it doesn't open, paced or not.
+#[test]
+fn a_real_controller_is_never_a_paced_one() {
+    let port = ControllerInfo {
+        port: "/no-such-port".to_string(),
+        key: ControllerKey::Serial("5A7B012345".to_string()),
+        product: None,
+        usb_ids: None,
+    };
+    for paced in [true, false] {
+        let opened = open_with(&port, 1, paced);
+        assert!(matches!(opened, Err(PortError::Open { .. })), "{paced}");
+    }
 }
 
 #[test]

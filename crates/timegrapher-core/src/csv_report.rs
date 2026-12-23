@@ -159,29 +159,26 @@ pub fn positions_listed(
         sep,
     );
     out.push('\n');
-    out += &line(
-        &[
-            "Vertical less horizontal rate (s/d)".into(),
-            num(ix.dvh_rate, base_digits::RATE),
-        ],
-        sep,
-    );
-    out += &line(
-        &[
-            "Vertical less horizontal amplitude (°)".into(),
-            num(ix.dvh_amplitude, base_digits::AMPLITUDE),
-        ],
-        sep,
-    );
+    let dvh = [
+        ("rate (s/d)", ix.dvh_rate, base_digits::RATE),
+        ("amplitude (°)", ix.dvh_amplitude, base_digits::AMPLITUDE),
+    ];
+    for (of, v, digits) in dvh.into_iter().filter(|_| pf.six) {
+        out += &line(
+            &[format!("Vertical less horizontal {of}"), num(v, digits)],
+            sep,
+        );
+    }
     let notes = ix.beat_error_max_sentence(h.names).into_iter().chain(
         readings
             .iter()
             .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement)),
     );
-    for n in notes.chain(ix.beat_error_note(label)) {
+    let run = crate::take::run_note(readings).map(String::from);
+    for n in notes.chain(ix.beat_error_note(label)).chain(run) {
         out += &line(&[n], sep);
     }
-    if let Some(c) = earlier.and_then(|e| comparison(e, figures, h.names, sep)) {
+    if let Some(c) = earlier.and_then(|e| comparison(e, (figures, list), h.names, sep)) {
         out.push('\n');
         out += &c;
     }
@@ -204,10 +201,14 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
     }
+    if let Some(n) = crate::take::run_note(readings) {
+        out += &line(&[n.into()], sep);
+    }
     out
 }
 
-/// The table's head, a row for each position and the Average row.
+/// The table's head, a row for each position and the Average row, which
+/// comes with the second position read ([`session::has_mean`], #1959).
 fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> String {
     let mut out = line(
         &[
@@ -223,10 +224,12 @@ fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> Str
         .map(String::from),
         sep,
     );
-    // From Average only once there is an average (#1959).
     let averaged = session::has_mean(ix.positions.iter().map(|v| v.rate_s_per_day));
     for v in &ix.positions {
         out += &line(&row(v, ix.x.filter(|_| averaged), name), sep);
+    }
+    if !averaged {
+        return out;
     }
     let blank = String::new;
     out += &line(
@@ -279,10 +282,12 @@ pub fn se_cell(figure: Option<f64>, se: Option<f64>, digits: usize) -> String {
 /// The 24 hour half set against the full-wind test (core
 /// [`session::comparison`]): a head, each position's rate and amplitude
 /// at full wind and now and the change, then Im, Ie and any note on the
-/// amplitudes. None when the two share no position.
+/// amplitudes. Im and Ie only where the later test's `list` holds the six
+/// ([`crate::stop::table::holds_the_six`]). None when the two share no
+/// position.
 pub fn comparison(
     e: Earlier,
-    later: &[SourcedFigures],
+    (later, list): (&[SourcedFigures], &[Position]),
     names: crate::position_names::PositionNames,
     sep: char,
 ) -> Option<String> {
@@ -312,21 +317,12 @@ pub fn comparison(
         }
         out += &line(&cells, sep);
     }
-    out.push('\n');
-    out += &line(
-        &[
-            format!("{}, s/d", session::IM_NAME),
-            num(c.im, base_digits::RATE),
-        ],
-        sep,
-    );
-    out += &line(
-        &[
-            format!("{}, s/d", session::IE_NAME),
-            num(c.ie, base_digits::RATE),
-        ],
-        sep,
-    );
+    if crate::stop::table::holds_the_six(list) {
+        out.push('\n');
+        for (name, v) in [(session::IM_NAME, c.im), (session::IE_NAME, c.ie)] {
+            out += &line(&[format!("{name}, s/d"), num(v, base_digits::RATE)], sep);
+        }
+    }
     if let Some(n) = c.amplitude_note(e.hours) {
         out += &line(&[n], sep);
     }

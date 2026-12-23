@@ -7,7 +7,10 @@
 //! [`crate::amplitude`], so the marks are exactly the ones behind the
 //! numbers on screen.
 
-use crate::amplitude::{edges_guided, later_sound, side_deg, AmplitudeConfig, UnlockWindow};
+use crate::amplitude::{
+    edges_guided, later_sound, side_deg, sides_agree, AmplitudeConfig, UnlockWindow,
+    SIDES_UNLOCK_AGREE_SHARE,
+};
 use crate::beats::{Beat, POST_S, TEMPLATE_TRIM};
 use crate::dsp::envelope;
 use crate::shape::{self, ShapeConfig};
@@ -112,6 +115,19 @@ impl TickProfile {
         side_deg(ms / 1000.0, osc_period_s, lift_deg)
     }
 
+    /// This profile with no unlock, so no amplitude at any lift (#3376)
+    /// and no sounds 1 and 2, which are found from it (#3379); its curve
+    /// and its drop's sound 3 stay.
+    fn without_unlock(self) -> Self {
+        Self {
+            unlock_ms: None,
+            amplitude_deg: None,
+            sound1_ms: None,
+            sound2_ms: None,
+            ..self
+        }
+    }
+
     /// The profile's amplitude, read at `from_lift`, at `to_lift`: one it
     /// has scaled by the lifts' ratio, as amplitude is in proportion to
     /// the lift, at whatever period it was read; one it lacks read from
@@ -163,10 +179,44 @@ pub fn profiles_from_audio(
     let env = envelope(x, fs, &cfg.envelope);
     let to = x.len() as f64 / fs;
     let [a, b] = guides;
-    [(Side::A, a), (Side::B, b)].map(|(side, guide)| {
+    let sides = [(Side::A, a), (Side::B, b)].map(|(side, guide)| {
         let snips = side_snippets(&env, fs, beats, side, (0.0, to), w);
         from_snippets(&snips, fs, side, osc_period_s, &cfg.amplitude, guide, w)
-    })
+    });
+    sides_alike(sides, guides, &cfg.amplitude)
+}
+
+/// Both sides' profiles of one stretch of sound, with a side read on the
+/// wrong sound withheld (Norm 262's ruling on #3395). A Swiss lever's
+/// balance crosses the lift at one amplitude each way, so the two sides'
+/// unlock-to-drop times are much alike, but a healthy watch's can differ by
+/// more than [`SIDES_UNLOCK_AGREE_SHARE`] of their mean (up to 1.3 times,
+/// #2486). Its guides (`guides`: where Tick's and Tock's unlock sat, ms from
+/// the beat time) differ in the same way. So where the sides lie further
+/// apart than that share, the one farther from its guide has no unlock
+/// ([`TickProfile::without_unlock`]) only if it lies further than that from
+/// its own guide's time too. Without a guide for each side both stay.
+pub(crate) fn sides_alike(
+    mut sides: [Option<TickProfile>; 2],
+    guides: [Option<f64>; 2],
+    cfg: &AmplitudeConfig,
+) -> [Option<TickProfile>; 2] {
+    // The unlock-to-drop time, as read and as the guide has it.
+    let read = |k: usize| {
+        let p = sides[k].as_ref()?;
+        let drop = p.drop_ms?;
+        Some((drop - p.unlock_ms?, drop - guides[k]?))
+    };
+    let (Some(e), Some(o)) = (read(0), read(1)) else {
+        return sides;
+    };
+    let agree = |a: f64, b: f64| sides_agree(a, b, 1.0, SIDES_UNLOCK_AGREE_SHARE);
+    let off = |(read, guide): (f64, f64)| (read - guide).abs();
+    let (k, far) = if off(o) > off(e) { (1, o) } else { (0, e) };
+    if cfg.escapement.is_swiss_lever() && !agree(e.0, o.0) && !agree(far.0, far.1) {
+        sides[k] = sides[k].take().map(TickProfile::without_unlock);
+    }
+    sides
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -296,7 +346,8 @@ pub fn from_snippets(
 /// amplitude when it is plausible, sounds 1 to 3 ([`shape::measure`] on
 /// those same edges), and the noise floor (the median of the first 3 ms).
 /// A sound 1 later than the guide by the amplitude windows' margin is a
-/// later sound ([`later_sound`]): no unlock, so no amplitude, as a window
+/// later sound ([`later_sound`]), and one whose rise was not seen
+/// ([`crate::amplitude::Edges::unlock_seen`], #1704) has no edge: no unlock, so no amplitude, as a window
 /// withholds that side (#3376), and no sounds 1 and 2, which are found
 /// from it (#3379); the drop's sound 3 stays. The one way every profile
 /// is marked.
@@ -314,7 +365,9 @@ fn mark(
     let sh = e.and_then(|e| shape::measure(curve, fs, origin, &ShapeConfig::default(), e));
     let from_unlock = |t: Option<f64>| -> Option<f64> { Some(sh.as_ref()?.unlock_at_ms + t?) };
     let late = |u: f64| guide.is_some_and(|g| later_sound(u / fs, g / fs));
-    p.unlock_ms = e.map(|e| e.unlock).filter(|&u| !late(u)).map(to_ms);
+    p.unlock_ms = e
+        .filter(|e| e.unlock_seen && !late(e.unlock))
+        .map(|e| to_ms(e.unlock));
     p.drop_ms = e.map(|e| to_ms(e.drop));
     p.peak_ms = e.map(|e| to_ms(e.peak as f64));
     p.drop_not_apart = e.is_some_and(|e| e.not_apart);
@@ -1001,8 +1054,8 @@ mod tests {
     /// at 36 to 38 s (tock) and 68 to 70 s (tick) read their unlock on an
     /// early bump at about -13 ms and withheld the side; over the next
     /// 2 s the guide is the neighbours' (about -8.7 ms), and the profile
-    /// cut as the app cuts it has an Unlock and, but for one end, a
-    /// sound 1.
+    /// cut as the app cuts it has an Unlock and a sound 1, but for one
+    /// end.
     #[test]
     fn a_guide_comes_only_from_a_window_that_read_the_side() {
         use crate::live::{LiveAnalyzer, LiveConfig};
@@ -1042,16 +1095,171 @@ mod tests {
                     .find(|p| p.side == side)
                     .expect("a profile");
                 let at = format!("{end} s {side:?}: unlock {:?}", p.unlock_ms);
-                assert!(p.unlock_ms.is_some(), "{at}");
                 // At 71.0 s the tick's own edge, guided right, still lands
-                // on the bump (about -12 ms): an Unlock, but no sound 1
-                // found from it (#3379); #3395's fix drops this exception.
+                // on the bump (about -12 ms), so it has none (#3395).
                 // Every other end has both.
-                if (end, k) != (71.0, 0) {
-                    assert!(p.sound1_ms.is_some(), "{at}");
-                }
+                let read = (end, k) != (71.0, 0);
+                assert_eq!(p.unlock_ms.is_some(), read, "{at}");
+                assert_eq!(p.sound1_ms.is_some(), read, "{at}");
             }
         }
+    }
+
+    /// Whether both sides of `ps` show an Unlock to Drop, and, where the
+    /// two lie further apart than the share, that the one farther from its
+    /// guide lies within the share of its guide's (Norm 262 on #3717).
+    fn both_show(ps: &[Option<TickProfile>; 2], guides: [Option<f64>; 2], at: &str) -> bool {
+        let read = |k: usize| {
+            let p = ps[k].as_ref()?;
+            let drop = p.drop_ms?;
+            Some((drop - p.unlock_ms?, drop - guides[k]?))
+        };
+        let (Some(e), Some(o)) = (read(0), read(1)) else {
+            return false;
+        };
+        let agree = |(a, b)| sides_agree(a, b, 1.0, SIDES_UNLOCK_AGREE_SHARE);
+        let far = [e, o]
+            .into_iter()
+            .max_by(|a, b| (a.0 - a.1).abs().total_cmp(&(b.0 - b.1).abs()));
+        let far = far.expect("two sides");
+        assert!(agree((e.0, o.0)) || agree(far), "{e:?} and {o:?} ms {at}");
+        true
+    }
+
+    /// Norm 262's ruling on #3395: a profile never shows a side whose
+    /// Unlock to Drop is off both the other side's and its own guide's. The
+    /// guide clip, opened, cut as the app cuts it every 0.25 s from 45 to
+    /// 79.75 s. At 71.0 s the tick's edge lands on a bump 3.6 ms before its
+    /// guide: it has no Unlock, and with it no sounds 1 and 2 and no
+    /// amplitude at any lift, but keeps its Drop; the tock keeps all. At
+    /// 53.75 s it is the tock's guide that is off, and both stay.
+    #[test]
+    fn a_profiles_sides_unlock_alike_or_one_has_no_unlock() {
+        use crate::live::{LiveAnalyzer, LiveConfig};
+        let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+        let audio = crate::audio::load(&clip).expect("the guide clip");
+        let fs = audio.sample_rate as f64;
+        let log = crate::stream::analyze_samples(
+            &audio.samples,
+            audio.sample_rate,
+            &crate::stream::StreamConfig::default(),
+        );
+        let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+        let period = 7200.0 / live.bph().expect("a rate") as f64;
+        let mut both = 0;
+        for k in 0..140 {
+            let end = 45.0 + 0.25 * f64::from(k);
+            let from = end - live.config().profile_s;
+            let (a0, a1) = (from - 0.05, end + 0.05);
+            let beats: Vec<Beat> = (live.beats().iter())
+                .filter(|b| b.time >= from && b.time < end)
+                .map(|b| Beat {
+                    time: b.time - a0,
+                    ..*b
+                })
+                .collect();
+            let x = &audio.samples[(a0 * fs) as usize..(a1 * fs) as usize];
+            let guides = live.profile_guides_at(end);
+            let win = live.profile_window_at(end, period / 2.0);
+            let cfg = &live.config().analysis;
+            let ps = profiles_from_audio(x, fs, &beats, period, cfg, (guides, win));
+            let [Some(a), Some(b)] = &ps else {
+                panic!("a side with no profile at {end} s");
+            };
+            both += usize::from(both_show(&ps, guides, &format!("at {end} s")));
+            if end == 53.75 {
+                assert!(a.unlock_ms.is_some() && b.unlock_ms.is_some());
+            }
+            if end == 71.0 {
+                let marks = [a.unlock_ms, a.sound1_ms, a.sound2_ms, a.amplitude_deg];
+                assert_eq!(marks, [None; 4], "the tick");
+                assert_eq!(a.at_lift(period, cfg.amplitude.lift_deg, 60.0), None);
+                assert!(a.drop_ms.is_some() && a.sound3_ms.is_some(), "its drop");
+                let u = b.unlock_ms.expect("the tock's unlock");
+                assert!((-9.3..=-8.8).contains(&u), "{u}");
+                assert!(b.sound1_ms.is_some() && b.amplitude_deg.is_some());
+            }
+        }
+        // Nor is it withheld far and wide: most ends keep both.
+        assert!(both >= 100, "{both} of 140 with both");
+    }
+
+    /// Nor does the profile heard live, the same clip fed as the app feeds
+    /// it (Vernon 412 on #3717).
+    #[test]
+    fn a_live_profiles_sides_unlock_alike_too() {
+        use crate::live::{LiveAnalyzer, LiveConfig};
+        let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+        let audio = crate::audio::load(&clip).expect("the guide clip");
+        let mut live = LiveAnalyzer::new(audio.sample_rate, LiveConfig::default());
+        let mut both = 0;
+        for (n, block) in (audio.samples.chunks(audio.sample_rate as usize / 10)).enumerate() {
+            live.push(block);
+            let guides = live.profile_guides_at(f64::INFINITY);
+            let at = format!("after block {n}");
+            both += usize::from(both_show(live.tick_profiles(), guides, &at));
+        }
+        assert!(both >= 400, "{both} reads with both");
+    }
+
+    /// Which side goes, and when neither does ([`sides_alike`]): the one
+    /// farther from its own guide, whichever that is; none where the two
+    /// lie within the share, or that one within it of its guide's, where a side has no guide to be judged by,
+    /// or on a co-axial, whose sides end on different events.
+    #[test]
+    fn the_side_farther_from_its_guide_has_no_unlock() {
+        let side = |side: Side, unlock: f64| TickProfile {
+            side,
+            beats: 10,
+            t0_ms: -20.0,
+            step_ms: 0.1,
+            median: Vec::new(),
+            p10: Vec::new(),
+            p90: Vec::new(),
+            floor: 0.0,
+            unlock_ms: Some(unlock),
+            drop_ms: Some(-0.6),
+            peak_ms: None,
+            amplitude_deg: Some(250.0),
+            sound1_ms: Some(unlock),
+            sound2_ms: Some(-6.0),
+            sound3_ms: Some(0.0),
+            drop_not_apart: false,
+        };
+        let lever = AmplitudeConfig::default();
+        let coaxial = AmplitudeConfig {
+            escapement: crate::escapement::Escapement::CoAxial,
+            ..lever
+        };
+        let kept = |unlocks: [f64; 2], guides: [Option<f64>; 2], cfg: &AmplitudeConfig| {
+            let sides = [
+                Some(side(Side::A, unlocks[0])),
+                Some(side(Side::B, unlocks[1])),
+            ];
+            sides_alike(sides, guides, cfg).map(|p| {
+                let p = p.expect("a profile");
+                assert_eq!(p.unlock_ms.is_some(), p.amplitude_deg.is_some());
+                assert_eq!(p.unlock_ms.is_some(), p.sound1_ms.is_some());
+                assert_eq!(p.unlock_ms.is_some(), p.sound2_ms.is_some());
+                assert!(p.drop_ms.is_some() && p.sound3_ms.is_some());
+                p.unlock_ms.is_some()
+            })
+        };
+        let guides = [Some(-8.4), Some(-8.8)];
+        assert_eq!(kept([-12.0, -9.1], guides, &lever), [false, true]);
+        assert_eq!(kept([-8.5, -12.0], guides, &lever), [true, false]);
+        // The shorter one, when it is the one off its guide.
+        assert_eq!(kept([-8.5, -6.5], guides, &lever), [true, false]);
+        assert_eq!(kept([-8.5, -9.1], guides, &lever), [true, true]);
+        // A healthy watch whose sides differ, as its guides do.
+        let unequal = [Some(-9.9), Some(-8.1)];
+        assert_eq!(kept([-10.0, -8.0], unequal, &lever), [true, true]);
+        for no in [[None, None], [Some(-8.4), None], [None, Some(-8.8)]] {
+            assert_eq!(kept([-12.0, -9.1], no, &lever), [true, true]);
+        }
+        assert_eq!(kept([-12.0, -9.1], guides, &coaxial), [true, true]);
     }
 
     /// A profile's amplitude passes the gate a window's side does

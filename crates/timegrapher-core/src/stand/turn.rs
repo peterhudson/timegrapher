@@ -38,8 +38,7 @@
 //! turn with both servos' torque off, names the servo, where it is and
 //! where it was sent, and leaves no stop reached for a reading.
 //!
-//! What this doesn't do yet: a stand taught position by position (#3030
-//! variant B, S8) has no [`Stand`]; S8 gives it a turn. Whether a move
+//! What this doesn't do yet: whether a move
 //! shows in a neighbouring station's sound is pre-build check 2 (#3030):
 //! if it does, the neighbours' rule joins here.
 
@@ -58,23 +57,32 @@ use super::geometry::{
     Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
 };
+use super::live::Live;
 use super::port;
 use super::setup::{angle_words, Pose};
 use super::store::{StandId, StandStore};
 
-/// Why a stand can't turn the watch before Set Up is done.
-const NOT_SET_UP: &str =
-    "the stand isn't set up yet: Set Up gives both its servos their zeros and limits";
+/// Why a stand can't turn the watch before Set Up is done: never done, or
+/// closed with Match still to do after new Which Motor answers (#3563).
+const NOT_SET_UP: &str = "the stand isn't set up yet: Set Up was never done, or was closed \
+     before Match. Open Set Up and finish Match";
 
 /// Why a stand turns nothing before the person has said it matches its
 /// drawing ([`Turner::confirm`]).
 const NOT_CONFIRMED: &str = "nobody has said the stand matches its drawing since the app \
      started or last lost track of it";
 
+/// How near 6 Down, and level, a stand that may have been turned past its
+/// seam must stand to be asked about, degrees: there its lead is plainly
+/// free or wound a whole turn round it, and nowhere else (Norm 262 on
+/// #3659).
+const ASK_DEG: f64 = 45.0;
+
 /// The stands the person has said match their drawing, while the app
 /// keeps track of them (plan #3198 step 3, #3184): one confirmation
 /// carries across tests and plans until the app restarts, a stand's
-/// controller isn't found, a reply is lost or a move doesn't arrive.
+/// controller isn't found, a reply is lost, a move doesn't arrive or it may
+/// have been turned past its seam by hand.
 static CONFIRMED: Mutex<Vec<StandId>> = Mutex::new(Vec::new());
 
 fn confirmed_stands() -> MutexGuard<'static, Vec<StandId>> {
@@ -100,31 +108,9 @@ pub(crate) fn forget(id: &StandId) {
     confirmed_stands().retain(|c| c != id);
 }
 
-/// Why a stand set up by Teach, position by position, can't turn the
-/// watch: a test doesn't turn to taught positions yet (guide chapter 3c;
-/// Walter 199 on #3107).
-const TAUGHT: &str = "a taught stand doesn't turn the watch in a test yet";
-
-/// Why a stand kept in the stands' settings can't turn the watch in a
-/// test ([`Turner::unready`]), as [`Turner::open`] refuses it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unready {
-    /// Set Up hasn't given both servos their zeros and limits.
-    NotSetUp,
-    /// Set up by Teach, position by position: a test doesn't turn to
-    /// taught positions yet.
-    Taught,
-}
-
-impl Unready {
-    /// The refusal's words, as a test begun on the stand gives them.
-    fn why(self) -> &'static str {
-        match self {
-            Unready::NotSetUp => NOT_SET_UP,
-            Unready::Taught => TAUGHT,
-        }
-    }
-}
+/// How often the app reads that a stand still rests where it was turned,
+/// while its bench listens ([`Turner::still_at`], #3658).
+pub const REST_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How far a servo may move while a reading is taken before the reading
 /// is flagged, degrees: #3030's "if either moved more than 1°".
@@ -150,6 +136,9 @@ pub(crate) enum Check {
     /// As a reading starts, more than [`REST_DEG`] from the stop's
     /// planned angle.
     Reading,
+    /// As a cycled run's visit starts or ends, the same (Norm 262 on
+    /// #3415).
+    Visit,
 }
 
 /// Why the stand didn't turn the watch, or a reading couldn't be read
@@ -308,6 +297,9 @@ fn missed_words(miss: &Miss) -> String {
             Check::Reading => {
                 format!("not at {goal} where this position holds it, so no reading starts")
             }
+            Check::Visit => {
+                format!("not at {goal} where this position holds it, so the visit is left out")
+            }
         };
         return format!(
             "the stand's {servo} servo is outside its limits, {then}. Jog it back between its \
@@ -316,8 +308,8 @@ fn missed_words(miss: &Miss) -> String {
     };
     match miss.check {
         Check::Held => format!(
-            "the stand's {servo} servo stopped at {at}, not at {goal} where it was sent: it \
-             didn't get there, so the stand stopped with its torque off"
+            "the stand's {servo} servo stopped at {at}, short of {goal}: something may be in \
+             its way. The stand stopped with its torque off"
         ),
         Check::Rest => format!(
             "the stand's {servo} servo came to rest at {at}, more than {REST_DEG:.0}° from \
@@ -330,6 +322,10 @@ fn missed_words(miss: &Miss) -> String {
         Check::Reading => format!(
             "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
              this position holds it, so no reading starts"
+        ),
+        Check::Visit => format!(
+            "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
+             this position holds it, so the visit is left out"
         ),
     }
 }
@@ -421,7 +417,18 @@ pub struct Turner {
     /// The stand, once opened by [`Turner::open`]: it turns only once
     /// confirmed ([`Turner::confirm`]). None in core's own tests.
     id: Option<StandId>,
+    /// Told what both servos read as it turns (the Stand pane, #3510).
+    live: Option<Live>,
+    /// Whether the last turn or visit's read found a servo off its goal
+    /// ([`Turner::moved`]).
+    slipped: bool,
+    /// How many such slips since a visit last held.
+    slips: u32,
 }
+
+/// How many slips in a row an unattended run carries on after: a second
+/// means something is wrong with the stand, not one knock (#3415).
+const SLIPS_CARRIED: u32 = 1;
 
 impl Turner {
     /// The stand `stand` on `bench`, its tilt servo on bus ID `tilt_id`
@@ -436,13 +443,24 @@ impl Turner {
             reading: None,
             names: PositionNames::default(),
             id: None,
+            live: None,
+            slipped: false,
+            slips: 0,
         }
+    }
+
+    /// From now on, tell `live` what both servos read as the stand turns:
+    /// read whole once, before its next turn moves anything, then at each
+    /// check the turn makes.
+    pub fn tell(&mut self, live: Live) {
+        self.live = Some(live);
     }
 
     /// Open the controller of stand `id`, wherever it is plugged in now,
     /// for a test: a move stops part way, its torque off, once `stop` is
-    /// set. Moves nothing. Refused when the stand isn't connected, its
-    /// settings can't be read, or Set Up hasn't given both servos their
+    /// set. Moves nothing, and lets both servos go
+    /// ([`Controller::let_go`]). Refused when the stand isn't connected,
+    /// its settings can't be read, or Set Up hasn't given both servos their
     /// zeros and limits. A refusal names positions in `names`.
     pub fn open(
         id: &StandId,
@@ -466,15 +484,19 @@ impl Turner {
         let info = (infos.iter())
             .find(|i| i.has(&id.controller))
             .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
+        let mut bench = Bench::open(Some(&info.port))?;
+        // Before anything can refuse (#3655).
+        (bench.controller().let_go(&id.bus_ids)).map_err(|e| e.to_string())?;
         let (_, store, unreadable) = load_store();
         let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;
-        let mut bench = Bench::open(Some(&info.port))?;
         bench.controller().stop_on(Some(stop));
-        Ok(Turner {
+        let mut t = Turner {
             names,
             id: Some(id.clone()),
             ..Turner::new(bench, stand, tilt, rotation)
-        })
+        };
+        let _ = t.pose();
+        Ok(t)
     }
 
     /// The Stand pane's Details of this stand ([`super::bench::Details`]),
@@ -494,15 +516,25 @@ impl Turner {
     /// The person has said the stand matches its drawing at
     /// [`Turner::pose`], its two manual joints locked and its lead
     /// running free: it turns from now until the app loses track of it.
+    /// Read first: one that can't be asked about there, turned past its
+    /// seam since it was drawn among them, isn't confirmed.
     pub fn confirm(&mut self) {
+        if self.asked_at().is_err() {
+            return;
+        }
+        let ids = [self.tilt_id, self.rotation_id];
         if let Some(id) = &self.id {
             confirm(id);
         }
+        self.bench.controller().forget_known(&ids);
     }
 
     /// Where both servos read now, to draw the stand there and ask.
+    /// The app loses track of the stand where one may have been turned by
+    /// hand past its encoder's seam, so it asks before it turns it, and
+    /// only once it stands at 6 Down ([`ASK_DEG`], #3659).
     pub fn pose(&mut self) -> Result<Pose, String> {
-        let read = (self.angle(Role::Tilt)).and_then(|t| Ok((t, self.angle(Role::Rotation)?)));
+        let read = self.asked_at();
         match read {
             Ok((tilt_deg, rotation_deg)) => Ok(Pose {
                 tilt_deg,
@@ -510,6 +542,18 @@ impl Turner {
             }),
             Err(e) => Err(self.lost(e).to_string()),
         }
+    }
+
+    /// [`Turner::pose`]'s two angles, tilt first.
+    fn asked_at(&mut self) -> Result<(f64, f64), TurnError> {
+        let read = [self.angle(Role::Tilt), self.angle(Role::Rotation)];
+        let past = (self.bench.controller()).past(&[self.tilt_id, self.rotation_id]);
+        let near = |d: &f64| d.abs() <= ASK_DEG;
+        if past && !read.iter().all(|r| r.as_ref().is_ok_and(near)) {
+            return Err(ControlError::PastSeam.into());
+        }
+        let [tilt, rotation] = read;
+        Ok((tilt?, rotation?))
     }
 
     /// `e`, the app's track of the stand lost with it if it loses it.
@@ -542,12 +586,23 @@ impl Turner {
         placed_pose(&stand, stop)
     }
 
-    /// Why stand `id` can't turn the watch in a test, read from the
-    /// stands' settings without opening its controller, by the check
-    /// [`Turner::open`] makes: none once Set Up has matched it to the
-    /// reference design. Start Plan is greyed by it (#3107). None too
-    /// when the settings can't be read: the test's own refusal says so.
-    pub fn unready(id: &StandId) -> Option<Unready> {
+    /// Whether stand `id`, held open by no one, still holds the watch at
+    /// `stop`: both servos read now, each within [`REST_DEG`] of the angles
+    /// that hold it there, as a cycled run's visit is read (#3658). Opens
+    /// its controller and closes it; moves nothing. Refused when the stand
+    /// can't be read, or its set-up has no angles for `stop`.
+    pub fn still_at(id: &StandId, stop: &Stop) -> Result<bool, String> {
+        let read = super::bench::details(id)?;
+        let planned = Turner::pose_at(id, stop).ok_or(NOT_SET_UP)?;
+        Ok(rests_at(read.pose(), planned))
+    }
+
+    /// Whether stand `id` can't turn the watch in a test, as Set Up isn't
+    /// done, read from the stands' settings without opening its controller,
+    /// by the check [`Turner::open`] makes. Start Plan is greyed by it
+    /// (#3107). False when the settings can't be read: the test's own
+    /// refusal says so.
+    pub fn unready(id: &StandId) -> bool {
         let (_, store, unreadable) = load_store();
         unready_in(&store, unreadable.is_some(), id)
     }
@@ -560,9 +615,37 @@ impl Turner {
         if !self.confirmed() {
             return Err(TurnError::NotConfirmed.to_string());
         }
-        (self.turn_to_stop(&stop.into()))
+        let turned = self.turn_to_stop(&stop.into());
+        self.slipped = matches!(turned, Err(TurnError::Missed(_)));
+        turned
             .map(|_| ())
             .map_err(|e| self.lost(e).in_names(names).to_string())
+    }
+
+    /// Whether the last turn or visit's read failed because a servo was found
+    /// off where it was sent, rather than one that couldn't be
+    /// driven or read.
+    pub fn moved(&self) -> bool {
+        self.slipped
+    }
+
+    /// Whether an unattended run carries on after the failure just given,
+    /// its stand turning on with nobody asked (the owner's pick on #3415,
+    /// which changes #3184 for these runs): only after a slip
+    /// ([`Turner::moved`]), the first since a visit held, with both
+    /// servos read inside their limits now. A slip isn't a lost angle, and
+    /// the next turn is checked on arrival as any is.
+    pub fn carries_on(&mut self) -> bool {
+        if !std::mem::take(&mut self.slipped) {
+            return false;
+        }
+        self.slips += 1;
+        if self.slips > SLIPS_CARRIED {
+            return false;
+        }
+        // The pose loses track of it again where it isn't to be turned.
+        self.id.iter().for_each(confirm);
+        self.pose().is_ok() && self.confirmed()
     }
 
     /// A reading starts ([`Turner::begin_reading`]). One that fails to
@@ -618,6 +701,12 @@ impl Turner {
             return Err(TurnError::Reading);
         }
         self.at = None;
+        // Tried again at the next turn if it fails: only the pane waits.
+        if let Some(live) = self.live.as_ref() {
+            if !self.bench.controller().followed() {
+                let _ = self.bench.follow([self.tilt_id, self.rotation_id], live);
+            }
+        }
         let turned = self.legs(stop);
         if turned.is_err() {
             let _ = self.bench.controller().release();
@@ -641,8 +730,8 @@ impl Turner {
     /// The moves to `stop`, made in order by [`ordered_move`]: the angles
     /// both servos read after, and the angles planned.
     fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
-        let tilt = self.bench.controller().read(self.tilt_id)?;
-        let rotation = self.bench.controller().read(self.rotation_id)?;
+        let tilt = self.bench.controller().read_known(self.tilt_id)?;
+        let rotation = self.bench.controller().read_known(self.rotation_id)?;
         // Both read inside, and the limits reach a named position, before
         // anything moves; [`ordered_move`] checks every stop the same way.
         if let Some(p) = stop.position() {
@@ -653,7 +742,7 @@ impl Turner {
             tilt: self.tilt_id,
             rotation: self.rotation_id,
         };
-        (self.bench.ordered_move(&self.stand, ids, to)).map_err(|e| match e {
+        let legs = (self.bench.ordered_move(&self.stand, ids, to)).map_err(|e| match e {
             Refused::Plan(role, e) => match (stop.position(), e) {
                 (Some(p), e) => TurnError::Stand(stand_error(e, role, p, self.stand.axis(role))),
                 (_, PlanError::Unreachable { deg }) => {
@@ -677,6 +766,7 @@ impl Turner {
             Refused::Control(e) => TurnError::Control(e),
             Refused::Missed(miss) => TurnError::Missed(miss),
         })?;
+        self.keep_loads(ids, &legs);
         let placed = |role: Role, deg: f64| self.stand.axis(role).limits().place(deg);
         // Every leg was planned to these, so the limits place them.
         let planned = Angles {
@@ -690,10 +780,41 @@ impl Turner {
         Ok((read, planned))
     }
 
+    /// Keep the heaviest load of each servo a finished turn's `legs` drove,
+    /// and the turn's line for the app's log (#3537).
+    fn keep_loads(&self, ids: Ids, legs: &[Leg]) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let driven = || legs.iter().filter(|l| l.driven);
+        let moves: Vec<String> = driven()
+            .map(|l| {
+                let axis = self.stand.axis(l.role);
+                let at = |raw| inside(axis, raw).map_or("?".into(), angle_words);
+                format!(
+                    "{} {} to {}, heaviest load {:.1}%",
+                    role_name(l.role),
+                    at(l.from_raw),
+                    at(l.to_raw),
+                    l.heaviest_pct
+                )
+            })
+            .collect();
+        if moves.is_empty() {
+            return;
+        }
+        let stand = (self.id.as_ref()).map_or(String::new(), |id| format!(" ({})", id.detail()));
+        let line = format!("stand turned{stand}: {}", moves.join("; "));
+        live.turned(driven().map(|l| (ids.of(l.role), l.heaviest_pct)), line);
+    }
+
     /// The angle the servo playing `role` reads now.
     fn angle(&mut self, role: Role) -> Result<f64, TurnError> {
         let id = self.id(role);
         let raw = self.bench.controller().read(id)?;
+        if !self.bench.controller().know(id, raw, [raw; 2]) {
+            self.id.iter().for_each(forget);
+        }
         match self.stand.axis(role).reading(raw) {
             Reading::Inside { deg } => Ok(deg),
             Reading::Outside {
@@ -719,6 +840,14 @@ impl Turner {
         if self.reading.is_some() {
             return Err(TurnError::Reading);
         }
+        self.reading = Some(self.in_place(planned, Check::Reading)?);
+        Ok(())
+    }
+
+    /// Both servos read now, each within [`REST_DEG`] of the angles
+    /// `planned` that hold the watch where it was turned; else the miss,
+    /// as `check`.
+    fn in_place(&mut self, planned: Angles, check: Check) -> Result<Start, TurnError> {
         let start = Start {
             tilt: self.bench.controller().read(self.tilt_id)?,
             rotation: self.bench.controller().read(self.rotation_id)?,
@@ -733,11 +862,36 @@ impl Turner {
                     role,
                     at_deg,
                     goal_deg,
-                    check: Check::Reading,
+                    check,
                 }));
             }
         }
-        self.reading = Some(start);
+        Ok(start)
+    }
+
+    /// Both servos read as a cycled run's visit starts or ends, each in
+    /// place or the visit is left out (Norm 262 on #3415): against the
+    /// planned angles alone, as the turn's arrival is, so a drift that
+    /// ends in place keeps it.
+    fn visit_read(&mut self) -> Result<(), String> {
+        let read = match self.at.clone() {
+            Some((_, planned)) => self.in_place(planned, Check::Visit).map(|_| ()),
+            None => Err(TurnError::NoReading),
+        };
+        self.slipped = matches!(read, Err(TurnError::Missed(_)));
+        read.map_err(|e| self.lost(e).to_string())
+    }
+
+    /// A cycled run's visit starts to be measured, its Settle over.
+    pub fn visit_starts(&mut self) -> Result<(), String> {
+        self.visit_read()
+    }
+
+    /// The visit ends, before anything drives the stand. One that held
+    /// means the next slip is again a single one ([`Turner::carries_on`]).
+    pub fn visit_ends(&mut self) -> Result<(), String> {
+        self.visit_read()?;
+        self.slips = 0;
         Ok(())
     }
 
@@ -805,28 +959,15 @@ fn reaches_in(
 /// their zeros and limits: its geometry, and its tilt and rotation
 /// servos' bus IDs.
 fn set_up(store: &StandStore, id: &StandId) -> Result<(Stand, u8, u8), &'static str> {
-    kept_stand(store, id).map_err(Unready::why)
+    let kept = store.get(id).filter(|k| k.set_up()).ok_or(NOT_SET_UP)?;
+    let stand = kept.stand().ok_or(NOT_SET_UP)?;
+    Ok((stand, kept.tilt.bus_id, kept.rotation.bus_id))
 }
 
 /// [`Turner::unready`] in the stands' settings `store`, as read, and
 /// whether they couldn't be read (`unreadable`).
-fn unready_in(store: &StandStore, unreadable: bool, id: &StandId) -> Option<Unready> {
-    if unreadable {
-        return None;
-    }
-    kept_stand(store, id).err()
-}
-
-/// The one check: stand `id` as `store` keeps it, matched to the
-/// reference design with both servos' zeros and limits, or why not. A
-/// stand with no geometry that Set Up still counts as set up was taught.
-fn kept_stand(store: &StandStore, id: &StandId) -> Result<(Stand, u8, u8), Unready> {
-    let kept = store.get(id).ok_or(Unready::NotSetUp)?;
-    match kept.stand() {
-        Some(stand) => Ok((stand, kept.tilt.bus_id, kept.rotation.bus_id)),
-        None if kept.set_up() => Err(Unready::Taught),
-        None => Err(Unready::NotSetUp),
-    }
+fn unready_in(store: &StandStore, unreadable: bool, id: &StandId) -> bool {
+    !unreadable && set_up(store, id).is_err()
 }
 
 /// A [`PlanError`] of the servo playing `role` on the way to `p`, as a
@@ -872,6 +1013,15 @@ fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
     Some(Pose {
         tilt_deg: stand.axis(Role::Tilt).limits().place(a.tilt_deg)?,
         rotation_deg: stand.axis(Role::Rotation).limits().place(a.rotation_deg)?,
+    })
+}
+
+/// Whether a stand whose servos read `at` (`None`: one is outside its
+/// limits) rests where `planned` has it, each within [`REST_DEG`].
+fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
+    at.is_some_and(|at| {
+        (at.tilt_deg - planned.tilt_deg).abs() <= REST_DEG
+            && (at.rotation_deg - planned.rotation_deg).abs() <= REST_DEG
     })
 }
 
@@ -940,6 +1090,8 @@ pub(crate) struct Leg {
     pub(crate) to_raw: u16,
     /// False when the servo was already [`there`] and nothing was sent.
     pub(crate) driven: bool,
+    /// The heaviest load the servo read on its way, %; 0 when not driven.
+    pub(crate) heaviest_pct: f64,
 }
 
 /// Why an [`ordered_move`] moved nothing, or stopped.
@@ -987,8 +1139,8 @@ pub(crate) fn ordered_move(
 ) -> Result<Vec<Leg>, Refused> {
     let tilt_axis = stand.axis(Role::Tilt);
     let rot_axis = stand.axis(Role::Rotation);
-    let tilt_raw = ctl.read(ids.tilt)?;
-    let rot_raw = ctl.read(ids.rotation)?;
+    let tilt_raw = ctl.read_known(ids.tilt)?;
+    let rot_raw = ctl.read_known(ids.rotation)?;
     let plan = |axis: &Axis, raw: u16, deg: f64| {
         let mv = axis
             .plan(raw, deg)
@@ -1042,7 +1194,7 @@ pub(crate) fn ordered_move(
                 }));
             }
         }
-        let from_raw = ctl.read(id)?;
+        let from_raw = ctl.read_known(id)?;
         let mv = plan(axis, from_raw, deg)?;
         let driven = !there(&mv);
         let to_raw = if driven {
@@ -1064,12 +1216,13 @@ pub(crate) fn ordered_move(
             mv,
             to_raw,
             driven,
+            heaviest_pct: if driven { ctl.heaviest_pct() } else { 0.0 },
         });
     }
     // Every leg arrived, but the rotation is limp while the tilt moves
     // after it, and can slip then: both must rest at `to` (#3415).
     for (axis, deg) in [(tilt_axis, to.tilt_deg), (rot_axis, to.rotation_deg)] {
-        let at_deg = inside(axis, ctl.read(ids.of(axis.role()))?);
+        let at_deg = inside(axis, ctl.read_known(ids.of(axis.role()))?);
         let goal_deg = axis.limits().place(deg).unwrap_or(deg);
         if at_deg.is_none_or(|d| (d - goal_deg).abs() > REST_DEG) {
             return Err(Refused::Missed(Miss {

@@ -19,7 +19,7 @@ use super::input_meter::InputMeter;
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use timegrapher_core::stand::find::Detail;
 use timegrapher_core::stand::find_run::{self, Answer, FindFault};
 use timegrapher_core::stand::pairing::StandId;
@@ -194,6 +194,13 @@ impl Finds {
             run.stop.store(true, Ordering::SeqCst);
         }
         moving
+    }
+
+    /// Quitting: as the E-STOP, and Find is over. The flag its thread
+    /// lets go of as it ends, its stand's torque off (#3587).
+    pub(super) fn stop_to_quit(&mut self) -> Option<Weak<AtomicBool>> {
+        self.e_stop();
+        self.running.take().map(|run| Arc::downgrade(&run.stop))
     }
 
     /// Whether the E-STOP stopped the Find still ending.

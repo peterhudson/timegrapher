@@ -128,7 +128,7 @@ impl TimegrapherApp {
             &self.library,
             self.library_moving.as_ref().map(|(to, _)| to.as_path()),
             self.library_dir.is_some(),
-            self.take_writing().as_deref(),
+            &self.takes_writing(),
             refused,
         );
         if let Some(act) = act {
@@ -146,7 +146,10 @@ impl TimegrapherApp {
             g.icon_row(
                 theme::Icon::Listen,
                 "Listen When the App Opens",
-                theme::Caption::Text("Off: press Listen to start."),
+                theme::Caption::Text(match self.listen_at_open {
+                    true => "On: listening starts as the app opens.",
+                    false => "Off: press Listen to start.",
+                }),
                 hint,
                 |ui| theme::switch(ui, &mut self.listen_at_open).on_hover_text(hint),
             );

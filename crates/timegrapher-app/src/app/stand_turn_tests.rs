@@ -20,10 +20,9 @@ pub(crate) type Opener = Arc<dyn Fn() -> Result<Box<dyn Drive>, String> + Send +
 thread_local! {
     pub(crate) static OPENER: std::cell::RefCell<Option<Opener>> =
         const { std::cell::RefCell::new(None) };
-    /// While [`OPENER`] is set, why the stand can't turn the watch, as
-    /// core's settings would say ([`super::unready`]): none, set up.
-    pub(crate) static UNREADY: std::cell::Cell<Option<Unready>> =
-        const { std::cell::Cell::new(None) };
+    /// While [`OPENER`] is set, whether the stand can't turn the watch, as
+    /// core's settings would say ([`super::unready`]).
+    pub(crate) static UNREADY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Stands opened on this thread are `fake`s noting to `log`.
@@ -52,10 +51,18 @@ pub(crate) fn open_fakes_unconfirmed(log: &Log) {
 /// Stands opened on this thread are `fake`s noting to `log` that fail
 /// every turn to `at`, as a stand outside its limits does (#3062, A5).
 pub(crate) fn open_fakes_failing_at(log: &Log, at: StandPosition) {
+    open_fakes_failing_once(log, at, &Arc::new(AtomicBool::new(true)));
+}
+
+/// As [`open_fakes_failing_at`], each turn to `at` failing only once
+/// `release` is set, so a test reads the turn before it fails.
+pub(crate) fn open_fakes_failing_once(log: &Log, at: StandPosition, release: &Arc<AtomicBool>) {
     let log = Arc::clone(log);
+    let release = Arc::clone(release);
     OPENER.with(|o| {
         *o.borrow_mut() = Some(Arc::new(move || {
             let mut f = fake(&log);
+            f.hold = Some((at, Arc::clone(&release)));
             f.fail_at = Some(at);
             Ok(Box::new(f) as Box<dyn Drive>)
         }));
@@ -78,6 +85,62 @@ pub(crate) fn open_fakes_holding(log: &Log, at: StandPosition, release: &Arc<Ato
     });
 }
 
+/// [`open_fakes_holding`], the turn to `at` ending part way once released,
+/// as one Stop Test stops does (#3514).
+pub(crate) fn open_fakes_cut_short(log: &Log, at: StandPosition, release: &Arc<AtomicBool>) {
+    let log = Arc::clone(log);
+    let release = Arc::clone(release);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.hold = Some((at, Arc::clone(&release)));
+            f.fail_at = Some(at);
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
+/// Stands opened on this thread are `fake`s noting to `log`, confirmed
+/// when first opened; opened again, as after Set Up, each asks first.
+pub(crate) fn open_fakes_asking_again(log: &Log) {
+    let log = Arc::clone(log);
+    let opened = AtomicBool::new(false);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.confirmed = !opened.swap(true, Ordering::SeqCst);
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
+/// What a [`Fake`] does once, as it is asked `when` ("turn CB", "starts
+/// CB", "ends CB").
+#[derive(Clone)]
+pub(crate) enum Fault {
+    /// Found off its position, both servos read inside their limits.
+    Slip(&'static str),
+    /// Its servos can't be read.
+    Unread(&'static str),
+    /// Nothing: asked once more before the next.
+    None(&'static str),
+}
+
+/// Stands opened on this thread are `fake`s noting to `log` that do
+/// `faults` in turn, each once, and carry on after one slip as core's
+/// [`Turner::carries_on`] does (#3415).
+pub(crate) fn open_fakes_with(log: &Log, faults: &[Fault]) {
+    let log = Arc::clone(log);
+    let faults = faults.to_vec();
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.faults = faults.clone().into();
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// A stand in a test: it notes every ask, fails a turn to `fail_at`, and
 /// notes the reading of `noted` as moved.
 struct Fake {
@@ -94,7 +157,40 @@ struct Fake {
     /// Whether the person has said the stand matches its drawing: until
     /// then it asks first (plan #3198 step 3).
     confirmed: bool,
+    /// Its faults to come, and whether the last was a slip.
+    faults: VecDeque<Fault>,
+    moved: bool,
+    /// Slips since a visit last held.
+    slips: u32,
+    /// Where it last turned the watch.
+    at: String,
 }
+
+impl Fake {
+    /// Note `what`, and fail as the next fault says if it is its turn.
+    fn faulted(&mut self, what: &str) -> Result<(), String> {
+        self.moved = false;
+        let (when, moved, why) = match self.faults.front() {
+            Some(Fault::Slip(w)) => (*w, true, Some(SLIPPED)),
+            Some(Fault::Unread(w)) => (*w, false, Some("a servo didn't answer")),
+            Some(Fault::None(w)) => (*w, false, None),
+            None => return Ok(()),
+        };
+        if when != what {
+            return Ok(());
+        }
+        self.faults.pop_front();
+        let Some(why) = why else {
+            return Ok(());
+        };
+        self.moved = moved;
+        self.confirmed = false;
+        Err(why.into())
+    }
+}
+
+/// Why a [`Fake`] that slipped fails.
+pub(crate) const SLIPPED: &str = "the stand's rotation servo is at +62°, not at +90°";
 
 impl Drive for Fake {
     fn turn(&mut self, stop: Stop) -> Result<(), String> {
@@ -121,6 +217,8 @@ impl Drive for Fake {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+        self.at = named(&stop);
+        self.faulted(&format!("turn {}", named(&stop)))?;
         match self.fail_at {
             Some(f) if stop == f => Err("the stand's tilt servo is outside its limits".into()),
             _ => Ok(()),
@@ -133,6 +231,27 @@ impl Drive for Fake {
     fn reading_ends(&mut self, label: &str) -> Option<String> {
         self.log.lock().unwrap().push(format!("end {label}"));
         (self.noted.as_deref() == Some(label)).then(|| format!("{label}: the stand moved."))
+    }
+    fn visit_starts(&mut self) -> Result<(), String> {
+        let what = format!("starts {}", self.at);
+        self.log.lock().unwrap().push(what.clone());
+        self.faulted(&what)
+    }
+    fn visit_ends(&mut self) -> Result<(), String> {
+        let what = format!("ends {}", self.at);
+        self.log.lock().unwrap().push(what.clone());
+        self.faulted(&what)?;
+        self.slips = 0;
+        Ok(())
+    }
+    fn moved(&self) -> bool {
+        self.moved
+    }
+    fn carries_on(&mut self) -> bool {
+        self.slips += u32::from(self.moved);
+        let on = self.moved && self.slips == 1;
+        self.confirmed |= on;
+        on
     }
     fn confirmed(&self) -> bool {
         self.confirmed
@@ -170,6 +289,10 @@ fn fake(log: &Log) -> Fake {
         hold: None,
         refuse_start: None,
         confirmed: true,
+        faults: VecDeque::new(),
+        moved: false,
+        slips: 0,
+        at: String::new(),
     }
 }
 
@@ -1181,9 +1304,14 @@ fn a_turn_let_go_before_it_starts_leaves_nothing_turning() {
     });
     stand.turn(guided::ORDER[0].core().into());
     assert!(motion.moving(), "turning from the ask");
+    let first = Some(guided::ORDER[0].core().into());
+    assert_eq!(motion.to(), first, "where, from the ask");
+    stand.turn(guided::ORDER[1].core().into());
+    assert_eq!(motion.to(), first, "the next turn waits for this one");
     stand.let_go();
     drop(stand);
     assert!(!motion.moving(), "still turning after it was let go");
+    assert_eq!(motion.to(), None);
     assert!(motion.lost());
 }
 
@@ -1222,9 +1350,43 @@ fn a_refused_reading_start_leaves_the_stand_not_known() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A visit whose first read finds a slip as its end read is already asked
+/// for (its run stopping just then) is left out once: the end read isn't
+/// made, so it isn't counted as a second slip in a row (#3415).
+#[test]
+fn a_visit_left_out_at_its_first_read_is_not_read_again() {
+    let log = Log::default();
+    let mut stand = fake(&log);
+    stand.faults = vec![Fault::Slip("starts CB"), Fault::Slip("ends CB")].into();
+    let (ask, asks) = mpsc::channel();
+    let (answer, answers) = mpsc::channel();
+    for a in [
+        Ask::Turn(StandPosition::CB.into()),
+        Ask::VisitStarts,
+        Ask::VisitEnds,
+        Ask::Turn(StandPosition::H9.into()),
+    ] {
+        ask.send(a).unwrap();
+    }
+    drop(ask);
+    let flags = Flags::default();
+    flags.cycling.store(true, Ordering::SeqCst);
+    let open = move || Ok(Box::new(stand) as Box<dyn Drive>);
+    run(open, &flags, asks, answer, &Motion::default());
+    assert_eq!(*log.lock().unwrap(), ["turn CB", "starts CB", "turn 9H"]);
+    assert_eq!(
+        answers.iter().collect::<Vec<_>>(),
+        [
+            Answer::Arrived,
+            Answer::LeftOut(LeftOut::Moved, true),
+            Answer::Arrived
+        ]
+    );
+}
+
 /// A bench whose stand, known to be at Crown Left, turns as `open` says;
 /// its input held opening until [`begun`].
-fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
+pub(in crate::app) fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
     let log = Log::default();
     open(&log);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -1238,7 +1400,7 @@ fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
 }
 
 /// Start Test on [`ready`]'s bench, its input opened.
-fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
+pub(in crate::app) fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
     use crate::app::recording::opening::HOLD_OPEN;
     let dir = std::env::temp_dir().join(format!("otg-stand-ready-{tag}-{}", std::process::id()));
     HOLD_OPEN.with(|h| h.set(true));
@@ -1358,13 +1520,21 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    for kind in [NewTake::Positions, NewTake::PowerReserve] {
-        for under_way in [false, true] {
+    // In one position too, where the stand turns nothing (#3667); Start
+    // Test waits there for a pick's turn.
+    let (six, stays) = (RunDownPositions::CycleSix, RunDownPositions::Current);
+    for (kind, positions, picks) in [
+        (NewTake::Positions, &six, &[false, true][..]),
+        (NewTake::PowerReserve, &six, &[false, true]),
+        (NewTake::PowerReserve, &stays, &[false]),
+        (NewTake::Complication, &stays, &[false]),
+    ] {
+        for &under_way in picks {
             let release = Arc::new(AtomicBool::new(false));
             let (mut app, _log) = ready(kind, |l| {
                 open_fakes_holding(l, Position::CrownUp.core(), &release);
             });
-            app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+            app.bench.test.reserve_positions = positions.clone();
             picked(&mut app);
             if under_way {
                 app.pick_position(Position::CrownUp);
@@ -1378,7 +1548,11 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
             app.pause();
             app.new_session();
             let at = app.shown_position();
-            assert_eq!(at, Position::CrownDown, "{kind:?}, {under_way}");
+            assert_eq!(
+                at,
+                Position::CrownDown,
+                "{kind:?}, {positions:?}, {under_way}"
+            );
         }
     }
 }
