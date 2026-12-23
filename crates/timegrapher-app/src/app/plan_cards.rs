@@ -65,7 +65,7 @@ impl Plans {
             self.error = Some((name.to_string(), NO_SETTINGS_FOLDER.into()));
             return None;
         };
-        match PlanStore::update_at(&path, change) {
+        match PlanStore::update_filled(&path, &self.test_positions, change) {
             Ok((out, store)) => {
                 self.error = None;
                 self.keep(Ok(store));

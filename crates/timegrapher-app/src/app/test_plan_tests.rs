@@ -49,6 +49,32 @@ fn app_with(name: &str, plans: &[Plan]) -> TimegrapherApp {
     app
 }
 
+/// Plans kept before #3705 that couldn't be written with their positions as
+/// the app opened keep them, on screen and in the file, through the next
+/// change to any plan (Felix 89 on #3765).
+#[test]
+fn positions_an_opening_couldnt_write_are_kept_by_the_next_change() {
+    let old = r#"{"schema":"timegrapher.plans/1","plans":[{"name":"Old","steps":[
+        {"kind":"positions-test","wind":"full-wind","settle_s":20.0,"each_s":60.0},
+        {"kind":"cycle","positions":"cycle-list","until":{"kind":"stops"},"settle_s":20.0,"each_s":60.0}]}]}"#;
+    let path = scratch("not-written").join("plans.json");
+    std::fs::write(&path, old).unwrap();
+    let held = vec![CorePosition::CB, CorePosition::H3];
+    let two = plan::picks::kept(&held);
+    let mut plans = test_plan_pane::Plans::at(Some(path.clone()), (20.0, 60.0), held);
+    // As a full disk leaves it: right on screen, the file as it was.
+    std::fs::write(&path, old).unwrap();
+    let copy = plans.change("Old", |s| s.duplicate("Old").ok_or("no plan".into()));
+    assert!(copy.is_some(), "{:?}", plans.error);
+    let kept = plan::store::PlanStore::load_from(&path).unwrap();
+    for of in [plans.list(), &kept.plans] {
+        assert_eq!(of.len(), 2);
+        for s in of.iter().flat_map(|p| &p.steps) {
+            assert_eq!(s.own_positions(), Some(&two));
+        }
+    }
+}
+
 /// Every text the pane and its toolbar draw in a window `w` wide, with
 /// where it was drawn.
 fn drawn(app: &mut TimegrapherApp, w: f32) -> Vec<(String, egui::Rect)> {

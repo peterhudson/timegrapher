@@ -610,11 +610,7 @@ impl Plan {
         let named: Vec<Position> = (list.iter().copied()).filter(|p| !p.is_typed()).collect();
         let mut filled = false;
         for s in &mut self.steps {
-            let lists = match s.own_positions() {
-                None => s.is_full_wind_test(),
-                Some(p) => *p == RunDownPositions::CycleList,
-            };
-            if lists {
+            if goes_through_list(s) {
                 s.set_positions(picks::kept(&named));
                 filled = true;
             }
@@ -1376,10 +1372,20 @@ pub fn full_wind_step(plan: &Plan, i: usize) -> Option<usize> {
     plan.steps.iter().take(i).rposition(Step::is_full_wind_test)
 }
 
+/// Whether `s`, kept before #3705, goes through the Positions Test's list,
+/// which [`Plan::fill_positions`] gives it.
+fn goes_through_list(s: &Step) -> bool {
+    match s.own_positions() {
+        None => s.is_full_wind_test(),
+        Some(p) => *p == RunDownPositions::CycleList,
+    }
+}
+
 /// Whether `s` has no positions of its own to go through: a Cycle kept
-/// at Current Position Only before #3705, since a plan names its own.
+/// at Current Position Only before #3705, since a plan names its own, or a
+/// step still at the Positions Test's list.
 fn no_positions(s: &Step) -> bool {
-    s.own_positions() == Some(&RunDownPositions::Current)
+    s.own_positions() == Some(&RunDownPositions::Current) || goes_through_list(s)
 }
 
 /// The first step of `plan`, from 0, with no positions of its own yet:

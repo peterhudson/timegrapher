@@ -490,6 +490,20 @@ fn a_step_kept_at_the_current_position_needs_its_positions() {
         words::reference_line(&plan, 1, PositionNames::Crown),
         Some(words::needs_reference(p("DU"), PositionNames::Crown))
     );
+    // A step still at the Positions Test's list can't start either (Felix
+    // 89 on #3765).
+    let mut full = Step::positions_test(Wind::FullWind);
+    if let Step::PositionsTest { positions, .. } = &mut full {
+        *positions = None;
+    }
+    let listed = Step::cycle(RunDownPositions::CycleList, Until::Stops);
+    for s in [full, listed] {
+        let kept = Plan {
+            name: "x".into(),
+            steps: vec![s],
+        };
+        assert_eq!(needs_positions(&kept), Some(0));
+    }
     // Picking the position the step before it was in is one way out.
     plan.steps[1].set_positions(picks::kept(&[p("CL")]));
     assert_eq!(words::reference_line(&plan, 1, PositionNames::Crown), None);

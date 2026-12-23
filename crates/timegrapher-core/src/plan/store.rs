@@ -79,20 +79,35 @@ impl PlanStore {
     /// The store file `p` as the app opens it: a step kept before #3705
     /// is given `list`, the positions the Positions Test holds, and
     /// written so, once ([`Plan::fill_positions`]). Where it can't be
-    /// written the plans still open with them.
+    /// written the plans still open with them, and the next change made
+    /// through [`PlanStore::update_filled`] writes them.
     pub fn open_at(p: &Path, list: &[Position]) -> Result<PlanStore, String> {
-        let fill = |s: &mut PlanStore| {
-            (s.plans.iter_mut()).fold(false, |any, plan| plan.fill_positions(list) || any)
-        };
         let mut s = PlanStore::load_from(p)?;
-        if !fill(&mut s) {
+        if !s.fill_positions(list) {
             return Ok(s);
         }
-        let written = PlanStore::update_at(p, |s| {
-            fill(s);
-            Ok(())
-        });
+        let written = PlanStore::update_filled(p, list, |_| Ok(()));
         Ok(written.map_or(s, |(_, written)| written))
+    }
+
+    /// [`Plan::fill_positions`] on every plan; whether any step took them.
+    fn fill_positions(&mut self, list: &[Position]) -> bool {
+        (self.plans.iter_mut()).fold(false, |any, plan| plan.fill_positions(list) || any)
+    }
+
+    /// [`PlanStore::update_at`] of plans opened with `list`
+    /// ([`PlanStore::open_at`]): a step the opening couldn't write takes
+    /// its positions first, so none is put back without them (Felix 89 on
+    /// #3765).
+    pub fn update_filled<T>(
+        p: &Path,
+        list: &[Position],
+        change: impl FnOnce(&mut PlanStore) -> Result<T, String>,
+    ) -> Result<(T, PlanStore), String> {
+        PlanStore::update_at(p, |s| {
+            s.fill_positions(list);
+            change(s)
+        })
     }
 
     /// Change the store file `p` under its lock: read, changed by

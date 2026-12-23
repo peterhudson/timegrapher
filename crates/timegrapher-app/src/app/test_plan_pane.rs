@@ -52,7 +52,7 @@ pub(super) struct Plans {
     timings: (f64, f64),
     /// The positions the Positions Test held as the app opened: what a
     /// step kept before #3705 is given ([`PlanStore::open_at`]).
-    test_positions: Vec<CorePosition>,
+    pub(super) test_positions: Vec<CorePosition>,
 }
 
 impl Default for Plans {
