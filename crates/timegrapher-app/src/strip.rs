@@ -734,34 +734,28 @@ pub fn paint_track(
     }
     let hidden: Vec<(f64, f64)> = masked.iter().copied().chain(covered).collect();
     let off_track = settles_off_track(settles, track);
-    name_settles(
-        &painter, lane, &off_track, &hidden, &at, horizontal, vis, pal,
-    );
+    paint_off_track(&painter, lane, &off_track, &hidden, &at, horizontal, pal);
     track_masked(&painter, lane, masked, not_known, &at, horizontal, vis, pal);
 }
 
-/// Name each settle in `off_track`, which no stretch in a position holds,
-/// on the plain track `lane`, in each part of it `hidden` doesn't cover.
-#[allow(clippy::too_many_arguments)]
-fn name_settles(
+/// Draw each settle in `off_track`, which no stretch in a position holds,
+/// on the track `lane` as a stretch's own settle band is, in each part of
+/// it `hidden` doesn't cover.
+fn paint_off_track(
     painter: &egui::Painter,
     lane: Rect,
     off_track: &[(f64, f64)],
     hidden: &[(f64, f64)],
     at: &impl Fn(f64) -> Pos2,
     horizontal: bool,
-    vis: &egui::Visuals,
     pal: &crate::theme::Palette,
 ) {
-    let along = |p: Pos2| if horizontal { p.x } else { p.y };
-    let ink = vis.text_color().gamma_multiply(0.7);
+    let teal = pal.positions.gamma_multiply(pal.track[0]);
     for &(a, b) in off_track {
         for (from, to) in showing(a, b, hidden.iter().copied()) {
             if let Some(seg) = along_rect(lane, from, to, at, horizontal) {
-                let start = along(at(from.max(0.0)));
-                track_label(
-                    painter, lane, seg, start, SETTLING, "STL", ink, pal.card, horizontal,
-                );
+                painter.rect_filled(seg, 0.0, teal);
+                settle_word(painter, seg, horizontal);
             }
         }
     }
