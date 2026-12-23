@@ -2108,7 +2108,7 @@ impl LiveAnalyzer {
         let guides = self.profile_guides_at(to);
         let win = self.profile_window_at(to, beat);
         let a = &self.cfg.analysis;
-        self.profiles = [Side::A, Side::B].map(|side| {
+        let sides = [Side::A, Side::B].map(|side| {
             let even = side == Side::A;
             let w: Vec<&[f32]> = self
                 .snippets
@@ -2120,6 +2120,7 @@ impl LiveAnalyzer {
             profile::from_snippets(&w, fs, side, 2.0 * own, &a.amplitude, guide, win)
                 .filter(|_| sided)
         });
+        self.profiles = profile::sides_alike(sides, guides, &a.amplitude);
     }
 
     /// Readings over the last `average_s` seconds of settled beats.

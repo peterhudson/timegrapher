@@ -5,9 +5,12 @@
 //! `session::sourced_indices_over` on the upright stops), as a Positions
 //! Test's row gives its Mean. The stops are read by the one reading of a
 //! take's stops the pane shows when the take is opened, so the row and
-//! the pane can't differ.
+//! the pane can't differ. A Positions Test's take that is read at another
+//! lift angle or beat rate now than its results were (moved to another
+//! watch, say) is read again here too, for its Mean row (#3691).
 
 use crate::guided;
+use crate::watches::TestSummary;
 use eframe::egui;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -76,6 +79,8 @@ pub enum PoiseRow {
     Reading,
     /// Read, or why it couldn't be.
     Read(Result<PoiseMeans, String>),
+    /// A Positions Test's Mean row and its hover, read again (#3691).
+    Positions(TestSummary),
 }
 
 /// Everything a row's read reads: the take's own files (core
@@ -91,11 +96,11 @@ pub struct PoiseKey {
     pub stamp: String,
 }
 
-/// What reads a take's upright stops, on the thread of its own.
-pub type Reader = Box<dyn FnOnce() -> Result<Vec<Reading>, String> + Send>;
+/// What reads a take's row, on the thread of its own.
+pub type Reader = Box<dyn FnOnce() -> PoiseRow + Send>;
 
 /// A take read: its folder, the key it was asked at, and what it gave.
-type Done = (PathBuf, PoiseKey, Result<PoiseMeans, String>);
+type Done = (PathBuf, PoiseKey, PoiseRow);
 
 /// The Dynamic Poise rows, each read once per [`PoiseKey`].
 #[derive(Default)]
@@ -117,19 +122,23 @@ impl PoiseRows {
     /// Ask for the row of the take in `dir`, `asked` the library's whole
     /// revision (no stamp): unless asked at it already,
     /// its [`PoiseKey`] is worked out by `key`, and it is read unless
-    /// read at that key. A take read before keeps its figures on show
-    /// until it is read again.
-    pub fn want(&mut self, dir: &Path, asked: &PoiseKey, key: impl FnOnce() -> PoiseKey) {
+    /// read at that key; no key, and it needs no read. A take read before
+    /// keeps its figures on show until it is read again.
+    pub fn want(&mut self, dir: &Path, asked: &PoiseKey, key: impl FnOnce() -> Option<PoiseKey>) {
         if self.asked.get(dir) == Some(asked) {
             return;
         }
         self.asked.insert(dir.to_path_buf(), asked.clone());
-        let key = &key();
+        let Some(key) = &key() else {
+            self.known.remove(dir);
+            self.waiting.retain(|d| d != dir);
+            return;
+        };
         if self.known.get(dir).is_some_and(|(k, _)| k == key) {
             return;
         }
         let now = match self.known.remove(dir).map(|(_, r)| r) {
-            Some(r @ PoiseRow::Read(Ok(_))) => r,
+            Some(r @ (PoiseRow::Read(Ok(_)) | PoiseRow::Positions(_))) => r,
             _ => PoiseRow::Reading,
         };
         self.known.insert(dir.to_path_buf(), (key.clone(), now));
@@ -157,9 +166,10 @@ impl PoiseRows {
         self.reading = Some((dir.clone(), key.clone()));
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
-                .unwrap_or_else(|_| Err("its read stopped before it finished".into()))
-                .map(|r| PoiseMeans::of(&r));
+            let read =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|_| {
+                    PoiseRow::Read(Err("its read stopped before it finished".into()))
+                });
             let _ = tx.send((dir, key, read));
             ctx.request_repaint();
         });
@@ -167,7 +177,7 @@ impl PoiseRows {
 
     /// The take in `dir` couldn't be started: why, at `key`.
     pub fn refused(&mut self, dir: &Path, key: &PoiseKey, why: String) {
-        self.land(dir, key, Err(why));
+        self.land(dir, key, PoiseRow::Read(Err(why)));
     }
 
     /// Take in each read done since the last frame.
@@ -186,10 +196,10 @@ impl PoiseRows {
 
     /// A read of `dir` at `key` is in: kept where the take is still asked
     /// at that key; one asked again meanwhile waits for its own read.
-    fn land(&mut self, dir: &Path, key: &PoiseKey, read: Result<PoiseMeans, String>) {
+    fn land(&mut self, dir: &Path, key: &PoiseKey, read: PoiseRow) {
         if let Some((k, row)) = self.known.get_mut(dir) {
             if k == key {
-                *row = PoiseRow::Read(read);
+                *row = read;
             }
         }
     }
@@ -250,7 +260,7 @@ mod tests {
     }
 
     fn reader(r: Result<Vec<Reading>, String>) -> Reader {
-        Box::new(move || r)
+        Box::new(move || PoiseRow::Read(r.map(|r| PoiseMeans::of(&r))))
     }
 
     /// A take asked for waits, is read one at a time, holds its folder
@@ -261,8 +271,8 @@ mod tests {
         let ctx = egui::Context::default();
         let (a, b) = (PathBuf::from("w/takes/a"), PathBuf::from("w/takes/b"));
         let mut rows = PoiseRows::default();
-        rows.want(&a, &key(0), || key(0));
-        rows.want(&b, &key(0), || key(0));
+        rows.want(&a, &key(0), || Some(key(0)));
+        rows.want(&b, &key(0), || Some(key(0)));
         assert_eq!(rows.of(&a), Some(&PoiseRow::Reading));
         assert!(rows.asked_under(Path::new("w")) && !rows.being_read(&a));
         assert_eq!(rows.left().count(), 2);
@@ -274,7 +284,7 @@ mod tests {
         settle(&mut rows);
         assert!(!rows.being_read(&a));
         assert_eq!(rows.of(&a), Some(&PoiseRow::Read(Ok(PoiseMeans::of(&[])))));
-        rows.want(&a, &key(0), || key(0));
+        rows.want(&a, &key(0), || Some(key(0)));
         assert_eq!(
             rows.next().map(|n| n.0),
             Some(b.clone()),
@@ -291,9 +301,9 @@ mod tests {
         let ctx = egui::Context::default();
         let a = PathBuf::from("a");
         let mut rows = PoiseRows::default();
-        rows.want(&a, &key(0), || key(0));
+        rows.want(&a, &key(0), || Some(key(0)));
         let (dir, k) = rows.next().unwrap();
-        rows.want(&a, &key(1), || key(1));
+        rows.want(&a, &key(1), || Some(key(1)));
         rows.start(dir, k, reader(Ok(Vec::new())), &ctx);
         settle(&mut rows);
         assert_eq!(rows.of(&a), Some(&PoiseRow::Reading), "dropped");
@@ -302,7 +312,7 @@ mod tests {
         rows.start(dir, k, reader(Err("no sound".into())), &ctx);
         settle(&mut rows);
         assert_eq!(rows.of(&a), Some(&PoiseRow::Read(Err("no sound".into()))));
-        rows.want(&a, &key(2), || key(2));
+        rows.want(&a, &key(2), || Some(key(2)));
         let (dir, k) = rows.next().unwrap();
         rows.start(dir, k, Box::new(|| panic!("boom")), &ctx);
         settle(&mut rows);
@@ -311,7 +321,7 @@ mod tests {
             "{:?}",
             rows.of(&a)
         );
-        rows.want(&a, &key(3), || key(3));
+        rows.want(&a, &key(3), || Some(key(3)));
         let (dir, k) = rows.next().unwrap();
         rows.refused(&dir, &k, "unreadable".into());
         assert_eq!(rows.of(&a), Some(&PoiseRow::Read(Err("unreadable".into()))));
@@ -325,14 +335,14 @@ mod tests {
     fn a_scan_that_changes_nothing_a_row_reads_reads_nothing() {
         let a = PathBuf::from("a");
         let mut rows = PoiseRows::default();
-        rows.want(&a, &key(0), || key(0));
+        rows.want(&a, &key(0), || Some(key(0)));
         let _ = rows.next().unwrap();
-        rows.land(&a, &key(0), Ok(PoiseMeans::of(&[])));
+        rows.land(&a, &key(0), PoiseRow::Read(Ok(PoiseMeans::of(&[]))));
         rows.want(&a, &key(0), || panic!("worked out again"));
-        rows.want(&a, &key(1), || key(0));
+        rows.want(&a, &key(1), || Some(key(0)));
         assert_eq!(rows.next(), None, "same key: not read again");
         assert!(matches!(rows.of(&a), Some(PoiseRow::Read(Ok(_)))));
-        rows.want(&a, &key(2), || key(2));
+        rows.want(&a, &key(2), || Some(key(2)));
         assert_eq!(rows.next().map(|n| n.1), Some(key(2)), "a new key: read");
     }
 }

@@ -4,6 +4,7 @@
 //! by position (#3272 step 3, Hugh 199). Opened by Open Run-Down in the
 //! Test Plan pane, or Open on the run's row in Watches (#3437).
 
+use super::bench::Bench;
 use super::watches_view::Picked;
 use super::{Confirm, Pane, TimegrapherApp};
 use crate::reserve;
@@ -166,7 +167,13 @@ impl TimegrapherApp {
 
     /// Whether a run-down is being read.
     pub(super) fn run_down_reading(&self) -> bool {
-        matches!(self.bench.test.run_down, Some(RunDownView::Reading(_)))
+        reading(&self.bench)
+    }
+
+    /// Whether any bench's run-down is being read: a take asked to move
+    /// meanwhile goes once it is, whichever tab shows (#3695).
+    pub(super) fn run_down_reading_anywhere(&self) -> bool {
+        self.benches().any(reading)
     }
 
     /// Each frame, before the panes draw: the Power Reserve pane brought
@@ -180,8 +187,8 @@ impl TimegrapherApp {
                 self.reveal_pane(Pane::PowerReserve);
             }
         }
-        let reading = self.run_down_reading();
-        if self.run_down_shown().is_some() && reading {
+        let was_reading = self.run_down_reading();
+        if self.run_down_shown().is_some() && was_reading {
             self.grow_reserve_row();
             self.reveal_pane(Pane::Isochronism);
         }
@@ -257,6 +264,11 @@ impl TimegrapherApp {
         reserve::run_down_pane(ui, &caption, unread, hours, placed.as_ref(), shown);
         true
     }
+}
+
+/// Whether `b`'s run-down is being read.
+fn reading(b: &Bench) -> bool {
+    matches!(b.test.run_down, Some(RunDownView::Reading(_)))
 }
 
 #[cfg(test)]

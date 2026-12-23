@@ -499,6 +499,9 @@ pub const PAUSE_PAIR_S: f64 = 1.0;
 /// it would step drift knots across years.
 pub const MAX_SPAN_S: f64 = 31.0 * 86400.0;
 
+/// The largest share of a log's entries a fit drops as late.
+const MAX_DROPPED: f64 = 0.25;
+
 /// Runs longer than this get a mapping that follows drift.
 const DRIFT_SPAN_S: f64 = 4.0 * 3600.0;
 /// Half-width of each local fit when following drift.
@@ -507,7 +510,8 @@ const DRIFT_HALF_S: f64 = 3600.0;
 impl ClockFit {
     /// Fit `(audio_s, true_s)` pairs. Entries more than 5 robust SDs off a
     /// first straight-line fit are dropped (a timestamp taken late because
-    /// the logger was descheduled). Runs over four hours are mapped with
+    /// the logger was descheduled), unless they are more than
+    /// [`MAX_DROPPED`] of the log: then all are kept. Runs over four hours are mapped with
     /// local line fits over two hours, every ten minutes, so slow
     /// temperature drift of the crystal is followed.
     pub fn new(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
@@ -713,12 +717,18 @@ impl ClockFit {
         let sd = robust_sd(&res).max(1e-4);
         let mut med = res.clone();
         let m = median(&mut med);
-        p = p
-            .into_iter()
-            .zip(&res)
-            .filter(|(_, r)| (*r - m).abs() < 5.0 * sd)
-            .map(|(q, _)| q)
-            .collect();
+        let near = |r: &f64| (*r - m).abs() < 5.0 * sd;
+        // Late entries are few. Where more would go, the log falls in
+        // groups, and the rest would claim a ± it hasn't got (#3637).
+        let far = res.iter().filter(|r| !near(r)).count();
+        if far as f64 <= MAX_DROPPED * total as f64 {
+            p = p
+                .into_iter()
+                .zip(&res)
+                .filter(|(_, r)| near(r))
+                .map(|(q, _)| q)
+                .collect();
+        }
         if p.len() < 3 {
             return Err(ClockError::TooFewPoints(p.len()));
         }
@@ -1762,6 +1772,33 @@ unix_s,frames
             assert!(fit.withheld.is_none(), "gap {gap_s}: {fit:?}");
             assert!((fit.ppm + 20.0).abs() < 5.0, "gap {gap_s}: {fit:?}");
         }
+    }
+
+    #[test]
+    fn a_log_in_two_groups_keeps_all_its_entries() {
+        // Entries every 60 s; `late` says how late each was written, on top
+        // of 0.2 ms of scatter.
+        let log = |late: fn(usize) -> f64| -> Vec<(f64, f64)> {
+            (0..20)
+                .map(|i| {
+                    let x = 60.0 * i as f64;
+                    let scatter = 0.0002 * ((i * 7) % 5) as f64;
+                    (x, x + late(i) + scatter)
+                })
+                .collect()
+        };
+        // Nine of twenty 80 ms late, in no order: two groups, so no entry
+        // is an outlier and the ± is the whole log's.
+        let two = |i: usize| if (i * 9) % 20 < 9 { 0.080 } else { 0.0 };
+        let fit = ClockFit::for_rates(&log(two)).unwrap();
+        let withheld = fit.withheld.expect("not withheld");
+        assert_eq!(withheld.points, 20);
+        assert!(withheld.ppm_sd > 20.0, "{}", withheld.ppm_sd);
+        // Three late of twenty are dropped as before.
+        let few = |i: usize| if i % 7 == 3 { 0.080 } else { 0.0 };
+        let fit = ClockFit::for_rates(&log(few)).unwrap();
+        assert_eq!((fit.points, fit.rejected), (17, 3));
+        assert!(fit.corrects() && fit.ppm.abs() < 1.0, "{}", fit.ppm);
     }
 
     /// A known correction takes the rate from a log that can't correct, and
