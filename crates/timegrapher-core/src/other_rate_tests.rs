@@ -361,6 +361,27 @@ fn analyze_names_the_other_watch_too() {
     }
 }
 
+/// Read at the second watch's rate, as the caveat says to, `analyze` gives
+/// its figures and doesn't hold the first one's rate against the rate set.
+#[test]
+fn analyze_at_the_other_watchs_rate_reads_it_with_no_doubt_of_the_rate() {
+    for (a, b) in [(28_800, 21_600), (21_600, 28_800)] {
+        let audio = crate::audio::Audio {
+            sample_rate: FS,
+            samples: swapped((a, b), 60.0),
+        };
+        let cfg = AnalysisConfig {
+            bph: Some(b),
+            ..Default::default()
+        };
+        let s = crate::analysis::analyze(&audio, &cfg).summary;
+        assert!((s.rate_s_per_day.unwrap() - B.0).abs() < 0.5, "{s:?}");
+        let named = |c: &Caveat| matches!(c, Caveat::OtherRateHeard { heard, .. } if *heard == a);
+        assert!(s.caveats.iter().any(named), "{:?}", s.caveats);
+        assert_eq!(s.bph_heard, None);
+    }
+}
+
 /// The second watch's part starts at its own first beat, whatever the
 /// stand's noise before it: read from the window it was first locked on to
 /// in, these two started 26 s late, tracked off their place from the noise

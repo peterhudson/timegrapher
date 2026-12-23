@@ -1719,10 +1719,28 @@ fn print_readings(s: &Session) {
     }
 }
 
+/// Each reading's other watch, left out of its figures: the position and
+/// recording, then core's sentence.
+pub(crate) fn other_watch_lines(s: &Session) -> Vec<String> {
+    use timegrapher_core::measure::Caveat;
+    let mut lines = Vec::new();
+    for r in s.readings.iter().filter(|r| r.measurement.watch_heard) {
+        let caveats = r.measurement.caveats.iter();
+        for c in caveats.filter(|c| matches!(c, Caveat::OtherRateHeard { .. })) {
+            let (at, said) = (r.position.label_in(s.names), c.long(None));
+            lines.push(format!("{at}, {}: {}", r.label, said.unwrap_or_default()));
+        }
+    }
+    lines
+}
+
 /// What was left out, and what the columns and readings mean.
 fn print_notes(s: &Session) {
     for l in &s.left_out {
         println!("Left out     {}", l.text());
+    }
+    for l in other_watch_lines(s) {
+        println!("Left out     {l}");
     }
     println!(
         "Unlock is the share of 2 s windows that found the unlock on both sides, on which amplitude and BE rest; Clip is the share of beats with a clipped sample."

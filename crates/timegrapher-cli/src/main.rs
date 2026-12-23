@@ -2396,6 +2396,8 @@ fn print_conditions(
                     None => w,
                 }
             }),
+            // With its times, and how to read it.
+            Caveat::OtherRateHeard { .. } => c.long(None),
             _ => c.short(s.lift_deg, s.beats_found),
         })
         .collect();

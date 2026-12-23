@@ -539,9 +539,11 @@ fn read_at(
     // noise, which is not taken for a rate (#1423).
     let after_lead =
         lead_s.map(|t| beats::guess_bph(&env[((t * fs) as usize).min(env.len())..], fs));
+    // A guess from sound that holds another watch's part can be that
+    // watch's rate, so none is held against the rate set.
     let guessed = match cfg.bph {
-        Some(_) => after_lead.unwrap_or_else(|| beats::guess_bph(env, fs)),
-        None => bph,
+        Some(_) if others.is_empty() => after_lead.unwrap_or_else(|| beats::guess_bph(env, fs)),
+        _ => bph,
     };
     let read = analyze_read(audio, cfg, env, (log, lead_s), (bph, guessed));
     (read, after_lead)

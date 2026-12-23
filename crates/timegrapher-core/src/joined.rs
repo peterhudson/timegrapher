@@ -259,6 +259,15 @@ pub fn join_parts(parts: &[Part]) -> Option<Joined> {
             out.jumps.extend(within(&log.jumps, a, b, shift_t));
             out.sided.extend(within(&log.sided, a, b, shift_t));
             out.by_count.extend(within(&log.by_count, a, b, shift_t));
+            let others = log.other_rates.iter();
+            out.other_rates
+                .extend(others.filter(|o| o.from_s < b && a < o.to_s).map(|o| {
+                    crate::other_rate::OtherRate {
+                        bph: o.bph,
+                        from_s: time(o.from_s.max(a)) - shift_t,
+                        to_s: time(o.to_s.min(b)) - shift_t,
+                    }
+                }));
             out.beats.extend(log.beats[lo..hi].iter().map(|x| Beat {
                 time: time(x.time) - shift_t,
                 index: x.index - shift_i,
@@ -550,6 +559,26 @@ mod tests {
             joined.jumps
         );
         assert!(near(&joined.sided, &[2.0, 85.0]), "{:?}", joined.sided);
+    }
+
+    /// Another watch's part goes with the stretches it is in, on the joined
+    /// times, so a take's kept analysis names it.
+    #[test]
+    fn a_join_carries_another_watchs_part() {
+        let mut log = log();
+        let part = |from_s, to_s| crate::other_rate::OtherRate {
+            bph: 28_800,
+            from_s,
+            to_s,
+        };
+        log.other_rates = vec![part(20.0, 110.0), part(192.0, 200.0)];
+        let (joined, _) = join(&log, &SPANS, &[], None);
+        let at: Vec<(f64, f64)> = joined
+            .other_rates
+            .iter()
+            .map(|o| (o.from_s.round(), o.to_s.round()))
+            .collect();
+        assert_eq!(at, [(10.0, 30.0), (35.0, 45.0)]);
     }
 
     /// A break inside a stretch is a cut on the joined times with the time

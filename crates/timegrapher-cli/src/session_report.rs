@@ -795,6 +795,9 @@ fn readings_section(sn: &Session) -> String {
             esc(&l.text())
         ));
     }
+    for l in crate::session_cmd::other_watch_lines(sn) {
+        let _ = write!(body, r#"<p class="note">Left out: {}</p>"#, esc(&l));
+    }
     body.push_str(&format!(r#"<p class="note">Each reading starts after the settling time and runs to the end of the recording (or the measuring time set in the session file). 10 s rates: the 5th to 95th percentile of rate over 10 s windows, a measure of how steady the rate is. Beat error is a size: which beat is longer is not shown, because it depends on the beat the analysis locked on first. The settling time is left out, as the quick check <code>record</code> prints leaves it out. That check uses the session file's <code>settle_s</code> (20 s when the file has none, as this report does) and none of <code>--settle</code>, <code>--bph</code>, <code>--lift</code>, <code>--calibre</code>, a reading's own <code>settle_s</code>, <code>measure_s</code>, <code>start_s</code>, <code>end_s</code>, a clock log, <code>card_ppm_fast</code> or a restart in listening, so a reading that uses one of these can differ from it.{}</p>"#, if sn.readings.iter().any(|r| r.measurement.calibrated) { " The sound card's clock error is corrected where a clock log or <code>card_ppm_fast</code> is given." } else { "" }));
     body
 }
@@ -1189,6 +1192,26 @@ mod tests {
         let six = session_of(Position::ALL.iter().map(|&p| reading(None, p)).collect());
         assert!(six.poise.is_empty() && !html(&six).contains("Dynamic Poise"));
         assert!(serde_json::to_value(&six).unwrap().get("poise").is_none());
+    }
+
+    /// Another watch's part left out of a reading is named under the
+    /// table, with its times; a position with no figures says it in its row.
+    #[test]
+    fn a_reading_with_another_watch_in_it_names_it() {
+        use timegrapher_core::measure::Caveat;
+        let mut r = reading(None, Position::CH);
+        r.measurement.watch_heard = true;
+        assert!(!render(vec![r.clone()]).contains("Left out: "));
+        r.measurement.caveats.push(Caveat::OtherRateHeard {
+            heard: 21_600,
+            from_s: 130.0,
+            to_s: 200.0,
+        });
+        let page = render(vec![r.clone()]);
+        let said = "From 2:10 to 3:20 beats were heard at 21600 bph";
+        assert!(page.contains("Left out: ") && page.contains(said), "{page}");
+        r.measurement.watch_heard = false;
+        assert!(!render(vec![r]).contains("Left out: "));
     }
 
     /// A Dynamic Poise test at full wind and another let down give core's
