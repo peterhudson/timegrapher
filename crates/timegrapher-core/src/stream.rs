@@ -672,7 +672,7 @@ pub fn analyze_files_peak(
         progress,
     )?;
     let whine = cfg.analysis.usb_whine;
-    crate::other_rate::leave_out(&mut log, cfg, &|spans, take| {
+    crate::other_rate::find_and_leave_out(&mut log, cfg, &|spans, take| {
         feed_spans(paths, spans, whine, take)
     })?;
     Ok((log, peak))
@@ -733,28 +733,16 @@ pub fn feed_parts(
 
 /// Analyse a recording held in memory into a beat log, chunk by chunk
 /// exactly as [`analyze_files`] reads a file, so that a reading of a file
-/// and of the same audio in memory rest on the same beats.
+/// and of the same audio in memory rest on the same beats. Another watch's
+/// part ([`BeatLog::other_rates`]) is not looked for:
+/// [`crate::analysis::analyze`] does once it has settled the rate.
 pub fn analyze_samples(samples: &[f32], sample_rate: u32, cfg: &StreamConfig) -> BeatLog {
     let fed = |push: &mut dyn FnMut(&[f32]) -> bool| {
         samples.chunks(1 << 16).all(push);
         Ok(())
     };
-    let read = || {
-        let mut log = analyze_fed(sample_rate, cfg, prepare_threads(), fed, |_| {})?;
-        let heard = cfg
-            .analysis
-            .usb_whine
-            .heard(samples, f64::from(sample_rate));
-        crate::other_rate::leave_out(&mut log, cfg, &|spans, take| {
-            for (i, &(from, to)) in spans.iter().enumerate() {
-                let to = to.min(heard.len());
-                take(i, &heard[from.min(to)..to]);
-            }
-            Ok(())
-        })?;
-        Ok::<_, AudioError>(log)
-    };
-    read().expect("sound held in memory reads without error")
+    analyze_fed(sample_rate, cfg, prepare_threads(), fed, |_| {})
+        .expect("sound held in memory reads without error")
 }
 
 /// Threads to prepare chunks on: every core but one, which the decoding

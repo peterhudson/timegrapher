@@ -439,6 +439,25 @@ pub fn analyze(audio: &Audio, cfg: &AnalysisConfig) -> Analysis {
     let guessed =
         cfg.bph.is_none() && !crate::stream::lock_heard_in(&heard, fs, read.summary.bph, cfg);
     let mut read = judge_lock(audio, cfg, &env, read);
+    if !guessed && read.summary.watch_heard {
+        // Another watch's part, looked for once the rate is settled.
+        let found = crate::other_rate::Read {
+            beats: &read.beats,
+            bph: read.summary.bph,
+            lock_rate: read.lock_rate,
+            duration_s: audio.duration(),
+            sample_rate: audio.sample_rate,
+        };
+        let stream = stream_config(cfg, cfg.bph);
+        let feed: crate::other_rate::Feed =
+            &|spans, take| crate::other_rate::feed_held(&heard, spans, take);
+        let others = crate::other_rate::find(&found, &stream, feed)
+            .expect("sound held in memory reads without error");
+        if !others.is_empty() {
+            read = read_at(audio, cfg, &env, read.summary.bph, &others).0;
+            read = judge_lock(audio, cfg, &env, read);
+        }
+    }
     read.summary.rate_guessed = guessed;
     read
 }
@@ -460,7 +479,7 @@ fn judge_lock(audio: &Audio, cfg: &AnalysisConfig, env: &[f32], mut read: Analys
     };
     match crate::timing::OffStandard::nearest_in_reach(bph, rate) {
         Some(n) if n != bph => {
-            let again = read_take(audio, cfg, Some(n));
+            let again = read_take(audio, cfg, Some(n), &[]);
             let again = analyze_read(audio, cfg, env, again, (n, n));
             if again.summary.watch_heard {
                 return again;
@@ -475,19 +494,8 @@ fn judge_lock(audio: &Audio, cfg: &AnalysisConfig, env: &[f32], mut read: Analys
 /// [`analyze`]'s read at the rate set, or guessed on Auto, before its
 /// lock is judged.
 fn analyze_guessed(audio: &Audio, cfg: &AnalysisConfig, env: &[f32]) -> Analysis {
-    let fs = audio.sample_rate as f64;
-    let first_guess = beats::guess_bph(env, fs);
-    let bph = cfg.bph.unwrap_or(first_guess);
-    let (log, lead_s) = read_take(audio, cfg, Some(bph));
-    // The rate heard is guessed where the watch starts, after any lead of
-    // noise, which is not taken for a rate (#1423).
-    let after_lead =
-        lead_s.map(|t| beats::guess_bph(&env[((t * fs) as usize).min(env.len())..], fs));
-    let guessed = match cfg.bph {
-        Some(_) => after_lead.unwrap_or(first_guess),
-        None => bph,
-    };
-    let first = analyze_read(audio, cfg, env, (log, lead_s), (bph, guessed));
+    let bph = (cfg.bph).unwrap_or_else(|| beats::guess_bph(env, audio.sample_rate as f64));
+    let (first, after_lead) = read_at(audio, cfg, env, bph, &[]);
     let doubted = !first.summary.watch_heard || after_lead.is_some_and(|g| g != bph);
     if cfg.bph.is_some() || !doubted {
         return first;
@@ -500,18 +508,42 @@ fn analyze_guessed(audio: &Audio, cfg: &AnalysisConfig, env: &[f32]) -> Analysis
     // afresh at each chunk's sound until a watch is heard.
     let settled = match after_lead {
         Some(g) if g != bph => g,
-        _ => read_take(audio, cfg, None).0.bph,
+        _ => read_take(audio, cfg, None, &[]).0.bph,
     };
     if settled == bph {
         return first;
     }
-    let again = read_take(audio, cfg, Some(settled));
+    let again = read_take(audio, cfg, Some(settled), &[]);
     let again = analyze_read(audio, cfg, env, again, (settled, settled));
     if reads_better(&again.summary, &first.summary) {
         again
     } else {
         first
     }
+}
+
+/// The recording read at `bph`, but for the other watches' parts `others`,
+/// and the rate guessed where the watch starts after a lead of noise, if
+/// there was one.
+fn read_at(
+    audio: &Audio,
+    cfg: &AnalysisConfig,
+    env: &[f32],
+    bph: u32,
+    others: &[crate::other_rate::OtherRate],
+) -> (Analysis, Option<u32>) {
+    let fs = audio.sample_rate as f64;
+    let (log, lead_s) = read_take(audio, cfg, Some(bph), others);
+    // The rate heard is guessed where the watch starts, after any lead of
+    // noise, which is not taken for a rate (#1423).
+    let after_lead =
+        lead_s.map(|t| beats::guess_bph(&env[((t * fs) as usize).min(env.len())..], fs));
+    let guessed = match cfg.bph {
+        Some(_) => after_lead.unwrap_or_else(|| beats::guess_bph(env, fs)),
+        None => bph,
+    };
+    let read = analyze_read(audio, cfg, env, (log, lead_s), (bph, guessed));
+    (read, after_lead)
 }
 
 /// Whether a second read of a recording (`again`, at another rate) is
@@ -1008,24 +1040,29 @@ fn beats_span(beats: &[Beat], others: crate::session::Spans<'_>) -> f64 {
     }
 }
 
-/// The take's beats and amplitude windows at `bph`, with any lead of noise
-/// before the watch left out, and where the watch starts if there was one.
+/// How [`analyze`] reads a recording's beats at `bph`.
+fn stream_config(cfg: &AnalysisConfig, bph: Option<u32>) -> crate::stream::StreamConfig {
+    crate::stream::StreamConfig {
+        analysis: AnalysisConfig { bph, ..cfg.clone() },
+        ..Default::default()
+    }
+}
+
+/// The take's beats and amplitude windows at `bph`, with the other
+/// watches' parts `others` and any lead of noise before the watch left out,
+/// and where the watch starts if there was one.
 fn read_take(
     audio: &Audio,
     cfg: &AnalysisConfig,
     bph: Option<u32>,
+    others: &[crate::other_rate::OtherRate],
 ) -> (crate::stream::BeatLog, Option<f64>) {
     // The beats and the amplitude windows come from the chunked stream,
     // the one beat pipeline every reading of a recording rests on (session,
     // long, series and regress read files through it).
-    let mut log = crate::stream::analyze_samples(
-        &audio.samples,
-        audio.sample_rate,
-        &crate::stream::StreamConfig {
-            analysis: AnalysisConfig { bph, ..cfg.clone() },
-            ..Default::default()
-        },
-    );
+    let mut log =
+        crate::stream::analyze_samples(&audio.samples, audio.sample_rate, &stream_config(cfg, bph));
+    crate::other_rate::leave_out(&mut log, others.to_vec());
     // A lead of noise before the watch is left out (#844).
     let lead_s = lead_of(&log, audio.duration());
     if let Some(t) = lead_s {

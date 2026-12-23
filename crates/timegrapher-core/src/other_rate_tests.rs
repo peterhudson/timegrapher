@@ -53,6 +53,14 @@ fn swapped((a, b): (u32, u32), b_s: f64) -> Vec<f32> {
     x
 }
 
+/// `sound` read on Auto with the other watches' parts left out.
+fn heard(sound: &[f32]) -> BeatLog {
+    let cfg = StreamConfig::default();
+    let mut log = stream::analyze_samples(sound, FS, &cfg);
+    find_and_leave_out(&mut log, &cfg, &|s, t| feed_held(sound, s, t)).unwrap();
+    log
+}
+
 /// `sound` opened as a take of one recording read at `bph` (None: Auto),
 /// `masked` by hand, and its whole reading.
 fn read(
@@ -228,7 +236,7 @@ fn a_stopped_take_keeps_the_rate_heard_longest_and_names_the_other() {
 #[test]
 fn the_other_watch_is_kept_with_the_beats() {
     let sound = swapped((28_800, 21_600), 60.0);
-    let log = stream::analyze_samples(&sound, FS, &StreamConfig::default());
+    let log = heard(&sound);
     assert_eq!(log.other_rates.len(), 1);
     let kept = crate::beat_cache::decode(&crate::beat_cache::encode(&log, 1.0)).unwrap();
     assert_eq!(kept.0.other_rates, log.other_rates);
@@ -356,7 +364,7 @@ fn the_second_watchs_part_starts_at_its_first_beat() {
         let mut x = watch(a, 60.0, A, seed);
         x.extend(stand(20.0));
         x.extend(watch(b, 45.0, B, seed + 50));
-        let log = stream::analyze_samples(&x, FS, &StreamConfig::default());
+        let log = heard(&x);
         let [o] = log.other_rates[..] else {
             panic!("{a} then {b}: {:?}", log.other_rates);
         };
