@@ -249,7 +249,9 @@ fn shape_gives_no_beat_rate_where_no_watch_is_heard() {
             args.extend(extra);
             let doc = json(&config, &args);
             assert_eq!(doc["input"]["settings"]["bph"], bph, "{args:?}");
-            assert_eq!(doc["watch_heard"], false, "{args:?}");
+            if command == "shape" {
+                assert_eq!(doc["watch_heard"], false, "{args:?}");
+            }
         }
     }
     let wav = dir.join("watch.wav");

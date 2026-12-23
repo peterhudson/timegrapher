@@ -1145,6 +1145,8 @@ mod tests {
             "{}",
             p.description
         );
+        let note = notes(t).concat();
+        assert!(note.contains(&format!("({s} s unless set)")), "{note}");
     }
 
     /// A wrong position is told which there are, not that its type is
@@ -1152,10 +1154,10 @@ mod tests {
     #[test]
     fn a_wrong_position_lists_the_positions() {
         let t = find("record_position").unwrap();
-        let e = command_line(t, &args(json!({"take": full("t"), "position": "XX"}))).unwrap_err();
+        let e = command_line(t, &args(json!({"folder": full("t"), "position": "XX"}))).unwrap_err();
         assert!(e.contains("position: unknown position 'XX'"), "{e}");
         assert!(e.contains(&Position::names().join(", ")), "{e}");
-        let e = command_line(t, &args(json!({"take": full("t"), "position": 3}))).unwrap_err();
+        let e = command_line(t, &args(json!({"folder": full("t"), "position": 3}))).unwrap_err();
         assert!(e.ends_with("position has the wrong type"), "{e}");
     }
 
