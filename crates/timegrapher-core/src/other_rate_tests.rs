@@ -198,12 +198,12 @@ fn a_21600_take_names_the_28800_watch_in_it() {
 }
 
 #[test]
-fn a_28800_take_names_the_18000_watch_in_it() {
+fn a_28800_take_names_the_18000_watch_in_it_on_main() {
     each_named_in_the_others_reading((28_800, 18_000));
 }
 
 #[test]
-fn an_18000_take_names_the_28800_watch_in_it() {
+fn an_18000_take_names_the_28800_watch_in_it_on_main() {
     each_named_in_the_others_reading((18_000, 28_800));
 }
 
