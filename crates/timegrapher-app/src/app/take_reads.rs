@@ -851,7 +851,7 @@ impl TimegrapherApp {
                     self.bench.results.bg.reserve_live = None;
                     // The pane, shown before its run was read, makes room.
                     if first {
-                        self.fit_reserve_row();
+                        self.grow_reserve_row();
                     }
                 }
                 Err(true) => return,
