@@ -96,40 +96,58 @@ A **station** is one microphone and the watch on it. With one microphone
 there is one station, Station 1. Each station listens in its own tab
 ([chapter 4](04-the-window.md#stations-several-watches-at-once)).
 
-![Settings at Stations with two stations, a watch heard on Station 1, marks 1 to 9](images/settings-stations.png)
+Settings fills the window, with its pages across the top: **General**,
+**Stations**, **Calibres** and **Test Plans**. It opens at the page you
+left. **Stations** has a card for each station, side by side where there
+is room, so you can set up any station whichever tab is on show.
+
+![Settings at Stations with two stations, a watch heard on each, marks 1 to 12](images/settings-stations.png)
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | Categories | General, Stations, Quartz Correction, Watches Folder and Calibres. Settings opens where you left it. | To move between the settings pages. |
-| 2 | **Name** | The station's name, shown on its tab. Empty, it is called by its number. | To tell your benches apart, such as by the stand on each. |
-| 3 | **Microphone** menu and **Rescan** | Picks the station's input. A microphone another station has is greyed: one microphone serves one station. Rescan looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in. |
-| 4 | **Reduce USB Whine** | Takes out the steady whine some USB stands add (below). Kept for each microphone. | When the Tick Tock Profile shows a bumpy floor before the unlock. |
-| 5 | **Show Every Input** | Lists every device the system offers, with its id. | When your microphone is missing from the short list. |
-| 6 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening or holds sound not saved. Nothing saved is touched. The station of the bench on show has Show Every Input in its place. | When a microphone is gone for good. |
-| 7 | **Add Station** and **Look for Stands** | Add Station adds a station on the first microphone no station has yet, or none until the app has looked for microphones: then pick it in its menu. Look for Stands looks for motorised stands plugged in, and moves nothing. | For each more microphone you time watches on. |
-| 8 | **Level** | **Input Level** and **Peak** for the station whose tab is on show ("Level: Station 1" once there are several). | To set the level while a watch ticks. |
-| 9 | **Done** | Closes Settings. So does a click outside. | |
+| 1 | The pages | General, Stations, Calibres and Test Plans ([chapter 24](24-settings-and-calibres.md)). | To move between the settings pages. |
+| 2 | The name | The station's name, shown on its tab. Click it, or the pencil after it, to type another. Empty, the station is called by its number. | To tell your benches apart, such as by the stand on each. |
+| 3 | The colours | The station's colour, on its card and its tab. | Put tape of the same colour on the stand. |
+| 4 | The headphones button | Plays this station's microphone in the headphones ([Hearing the Watch](#hearing-the-watch)). | To hear which watch a microphone is on. |
+| 5 | **Microphone** | Picks the station's input. A microphone another station has is greyed: one microphone serves one station. At the foot of the menu, **Show Every Input** lists every device the system offers, with its id, and **Rescan** looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in; Show Every Input when yours is missing. |
+| 6 | **Level** | This microphone's peak, with its figure at the right. | To see the level while a watch ticks ([Setting the Level](#setting-the-level)). |
+| 7 | **Input Level** | The microphone's gain, where the app can set it. | To bring the peaks into the shaded band. |
+| 8 | **Reduce USB Whine** | Takes out the steady whine some USB stands add (below). Kept for each microphone. | When the beat under it shows ripples before the unlock. |
+| 9 | The beat | This microphone's beat, live, with its unlock marked. | To check the watch is heard, and to see what Reduce USB Whine does. |
+| 10 | The clock | The correction kept for this microphone's clock, or how far its timing has got: here **Timing "Stand Mic 1"** ([Quartz Correction](#quartz-correction)). | So every rate read on it is corrected. |
+| 11 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening or holds sound not saved. Nothing saved is touched. Only shown with two stations or more. | When a microphone is gone for good. |
+| 12 | **Add Station** and **Find Stands** | Add Station adds a station on the first microphone no station has yet, or none if every one is taken. Find Stands looks for motorised stands ([chapter 3c](03c-motorised-stand.md)). | For each more microphone you time watches on. |
 
-- **Input Level** is the microphone's gain, where the app can set it. In
-  this picture it reads "Not adjustable here": the virtual microphone
-  used for it has none.
-- **Peak** is the loudest sample of the last half second, against a band
-  at −10 to −6 dBFS. It says "Clipping: lower the Input Level." at once
-  on a clipped sample, for 3 s after the last one.
+**Done**, at the top right, or a click outside closes Settings.
+
+- **While this page is open, every station listens** on the microphone
+  chosen for it, so its card can show its level and its beat: a card
+  whose tab isn't listening says **Listening for Settings**. Nothing is
+  recorded or kept, and it stops when you leave the page. A take under
+  way goes on.
+- **Tap a microphone to find its card.** The card of the microphone
+  tapped gets a ring in its colour and the word **Heard** beside its
+  name.
+- **Input Level** reads "Not adjustable here" for an input whose level
+  the app can't set, as in this picture.
+- **Level** shows the loudest sample of the last half second, against a
+  shaded band at −10 to −6 dBFS. It says "Clipping: lower the Input
+  Level." at once on a clipped sample, for 3 s after the last one.
 - **Reduce USB Whine** takes out the steady high-pitched whine some USB
-  stands add (lines at 1 kHz and its multiples). It is off by default and
-  kept for each microphone. On headphones you hear the reduction once
+  stands add (lines at 1 kHz and its multiples). It is off by default.
+  Switched on, the card takes 10 s to find the whine, then says "✓ Whine
+  reduced." and shows the beat without it, or "No whine found on this
+  input." On headphones you hear the reduction once
   **Listen** finds the whine; the readings use it from the next
   **Listen**, and the take is saved with it. If you change it while the
   station listens, its card says how the take is read. Turn it on when the Tick
   Tock Profile shows a bumpy floor before the unlock, or you hear a
   whine.
-- **Automatic Gain** appears under Level too, for an input whose
+- **Automatic Gain** appears under Input Level for an input whose
   automatic gain the app can switch. Keep it off: see
-  [Automatic Gain](#automatic-gain). It isn't in this picture, for the
-  same reason as Input Level.
-- **Hearing**, below Level, is in [Hearing the Watch](#hearing-the-watch).
-- Automatic Gain, Reduce USB Whine and Quartz Correction's kept clock
+  [Automatic Gain](#automatic-gain). It isn't in this picture, because
+  these microphones have none.
+- Automatic Gain, Reduce USB Whine and the kept clock
   belong to the microphone, so they follow it to whichever station has it.
 - The **Stand** row, for a motorised stand, shows once a stand is found
   or a station keeps one: see
@@ -153,14 +171,14 @@ there is one station, Station 1. Each station listens in its own tab
 **Why:** too quiet, and the unlock is lost in the noise. Too loud, and
 the tops of the ticks are cut off (clipped), which moves the drop.
 
-- The Peak meter reads in **dBFS** (decibels relative to full scale): 0 dBFS is the loudest the input can
+- The Level meter reads in **dBFS** (decibels relative to full scale): 0 dBFS is the loudest the input can
   record. −6 dBFS is half of that; −10 dBFS is about a third.
 - **Aim for peaks in the shaded band**, −10 to −6 dBFS. That is loud
   enough to time the unlock, with room for a louder tick.
 - **Linux:** move **Input Level** and let go; the change is made when you
   release it.
 - **macOS and Windows:** the system sets the level. **Open Sound
-  Settings…** opens the system's input settings. Watch the Peak meter
+  Settings…** opens the system's input settings. Watch the Level meter
   here as you change it there.
 
 ### Clipping
@@ -176,7 +194,7 @@ flat.
 
 **How the app shows it:**
 
-- The Peak meter says "Clipping: lower the Input Level." the moment a
+- The Level meter says "Clipping: lower the Input Level." the moment a
   sample clips, and keeps saying it for 3 s after the last one.
 - The Amplitude and Beat Error cards show a chip such as **3% Clipped**:
   the share of the beats in the reading that clipped. It goes once the
@@ -201,7 +219,7 @@ automatic gain changes that shape from one tick to the next.
 - **Amplitude and beat error** are timed from the unlock and the drop
   (chapter 1). When their loudness keeps changing, so can where the app
   finds them, and both readings can move with the gain, not the watch.
-- **The level means little:** the Peak meter and the signal figure
+- **The level means little:** the Level meter and the signal figure
   measure a level that keeps being changed, so setting Input Level by
   them doesn't hold.
 - **The rate** is the least affected, since it comes from the time
@@ -242,7 +260,10 @@ the same.
 - **Headphones icon**, the last icon on the Listen card: click it to hear
   the microphone, click again to stop. It shows while you listen to a
   microphone, not on a recording you opened.
-- **Settings > Stations > Hearing:** **Output** picks where you hear it
+- **With several stations** you hear one at a time: the station whose tab
+  is on show. On Settings' Stations page you hear the card you click
+  instead, and its headphones button is lit; click the button to stop.
+- **Settings > General > Headphones:** **Output** picks where you hear it
   (the system's own output unless you pick another), and **Volume** how
   loud, from 0 to 100%.
 - **Use headphones.** Speakers near the microphone are heard by it too.
@@ -269,15 +290,8 @@ first sound before you trust the figures (chapter 7).
 
 ## Quartz Correction
 
-Quartz Correction has a page of its own in Settings, after Microphone.
-
-![Settings at Quartz Correction while a watch is heard, marks 1 to 3](images/settings-quartz-correction.png)
-
-| Mark | Control | What it does |
-| --- | --- | --- |
-| 1 | **Quartz Correction** and its **?** | The page, and what it does. |
-| 2 | **Timing** | The input listening, timed against the computer's clock, with how much of the 20 minutes has been heard. **Keep** appears here once it is timed. |
-| 3 | A kept clock and **Forget** | Each input's kept error, when it was measured and how. Forget asks first, then removes it. |
+Quartz Correction is at the foot of each station's card, in **Settings >
+Stations** (mark 10 above).
 
 **What it is:** the sound card times the sound by its own quartz crystal.
 That crystal is usually 10 to 50 parts per million (ppm) off, which moves
@@ -285,11 +299,16 @@ every rate by 1 to 4 s/d.
 
 **How the app measures it:**
 
-1. While you listen, the app times the sound card's clock against the
-   computer's.
-2. After 20 minutes, once the error is known to half a ppm, Quartz
-   Correction offers it with a **Keep** button.
-3. Keep stores it for that input.
+1. While a station listens, the app times its sound card's clock against
+   the computer's. Its card shows how much of the 20 minutes has been
+   heard. Listening for Settings alone times nothing.
+2. After 20 minutes, once the error is known to half a ppm, the card
+   offers it with a **Keep** button.
+3. Keep stores it for that microphone. The card then gives the error, when it was measured and over how long.
+
+**Forget** removes a kept clock, after asking. Clocks kept for
+microphones no station has are under the cards: click **Kept clocks of 2
+other microphones ›** (with their number) to list them.
 
 **What it changes:**
 
