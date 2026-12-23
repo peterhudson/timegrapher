@@ -77,7 +77,8 @@ impl TimegrapherApp {
     /// Each frame of each bench.
     pub(super) fn follow_stand_watch(&mut self) {
         let Some(id) = self.station().stand.clone() else {
-            return;
+            // One picked while listening is known from then at the earliest.
+            return self.bench.test.stand_watch.afresh(None);
         };
         self.look_for_stand(&id);
         self.read_held_stand(id);
