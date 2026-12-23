@@ -500,14 +500,14 @@ fn a_late_fall_at_the_current_position_names_no_position() {
     };
     let fallen = Until::FallenBy { deg: 70.0 };
     assert_eq!(
-        line(Step::cycle(RunDownPositions::Current, fallen.clone())).as_deref(),
+        line(Step::cycle(RunDownPositions::Current, fallen)).as_deref(),
         Some(
             "A Cycle at Current Position Only has to start within 2 h of the wind to read its \
              fall: move it up, or pick its position."
         )
     );
     assert_eq!(
-        line(cycle(&["DU"], fallen.clone())),
+        line(cycle(&["DU"], fallen)),
         Some(words::needs_reference(p("DU"), PositionNames::Crown))
     );
     // Picking the position the step before it was in is one way out.
@@ -588,7 +588,7 @@ fn a_wander_doesnt_end_a_step_held_in_one_position_early() {
     let each_way = |k: usize| if k < 12 { (180.0, 15.0) } else { (360.0, 16.0) };
     for phase in 0..24 {
         let (period_s, within_min) = each_way(phase);
-        let run = run_at(vec![cycle(&["CL"], until.clone())], 0, 0.0, &["CL"]);
+        let run = run_at(vec![cycle(&["CL"], until)], 0, 0.0, &["CL"]);
         let (settle, each) = run.plan.steps[0].timings();
         let at = |t: f64| {
             let wander = std::f64::consts::TAU * (t / period_s + phase as f64 / 12.0);

@@ -25,6 +25,7 @@ fn run(tag: &str, plan: Plan, faults: &[Fault], ticks_s: usize) -> Bench {
     open_fakes_with(&b.log, faults);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear(&mut b, ticks_s);
     b
@@ -294,6 +295,7 @@ fn one_position_turns_back_after_a_slip() {
     ];
     open_fakes_with(&b.log, &faults);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear(&mut b, 55);
     let read = |b: &Bench| {
