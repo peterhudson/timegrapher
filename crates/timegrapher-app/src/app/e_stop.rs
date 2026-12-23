@@ -476,14 +476,24 @@ impl TimegrapherApp {
         self.pause_bench();
     }
 
-    /// Quitting: the stand Set Up or Find Pairs is moving stops where it
-    /// is, none moves after, and what is waited for
-    /// ([`Self::wait_for_stands`]) is each thread that may still be
-    /// stopping one, by a flag it lets go of once its stand's torque is
-    /// off (#3587). A Set Up closed just before quitting counts too.
+    /// Quitting: every moving stand stops where it is, on every bench, and
+    /// none moves after (#3587). One a test, run, plan or card turns is
+    /// waited for as it is dropped. Set Up's and Find Pairs' threads are
+    /// given back, to wait for ([`Self::wait_for_stands`]), each by a flag
+    /// it lets go of once its stand's torque is off; one of a Set Up
+    /// closed just before quitting too.
     pub(super) fn stop_stands_to_quit(&mut self) -> Vec<Weak<AtomicBool>> {
-        // Dropped, it stops ([`super::stand_setup::StandSetup`]).
-        (self.stands.setup, self.stands.hold) = (None, None);
+        for b in 0..self.bench_count() {
+            self.with_bench(b, |a| {
+                for s in a.bench_stands() {
+                    s.let_go();
+                }
+            });
+        }
+        // Set Up stops as it is dropped, and a hold keeps its flag.
+        self.stands.setup = None;
+        self.stands.hold = None;
+        self.stands.backs.clear();
         let mut ending = std::mem::take(&mut self.stands.set_ups);
         ending.extend(self.stands.find.stop_to_quit());
         ending

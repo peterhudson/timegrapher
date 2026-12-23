@@ -3235,9 +3235,9 @@ impl eframe::App for TimegrapherApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // The stands Set Up and Find Pairs move are told to stop before
-        // anything is saved, and waited for after, so a stand that doesn't
-        // answer never holds up a save (#3587).
+        // Every moving stand is told to stop before anything is saved: a
+        // long take takes time to save. Set Up's and Find Pairs' are
+        // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
         // Benches not on show were never asked about at Close: each keeps
         // its unsaved sound for the next start to offer back (#1862).
