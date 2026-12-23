@@ -1050,7 +1050,8 @@ impl TimegrapherApp {
         let Some(path) = self.bench.keeping.crash.clone() else {
             return;
         };
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut private = timegrapher_core::redact::Redactor::from_env();
+        let text = applog::crash_text(&path, &mut private);
         let (mut report, mut show, mut dismiss) = (false, false, false);
         notice(
             ui,

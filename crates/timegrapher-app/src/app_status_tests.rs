@@ -407,3 +407,64 @@ fn the_status_bar_says_while_watches_takes_are_read() {
     let text = facts(&app);
     assert!(!text.contains(fact), "{text}");
 }
+
+/// What Show the Record shows and Make a Report… copies has this
+/// computer's home folder taken out: the issue it is pasted into is
+/// public (#3411).
+#[test]
+fn a_crash_record_is_shown_and_copied_without_the_home_folder() {
+    let mut here = timegrapher_core::redact::Redactor::from_env();
+    let home = here.home.pop().expect("a home folder");
+    assert!(home.len() > 1, "{home}");
+    let crash = std::env::temp_dir().join(format!("tg-crash-home-{}.txt", std::process::id()));
+    std::fs::write(&crash, format!("couldn't read {home}/Takes/a.flac")).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.crash = Some(crash.clone());
+    app.bench.keeping.crash_shown = true;
+    let ctx = themed();
+    let mut at = egui::Pos2::ZERO;
+    let mut copied = None;
+    for frame in 0..4 {
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let events = match frame {
+            3 => vec![egui::Event::PointerMoved(at), press(true), press(false)],
+            _ => Vec::new(),
+        };
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.crash_notice(ui));
+        });
+        let texts: Vec<_> = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()).center(),
+                )),
+                _ => None,
+            })
+            .collect();
+        if frame == 2 {
+            let shown = |w: &str| texts.iter().find(|t| t.0.contains(w));
+            assert!(shown("~/Takes/a.flac").is_some(), "{texts:?}");
+            assert!(shown(&home).is_none(), "{texts:?}");
+            at = shown("Make a Report…").expect("the button").1;
+        }
+        copied = copied.or_else(|| {
+            (out.platform_output.commands.iter()).find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+        });
+    }
+    assert_eq!(copied.as_deref(), Some("couldn't read ~/Takes/a.flac"));
+    assert!(app.bench.keeping.crash.is_none(), "not offered again");
+    let _ = std::fs::remove_file(crash.with_extension("seen.txt"));
+}

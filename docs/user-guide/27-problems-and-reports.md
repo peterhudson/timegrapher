@@ -92,6 +92,10 @@ bar, which offers:
 | **Show the Record** | Shows what the app wrote down as it closed, in the message itself. |
 | **Dismiss** | Closes the message. The crash isn't offered again; its record stays in the settings folder. |
 
+The record shown and copied has your home folder, user name and
+computer's name taken out, as the zip's logs do. Other names in it, such
+as a take's, stay, so read it before you submit it: an issue is public.
+
 A test's sound not yet saved when it closed is offered too (chapter 23).
 
 ## If the Window Won't Open
