@@ -466,7 +466,8 @@ the take read as `session` reads it (core `power_reserve::of_test`,
 `confirmed`), and writes the run to the session folder's `power-reserve.json` (in the
 take's own folder instead when the session file doesn't list the take; see [app.md](app.md), Power Reserve: the
 start, position, `ending` (`stopped`, `by_hand` for a recording that ended
-while the watch still ran, `limit`, `stop_not_confirmed` for a stop the
+while the watch still ran, `plan_ended` for an app test its test plan
+ended, `limit`, `stop_not_confirmed` for a stop the
 live check found that the saved reading doesn't show (its last beat less
 than 10 minutes before the end, core `power_reserve::confirmed`), or
 `recording_failed` or `input_failed`, each of the last three "at least" as

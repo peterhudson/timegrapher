@@ -1084,10 +1084,12 @@ at 2560 and 1000 points wide and under the settings line below 1000:
 after winding" ("After step 2, 24 h or more after winding" where the steps
 before it last longer, #3429), "Never starts: the plan ends when the watch stops", "Not
 run", with ✓ for a step done and ▶ for the one under way; before the start
-it says "Wind the watch fully, put it in the clamp, then Start Plan on the
+it says "New Test sets the plan up on a clear Bench.", then, once it is set
+up, "Wind the watch fully, put it in the clamp, then Start Plan on the
 Listen card.", or, while Start Plan is greyed, why, after a warning mark, in
 the words of its hover ("Pick the watch in Watches first: a plan keeps each
-step's take with it."; #3530). A step waiting on its Until says so under its row, with
+step's take with it."; #3530), or, while another test runs, "Another test is
+running on this station. Once it ends, New Test sets the plan up." (#3431). A step waiting on its Until says so under its row, with
 **Continue** for Until Continue (also on the status bar). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
@@ -1110,7 +1112,10 @@ Continue (with a note shown while it waits). After
 Until It Stops no step starts. A Cycle, of one position too, runs as the
 Power Reserve Test does, its stand's servos read back in each position. Each
 step keeps its own Settle and Each Position and runs with them (core's
-`plan::Step`). A plan kept before #3272 loads its Hold a Position steps as
+`plan::Step`). A Cycle in one position shows neither: it is read in 5 min
+stretches after a 20 s settle (`plan::HELD_STRETCH_S`, #3706), which
+`Run::new` writes into the run's copy of the step, and a run made earlier
+keeps the times in its file. A plan kept before #3272 loads its Hold a Position steps as
 a Cycle of that position and its Run Down steps as a Cycle until it stops,
 and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
@@ -1119,8 +1124,8 @@ the station, a 24 Hours After step with nothing to pair with, a Cycle
 through My List with no named position, a Cycle until fallen with no step
 sure to visit its position within 2 h of the wind (core's
 `plan::needs_reference`, hover "Needs a visit in DU within 2 h of the
-wind: …"), a
-stand that isn't set up (core's
+wind: …", or, at the current position, that it has to start by then:
+`plan::words::NEEDS_EARLY_START`), a stand that isn't set up (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hover
 `plan::words::STAND_NOT_SET_UP`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
@@ -1872,7 +1877,7 @@ sound is read as it comes and never written, and the take is kept as its
 analysis alone, written when the test ends and kept on the disk in parts
 every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)). The Watches view lists it as "Power Reserve 46 h 12 min", adding
 how it ended when the watch didn't stop it ("Stopped by hand while the
-watch still ran", "Reached the 80 h limit while the watch still ran"),
+watch still ran", "Ended by its test plan while the watch still ran", "Reached the 80 h limit while the watch still ran"),
 and, like a Positions Test's take, without its last window's figures,
 which don't stand for the test.
 Every pane reads the take as any other.
@@ -1915,7 +1920,8 @@ out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
 once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
-where the record names a stop position), and `position` lists every
+where the record names a stop position), or, held in one position, "The
+stand held the watch in one position.", and `position` lists every
 position visited.
 Its hours are read over whole rounds (#3430, Norm 263; core
 `power_reserve::rounds`), so the positions that happen to fall in an hour
@@ -1997,7 +2003,8 @@ Watches view, and the pane is not brought forward. `timegrapher session`
 gives the same run in `power_reserve`, with `source` `long_take`.
 
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
-`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`,
+`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `plan_ended`
+(its test plan ended the step, or stopped on its own), `limit`,
 `stop_not_confirmed` (a stop the live check found that the saved reading
 doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
 `input_failed`, each of the last three "at least" as long as heard),
@@ -2634,7 +2641,8 @@ marked, and the strongest component labelled; **dB
 Scale** in its toolbar draws the scores in decibels below the tallest,
 0 dB at the top down to −30 dB, so a small peak beside a tall one still
 shows), **Cycle**
-(the readings folded at the cycle the tests found: every cycle as dots,
+(the readings folded at the cycle the tests found or, with none found, at
+the turn of the longest wheel that fits: every cycle as dots,
 coloured by when it came on the time colour map, purple for the first to
 yellow for the last, so slow wander shows as a run of colour; a box round the middle half
 of each phase's readings, for a phase with at least four; the median shape

@@ -265,6 +265,22 @@ fn a_lost_turn_ends_its_visit_and_names_no_position_after() {
     assert_eq!(kept.visits.len(), 2);
 }
 
+/// Held in one position, its words give no time in it: it is held there
+/// throughout (#3706).
+#[test]
+fn a_run_held_in_one_position_says_no_time_in_it() {
+    use crate::position_names::PositionNames;
+    let c = Cycle::start(&[Position::CH], 20.0, 60.0, 0.0).unwrap();
+    let names = PositionNames::Crown;
+    assert_eq!(c.text(names), "The stand holds the watch in DU.");
+    let mut r = results(30.0, Ending::Stopped, &[]);
+    c.keep(&mut r);
+    assert_eq!(
+        r.cycle.unwrap().text(names),
+        "The stand held the watch in one position. The watch stopped in Dial Up (DU)."
+    );
+}
+
 /// The cycle's words for the run's Info, whole, in the user's Position
 /// Names (Hugh 167 on #3114): running, the positions it turns through,
 /// as the Positions menu names them; ended, the visit and the position

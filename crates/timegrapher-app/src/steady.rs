@@ -168,7 +168,8 @@ impl View {
                  the tests found"
             }
             View::Cycle => {
-                "The readings folded at the cycle the tests found: every cycle's readings as \
+                "The readings folded at the cycle the tests found or, with none found, at the \
+                 turn of the longest wheel that fits, as the note says: every cycle's readings as \
                  dots, coloured by when the cycle came (purple first, yellow-green last), a box \
                  round the middle half of each phase's readings, and their median shape as \
                  the line; the note gives the line's swing beside a box's median height"
