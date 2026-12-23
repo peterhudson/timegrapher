@@ -172,10 +172,11 @@ impl Marks<'_> {
                 continue;
             }
             changed += 1;
-            // All of them in the place of the first.
+            // All of them in the place of the first, in the order given.
             if changed > 1 {
                 continue;
             }
+            let place = t.position();
             let mut used = vec![false; from.len()];
             for s in self.opened.stretches(positions) {
                 let mut e = from[s.from].clone();
@@ -188,7 +189,7 @@ impl Marks<'_> {
                         }
                     }
                 }
-                keep_together(&mut e);
+                keep_together(&mut e, place);
                 self.place(&mut e, &s, &flagged);
                 out.push(e);
             }
@@ -377,10 +378,10 @@ fn said(e: &RecordingEntry) -> String {
     format!("{e:?}")
 }
 
-/// Keep the tables under an entry, such as `[recording.reference]`, right
-/// after it: copied, they would all be written after its last copy, which
-/// no reader can read.
-fn keep_together(t: &mut toml_edit::Table) {
+/// Put an entry at `place` in the file, the tables under it, such as
+/// `[recording.reference]`, right after it: copied, they would all be
+/// written after its last copy, which no reader can read.
+fn keep_together(t: &mut toml_edit::Table, place: Option<usize>) {
     fn put(t: &mut toml_edit::Table, at: usize) {
         t.set_position(at);
         for (_, item) in t.iter_mut() {
@@ -391,7 +392,7 @@ fn keep_together(t: &mut toml_edit::Table) {
             }
         }
     }
-    if let Some(at) = t.position() {
+    if let Some(at) = place {
         put(t, at);
     }
 }

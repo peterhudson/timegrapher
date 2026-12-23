@@ -116,14 +116,18 @@ fn a_take_that_cant_be_opened_leaves_the_one_on_show() {
 }
 
 /// A take that fails only once it is read, its clock log no clock log,
-/// leaves nothing of the one before it to save into its folder.
+/// leaves nothing of the one before it to save into its folder, and
+/// nothing of its own to the next: paint across where its entries met is
+/// one stretch there (Vernon 411 on #3526).
 #[test]
 fn a_take_that_fails_while_it_is_read_has_nothing_to_save() {
     let base = std::env::temp_dir().join(format!("otg-failed-read-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let good = base.join("good");
     let sound = good_take(&good);
-    let toml = "[[recording]]\nfile = \".\"\nclock = \"clock.tsv\"\n";
+    let toml = "[[recording]]\nfile = \".\"\nposition = \"DU\"\nclock = \"clock.tsv\"\n\
+                end_s = 6.0\n\n[[recording]]\nfile = \".\"\nposition = \"CU\"\n\
+                clock = \"clock.tsv\"\nstart_s = 6.0\nwind_h = 24.0\n";
     let bad = bad_take(&base.join("bad"), Ok(&sound), toml);
     std::fs::write(bad.join("clock.tsv"), "nothing\n").unwrap();
     let mut app = reopened(&good);
@@ -138,6 +142,16 @@ fn a_take_that_fails_while_it_is_read_has_nothing_to_save() {
         app.message
     );
     assert!(!app.marks_unsaved());
+    let alone = base.join("alone.wav");
+    std::fs::copy(&sound, &alone).unwrap();
+    app.open_recording(&alone, false);
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+    }
+    app.bench.take.brush = Some(Position::CrownLeft);
+    app.paint_position(4.0, 8.0);
+    let shown = app.bench.session.stretches();
+    assert_eq!(shown.len(), 3, "{shown:?}");
     let _ = std::fs::remove_dir_all(&base);
 }
 

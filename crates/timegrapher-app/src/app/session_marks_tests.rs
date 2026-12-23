@@ -368,7 +368,7 @@ fn what_is_painted_opens_again_as_it_showed() {
             (b, 20.0, None, 5.0, 24.0),
         ]
     };
-    let cases: [Case; 9] = [
+    let cases: [Case; 10] = [
         // Across the join, then up to it, then from before it.
         (&two("DU", "CU", 0.0), &[(10.0, 30.0, DialDown)], &[]),
         (
@@ -415,6 +415,15 @@ fn what_is_painted_opens_again_as_it_showed() {
             &[(5.0, 10.0, CrownUp)],
             &[(20.0, 25.0)],
         ),
+        // That change painted over: one stretch.
+        (
+            &[
+                ("DU", 0.0, Some(20.0), 0.0, 0.0),
+                ("DU", 20.0, None, 5.0, 0.0),
+            ],
+            &[(10.0, 30.0, CrownUp)],
+            &[],
+        ),
         // One stretch, its settling with it.
         (
             &[
@@ -432,6 +441,10 @@ fn what_is_painted_opens_again_as_it_showed() {
             });
         assert_eq!(before, after, "{i}: {saved:?}");
         assert_eq!(before.1, settles, "{i}");
+        // One reading, but where entries say different things.
+        let alike = entries.windows(2).all(|w| w[0].4 == w[1].4);
+        let painted = before.0.iter().filter(|s| s.2 == paint[0].2).count();
+        assert!(!alike || painted == 1, "{i}: {before:?}");
         // The sound's end is still in the last stretch.
         let last = saved.iter().max_by(|a, b| a.1.total_cmp(&b.1));
         assert_eq!(last.unwrap().2, None, "{i}: {saved:?}");
@@ -471,6 +484,64 @@ fn a_settling_dragged_over_a_join_opens_again_as_it_showed() {
         assert_eq!(before, after, "{to}: {saved:?}");
         assert_eq!(before.1, settles, "{to}");
     }
+}
+
+/// Entries listed out of the order of the sound, one dragged until it is
+/// all settling: saved in the order of the sound, as what starts where it
+/// ends would else come before it (Vernon 411 on #3526).
+#[test]
+fn entries_out_of_order_are_saved_in_the_order_of_the_sound() {
+    let entries = [
+        ("DU", 18.0, None, 0.0, 0.0),
+        ("CU", 2.0, Some(18.0), 4.0, 24.0),
+        ("CL", 0.0, Some(2.0), 0.0, 48.0),
+    ];
+    let (before, after, saved) = changed_and_opened("out-of-order", &entries, 40.0, |s, now| {
+        s.move_change(2.0, 25.5, now, 40.0)
+    });
+    assert_eq!(before, after, "{saved:?}");
+    let codes: Vec<&str> = saved.iter().map(|s| s.0.as_str()).collect();
+    assert_eq!(codes, ["CL", "CL", "CU", "DU"]);
+}
+
+/// An entry that names no position still keeps its own words, painted
+/// over with the one before it.
+#[test]
+fn paint_over_an_entry_with_no_position_keeps_what_it_says() {
+    let text = "[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\nend_s = 40.0\n\
+                notes = \"first\"\n\n[[recording]]\nfile = \"take.wav\"\nstart_s = 40.0\n\
+                notes = \"second\"\n";
+    let painted = [(None, Some(30.0), "DU"), (Some(30.0), None, "CU")];
+    let m: Manifest = toml::from_str(&saved_over("no-position", text, &painted)).unwrap();
+    let own: Vec<_> = (m.recordings.iter())
+        .map(|e| (e.position.as_deref(), e.start_s, e.notes.as_deref()))
+        .collect();
+    assert_eq!(
+        own,
+        [
+            (Some("DU"), None, Some("first")),
+            (Some("CU"), Some(30.0), Some("first")),
+            (Some("CU"), Some(40.0), Some("second")),
+        ]
+    );
+}
+
+/// A new session has none of the last take's joins: painted across one,
+/// the paint is one stretch.
+#[test]
+fn a_new_session_forgets_where_the_last_takes_entries_met() {
+    let paint = |s: &mut Session| {
+        s.paint(30.0, 50.0, Position::CrownUp, Position::DialUp, 80.0);
+        s.stretches()
+            .iter()
+            .filter(|c| c.1 == Position::CrownUp)
+            .count()
+    };
+    let mut s = Session::default();
+    s.set_joins(vec![40.0]);
+    assert_eq!(paint(&mut s), 2);
+    s.clear();
+    assert_eq!(paint(&mut s), 1);
 }
 
 /// A take whose last entry ends before the sound does, painted on past
