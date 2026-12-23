@@ -17,8 +17,8 @@ deletion or rename) and is either Markdown that nothing compiles in and no
 test reads, or a user-guide asset in LIGHT_ASSETS: a screenshot or drawing in
 docs/user-guide/images/, or a figure's description in guide-figures/figures/,
 which only guide-figures/make.py reads, by hand. The Markdown is never the
-watchmaker skill, packaging, core's calibre data folder
-(crates/timegrapher-core/data/, whose README a core test reads), or a
+watchmaker skill, packaging, a page core's calibre tests read (the root
+README.md, docs/research/ and crates/timegrapher-core/data/), or a
 document the MCP server compiles in
 (MCP_DOCS, kept equal to guidance.rs by the offline tests). In a light run
 all eight CI jobs still run and report: the test jobs run only their offline
@@ -55,8 +55,10 @@ MCP_DOCS = {
     "docs/reference/fault-signatures.md",
 }
 # Markdown here is compiled in (the skill), read by packaging's tests, or
-# read by core's calibre tests (data/README.md's confidence list, #2281).
-FULL_PREFIXES = ("skills/", "packaging/", "crates/timegrapher-core/data/")
+# read by core's calibre tests (data/README.md's confidence list, #2281; the
+# factory name check of the root README.md and docs/research/, #3541).
+FULL_PREFIXES = ("skills/", "packaging/", "crates/timegrapher-core/data/",
+                 "docs/research/", "README.md")
 # Guide assets nothing compiles in and no Rust or JavaScript test reads
 # (folder, extensions). A screenshot is checked by the pages' render and link
 # check below; a figure's description by the offline test that it parses and
