@@ -125,17 +125,21 @@ fn yes_closes_set_up_and_the_card_says_set_up_and_what_its_limits_miss() {
         stands: vec![stand(1), stand(2)],
         ..Default::default()
     });
-    let (mut s, _asked, answer) = at_match();
-    s.id = Some(sim_stand(1));
-    s.step = Step::TryIt(3);
     let missed = "Rotation needs to reach 12 Down (+180°). Your limits stop at +170°.";
-    answer
-        .send(Answer::Finished(Ok(vec![missed.into()])))
-        .unwrap();
-    app.stands.setup = Some(s);
-    let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
-    assert!(app.stands.setup.is_none(), "Set Up closes at once");
-    assert_eq!(app.stand_caption(0), (format!("Set up. {missed}"), false));
+    // Finished again with nothing missed, the card says "Set up." alone.
+    for (misses, caption) in [
+        (vec![missed.to_string()], format!("Set up. {missed}")),
+        (Vec::new(), "Set up.".to_string()),
+    ] {
+        let (mut s, _asked, answer) = at_match();
+        s.id = Some(sim_stand(1));
+        s.step = Step::TryIt(3);
+        answer.send(Answer::Finished(Ok(misses))).unwrap();
+        app.stands.setup = Some(s);
+        let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+        assert!(app.stands.setup.is_none(), "Set Up closes at once");
+        assert_eq!(app.stand_caption(0), (caption, false));
+    }
     let set_up: Vec<bool> = app
         .stands
         .found
@@ -146,6 +150,38 @@ fn yes_closes_set_up_and_the_card_says_set_up_and_what_its_limits_miss() {
         .map(|f| f.set_up)
         .collect();
     assert_eq!(set_up, [true, false]);
+}
+
+/// A click outside closes Set Up at Match, nothing moving (Esc is the
+/// E-STOP alone, #3285).
+#[test]
+fn a_click_outside_closes_set_up() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, answer) = at_match();
+    // The turn to 6 Down is over: while it runs, a click only stops it.
+    done(&mut s, &answer);
+    s.id = Some(sim_stand(1));
+    app.stands.setup = Some(s);
+    let at = egui::pos2(1.0, 1.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+    let moved = vec![egui::Event::PointerMoved(at)];
+    for events in [vec![], moved, vec![button(true)], vec![button(false)]] {
+        assert!(app.stands.setup.is_some(), "open until the click");
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+    }
+    assert!(app.stands.setup.is_none(), "a click outside closes it");
 }
 
 /// #3449: Yes, the Same Way leaves the stand at 6 down, so the card says

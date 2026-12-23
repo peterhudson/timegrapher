@@ -5,7 +5,7 @@ use super::*;
 use crate::app::card_turn::tests::{follow_until_let_go, idle, paired, pane_texts};
 use crate::app::recording::opening::HOLD_OPEN;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding, Log,
+    open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding, Log, UNREADY,
 };
 use timegrapher_core::capture::{Block, Event};
 use timegrapher_core::session::Position as CorePosition;
@@ -380,6 +380,13 @@ fn only_a_stand_set_up_and_connected_is_not_known() {
         let texts = card_texts(&mut b.app);
         assert!(names_any(&texts), "{what}: {texts:?}");
     }
+    // Listed as set up, then left not set up by a Set Up opened again.
+    UNREADY.with(|u| u.set(true));
+    let mut b = Heard::from(idle(), "since");
+    b.hears(5.0);
+    UNREADY.with(|u| u.set(false));
+    assert!(!b.app.position_not_known(), "not set up since");
+    assert!(b.app.masked_drawn().is_empty());
 }
 
 /// The first pick's turn fails: listening stops, all of the take is

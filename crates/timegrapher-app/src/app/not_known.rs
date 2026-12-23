@@ -36,10 +36,12 @@ impl TimegrapherApp {
     }
 
     /// Whether the station's stand is set up, so it turns to a position
-    /// picked on the card (Hugh 211 on #3504).
+    /// picked on the card (Hugh 211 on #3504): as listed, and still, for
+    /// Set Up opened since may have left it not set up (Vernon 415).
     pub(super) fn stand_turns_picks(&self) -> bool {
-        let id = self.station().stand.as_ref();
-        id.is_some_and(|id| self.found_stand(id).is_some_and(|s| s.set_up))
+        (self.station().stand.as_ref()).is_some_and(|id| {
+            self.found_stand(id).is_some_and(|s| s.set_up) && !stand_turn::unready(id)
+        })
     }
 
     /// Whether the card names no position: its stand's isn't known. As
