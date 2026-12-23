@@ -612,6 +612,8 @@ impl TimegrapherApp {
                 .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
+        // And those heard at another beat rate, another watch's (#3450).
+        let masked = core_session::with_holes(&masked, &self.other_rate());
         Some((clipped(stretches, end), masked))
     }
 
