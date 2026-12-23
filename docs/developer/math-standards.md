@@ -105,8 +105,8 @@ One idea, one word (decided 29 Oct, R7): every entry below is a **cut** of some 
 | **Pause** | The recorder stopped listening and started again. Pauses are listed in the take's `session.json`. | `breaks::from_session` |
 | **Gap** | The time a pause lasted on true time: from the last sound before it to the first after it. A gap's length is known. | `clean.rs:153` |
 | **Jump** | A sudden step in the beats' timing, found in the beats themselves (a knock, a lost stretch of sound). | `beats.rs:946` |
-| **Break** | Any point where beats cannot be counted straight through: a pause, a jump, a position change, or a step of 0.5 s or more between the sound card and the take's clock. Beats are renumbered across it. | `breaks.rs:34` |
-| **Clock step** | A step in the clock log that no listed pause explains. | `clean.rs:172` |
+| **Break** | Any point where beats cannot be counted straight through: a pause, a jump, a position change, or a step forward of 0.5 s or more between the sound card and the take's clock. Beats are renumbered across it. | `breaks.rs:34` |
+| **Clock step** | A step forward in the clock log that no listed pause explains. The system clock set back is not one: the sound and true time ran on, so only the fit gives the entries after it their own offset (`breaks::steps_back`, #3406). | `clean.rs:172` |
 | **Mask** | A stretch the user marks by hand to leave out. Its beats and windows are left out, and its time is not counted as read. True time runs on through it. | `session::mask_log` |
 | **Dropout** | Missing beats that no break explains. A 2 s part with no beat leaves its 10 s rate window out. | `clean::covered` |
 | **Pause between beats** | More than 2 s with no beat (`GAP_S`). Live readings start again after one. See #638. | `clean.rs:38` |
@@ -224,8 +224,8 @@ Today there are five rules (#636):
 | Kind of cut | What makes one | Where |
 |---|---|---|
 | Gap | A listed pause; its length is added on true time, except where a clock log spans it and shows no gap at it (then none) | `clean.rs:153` |
-| Break | A clock step of 0.5 s or more, a jump in the beats, a new position | `breaks.rs:34` |
-| Clock step | A step in the clock log that no listed pause explains | `clean.rs:172` |
+| Break | A clock step forward of 0.5 s or more, a jump in the beats, a new position | `breaks.rs:34` |
+| Clock step | A step forward in the clock log that no listed pause explains | `clean.rs:172` |
 | Mask | A stretch masked by hand | `session.rs:352` |
 | Pause between beats | More than 2 s with no beat (`clean::GAP_S`) | `clean.rs:38` |
 | Dropout inside a bin | A 2 s part of a 10 s bin with no beat; the bin is left out | `clean.rs:392` |

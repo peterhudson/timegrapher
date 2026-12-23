@@ -264,6 +264,13 @@ fn a_second_watch_heard_longer_keeps_its_rate() {
 /// `parts` heard live with Auto, then settled as at Stop: clicks at a rate
 /// for a while, or a quiet stand (`None`) for a while.
 pub(super) fn heard_parts(parts: &[(Option<u32>, f64)]) -> (LiveAnalyzer, Vec<Option<u32>>) {
+    let (mut live, rates) = parts_on(parts);
+    live.settle();
+    (live, rates)
+}
+
+/// [`heard_parts`], still listening.
+fn parts_on(parts: &[(Option<u32>, f64)]) -> (LiveAnalyzer, Vec<Option<u32>>) {
     let fs = SynthConfig::default().sample_rate;
     let mut samples = Vec::new();
     for (k, &(bph, duration_s)) in parts.iter().enumerate() {
@@ -288,7 +295,6 @@ pub(super) fn heard_parts(parts: &[(Option<u32>, f64)]) -> (LiveAnalyzer, Vec<Op
             rates.push(live.bph());
         }
     }
-    live.settle();
     (live, rates)
 }
 
@@ -321,6 +327,19 @@ fn a_watch_put_back_is_heard_over_both_its_locks() {
         (Some(72_000), 50.0),
     ]);
     assert_eq!(live.bph(), Some(28_800), "{rates:?}");
+}
+
+/// A lock let go takes its beats with it, so what a plan's visits are
+/// kept on changes (Vernon 405 on #3600).
+#[test]
+fn past_gen_changes_as_a_lock_is_let_go() {
+    let w = Some(28_800);
+    let lure = Some(72_000);
+    let (mut live, _) = parts_on(&[(w, 60.0), (None, 8.0), (lure, 20.0), (None, 8.0), (w, 40.0)]);
+    let (was, beats) = (live.past_gen(), live.beats().len());
+    live.settle();
+    assert!(live.beats().len() < beats, "the lure's beats are let go");
+    assert_ne!(live.past_gen(), was);
 }
 
 /// A watch put back after a lure Auto locked on to: the lure's beats are

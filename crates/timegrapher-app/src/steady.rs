@@ -277,15 +277,22 @@ pub struct ByPosition {
 /// a take it opens, and also renumbers the beats across them; a live log
 /// is renumbered by the live engine as it goes, so only the cuts are
 /// added here.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a live log: core take::breaks would renumber beats the live engine already numbered"
-)]
 pub fn reading_breaks(
     listed: Vec<timegrapher_core::breaks::Break>,
     log: &BeatLog,
 ) -> Vec<timegrapher_core::breaks::Break> {
-    timegrapher_core::breaks::with_jumps(listed, &log.jumps)
+    with_cuts(listed, &log.jumps)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a live log: core take::breaks would renumber beats the live engine already numbered"
+)]
+fn with_cuts(
+    listed: Vec<timegrapher_core::breaks::Break>,
+    cuts: &[f64],
+) -> Vec<timegrapher_core::breaks::Break> {
+    timegrapher_core::breaks::with_jumps(listed, cuts)
 }
 
 /// The session's beats and amplitude windows so far, as a recording's
@@ -330,7 +337,7 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         // Imported jumps, current position/settling boundaries and both
         // ends of each masked stretch are all known cuts, not extra
         // elapsed time or newly detected jumps.
-        jumps: live.breaks().to_vec(),
+        jumps: cuts(live, masked),
         // The sides an opened take named by the beat count alone, so its
         // readings carry core's caveat; `sided` only feeds that list.
         sided: Vec::new(),
@@ -344,14 +351,26 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
     // one (a 10 s reading over the end of a mask would have only the beats
     // after it).
     timegrapher_core::session::mask_log(&mut log, masked);
-    log.jumps.extend(
-        timegrapher_core::clean::mask_breaks(masked)
-            .iter()
-            .map(|b| b.audio_s),
-    );
-    log.jumps.sort_by(f64::total_cmp);
-    log.jumps.dedup();
     Some(log)
+}
+
+/// Where the session's beats are cut, seconds, oldest first: its jumps
+/// and boundaries, and both ends of each stretch `masked`.
+fn cuts(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Vec<f64> {
+    let mut at = live.breaks().to_vec();
+    at.extend((timegrapher_core::clean::mask_breaks(masked).iter()).map(|b| b.audio_s));
+    at.sort_by(f64::total_cmp);
+    at.dedup();
+    at
+}
+
+/// The breaks a reading of [`log_of_at`]'s log is cut at
+/// ([`reading_breaks`]), without making the log.
+pub fn live_breaks(
+    listed: Vec<timegrapher_core::breaks::Break>,
+    live: &LiveAnalyzer,
+) -> Vec<timegrapher_core::breaks::Break> {
+    with_cuts(listed, &cuts(live, live.masked()))
 }
 
 /// Run the tests over a session. Slow for long sessions (a 2 h take takes

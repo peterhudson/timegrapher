@@ -9,8 +9,8 @@
 //! is drawing or not; the frames share the same app and read the sound
 //! too while they draw. A file dialog waits until the frame has let the
 //! app go ([`crate::pick`]), and a save copies the take on a thread of its
-//! own, so neither holds this thread up. It follows a running test plan too,
-//! listening or waiting for a step's time. It also holds the computer awake
+//! own, so neither holds this thread up. It moves each station's test and test
+//! plan on too, whichever tab shows. It also holds the computer awake
 //! while listening or running a plan, when Keep Awake is on.
 
 use crate::app::TimegrapherApp;

@@ -80,9 +80,8 @@ pub(super) struct Running {
     /// The visits the run's rules read, from the steps ended
     /// ([`plan::next`]'s `reads`, #3272).
     pub(super) reads: Vec<plan::until::Read>,
-    /// The Cycle under way's: its step, how many spans they were read
-    /// from, and the reads, made again only when a span is added.
-    pub(super) live_reads: Option<(super::plan_reads::LiveKey, Vec<plan::until::Read>)>,
+    /// The Cycle under way's.
+    pub(super) live_reads: Option<super::plan_reads::LiveReads>,
     /// Continue pressed on the Cycle step until Continue under way.
     continued: Option<usize>,
 }
@@ -101,12 +100,6 @@ impl Running {
     pub(super) fn runs_at(&self, now: f64) -> bool {
         self.stopping.is_none()
             && (self.doing.is_some() || plan::next(&self.run, now, &[]) != Next::Done)
-    }
-
-    /// Whether the plan is still to be followed at `now`: it runs, or
-    /// was stopped and the take under way isn't kept yet.
-    pub(super) fn goes_on_at(&self, now: f64) -> bool {
-        self.stopping.is_some() || self.runs_at(now)
     }
 
     /// The watch's folder the run's takes are kept in.
@@ -286,12 +279,6 @@ impl TimegrapherApp {
     pub(super) fn new_test_why_not(&self) -> Option<&'static str> {
         self.plan_running()
             .then_some("A test plan is running: Stop Plan… on the Listen card ends it.")
-    }
-
-    /// Whether the plan on this bench is still to be followed, so the
-    /// listening thread follows it too ([`Self::pump`]).
-    pub(super) fn plan_goes_on(&self) -> bool {
-        (self.bench.test.plan_run.as_ref()).is_some_and(|r| r.goes_on_at(plan_clock()))
     }
 
     /// The runs some bench runs at `now`, by id: the Takes table says
@@ -1145,7 +1132,7 @@ impl TimegrapherApp {
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
         let r = self.bench.test.plan_run.as_ref()?;
         let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())?;
-        let live = r.live_reads.as_ref().map(|(_, v)| v.as_slice());
+        let live = r.live_reads.as_ref().map(|l| l.reads.as_slice());
         let reads: Vec<_> = r.reads.iter().chain(live.unwrap_or(&[])).copied().collect();
         let names = self.position_names;
         let words = plan::words::waiting(&r.run, i, &reads, plan_clock(), names)?;
