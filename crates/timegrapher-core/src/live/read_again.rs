@@ -1,17 +1,18 @@
 //! The sound heard so far read whole at another beat rate, put in the
 //! place of what listening read (#3692). A rate set once stopped starts
 //! the reading again, and no more sound comes to read: the beats, figures
-//! and cuts are then those of the recording read again, and listening
-//! goes on from them as after any pause.
+//! and cuts are then those of the recording read again. They are for the
+//! stop alone: listening on starts the reading again, as a rate change
+//! does, since no lock of this engine's heard them (Norm on #3764).
 
 use super::*;
 
 impl LiveAnalyzer {
     /// What `read`, the engine of this one's own recording read whole
     /// ([`Self::from_log`]), holds, put in place of what this one read.
-    /// Listening has paused, or this one has heard nothing since. `at` is
-    /// where a second of the recording is on this one's clock, which runs
-    /// on through a pause.
+    /// Listening has stopped; [`Self::skip`], as it goes on, lets it go.
+    /// `at` is where a second of the recording is on this one's clock,
+    /// which runs on through a pause.
     pub fn put_read(&mut self, read: &LiveAnalyzer, at: impl Fn(f64) -> f64) {
         self.start_again();
         self.newest = Default::default();
@@ -51,10 +52,7 @@ impl LiveAnalyzer {
         for (t, even, w) in read.sample.items() {
             self.sample.push(at(*t), *even, w.clone());
         }
-        // The beats heard next are numbered on these: their sides are told
-        // by these beats' sound.
-        self.sides = beats::SideCheck::named_by(self.sample.items());
-        self.count_places();
+        self.beats_put = true;
     }
 }
 
@@ -86,8 +84,7 @@ mod tests {
 
     /// Stopped after a watch at 21,600, a pause in it, listened to at
     /// 28,800: read again at 21,600 it reads on its own clock what the
-    /// recording reads, the pause left out; and listening on, the beats to
-    /// come are numbered and sided on from there.
+    /// recording reads, the pause left out.
     #[test]
     fn a_stopped_listen_takes_its_sound_read_at_another_rate() {
         let sound = watch(21_600, 5.0, 60.0);
@@ -124,30 +121,55 @@ mod tests {
         }
         // Nothing reads across the pause.
         assert!(live.breaks().iter().any(|&b| (20.0..=120.0).contains(&b)));
+    }
 
-        // Listening on, the first beat out of step with the count.
-        let n = live.beats().len();
-        live.skip(10.0);
-        let whole = analyze_samples(&sound, FS, &c);
-        hear(&mut live, &sound[at(40) + FS as usize / 6..]);
-        assert!(live.beats().len() > n + 80, "{}", live.beats().len());
-        let r = live.reading_at(live.duration_s(), 15.0);
-        assert!((r.rate_s_per_day.unwrap() - 5.0).abs() < 1.0, "{r:?}");
-        let shift = live.duration_s() - 60.0;
-        let mut same = 0;
-        let new: Vec<&Beat> = live.beats()[n..].iter().filter(|b| b.is_good()).collect();
-        for b in &new {
-            let t = b.time - shift;
-            let k = whole.beats.partition_point(|w| w.time < t - 0.003);
-            let w = &whole.beats[k];
-            assert!((w.time - t).abs() < 0.003);
-            same += usize::from((w.index - b.index).rem_euclid(2) == 0);
+    /// Listening on after a sound read again reads what it reads with none
+    /// put in: a first watch keeps no beats to be read at the second's
+    /// rate, and the second's Tick and Tock are named by its own beats
+    /// (Norm on #3764). Set back to the rate listened at, the beats heard at
+    /// it stay.
+    #[test]
+    fn listening_on_starts_from_nothing_put_in() {
+        let first = watch(28_800, 40.0, 40.0);
+        for (heard_at, then) in [(18_000, None), (28_800, Some(21_600))] {
+            let mut cfg = LiveConfig::default();
+            cfg.analysis.bph = Some(heard_at);
+            let mut live = LiveAnalyzer::new(FS, cfg.clone());
+            hear(&mut live, &first);
+            live.settle();
+            let heard = format!("{:?}", live.beats());
+            live.set_bph(then);
+            let mut plain = live.clone();
+
+            cfg.analysis.bph = then;
+            let c = StreamConfig {
+                analysis: cfg.analysis.clone(),
+                ..Default::default()
+            };
+            let read = LiveAnalyzer::from_log(analyze_samples(&first, FS, &c), cfg);
+            live.put_read(&read, |t| t);
+            assert!(!live.beats().is_empty());
+            // The first rate set back: the beats heard at it stay.
+            let mut back = live.clone();
+            assert!(back.set_bph(Some(heard_at)));
+            back.skip(10.0);
+            assert_eq!(format!("{:?}", back.beats()), heard);
+
+            let second = watch(21_600, 4.0, 30.0);
+            for l in [&mut live, &mut plain] {
+                l.skip(10.0);
+                assert!(l.beats().is_empty());
+                hear(l, &second);
+            }
+            let said = |l: &LiveAnalyzer| {
+                let at = [20.0, 40.0, 70.0, 80.0].map(|t| l.reading_at(t, 20.0));
+                format!("{at:?} {:?}", l.beats())
+            };
+            assert_eq!(said(&live), said(&plain));
+            let r = live.reading_at(80.0, 20.0);
+            assert_eq!(r.bph, Some(21_600));
+            assert!((r.rate_s_per_day.unwrap() - 4.0).abs() < 1.0, "{r:?}");
+            assert!((r.beat_error_ms.unwrap() - 1.0).abs() < 0.1, "{r:?}");
         }
-        assert!(
-            same as f64 > 0.95 * new.len() as f64,
-            "{same} of {}",
-            new.len()
-        );
-        assert!(live.sides_known_at(live.duration_s()));
     }
 }

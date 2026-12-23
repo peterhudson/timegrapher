@@ -1114,8 +1114,9 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
 
 /// Another beat rate set once stopped, on a take two watches were heard
 /// in, reads its sound again at that rate: the cards and the strip show
-/// the watch that beats at it, listening on goes on from its beats, and
-/// Auto brings the first watch back (#3692).
+/// the watch that beats at it, Auto brings the first watch back, and
+/// listening on starts afresh, the whole read again at the next Stop
+/// (#3692).
 #[test]
 fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
     use timegrapher_core::capture::{Block, Event};
@@ -1192,25 +1193,20 @@ fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
     assert!((rate - 40.0).abs() < 1.0, "{rate}");
 
     app.change_bph(Some(21_600));
-    let (_, _, span) = read(&mut app);
-    let had = app.bench.recording.live.as_ref().unwrap().beats().len();
+    read(&mut app);
     app.bench.session.resume("rates").unwrap();
     app.bench.recording.live.as_mut().unwrap().skip(5.0);
     app.bench.session.resumed_at(53.0);
     hear(&mut app, 21_600, 4.0, 22.0);
     let live = app.bench.recording.live.as_ref().unwrap();
-    assert!(
-        live.beats().len() > had + 100,
-        "{had} {}",
-        live.beats().len()
-    );
-    assert_eq!(live.beats()[0].time, span.0, "those before the Start stay");
+    assert!(live.beats()[0].time >= 53.0, "none kept from the stop");
     let r = live.reading(15.0);
     assert!((r.rate_s_per_day.unwrap() - 4.0).abs() < 1.0, "{r:?}");
     app.stop();
     let (bph, rate, _) = read(&mut app);
     assert_eq!(bph, Some(21_600));
     assert!((rate - 4.0).abs() < 1.0, "{rate}");
+    assert!((app.unsaved_s() - 70.0).abs() < 0.1, "both parts kept");
     assert!(waited > 0, "the panes waited while it was read again");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);

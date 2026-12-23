@@ -10,8 +10,7 @@
 //! straight after finds them rather than reading its sound again (#2167).
 //! A beat rate set while stopped reads the sound again at that rate, and
 //! what it reads is put in the live engine too, whose beats at the old
-//! rate went (#3692): the strip shows them, and listening goes on from
-//! them.
+//! rate went (#3692): the strip shows them until listening goes on.
 //! While it reads, the session keeps its own copy of every hour it reads,
 //! none let go to the take kept in a watch until it is done (#2779).
 

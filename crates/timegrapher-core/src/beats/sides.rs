@@ -221,22 +221,6 @@ pub struct SideCheck {
 }
 
 impl SideCheck {
-    /// The check for beats to come after a recording read whole, whose
-    /// sides are named: `heard`, its sample of beat sound (each beat's
-    /// time, whether it is even, and its window), oldest first.
-    pub fn named_by(heard: &[(f64, bool, Vec<f32>)]) -> Self {
-        let last = |even: bool| {
-            let side = heard.iter().filter(|h| h.1 == even);
-            let skip = side.clone().count().saturating_sub(SIDE_BEATS);
-            side.skip(skip).map(|h| (h.0, h.2.clone())).collect()
-        };
-        SideCheck {
-            kept: [last(true), last(false)],
-            named: true,
-            ..Default::default()
-        }
-    }
-
     /// A beat at `t` seconds, numbered `index`, of quality `quality`, with
     /// its window as [`crate::profile::snippet`] cuts it. Beats no better
     /// than [`SIDE_QUALITY`] are passed over, and so are beats not
