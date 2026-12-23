@@ -22,6 +22,7 @@
 //! - [`turn`]: a station's stand turning the watch through a guided
 //!   test, and the read-back that flags a reading it moved during. The
 //!   app's guided tests call it (S9b).
+//! - [`window`]: a move holds while the app's window can't hear Esc.
 
 // The steps of the v1.3 stand series add the callers outside this
 // module. S3b's `timegrapher stand` calls [`bench`], the one public part;
@@ -31,11 +32,6 @@
 // by this module's tests, so dead code is allowed here; the last of those
 // steps drops this allow.
 #![cfg_attr(not(test), allow(dead_code))]
-
-/// Under the name "Not known", where the stand is still drawn at the
-/// angles its servos last read: what a pick does (Hugh 211 on #3449).
-pub const PICK_TURNS_IT: &str =
-    "Pick a position on the Current Position card to turn the stand there.";
 
 /// What a stand turning to `to`, a position as the person sees it named,
 /// says: "Turning to 6 Down…".
@@ -52,6 +48,8 @@ pub(crate) mod geometry;
 pub mod live;
 pub mod pairing;
 pub(crate) mod port;
+pub mod position_not_known;
 pub mod setup;
 pub(crate) mod store;
 pub mod turn;
+pub mod window;

@@ -921,9 +921,9 @@ fn unready_in(store: &StandStore, unreadable: bool, id: &StandId) -> Option<Unre
 fn kept_stand(store: &StandStore, id: &StandId) -> Result<(Stand, u8, u8), Unready> {
     let kept = store.get(id).ok_or(Unready::NotSetUp)?;
     match kept.stand() {
+        _ if !kept.set_up() => Err(Unready::NotSetUp),
         Some(stand) => Ok((stand, kept.tilt.bus_id, kept.rotation.bus_id)),
-        None if kept.set_up() => Err(Unready::Taught),
-        None => Err(Unready::NotSetUp),
+        None => Err(Unready::Taught),
     }
 }
 

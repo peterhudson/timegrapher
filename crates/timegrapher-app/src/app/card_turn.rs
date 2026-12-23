@@ -16,7 +16,8 @@
 //! short the Settle, so the live readings leave the turn out as it goes.
 //! The mask and the settle are kept in the take, so an opened take cuts
 //! where the live one did. A turn that fails stops listening, as what is
-//! heard after it names no position, and puts the card back to where the
+//! heard after it names no position, takes the pick out of the take
+//! (#3515), and puts the card back to where the
 //! watch last was known to be (Walter 232 on #3237, #3448).
 //!
 //! It also turns the watch back after Set Up, for whatever listens with no
@@ -33,12 +34,19 @@ use timegrapher_core::stand::{pairing::StandId, setup};
 /// under way stops where it is, torque off.
 pub(crate) struct CardTurn {
     stand: stand_turn::TestStand,
-    asked: std::collections::VecDeque<Position>,
+    asked: std::collections::VecDeque<Asked>,
     at: Position,
     from: Option<f64>,
     /// It turns the watch back after Set Up (#3348): the hold masks the
     /// turn and settles the watch after it, for a test or plan too.
     back: bool,
+}
+
+/// A position asked of the card's stand, and where the take was at its
+/// pick, listening: in its sound's seconds, and in its saved sound's.
+struct Asked {
+    p: Position,
+    picked: Option<(f64, f64)>,
 }
 
 impl CardTurn {
@@ -55,7 +63,7 @@ impl CardTurn {
 
     /// The last position asked, the turn's end.
     pub(super) fn going_to(&self) -> Option<Position> {
-        self.asked.back().copied()
+        self.asked.back().map(|a| a.p)
     }
 
     /// Whether it turns the watch back after Set Up.
@@ -91,8 +99,11 @@ impl TimegrapherApp {
     /// take resumes only then (#3625). Not in a cycled run whose stand
     /// failed: it goes on in no named position.
     pub(super) fn card_turns_back(&mut self) {
-        let opened = !self.bench_stands().is_empty() || self.bench.test.reserve_stand.is_some();
-        if self.bench.take_only || !self.running() || opened {
+        // Nor to a position nobody knew it was in (#3449).
+        let skip = !self.bench_stands().is_empty()
+            || self.bench.test.reserve_stand.is_some()
+            || self.not_known_open().is_some();
+        if self.bench.take_only || !self.running() || skip {
             return;
         }
         let Some(id) = self.station().stand.clone() else {
@@ -105,7 +116,7 @@ impl TimegrapherApp {
         stand.turn(p.core().into());
         self.bench.test.card_turn = Some(CardTurn {
             stand,
-            asked: [p].into(),
+            asked: [Asked { p, picked: None }].into(),
             at: p,
             from: None,
             back: true,
@@ -144,10 +155,17 @@ impl TimegrapherApp {
         };
         for i in 0..self.bench_count() {
             self.with_bench(i, |a| {
-                if a.bench.take_only || a.station().stand.as_ref() != Some(id) || a.running() {
+                // Listening from before the stand was known, it stays at
+                // 6 down.
+                let turns_back = a.running() && a.not_known_open().is_none();
+                if a.bench.take_only || a.station().stand.as_ref() != Some(id) || turns_back {
                     return;
                 }
                 a.stand_motion(id).set_lost(false);
+                if a.running() {
+                    a.change_position(rest);
+                    return a.said_by_hand();
+                }
                 match a.bench.take.mic_setup.as_mut() {
                     Some(s) => s.position = rest,
                     None => a.card_takes(rest),
@@ -175,16 +193,20 @@ impl TimegrapherApp {
         self.stand_listed(&id, &listed);
         if !listed.iter().any(|s| s.id == id) {
             self.stand_motion(&id).set_lost(true);
+            self.said_by_hand();
             return self.info_msg(words::CARD_NOT_CONNECTED.into());
         }
         if let Some(why) = stand_turn::unready(&id) {
             self.stand_motion(&id).set_lost(true);
+            self.said_by_hand();
             return self.info_msg(words::card_unready(why).into());
         }
         applog::info(&format!("stand turns the watch to {}", p.code()));
         self.info_msg(words::card_turning(p.name_in(self.position_names)));
         let names = self.position_names;
         let now = self.heard_now().filter(|_| self.settles_now());
+        let saved = (self.bench.session.recorder.as_ref()).map_or(0.0, |r| r.duration_s());
+        let picked = self.heard_now().filter(|_| self.running());
         let motion = self.stand_motion(&id);
         let turn = (self.bench.test.card_turn).get_or_insert_with(|| CardTurn {
             stand: stand_turn::TestStand::open(id, names, motion),
@@ -194,8 +216,21 @@ impl TimegrapherApp {
             back: false,
         });
         turn.stand.turn(p.core().into());
-        turn.asked.push_back(p);
+        turn.asked.push_back(Asked {
+            p,
+            picked: picked.map(|s| (s, saved)),
+        });
         turn.from = turn.from.or(now);
+    }
+
+    /// The watch is where the card says with no turn of the stand's: known
+    /// from now on, and settling (#3449).
+    fn said_by_hand(&mut self) {
+        let now = self.heard_now();
+        if let (Some(from), Some(at)) = (self.now_known(now), now) {
+            self.bench.session.settle_after_turn(from, at);
+            self.bench.take.rev.breaks += 1;
+        }
     }
 
     /// The card takes `p`: listening, or with nothing on show, as any
@@ -219,7 +254,7 @@ impl TimegrapherApp {
     /// Whether something else has the stand: a test or a plan on the
     /// bench, or Set Up, a look or Find on the Stations page (a port
     /// opens for one at a time, Vernon 239).
-    fn stand_taken(&self) -> bool {
+    pub(super) fn stand_taken(&self) -> bool {
         let stands = &self.stands;
         self.guided_running()
             || self.reserve_running()
@@ -256,7 +291,7 @@ impl TimegrapherApp {
     }
 
     /// How much of the take has been heard, in its sound's seconds.
-    fn heard_now(&self) -> Option<f64> {
+    pub(super) fn heard_now(&self) -> Option<f64> {
         self.bench.recording.live.as_ref().map(|l| l.duration_s())
     }
 
@@ -276,6 +311,7 @@ impl TimegrapherApp {
             v.extend((now > from).then_some((from, now)));
         }
         v.extend(self.e_stop_masked());
+        v.extend(self.not_known_span(now));
         let spans: Vec<[f64; 2]> = v.iter().map(|&(a, b)| [a, b]).collect();
         timegrapher_core::session::masked_spans(&spans)
     }
@@ -297,7 +333,7 @@ impl TimegrapherApp {
                     return;
                 }
                 Some(Ok(())) => {
-                    t.at = t.asked.pop_front().unwrap_or(t.at);
+                    t.at = t.asked.pop_front().map_or(t.at, |a| a.p);
                     let last = t.asked.is_empty().then_some(t.at);
                     // On to the next asked: its turn begins here.
                     let from = std::mem::replace(&mut t.from, now.filter(|_| last.is_none()));
@@ -311,23 +347,49 @@ impl TimegrapherApp {
                 }
                 Some(Err(why)) => {
                     let (at, from) = (t.at, t.from);
+                    let picked = t.asked.front().and_then(|a| a.picked);
                     self.bench.test.card_turn = None;
                     if back {
                         return self.not_turned_back(why);
                     }
                     self.mask_turn(from, now);
+                    if let Some(picked) = picked {
+                        self.never_moved(picked, at);
+                    }
                     if self.running() {
+                        // What is still coming in as it stops is masked
+                        // too, as an E-STOP's hold is.
+                        let held = &mut self.bench.test.e_stop_from;
+                        *held = held.or(from);
                         self.stop_listening();
                     }
-                    // The card, and the next take, name where the watch
-                    // last was, not where it never got to, and say so
-                    // (Hugh 197 on #3237, #3448).
+                    // The card, and the next take, go back to where the
+                    // watch last was, not where it never got to (#3448).
+                    // The stand stopped who knows where, so the card names
+                    // no position until it turns (Hugh 211 on #3449).
                     self.card_takes(at);
+                    self.follow_not_known();
+                    if self.position_not_known() {
+                        return self.error(reserve_cycle::couldnt_turn(&why));
+                    }
                     let back = words::card_back(at.name_in(self.position_names));
                     return self.error(format!("{} {back}", reserve_cycle::couldnt_turn(&why)));
                 }
             }
         }
+    }
+
+    /// The stand never got to the position picked at `picked`, nor to any
+    /// after: the take keeps no visit to them, and was at `at` all along
+    /// (#3515).
+    fn never_moved(&mut self, picked: (f64, f64), at: Position) {
+        let written = self.bench.session.take_back_moves(picked, at);
+        self.bench.take.position = at;
+        self.bench.take.rev.breaks += 1;
+        if let Err(e) = written {
+            self.session_write_failed(&e);
+        }
+        self.note_settings();
     }
 
     /// The stand, turning since `from`, has got there at `now` in the
@@ -336,6 +398,9 @@ impl TimegrapherApp {
     /// (#3265).
     fn settle_from_arrival(&mut self, from: Option<f64>, now: Option<f64>) {
         self.mask_turn(from, now);
+        // The first turn of a take whose stand's position wasn't known
+        // ends that too (#3449).
+        let from = self.now_known(now).or(from);
         if let Some(at) = now.filter(|_| self.settles_now()) {
             let session = &mut self.bench.session;
             match from {
@@ -386,4 +451,4 @@ impl TimegrapherApp {
 
 #[cfg(test)]
 #[path = "card_turn_tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;

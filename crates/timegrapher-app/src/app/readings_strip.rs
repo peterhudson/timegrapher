@@ -11,6 +11,7 @@ use super::readouts::{
 };
 use super::*;
 use timegrapher_core::figure_text::true_minus;
+use timegrapher_core::stand::position_not_known;
 
 /// The strip's height, and the pin's card's, pt.
 pub(super) const STRIP_H: f32 = 44.0;
@@ -172,20 +173,21 @@ impl TimegrapherApp {
     fn strip_cells(&mut self, ui: &mut egui::Ui, cells: [egui::Rect; 6]) {
         let inner = |c: egui::Rect| c.shrink2(Vec2::new(SPACE + 4.0, 0.0));
         let here = self.shown_position();
-        fit(
-            ui,
-            inner(cells[0]),
-            &[
-                // The code after the name where it is not the name (#3137).
-                std::iter::once(strong(here.name_in(self.position_names), 15.0))
-                    .chain(
-                        here.code_beside(self.position_names)
-                            .map(|c| quiet(c, 13.0)),
-                    )
-                    .collect(),
-                vec![strong(here.code_in(self.position_names), 15.0)],
-            ],
-        );
+        let named = [
+            // The code after the name where it is not the name (#3137).
+            std::iter::once(strong(here.name_in(self.position_names), 15.0))
+                .chain(
+                    here.code_beside(self.position_names)
+                        .map(|c| quiet(c, 13.0)),
+                )
+                .collect(),
+            vec![strong(here.code_in(self.position_names), 15.0)],
+        ];
+        let not_known = [vec![quiet(position_not_known::PICKER, 13.0)]];
+        match self.names_no_position() {
+            true => fit(ui, inner(cells[0]), &not_known),
+            false => fit(ui, inner(cells[0]), &named),
+        }
         fit(ui, inner(cells[5]), &self.watch_pieces());
         // Listen: ▶, then the take's length and state.
         let listen = inner(cells[1]);

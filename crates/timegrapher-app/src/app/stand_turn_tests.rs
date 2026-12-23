@@ -86,6 +86,21 @@ pub(crate) fn open_fakes_holding(log: &Log, at: StandPosition, release: &Arc<Ato
     });
 }
 
+/// [`open_fakes_holding`], the turn to `at` ending part way once released,
+/// as one Stop Test stops does (#3514).
+pub(crate) fn open_fakes_cut_short(log: &Log, at: StandPosition, release: &Arc<AtomicBool>) {
+    let log = Arc::clone(log);
+    let release = Arc::clone(release);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.hold = Some((at, Arc::clone(&release)));
+            f.fail_at = Some(at);
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// Stands opened on this thread are `fake`s noting to `log`, confirmed
 /// when first opened; opened again, as after Set Up, each asks first.
 pub(crate) fn open_fakes_asking_again(log: &Log) {

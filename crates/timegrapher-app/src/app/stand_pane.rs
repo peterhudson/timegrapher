@@ -35,9 +35,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use timegrapher_core::stand::bench::{Details, ServoRow};
 use timegrapher_core::stand::pairing::StandId;
+use timegrapher_core::stand::position_not_known::{self, PICK_TURNS_IT};
 use timegrapher_core::stand::setup::{angle_words, Pose as StandPose};
 use timegrapher_core::stand::turn::Turner;
-use timegrapher_core::stand::{turning_to, PICK_TURNS_IT};
+use timegrapher_core::stand::turning_to;
 use timegrapher_core::stop::Stop;
 
 /// Why the pane is greyed in the pane menus and the icon bar.
@@ -56,7 +57,8 @@ const NO_ANSWER: &str = "it stopped answering";
 /// position shown.
 const NOT_KNOWN: &str = "Not known until Set Up";
 /// Set up, but not turned anywhere this run, or its last turn didn't get
-/// there (Hugh 200 on #3290).
+/// there (Hugh 200 on #3290), where no pick can turn it now: with a take
+/// opened, or in a test. Else [`waiting_square`] says how.
 const NOT_TURNED: &str = "Not known until it turns";
 /// Its controller isn't plugged in: before Set Up (greyed), plug it in
 /// (Hugh 200 on #3290).
@@ -122,6 +124,21 @@ pub(super) fn layout(room: Vec2, words_w: f32, words_h: f32) -> Layout {
         // the least drawing (Walter 281 on #3358).
         Layout::Beside(DRAWING_MIN)
     }
+}
+
+/// The drawing's square, `side` wide, while nobody knows where the stand
+/// is: how to have it drawn, in the middle (Hugh 211 on #3449).
+fn waiting_square(ui: &mut egui::Ui, side: f32) {
+    let pal = theme::pal(ui);
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, pal.control);
+    let words = egui::WidgetText::from(position_not_known::PANE);
+    let across = (side - 12.0).min(WORDS_W);
+    let font = egui::TextStyle::Body;
+    let g = words.into_galley(ui, Some(egui::TextWrapMode::Wrap), across, font);
+    let at = r.center() - g.size() / 2.0;
+    ui.painter()
+        .galley_with_override_text_color(at, g, pal.text_secondary);
 }
 
 /// The toolbar's controls.
@@ -869,15 +886,10 @@ impl TimegrapherApp {
     /// that stopped short, by itself or by the E-STOP (Hugh 211 on #3449).
     fn stand_position_lost(&self, doing: Option<position_card::StandDoing>) -> bool {
         use position_card::StandDoing;
-        let id = self.station().stand.as_ref();
-        let motion = id.and_then(|id| self.stands.motions.get(id));
-        let arrived = motion.is_some_and(|m| !m.lost());
-        // Held, the turn it stopped still waits to finish.
-        let part_way = motion.is_some_and(|m| m.moving());
         match doing {
-            Some(StandDoing::NotKnown) => self.shown_stand_set_up(),
-            Some(StandDoing::Turning) => self.shown_stand_set_up() && !arrived,
-            Some(StandDoing::EStopped) => self.shown_stand_set_up() && (!arrived || part_way),
+            Some(StandDoing::NotKnown) => self.stand_turns_picks(),
+            Some(StandDoing::Turning) => self.stand_lost(),
+            Some(StandDoing::EStopped) => self.stand_lost() || self.held_part_way(),
             _ => false,
         }
     }
@@ -952,10 +964,13 @@ impl TimegrapherApp {
         if doing == Some(StandDoing::Turning) {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
-        let status = self.stand_pane_status(doing, pose);
+        // Nothing to draw until a pick turns it (#3449).
+        let waits =
+            drawn.is_none() && doing == Some(StandDoing::NotKnown) && self.position_not_known();
+        let status = (!waits).then(|| self.stand_pane_status(doing, pose));
         let name = match self.stand_position_lost(doing) {
-            true => e_stop::NOT_KNOWN,
-            false => self.shown_position().name_in(self.position_names),
+            true => position_not_known::PICKER,
+            false => self.known_position_name(),
         };
         let words = Words {
             title: format!("{}'s stand", self.station_title(self.bench.station)),
@@ -1009,20 +1024,26 @@ impl TimegrapherApp {
             });
             r.response.rect.width()
         };
-        let w = match (drawn, layout(room, column_w, words_h)) {
-            (None, _) => column(ui),
-            (Some(at), Layout::Beside(side)) => {
+        // With no status the square says how to have the stand drawn.
+        let waits = words.status.is_none();
+        let mut square = |ui: &mut egui::Ui, side: f32| match drawn {
+            Some(at) => _ = draw_stand(ui, drawing, at, Vec2::splat(side)),
+            None => waiting_square(ui, side),
+        };
+        let w = match (drawn.is_some() || waits, layout(room, column_w, words_h)) {
+            (false, _) => column(ui),
+            (true, Layout::Beside(side)) => {
                 ui.horizontal_top(|ui| {
-                    draw_stand(ui, drawing, at, Vec2::splat(side));
+                    square(ui, side);
                     ui.add_space(GAP - ui.spacing().item_spacing.x);
                     column(ui)
                 })
                 .inner
             }
-            (Some(at), Layout::Under(side)) => {
+            (true, Layout::Under(side)) => {
                 ui.horizontal(|ui| {
                     ui.add_space(((room.x - side) / 2.0).max(0.0));
-                    draw_stand(ui, drawing, at, Vec2::splat(side));
+                    square(ui, side);
                 });
                 column(ui)
             }
@@ -1055,9 +1076,11 @@ impl TimegrapherApp {
         };
         let inside = (room.x - 2.0 * OVER_GAP).max(0.0);
         let line = lay(&words.line, body.clone(), pal.text_secondary, room.x);
+        // Drawn, it always has one.
+        let status = words.status.as_deref().unwrap_or_default();
         let name = [
             lay(&words.name, theme::semibold(24.0), pal.text, inside),
-            lay(&words.status, body.clone(), pal.text_secondary, inside),
+            lay(status, body.clone(), pal.text_secondary, inside),
         ];
         let name_size = name.iter().fold(Vec2::ZERO, |s, g| {
             Vec2::new(s.x.max(g.size().x), s.y + g.size().y)
@@ -1103,7 +1126,9 @@ impl TimegrapherApp {
 struct Words {
     title: String,
     name: String,
-    status: String,
+    /// None where the drawing's square says what to do instead
+    /// ([`waiting_square`]).
+    status: Option<String>,
     line: String,
 }
 
@@ -1116,7 +1141,9 @@ impl Words {
         ui.label(RichText::new(&self.title).color(pal.text_secondary));
         let big = RichText::new(&self.name).font(theme::semibold(24.0));
         ui.label(big.color(pal.text));
-        ui.label(RichText::new(&self.status).color(pal.text_secondary));
+        if let Some(status) = &self.status {
+            ui.label(RichText::new(status).color(pal.text_secondary));
+        }
         if drawn {
             let line = RichText::new(&self.line).color(pal.text_secondary);
             ui.add(egui::Label::new(line).wrap());
