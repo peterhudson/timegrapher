@@ -70,7 +70,7 @@ pub const MAX_READ_FOR_S: f64 = 3600.0;
 pub(crate) const MAX_UNSET_JOG_DEG: f64 = 15.0;
 
 /// The words for a servo's role.
-fn role_name(role: Role) -> &'static str {
+pub(crate) fn role_name(role: Role) -> &'static str {
     match role {
         Role::Rotation => "rotation",
         Role::Tilt => "tilt",
@@ -660,6 +660,27 @@ pub fn sim_slow(n: usize, counts: u16) {
     for id in [port::SIM_TILT_ID, port::SIM_ROTATION_ID] {
         sim.bus().set_crawl(id, counts);
     }
+}
+
+/// Simulated controller `n` as one unplugged part way through a move: its
+/// rotation servo under way, and nothing driving it.
+#[cfg(feature = "sim")]
+pub fn sim_left_turning(n: usize) {
+    use super::feetech::{Bus, Torque, MID_POSITION};
+    let mut bus = Bus::new(port::sim_stream(n, false));
+    let id = port::SIM_ROTATION_ID;
+    let sent = (bus.set_goal_speed(id, 1))
+        .and_then(|_| bus.set_torque(id, Torque::On))
+        .and_then(|_| bus.set_goal_position(id, MID_POSITION / 2));
+    sent.expect("a simulated bus answers");
+}
+
+/// Turn the rotation of simulated controller `n` by hand to raw count
+/// `count`.
+#[cfg(feature = "sim")]
+pub fn sim_turn_by_hand(n: usize, count: u16) {
+    let sim = port::sim_stream(n, false);
+    assert!(sim.bus().turn_by_hand(port::SIM_ROTATION_ID, count));
 }
 
 /// Whether a servo of simulated controller `n` has its torque on, seen
@@ -1431,28 +1452,7 @@ impl Bench {
         Ok((moved, out.travel_counts.signum()))
     }
 
-    /// Recentre the servo on `id` where it stands, and move what the
-    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
-    /// every angle stays where it was. Its seam goes half a turn from
-    /// where it stands. Moves nothing.
-    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
-        self.need_store()?;
-        match self.ctl.recentre_here(id) {
-            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
-            // The servo may have recentred without its answer coming back:
-            // its counts can't be trusted, so they are dropped (Felix 38).
-            Err(e) => {
-                self.update_kept(|s| s.forget(id))?;
-                Err(format!(
-                    "{}, so the stand no longer knows where 6 Down is, nor its limits: set it up \
-                     again from Match",
-                    control(e)
-                ))
-            }
-        }
-    }
-
-    /// Move the kept zero and taught counts of the servo on `id` by
+    /// Move the kept zero of the servo on `id` by
     /// `shift` counts, in the store and here.
     fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
         self.update_kept(|s| s.shift(id, shift))
@@ -1516,8 +1516,8 @@ impl Bench {
 
     /// Put the seam of the servo on `id`, now set up, in the middle of
     /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
-    /// limits. Its zero and taught counts move with each recentring, kept
-    /// even when a later step fails, so they stay true to the servo
+    /// limits. Its zero moves with each recentring, kept
+    /// even when a later step fails, so it stays true to the servo
     /// (Felix 38).
     pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
         let axis = match self.axis(id) {
@@ -1650,12 +1650,14 @@ impl Bench {
                     )
                 })?;
                 let unreached = |u: Unreached| {
+                    // The angle on the side of the limit nearer it (#3111).
+                    let (_, need_deg) = u.limits.nearer(u.need_deg);
                     format!(
                         "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
                          its limits {:.1}° to {:.1}°",
                         p.label_as_typed(name),
                         role_name(u.role),
-                        u.need_deg,
+                        need_deg,
                         u.limits.low_deg(),
                         u.limits.high_deg()
                     )

@@ -2022,6 +2022,7 @@ mod csv_time_tests {
         BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: to,
             bph: 18_000,

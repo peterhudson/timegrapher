@@ -28,11 +28,13 @@ pub(crate) use free_grid::row_hover;
 #[cfg(test)]
 use free_grid::{extra_rows, free_grid};
 pub use free_grid::{free_table, mark_ended_in_settle};
+#[cfg(test)]
+pub(crate) use free_marks::opened_test_table;
 pub(crate) use free_marks::poise_table;
-pub use free_marks::FreeMarks;
 use free_marks::{
     duration_cell, free_pending_row, free_poise_table, settling_cell, Unread, NOT_MARKED,
 };
+pub use free_marks::{opened_readings, FreeMarks};
 pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
 use timegrapher_core::clock::ClockFit;
@@ -2163,14 +2165,7 @@ fn table_grid(
                         );
                     }
                     None => {
-                        let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
-                        let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
-                        let free = t.free.as_ref().map(|m| Unread::of(m, &label, short));
-                        let label = kind.shown_row(&label, names);
-                        match free {
-                            Some(u) => free_pending_row(ui, (label, &c), u),
-                            None => pending_row(ui, (label, &c, dur, short), status.take(), live),
-                        }
+                        unread_row(ui, (t, kind, p), (&c, dur), (status.take(), live));
                     }
                 }
                 ui.end_row();
@@ -2276,6 +2271,33 @@ fn table_slots_over(
         .filter(|&i| !order.iter().any(|&p| row_of(p) == Some(i)))
         .map(|i| (Some(i), None));
     slotted.chain(others).collect()
+}
+
+/// The row of position `p` in table `t` with no reading: why it has none,
+/// or what the test does in it now (`status`, `live`).
+fn unread_row(
+    ui: &mut egui::Ui,
+    (t, kind, p): (&Table, Kind, Option<Position>),
+    (c, dur): (&Cols, bool),
+    (status, live): (Option<String>, Option<&FreeCell>),
+) {
+    let names = crate::app::position::names(ui.ctx());
+    let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
+    let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
+    let marks = t.free.as_ref();
+    let ended = marks
+        .filter(|_| kind != Kind::Poise && short.is_none())
+        .and_then(|m| {
+            let (a, b) = m.ended_in(kind, &label)?;
+            Some((a, b, m.settle_s))
+        });
+    let free = (marks.filter(|_| kind == Kind::Poise)).map(|m| Unread::of(m, &label, short));
+    let label = kind.shown_row(&label, names);
+    match (free, ended) {
+        (Some(u), _) => free_pending_row(ui, (label, c), u),
+        (None, Some(at)) => free_marks::ended_row(ui, (label, c), at),
+        (None, None) => pending_row(ui, (label, c, dur, short), status, live),
+    }
 }
 
 /// A table row with no reading yet: the one being measured, with its
@@ -2618,7 +2640,7 @@ pub fn pane(
         list: list.0,
         first: list.1,
     };
-    let rows = upper_order(test, saved);
+    let rows = (body.opened()).unwrap_or_else(|| upper_order(test, saved));
     let lines = crate::position_lanes::in_rows_order(body.lines(shown), &rows);
     let mut action = None;
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
@@ -2672,14 +2694,30 @@ impl Body<'_> {
                 let (figures, list) = kept(s);
                 lines((&figures, &list), &[], (s.wind_h, full, s.lifts()), shown)
             }
-            (None, None, Some(f)) => lines(
-                (&read(&f.six.0), &session::Position::ALL),
-                &read(&f.upright.0),
-                (None, None, [None; 2]),
-                shown,
-            ),
+            (None, None, Some(f)) => {
+                let wind = (None, None, [None; 2]);
+                match self.opened() {
+                    Some(list) => lines((&read(&opened_readings(f)), &list), &[], wind, shown),
+                    None => lines(
+                        (&read(&f.six.0), &session::Position::ALL),
+                        &read(&f.upright.0),
+                        wind,
+                        shown,
+                    ),
+                }
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// The list an opened Positions Test's take ran, where the pane shows
+    /// that test's table: what its lines, and the full-wind test's rows
+    /// under it, go by.
+    fn opened(&self) -> Option<Vec<session::Position>> {
+        let marks = self.marks.filter(|m| m.opened_test)?;
+        let own = self.test.is_none() && self.saved.is_none();
+        let t = self.free.filter(|_| own)?;
+        Some(cores(free_marks::opened_order(t, marks)))
     }
 
     /// The body, top to bottom; what a button asked for.
@@ -2693,7 +2731,7 @@ impl Body<'_> {
         self.comparison(ui);
         if let Some(full) = self.earlier {
             ui.add_space(10.0);
-            let order = upper_order(self.test, self.saved);
+            let order = (self.opened()).unwrap_or_else(|| upper_order(self.test, self.saved));
             if earlier_section(ui, full, &order, self.phase) {
                 action = Some(Action::ClearEarlier);
             }
@@ -2734,7 +2772,10 @@ impl Body<'_> {
             (None, None) => {
                 if let Some(f) = self.free {
                     let none = FreeMarks::default();
-                    this_take_marked(ui, (f, self.marks.unwrap_or(&none)), self.card);
+                    match self.marks.unwrap_or(&none) {
+                        m if m.opened_test => free_marks::opened_test(ui, f, m),
+                        m => this_take_marked(ui, (f, m), self.card),
+                    }
                 }
             }
             _ => {}
@@ -2999,8 +3040,8 @@ fn about_text_for(
     text.into()
 }
 
-/// How long each position settles and is measured, and how to read and
-/// keep the results.
+/// How long each position settles and is measured, and how to read the
+/// results.
 fn test_footer(ui: &mut egui::Ui, t: &Test) {
     let pal = theme::pal(ui);
     ui.add(
@@ -3080,7 +3121,8 @@ pub struct Table {
     /// With no test on the Bench, a free take's marks: each stop with no
     /// reading says what it has instead, settling, Ended in Settle or Not
     /// marked, and the Duration column shows from the first mark (#2966).
-    /// None for a test and a saved test's results.
+    /// An opened Positions Test's too, for its stops Ended in Settle. None
+    /// for a running test and a saved test's results.
     pub free: Option<FreeMarks>,
 }
 
@@ -3160,7 +3202,8 @@ fn held_order(figures: &[SourcedFigures]) -> &'static [Position] {
 
 /// The positions of the table the charts sit beside, above the Full Wind
 /// section, top to bottom: a running test's in its order, an opened 24 hour half's as
-/// saved, else This Take's ([`card_order`]).
+/// saved, else This Take's ([`card_order`]). An opened Positions Test's is
+/// [`Body::opened`].
 fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {
     match (test, saved) {
         (Some(t), _) => t.order().iter().map(|p| p.core()).collect(),
@@ -3723,15 +3766,10 @@ pub fn kept_report_text(
     match kind {
         Kind::Positions => {
             let figures = text_report::figures(readings);
-            let kept = held_order(&figures);
-            let list = cores(kept);
-            // The six's rows in the card's order (#1705); another list's in
-            // its own.
-            let order = if kept == ORDER {
-                card_order()
-            } else {
-                list.clone()
-            };
+            let list = cores(held_order(&figures));
+            // The rows as `readings` has them, the table's own order: the
+            // card's for This Take (#1705), the test's for one opened.
+            let order: Vec<_> = figures.iter().map(|f| f.0).collect();
             Some(text_report::positions_listed(
                 &header,
                 &figures,

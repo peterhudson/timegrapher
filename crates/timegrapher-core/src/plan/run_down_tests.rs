@@ -267,7 +267,37 @@ fn hours_are_placed_at_their_hours_since_the_wind() {
     assert!(near(at[0].1, 0.2) && near(at[1].2, 2.2));
     assert!(near(at[2].1, 24.61) && near(at[3].2, 26.11));
     assert!(at[2].1 > at[1].2, "the gap stays a gap");
-    assert_eq!(placed[1].label(), "1.2–2.2 h");
+    let label = |p: &Placed| p.label(PositionNames::HourDown);
+    assert_eq!(label(&placed[1]), "1.2–2.2 h");
+    // The steps differ: each hour says its own, the caption nothing.
+    let of = |over: [Option<usize>; 3], codes: [&str; 3]| {
+        let mut takes = [0, 1, 2].map(|i| with(i, Some(i as f64), 0.0, vec![hour(0, 3600.0)]));
+        for ((t, k), code) in takes.iter_mut().zip(over).zip(codes) {
+            (t.mean_over, t.visits) = (k, visits(&[code], 0.0, 1.0, 1.0));
+        }
+        let said: Vec<String> = placed_hours(&takes).iter().map(label).collect();
+        (hours_caption("Run", &takes), said.join(", "))
+    };
+    let own = "0.0–1.0 h · DU, 1.0–2.0 h · 6 positions, 2.0–3.0 h · 3 Down";
+    let mixed = of([None, Some(6), None], ["DU", "DU", "CD"]);
+    assert_eq!(mixed, ("Run".into(), own.into()));
+    let plain = "0.0–1.0 h, 1.0–2.0 h, 2.0–3.0 h";
+    let six = of([Some(6); 3], ["DU", "DD", "CD"]);
+    assert_eq!(six, ("Run · Mean of 6 positions".into(), plain.into()));
+    assert_eq!(of([None; 3], ["DU"; 3]), ("Run".into(), plain.into()));
+}
+
+/// A Cycle is placed from its results' own time from the wind, not the
+/// session file's tenth of an hour: Shane 11's two short Cycles, 198 s
+/// and 383 s after it, both 0.1 h there (#3747).
+#[test]
+fn a_cycle_is_placed_from_the_exact_time_from_the_wind() {
+    let near = |a: Option<f64>, s: f64| assert!((a.unwrap() * 3600.0 - s).abs() < 1e-6, "{a:?}");
+    near(start_wind_h(Some(0.1), 198.2, 9.0 / 3600.0), 189.2);
+    near(start_wind_h(Some(0.1), 383.4, 0.0), 383.4);
+    // A test begun at full wind, or saved before it was kept.
+    assert_eq!(start_wind_h(Some(0.1), 0.0, 0.01), Some(0.1));
+    assert_eq!(start_wind_h(None, 198.2, 0.0), None);
 }
 
 /// The caption gives the plan, the takes and the time from the wind
