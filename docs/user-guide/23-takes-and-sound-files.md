@@ -62,7 +62,7 @@ In the Watches view, right-click a take or press **…** over the table.
 | 1 | **Open** | Opens the take on the Bench, analysed whole. Greyed out while a take runs on the Bench. | To look back through it. |
 | 2 | **Show in File Manager** | Its folder, in the computer's own file manager (Finder on a Mac, Explorer on Windows). | To copy, back up or send it. |
 | 3 | **Keep Analysis Only…** | Deletes the take's sound and keeps its readings (below). | A long take whose sound fills the disk. |
-| 4 | **Move to Another Watch** | Moves it to the watch picked. From Unsorted Takes it reads **File Under a Watch**. | A take made under the wrong watch, or before the watch was added. |
+| 4 | **Move To** | Moves it to the watch picked, or back to **Unsorted Takes**. From Unsorted Takes it reads **File Under a Watch**. | A take made under the wrong watch, or before the watch was added. |
 | 5 | **Delete…** | Deletes it, after asking, with its size. It can't be undone. | |
 
 A take moved or filed takes the new watch's name, and the calibre, lift
