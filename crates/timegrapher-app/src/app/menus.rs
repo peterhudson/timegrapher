@@ -280,7 +280,7 @@ impl TimegrapherApp {
     pub(super) fn find_in_watches(&mut self) {
         self.watches_view.view = View::Watches;
         if !self.list_shown() {
-            self.watches_view.list_for = Some(self.watches_view.picked());
+            self.watches_view.list_for = Some(self.watches_view.shown());
         }
         self.watches_view.watch_search_focus = true;
     }
@@ -508,7 +508,7 @@ impl TimegrapherApp {
                 .on_hover_text(
                     "Add Open Timegrapher to this computer's applications menu, with its icon, \
                      so the desktop shows the icon on the window and in the task bar. It \
-                     writes one entry and one icon in your home folder.",
+                     writes one entry and its icon in your home folder.",
                 )
                 .clicked()
             {

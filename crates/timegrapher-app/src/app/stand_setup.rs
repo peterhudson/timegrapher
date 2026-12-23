@@ -47,6 +47,8 @@ use teach::{differently_link, teach_jogs, teach_step, TEACH_STEPS};
 
 #[path = "stand_pictures.rs"]
 mod pictures;
+#[cfg(test)]
+use pictures::turning_words;
 use pictures::{layout, match_step, which_motor};
 
 /// What Set Up asks its thread to do.
@@ -60,6 +62,8 @@ enum Ask {
         role: Role,
         step_deg: f64,
     },
+    /// Before Match: a stand whose position is known turns to 6 Down.
+    ToDrawing,
     Match,
     /// Try It: move to this pose of [`setup::try_poses`].
     Try(usize),
@@ -106,6 +110,8 @@ enum Busy {
     Showing(u8),
     Keeping,
     Jogging,
+    /// Turning to 6 Down before Match.
+    Turning,
     Matching,
     /// Try It moving to its pose `n`.
     Trying(usize),
@@ -178,6 +184,11 @@ pub(crate) struct StandSetup {
     answers: Receiver<Answer>,
     /// Set to stop a held jog.
     stop: Arc<AtomicBool>,
+    /// The E-STOP was pressed: Set Up moves the stand by itself no more
+    /// (Which Motor's next move, the turn to 6 Down, Try It), only as the
+    /// person moves it (Vernon 404 on #3386, #3389). Core's Set Up stops
+    /// every move at it.
+    e_stopped: Arc<AtomicBool>,
     busy: Option<Busy>,
     fault: Option<String>,
     held: Option<Held>,
@@ -220,11 +231,11 @@ fn run(
     name: String,
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
-    stop: Arc<AtomicBool>,
+    (stop, e_stop): (Arc<AtomicBool>, Arc<AtomicBool>),
     changed: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
-    let mut s = match SetUp::open(&id) {
+    let mut s = match SetUp::open(&id, e_stop) {
         Ok(s) => s,
         Err(e) => {
             let _ = answers.send(Answer::Opened(Err(e)));
@@ -255,6 +266,7 @@ fn run(
             Ask::Show(bus_id) => Answer::Shown(s.show(bus_id)),
             Ask::KeepMotors(a) => Answer::Done(s.keep_motors(a)),
             Ask::Hold { role, step_deg } => Answer::Done(s.hold_seen(role, step_deg, &stop, seen)),
+            Ask::ToDrawing => Answer::Done(s.turn_to_drawing(Arc::clone(&stop)).map(|_| ())),
             Ask::Match => Answer::Done(s.matched()),
             Ask::Try(n) => {
                 let pose = setup::try_poses()[n.min(setup::TRY_MOVES - 1)];
@@ -294,11 +306,12 @@ impl StandSetup {
             sheet.title,
             id.detail()
         ));
-        let (stop, ctx) = (Arc::clone(&sheet.stop), ctx.clone());
+        let stops = (Arc::clone(&sheet.stop), Arc::clone(&sheet.e_stopped));
+        let ctx = ctx.clone();
         let changed = Arc::clone(&sheet.changed);
         std::thread::Builder::new()
             .name("stand set up".into())
-            .spawn(move || run(id, name, asked, answered, stop, changed, ctx))
+            .spawn(move || run(id, name, asked, answered, stops, changed, ctx))
             .ok();
         sheet
     }
@@ -327,6 +340,7 @@ impl StandSetup {
             asks,
             answers,
             stop: Arc::new(AtomicBool::new(false)),
+            e_stopped: Arc::default(),
             busy: Some(Busy::Opening),
             fault: None,
             held: None,
@@ -363,8 +377,26 @@ impl StandSetup {
         }
     }
 
-    /// Which Motor from the start: both answers forgotten.
+    /// Which Motor for servo `n`, moving it unless the E-STOP was pressed:
+    /// then it waits for Move It Again.
+    fn show_unless_stopped(&mut self, n: usize) {
+        match self.e_stopped() {
+            true => self.step = Step::WhichMotor(n),
+            false => self.show(n),
+        }
+    }
+
+    /// Move It Again: Which Motor's moves start again for servo `n`, as
+    /// the person asked.
+    fn move_again(&mut self, n: usize) {
+        self.goes_on();
+        self.show(n);
+    }
+
+    /// Which Motor from the start, as the person asked: both answers
+    /// forgotten.
     fn ask_again(&mut self) {
+        self.goes_on();
         self.ways = [None, None];
         self.first = None;
         self.copied = None;
@@ -382,11 +414,13 @@ impl StandSetup {
                     // moves; a twin's motors are copied.
                     match (self.step, self.twin.clone()) {
                         (Step::Outside, _) => self.busy = None,
+                        // The person said it doesn't match its drawing:
+                        // where it is isn't known, so nothing turns.
                         _ if self.rematch => self.step = Step::Match,
                         (_, Some(twin)) if !self.differently => {
                             self.ask(Ask::Copy(twin), Busy::Copying)
                         }
-                        _ => self.show(0),
+                        _ => self.show_unless_stopped(0),
                     }
                 }
                 Answer::Twin(twin) => {
@@ -405,11 +439,11 @@ impl StandSetup {
                 Answer::Outside(Err(e)) | Answer::Finished(Err(e)) => self.refusal(&e),
                 Answer::Copied(Err(e)) => {
                     self.refusal(&e);
-                    self.show(0);
+                    self.show_unless_stopped(0);
                 }
                 Answer::Copied(Ok(_)) => {
                     self.copied = self.twin.clone();
-                    self.step = Step::Match;
+                    self.on_to_match();
                 }
                 Answer::Shown(Ok(way)) => {
                     if let Step::WhichMotor(n) = self.step {
@@ -464,8 +498,11 @@ impl StandSetup {
             Some(Busy::Keeping) if self.differently => {
                 self.ask(Ask::BuiltDifferently, Busy::Starting)
             }
-            Some(Busy::Keeping) => self.step = Step::Match,
+            Some(Busy::Keeping) => self.on_to_match(),
             Some(Busy::Starting) => self.step = Step::Teach,
+            // After an E-STOP, Match is kept and Try It waits: It Looks
+            // Like This again goes on (#3389).
+            Some(Busy::Matching) if self.e_stopped() => {}
             Some(Busy::Matching) => self.try_it(0),
             // Stopped (Space or the E-STOP), it asks at once.
             Some(Busy::Trying(n))
@@ -481,6 +518,21 @@ impl StandSetup {
         }
     }
 
+    /// On to Match. A stand whose position the app knows turns to 6 Down
+    /// first, the pose Match draws, so a stand a take left elsewhere isn't
+    /// kept as its zeros there (Hugh 211 on #3357); It Looks Like This
+    /// waits for it. Core says whether it is known
+    /// ([`SetUp::turn_to_drawing`]): one that isn't is matched by eye, as
+    /// is any after an E-STOP (Vernon 404 on #3386).
+    fn on_to_match(&mut self) {
+        self.step = Step::Match;
+        if self.e_stopped() {
+            return;
+        }
+        self.stop.store(false, Ordering::Relaxed);
+        self.ask(Ask::ToDrawing, Busy::Turning);
+    }
+
     /// Try It's move to its pose `n`. It is seen from the front, so the
     /// drawing turns back to its own view (Walter 227 on #3223).
     fn try_it(&mut self, n: usize) {
@@ -492,6 +544,23 @@ impl StandSetup {
         self.ask(Ask::Try(n), Busy::Trying(n));
     }
 
+    /// Whether the E-STOP was pressed, and the person has started nothing
+    /// since.
+    fn e_stopped(&self) -> bool {
+        self.e_stopped.load(Ordering::Relaxed)
+    }
+
+    /// The person starts a move: the last E-STOP no longer stops it.
+    fn goes_on(&self) {
+        self.e_stopped.store(false, Ordering::Relaxed);
+    }
+
+    /// Yes, the Same Way, or a taught stand's Finish, as the person asked.
+    fn finish(&mut self, ask: Ask) {
+        self.goes_on();
+        self.ask(ask, Busy::Finishing);
+    }
+
     /// The person tapped picture `saw` for servo `n`.
     fn picked(&mut self, n: usize, saw: Saw) {
         let (Some(ids), Some(way)) = (self.servos, self.ways[n]) else {
@@ -500,6 +569,7 @@ impl StandSetup {
         if self.busy.is_some() {
             return;
         }
+        self.goes_on();
         let answer = setup::Answer {
             bus_id: ids[n],
             way,
@@ -536,7 +606,7 @@ impl StandSetup {
         let due = self
             .shown_at
             .is_some_and(|t| now.duration_since(t) >= SHOW_AGAIN);
-        if due && self.busy.is_none() && self.fault.is_none() {
+        if due && self.busy.is_none() && self.fault.is_none() && !self.e_stopped() {
             self.show(n);
         }
     }
@@ -546,6 +616,7 @@ impl StandSetup {
         if self.busy.is_some() || self.held.is_some() {
             return;
         }
+        self.goes_on();
         self.stop.store(false, Ordering::Relaxed);
         let step_deg = sign * self.tap_deg;
         self.ask(Ask::Hold { role, step_deg }, Busy::Jogging);
@@ -558,16 +629,28 @@ impl StandSetup {
         self.held = None;
     }
 
-    /// A held jog or a Try It move is running: a click outside stops it first.
+    /// The E-STOP: what moves stops, and nothing moves by itself after
+    /// it, only as the person moves the stand (#3389).
+    pub(super) fn e_stop(&mut self) {
+        self.e_stopped.store(true, Ordering::Relaxed);
+        self.let_go();
+    }
+
+    /// A held jog, the turn to 6 Down or a Try It move is running: a click
+    /// outside stops it first.
     fn moving(&self) -> bool {
-        matches!(self.busy, Some(Busy::Jogging) | Some(Busy::Trying(_)))
+        matches!(
+            self.busy,
+            Some(Busy::Jogging) | Some(Busy::Turning) | Some(Busy::Trying(_))
+        )
     }
 }
 
-/// However Set Up goes (Settings closing too), a held jog stops.
+/// However Set Up goes (Settings closing too), what moves stops: Esc no
+/// longer reaches its thread.
 impl Drop for StandSetup {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.e_stop();
     }
 }
 
@@ -672,8 +755,13 @@ impl TimegrapherApp {
     /// to set up a stand the E-STOP holds, so it can be resumed. It stays
     /// held; the sheet reads it back as Set Up closes (Hugh 200 on #3290).
     pub(super) fn set_up_held_stand(&mut self, ctx: &egui::Context, i: usize) {
-        let refused = self.set_up_refused(i);
-        if refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
+        // A stand turning back after the last Set Up is no reason to wait:
+        // this one stopped as it did, or another's.
+        let hold = self.stands.hold.as_ref();
+        let free = self.stands.setup.is_none()
+            && hold.is_none_or(super::set_up_hold::SetUpHold::turns_back);
+        let refused = self.stand_move_refused(i);
+        if free && refused.is_none_or(|why| why == stand_row::HELD_FIRST) {
             self.set_up_on(ctx, i, false);
         }
     }
@@ -693,6 +781,9 @@ impl TimegrapherApp {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
+        // Set Up moves the stand: not known where until it finishes, or
+        // turns back (#3449).
+        self.stand_motion(&id).set_lost(true);
         // A test's own stands: Set Up opens no controller of its own.
         #[cfg(test)]
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
@@ -809,6 +900,7 @@ impl TimegrapherApp {
         // Finished, Set Up closes, back where it was opened from: the
         // station card says the stand is set up (#3310).
         let finished = s.finished.take().zip(s.id.clone());
+        let taught = s.differently;
         close |= finished.is_some();
         // Closed while teaching, the stand is kept as being taught, so not
         // set up, though it was before (Walter 189).
@@ -822,6 +914,10 @@ impl TimegrapherApp {
         }
         if let Some((missed, id)) = finished {
             self.stand_set_up(&id, true);
+            // A taught stand ends where its limits' middles are.
+            if !taught {
+                self.card_at_set_up_end(&id);
+            }
             if !missed.is_empty() {
                 self.stands.missed.insert(id, missed);
             }

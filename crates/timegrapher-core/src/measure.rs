@@ -630,7 +630,14 @@ pub fn too_short(
     if jitter_us.is_some() {
         return false;
     }
-    let good: Vec<crate::beats::Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
+    // The beats are in time order, so only those from `from_s` are copied,
+    // and the last good one before it, which says whether a run was cut.
+    let first = beats.partition_point(|b| b.time < from_s);
+    let before = beats[..first].iter().rfind(|b| b.is_good());
+    let good: Vec<crate::beats::Beat> = (before.into_iter())
+        .chain(beats[first..].iter().filter(|b| b.is_good()))
+        .copied()
+        .collect();
     let mut runs = Vec::new();
     let mut lo = 0;
     for c in crate::clean::beat_pauses(&good) {
@@ -1355,20 +1362,10 @@ impl Caveat {
                 crate::beats::JUMP_S * 1000.0
             ),
             Caveat::BreaksUnlisted { why } => {
-                let what = match why {
-                    crate::breaks::Unlisted::Unreadable => {
-                        "This take's session.json could not be read"
-                    }
-                    crate::breaks::Unlisted::EntriesSkipped => {
-                        "Some of the breaks this take's session.json lists give no place or gap"
-                    }
-                    crate::breaks::Unlisted::NotTheTake => {
-                        "These files are not the whole of the take its session.json describes"
-                    }
-                };
                 format!(
-                    "{what}, so its breaks were read from the clock log instead, which shows \
+                    "{}, so its breaks were read from the clock log instead, which shows \
                      a pause only where the time it lost is {:.1} s or more.",
+                    why.what(),
                     crate::breaks::MIN_GAP_S
                 )
             }
@@ -1908,7 +1905,22 @@ mod tests {
         }));
         assert!(too_short(None, &beats, f64::NEG_INFINITY, 28_800));
         assert!(!too_short(None, &beats, 1.0, 28_800));
+        // From just past the 9 s run too: its last beat is before a pause,
+        // so the burst's run counts, and it alone.
+        assert!(!too_short(None, &beats, 9.0, 28_800));
         assert!(!too_short(Some(100.0), &beats, f64::NEG_INFINITY, 28_800));
+        // Poor beats up to the start don't make the run after them one cut
+        // by the reader: the last good beat before it, at 5 s, is a pause
+        // away.
+        let run: Vec<_> = (0..145)
+            .filter(|i| *i <= 71 || *i >= 73)
+            .map(|i| crate::beats::Beat {
+                quality: if (41..=71).contains(&i) { 0.0 } else { 1.0 },
+                ..beat(i, f64::from(i as i32) * 0.125)
+            })
+            .collect();
+        assert!(!run[41].is_good() && run[40].time == 5.0);
+        assert!(too_short(None, &run, 9.0, 28_800));
     }
     /// The Finding the Beat hover names the wait for the Average Over in
     /// use, in the Measure field's words (Hugh on #2187, #2178).

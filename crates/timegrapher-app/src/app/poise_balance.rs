@@ -13,7 +13,7 @@ use timegrapher_core::poise_balance::{self as balance_core, Act, Balance, KeptTr
 use timegrapher_core::poise_balance::{StartsFrom, Tested, TrialTests};
 use timegrapher_core::poise_case;
 use timegrapher_core::poise_compare::State;
-use timegrapher_core::poise_correction::{self, back_view_deg, Correction, Outcome, Share};
+use timegrapher_core::poise_correction::{self, back_view_deg, Correction, Outcome, Share, Test};
 use timegrapher_core::position_names::{hour_at_top_in, hour_short_in};
 use timegrapher_core::session::Reading;
 
@@ -53,14 +53,16 @@ pub(super) const TITLE: &str = "Seen from the back";
 /// The trial correction for the test on show, found and read as needed.
 #[derive(Default)]
 pub(crate) struct TrialState {
-    /// What the trial was looked for with, and what was found.
-    found: Option<(TrialKey, Option<TrialTests>)>,
+    /// What the trial was looked for with, what was found, and the files
+    /// its kept tests are read from as they were then ([`trial_files`]).
+    found: Option<(TrialKey, Option<TrialTests>, Vec<Stamp>)>,
     /// The kept tests the trial rests on being read, off the window's
     /// thread, then each one's upright positions.
     rx: Option<Receiver<Result<Vec<State>, String>>>,
     read: Option<Result<Vec<State>, String>>,
-    /// The answer, and the test on show's positions it was worked out on.
-    answer: Option<(Vec<u64>, Correction)>,
+    /// The answer, none where core gives none, and all of the test on show
+    /// it was worked out on: its positions and wind, and its session file.
+    answer: Option<((State, Stamp), Option<Correction>)>,
     /// Bumped by each trial recorded, so the trial is looked for again.
     rev: u64,
     /// Record Trial…'s dialog, while open.
@@ -68,13 +70,47 @@ pub(crate) struct TrialState {
 }
 
 /// What the trial is looked for again on: the watch, the take on show,
-/// the watch's takes and the trials recorded.
+/// the watch's takes, the trials recorded, and the lift on show, which
+/// the kept tests are read at.
 #[derive(Debug, Clone, PartialEq)]
 struct TrialKey {
     watch: String,
     take: Option<PathBuf>,
-    takes: usize,
+    takes: Vec<String>,
     rev: u64,
+    lift: (f64, bool),
+}
+
+/// A file as it was when read: when it was written and its length; none
+/// where it can't be looked at.
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+fn stamp(file: &Path) -> Stamp {
+    let m = std::fs::metadata(file).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// The files a trial's kept tests are read from, as they are now: the
+/// trial, each kept test's session file (its wind, masks, positions and
+/// beat rate) and the user's calibres. Any of them written since, from
+/// any bench or the command line, and the tests are read again (#3427).
+fn trial_files(tests: Option<&TrialTests>) -> Vec<Stamp> {
+    let Some(t) = tests else { return Vec::new() };
+    let manifests = kept_tests(t).map(|(d, _)| stamp(&d.join(timegrapher_core::take::MANIFEST)));
+    std::iter::once(stamp(&t.before.join(balance_core::TRIAL_FILE)))
+        .chain(manifests)
+        .chain(timegrapher_core::calibre_store::default_path().map(|p| stamp(&p)))
+        .collect()
+}
+
+/// The kept tests among `tests`, in the order they are read: before,
+/// then after where kept. The latest is always the test on show.
+fn kept_tests(tests: &TrialTests) -> impl Iterator<Item = (&PathBuf, Test)> {
+    let after = match &tests.after {
+        Tested::Kept(d) => Some((d, Test::After)),
+        Tested::OnShow => None,
+    };
+    std::iter::once((&tests.before, Test::Before)).chain(after)
 }
 
 /// Record Trial…'s dialog: the take the trial is kept with, the balance
@@ -720,39 +756,31 @@ fn correction_marks(
     }
 }
 
-/// The test on show's positions as a fingerprint: the answer is worked
-/// out again when one comes in or changes.
-fn fingerprint(readings: &[Reading]) -> Vec<u64> {
-    readings
-        .iter()
-        .filter_map(|r| timegrapher_core::poise::point(r.position, &r.measurement))
-        .flat_map(|p| {
-            [
-                p.angle_deg.to_bits(),
-                p.rate_s_per_day.to_bits(),
-                p.rate_se.map_or(0, f64::to_bits),
-                p.amplitude_deg.map_or(0, f64::to_bits),
-            ]
-        })
-        .collect()
-}
+/// A kept test to read: its take, its session file, the settings it is
+/// read with and which of the trial's tests it is.
+type Job = (
+    PathBuf,
+    timegrapher_core::session::Manifest,
+    timegrapher_core::take::EntrySettings,
+    Test,
+);
 
 /// Each kept take's upright positions, read as its own table reads them
-/// ([`compare_take::table_of_take`]), at its hours since full wind.
-fn read_states(
-    takes: Vec<(
-        PathBuf,
-        timegrapher_core::session::Manifest,
-        timegrapher_core::take::EntrySettings,
-        Option<f64>,
-    )>,
-) -> Result<Vec<State>, String> {
+/// ([`compare_take::table_of_take`]), at its hours since full wind; or
+/// why there is no correction, in core's words.
+fn read_states(takes: Vec<Job>) -> Result<Vec<State>, String> {
     takes
         .into_iter()
-        .map(|(dir, m, settings, wind_h)| {
+        .map(|(dir, m, settings, test)| {
             let table = compare_take::table_of_take(&dir, &m, settings)
-                .map_err(|e| format!("{}: {e}", dir.display()))?;
-            Ok(State::of(&table.upright.0, wind_h))
+                .map_err(|e| balance_core::tests_unread(&format!("{}: {e}", dir.display())))?;
+            match balance_core::take_winds_mixed(&table.upright.0, &m, test) {
+                Some(why) => Err(why),
+                None => Ok(State::of(
+                    &table.upright.0,
+                    timegrapher_core::full_wind::take_wind_h(&m),
+                )),
+            }
         })
         .collect()
 }
@@ -870,11 +898,15 @@ impl TimegrapherApp {
             let key = TrialKey {
                 watch: e.watch.id.clone(),
                 take: take.clone(),
-                takes: e.takes.len(),
+                takes: e.takes.iter().map(|t| t.name.clone()).collect(),
                 rev: self.bench.test.poise_trial.rev,
+                lift: (self.bench.take.lift_deg, self.lift_known()),
             };
             let st = &self.bench.test.poise_trial;
-            let found = st.found.as_ref().is_some_and(|f| f.0 == key);
+            let found = st
+                .found
+                .as_ref()
+                .is_some_and(|f| f.0 == key && f.2 == trial_files(f.1.as_ref()));
             (key, (!found).then(|| e.clone()))
         };
         if let Some(e) = takes {
@@ -886,33 +918,39 @@ impl TimegrapherApp {
             });
             let st = &mut self.bench.test.poise_trial;
             (st.rx, st.read, st.answer) = (None, None, None);
-            st.found = Some((key.clone(), tests.clone()));
-            if let Some(t) = &tests {
-                self.read_trial_tests(ctx, &e, t);
+            st.found = Some((key, tests.clone(), trial_files(tests.as_ref())));
+            if let Some(Err(why)) = tests.map(|t| self.read_trial_tests(ctx, &e, &t)) {
+                let why = balance_core::tests_unread(&why);
+                self.bench.test.poise_trial.read = Some(Err(why.clone()));
+                self.error(why);
             }
         }
         let st = &mut self.bench.test.poise_trial;
         if let Some(done) = st.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             st.rx = None;
-            if let Err(e) = &done {
-                let e = balance_core::tests_unread(e);
-                st.read = Some(done);
+            st.read = Some(done.clone());
+            if let Err(e) = done {
                 self.error(e);
-            } else {
-                st.read = Some(done);
             }
         }
         let st = &mut self.bench.test.poise_trial;
         let tests = st.found.as_ref()?.1.clone()?;
         let kept = st.read.as_ref()?.as_ref().ok()?.clone();
-        let print = fingerprint(readings);
-        if let Some((p, c)) = &st.answer {
-            if *p == print {
-                return Some((c.clone(), tests.trial));
+        let shown = self
+            .take_on_show()
+            .map(|d| d.join(timegrapher_core::take::MANIFEST));
+        let on_show = State::of(readings, self.poise_wind_h(take.as_deref()));
+        let on = (on_show.clone(), shown.as_deref().and_then(stamp));
+        if let Some((p, c)) = &self.bench.test.poise_trial.answer {
+            if *p == on {
+                return Some((c.clone()?, tests.trial));
             }
         }
-        let wind_h = self.poise_wind_h(take.as_deref());
-        let on_show = State::of(readings, wind_h);
+        if let Some(why) = shown.and_then(|file| shown_winds_mixed(&file, readings, &tests)) {
+            self.bench.test.poise_trial.answer = Some((on, None));
+            self.error(why);
+            return None;
+        }
         let mut kept = kept.into_iter();
         let mut state_of = |t: &Tested| match t {
             Tested::Kept(_) => kept.next(),
@@ -932,7 +970,7 @@ impl TimegrapherApp {
             None,
             None,
         );
-        self.bench.test.poise_trial.answer = Some((print, c.clone()));
+        self.bench.test.poise_trial.answer = Some((on, Some(c.clone())));
         Some((c, tests.trial))
     }
 
@@ -953,54 +991,26 @@ impl TimegrapherApp {
     /// Read the kept tests among `tests` in the background, in order:
     /// before, then after and later where kept, each with its own beat
     /// rate, never the Bench's, at the lift on show, the takes being of
-    /// the watch `e` (core `library::beside_settings`, #2879).
+    /// the watch `e` (core `library::beside_settings`, #2879); or why one
+    /// can't be.
     fn read_trial_tests(
         &mut self,
         ctx: &egui::Context,
         e: &library::WatchEntry,
         tests: &TrialTests,
-    ) {
-        let kept: Vec<&PathBuf> = std::iter::once(&tests.before)
-            .chain(
-                [&tests.after]
-                    .into_iter()
-                    .chain(&tests.later)
-                    .filter_map(|t| match t {
-                        Tested::Kept(d) => Some(d),
-                        Tested::OnShow => None,
-                    }),
-            )
-            .collect();
+    ) -> Result<(), String> {
         let mut jobs = Vec::new();
-        for dir in kept {
+        for (dir, test) in kept_tests(tests) {
             let file = dir.join(timegrapher_core::take::MANIFEST);
-            let m = std::fs::read_to_string(&file)
+            let m: timegrapher_core::session::Manifest = std::fs::read_to_string(&file)
                 .map_err(|e| e.to_string())
-                .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
-            let m: timegrapher_core::session::Manifest = match m {
-                Ok(m) => m,
-                Err(err) => {
-                    self.bench.test.poise_trial.read =
-                        Some(Err(format!("{}: {err}", file.display())));
-                    return;
-                }
-            };
-            let wind_h = e
-                .takes
-                .iter()
-                .find(|k| &e.take_dir(k) == dir)
-                .and_then(|k| k.wind_h);
-            let settings = match library::beside_settings(dir, &m, &self.on_show(Some(&e.dir))) {
-                Ok(s) => s,
-                // The user's calibres file, which `err` names, failed:
-                // said as a read of the take is (Vernon 185).
-                Err(err) => {
-                    self.bench.test.poise_trial.read =
-                        Some(Err(format!("{}: {err}", dir.display())));
-                    return;
-                }
-            };
-            jobs.push((dir.clone(), m, settings, wind_h));
+                .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()))
+                .map_err(|err| format!("{}: {err}", file.display()))?;
+            // An error here is the user's calibres file's, which it names:
+            // said as a read of the take is (Vernon 185).
+            let settings = library::beside_settings(dir, &m, &self.on_show(Some(&e.dir)))
+                .map_err(|err| format!("{}: {err}", dir.display()))?;
+            jobs.push((dir.clone(), m, settings, test));
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
@@ -1015,6 +1025,7 @@ impl TimegrapherApp {
             ctx.request_repaint();
         });
         self.bench.test.poise_trial.rx = Some(rx);
+        Ok(())
     }
 
     /// Do what a press on the Balance view asked for.
@@ -1136,7 +1147,10 @@ impl TimegrapherApp {
             });
         match done {
             Ok(()) => {
-                self.bench.test.poise_trial.rev += 1;
+                // On every bench: another may show a later test of the watch.
+                for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+                    b.test.poise_trial.rev += 1;
+                }
                 self.info_msg(
                     "Recorded the trial: the next Dynamic Poise Test is set against it".into(),
                 );
@@ -1144,6 +1158,17 @@ impl TimegrapherApp {
             Err(e) => self.error(format!("Couldn't record the trial: {e}")),
         }
     }
+}
+
+/// Why the test on show, its session file `file`, gives no correction
+/// where its upright positions span more than one state of wind.
+fn shown_winds_mixed(file: &Path, readings: &[Reading], tests: &TrialTests) -> Option<String> {
+    let m = toml::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let test = match tests.after {
+        Tested::OnShow => Test::After,
+        Tested::Kept(_) => Test::Later,
+    };
+    balance_core::take_winds_mixed(readings, &m, test)
 }
 
 /// The watch a test's trial and balance are of: a kept test's take's

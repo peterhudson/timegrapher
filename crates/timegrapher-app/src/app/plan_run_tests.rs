@@ -887,6 +887,12 @@ fn five_steps() -> Plan {
 /// ended in the silence. Gives the stand's turns as they stood when the
 /// silence began.
 fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
+    hear_run_on(b, 0, ticks_s, silent_s, now)
+}
+
+/// [`hear_run`] in a take that has heard `from_s` seconds already, its
+/// blocks' clock carrying on from there.
+fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     let tx = b.input.clone().expect("the run-down's input");
     let cfg = SynthConfig {
         duration_s: ticks_s as f64,
@@ -908,7 +914,8 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
                 .map(crate::reserve::run_title);
         }
         let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        let at =
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + (from_s + k) as u64);
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples,
             at,
@@ -1259,6 +1266,412 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
     let left = cycle.visits[0].to_s.expect("the visit left ends");
     assert!(left < r.last_beat_s, "it ends at the turn's start, {left}");
     assert_eq!(cycle.stopped_in, None);
+}
+
+/// The files of `from` as a crash leaves them, in the new folder `to`,
+/// opened as a take.
+fn opened_after_a_crash(from: &Path, to: &Path) -> TimegrapherApp {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        if e.file_type().unwrap().is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(to);
+    let began = Instant::now();
+    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app
+}
+
+/// A crash part way through a Cycle leaves each position's sound under
+/// that position (#3483), in the take recording into its watch and in the
+/// sound kept beside it: the visits so far, the run at least as long as
+/// heard, never all of it under the first position.
+#[test]
+fn a_crash_during_a_cycle_leaves_each_visit_under_its_position() {
+    let mut b = bench("cycle-crash", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let third = |a: &TimegrapherApp| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 3 && a.heard_s() > v[2].measure_from_s + 12.0)
+    };
+    assert!(hear_until(&mut b, 120, T0, third), "DU, DD, then in CD");
+    b.app.wait_for_save();
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    for (from, name) in [(take, "in the watch"), (kept, "kept beside it")] {
+        let app = opened_after_a_crash(&from, &b.base.join(name));
+        assert_eq!(app.reserve_visits(), Some(&visits[..]), "{name}");
+        let r = (app.bench.test.reserve.as_ref())
+            .and_then(|t| t.results.as_ref())
+            .unwrap();
+        assert_eq!(r.ending, core_reserve::Ending::RecordingFailed, "{name}");
+        assert_eq!(r.position, "DU DD CD", "{name}");
+        let table = app.free_table(&egui::Context::default()).unwrap();
+        for v in &visits {
+            let p = Position::from_name(&v.position).unwrap();
+            let label = guided::position_label(p.core());
+            let row = table.rows.iter().find(|r| r.0 == label).unwrap();
+            // The visit the crash ended is read to the sound's end.
+            let whole = v.to_s.map(|to| to - v.measure_from_s);
+            assert!(
+                whole.map_or(row.1 > 5.0 && row.1 < 20.0, |s| (row.1 - s).abs() < 0.1),
+                "{name}: {label} read over {} s of {v:?}",
+                row.1
+            );
+        }
+    }
+}
+
+/// A cycled run with no watch picked, ended and waiting for where to keep
+/// it: a crash then opens it as it ended, and so does one after a save
+/// that failed (Felix 80 on #3570).
+#[test]
+fn a_crash_after_a_cycled_run_ended_opens_it_as_it_ended() {
+    let mut b = bench("cycle-crash-ended", &[]);
+    b.timings(5.0, 20.0);
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.watches_view.watch_open = None;
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    b.app.start_reserve_asked(true);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 2 && a.heard_s() > v[1].measure_from_s + 5.0)
+    };
+    assert!(hear_until(&mut b, 120, T0, second), "DU, then in DD");
+    b.app.stop_listening();
+    assert_eq!(
+        b.app.bench.test.test_keep,
+        Some(super::super::TestKeep::PowerReserve)
+    );
+    let ended = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().expect("the run");
+        let r = t.results.as_ref().expect("its results");
+        (r.ending, r.position.clone(), r.run_s, r.cycle.clone())
+    };
+    let results = ended(&b.app);
+    assert_eq!((results.0, results.1.as_str()), (Ending::ByHand, "DU DD"));
+    let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let kept = kept.to_path_buf();
+    let app = opened_after_a_crash(&kept, &b.base.join("waiting"));
+    assert_eq!(ended(&app), results);
+    // A save that fails leaves them there too.
+    let no_folder = b.base.join("a file");
+    std::fs::write(&no_folder, "").unwrap();
+    b.app.save_into(&no_folder);
+    b.app.wait_for_save();
+    let said = b.app.message.as_ref().map(|m| m.0.clone());
+    assert!(said.unwrap().starts_with("Saving the recording failed"));
+    let app = opened_after_a_crash(&kept, &b.base.join("save failed"));
+    assert_eq!(ended(&app), results);
+    // One that fails only as it copies has taken them away by then.
+    std::fs::remove_file(kept.join(core_reserve::FILE)).unwrap();
+    let failed = "the disk is full".to_string();
+    b.app.save_failed(Streamed::No, &no_folder, failed);
+    let app = opened_after_a_crash(&kept, &b.base.join("copy failed"));
+    assert_eq!(ended(&app), results);
+}
+
+/// A crash long into a visit loses less than the last minute of the run:
+/// the hours read so far and the time from the wind are kept with it, as
+/// they are written each minute and not only at a turn (Vernon 412 on
+/// #3570).
+#[test]
+fn a_crash_long_into_a_visit_keeps_the_run_to_the_last_minute() {
+    let mut b = bench("cycle-crash-long", &[six_for(12.0)]);
+    b.timings(5.0, 150.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 100, 0, T0);
+    assert_eq!(b.app.reserve_visits().unwrap().len(), 1, "still in DU");
+    b.app.wait_for_so_far();
+    b.app.wait_for_save();
+    let running = b.app.bench.test.reserve.as_ref().unwrap();
+    let (hours, wind_s) = (running.so_far.clone(), running.wind_s);
+    assert!(!hours.is_empty() && wind_s > 0.0, "{hours:?} {wind_s}");
+    let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let app = opened_after_a_crash(kept, &b.base.join("crashed"));
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    let r = t.results.as_ref().expect("its results");
+    assert!((60.0..101.0).contains(&r.run_s), "{}", r.run_s);
+    assert_eq!(r.hours, hours);
+    assert_eq!(r.wind_s, wind_s);
+}
+
+/// A crash while the stand turns the watch: the visit it was leaving ends
+/// where the turn began, and no position is named after it (#3483).
+#[test]
+fn a_crash_during_a_cycles_turn_ends_the_visit_it_left() {
+    let mut b = bench("cycle-crash-turning", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    b.app.wait_for_save();
+    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    let app = opened_after_a_crash(&take, &b.base.join("crashed"));
+    let [v] = app.reserve_visits().expect("a cycled run") else {
+        panic!("Dial Up alone: {:?}", app.reserve_visits());
+    };
+    let to = v.to_s.expect("the visit left ends");
+    assert!((20.0..23.0).contains(&(to - v.measure_from_s)), "{v:?}");
+    assert!(to < app.latest_s() - 5.0, "nothing named over the turn");
+    release.store(true, Ordering::Relaxed);
+}
+
+/// The Positions Test pane's This Take over a Cycle step: each position
+/// the stand turned the watch to has its own measured seconds, none all in
+/// the first, while it runs, stopped, opened again and read for Compare
+/// With; the position the stand holds is the one worked on.
+#[test]
+fn a_cycle_steps_this_take_gives_each_position_its_own_row() {
+    let mut b = bench("cycle-this-take", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let fourth = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 4);
+    let there = hear_until(&mut b, 120, T0, fourth);
+    assert!(there, "DU, DD, CD, then settling in CL");
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    // Each whole visit's measured seconds, from its record.
+    let whole: Vec<(Position, f64)> = visits[..3]
+        .iter()
+        .map(|v| {
+            let p = Position::from_name(&v.position).unwrap();
+            (p, v.to_s.unwrap() - v.measure_from_s)
+        })
+        .collect();
+    let check = |t: &guided::FreeTable, when: &str| {
+        for (p, s) in &whole {
+            let label = guided::position_label(p.core());
+            let row = t.rows.iter().find(|r| r.0 == label).unwrap();
+            assert!(
+                (row.1 - s).abs() < 0.1,
+                "{when}: {label} {} of {s} s",
+                row.1
+            );
+            assert!(
+                matches!(row.2, guided::FreeCell::Read(..)),
+                "{when}: {label} is read"
+            );
+        }
+    };
+    let ctx = egui::Context::default();
+    let live = table_read(&b.app, &ctx);
+    check(&live, "live");
+    // Crown Left settles now, counted from the stand's arrival there.
+    let held = Position::from_name(&visits[3].position).unwrap();
+    let left = visits[3].measure_from_s - b.app.heard_s();
+    assert!(left > 0.0, "settling, {left}");
+    let marks = b.app.free_marks(&live);
+    assert_eq!(marks.settling, Some((held.core(), left)));
+    b.app.note_worked_on(&ctx, None);
+    assert_eq!(crate::position_lanes::now(&ctx), Some(held.core()));
+
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    let stopped = b.app.free_table(&ctx).unwrap();
+    check(&stopped, "stopped");
+    let label = guided::position_label(held.core());
+    let cell = &stopped.rows.iter().find(|r| r.0 == label).unwrap().2;
+    assert!(
+        matches!(cell, guided::FreeCell::EndedInSettle(..)),
+        "stopped while Crown Left settled: {cell:?}"
+    );
+
+    let (mut opened, dir) = opened_again(&b);
+    let shown = opened.free_table(&ctx).unwrap();
+    check(&shown, "opened");
+
+    // Compare With reads the take's rows as its own table shows them.
+    opened.read_compare_take(dir.clone());
+    let began = std::time::Instant::now();
+    while opened.bench.test.compare_take.is_some() && began.elapsed().as_secs() < 120 {
+        opened.poll_compare_take();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let full = opened.bench.test.guided_earlier.as_ref();
+    let rows = &full
+        .unwrap_or_else(|| panic!("{:?}", opened.message))
+        .positions;
+    for (p, _) in &whole {
+        assert!(
+            rows.iter().any(|r| r.position == p.code()),
+            "compared: {} in {:?}",
+            p.code(),
+            rows.iter().map(|r| &r.position).collect::<Vec<_>>()
+        );
+    }
+
+    // Results that can't be read stop the comparison: its rows would be
+    // the first position's alone (Vernon 411 on #3467).
+    std::fs::write(dir.join(core_reserve::FILE), "{").unwrap();
+    opened.read_compare_take(dir);
+    while opened.bench.test.compare_take.is_some() && began.elapsed().as_secs() < 240 {
+        opened.poll_compare_take();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(opened.bench.test.guided_earlier.is_none(), "no rows");
+    let said = opened.message.as_ref().map(|m| m.0.as_str()).unwrap_or("");
+    let why = "This take's Power Reserve results can't be read: ";
+    assert!(said.contains(why), "{said}");
+}
+
+/// The Positions Test pane's This Take, once read in the background.
+fn table_read(app: &TimegrapherApp, ctx: &egui::Context) -> guided::FreeTable {
+    let began = std::time::Instant::now();
+    loop {
+        let t = app.free_table(ctx);
+        if let Some(t) = t.filter(|_| app.bench.results.free_job.borrow().is_none()) {
+            return t;
+        }
+        assert!(began.elapsed().as_secs() < 60, "never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The plan's first step's take opened again in a new window, and its
+/// folder.
+fn opened_again(b: &Bench) -> (TimegrapherApp, PathBuf) {
+    let take = b.run().steps[0].take.clone().unwrap();
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.start_batch(&dir);
+    let began = std::time::Instant::now();
+    while opened.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        opened.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    (opened, dir)
+}
+
+/// Vernon 405 on #3467: what the E-STOP holds of a Cycle step adds
+/// nothing to the row the stand holds, while held, stopped still held, and
+/// opened again.
+#[test]
+fn a_cycle_steps_row_stands_still_while_the_e_stop_holds_it() {
+    let mut b = bench("cycle-held-row", &[run_down_only()]);
+    b.timings(5.0, 60.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 25, 0, T0);
+    e_stop_at(&mut b, T0 + 25.0);
+    let pressed = b.app.bench.test.e_stop_from.expect("held");
+    let before = pressed - b.app.reserve_visits().unwrap()[0].measure_from_s;
+    assert!(before > 15.0, "{before}");
+    hear_run_on(&mut b, 25, 12, 0, T0 + 25.0);
+    assert!(b.app.heard_s() > pressed + 10.0, "heard on while held");
+    let ctx = egui::Context::default();
+    let check = |t: &guided::FreeTable, when: &str| {
+        let label = guided::position_label(CorePosition::CH);
+        let row = t.rows.iter().find(|r| r.0 == label).unwrap();
+        assert!(
+            (row.1 - before).abs() < 0.1,
+            "{when}: {} of {before} s",
+            row.1
+        );
+    };
+    check(&table_read(&b.app, &ctx), "held");
+    // Nor does it count a Settle, over more than one Settle's length.
+    for k in 0..8 {
+        hear_run_on(&mut b, 37 + k, 1, 0, T0 + (37 + k) as f64);
+        let t = table_read(&b.app, &ctx);
+        check(&t, "still held");
+        assert_eq!(b.app.free_marks(&t).settling, None, "{k} s on");
+    }
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    check(&table_read(&b.app, &ctx), "stopped");
+    let (opened, _) = opened_again(&b);
+    check(&table_read(&opened, &ctx), "opened");
+    let kept = opened.reserve_visits().unwrap();
+    assert_eq!(kept.last().unwrap().to_s, Some(pressed), "{kept:?}");
+}
+
+/// Walter 294 on #3467: pressed while a visit settles, the row the stand
+/// holds keeps the Settle the press left, not counting until All Clear.
+#[test]
+fn a_cycle_steps_row_held_settling_keeps_its_count() {
+    let mut b = bench("cycle-held-settling", &[run_down_only()]);
+    b.timings(15.0, 60.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 8, 0, T0);
+    e_stop_at(&mut b, T0 + 8.0);
+    let pressed = b.app.bench.test.e_stop_from.expect("held");
+    let left = b.app.reserve_visits().unwrap()[0].measure_from_s - pressed;
+    assert!(left > 2.0, "{left}");
+    let ctx = egui::Context::default();
+    for k in 0..20 {
+        hear_run_on(&mut b, 8 + k, 1, 0, T0 + (8 + k) as f64);
+        let marks = b.app.free_marks(&table_read(&b.app, &ctx));
+        assert_eq!(marks.settling, Some((CorePosition::CH, left)), "{k} s on");
+    }
+}
+
+/// Vernon 411 on #3467: a later position's Settle just over, its row keeps
+/// saying the last second until a table read after it comes, never "Not
+/// marked".
+#[test]
+fn a_cycle_steps_row_says_its_settles_last_second_until_the_next_read() {
+    let mut b = bench("cycle-last-second", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "turned to DD");
+    let settled = b.app.reserve_visits().unwrap()[1].measure_from_s;
+    assert!(b.app.heard_s() < settled, "settling");
+    let shown = table_read(&b.app, &egui::Context::default());
+    while b.app.heard_s() <= settled {
+        let heard = b.app.heard_s() as usize;
+        hear_run_on(&mut b, heard, 1, 0, T0 + heard as f64);
+    }
+    let marks = b.app.free_marks(&shown);
+    assert_eq!(marks.settling, Some((CorePosition::CB, 1.0)));
+}
+
+/// A turn under way isn't read as the position it left: that position's
+/// seconds end where the turn began.
+#[test]
+fn a_cycles_turn_under_way_adds_nothing_to_the_position_it_left() {
+    let mut b = bench("cycle-turning", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    let read = b.app.reserve_stretches().unwrap();
+    let [(p, from, to)] = read[..] else {
+        panic!("Dial Up alone: {read:?}");
+    };
+    assert_eq!(p, CorePosition::CH);
+    assert!((20.0..22.0).contains(&(to - from)), "{from} to {to}");
+    release.store(true, Ordering::Relaxed);
 }
 
 /// A plan's Run Down cycling the Positions Test's List, My List picked
@@ -1613,7 +2026,7 @@ fn a_watch_stopping_in_a_cycle_for_hours_ends_the_plan_at_its_last_beat() {
     assert!(!b.app.plan_running_at(end), "the plan is done");
     let run = b.run();
     assert!(run.steps[0].watch_stopped);
-    let row = |i| plan::words::row_state(plan::row_state(run, i, end).unwrap());
+    let row = |i| plan::words::row_state(plan::row_state(run, i, end, 6).unwrap());
     assert_eq!(row(0), "Stopped at 3.0 h, before its 12 h were up");
     assert_eq!(row(1), "Never starts: the plan ends when the watch stops");
 }
@@ -2524,7 +2937,7 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     b.until(cleared, "listening in CL", |a| a.running());
     assert_eq!(b.run().began_unix(0), Some(cleared));
     assert_eq!(
-        plan::row_state(b.run(), 0, cleared),
+        plan::row_state(b.run(), 0, cleared, 6),
         Some(plan::RowState::Now {
             elapsed_s: 0.0,
             length_s: Some(H)
@@ -2538,3 +2951,447 @@ fn a_plan_started_while_held_begins_at_all_clear() {
 
 #[path = "reserve_rounds_tests.rs"]
 mod reserve_rounds_tests;
+
+/// How the reason starts where the step's input went part way.
+const INPUT_WENT: &str = "The plan stopped\nInput stopped. ";
+
+/// Frames at `now` until the plan stops, its first step's take kept.
+/// Nothing after that step begins, then or an hour on; gives what the
+/// status bar says, which the pane keeps showing (#3421).
+fn stopped_after_first(b: &mut Bench, now: f64) -> String {
+    b.until_within(now, "the plan stopped", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert!(b.run().steps[0].take.is_some(), "its take kept");
+    assert_eq!(b.kept_take(0).step, 1);
+    b.app.plan_tick_at(now + H);
+    assert!(!b.app.plan_running_at(now + H));
+    assert_eq!(b.run().steps[1].began, None, "nothing starts after it");
+    let said = b.app.message.as_ref().map(|m| m.0.clone()).unwrap();
+    let r = b.app.bench.test.plan_run.as_ref().unwrap();
+    assert_eq!(r.stopped_why(), Some(said.as_str()));
+    said
+}
+
+/// The microphone unplugged part way through a Cycle ends the run, not
+/// the step: the plan stops with the input's reason, its take kept, and
+/// the next step never starts, even with the Cycle's time up by then
+/// (#3421).
+#[test]
+fn an_input_lost_part_way_through_a_cycle_stops_the_plan() {
+    for (tag, on) in [("lost-early", 71.0), ("lost-due", H)] {
+        let mut b = bench(tag, &[six_for(1.0)]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 70, 0, T0);
+        let input = b.input.as_ref().unwrap();
+        input
+            .send(Event::Error("microphone unplugged".into()))
+            .unwrap();
+        b.app.poll();
+        let said = stopped_after_first(&mut b, T0 + on);
+        assert!(said.starts_with(INPUT_WENT), "{said}");
+        assert!(said.contains("microphone unplugged"), "{said}");
+        assert_eq!(run_down_results(&b, 0).ending, Ending::InputFailed);
+    }
+}
+
+/// The disk full part way through a Cycle: the plan stops with the
+/// recording's reason (#3421).
+#[test]
+fn a_recording_that_fails_part_way_through_a_cycle_stops_the_plan() {
+    let mut b = bench("disk-full", &[six_for(1.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 70, 0, T0);
+    b.app.recording_failed("no space left on device".into());
+    b.until_within(T0 + 71.0, "the plan stopped", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    b.app.plan_tick_at(T0 + 2.0 * H);
+    assert_eq!(b.run().steps[1].began, None, "nothing starts after it");
+    let said = b.app.message.as_ref().map(|m| m.0.clone()).unwrap();
+    assert!(
+        said.starts_with("The plan stopped\n") && said.contains("no space left on device"),
+        "{said}"
+    );
+}
+
+/// A Cycle for longer than a Power Reserve Test lasts ends at the test's
+/// time limit with its Until not met: the plan stops saying so (#3421).
+#[test]
+fn a_cycle_past_the_time_limit_stops_the_plan() {
+    let mut b = bench("past-limit", &[six_for(100.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    // The run began the limit ago: its next read ends it.
+    let t = b.app.bench.test.reserve.as_mut().unwrap();
+    t.began_s -= core_reserve::LIMIT_S;
+    hear_until(&mut b, 10, T0 + 80.0 * H, |a| !a.reserve_running());
+    assert_eq!(
+        stopped_after_first(&mut b, T0 + 80.0 * H),
+        "The plan stopped\nReached the 80 h limit while the watch still ran."
+    );
+}
+
+/// A Cycle for exactly as long as a Power Reserve Test lasts: the time
+/// limit ends the run as its Until is met, so the step is done and the
+/// next one begins (Vernon 405 on #3469).
+#[test]
+fn a_cycle_whose_until_is_met_at_the_time_limit_goes_on() {
+    let mut b = bench("met-at-limit", &[six_for(80.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    let t = b.app.bench.test.reserve.as_mut().unwrap();
+    t.began_s -= core_reserve::LIMIT_S;
+    // The run ends by its own limit before the plan next looks.
+    b.app.bench.test.reserve_read_s = 0.0;
+    b.app.reserve_follow();
+    let ending = |b: &Bench| b.app.bench.test.reserve.as_ref().and_then(|t| t.ending);
+    assert_eq!(ending(&b), Some(Ending::Limit));
+    let now = T0 + 80.0 * H;
+    b.until_within(now, "the next step began", 60, |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
+            .began
+            .is_some()
+    });
+    assert!(b.run().steps[0].take.is_some(), "its take kept");
+    assert!(b.app.plan_running_at(now));
+}
+
+/// The microphone unplugged part way through a Positions Test: the plan
+/// stops as for a Cycle, naming the input, not the stand (#3421).
+#[test]
+fn an_input_lost_part_way_through_a_test_stops_the_plan() {
+    let mut b = bench("lost-test", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    assert!(!hear_until(&mut b, 5, T0, |a| !a.guided_running()));
+    let input = b.input.as_ref().unwrap();
+    input
+        .send(Event::Error("microphone unplugged".into()))
+        .unwrap();
+    b.app.poll();
+    let said = stopped_after_first(&mut b, T0 + 6.0);
+    assert!(said.starts_with(INPUT_WENT), "{said}");
+    assert!(said.contains("microphone unplugged"), "{said}");
+}
+
+/// A plan of a Cycle at the current position until the verticals are at
+/// or under `deg`, then a Positions Test.
+fn current_until(deg: f64) -> Plan {
+    Plan {
+        name: format!("Here Until {deg}"),
+        steps: vec![
+            Step::cycle(
+                RunDownPositions::Current,
+                plan::Until::VerticalsAtOrUnder { deg },
+            )
+            .timed(5.0, 20.0),
+            Step::positions_test(Wind::FullWind),
+        ],
+    }
+}
+
+/// A Cycle at the current position, in a vertical, counts each stretch
+/// there as a visit, as one at a named position does: it ends once its
+/// last three are at or under its line and the next step starts; above
+/// the line it goes on. No stand turns the watch for it (#3423).
+#[test]
+fn a_cycle_at_the_current_position_meets_its_until() {
+    let ended = |a: &TimegrapherApp| !a.reserve_running();
+    let mut b = bench("current-met", &[current_until(300.0)]);
+    b.app.set_position(Position::CrownLeft);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(
+        !hear_until(&mut b, 62, T0, ended),
+        "ended before three whole visits"
+    );
+    assert!(hear_until(&mut b, 60, T0 + 62.0, ended), "never ended");
+    assert!(b.turns().is_empty(), "{:?}", b.turns());
+    b.until_within(T0 + 130.0, "the next step began", 120, |a| {
+        a.guided_running()
+    });
+    assert_eq!(b.app.plan_step(), Some(1));
+    assert_eq!(
+        run_down_results(&b, 0).cycle,
+        None,
+        "one position, as today"
+    );
+
+    let mut b = bench("current-not-met", &[current_until(200.0)]);
+    b.app.set_position(Position::CrownLeft);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(!hear_until(&mut b, 130, T0, ended), "280° is over 200°");
+}
+
+/// A Cycle until the watch stops reads no visit, at the current position
+/// or through several: its Until needs none and no step follows it. The
+/// same Cycle for a time reads them (Norm 263 on #3469).
+#[test]
+fn a_cycle_until_it_stops_reads_no_visits() {
+    let heard = |tag: &str, positions: RunDownPositions, until: plan::Until| {
+        let plan = Plan {
+            name: tag.into(),
+            steps: vec![Step::cycle(positions, until).timed(5.0, 20.0)],
+        };
+        let mut b = bench(tag, &[plan]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 60, 0, T0);
+        let r = b.app.bench.test.plan_run.as_ref().unwrap();
+        r.live_reads.as_ref().map_or(0, |(_, reads)| reads.len())
+    };
+    let two = || RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]);
+    let here = || RunDownPositions::Current;
+    assert_eq!(heard("stops-here", here(), plan::Until::Stops), 0);
+    assert_eq!(heard("stops-two", two(), plan::Until::Stops), 0);
+    assert!(heard("for-here", here(), plan::Until::ForH { h: 1.0 }) > 0);
+    assert!(heard("for-two", two(), plan::Until::ForH { h: 1.0 }) > 0);
+}
+
+/// A Full Wind Positions Test then a 24 Hours After one, the first ended
+/// and the plan waiting for the second's time.
+fn waiting_a_day(tag: &str) -> Bench {
+    let plan = Plan {
+        name: "Two Halves".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    let mut b = bench(tag, &[plan]);
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 600.0);
+    let take = b.run().steps[0].take.clone().unwrap();
+    std::fs::write(
+        b.watch_dir
+            .join(library::TAKES)
+            .join(take)
+            .join(guided::RESULTS_FILE),
+        full_wind(T0).to_json(),
+    )
+    .unwrap();
+    assert!(b.app.plan_running() && !b.app.running(), "waiting");
+    b
+}
+
+/// The listening thread's turns alone at `now`, as while the window is
+/// minimised or covered and never draws.
+fn no_frames_at(b: &mut Bench, now: f64) {
+    CLOCK.with(|c| c.set(Some(now)));
+    for _ in 0..5 {
+        b.app.pump_bench(0);
+    }
+}
+
+/// A step whose time comes while the window isn't drawn starts all the
+/// same, from the listening thread, and not before; with its stand held
+/// it waits for All Clear (#3424).
+#[test]
+fn a_due_step_starts_with_the_window_not_drawing() {
+    let mut b = waiting_a_day("no-frames");
+    no_frames_at(&mut b, T0 + 24.0 * H - 1.0);
+    assert_eq!(b.run().steps[1].began, None, "a second early");
+    no_frames_at(&mut b, T0 + 24.0 * H);
+    assert_eq!(b.run().began_unix(1), Some(T0 + 24.0 * H));
+    // Its test moves on with the sound from there too.
+    b.until(T0 + 24.0 * H, "the test began", |a| a.guided_running());
+    assert!(b.app.bench.test.guided_unused.is_empty());
+    for _ in 0..3 {
+        b.app.pump_bench(0);
+        assert!(!hear_until(&mut b, 2, T0 + 24.0 * H, |_| false));
+    }
+    b.app.pump_bench(0);
+    assert!(
+        !b.app.bench.test.guided_unused.is_empty(),
+        "its settle under way"
+    );
+
+    let mut b = waiting_a_day("no-frames-held");
+    e_stop_at(&mut b, T0 + 20.0 * H);
+    no_frames_at(&mut b, T0 + 25.0 * H);
+    assert_eq!(b.run().steps[1].began, None, "held: nothing starts");
+}
+
+/// While a plan waits for a step's time the app asks to stay awake, as
+/// Keep Awake says, and the window draws each second with no input;
+/// neither once the plan has stopped (#3424).
+#[test]
+fn a_waiting_plan_keeps_the_computer_awake_and_the_window_drawing() {
+    let mut b = waiting_a_day("awake");
+    CLOCK.with(|c| c.set(Some(T0 + 2.0 * H)));
+    b.until(T0 + 2.0 * H, "the work ended", |a| {
+        a.repaint_every() != Some(std::time::Duration::from_millis(100))
+    });
+    b.app.keep_awake = true;
+    assert!(b.app.any_wants_awake());
+    assert_eq!(
+        b.app.repaint_every(),
+        Some(std::time::Duration::from_secs(1))
+    );
+    b.app.keep_awake = false;
+    assert!(!b.app.any_wants_awake(), "Keep Awake off");
+    b.app.keep_awake = true;
+    b.app.stop_plan_at(T0 + 2.0 * H);
+    assert!(!b.app.any_wants_awake(), "stopped");
+    assert_eq!(b.app.repaint_every(), None);
+}
+
+/// Seconds of a watch into the plan's input, one at a time, each taken in
+/// by the listening thread's turns alone, until `done`: no frame at all.
+fn hear_no_frames(b: &mut Bench, secs: usize, done: impl Fn(&mut Bench) -> bool) -> bool {
+    let tx = b.input.clone().unwrap();
+    let cfg = SynthConfig {
+        duration_s: secs as f64,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let heard = |b: &mut Bench| b.app.with_bench(0, |a| a.heard_s()).unwrap();
+    for (k, chunk) in ticks.chunks(48_000).enumerate() {
+        if done(b) {
+            return true;
+        }
+        let block = timegrapher_core::capture::Block {
+            samples: chunk.to_vec(),
+            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64),
+        };
+        if tx.send(Event::Audio(block)).is_err() {
+            break;
+        }
+        let to = heard(b) + 0.9;
+        for _ in 0..500 {
+            b.app.pump_bench(0);
+            if heard(b) >= to || done(b) {
+                break;
+            }
+        }
+        // The stand's thread answers a turn at once.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        b.app.pump_bench(0);
+    }
+    done(b)
+}
+
+/// A plan with nothing but the listening thread's turns from its first
+/// step's start: its Positions Test turns the stand through all six
+/// positions and ends by itself, its take is kept, the next step's input
+/// opens, and its Cycle turns the stand on. Its own tab is on show, or
+/// `behind` another station's.
+fn a_plan_goes_on_with_no_frames(tag: &str, behind: bool) {
+    let plan = Plan {
+        name: "No Frames".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 1.0 }),
+        ],
+    };
+    let mut b = bench(tag, &[plan]);
+    b.timings(2.0, 10.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    if behind {
+        let other = b.app.add_station_on(None);
+        let at = b.app.add_bench(other).unwrap();
+        b.app.show_bench(at);
+    }
+    let ended = |b: &mut Bench| {
+        b.app
+            .with_bench(0, |a| !a.guided_running() && !a.running())
+            .unwrap()
+    };
+    let over = hear_no_frames(&mut b, 300, ended);
+    let state = b.app.with_bench(0, |a| {
+        let g = a.bench.test.guided.as_ref();
+        let step = g.map(|g| (g.step, g.stand_fault.clone()));
+        format!("{:.0} s heard, step {step:?}, {:?}", a.heard_s(), a.message)
+    });
+    assert!(over, "the test never ended: {state:?}");
+    let turned = b.turns();
+    assert_eq!(turned.len(), 6, "{turned:?}");
+
+    // The next step's input opens and its run begins.
+    let began = std::time::Instant::now();
+    let runs = |b: &mut Bench| b.app.with_bench(0, |a| a.reserve_running()).unwrap();
+    while !runs(&mut b) {
+        assert!(began.elapsed().as_secs() < 120, "the next step never began");
+        if b.app.with_bench(0, |a| a.opening_input()).unwrap() {
+            let (capture, tx) = quiet_input(&b.base.join("input-next"));
+            b.app.with_bench(0, |a| a.opened_with(capture));
+            b.input = Some(tx);
+        }
+        b.app.pump_bench(0);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    let on = hear_no_frames(&mut b, 60, |b| b.turns().len() >= 8);
+    assert!(on, "the Cycle never turned the stand on: {:?}", b.turns());
+    b.app.show_bench(0);
+    assert!(b.run().steps[0].take.is_some(), "its take kept");
+}
+
+/// Another station's tab is on show (#3481).
+#[test]
+fn a_plan_behind_another_tab_ends_its_steps() {
+    a_plan_goes_on_with_no_frames("behind-tab", true);
+}
+
+/// The plan's own tab is on show, and the window draws no frame at all, as
+/// with the screen locked or the window minimised (#3481).
+#[test]
+fn a_plan_goes_on_with_the_screen_locked() {
+    a_plan_goes_on_with_no_frames("locked", false);
+}
+
+/// A Cycle until hours after winding that have already passed is over as
+/// its turn comes, at several positions or at one: the stand doesn't
+/// turn, no take is made, and the next step begins (#3482).
+#[test]
+fn a_cycle_whose_hours_have_passed_makes_no_take() {
+    for (tag, positions) in [
+        ("passed-six", RunDownPositions::CycleSix),
+        ("passed-one", RunDownPositions::One("CH".into())),
+    ] {
+        let plan = Plan {
+            name: "Passed".into(),
+            steps: vec![
+                Step::positions_test(Wind::FullWind),
+                Step::cycle(positions, plan::Until::HoursAfterWind { h: 0.1 }),
+                Step::dynamic_poise(),
+            ],
+        };
+        let mut b = bench(tag, &[plan]);
+        b.app.start_plan_at(T0);
+        b.end_test(0, T0 + 600.0);
+        let before = b.turns().len();
+        b.until(T0 + 601.0, "the next step began", |a| a.guided_running());
+        assert_eq!(b.app.plan_step(), Some(2));
+        assert_eq!(b.run().steps[1].began, b.run().steps[1].ended);
+        assert!(b.run().steps[1].ended.is_some(), "over at once");
+        assert_eq!(b.run().steps[1].take, None);
+        assert_eq!(b.opened, 2, "an input opened for each test alone");
+        // Either Cycle would turn to Dial Up first; a Dynamic Poise never
+        // does.
+        let begins = turn(Position::DialUp);
+        let since = b.turns()[before..].to_vec();
+        assert!(!since.contains(&begins), "{since:?}");
+    }
+}
