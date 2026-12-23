@@ -64,5 +64,6 @@ Whether the window slows as a take grows is checked without waiting for
 the hours: the app's test `a_long_take_leaves_the_window_as_quick_as_a_short_one`
 replays 19 hours of a corpus take through one listening station, faster
 than real time, and compares the window's frames at 19 hours with those at
-one. It needs the take and is left out of the ordinary test runs. The head
+one. It fails when the middle frame has doubled or any frame timed takes
+a second. It needs the take and is left out of the ordinary test runs. The head
 of `app_long_take_tests.rs` says how to run it.

@@ -36,22 +36,18 @@ pub fn take_as_microphone(
     id: &str,
     marks_s: &[f64],
 ) -> Result<(Capture, AsMic), String> {
-    let first = paths.first().ok_or("No recordings to replay")?;
-    let info = audio::info(first).map_err(|e| e.to_string())?;
-    let fs = info.sample_rate;
-    let frames = live_read_frames(fs, None) as usize;
-    let (tx, rx) = sync_channel(queue_blocks(frames as u32, fs));
-    let stop = Arc::new(AtomicBool::new(false));
     let at = AsMic::default();
-    let (paths, marks, stop2, at2) = (paths.to_vec(), marks_s.to_vec(), stop.clone(), at.clone());
+    let (parts, marks, at2) = (paths.to_vec(), marks_s.to_vec(), at.clone());
     let last = marks.last().copied().unwrap_or(0.0);
     let from = SystemTime::now() - Duration::from_secs_f64(last.max(0.0));
-    std::thread::spawn(move || {
+    let queue = |fs| queue_blocks(live_read_frames(fs, None), fs);
+    let send = move |fs: u32, tx: &SyncSender<Event>, stop: &AtomicBool, _: &AtomicU32| {
+        let frames = live_read_frames(fs, None) as usize;
         let mut sent = 0u64;
         // The mark under way, and when its stretch at real time began.
         let mut mark = 0;
         let mut since: Option<Instant> = None;
-        for p in &paths {
+        for p in &parts {
             let r = audio::stream_while(p, frames, |b| {
                 let s = sent as f64 / fs as f64;
                 if since.is_none() && marks.get(mark).is_some_and(|m| s >= *m) {
@@ -73,7 +69,7 @@ pub fn take_as_microphone(
                     samples: b.to_vec(),
                     at: from + Duration::from_secs_f64(sent as f64 / fs as f64),
                 };
-                !stop2.load(Ordering::Relaxed) && tx.send(Event::Audio(block)).is_ok()
+                !stop.load(Ordering::Relaxed) && tx.send(Event::Audio(block)).is_ok()
             });
             if let Err(e) = r {
                 let _ = tx.send(Event::Error(format!("{}: {e}", p.display())));
@@ -81,19 +77,9 @@ pub fn take_as_microphone(
             }
         }
         let _ = tx.send(Event::End);
-    });
-    let capture = Capture {
-        rx,
-        sample_rate: fs,
-        bits: (info.bytes_per_frame.max(2) * 8).min(24) as u16,
-        label: id.to_string(),
-        device_id: Some(id.to_string()),
-        is_file: false,
-        stop,
-        speed: Arc::new(AtomicU32::new(1.0f32.to_bits())),
-        tap: Tap::new(fs),
-        #[cfg(feature = "capture")]
-        _stream: None,
     };
+    let mut capture = from_files(paths, id.to_string(), queue, send)?;
+    capture.device_id = Some(id.to_string());
+    capture.is_file = false;
     Ok((capture, at))
 }

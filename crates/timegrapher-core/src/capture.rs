@@ -367,6 +367,27 @@ pub fn replay_file(path: &Path) -> Result<Capture, String> {
 /// Replay several files one after the other as one recording, as a take
 /// saved in parts was heard: they must share a sample rate.
 pub fn replay_files(paths: &[PathBuf], label: String) -> Result<Capture, String> {
+    let parts = paths.to_vec();
+    // A file waits for room rather than dropping sound.
+    from_files(
+        paths,
+        label,
+        |_| QUEUE_BLOCKS,
+        move |fs, tx, stop, speed| {
+            replay(&parts, fs, tx, stop, speed);
+        },
+    )
+}
+
+/// The recording that `send`, on a thread of its own, reads from `paths`
+/// into a queue of `queue` blocks: it is given their sample rate, the
+/// queue, and the capture's stop and speed.
+fn from_files(
+    paths: &[PathBuf],
+    label: String,
+    queue: impl Fn(u32) -> usize,
+    send: impl FnOnce(u32, &SyncSender<Event>, &AtomicBool, &AtomicU32) + Send + 'static,
+) -> Result<Capture, String> {
     let first = paths.first().ok_or("No recordings to replay")?;
     // Each error names its file when there are several.
     let named = |p: &Path, e: String| match paths.len() {
@@ -386,14 +407,12 @@ pub fn replay_files(paths: &[PathBuf], label: String) -> Result<Capture, String>
             ));
         }
     }
-    // A file waits for room rather than dropping sound.
-    let (tx, rx) = sync_channel(QUEUE_BLOCKS);
+    let (tx, rx) = sync_channel(queue(fs));
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let speed = Arc::new(AtomicU32::new(1.0f32.to_bits()));
     let speed2 = speed.clone();
-    let paths = paths.to_vec();
-    std::thread::spawn(move || replay(&paths, fs, &tx, &stop2, &speed2));
+    std::thread::spawn(move || send(fs, &tx, &stop2, &speed2));
     Ok(Capture {
         rx,
         sample_rate: fs,

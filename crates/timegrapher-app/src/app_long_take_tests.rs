@@ -12,6 +12,9 @@
 //! sets it, and a Still strip of 30 minutes just after a change that has
 //! the take's readings worked out again.
 //!
+//! It fails too when a frame stands still for a second, when listening
+//! stops early, or when there was no watch to draw.
+//!
 //! Not run with the other tests: it needs 19 hours of audio. Fetch the
 //! take with the corpus's `scripts/fetch.py DEST ym42_DU_65h`, then
 //!
@@ -33,6 +36,19 @@ const FRAME_EVERY_BETWEEN: Duration = Duration::from_secs(1);
 /// How many times as long as an hour in the middle frame may take: the
 /// same machine draws both, so its speed doesn't count.
 const MOST_TIMES: f64 = 2.0;
+/// The longest any timed frame may take, milliseconds: a window that
+/// stands still a second is stuck, on any machine.
+const LONGEST_MS: f64 = 1000.0;
+
+/// Where the take is recorded, gigabytes of it: removed as the test ends,
+/// failed or not.
+struct Recorded(PathBuf);
+
+impl Drop for Recorded {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// The app listening to `capture`, recording it under `base`.
 fn listening(base: &Path, capture: Capture) -> TimegrapherApp {
@@ -57,6 +73,23 @@ fn heard_s(shell: &crate::pump::Shell) -> f64 {
         .live
         .as_ref()
         .map_or(0.0, |l| l.duration_s())
+}
+
+/// Whether there was a watch to draw: its beats read to the end of the
+/// sound, and readings of them along the strip.
+fn assert_watch_drawn(app: &mut TimegrapherApp) {
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let end = live.duration_s();
+    let beats = live.beats().iter().rev();
+    let newest = beats.take_while(|b| b.time > end - 10.0).count();
+    assert!(
+        newest >= 60,
+        "{newest} beats in the last 10 s of {end:.0} s"
+    );
+    let (from, average) = (end - 1800.0, app.bench.take.average_s);
+    let (readings, _) = app.strip_trend(from, end, average);
+    let rates = readings.iter().filter_map(|p| p.rate_s_per_day).count();
+    assert!(rates >= 100, "{rates} rates along the strip at {end:.0} s");
 }
 
 /// One frame of a 2560 by 1440 window, the pointer moving over it: how
@@ -86,6 +119,11 @@ fn frames_until(
 ) -> Vec<f64> {
     let mut took = Vec::new();
     while !done(shell) {
+        assert!(
+            shell.app().running(),
+            "listening stopped after {:.0} s of sound",
+            heard_s(shell)
+        );
         let t = frame(shell, ctx, took.len());
         took.push(t.as_secs_f64() * 1000.0);
         std::thread::sleep(every.saturating_sub(t));
@@ -107,11 +145,12 @@ fn a_long_take_leaves_the_window_as_quick_as_a_short_one() {
     parts.sort();
     let base = std::env::temp_dir().join(format!("otg-long-take-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
+    let base = Recorded(base);
     let marks_s = MARKS_H.map(|h| h * 3600.0);
     let (capture, mic) = capture::take_as_microphone(&parts, TAKE, &marks_s).unwrap();
-    let mut shell = crate::pump::Shell::new(listening(&base, capture));
+    let mut shell = crate::pump::Shell::new(listening(&base.0, capture));
     let ctx = super::tests::themed();
-    let middle = marks_s.map(|mark| {
+    let timed = marks_s.map(|mark| {
         let began = Instant::now();
         frames_until(&mut shell, &ctx, FRAME_EVERY_BETWEEN, |s| heard_s(s) >= mark);
         let there_s = began.elapsed().as_secs_f64();
@@ -120,8 +159,8 @@ fn a_long_take_leaves_the_window_as_quick_as_a_short_one() {
             let lift = app.bench.take.lift_deg;
             app.set_lift(lift + 1.0);
         }
-        let timed = Instant::now();
-        let ms = frames_until(&mut shell, &ctx, FRAME_EVERY, |_| timed.elapsed().as_secs() >= TIMED_S);
+        let since = Instant::now();
+        let ms = frames_until(&mut shell, &ctx, FRAME_EVERY, |_| since.elapsed().as_secs() >= TIMED_S);
         let at = |share: usize| ms[(ms.len() - 1) * share / 100];
         eprintln!(
             "{:.0} h (there in {there_s:.0} s): {} frames, middle {:.0} ms, 95% {:.0} ms, longest {:.0} ms",
@@ -131,13 +170,17 @@ fn a_long_take_leaves_the_window_as_quick_as_a_short_one() {
             at(95),
             at(100),
         );
+        assert_watch_drawn(&mut shell.app());
         mic.go_on();
-        at(50)
+        (at(50), at(100))
     });
-    drop(shell);
-    let _ = std::fs::remove_dir_all(&base);
+    let [(soon, soon_most), (late, late_most)] = timed;
     assert!(
-        middle[1] < MOST_TIMES * middle[0],
-        "the middle frame, ms, at {MARKS_H:?} h: {middle:.0?}"
+        late < MOST_TIMES * soon,
+        "the middle frame, ms, at {MARKS_H:?} h: {soon:.0}, {late:.0}"
+    );
+    assert!(
+        soon_most.max(late_most) < LONGEST_MS,
+        "the longest frame, ms, at {MARKS_H:?} h: {soon_most:.0}, {late_most:.0}"
     );
 }
