@@ -226,6 +226,34 @@ fn the_middle_weighs_each_visit_by_its_measured_seconds() {
     assert_eq!(r.positions[0].run.from_wind_h, None);
 }
 
+/// A pause in listening inside a visit moves the middle by the whole pause
+/// for what was measured after it, and by none for what came before
+/// (Norm 263 on #3592).
+#[test]
+fn a_pause_counts_where_it_fell_in_the_middle() {
+    let v = visits(&[Position::CH, Position::CB], 240.0);
+    let middle = |audio_s: f64| {
+        let mut o = opened(made(&v, 240.0), Vec::new());
+        let gap_s = 3600.0;
+        o.breaks = vec![crate::breaks::Break { audio_s, gap_s }];
+        let r = read_cycled(
+            o,
+            &entry(None),
+            &run(v.clone(), &made(&v, 240.0)),
+            &settings(),
+        );
+        r.positions[0].run.middle_h.unwrap() * 3600.0
+    };
+    // Dial Up is measured 20 to 80 s and 186 to 240 s; the pause is 2 s
+    // from one end of its first visit, then of the other.
+    let none = (60.0 * 50.0 + 54.0 * 213.0) / 114.0 - 0.05;
+    for (at, after) in [(22.0, 58.0 + 54.0), (78.0, 2.0 + 54.0)] {
+        let want = none + 3600.0 * after / 114.0;
+        let mid = middle(at);
+        assert!((mid - want).abs() < 5.0, "at {at} s: {mid} for {want}");
+    }
+}
+
 /// The seconds the E-STOP held and the settle after All Clear are in no
 /// reading (test 4).
 #[test]
@@ -353,11 +381,11 @@ fn only_one_whole_entry_of_a_cycle_is_read_apart() {
     assert!(!split(&one), "no visits");
     keep(Some(cycled));
     assert!(split(&one));
-    let bare = RecordingEntry {
+    let bare = || RecordingEntry {
         settle_s: None,
         ..entry(None)
     };
-    assert!(split(&of(vec![bare])));
+    assert!(split(&of(vec![bare()])));
     assert!(!split(&of(vec![entry(None), entry(None)])), "several");
     let with = |change: fn(&mut RecordingEntry)| {
         let mut e = entry(None);
@@ -373,6 +401,17 @@ fn only_one_whole_entry_of_a_cycle_is_read_apart() {
     ] {
         assert!(!split(&m), "{:?}", m.recordings[0]);
     }
+    // Times at the top of the session file are its entry's, unless the
+    // entry gives its own.
+    let top = |settle_s, measure_s, e: RecordingEntry| Manifest {
+        settle_s,
+        measure_s,
+        ..of(vec![e])
+    };
+    assert!(!split(&top(None, Some(60.0), entry(None))));
+    assert!(!split(&top(Some(12.0), None, bare())));
+    assert!(split(&top(Some(0.0), None, bare())));
+    assert!(split(&top(Some(12.0), None, entry(None))));
     fs::write(dir.join(power_reserve::FILE), "bad").unwrap();
     assert!(cycled_run(&dir, &one).is_err(), "unreadable is said");
     fs::remove_dir_all(&dir).unwrap();

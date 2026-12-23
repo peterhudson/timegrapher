@@ -81,15 +81,17 @@ pub struct CycledRead {
 /// The run of the take in `base` whose positions `session` reads apart:
 /// where its session file `m` has one entry that reads the whole take, and
 /// its `power-reserve.json` keeps the visits of a cycle. Several entries,
-/// or one with times of its own, are read as they are written. The app
-/// writes that one entry with `settle_s = 0`, which skips nothing.
+/// or one with times of its own or the session file's ([`entry_times`]),
+/// are read as they are written. The app writes that one entry with
+/// `settle_s = 0`, which skips nothing.
 pub fn cycled_run(base: &Path, m: &Manifest) -> Result<Option<Results>, String> {
     let [e] = &m.recordings[..] else {
         return Ok(None);
     };
+    let (settle_s, measure_s) = entry_times(e, m);
     let whole = names_whole_folder(&e.file)
-        && (e.start_s, e.end_s, e.measure_s) == (None, None, None)
-        && e.settle_s.is_none_or(|s| s == 0.0);
+        && (e.start_s, e.end_s, measure_s) == (None, None, None)
+        && settle_s.is_none_or(|s| s == 0.0);
     if !whole {
         return Ok(None);
     }
@@ -220,8 +222,15 @@ fn run_read(run: &Results, own: &[&Visit], from_wind_h: Option<f64>, o: &OpenedE
             .flat_map(|&(a, b)| analysis_take::clear_of(&o.masked, a.max(run.first_beat_s), b));
         let before = read_s;
         for (a, b) in clear {
-            read_s += b - a;
-            sum += (b - a) * (0.5 * (hours(a) + hours(b)) - from_h);
+            // Cut where listening paused: nothing was measured in the pause,
+            // so it counts wherever it fell, not half on each side.
+            let mut at = a;
+            let inside = o.breaks.iter().map(|k| k.audio_s);
+            for to in inside.filter(|&t| a < t && t < b).chain([b]) {
+                read_s += to - at;
+                sum += (to - at) * (hours(0.5 * (at + to)) - from_h);
+                at = to;
+            }
         }
         visits += usize::from(read_s > before);
     }

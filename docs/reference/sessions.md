@@ -434,7 +434,8 @@ turn, as the app's This Take table does, and gives one reading for each.
 
 A session file that lists several entries for such a take, or gives its
 one entry a `start_s`, `end_s`, `measure_s` or a `settle_s` above 0, is
-read as it is written.
+read as it is written. A `measure_s` or `settle_s` at the top of the file
+counts as the entry's where the entry gives none.
 
 ## A take kept as its analysis alone
 
