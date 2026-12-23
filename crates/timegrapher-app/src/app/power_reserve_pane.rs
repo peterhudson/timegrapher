@@ -292,7 +292,7 @@ impl TimegrapherApp {
     /// The test itself, once its session is listening: in the position the
     /// card has now, which it then holds.
     pub(super) fn begin_reserve(&mut self) {
-        self.test_places();
+        self.test_places(false);
         // A Power Reserve Test begins at full wind.
         self.started_from_full_wind(true);
         let wind_h = self.take_wind_h();

@@ -49,6 +49,10 @@ impl Heard {
     /// `seconds` of a watch ticking, and a frame after.
     pub(in crate::app) fn hears(&mut self, seconds: f64) {
         self.sent(seconds);
+        self.takes_in();
+    }
+
+    fn takes_in(&mut self) {
         while self.app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
         // The figures are read in the background, which sound sent faster
         // than it is heard outruns.
@@ -64,7 +68,17 @@ impl Heard {
             duration_s: seconds,
             ..Default::default()
         };
-        for samples in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(960) {
+        self.sent_sound(&generate(&cfg, |_| 280.0, |_| 0.0).samples);
+    }
+
+    /// [`Self::hears`] with a sound of the test's own.
+    pub(in crate::app) fn hears_sound(&mut self, sound: &[f32]) {
+        self.sent_sound(sound);
+        self.takes_in();
+    }
+
+    fn sent_sound(&mut self, sound: &[f32]) {
+        for samples in sound.chunks(960) {
             let at = std::time::UNIX_EPOCH
                 + std::time::Duration::from_micros(3_000_000 + self.blocks * 20_000);
             self.blocks += 1;

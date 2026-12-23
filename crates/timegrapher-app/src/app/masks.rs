@@ -370,6 +370,7 @@ impl TimegrapherApp {
         let mut by_hand = self.bench.take.masked.clone();
         by_hand.extend(self.bench.test.e_stop_from.map(|from| (from, f64::MAX)));
         by_hand.extend(self.not_known_open().map(|from| (from, f64::MAX)));
+        by_hand.extend(self.test_turning().map(|from| (from, f64::MAX)));
         engine_masks(
             &by_hand,
             &self.bench.session,

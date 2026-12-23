@@ -724,10 +724,11 @@ impl TimegrapherApp {
     /// Whether the cards look back, on a stopped take or the strip moved
     /// back, at a masked moment: they say Masked, not a settle counted
     /// or a wait inside it (Walter 260 on #3302, Walter 272 on #3329).
-    /// Live, still held, at the newest moment, the settle counts on.
+    /// Live, still held, at the newest moment, the settle counts on. So too
+    /// while a test's stand turns: its settle starts at the arrival (#3749).
     fn masked_looked_back(&self) -> bool {
         let looked_back = !self.running() || self.bench.panes_view.strip_end.is_some();
-        looked_back && self.cards_masked()
+        (looked_back || self.test_turning().is_some()) && self.cards_masked()
     }
 
     /// Whether the moment the cards show is masked: the strip's newest

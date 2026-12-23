@@ -545,6 +545,10 @@ pub struct Test {
     /// (#3030, S9b): the test waits, in [`Phase::Moving`]. The app's to
     /// set and clear.
     pub stand_moving: bool,
+    /// When the stand's turn under way was asked for, seconds of the
+    /// session's sound: nothing heard from then to its arrival is read
+    /// (#3749). The app's to set and clear.
+    pub turning_from: Option<f64>,
     /// While [`Self::stand_moving`], the stand waits for the person to
     /// say it matches its drawing, and nothing moves yet (plan #3198
     /// step 3). The app's to set and clear.
@@ -632,6 +636,7 @@ impl Test {
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
+            turning_from: None,
             stand_checking: false,
             stand_arrived: false,
             stand_fault: None,

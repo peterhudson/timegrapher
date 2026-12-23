@@ -22,6 +22,8 @@ pub(super) struct NotKnown {
     pub(super) to: f64,
     /// Still so: no pick's turn has arrived since.
     pub(super) open: bool,
+    /// A test's first turn ends it: its files name the first stop already.
+    pub(super) named: bool,
 }
 
 impl TimegrapherApp {
@@ -155,6 +157,7 @@ impl TimegrapherApp {
             from,
             to: from,
             open: true,
+            named: false,
         });
         // Its own file says so at once, for a take a crash cuts off.
         let at = self.bench.session.audio_of(from);
@@ -174,7 +177,7 @@ impl TimegrapherApp {
     /// Whether the take on show has been in no position anybody knows, so
     /// it names none.
     pub(super) fn never_placed(&self) -> bool {
-        self.not_known_open() == Some(0.0)
+        (self.bench.take.not_known).is_some_and(|n| n.open && n.from == 0.0 && !n.named)
     }
 
     /// The take's position as its files name it: none while never placed.
@@ -256,11 +259,14 @@ impl TimegrapherApp {
     }
 
     /// A test begins on the take just started: it says where the watch is
-    /// from here, turned there by the stand.
-    pub(super) fn test_places(&mut self) {
-        if self.bench.take.not_known.take().is_none() {
+    /// from here. With `stand`, which turns it there, nothing heard is read
+    /// until it arrives ([`Self::now_known`], Norm 262 on #3749).
+    pub(super) fn test_places(&mut self, stand: bool) {
+        let Some(mut n) = self.bench.take.not_known.take() else {
             return;
-        }
+        };
+        n.named = true;
+        self.bench.take.not_known = Some(n).filter(|_| stand);
         self.bench.test.not_known = false;
         self.bench.session.set_unplaced(false);
         self.mask_engine();
