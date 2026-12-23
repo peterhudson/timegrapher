@@ -963,7 +963,7 @@ fn back_in_full_wind_the_switch_shows_the_list_the_next_test_runs() {
 
 /// On a compact card (112 points at 800 and 1000 wide) every position's
 /// name is whole inside the card, box and all, in all four Position Names
-/// (#3461).
+/// (#3461), and so is "Not known" after each.
 #[test]
 fn every_position_fits_the_compact_position_card() {
     let ctx = egui::Context::default();
@@ -972,10 +972,18 @@ fn every_position_fits_the_compact_position_card() {
     app.bench.test.ten_positions = true;
     for names in position::Names::ALL {
         app.position_names = names;
-        for p in Position::TEN {
+        // Not known, after each: its words, not the last position's.
+        for (p, unplaced) in Position::TEN
+            .into_iter()
+            .flat_map(|p| [(p, false), (p, true)])
+        {
             app.bench.take.position = p;
+            app.bench.session.set_unplaced(unplaced);
             let (out, card) = position_card_out(&mut app, &ctx, POSITION_COMPACT_W, true);
-            let name = p.name_in(names);
+            let name = match unplaced {
+                true => "Not known",
+                false => p.name_in(names),
+            };
             let words = (out.shapes.iter())
                 .find_map(|c| match &c.shape {
                     egui::Shape::Text(t) if t.galley.text() == name && !t.galley.elided => {
@@ -996,6 +1004,8 @@ fn every_position_fits_the_compact_position_card() {
             assert!(left >= 6.0 && right >= 6.0, "{name}: {left} {right}");
             assert!((left - right).abs() < 1.0, "{name}: {left} {right}");
             assert!(words.left() - field.left() >= 3.5, "{name} has room");
+            let off = words.center().x - field.center().x;
+            assert!(off.abs() < 1.0, "{name} is centred: {off}");
         }
     }
 }

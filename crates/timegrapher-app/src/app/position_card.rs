@@ -380,18 +380,14 @@ impl TimegrapherApp {
         let cursor = self.bench.test.cursor;
         let shown = cursor.map_or(here, |c| c.at);
         let names = self.position_names;
-        let label = shown.name_in(names);
         let not_known = self.names_no_position();
-        let text = match cursor {
-            Some(_) => RichText::new(label).color(pal.accent),
-            None if not_known => {
-                let t = RichText::new(position_not_known::PICKER).color(pal.text_secondary);
-                match compact {
-                    // So the menu stays inside the card.
-                    true => t.small(),
-                    false => t,
-                }
-            }
+        let (label, color) = match cursor {
+            Some(_) => (shown.name_in(names), Some(pal.accent)),
+            None if not_known => (position_not_known::PICKER, Some(pal.text_secondary)),
+            None => (shown.name_in(names), None),
+        };
+        let text = match color {
+            Some(c) => RichText::new(label).color(c),
             None => RichText::new(label),
         };
         let hint = if editable && not_known {
