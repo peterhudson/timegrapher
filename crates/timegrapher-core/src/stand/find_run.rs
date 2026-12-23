@@ -29,7 +29,9 @@
 //! is it a fault.
 
 use std::ops::Range;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::find::{find, Doubt, Finding, Next, Pairing, MIN_MOVES};
 use super::pairing::{self, StandId, WiggleFault};
@@ -161,10 +163,13 @@ impl Listener for Live {
 /// each is opened with `open`, the stand wiggles [`WIGGLES`] times
 /// between the quiet stretches, and [`find`] decides. One that won't open
 /// is dropped. Takes about 10 s: call it off the screen's thread. The
-/// microphones close when it ends.
+/// microphones close when it ends. Once `stop` is set (the E-STOP), a
+/// move under way stops where the stand is, its torque off, none starts,
+/// and it ends at once with a fault.
 pub fn find_stand(
     id: &StandId,
     mics: &[&str],
+    stop: &Arc<AtomicBool>,
     open: impl Fn(&str) -> Result<Capture, String>,
 ) -> Result<Answer, FindFault> {
     let live = |m: &str| -> Result<Box<dyn Listener>, String> {
@@ -177,9 +182,21 @@ pub fn find_stand(
     opened(
         mics,
         live,
-        |n| pairing::wiggle_moves(id, n),
-        std::thread::sleep,
+        |n| pairing::wiggle_moves(id, n, stop),
+        |d| wait_unless(stop, d),
     )
+}
+
+/// Wait `d`, or until `stop` is set.
+fn wait_unless(stop: &AtomicBool, d: Duration) {
+    let began = Instant::now();
+    while !stop.load(Ordering::SeqCst) {
+        let left = d.saturating_sub(began.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(left.min(Duration::from_secs_f64(START_POLL_S)));
+    }
 }
 
 /// [`find_stand`] with its microphones opened by `open`: each that won't

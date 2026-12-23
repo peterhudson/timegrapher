@@ -1944,9 +1944,11 @@ impl TimegrapherApp {
     }
 
     /// Whether to hold the computer awake now: listening to the
-    /// microphone, while the app asks to stay awake (`asks_awake`).
+    /// microphone or a test plan running, waiting for a step's time
+    /// included (#3424), while the app asks to stay awake (`asks_awake`).
     pub(crate) fn wants_awake(&self) -> bool {
-        self.asks_awake() && self.running() && self.bench.session.mic()
+        let listens = self.running() && self.bench.session.mic();
+        self.asks_awake() && (listens || self.plan_running())
     }
 
     /// Seconds of sound heard so far in this session, for the log.
@@ -3152,7 +3154,7 @@ impl eframe::App for TimegrapherApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::frame_built();
-        self.e_stop_if_pressed();
+        let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
         if std::mem::take(&mut self.bench.recording.listen_pending) && !self.running() {
             self.quick_listen(false);
@@ -3219,6 +3221,7 @@ impl eframe::App for TimegrapherApp {
         self.reread_library_on_focus(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);
     }
