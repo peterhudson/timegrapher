@@ -2096,7 +2096,7 @@ fn a_card_that_says_no_beats_heard_draws_no_sparkline() {
     assert!(r.no_beat(), "{r:?}");
     // The sparklines' own seconds still hold the heard minute's rates.
     let rates = app
-        .spark_trend(&ctx, &r)
+        .spark_trend(&r)
         .iter()
         .filter(|p| p.heard && p.rate_s_per_day.is_some())
         .count();

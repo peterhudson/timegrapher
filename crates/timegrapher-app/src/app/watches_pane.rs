@@ -1261,6 +1261,7 @@ impl TimegrapherApp {
             .message
             .as_ref()
             .is_some_and(|(m, _)| stale.contains(m))
+            || self.says_taken()
         {
             self.message = None;
         }

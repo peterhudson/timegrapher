@@ -145,6 +145,10 @@ instead** goes back to Which Motor.
 | 3 | **Step** | How far a tap moves the stand: 0.1°, 1° or 10°. |
 | 4 | **It Looks Like This** | Keeps where both motors are as 6 down, then tries it. |
 
+If the app knows where your stand is, it first turns it to 6 down, the
+pose in the drawing, and says "Turning to 6 Down…"; **It Looks Like This**
+waits until it is there. Otherwise, or if it still doesn't match:
+
 Make your stand look like the drawing: the silver tube upright, the dial
 toward you with 12 at the top, and the tilt cable not wrapped round anything.
 For a perfect match, lay a phone level on the cradle.
