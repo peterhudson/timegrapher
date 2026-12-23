@@ -382,10 +382,9 @@ Witschi's codes count round the dial with the crown at 3 o'clock, so crown
 up is 3H and crown right 12H. The report's tables and the text table
 name each position as the app does: in words with the common code, and
 Witschi's beside it for the crown positions: "Crown Up (CU, 3H)", "Dial
-Down (DD)". A finding's `evidence`, shown as it is in the JSON and in
-the findings of the summary and the report, keeps Witschi's code alone:
-"Crown Up (3H)", "Dial Down (CB)"; the charts, the facts line and the
-Im line ("excluding 12H") show Witschi's codes.
+Down (DD)". A finding's `evidence` names it the same way, in the JSON
+too. The charts, the facts line and the Im line ("excluding 12H") show
+Witschi's codes.
 
 `wind_h` is the hours since the watch was fully wound: 0 just after
 winding, 24 a day later. The report says it in words ("full wind", "24 h
