@@ -1077,7 +1077,11 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if ctx.tty {
         eprintln!();
     }
-    let report = match take::test_positions(&base, &m)? {
+    // Which positions a test was of is the take's own, never of the folder
+    // the command was run from.
+    let folder = take_folder(paths);
+    let tested = folder.map(|f| take::test_positions(&f, &m)).transpose()?;
+    let report = match tested.flatten() {
         Some(list) => session::evaluate_test(&readings, &list),
         None => session::evaluate(&readings),
     };

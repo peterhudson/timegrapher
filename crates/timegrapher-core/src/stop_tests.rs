@@ -552,6 +552,24 @@ fn a_chosen_sets_figures_are_over_its_own_positions() {
     );
 }
 
+/// DV and DH, like the means, need every position of theirs in the list:
+/// 3 Down and 6 Down give no DV, though both are vertical.
+#[test]
+fn a_list_without_its_whole_group_gives_no_dv_or_dh() {
+    use Position::*;
+    let spreads = |list: &[Position]| {
+        let (_, r, a, b, s, e) = read_at(None, 0.0, Some(280.0));
+        let at = |(i, &p): (usize, &Position)| (p, r.map(|r| r + i as f64), a, b, s, e);
+        let figures: Vec<_> = list.iter().enumerate().map(at).collect();
+        let ix = positions_figures(&figures, list, list).ix;
+        (ix.d_rate, ix.dv_rate, ix.dh_rate)
+    };
+    assert_eq!(spreads(&[H9, H12]), (Some(1.0), None, None));
+    assert_eq!(spreads(&[CH, H12]), (Some(1.0), None, None));
+    assert_eq!(spreads(&[H9, H6, H3, H12]).1, Some(3.0));
+    assert_eq!(spreads(&[CH, CB]).2, Some(1.0));
+}
+
 /// A position read again counts once, as the mean of its readings, and
 /// one the test wasn't of counts nowhere (#3727).
 #[test]

@@ -125,6 +125,50 @@ fn a_test_of_two_chosen_positions_is_averaged_over_both() {
     }
 }
 
+/// The two chosen positions at two states of wind: each has its change,
+/// and nothing names Im or Ie, which are of the six.
+#[test]
+fn a_chosen_set_at_two_states_names_no_im_or_ie() {
+    let read = [
+        ("DD", 3.0),
+        ("10:30 up", -1.0),
+        ("DD", 1.0),
+        ("10:30 up", -4.0),
+    ];
+    let root = take("states", &read);
+    results(&root, &read[2..], json!(["CB", "10H30"]));
+    let file = root.0.join("take/session.toml");
+    let toml = std::fs::read_to_string(&file).unwrap();
+    let (full, later) = toml.split_at(toml.find("[[recording]]\nfile = \"2.wav\"").unwrap());
+    let later = later.replace("wind_h = 0.0", "wind_h = 24.0");
+    std::fs::write(&file, format!("{full}{later}")).unwrap();
+    let rep = report(&root);
+    near(&rep["states"][1]["x"], -1.5);
+    near(&rep["isochronism"][0]["rate_change"], -2.0);
+    near(&rep["isochronism"][1]["rate_change"], -3.0);
+    assert!(rep["im"].is_null() && rep["im_all"].is_null() && rep["ie"].is_null());
+    let text = said(&root, &[]);
+    assert_eq!(text.matches("Isochronism  ").count(), 2, "{text}");
+    assert!(!text.contains("Im "), "{text}");
+    let page = std::fs::read_to_string(root.0.join("take/session_report/report.html")).unwrap();
+    assert!(
+        page.contains("<h3>Isochronism</h3>") && !page.contains("<p>Im "),
+        "{page}"
+    );
+    for name in ["positions-report.txt", "positions-report.csv"] {
+        let table = root.0.join("take/session_report").join(name);
+        let table = std::fs::read_to_string(table).unwrap();
+        assert!(
+            table.contains("Full Wind") || table.contains("Full-Wind"),
+            "{table}"
+        );
+        assert!(
+            !table.contains("(Im)") && !table.contains("(Ie)"),
+            "{table}"
+        );
+    }
+}
+
 /// The ten, with no `stops` in the file, and stopped after two; and the
 /// six, which are as they were before with the results file or without.
 #[test]
@@ -142,6 +186,31 @@ fn the_ten_and_the_six_go_by_the_positions_read() {
     results(&root, &read, Value::Null);
     assert_eq!(report(&root), before);
     assert_eq!(said(&root, &[]), text);
+}
+
+/// Files listed from inside another take's folder are not that take's test.
+#[test]
+fn files_listed_by_hand_take_no_other_folders_test() {
+    let read = [("DU", 5.0), ("CR", 1.0)];
+    let root = take("listed", &read);
+    results(&root, &read, json!(["CB", "10H30"]));
+    let other = root.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    for (i, name) in ["DU.wav", "CR.wav"].iter().enumerate() {
+        std::fs::copy(root.0.join(format!("take/{i}.wav")), other.join(name)).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .env("XDG_DATA_HOME", root.0.join("data"))
+        .env("TIMEGRAPHER_CONFIG_DIR", root.0.join("config"))
+        .current_dir(root.0.join("take"))
+        .args(["session", "../other/DU.wav", "../other/CR.wav"])
+        .args(["--bph", "28800", "--settle", "0", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    near(&doc["report"]["states"][0]["x"], 3.0);
+    assert!(doc["report"].get("test_positions").is_none(), "{doc:#}");
 }
 
 /// A results file that can't be read is said, never taken for the six.

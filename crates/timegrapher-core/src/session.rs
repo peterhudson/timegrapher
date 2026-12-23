@@ -2056,10 +2056,17 @@ fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionRepo
 /// readings, such as a saved Positions Test's.
 pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> SessionReport {
     // Isochronism: each position from the fullest to the least wound
-    // state it was measured in, over the states whose wind was given.
+    // state it was measured in, over the states whose wind was given: the
+    // six, then any other position a test's states are over (#3727).
     let given: Vec<&StateIndices> = states.iter().filter(|s| s.wind_h.is_some()).collect();
     let mut isochronism = Vec::new();
-    for p in Position::ALL {
+    let mut each = Position::ALL.to_vec();
+    for v in given.iter().flat_map(|s| &s.positions) {
+        if !each.contains(&v.position) {
+            each.push(v.position);
+        }
+    }
+    for p in each {
         let at: Vec<(&StateIndices, &PositionValue)> = given
             .iter()
             .copied()
@@ -2093,13 +2100,16 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
     }
     // Im over the positions read in both the fullest and the least wound
     // state, so every change it compares spans the same hours; a position
-    // missing from either keeps its own row, beside it (#1896).
+    // missing from either keeps its own row, beside it (#1896). Im, Im* and
+    // Ie are of the six alone (Norm 262 on #3737).
+    let of_six = |p: Position| Position::ALL.contains(&p);
     let span = given
         .first()
         .zip(given.last())
         .map(|(a, b)| (a.wind_h, b.wind_h));
     let spanning: Vec<&Isochronism> = isochronism
         .iter()
+        .filter(|i| of_six(i.position))
         .filter(|i| span == Some((Some(i.from_wind_h), Some(i.to_wind_h))))
         .collect();
     let im = largest(
@@ -2117,6 +2127,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
                 mean_of(
                     s.positions
                         .iter()
+                        .filter(|v| of_six(v.position))
                         .filter(|v| {
                             o.positions
                                 .iter()

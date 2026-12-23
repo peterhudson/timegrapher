@@ -777,7 +777,8 @@ them:
 - XH and DH are given only when Dial Up and Dial Down are both among
   them, and XV and DV only when all four of 3, 6, 9 and 12 Down are; the
   45° positions are never in XV. Di needs its own two positions.
-- DVH, Im, Im\* and Ie need all six.
+- DVH, Im, Im\* and Ie need all six, and are over those alone. Each of
+  the test's positions read in two states has its own isochronism row.
 
 A value over positions the test wasn't of is left out of the text and of
 `report.html`, and is null in the JSON. One it was of, and which couldn't

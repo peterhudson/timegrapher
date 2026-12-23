@@ -841,13 +841,16 @@ fn isochronism_section(sn: &Session) -> String {
                 signed(i.beat_error_change, 2)
             );
         }
-        let _ = write!(
-            body,
-            r#"</tbody></table><p>Im {} seconds per day (largest, excluding 12H), Im* {} (all positions), Ie {} (change in mean rate).</p>"#,
-            signed(r.im, 1),
-            signed(r.im_all, 1),
-            opt(r.ie, 1)
-        );
+        body.push_str("</tbody></table>");
+        if r.groups_shown().six {
+            let _ = write!(
+                body,
+                r#"<p>Im {} seconds per day (largest, excluding 12H), Im* {} (all positions), Ie {} (change in mean rate).</p>"#,
+                signed(r.im, 1),
+                signed(r.im_all, 1),
+                opt(r.ie, 1)
+            );
+        }
     }
     body
 }
