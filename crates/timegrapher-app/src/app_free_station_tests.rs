@@ -1658,6 +1658,7 @@ fn the_take_after_one_opened_is_its_watchs() {
     while app.bench.recording.batch.is_some() {
         app.poll();
     }
+    assert!(!app.bench.recording.quick_listen);
     // Its watch picked again leaves it on show, and another puts it away:
     // its sound file alone is one of the watch's takes too.
     app.pick_watch(&watch_id(&app, "Pepsi"));

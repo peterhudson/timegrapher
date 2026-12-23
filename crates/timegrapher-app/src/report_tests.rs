@@ -730,3 +730,43 @@ fn a_report_names_no_watch() {
     assert_eq!(side["excerpt"]["of"], "<watch>.wav");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Nor does the reason a take's analysis couldn't be read: its folder, a
+/// customer's say, on a drive since unplugged (#3645).
+#[test]
+fn why_an_analysis_wasnt_read_names_no_folder_or_file() {
+    let dir = scratch("gone");
+    let away = dir.join("Client Lindgren");
+    std::fs::create_dir_all(&away).unwrap();
+    let source = take(&away, 2.0);
+    std::fs::remove_dir_all(&away).unwrap();
+    let job = Job {
+        zip: dir.join("r.zip"),
+        created: "2026-12-23T19:00:00.000Z".into(),
+        kind: Kind::Bug,
+        note: String::new(),
+        source: Some(source),
+        sound: None,
+        listened: false,
+        cc0: false,
+        shown: Shown {
+            bph: None,
+            lift_deg: 52.0,
+            app: json!({}),
+        },
+    };
+    job.write().unwrap();
+    let files = archive::read_zip(&job.zip).unwrap();
+    let manifest = files.iter().find(|(p, _)| p == "manifest.json").unwrap();
+    let doc: Value = serde_json::from_slice(&manifest.1).unwrap();
+    let left_out = doc["left_out"].to_string();
+    assert!(
+        left_out.contains("the take's analysis, which couldn't be read: "),
+        "{left_out}"
+    );
+    assert!(left_out.contains("….wav"), "{left_out}");
+    for private in ["Lindgren", "take.wav"] {
+        assert!(!left_out.contains(private), "{left_out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
