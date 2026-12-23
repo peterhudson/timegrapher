@@ -2096,7 +2096,7 @@ fn a_card_that_says_no_beats_heard_draws_no_sparkline() {
     assert!(r.no_beat(), "{r:?}");
     // The sparklines' own seconds still hold the heard minute's rates.
     let rates = app
-        .spark_trend(&ctx, &r)
+        .spark_trend(&r)
         .iter()
         .filter(|p| p.heard && p.rate_s_per_day.is_some())
         .count();
@@ -2173,6 +2173,32 @@ fn the_cards_no_watch_hover_explains_its_own_reason() {
                  unlock or a drop).\n\n{why}"
             )
         ))
+    );
+}
+
+/// A watch that stops (#3375): a reading whose fitted beats stop early in
+/// its window reads No Regular Beat on every card, never a bare unit, and
+/// its hover gives Hugh 211's sentence word for word.
+#[test]
+fn a_watch_that_stops_reads_no_regular_beat_on_the_cards() {
+    use timegrapher_core::measure::{NoWatchReason, NO_WATCH_TITLE};
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut r = no_watch_reading(NoWatchReason::StopsEarly);
+    r.fit_waiting = true;
+    let (_, heard, unheard) = app.cards_state(Some(r));
+    assert!(!heard);
+    let (title, hover) = unheard.expect("words in the figures' place");
+    assert_eq!(title, NO_WATCH_TITLE);
+    assert!(
+        hover.starts_with("No regular beat found (too few beats to time).\n\n"),
+        "{hover}"
+    );
+    assert!(
+        hover.contains(
+            "The beats heard stop early in this window, as when a watch stops or is lifted \
+             off the stand."
+        ),
+        "{hover}"
     );
 }
 

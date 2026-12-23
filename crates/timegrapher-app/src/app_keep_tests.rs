@@ -1363,6 +1363,7 @@ fn a_watchs_takes_are_kept_moved_deleted_and_added() {
 
     // Keep Analysis Only: the sound goes only once the analysis is in place.
     app.watches_view.take_readings.wait();
+    let before = folder_size(&take);
     app.start_take_keep(take.clone());
     // Only the person ends it: a move waiting for the take is dropped (#3311).
     assert!(app.take_refusal(&take, false).is_some_and(|r| !r.ends));
@@ -1373,6 +1374,14 @@ fn a_watchs_takes_are_kept_moved_deleted_and_added() {
     }
     assert!(app.bench.keeping.take_keep.is_none(), "it finished");
     assert!(analysis_take::is_analysis_only(&take), "{:?}", app.message);
+    // Its size now and before, whichever is larger (#3046).
+    let sizes = format!(
+        "It now uses {} (was {}).",
+        size_text(folder_size(&take)),
+        size_text(before)
+    );
+    let said = &app.message.as_ref().unwrap().0;
+    assert!(said.ends_with(&sizes), "{said}");
     assert!(!take.join("take_part01-001.wav").exists());
     let toml = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
     assert!(

@@ -449,16 +449,10 @@ impl Live {
         }
     }
 
-    /// A break before the next sample pushed: sound may have been lost
-    /// there, so the sound after it is read as a stretch of its own
-    /// ([`measure_parts`]), as a saved take is cut at its listed breaks.
-    pub fn cut(&mut self) {
-        self.cut_at(self.heard);
-    }
-
-    /// A break before sample `at`, counted from the first heard: where a
-    /// saved take lists it, by its frame. Cutting at a place twice, or at
-    /// the start, changes nothing.
+    /// A break before sample `at`, counted from the first heard: sound may
+    /// have been lost there, so the sound after it is read as a stretch of
+    /// its own ([`measure_parts`]), as a saved take is cut at its listed
+    /// breaks. Cutting at a place twice, or at the start, changes nothing.
     pub fn cut_at(&mut self, at: usize) {
         if at == 0 {
             return;
@@ -522,16 +516,6 @@ impl Live {
         self.clock.unwrap_or(LiveClock::NotMeasured {
             heard_s: self.heard_s(),
         })
-    }
-
-    /// Measure what is due now, on this thread: for a caller with no
-    /// thread of its own to measure on, and for tests.
-    pub fn measure_due(&mut self) -> LiveClock {
-        if let Some(t) = self.due() {
-            let c = measure_at(&self.samples(t), self.fs, t);
-            self.set(c);
-        }
-        self.clock()
     }
 }
 
@@ -787,7 +771,9 @@ mod tests {
         let fs = 48000u32;
         let mut live = Live::new(fs);
         live.push(&noise(fs as usize * 31, 5));
-        assert_eq!(live.measure_due(), LiveClock::NoLines { over_s: 30.0 });
+        let t = live.due().unwrap();
+        live.set(measure_at(&live.samples(t), fs, t));
+        assert_eq!(live.clock(), LiveClock::NoLines { over_s: 30.0 });
         assert_eq!(live.clock().not_yet(false), None);
         assert_eq!(live.due(), None);
     }

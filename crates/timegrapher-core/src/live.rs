@@ -206,9 +206,11 @@ pub struct LiveReading {
     /// beats span too little for a reading this long to give figures
     /// ([`measure::fit_span::enough`], #2731), so no figures. On live's own
     /// reading `watch_heard` is false; where the figures come from a read
-    /// as a file (the app, `record --live`) it stays true. Either way the
-    /// verdict heard a watch, so a trend counts it as heard, as before the
-    /// rule (Walter 135 on #2831).
+    /// as a file (the app, `record --live`) it stays true, except where the
+    /// fitted beats stop early in the window: no watch is heard over it
+    /// then, on every path, with [`measure::NoWatchReason::StopsEarly`]
+    /// (Norm 261 on #3375). Either way the verdict heard a watch, so a
+    /// trend counts it as heard, as before the rule (Walter 135 on #2831).
     pub fit_waiting: bool,
     /// The rate's ±, from `measure::assess` as `analyze` and `session`
     /// give theirs: the scatter of 10 s windows over the run so far,
@@ -431,6 +433,10 @@ impl LiveReading {
 
 #[derive(Debug, Clone)]
 pub struct LiveAnalyzer {
+    /// The newest reading and the time averaged over (its bits), kept as
+    /// a window asks for it some twenty times a frame (#3494). Every
+    /// `pub` method that changes the analyzer drops it.
+    newest: std::sync::OnceLock<(u64, LiveReading)>,
     fs: f64,
     cfg: LiveConfig,
     /// The filter the beats are read through (#3015,
@@ -491,6 +497,8 @@ pub struct LiveAnalyzer {
     snr: Option<f32>,
     /// Passes in a row with no signal.
     quiet_passes: u32,
+    /// Where the latest digital silence a pass read ended, seconds.
+    silence_to: Option<f64>,
     /// Quiet passes since Auto's lock last took beats on its count, or
     /// beats the timing bore out. A pass that takes beats by their signal
     /// figure only with a jump does not end them: another watch put on
@@ -608,6 +616,7 @@ const RELOCK_S: f64 = 3.0;
 impl LiveAnalyzer {
     pub fn new(sample_rate: u32, cfg: LiveConfig) -> Self {
         LiveAnalyzer {
+            newest: Default::default(),
             fs: sample_rate as f64,
             bph: cfg.analysis.bph,
             found_bph: false,
@@ -641,6 +650,7 @@ impl LiveAnalyzer {
             numbering: Default::default(),
             snr: None,
             quiet_passes: 0,
+            silence_to: None,
             lost_passes: 0,
             held_guess: HeldGuess::default(),
             by_timing: Vec::new(),
@@ -703,6 +713,8 @@ impl LiveAnalyzer {
         a.amp.sort_by(|x, y| amp_mid(x).total_cmp(&amp_mid(y)));
         a.clipped = log.clipped_beats;
         a.intrinsic_breaks = log.jumps;
+        // As listening keeps them: they are looked up by halving.
+        a.intrinsic_breaks.sort_by(f64::total_cmp);
         a.by_count = log.by_count;
         a.set_breaks(Vec::new());
         // A watch its verdict hears, read whole, is heard at the rate its
@@ -749,6 +761,19 @@ impl LiveAnalyzer {
         self.bph.or(self.logged_bph).or(self.guessed_bph)
     }
 
+    /// The rate the beats a reading ending at `t` reads are numbered at:
+    /// its lock's ([`Self::lock_bph_at`]), else [`Self::numbered_bph`].
+    fn numbered_bph_at(&self, t: f64) -> Option<u32> {
+        self.lock_bph_at(t).or_else(|| self.numbered_bph())
+    }
+
+    /// The beat rate the watch heard at `t` seconds is read at: that of the
+    /// lock that holds then, though another watch was locked on to since
+    /// (#3450), else [`Self::bph`].
+    pub fn bph_at(&self, t: f64) -> Option<u32> {
+        self.lock_bph_at(t).or_else(|| self.bph())
+    }
+
     /// Every settled beat; times are seconds from the start of the audio.
     pub fn beats(&self) -> &[Beat] {
         &self.beats
@@ -780,6 +805,7 @@ impl LiveAnalyzer {
     /// Beats already kept are reused, so a longer span fills in as beats
     /// arrive and a shorter one applies on the next pass.
     pub fn set_profile_span(&mut self, seconds: f64) {
+        self.newest = Default::default();
         self.cfg.profile_s = seconds;
         self.in_shadow(|l| l.set_profile_span(seconds));
         self.in_view(|l| l.set_profile_span(seconds));
@@ -811,31 +837,40 @@ impl LiveAnalyzer {
     }
 
     /// Where Tick's and Tock's unlock sat, ms from the beat time, in the
-    /// latest amplitude window to end by `t` seconds that read it (or the
-    /// first after, before any has): the guide for a profile of the sound
-    /// up to `t` ([`profile::from_snippets`]).
+    /// latest amplitude window to end by `t` seconds that read that side's
+    /// amplitude (or the first after, before any has): the guide for a
+    /// profile of the sound up to `t` ([`profile::from_snippets`]). A
+    /// window that withheld a side's amplitude has said its unlock is not
+    /// one to read from, so it guides nothing (Norm 261, #3383).
     pub fn profile_guides_at(&self, t: f64) -> [Option<f64>; 2] {
+        // The watch's own windows, none of one heard at another rate (#3450).
+        let amp = &self.amp[self.windows_in(self.rate_stretch_at(t))];
         let at = |side: fn(&AmplitudeWindow) -> Option<f64>| {
-            let by = self.amp.partition_point(|w| w.end_s <= t + 1e-9);
-            self.amp[..by]
+            let by = amp.partition_point(|w| w.end_s <= t + 1e-9);
+            amp[..by]
                 .iter()
                 .rev()
                 .find_map(side)
-                .or_else(|| self.amp[by..].iter().find_map(side))
+                .or_else(|| amp[by..].iter().find_map(side))
         };
-        [at(|w| w.even_unlock_ms), at(|w| w.odd_unlock_ms)]
+        [
+            at(|w| w.even_deg.and(w.even_unlock_ms)),
+            at(|w| w.odd_deg.and(w.odd_unlock_ms)),
+        ]
     }
 
     /// The template a profile of the sound up to `t` is cut on: the one
     /// the latest amplitude window to end by `t` was read on
     /// ([`amplitude::profile_window_at`], #1924).
     pub fn profile_window_at(&self, t: f64, beat: f64) -> UnlockWindow {
-        amplitude::profile_window_at(&self.amp, t, 2.0 * beat)
+        let amp = &self.amp[self.windows_in(self.rate_stretch_at(t))];
+        amplitude::profile_window_at(amp, t, 2.0 * beat)
     }
 
     /// Forget the beats and the template, keeping the audio clock running
     /// (for a new watch or a new position).
     pub fn restart(&mut self) {
+        self.newest = Default::default();
         self.held = Default::default();
         self.start_again();
     }
@@ -867,6 +902,7 @@ impl LiveAnalyzer {
         self.sample.clear();
         self.settled_to = self.duration_s();
         self.quiet_passes = 0;
+        self.silence_to = None;
         self.lost_passes = 0;
         self.held_guess = HeldGuess::default();
         self.candidates.clear();
@@ -886,6 +922,7 @@ impl LiveAnalyzer {
     /// reading the first chunk again, at this time, and the read as a
     /// file already landed.
     pub fn new_stretch(&mut self) {
+        self.newest = Default::default();
         self.in_held(LiveAnalyzer::new_stretch);
         let now = self.duration_s();
         self.in_shadow(|l| l.break_at(now));
@@ -1012,6 +1049,7 @@ impl LiveAnalyzer {
     /// jumps from the imported beat log. Distinct timestamps remain distinct;
     /// a position boundary is not evidence that a nearby jump is the same cut.
     pub fn set_breaks(&mut self, mut breaks: Vec<f64>) {
+        self.newest = Default::default();
         self.in_held(|l| l.set_breaks(breaks.clone()));
         self.in_view(|l| l.set_breaks(breaks.clone()));
         self.give_up_rebuild("breaks were set first");
@@ -1030,6 +1068,7 @@ impl LiveAnalyzer {
     /// overlapping ones are joined). The beats in them are kept, for the
     /// strip, but no reading uses them or reaches across one.
     pub fn set_masked(&mut self, spans: &[(f64, f64)]) {
+        self.newest = Default::default();
         let pairs: Vec<[f64; 2]> = spans.iter().map(|&(a, b)| [a, b]).collect();
         self.masked = crate::session::masked_spans(&pairs);
         self.in_shadow(|l| l.set_masked(spans));
@@ -1065,6 +1104,7 @@ impl LiveAnalyzer {
     /// buffer starts afresh, and the beats after the pause carry on in time
     /// after a gap (which the readings don't fit across).
     pub fn skip(&mut self, seconds: f64) {
+        self.newest = Default::default();
         let n = (seconds.max(0.0) * self.fs).round() as u64;
         self.let_go_held_at(self.total + n);
         self.in_held(|l| l.skip(seconds));
@@ -1100,6 +1140,7 @@ impl LiveAnalyzer {
     /// unless the beats are read at that rate already (or it is `None` and
     /// Auto found that rate). True when beats were heard and stand.
     pub fn set_bph(&mut self, bph: Option<u32>) -> bool {
+        self.newest = Default::default();
         let heard = self.bph.is_some();
         if bph != self.cfg.analysis.bph {
             let was = std::mem::replace(&mut self.cfg.analysis.bph, bph);
@@ -1136,6 +1177,10 @@ impl LiveAnalyzer {
     /// Say whether the lift angle is the calibre's and the sound card's
     /// clock is corrected: each unknown is a caveat.
     pub fn set_known(&mut self, lift_known: bool, clock_known: bool) {
+        // Said every frame, so the reading goes only where it changes.
+        if (self.cfg.analysis.lift_known, self.clock_known) != (lift_known, clock_known) {
+            self.newest = Default::default();
+        }
         self.cfg.analysis.lift_known = lift_known;
         self.clock_known = clock_known;
         self.in_shadow(|l| l.set_known(lift_known, clock_known));
@@ -1160,7 +1205,10 @@ impl LiveAnalyzer {
         match (&self.rate_clock, clock) {
             (Some(a), Some(b)) if same(a, b) => {}
             (None, None) => {}
-            _ => self.rate_clock = clock.cloned(),
+            _ => {
+                self.newest = Default::default();
+                self.rate_clock = clock.cloned();
+            }
         }
         self.in_shadow(|l| l.set_rate_clock(clock));
         self.in_view(|l| l.set_rate_clock(clock));
@@ -1178,13 +1226,14 @@ impl LiveAnalyzer {
 
     /// Change the lift angle: windows read again at it as a kept take's ([`amplitude::relift`]).
     pub fn set_lift(&mut self, lift_deg: f64) {
+        self.newest = Default::default();
         let old = self.cfg.analysis.amplitude.lift_deg;
         if lift_deg > 0.0 && lift_deg != old {
             if let Some(bph) = self.numbered_bph() {
                 // A swing is two beats, at the balance's own period (#2228).
-                let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats, bph);
-                let escapement = self.cfg.analysis.amplitude.escapement;
-                amplitude::relift(&mut self.amp, osc_period_s, old, lift_deg, escapement);
+                let own = self.beats.partition_point(|b| b.time < self.rate_since());
+                let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats[own..], bph);
+                self.relift_windows(old, lift_deg);
                 // Each profile at the new lift (`TickProfile::at_lift`): an
                 // amplitude it has is scaled to it, through the same gate;
                 // one with none is read from its own edges (#1539, #2228).
@@ -1205,6 +1254,7 @@ impl LiveAnalyzer {
     /// change too, is the new escapement's. Nothing moves when it is the
     /// one already read for.
     pub fn set_escapement(&mut self, escapement: crate::escapement::Escapement) {
+        self.newest = Default::default();
         if escapement == self.cfg.analysis.amplitude.escapement {
             return;
         }
@@ -1217,6 +1267,7 @@ impl LiveAnalyzer {
 
     /// Keep up to `n` beats from now on, the oldest dropped beyond them.
     pub fn set_max_beats(&mut self, n: usize) {
+        self.newest = Default::default();
         self.cfg.max_beats = n;
         self.in_shadow(|l| l.set_max_beats(n));
         self.in_view(|l| l.set_max_beats(n));
@@ -1263,6 +1314,7 @@ impl LiveAnalyzer {
     }
 
     fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
+        self.newest = Default::default();
         let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
         if let Some(f) = &mut self.whine_finder {
             f.push(raw);
@@ -1370,6 +1422,7 @@ impl LiveAnalyzer {
         if heard > 0 {
             let back_s = (self.buf0 + (buf.len() - win + heard) as u64) as f64 / fs;
             self.let_go_after_silence(back_s);
+            self.silence_to = Some(back_s);
         }
         let need_s = sound_needed_s(self.cfg.window_s, self.template.is_some());
         if ((win - heard) as f64) < need_s * fs {
@@ -1653,7 +1706,7 @@ impl LiveAnalyzer {
         if bph_set.is_some() {
             return found;
         }
-        let since = self.heard_cuts().look_back_from(to).max(0.0);
+        let since = self.heard_cuts(to).look_back_from(to).max(0.0);
         let (buf0, fs, a) = (self.buf0, self.fs, &self.cfg.analysis);
         let guess = self
             .held_guess
@@ -1677,7 +1730,7 @@ impl LiveAnalyzer {
     /// `bph`, hears a watch at ([`by_timing::timing_heard_rate`]): `bph`,
     /// or half of it where they fill one side's slots only (#2846).
     fn timing_rate_at(&self, bph: u32, end_s: f64) -> Option<u32> {
-        let holes = self.heard_cuts();
+        let holes = self.heard_cuts(end_s);
         let from = (end_s - measure::SHORT_SPAN_S).max(holes.look_back_from(end_s));
         let peaks = self.heard_peaks(from, end_s, bph);
         by_timing::timing_heard_rate(&peaks, bph, end_s, &holes)
@@ -1912,25 +1965,30 @@ impl LiveAnalyzer {
     /// window's unlock beat error screened over the take so far
     /// ([`amplitude::screen_unlock_beat_error`]). A chunk judged
     /// again with more windows withholds the sides it did and any more.
+    /// Only the windows at the rate held: another watch's stand as they
+    /// were read (Norm on #3450).
     fn judge_amplitude(&mut self, changed: usize, open: usize) {
+        let own = self.windows_in((self.rate_since(), f64::INFINITY)).start;
+        let changed = changed.saturating_sub(own);
+        let amp = &mut self.amp[own..];
         let w = self.cfg.analysis.amplitude_window_s;
         let chunk_of = |s: f64| crate::stream::amplitude_chunk_of(s, w);
-        let Some(first) = self.amp.get(changed).map(|x| chunk_of(x.start_s)) else {
+        let Some(first) = amp.get(changed).map(|x| chunk_of(x.start_s)) else {
             return;
         };
         // The chunk before too: the newest windows may have closed it.
         let first = first.saturating_sub(1);
-        let lo = self.amp.partition_point(|x| chunk_of(x.start_s) < first);
-        let hi = self.amp.partition_point(|x| chunk_of(x.start_s) < open);
-        amplitude::withhold_faint_by_chunk(&mut self.amp[lo..hi], chunk_of);
+        let lo = amp.partition_point(|x| chunk_of(x.start_s) < first);
+        let hi = amp.partition_point(|x| chunk_of(x.start_s) < open);
+        amplitude::withhold_faint_by_chunk(&mut amp[lo..hi], chunk_of);
         let from = if hi > lo { changed.min(lo) } else { changed };
         let span = amplitude::OUTLIER_SPAN_S;
         let mid = |x: &AmplitudeWindow| (x.start_s + x.end_s) / 2.0;
-        let from_s = mid(&self.amp[from]) - span / 2.0;
-        let context = self.amp.partition_point(|x| mid(x) < from_s - span / 2.0);
-        amplitude::reject_side_outliers_from(&mut self.amp[context..], span, from_s);
+        let from_s = mid(&amp[from]) - span / 2.0;
+        let context = amp.partition_point(|x| mid(x) < from_s - span / 2.0);
+        amplitude::reject_side_outliers_from(&mut amp[context..], span, from_s);
         // Over the whole take so far, as a saved read screens it (#1977).
-        amplitude::screen_unlock_beat_error(&mut self.amp, self.cfg.analysis.amplitude.escapement);
+        amplitude::screen_unlock_beat_error(amp, self.cfg.analysis.amplitude.escapement);
     }
 
     /// Judge the newest chunk's amplitude windows now, as a saved read of
@@ -1941,6 +1999,7 @@ impl LiveAnalyzer {
     /// watch longest, not one a quiet stand's noise was locked on to
     /// after it (#2112, #2114).
     pub fn settle(&mut self) {
+        self.newest = Default::default();
         self.read_as_file_now();
         self.profiles_from_read();
         let w = self.cfg.analysis.amplitude_window_s;
@@ -1972,6 +2031,8 @@ impl LiveAnalyzer {
         while self.snippets.front().is_some_and(|f| f.0 < to - span) {
             self.snippets.pop_front();
         }
+        // None of another watch's sound, heard before at another rate.
+        let since = self.rate_since();
         // Until the sides are told apart there is no Tick or Tock to show.
         let sided = self.sides.pending().is_none();
         let guides = self.profile_guides_at(to);
@@ -1982,7 +2043,7 @@ impl LiveAnalyzer {
             let w: Vec<&[f32]> = self
                 .snippets
                 .iter()
-                .filter(|s| s.1 == even && s.2 == win)
+                .filter(|s| s.1 == even && s.2 == win && s.0 >= since)
                 .map(|s| s.3.as_slice())
                 .collect();
             let guide = guides[usize::from(!even)];
@@ -1993,6 +2054,23 @@ impl LiveAnalyzer {
 
     /// Readings over the last `average_s` seconds of settled beats.
     pub fn reading(&self, average_s: f64) -> LiveReading {
+        let key = average_s.to_bits();
+        let (of, r) = (self.newest).get_or_init(|| (key, self.read_newest(average_s)));
+        if *of == key {
+            // Every test that reads twice looks for a change that kept it.
+            #[cfg(test)]
+            assert_eq!(
+                format!("{r:?}"),
+                format!("{:?}", self.read_newest(average_s)),
+                "a stale newest reading"
+            );
+            return r.clone();
+        }
+        self.read_newest(average_s)
+    }
+
+    /// [`Self::reading`], worked out.
+    fn read_newest(&self, average_s: f64) -> LiveReading {
         // Read as a file, to the end of the sound the newest read covered.
         if let Some(mut r) = self.reading_as_file(self.settled_to, f64::INFINITY, average_s) {
             if self.lock_off_standard(self.settled_to) {
@@ -2003,8 +2081,9 @@ impl LiveAnalyzer {
         self.reading_at(self.settled_to, average_s)
     }
 
-    /// The cuts in what has been heard: every break, as a hole of no
-    /// width, and every masked stretch. Live time is true time.
+    /// The cuts in what has been heard: every break and every change of
+    /// the beat rate heard ([`Self::rate_cuts`]), as holes of no width, and
+    /// every masked stretch. Live time is true time.
     pub fn cuts(&self) -> Cuts<'static> {
         let breaks: Vec<Break> = self
             .breaks
@@ -2013,6 +2092,7 @@ impl LiveAnalyzer {
                 audio_s,
                 gap_s: 0.0,
             })
+            .chain(self.rate_cuts())
             .collect();
         Cuts::new(None, &breaks, &self.masked)
     }
@@ -2029,7 +2109,7 @@ impl LiveAnalyzer {
     /// What the sound heard up to `end_s` is heard since: the take's
     /// start, or the latest break ([`Cuts::heard_from`]).
     fn heard_since_kind(&self, end_s: f64) -> measure::HeardSince {
-        if self.heard_cuts().heard_from(end_s) <= 0.0 {
+        if self.heard_cuts(end_s).heard_from(end_s) <= 0.0 {
             measure::HeardSince::Start
         } else {
             measure::HeardSince::Break
@@ -2072,7 +2152,8 @@ impl LiveAnalyzer {
     /// holds the windows `run`, outside the masks and across its cuts,
     /// that the rate's ± borrows its noise from where the run holds too
     /// few (#1470): those before the run, ending by its start, then the
-    /// run's own. All lie on the take's one tiling (#636).
+    /// run's own. All lie on the take's one tiling (#636). None before the beat
+    /// rate heard last changed: another watch's (#3450).
     fn take_rate_windows(
         &self,
         st: &Stretch,
@@ -2080,11 +2161,13 @@ impl LiveAnalyzer {
         run_from: f64,
         run: &[WindowFit],
     ) -> Vec<WindowFit> {
+        let since = self.rate_stretch_at(run_from).0;
         bph.map_or_else(Vec::new, |b| {
             crate::session::nearest_windows(
                 (run_from, run_from, run_from),
                 RATE_FIRST_REACH_S,
                 |a, _| {
+                    let a = a.max(since);
                     let beats = self.beats_from(st, a);
                     let mut w = st
                         .holes
@@ -2100,10 +2183,14 @@ impl LiveAnalyzer {
     /// The take's amplitude windows up to `end_s` nearest it, as
     /// [`Self::take_rate_windows`] for the amplitude and beat error.
     fn take_amplitude_windows(&self, st: &Stretch, end_s: f64) -> Vec<&AmplitudeWindow> {
+        let since = self.rate_stretch_at(end_s).0;
         crate::session::nearest_windows(
             (end_s, end_s, end_s),
             crate::session::AMPLITUDE_FIRST_REACH_S,
-            |a, _| crate::session::stretch_windows(&st.holes, self.amp_within(a, end_s), a, end_s),
+            |a, _| {
+                let a = a.max(since);
+                crate::session::stretch_windows(&st.holes, self.amp_within(a, end_s), a, end_s)
+            },
             |w: &[&AmplitudeWindow]| crate::session::noise_enough(w),
         )
     }
@@ -2591,10 +2678,12 @@ mod rebuild;
 mod refused;
 pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rate, HeldGuess};
 mod unheard;
-pub use unheard::{heard_seconds, heard_spans, in_spans, unheard_spans};
+pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_spans};
 
 #[cfg(test)]
 mod jump_tests;
+#[cfg(test)]
+mod newest_tests;
 #[cfg(test)]
 mod pause_sides_tests;
 #[cfg(test)]
@@ -2615,6 +2704,8 @@ mod tests;
 
 #[cfg(test)]
 mod relock_tests;
+#[cfg(test)]
+mod two_watches_tests;
 
 #[cfg(test)]
 pub(crate) mod guessed_rate_tests;

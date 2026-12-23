@@ -21,10 +21,7 @@ use timegrapher_core::{audio, beat_cache, library, session::Manifest, synth, tak
 /// The readers that still keep a stale reading, at the step named, each
 /// with the issue that fixes it. The test requires each still to differ,
 /// so the list only shrinks.
-const KNOWN: &[(&str, u32)] = &[
-    ("an equal-size edit at the same time: Watches reading", 2742),
-    ("the named file written over: Watches reading", 2742),
-];
+const KNOWN: &[(&str, u32)] = &[];
 
 /// 45 s of a watch `rate` s/d fast at 28,800 bph: the same size for every
 /// rate. Dated 10 minutes back, so the beat copies keep one of it: they

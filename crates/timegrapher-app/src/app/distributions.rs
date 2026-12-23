@@ -44,9 +44,9 @@ pub(super) struct PlotKey {
     breaks: Vec<f64>,
     stretches: Vec<(f64, Position)>,
     settles: Vec<(f64, f64)>,
-    /// The stretches no reading hears a watch in, which the 2 s values
-    /// leave out (#2480).
-    unheard: Vec<(f64, f64)>,
+    /// The stretches the 2 s values leave out: those no reading hears a
+    /// watch in (#2480), and those at another beat rate (#3450).
+    pub(super) unheard: Vec<(f64, f64)>,
     /// A run turned through positions: its visits, which say which 2 s
     /// values count ([`TimegrapherApp::current_runs`]).
     visits: Option<(usize, u64)>,
@@ -203,7 +203,7 @@ impl TimegrapherApp {
         let runs = self.current_runs();
         // None reaching into a hole in a run or a stretch heard no watch
         // in, as a mask leaves none (#1156).
-        let left_out = core_session::with_holes(&runs.holes, &self.heard().unheard());
+        let left_out = core_session::with_holes(&runs.holes, &self.unheard());
         runs.read
             .iter()
             .flat_map(|&(a, b)| {
@@ -237,7 +237,7 @@ impl TimegrapherApp {
     /// The 2 s rate values read up to now, none reaching into a stretch
     /// heard no watch in (#2480).
     pub(super) fn refresh_rate_2s(&mut self) {
-        let left_out = core_session::with_holes(&self.bench.take.masked, &self.heard().unheard());
+        let left_out = core_session::with_holes(&self.bench.take.masked, &self.unheard());
         match self.bench.recording.live.as_ref() {
             Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
             None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
@@ -337,7 +337,7 @@ impl TimegrapherApp {
     }
 
     /// What `reading`'s plot is worked out from ([`PlotKey`]).
-    fn plot_key(&self, reading: SeriesKind, short: bool) -> PlotKey {
+    pub(super) fn plot_key(&self, reading: SeriesKind, short: bool) -> PlotKey {
         let live = self.bench.recording.live.as_ref();
         PlotKey {
             reading,
@@ -357,7 +357,7 @@ impl TimegrapherApp {
             breaks: live.map_or_else(Vec::new, |l| l.breaks().to_vec()),
             stretches: self.bench.session.stretches(),
             settles: self.bench.session.settles(),
-            unheard: self.heard().unheard(),
+            unheard: self.unheard(),
             visits: self.visits_key(),
         }
     }

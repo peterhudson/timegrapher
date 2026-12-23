@@ -964,6 +964,22 @@ fn short_averages_agree(engines: &[(&str, &LiveAnalyzer)], log: &BeatLog, opened
     }
 }
 
+/// The USB lines measured where a read of them is due, as the app follows
+/// them, and the clock they give.
+fn follow(
+    lines: &mut timegrapher_core::usbclock::Live,
+    fs: u32,
+) -> timegrapher_core::usbclock::LiveClock {
+    if let Some(t) = lines.due() {
+        lines.set(timegrapher_core::usbclock::measure_at(
+            &lines.samples(t),
+            fs,
+            t,
+        ));
+    }
+    lines.clock()
+}
+
 /// The first `seconds` of a recording.
 fn cut(mut a: Audio, seconds: f64) -> Audio {
     a.samples
@@ -2252,7 +2268,7 @@ fn a_live_rate_takes_the_usb_lines_a_reopened_real_take_takes() {
         // readings put on the clock they give.
         l.push(c);
         lines.push(c);
-        let heard = lines.measure_due();
+        let heard = follow(&mut lines, fs);
         let fit = take::live_clock(&heard, None, l.duration_s());
         l.set_rate_clock(fit.as_ref().filter(|f| f.corrects()));
         let t = ((i + 1) * block) as f64 / f64::from(fs);
@@ -2586,7 +2602,7 @@ fn a_live_read_withholds_the_lines_a_saved_take_withholds() {
         let Some(t) = lines.due() else {
             continue;
         };
-        let heard = lines.measure_due();
+        let heard = follow(&mut lines, fs);
         let LiveClock::Implausible { clock: live, .. } = heard else {
             panic!("{t} s: {heard:?}");
         };

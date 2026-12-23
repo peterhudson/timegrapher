@@ -18,6 +18,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 toml = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Whether two paths are one file, hard links included, on every system.
+same-file = "1"
 
 [features]
 default = ["live", "update-check"]

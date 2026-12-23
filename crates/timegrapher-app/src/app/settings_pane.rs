@@ -661,16 +661,15 @@ impl TimegrapherApp {
         });
         match forgot {
             Ok(((), s, _)) => {
-                // The microphone session in hand, listening or stopped,
-                // loses its True Clock too.
-                if self
-                    .bench
-                    .recording
-                    .clock
-                    .as_ref()
-                    .is_some_and(|c| c.input() == kept.input())
-                {
-                    self.put_input_clock(None);
+                // Every microphone session in hand, listening or stopped,
+                // on show or not, loses its True Clock too (#3428).
+                for i in 0..self.bench_count() {
+                    self.with_bench(i, |a| {
+                        let clock = a.bench.recording.clock.as_ref();
+                        if clock.is_some_and(|c| c.input() == kept.input()) {
+                            a.put_input_clock(None);
+                        }
+                    });
                 }
                 self.kept_clocks = Ok(s);
                 self.info_msg(format!(

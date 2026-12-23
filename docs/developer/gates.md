@@ -38,7 +38,7 @@ A carry that names no old head carries nothing, and a carry never overrides a ga
   - every needed gate is CLEAR at the head;
   - every check main's ruleset requires has concluded `success` at the head (skipped is not success);
   - GitHub says it is mergeable and `clean`;
-  - **behind main:** main has changed none of the pull request's files, and no `.github/ci` baseline, since their merge base. Otherwise the status says which files, and main must be merged into the pull request first.
+  - **behind main:** main has changed none of the pull request's files, and no `.github/ci` baseline, since their merge base. Otherwise the status says which files, and main must be merged into the pull request first. `docs/reference/app.md` and the Markdown in `docs/developer/` (`PLAIN_DOCS` in `gates.py`) don't count when both changed them, because no test or link check reads them and a conflict already fails `clean`. Every other file counts, the user guide included.
 - After a merge, it comments on the pull request and on the merge log issue.
 
 It does none of this for a pull request from a fork; those are merged by hand.

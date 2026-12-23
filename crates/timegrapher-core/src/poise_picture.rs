@@ -179,12 +179,7 @@ pub fn mean(readings: &[Reading]) -> Option<f64> {
     crate::session::sourced_indices_over(None, &figures, &Position::UPRIGHT).x
 }
 
-/// The rates a picture must hold: each point with its ±, and the wave.
-pub fn range(points: &[(f64, f64, Option<f64>)], fit: Option<&PoiseFit>) -> Option<(f64, f64)> {
-    crate::chart_scale::data_range(&held(points, fit))
-}
-
-/// The rates [`range`] holds: each point's ± ends, and the wave.
+/// The rates a picture must hold: each point's ± ends, and the wave.
 fn held(points: &[(f64, f64, Option<f64>)], fit: Option<&PoiseFit>) -> Vec<f64> {
     let mut v: Vec<f64> = Vec::new();
     for &(_, r, se) in points {

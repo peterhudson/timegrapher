@@ -266,10 +266,11 @@ impl TimegrapherApp {
     }
 
     /// The Tick Tock profiles for the window ending at `end`: the latest
-    /// while listening at the newest beats; else what the session kept
-    /// for it ([`timegrapher_core::profile::sound_at`]), else worked out
-    /// from the recording (none until that is done); or the line to show
-    /// in their place.
+    /// while listening at the newest beats; else, unless the take is
+    /// stopped and read whole, what the session kept for it
+    /// ([`timegrapher_core::profile::sound_at`]), else worked out from the
+    /// recording (none until that is done); or the line to show in their
+    /// place.
     fn sound_shown_at(&mut self, end: f64) -> ShownSound {
         let at = length_text(end);
         let shown = |profiles: Profiles, hover: Option<String>| ShownSound {
@@ -301,12 +302,16 @@ impl TimegrapherApp {
             .map_or(&[][..], |l| l.beats());
         let window = (end, self.bench.take.average_s);
         let masked = &self.bench.take.masked;
-        // A sound kept while listening whose window reaches into a mask
-        // made since is none of the take's file's: that moment is worked
-        // out from the sound kept, as the file's is (#2151, #3370), not
-        // said to be masked when it isn't.
+        // A stopped take read whole works every moment out from its sound,
+        // as its file does, never from the sound kept while listening: cut
+        // at other beats on other guides, that differs from the file's
+        // (#2151, #3374, Norm 261). Otherwise a sound kept whose window
+        // reaches into a mask made since is none of the take's file's:
+        // that moment is worked out from the sound kept, as the file's
+        // is (#3370), not said to be masked when it isn't.
+        let read_whole = self.stopped_take().is_some();
         let kept: Vec<(f64, &Kept)> = (self.bench.results.sound_history.iter())
-            .filter(|(at, k)| !kept_culled(*at, k.span_s, masked))
+            .filter(|(at, k)| !read_whole && !kept_culled(*at, k.span_s, masked))
             .map(|(at, k)| (*at, k))
             .collect();
         match sound_at(&kept, window, masked, beats, |k| k.span_s) {
@@ -430,8 +435,7 @@ impl TimegrapherApp {
             ui.label(RichText::new(words).color(pal.text_tertiary));
             return;
         };
-        // One Beat follows the watch's beat rate, 28,800 bph until known.
-        let beat_s = 3600.0 / f64::from(live.bph().unwrap_or(28_800).max(1));
+        let beat_s = scope_beat_s(live, end);
         let split = view.zoom.split();
         let specs: Vec<(&'static str, bool, Color32)> = if split {
             vec![("Tick", true, pal.tick), ("Tock", false, pal.tock)]
@@ -662,7 +666,9 @@ impl TimegrapherApp {
         let Some((live, end, kept)) = self.sound_source(shown_at) else {
             return false;
         };
-        let Some(bph) = live.bph() else { return false };
+        let Some(bph) = live.bph_at(end) else {
+            return false;
+        };
         let span = live.config().profile_s.max(0.5);
         let from = (end - span).max(0.0);
         // A little audio either side of the beats for the template windows.
@@ -780,6 +786,12 @@ fn read_shifted(
 /// Sound read for the Scope (samples, start s, rate) and the line to show
 /// over it.
 type ScopeSound = (Option<(Vec<f32>, f64, f64)>, Option<String>);
+
+/// One Beat on the Scope at `end`, seconds: it follows the beat rate of
+/// the watch heard then, 28,800 bph until known.
+pub(super) fn scope_beat_s(live: &LiveAnalyzer, end: f64) -> f64 {
+    3600.0 / f64::from(live.bph_at(end).unwrap_or(28_800).max(1))
+}
 
 /// Where a beat's trace is kept: the take, and the beat's index and time
 /// at this zoom and beat.

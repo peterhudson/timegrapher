@@ -277,8 +277,13 @@ rates read slow by `ppm` × 0.0864 s/d), `ppm_sd`, `span_s`, `measured_utc` and
 `source` (`measure`, `log` or `set`). `measure` listens (nothing need be on
 the microphone) and fits the audio that arrives against the system clock,
 which must be kept by NTP; 20 minutes gives about ±0.3 ppm. `from-log`
-takes the error from a recording's clock log. Neither stores anything
-without `--save`.
+takes the error from a recording's clock log, fitted with the breaks the
+`session.json` beside the recording lists for the whole take, as `long`
+fits it, so sound the take lost is not read as a clock error (#3405). It
+refuses a recording whose `session.json` can't be read, lists a break with
+no place (or a gap that isn't a number), or doesn't list that recording; a
+break with no gap given is fitted as one of unknown length. Neither stores
+anything without `--save`.
 
 An input is told apart by its endpoint id (#2406): two inputs of one name
 (two of the same USB adapter) each keep their own entry, and an entry kept
@@ -504,7 +509,7 @@ The file holds one `timegrapher.live/1` document:
 | `done` | The recording has ended (the take is still being checked) |
 | `average_s` | The averaging time of `reading`, 10 s as in the app |
 | `beats_heard` | Beats heard so far |
-| `reading` | The live reading as the app shows it: `rate_s_per_day`, `bph_measured` and `bph_measured_se` (the beat rate heard from that rate and `rate_error_s_per_day`, as for `analyze`; off every standard rate, the caveat `off_standard_rate`'s; left out with no rate), `amplitude_deg` (`amplitude_error_deg`), `beat_error_unlock_ms` (the headline) and `beat_error_ms` (from the drop), `bph`, `beats_used`, `span_s`, `jitter_us`, `timing_scatter_fraction` (as for `analyze`), `snr`, `clipped_beats`, `clipped_fraction`, `watch_heard`, `finding_beat` (a regular run is being found, after silence, noise or the take's start: no figures yet), `fit_waiting` (a watch is heard, but over an average of 10 s or more the beats its rate is fitted on span under 4 s, as just after a dropout, so its figures are null until they span 4 s, #2731; `watch_heard` stays true), `rate_error_s_per_day` (the scatter of 10 s windows over the run so far scaled to `average_s`, `null` until the take holds 30 of its every-other 10 s windows, about 300 s of beats; a shorter run borrows their scatter, #1470), `beat_error_unlock_error_ms` (the standard error of the 2 s windows) and `beat_error_source` (unlock, drop or null) and `caveats[]` (as `analyze` gives them, over the averaging time, including `lock_template_kept`: the beat template built from the first 47 s read both sides in a share of the 2 s amplitude windows lower by more than 2 standard errors than the one a short window gave, as live locks on, so that one was kept; a saved take's reading chooses the same way, #1503); readings are null until enough beats are heard, and whenever `watch_heard` is false (no regular beat found, as `analyze` nulls them; judged over the 10 s windows looking back at least 15 s from the reading's end, so a 2, 4 or 8 s average is judged as a 10 s one ending there; under 10 s of sound since the start or the latest break, regularity is not assessed) |
+| `reading` | The live reading as the app shows it: `rate_s_per_day`, `bph_measured` and `bph_measured_se` (the beat rate heard from that rate and `rate_error_s_per_day`, as for `analyze`; off every standard rate, the caveat `off_standard_rate`'s; left out with no rate), `amplitude_deg` (`amplitude_error_deg`), `beat_error_unlock_ms` (the headline) and `beat_error_ms` (from the drop), `bph`, `beats_used`, `span_s`, `jitter_us`, `timing_scatter_fraction` (as for `analyze`), `snr`, `clipped_beats`, `clipped_fraction`, `watch_heard`, `finding_beat` (a regular run is being found, after silence, noise or the take's start: no figures yet), `fit_waiting` (a watch is heard, but over an average of 10 s or more the beats its rate is fitted on span under 4 s, as just after a dropout, so its figures are null until they span 4 s, #2731: where those beats run on to within 4 s of the reading's end, the watch is arriving and `finding_beat` is true; where they stop earlier in the window, as when a watch stops or is lifted off the stand, no regular beat is heard over it: `watch_heard` is false, with the `no_watch` reason `stops_early`, live readings only, #3375), `rate_error_s_per_day` (the scatter of 10 s windows over the run so far scaled to `average_s`, `null` until the take holds 30 of its every-other 10 s windows, about 300 s of beats; a shorter run borrows their scatter, #1470), `beat_error_unlock_error_ms` (the standard error of the 2 s windows) and `beat_error_source` (unlock, drop or null) and `caveats[]` (as `analyze` gives them, over the averaging time, including `lock_template_kept`: the beat template built from the first 47 s read both sides in a share of the 2 s amplitude windows lower by more than 2 standard errors than the one a short window gave, as live locks on, so that one was kept; a saved take's reading chooses the same way, #1503); readings are null until enough beats are heard, and whenever `watch_heard` is false (no regular beat found, as `analyze` nulls them; judged over the 10 s windows looking back at least 15 s from the reading's end, so a 2, 4 or 8 s average is judged as a 10 s one ending there; under 10 s of sound since the start or the latest break, regularity is not assessed) |
 | `strip` | The paper strip: `span_s` (30), `period_s`, `generation`, and `beats` as `[time_s, lead_ms, side]` for the last 30 s. `lead_ms` is how early the beat came against a clock at the nominal rate, anchored on the first 16 beats as the app anchors its strip. `side` is 0 for the Tick and 1 for the Tock. `generation` goes up by one in each document written after the beats already given were numbered again: the sides named the other way round (mostly in the first 10 s, or after a jump), the beat template built again from the first 47 s taking over (#1327), or a new run of beats, on which the anchor is set again. Where every beat is numbered again, the anchor moves with them and each beat's `lead_ms` stays; where only the beats after a jump are, theirs move by a beat period. Beats in the newest 4 s may be timed again as their sound is heard whole; an older beat's `side` changes only when `generation` does. A reader draws the whole strip from each document |
 | `trend` | The readings, read about once a second, as columns `t_s`, `rate`, `amplitude`, `beat_error`, and aligned `beat_error_source` (`"unlock"`, `"drop"`, or null). Beat error is signed: from the unlock, else from the drop where the unlock is not found. It keeps the whole take in at most 300 points, one step apart where a reading was heard: the first reading in each step of the take, the step starting at 1 s and doubling each time 300 points would be passed; the newest reading is always the last point |
 
@@ -801,9 +806,11 @@ limit, the gap or the seam stops, or a servo read in the gap) exits 1
 and moves nothing, and the message says what to do from where the servo
 reads (from the gap: jog back the other way, toward the limit it names).
 A move that starts but doesn't arrive is not a refusal: a servo that
-stops more than 1° from where it was sent (2° once limp), or is stopped
-part way, exits 1 with both servos' torque off where they stand, so a
-`move` can end part way, the tilt at 0 and the rotation short (#3187).
+stops more than 1° from where it was sent (2° once limp, both servos
+checked again after the last move), rests outside its limits, or is
+stopped part way, exits 1 with both servos' torque off where they stand,
+so a `move` can end part way, the tilt at 0 and the rotation short
+(#3187).
 `read` says where they are then. An interrupted command can leave a
 servo holding with its torque on: `release` switches it off.
 

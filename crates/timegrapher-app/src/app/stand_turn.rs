@@ -29,7 +29,7 @@
 use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -158,6 +158,8 @@ pub(crate) struct HeldAt {
     pub(crate) to: Option<Stop>,
     /// The last stop it got to since it opened.
     pub(crate) from: Option<Stop>,
+    /// Whether the turn to `to` had begun to move.
+    pub(crate) began: bool,
 }
 
 /// A stand thread's flags (#3285): `stop` stops a move part way, torque
@@ -294,6 +296,8 @@ impl Drive for Port {
 struct Course {
     to: Option<Stop>,
     from: Option<Stop>,
+    /// Whether the turn to `to` has begun to move.
+    began: bool,
 }
 
 impl Flags {
@@ -370,6 +374,7 @@ fn held_at(stand: &mut Port, course: &Course) -> HeldAt {
         },
         to: course.to.clone(),
         from: course.from.clone(),
+        began: course.began,
     }
 }
 
@@ -429,7 +434,11 @@ fn turn_held(
     waiting: &mut VecDeque<Ask>,
 ) -> Option<Answer> {
     let (asks, answers) = io;
-    course.to = Some(stop.clone());
+    (course.to, course.began) = (Some(stop.clone()), false);
+    // Asked while held: All Clear says the turn it will make (#3458).
+    if flags.held.load(Ordering::SeqCst) {
+        let _ = answers.send(Answer::Held(held_at(stand, course)));
+    }
     loop {
         if !flags.wait_release(stand, course, asks, answers, waiting) {
             return None;
@@ -437,6 +446,7 @@ fn turn_held(
         if !confirm_first(stand, flags, asks, answers, waiting) {
             return None;
         }
+        course.began = true;
         match stand.turn(stop.clone()) {
             Ok(()) => {
                 course.from = course.to.take();
@@ -531,6 +541,7 @@ fn run_port(
     let mut course = Course {
         to: None,
         from: None,
+        began: false,
     };
     // Asked before the person answered, kept for after.
     let mut waiting = VecDeque::new();
@@ -617,11 +628,14 @@ fn run_port(
 /// was last asked: from launch (nothing in the app knows where a stand
 /// is until it turns, Vernon 360 on #3290), or since a turn failed, was
 /// stopped part way, or a pick found it unplugged or not set up. A turn
-/// that arrives, or Set Up finished, makes it known.
+/// that arrives, or Set Up finished, makes it known. And how many turns
+/// have ended, so the Stand pane reads again after a turn it wasn't drawn
+/// for (#3384).
 #[derive(Debug)]
 pub(crate) struct Motion {
     pub(crate) moving: AtomicBool,
     pub(crate) lost: AtomicBool,
+    turns: AtomicUsize,
 }
 
 impl Default for Motion {
@@ -629,6 +643,7 @@ impl Default for Motion {
         Motion {
             moving: AtomicBool::new(false),
             lost: AtomicBool::new(true),
+            turns: AtomicUsize::new(0),
         }
     }
 }
@@ -646,9 +661,15 @@ impl Motion {
         self.lost.store(lost, Ordering::Relaxed);
     }
 
+    /// How many turns have ended since the app started.
+    pub(crate) fn turns(&self) -> usize {
+        self.turns.load(Ordering::Relaxed)
+    }
+
     /// A turn ended: there (`arrived`), or not known where.
-    fn ended(&self, arrived: bool) {
+    pub(super) fn ended(&self, arrived: bool) {
         self.set_lost(!arrived);
+        self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
     }
 }
@@ -669,6 +690,9 @@ pub(crate) struct TestStand {
     asking: Option<Box<(setup::Pose, Option<StandDrawing>)>>,
     /// Where the E-STOP left it, once its thread has read it back.
     pub(super) held_at: Option<Box<HeldAt>>,
+    /// Read-backs asked for and not yet come: only the last E-STOP's
+    /// answer says where the stand is (#3419).
+    held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
     motion: Arc<Motion>,
 }
@@ -753,6 +777,7 @@ impl TestStand {
             reading: None,
             asking: None,
             held_at: None,
+            held_asked: 0,
             motion,
         }
     }
@@ -764,6 +789,7 @@ impl TestStand {
         self.flags.held.store(true, Ordering::SeqCst);
         self.flags.stop.store(true, Ordering::SeqCst);
         self.held_at = None;
+        self.held_asked += 1;
         self.ask(Ask::Held);
     }
 
@@ -808,7 +834,8 @@ impl TestStand {
     /// was, so the caller passes it over.
     fn kept_held(&mut self, a: &Answer) -> bool {
         if let Answer::Held(at) = a {
-            self.held_at = Some(Box::new(at.clone()));
+            self.held_asked = self.held_asked.saturating_sub(1);
+            self.held_at = (self.held_asked == 0).then(|| Box::new(at.clone()));
         }
         matches!(a, Answer::Held(_))
     }
@@ -852,10 +879,10 @@ impl TestStand {
         loop {
             match self.answers.try_recv() {
                 Ok(Answer::Confirm(pose)) => self.asking = Some(Box::new((pose, None))),
-                Ok(Answer::Held(at)) => self.held_at = Some(Box::new(at)),
+                Ok(a) if self.kept_held(&a) => {}
                 Ok(Answer::Arrived) => return Some(Ok(())),
                 Ok(Answer::Failed(why) | Answer::NotStarted(why)) => return Some(Err(why)),
-                Ok(Answer::Ended(..)) => {}
+                Ok(Answer::Ended(..) | Answer::Held(_)) => {}
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => return Some(Err(STOPPED_ANSWERING.into())),
             }
@@ -1021,7 +1048,10 @@ impl TimegrapherApp {
                 }
             }
             Answer::Ended(_, None) => {}
-            Answer::Arrived => self.stand_arrived(now),
+            Answer::Arrived => {
+                self.stand_arrived(now);
+                self.bench_before_at(self.bench.take.position);
+            }
             Answer::Failed(why) if held => self.stand_failed(why),
             Answer::NotStarted(why) if held => self.stand_not_at_position(why, now),
             Answer::Failed(_) | Answer::NotStarted(_) | Answer::Confirm(_) | Answer::Held(_) => {}
@@ -1034,7 +1064,7 @@ impl TimegrapherApp {
     /// turn.
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
         if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
-            test.pause(now);
+            test.reading_refused(now);
         }
         self.stand_failed(why);
     }
@@ -1058,9 +1088,9 @@ impl TimegrapherApp {
     /// The stand couldn't be opened or failed to turn the watch: its torque
     /// is off, nothing more moves, and the test stops, saying why (Hugh
     /// 179 on #3146): nobody turns a watch held in the stand by hand.
-    /// Before a position is measured it stops before it began and keeps
-    /// nothing; after, it ends as Stop Test ends it, keeping the positions
-    /// measured. Under a plan, the plan stops it, saying why.
+    /// Before a position is measured whole it keeps nothing, and says it
+    /// stopped before it began only where nothing was measured; after, it
+    /// ends as Stop Test ends it, keeping the positions measured. Under a plan, the plan stops it, saying why.
     fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {
@@ -1080,8 +1110,12 @@ impl TimegrapherApp {
         if why == LISTENING_STOPPED {
             return self.stop_test();
         }
+        // Nothing is kept before a position is measured whole; only a test
+        // that measured nothing stopped before it began (Hugh 211 on
+        // #3357).
         if test.stretches().is_empty() {
-            return self.stopped_before_begun(name, &why);
+            let measured = test.measured_any();
+            return self.stopped_before_begun(name, &why, measured);
         }
         self.stop_test();
         self.error(format!(

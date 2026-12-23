@@ -169,7 +169,7 @@ fn live_saved_and_kept_read_the_same_lines_at_every_read() {
     let mut heard = 0usize;
     for (i, part) in parts_heard.iter().enumerate() {
         if i > 0 {
-            live.cut();
+            live.cut_at(heard);
         }
         for block in part.chunks(4800) {
             live.push(block);
@@ -177,7 +177,8 @@ fn live_saved_and_kept_read_the_same_lines_at_every_read() {
             let Some(t) = live.due() else {
                 continue;
             };
-            let c = live.measure_due();
+            live.set(usbclock::measure_at(&live.samples(t), FS, t));
+            let c = live.clock();
             let n = at(t);
             // The take saved now: its sound to this sample.
             let dir = scratch(&format!("eq-{n}"));
@@ -221,7 +222,7 @@ fn live_saved_and_kept_read_the_same_lines_at_every_read() {
             let mut again = usbclock::Live::new(FS);
             for (j, s) in sound.iter().enumerate() {
                 if j > 0 {
-                    again.cut();
+                    again.cut_at(a);
                 }
                 again.push(s);
             }

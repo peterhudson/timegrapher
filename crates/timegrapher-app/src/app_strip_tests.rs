@@ -1370,3 +1370,67 @@ fn a_return_after_a_dropout_stays_on_the_fitted_strip() {
         let _ = std::fs::remove_dir_all(base);
     }
 }
+
+/// A take just stopped ends its strip where its file opened ends it, once
+/// its Stop read is done, and not at the live engine's last beat, which
+/// leaves the last part-second to a pass that never comes (#3390). Paused
+/// for a minute part way: the pause, which the file's sound leaves out,
+/// is on the stopped strip.
+#[test]
+fn a_stopped_strip_ends_where_its_file_opened_does() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        duration_s: 20.3,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let pause_s = 60.0;
+    let base = std::env::temp_dir().join(format!("otg-strip-end-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "strip end".into());
+    app.bench.session.listen();
+    let info = app.info("strip end", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    hear(&mut app, &tx, &once, 3000);
+    let at = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.bench.session.pause(at).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(pause_s);
+    let resumed = live.duration_s();
+    app.bench.session.resumed_at(resumed);
+    hear(&mut app, &tx, &once, 23_300);
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(t.elapsed().as_secs() < 120, "the Stop read is under way");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(app.stopped_take().is_some(), "read whole");
+    let mut file = TimegrapherApp::with_devices(Vec::new(), None);
+    file.bench.recording.input = Input::File;
+    file.start_batch(&base.join("live"));
+    while file.bench.recording.batch.is_some() {
+        assert!(t.elapsed().as_secs() < 240, "still opening");
+        file.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+    let (stopped, opened) = (app.strip_end_s(), file.strip_end_s());
+    let live = app.latest_s();
+    assert!(live < stopped - 0.1, "live ends early: {live} {stopped}");
+    assert!(
+        (stopped - pause_s - opened).abs() < 1e-6,
+        "stopped {stopped}, opened {opened}"
+    );
+    for fit in [false, true] {
+        app.bench.panes_view.strip_fit = fit;
+        assert_eq!(app.take_span(), Some((0.0, stopped)));
+        assert_eq!(app.strip_end_s(), stopped);
+    }
+}

@@ -93,14 +93,6 @@ impl<T> SoundSample<T> {
         self.items.into_iter().map(|(t, _, v)| (t, v)).collect()
     }
 
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
     pub fn retain(&mut self, f: impl FnMut(&(f64, bool, T)) -> bool) {
         self.items.retain(f);
     }
@@ -124,9 +116,9 @@ mod tests {
         let n = 80 * 3600 * 10;
         for i in 0..n {
             s.push(i as f64 * 0.1, i % 2 == 0, ());
-            assert!(s.len() <= SOUND_SAMPLE_BEATS);
+            assert!(s.items.len() <= SOUND_SAMPLE_BEATS);
         }
-        assert!(s.len() > SOUND_SAMPLE_BEATS / 2, "{}", s.len());
+        assert!(s.items.len() > SOUND_SAMPLE_BEATS / 2, "{}", s.items.len());
         let last = (n - 1) as f64 * 0.1;
         for even in [true, false] {
             let t: Vec<f64> = s
@@ -152,7 +144,7 @@ mod tests {
         for i in 0..SOUND_SAMPLE_BEATS {
             s.push(i as f64 * 0.125, i % 2 == 0, i);
         }
-        assert_eq!(s.len(), SOUND_SAMPLE_BEATS);
+        assert_eq!(s.items.len(), SOUND_SAMPLE_BEATS);
     }
 
     /// A steady watch's beats fill whole cells once the cells are wider
@@ -166,11 +158,11 @@ mod tests {
             let mut s = SoundSample::default();
             for i in 0..n {
                 s.push(i as f64 * beat, i % 2 == 0, i);
-                assert!(s.len() <= SOUND_SAMPLE_BEATS);
+                assert!(s.items.len() <= SOUND_SAMPLE_BEATS);
             }
             assert!(s.gap_s > 2.0 * beat, "{bph}: cells wider than two beats");
             let even = s.items().iter().filter(|k| k.1).count();
-            let odd = s.len() - even;
+            let odd = s.items.len() - even;
             assert!(even.abs_diff(odd) <= 1, "{bph}: {even} even, {odd} odd");
             for k in s.items() {
                 assert_eq!(k.1, k.2 % 2 == 0, "{bph}: the side kept with its beat");

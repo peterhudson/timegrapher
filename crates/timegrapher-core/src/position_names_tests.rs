@@ -228,13 +228,13 @@ fn six() -> Vec<crate::session::SourcedFigures> {
 /// in the names its header gives; Crown as before.
 #[test]
 fn the_text_report_names_positions_as_chosen() {
-    use crate::text_report::{positions_of, Header};
+    use crate::text_report::{positions_listed, Header};
     let report = |names| {
         let header = Header {
             names,
             ..Default::default()
         };
-        positions_of(&header, &six(), None, &P::ALL, &[])
+        positions_listed(&header, &six(), None, (&P::ALL, &P::ALL), &[])
     };
     let down = report(HourDown);
     assert!(down.contains("9 Down"), "{down}");

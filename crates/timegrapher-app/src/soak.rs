@@ -8,8 +8,7 @@
 //! input, whether it listens, the sound its take
 //! holds against the time it has listened (the sound recovered), and its
 //! input's breaks, the sound they lost and how far behind its sound came
-//! in. Nothing is shown in the window; the headless half of a run is
-//! `core/tests/station_soak.rs`.
+//! in. Nothing is shown in the window.
 //!
 //! The lines are written by the listening thread ([`crate::pump`]), which
 //! runs whether the window draws or not; with no frames between two lines
@@ -118,9 +117,14 @@ impl Soak {
         }
     }
 
-    /// Add a line if [`EVERY`] has passed since the last, at `now`.
+    /// Whether [`EVERY`] has passed since the last line, at `now`.
+    pub(crate) fn due(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.noted) >= EVERY
+    }
+
+    /// Add a line if one is [`Self::due`] at `now`.
     pub(crate) fn tick(&mut self, app: &Mutex<TimegrapherApp>, now: Instant) {
-        if now.saturating_duration_since(self.noted) < EVERY {
+        if !self.due(now) {
             return;
         }
         let rows = crate::pump::lock(app).soak_rows();

@@ -32,9 +32,15 @@ fn listening(app: &mut TimegrapherApp, i: usize, base: &Path) -> Sender<Event> {
 
 /// `seconds` of a watch beating `bph`, sent as a microphone sends it.
 fn send_watch(tx: &Sender<Event>, bph: u32, seconds: f64) {
+    send_watch_at(tx, bph, seconds, 0.0);
+}
+
+/// [`send_watch`], the watch gaining `rate` s/d.
+fn send_watch_at(tx: &Sender<Event>, bph: u32, seconds: f64, rate: f64) {
     let cfg = SynthConfig {
         duration_s: seconds,
         bph,
+        rate_s_per_day: rate,
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
@@ -152,12 +158,79 @@ fn a_take_recorded_on_a_bench_not_on_show_is_busy() {
     assert_eq!(ends, Some(false));
     assert_eq!(
         busy,
-        [0, 1].map(|_| Some(crate::take_note::RECORDING.to_string()))
+        [0, 1].map(|_| Some(
+            "Station 2 is still recording this take. Press Stop there first.".to_string()
+        ))
     );
     assert!(
         moving.is_some_and(|m| m.contains("being recorded")),
         "{moving:?}"
     );
+}
+
+/// Whether the menu's `act` on a take opens its question, and what the
+/// status bar then says.
+fn ask(app: &mut TimegrapherApp, act: watches::TakeAction) -> (bool, Option<String>) {
+    app.message = None;
+    app.take_action(Some(act));
+    let asked = app.watches_view.take_ask.take().is_some();
+    (asked, app.message.take().map(|m| m.0))
+}
+
+/// Delete… and Keep Analysis Only… on a take a bench not on show is
+/// recording say so at once, with no question first; once it stops, each
+/// asks (#2870).
+#[test]
+fn no_question_is_asked_about_a_take_recorded_on_a_bench_not_on_show() {
+    use watches::TakeAction::{Delete, KeepAnalysis};
+    let b = base("ask");
+    let take = b.join("Takes").join("2026-12-22 08.00");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 1, &b);
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+    });
+    let recording = [Delete(take.clone()), KeepAnalysis(take.clone())].map(|a| ask(&mut app, a));
+    app.with_bench(1, |a| a.bench.recording.capture = None);
+    let stopped = [Delete(take.clone()), KeepAnalysis(take.clone())].map(|a| ask(&mut app, a));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    let why = Some("Station 2 is still recording this take. Press Stop there first.".to_string());
+    assert_eq!(recording, [(false, why.clone()), (false, why)]);
+    assert_eq!(stopped, [(true, None), (true, None)]);
+}
+
+/// A take busy with what ends by itself, a read for the list, still gets
+/// each question: it may have ended by the answer (#2870).
+#[test]
+fn a_take_being_read_for_the_list_still_gets_its_question() {
+    use watches::TakeAction::{Delete, KeepAnalysis};
+    let mut app = two_benches();
+    let take = std::env::temp_dir().join("Takes").join("2026-12-22 08.10");
+    app.watches_view.take_readings.set_now(Some(take.clone()));
+    let read = app.take_refusal(&take, false).map(|r| r.ends);
+    assert_eq!(read, Some(true), "it is being read");
+    for act in [Delete(take.clone()), KeepAnalysis(take.clone())] {
+        assert_eq!(ask(&mut app, act), (true, None));
+    }
+}
+
+/// A take recorded on the station on show is refused without naming the
+/// station: its Stop is the one in view (Hugh 211 on #3441).
+#[test]
+fn a_take_recorded_on_the_station_on_show_names_no_station() {
+    let b = base("shown");
+    let take = b.join("Takes").join("2026-12-22 08.20");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 0, &b);
+    let m = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, take.clone(), m);
+    let busy = [false, true].map(|keep| app.take_busy(&take, keep));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    let why = Some("This take is still being recorded. Press Stop first.".to_string());
+    assert_eq!(busy, [why.clone(), why]);
 }
 
 /// Benches keep their tab order however they are shown, and each keeps
@@ -677,4 +750,181 @@ fn the_headphones_follow_the_station_on_show() {
         app.with_bench(i, |a| a.bench.recording.capture = None);
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Turning to another station's tab, the reading cards' sparklines draw
+/// that station's own seconds, never those read for the station left,
+/// though both takes' [`Revision`]s stand at the same counts.
+#[test]
+fn each_stations_sparklines_are_its_own() {
+    let b = base("sparks");
+    let mut app = two_benches();
+    let (b0, b1) = (b.join("0"), b.join("1"));
+    let tx0 = listening(&mut app, 0, &b0);
+    let tx1 = listening(&mut app, 1, &b1);
+    send_watch_at(&tx0, 21600, 40.0, 60.0);
+    send_watch_at(&tx1, 28800, 40.0, -60.0);
+    for i in 0..app.bench_count() {
+        while app.pump_bench(i).unwrap() > 0 {}
+        // Until the first chunk is read again the figures come from reads in the background,
+        // which end where they may: read to the end here, as a stop does.
+        app.with_bench(i, |a| {
+            a.bench.recording.live.as_mut().unwrap().read_as_file_now();
+        });
+    }
+    // The counters start alike on every bench and move with its own take,
+    // so two stations' can stand at the same counts.
+    let rev = app.bench.take.rev;
+    app.with_bench(1, |a| a.bench.take.rev = rev);
+    let last = |app: &TimegrapherApp| {
+        let r = app.card_reading().expect("a reading");
+        let trend = app.spark_trend(&r);
+        trend[trend.len() - 2].rate_s_per_day.expect("a rate")
+    };
+    let first = last(&app);
+    app.show_bench(1);
+    let second = last(&app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!((first - 60.0).abs() < 5.0, "{first}");
+    assert!((second + 60.0).abs() < 5.0, "{second}");
+}
+
+/// A kept clock forgotten in Settings stops correcting every bench on its
+/// input, not only the one on show; another input's stays, and so does a
+/// clock measured from the recording's own USB lines (#3428). Run in a
+/// child process for its own settings folder.
+#[test]
+fn a_forgotten_clock_corrects_no_bench() {
+    const MARKER: &str = "TIMEGRAPHER_BENCHES_FORGET_TEST_CHILD";
+    if std::env::var_os(MARKER).is_none() {
+        let root = base("forget");
+        std::fs::create_dir_all(&root).unwrap();
+        let test = module_path!().split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{test}::a_forgotten_clock_corrects_no_bench"),
+            ])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && out.contains("1 passed"), "{out}");
+        return;
+    }
+    let kept = |id: &str| clockstore::DeviceClock {
+        device: "USB Audio".into(),
+        id: Some(id.into()),
+        ppm: 20.0,
+        ppm_sd: Some(0.2),
+        span_s: 1200.0,
+        measured_utc: "2026-12-20T00:00:00Z".into(),
+        source: "measure".into(),
+    };
+    let (gone, other) = (kept("alsa:hw:A"), kept("alsa:hw:B"));
+    // The clock each bench's rate is on, as its frame leaves it.
+    let ppm = |app: &mut TimegrapherApp| {
+        [0, 1].map(|i| {
+            app.with_bench(i, |a| {
+                a.follow_live_usb();
+                a.bench.take.take_clock.as_ref().map(|c| c.ppm)
+            })
+            .unwrap()
+        })
+    };
+    // Station 1 reads on the clock forgotten; station 2, on show, on
+    // another input's, then on the same one.
+    for (shown, after) in [(&other, Some(20.0)), (&gone, None)] {
+        let mut app = two_benches();
+        for (i, clock) in [(0, &gone), (1, shown)] {
+            app.with_bench(i, |a| {
+                a.reset_session(48000, "test".into());
+                a.bench.recording.live_usb = Some(live_usb::LiveUsb::new(48000));
+                a.put_input_clock(Some(clock.clone()));
+            });
+        }
+        app.show_bench(1);
+        assert_eq!(ppm(&mut app), [Some(20.0); 2]);
+        app.forget_clock(&gone);
+        assert_eq!(ppm(&mut app), [None, after]);
+    }
+    // A hidden bench already on its USB lines' clock, with nothing new to
+    // follow, stays on it.
+    let mut app = two_benches();
+    app.reset_session(48000, "test".into());
+    app.bench.recording.live_usb = None;
+    app.put_input_clock(Some(gone.clone()));
+    app.put_take_clock(
+        timegrapher_core::take::clock(None, 0, 0, Some(-12.0), Some(20.0), 60.0).unwrap(),
+        None,
+    );
+    app.show_bench(1);
+    app.forget_clock(&gone);
+    assert_eq!(ppm(&mut app), [Some(-12.0), None]);
+}
+
+/// A watch lifted off drops live's template; the charts' points are left as they were read, not
+/// worked out again over the whole take, which would hold the app for seconds on a long one.
+#[test]
+fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
+    let b = base("lifted");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    let c = SynthConfig {
+        // Past the first chunk read again, which takes over about a minute in.
+        duration_s: 70.0,
+        ..Default::default()
+    };
+    let watch = generate(&c, |_| 270.0, |_| 0.0).samples;
+    let mut r = timegrapher_core::synth::Rng::new(9);
+    let empty: Vec<f32> = (0..30 * 48000)
+        .map(|_| (r.normal() * 0.002) as f32)
+        .collect();
+    let mut at = 1.0;
+    let mut hear = |app: &mut TimegrapherApp, sound: &[f32]| {
+        for part in sound.chunks(9600) {
+            at += 0.2;
+            tx.send(Event::Audio(capture::Block {
+                samples: part.to_vec(),
+                at: std::time::UNIX_EPOCH + Duration::from_secs_f64(at),
+            }))
+            .unwrap();
+            app.pump_bench(0);
+        }
+    };
+    let seen = |app: &mut TimegrapherApp| {
+        app.with_bench(0, |a| a.bench.recording.rebuild_seen.switch_s)
+            .unwrap()
+    };
+    hear(&mut app, &watch);
+    assert!(seen(&mut app).is_some(), "no template took over");
+    // A mark on the first point: a fresh read of the run would lose it.
+    app.with_bench(0, |a| a.bench.results.trend[0].t = -1.0);
+    hear(&mut app, &empty);
+    assert_eq!(seen(&mut app), None, "the beat was never lost");
+    let marked =
+        |app: &mut TimegrapherApp| app.with_bench(0, |a| a.bench.results.trend[0].t) == Some(-1.0);
+    assert!(marked(&mut app), "the whole run was read again");
+    // Put back, the watch is found again and its readings carry on after the ones kept.
+    hear(&mut app, &watch);
+    app.with_bench(0, |a| {
+        let (trend, live) = (&a.bench.results.trend, a.bench.recording.live.as_ref());
+        assert!(trend.windows(2).all(|w| w[0].t < w[1].t));
+        let last = trend.last().unwrap();
+        assert!(last.heard && last.t > live.unwrap().duration_s() - 1.0);
+        assert!((last.rate_s_per_day.unwrap() - 5.0).abs() < 1.0, "{last:?}");
+        assert!(
+            (last.amplitude_deg.unwrap() - 270.0).abs() < 5.0,
+            "{last:?}"
+        );
+    });
+    assert!(
+        marked(&mut app),
+        "the whole run was read again on its return"
+    );
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
 }
