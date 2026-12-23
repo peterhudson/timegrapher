@@ -15,6 +15,7 @@
 use crate::calibre_specs::{Diameter, PowerReserve, Stated};
 use crate::periodicity::Wheel;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const DATA: &str = include_str!("../data/train-wheels.json");
@@ -385,31 +386,51 @@ pub fn find(name: &str) -> Option<&'static Calibre> {
 /// was always taken.
 /// So "ETA 2732" is the ETA 2732, not the Cyma ETA 2732 whose name
 /// without its maker is the same.
+///
+/// Looked up in an index made once: the app asks many times a redraw, and
+/// going through the table each time took over half the window's time
+/// (#3547).
 pub fn named(name: &str) -> Vec<&'static Calibre> {
-    let k = key(name);
-    if k.is_empty() {
-        return Vec::new();
-    }
-    let tier = |c: &Calibre| {
-        if key(&c.calibre) == k {
-            Some(0)
-        } else if key(c.calibre.strip_prefix(c.maker.as_str()).unwrap_or("")) == k
-            || c.family.iter().any(|f| key(f) == k)
-        {
-            Some(1)
-        } else if had_name(c, &k) {
-            Some(2)
-        } else {
-            None
+    static INDEX: OnceLock<HashMap<String, Vec<&'static Calibre>>> = OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let mut index: HashMap<String, Vec<&'static Calibre>> = HashMap::new();
+        let tiers: [fn(&Calibre) -> Vec<String>; 3] =
+            [|c| vec![key(&c.calibre)], short_keys, former_keys];
+        // A tier at a time over the whole table, so each name's calibres
+        // go in best first and in table order within a tier.
+        for keys in tiers {
+            for c in all() {
+                for k in keys(c).into_iter().filter(|k| !k.is_empty()) {
+                    let hits = index.entry(k).or_default();
+                    if !hits.iter().any(|h| std::ptr::eq(*h, c)) {
+                        hits.push(c);
+                    }
+                }
+            }
         }
-    };
-    let mut hits: Vec<(u8, &'static Calibre)> = all()
+        index
+    });
+    index.get(&key(name)).cloned().unwrap_or_default()
+}
+
+/// The [`key`]s of `c`'s name without the maker and of its family names.
+fn short_keys(c: &Calibre) -> Vec<String> {
+    let mut keys = vec![key(without_maker(&c.calibre, c))];
+    keys.extend(c.family.iter().map(|f| key(f)));
+    keys
+}
+
+/// The [`key`]s of the names `c` once went by, with and without the maker.
+fn former_keys(c: &Calibre) -> Vec<String> {
+    c.former_names
         .iter()
-        .filter_map(|c| tier(c).map(|t| (t, c)))
-        .collect();
-    // A stable sort keeps table order within a tier.
-    hits.sort_by_key(|h| h.0);
-    hits.into_iter().map(|h| h.1).collect()
+        .flat_map(|f| [key(f), key(without_maker(f, c))])
+        .collect()
+}
+
+/// `name` without `c`'s maker before it; empty when it doesn't start so.
+fn without_maker<'a>(name: &'a str, c: &Calibre) -> &'a str {
+    name.strip_prefix(c.maker.as_str()).unwrap_or("")
 }
 
 /// What to say when `name` is not one calibre's full name and fits
@@ -441,14 +462,6 @@ pub fn also_named_note(name: &str) -> Option<String> {
     ))
 }
 
-/// Whether `c` once went by the name whose [`key`] is `k`, with or without
-/// the maker.
-fn had_name(c: &Calibre, k: &str) -> bool {
-    c.former_names
-        .iter()
-        .any(|f| key(f) == k || key(f.strip_prefix(c.maker.as_str()).unwrap_or("")) == k)
-}
-
 /// The current name of a table entry once called `name`, matched as
 /// [`find`] matches a former name; `None` for a name still in use or not
 /// in the table.
@@ -459,7 +472,7 @@ pub fn renamed(name: &str) -> Option<&'static str> {
     }
     all()
         .iter()
-        .find(|c| had_name(c, &k))
+        .find(|c| former_keys(c).contains(&k))
         .map(|c| c.calibre.as_str())
 }
 
@@ -569,6 +582,51 @@ mod tests {
             None
         );
         assert_eq!(asset_copyright("not json", &a), None);
+    }
+
+    /// Every name the table knows picks the calibres a walk through the
+    /// table picks, in the same order, and finding them costs far less than
+    /// that walk (#3547): the app asks many times a redraw.
+    #[test]
+    fn a_name_is_looked_up_without_going_through_the_table() {
+        let walk = |k: &String| {
+            let mut hits: Vec<(usize, &Calibre)> = Vec::new();
+            for c in all() {
+                let tiers = [vec![key(&c.calibre)], short_keys(c), former_keys(c)];
+                hits.extend(tiers.iter().position(|t| t.contains(k)).map(|t| (t, c)));
+            }
+            hits.sort_by_key(|h| h.0);
+            hits.into_iter()
+                .map(|h| h.1 as *const _)
+                .collect::<Vec<_>>()
+        };
+        // One in a hundred names, as each walk is slow, and those several share.
+        let names = all().iter().step_by(100).flat_map(|c| {
+            let mut keys = short_keys(c);
+            keys.push(key(&c.calibre));
+            keys.extend(former_keys(c));
+            keys
+        });
+        for k in names.chain(["321", "520", "9015"].map(String::from)) {
+            if !k.is_empty() {
+                let found: Vec<*const Calibre> =
+                    named(&k).into_iter().map(|c| c as *const _).collect();
+                assert_eq!(found, walk(&k), "{k}");
+            }
+        }
+        assert!(named("").is_empty() && named("no such calibre").is_empty());
+
+        let start = std::time::Instant::now();
+        let keyed: usize = all().iter().map(|c| key(&c.calibre).len()).sum();
+        let once_through = start.elapsed();
+        let start = std::time::Instant::now();
+        let found = (0..10).filter(|_| find("ETA 2824-2").is_some()).count();
+        let ten = start.elapsed();
+        assert!(keyed > 0 && found == 10);
+        assert!(
+            ten < once_through,
+            "ten names {ten:?}, the table once {once_through:?}"
+        );
     }
 
     /// A full name wins over a name without the maker (#1878), and a
