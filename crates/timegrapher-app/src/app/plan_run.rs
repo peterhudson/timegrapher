@@ -272,10 +272,13 @@ impl TimegrapherApp {
     }
 
     /// Why a test's pane can't set a New Test up: a plan runs, between its
-    /// steps too, and its takes are its own (#3487).
+    /// steps too, and its takes are its own (#3487); or the Bench listens
+    /// to a take of its own ([`Self::holds_the_bench`], #3730).
     pub(super) fn new_test_why_not(&self) -> Option<&'static str> {
-        self.plan_running()
-            .then_some("A test plan is running: Stop Plan… on the Listen card ends it.")
+        if self.plan_running() {
+            return Some("A test plan is running: Stop Plan… on the Listen card ends it.");
+        }
+        self.watches_busy().filter(|_| self.holds_the_bench())
     }
 
     /// The runs some bench runs at `now`, by id: the Takes table says
