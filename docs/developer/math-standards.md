@@ -300,6 +300,7 @@ Peter asked for these rules after the isochronism walk was found dropping 5 min 
 | Steadiness tests | 300 s of beats (30 rate readings) | Not run | `joined::MIN_S` | `MIN_PAIRS` worth of readings |
 | Steadiness reading | every fine window in it, from the series' one source (#1364) | Reading left out | `steadiness.rs` | Readings are compared with each other, so each must cover what it says |
 | Wheel lines: a size window or turn | 90% of its readings, no hole over 5 s | Left out | `wheel_lines` `MIN_SHARE`, `MAX_HOLE_S` | A fold averages by phase, and a hole puts one phase short; stricter than 60% because the shape, not a level, is read (reason to be confirmed on the corpus, finding T7) |
+| Late clock log entries | 5 robust SDs off the first line, at most a quarter of the log | All kept, so the SE is the whole log's (#3637) | `clock::MAX_DROPPED` | Late timestamps are few. More than a quarter means the times fall in groups, and dropping one group gives an SE far too small |
 | Clock correction | 10 log entries, SE ≤ 20 ppm | The known correction if there is one (#3623), else card clock, caveat | `clock::MIN_POINTS`, `clock::MAX_SD_PPM` | Count: not recorded (finding T8). 20 ppm: about the crystal error that leaving the correction out leaves in (its doc) |
 | Power Reserve stop | 600 s with no run of 8 good beats | Run goes on | `power_reserve.rs` | Not recorded (finding T8) |
 | Power Reserve hour | a whole hour, span ≥ 3,599 s | Labelled as the last part hour | `power_reserve::Hour::whole` | A second's slack for the sums that make it |

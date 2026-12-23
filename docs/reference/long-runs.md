@@ -164,7 +164,9 @@ milliseconds or nanoseconds, told apart by size), and the audio column's
 unit is whichever of seconds, frames or bytes makes it advance one second
 per second. Only the slope matters, so a constant offset in the audio
 count (a WAV header, a pipe buffer) does no harm. An entry every minute is plenty. Entries more than five
-robust SDs off the fit (a timestamp taken late) are dropped. Runs over
+robust SDs off the fit (a timestamp taken late) are dropped, unless they
+are more than a quarter of the log: its times then fall in groups, and all
+are kept, so the standard error is the whole log's. Runs over
 four hours are mapped with a local straight-line fit every ten minutes
 over two hours, which follows the crystal's drift with temperature.
 
