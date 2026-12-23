@@ -579,6 +579,11 @@ fn a_run_begun_after_its_take_is_read_apart() {
     let results = run(late.clone(), &made(&[], 200.0));
     let listed = positions_measured(&app, &results).unwrap();
     assert_eq!(listed, ["DU", "DD", "CD"]);
+    // Turned on, though only one was measured by its end; held in one.
+    let two = run(late[..2].to_vec(), &made(&[], 85.0));
+    assert_eq!(positions_measured(&app, &two).unwrap(), ["DU"]);
+    let held = run(late[..1].to_vec(), &made(&[], 200.0));
+    assert_eq!(positions_measured(&app, &held), None);
     let [left] = &before_run(&app).collect::<Vec<_>>()[..] else {
         panic!("one position before the run");
     };

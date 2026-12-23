@@ -167,13 +167,17 @@ fn visits_of(run: &Results) -> Option<&[Visit]> {
 
 /// The positions with anything measured of the take whose session file is
 /// `m` and whose Power Reserve results are `run`, in the order first
-/// visited, where its positions are read apart ([`cycled_run`]); `None`
-/// for any other take. A position that only ever got its Settle is not
+/// visited, where its positions are read apart ([`cycled_run`]) and the
+/// stand turned it to more than one; `None` for any other take, such as
+/// a run held in one position (#3525), which keeps its one reading. A position that only ever got its Settle is not
 /// one of the take's (#1980). From the visits alone, up to the last beat:
 /// the sound isn't read (Norm 263 on #3593).
 pub(crate) fn positions_measured(m: &Manifest, run: &Results) -> Option<Vec<String>> {
     run_entry(m, run)?;
     let visits = visits_of(run)?;
+    if visits.iter().all(|v| v.position == visits[0].position) {
+        return None;
+    }
     let mut over: Vec<String> = Vec::new();
     for v in visits {
         let measured = !cycle::measured(std::slice::from_ref(v), run.last_beat_s).is_empty();

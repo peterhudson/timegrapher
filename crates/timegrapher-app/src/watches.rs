@@ -1681,7 +1681,7 @@ fn take_hover(
     let test = count
         .map(|_| TakeTest::Positions)
         .or_else(|| timegrapher_core::library::take_test(dir));
-    let mut figures = if t.by_position && t.positions.len() > 1 {
+    let mut figures = if t.by_position {
         in_the_take("hour by hour, and by position,")
     } else {
         positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2)

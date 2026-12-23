@@ -265,15 +265,23 @@ fn check_watches(root: &Path) {
     assert!(said.is_empty(), "{said:?}");
     let text = String::from_utf8(watches(&["show", "Diver"]).stdout).unwrap();
     assert!(text.contains(" · Dial Up, Dial Down · "), "{text}");
-    // A run in one position has its reading, as before.
+    // A run in one position has its reading, as before: held there by a
+    // stand (#3525), and with no stand.
     let kept = dir.join("power-reserve.json");
     let mut run: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
-    run["cycle"] = Value::Null;
     run["position"] = json!("DU");
-    std::fs::write(&kept, run.to_string()).unwrap();
-    let (t, _) = show();
-    assert_eq!(t["reading"], serde_json::to_value(&whole).unwrap());
-    assert_eq!(t["positions"], json!(["DU"]));
+    let visit = json!([
+        { "position": "DU", "from_s": 0.0, "measure_from_s": 5.0, "to_s": null },
+    ]);
+    run["cycle"]["positions"] = json!(["DU"]);
+    run["cycle"]["visits"] = visit;
+    for cycle in [run["cycle"].clone(), Value::Null] {
+        run["cycle"] = cycle;
+        std::fs::write(&kept, run.to_string()).unwrap();
+        let (t, _) = show();
+        assert_eq!(t["reading"], serde_json::to_value(&whole).unwrap());
+        assert_eq!(t["positions"], json!(["DU"]));
+    }
 }
 
 #[test]
