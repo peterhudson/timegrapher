@@ -1377,8 +1377,10 @@ fn the_strips_readings_follow_the_clock_and_the_average() {
         (rate(&whole) - rate(&before)).abs() > 1.0,
         "the clock tells"
     );
-    let _ = app.strip_trend(70.0, 100.0, average_s);
-    let _ = strip_a_step_on(&mut app, 2.0 * average_s);
+    // Both short enough to rest on one look back, so only the average
+    // tells their readings apart.
+    let _ = app.strip_trend(70.0, 100.0, 5.0);
+    let _ = strip_a_step_on(&mut app, 2.0);
     let _ = std::fs::remove_dir_all(&base);
 }
 
