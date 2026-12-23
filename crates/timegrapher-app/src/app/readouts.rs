@@ -2358,7 +2358,22 @@ impl TimegrapherApp {
             no_regular_beat,
         );
         let hover = reading.and_then(no_watch_why);
-        (line, no_watch_below(self.running()).to_string(), hover)
+        let named = reading.and_then(|r| {
+            r.caveats.iter().find_map(|c| match c {
+                Caveat::SetRateDisagrees { heard } => Some(*heard),
+                _ => None,
+            })
+        });
+        // Waiting won't read a watch at another rate than the one set
+        // (#3743).
+        let below = match named.filter(|_| self.running()) {
+            Some(heard) => format!(
+                "To read it, set the beat rate to {heard} on the Calibre card, or check \
+                 that the right watch is picked there."
+            ),
+            None => no_watch_below(self.running()).to_string(),
+        };
+        (line, below, hover)
     }
 
     /// Recording chosen while a stopped microphone session is in hand: the

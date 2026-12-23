@@ -1015,7 +1015,9 @@ beat is found. With nothing heard at all, one card says so in the
 strip's place. With beats heard but no faint dots to draw, that card
 gives the no-regular-beat sentence, with its reason's hover as on the
 cards: while listening it
-says the readings and charts appear once a regular beat is found; once
+says the readings and charts appear once a regular beat is found, or,
+where the watch is heard at another beat rate than the one set, to set that
+rate on the Calibre card or check that the right watch is picked (#3743); once
 stopped or opened, that no regular beat was found anywhere in the
 take (#2119).
 
