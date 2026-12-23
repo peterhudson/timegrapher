@@ -1027,7 +1027,11 @@ fn quitting_stops_a_card_turn_on_a_hidden_bench_first() {
     app.with_bench(hidden, |a| {
         a.bench.test.card_turn = Some(CardTurn {
             stand,
-            asked: [Position::CrownDown].into(),
+            asked: [Asked {
+                p: Position::CrownDown,
+                picked: None,
+            }]
+            .into(),
             at: Position::CrownUp,
             from: None,
         });
