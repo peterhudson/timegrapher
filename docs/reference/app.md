@@ -182,7 +182,10 @@ to that position, the status bar saying so until it is there. The card
 takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position (#3265). Where listening runs behind the microphone, a turn
+position (#3265). A Positions or Dynamic Poise Test whose stand turns the
+watch does the same from each turn's start to its arrival, the first with
+"Position not known" where the stand's isn't known, and the take keeps
+those masks (#3749). Where listening runs behind the microphone, a turn
 ends for the app, here and in every test, only once the sound up to the
 stand's arrival is taken in, so none from before it is filed under the
 new position (#3709), and the card and the Stand pane say **Arrived,
@@ -208,7 +211,8 @@ is masked, "Position not known" on the strip, and the reading cards say
 "Position Not Known". A take saved before any pick names no position; one
 saved after names those picked. The Stand pane says "Not known" too, and so do the card and All Clear
 while the E-STOP holds the stand part way through a first turn; part way
-through a later one, the card does until All Clear. A
+through a later one, the card does until All Clear. A Power Reserve run
+whose stand fails listens on, the card saying "Not known" (#3761). A
 test or plan that turns the stand to its first position starts as usual;
 a Complication Test, a Power Reserve Test in the current position and a
 plan beginning with one can't start until a position is picked. Set Up
