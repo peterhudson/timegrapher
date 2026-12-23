@@ -20,6 +20,7 @@ fn take(name: &str, stand_notes: Vec<String>) -> Take {
         named_start: None,
         duration_s: None,
         positions: Vec::new(),
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,

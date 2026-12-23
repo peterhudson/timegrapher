@@ -1681,7 +1681,11 @@ fn take_hover(
     let test = count
         .map(|_| TakeTest::Positions)
         .or_else(|| timegrapher_core::library::take_test(dir));
-    let mut figures = positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2);
+    let mut figures = if t.by_position {
+        in_the_take("hour by hour, and by position,")
+    } else {
+        positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2)
+    };
     if test == Some(TakeTest::Poise) {
         figures.push_str(&poise_hover(cx.readings.poise().of(dir)));
         // The stand's notes its take kept, after its Beat Error lines, as
@@ -2432,6 +2436,7 @@ mod tests {
             named_start: None,
             duration_s: None,
             positions: Vec::new(),
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -2638,6 +2643,7 @@ mod tests {
             named_start: timegrapher_core::library::named_start("2026-10-22 09.10"),
             duration_s: Some(1800.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: Some(timegrapher_core::library::AtEnd {
                 rate_s_per_day: Some(1.0),
                 amplitude_deg: Some(250.0),
@@ -2746,6 +2752,7 @@ mod tests {
             named_start: None,
             duration_s: Some(116.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 113.6,
@@ -2860,6 +2867,7 @@ mod tests {
             named_start: None,
             duration_s: Some(60.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3011,6 +3019,7 @@ mod tests {
             named_start: None,
             duration_s: Some(153.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3048,6 +3057,7 @@ mod tests {
             positions: ["9H", "7H30", "6H", "4H30", "3H", "1H30", "12H", "10H30"]
                 .map(String::from)
                 .to_vec(),
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3156,6 +3166,7 @@ mod tests {
             named_start: None,
             duration_s: None,
             positions: Vec::new(),
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,

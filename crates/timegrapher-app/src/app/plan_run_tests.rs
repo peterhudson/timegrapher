@@ -1307,6 +1307,37 @@ fn a_run_down_counts_no_beat_before_the_stand_arrives() {
     );
 }
 
+/// A Cycle whose stand is still turning to its first position as the take
+/// begins, as after a Positions Test's Crown Right: the take the app keeps
+/// is one core reads a position at a time, as the app does (Shane 11 on
+/// #3592).
+#[test]
+fn a_cycle_begun_in_another_position_is_kept_as_a_run_read_apart() {
+    let mut b = bench("cycle-late", &[run_down_only()]);
+    b.app.bench.take.position = Position::CrownRight;
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 10, 0, T0);
+    release.store(true, Ordering::Relaxed);
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "DU, then in DD");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the cycle kept its take", 120, |a| {
+        (a.bench.test.plan_run.as_ref()).is_some_and(|r| r.run.stopped.is_some())
+    });
+    let take = b.run().steps[0].take.clone().expect("the cycle's take");
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let (m, _) = read_manifest(&dir).unwrap().expect("its session file");
+    let of = |e: &timegrapher_core::session::RecordingEntry| e.position.clone().unwrap();
+    let positions: Vec<String> = m.recordings.iter().map(of).collect();
+    assert_eq!(positions, ["CR", "DU"], "{:?}", m.recordings);
+    let run = timegrapher_core::take::cycled_run(&dir, &m).unwrap();
+    assert!(run.is_some(), "{:?}", m.recordings);
+}
+
 /// A run stopped while the stand turns the watch from one position to the
 /// next: the visit it left ends where the turn began, and the record
 /// names no position after it (Vernon 274 on #3114).

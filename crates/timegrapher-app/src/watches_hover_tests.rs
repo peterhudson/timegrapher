@@ -20,6 +20,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         named_start: None,
         duration_s: None,
         positions: Vec::new(),
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -83,6 +84,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         named_start: None,
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -197,6 +199,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         named_start: None,
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CL".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -308,6 +311,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             named_start: None,
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -402,6 +406,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             named_start: None,
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -435,6 +440,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         named_start: None,
         duration_s: Some(60.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -490,6 +496,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         named_start: None,
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -555,6 +562,7 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         named_start: None,
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -616,6 +624,7 @@ fn open_greyed_out_gives_the_real_reason() {
         named_start: None,
         duration_s: None,
         positions: Vec::new(),
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -642,6 +651,7 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
         named_start: None,
         duration_s: Some(20.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -678,6 +688,7 @@ fn poise_take(name: &str) -> (PathBuf, Take) {
         named_start: None,
         duration_s: Some(500.0),
         positions: ["9H", "7H30", "6H"].map(String::from).to_vec(),
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -975,6 +986,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         named_start: None,
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1188,5 +1200,61 @@ fn a_test_of_my_lists_hover_gives_no_mean_of_one_reading() {
             "Rate and Amplitude: one position measured is too few for a mean.".into(),
             None
         )
+    );
+}
+
+/// A take a stand turned through positions says its figures are given by
+/// position too, and names those it measured (Hugh 211 on #3593).
+#[test]
+fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
+    let take = Take {
+        name: "test".into(),
+        bytes: 1_900_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(111.0),
+        positions: vec!["DU".into(), "DD".into()],
+        by_position: true,
+        at_end: None,
+        power_reserve: Some(timegrapher_core::power_reserve::Summary {
+            run_s: 110.0,
+            wind_s: 0.0,
+            ending: timegrapher_core::power_reserve::Ending::Stopped,
+            position: "DU DD CU".into(),
+        }),
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: None,
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+        list_n: 6,
+    };
+    let h = take_hover(&take, &cx, &PathBuf::from("watch/test"), None, None);
+    assert!(
+        h.starts_with("Power Reserve 1 min 50 s · Dial Up, Dial Down\n"),
+        "{h}"
+    );
+    assert!(
+        h.contains(
+            "\n\nRate, Amplitude and Beat Error are given hour by hour, and by position, in \
+             the take: open it to see them.\n\n"
+        ),
+        "{h}"
     );
 }

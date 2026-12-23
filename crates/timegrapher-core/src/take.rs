@@ -290,6 +290,7 @@ mod lift;
 pub use lift::{file_lift_known, kept_at_lift, lift_setting, LiftSetting};
 #[path = "take_cycled.rs"]
 mod cycled;
+pub(crate) use cycled::positions_measured;
 pub use cycled::{
     cycled_run, measure_cycled, read_cycled, run_note, run_note_over, CycledLeft, CycledPosition,
     CycledRead, RunRead, RUN_NOTE,
@@ -360,6 +361,9 @@ pub enum NoReading {
     /// Every visit of a cycled run to its position was left out, the last
     /// of them for this ([`crate::power_reserve::LeftOut`]).
     Slipped(crate::power_reserve::LeftOut),
+    /// It is the position the stand turned the watch from as a cycled run
+    /// began ([`cycled_run`]), so no part of the run.
+    BeforeRun,
 }
 
 impl std::fmt::Display for NoReading {
@@ -383,6 +387,7 @@ impl std::fmt::Display for NoReading {
                 crate::figure_text::duration_text(session::POSITION_MIN_S)
             ),
             NoReading::Slipped(why) => write!(f, "{}", why.text()),
+            NoReading::BeforeRun => write!(f, "before the run began"),
         }
     }
 }

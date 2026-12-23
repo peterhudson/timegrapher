@@ -1151,15 +1151,17 @@ fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
 
 /// Every entry of the session file read, in its order, as `session`
 /// reads its take and the kept tests a trial correction rests on: an
-/// entry with nothing to read is left out and passed to `on_left`. The one
-/// entry of a run the stand turned through positions gives a reading for
-/// each ([`cycled::read`]). With them, the run of an entry read as a long take, and the seconds heard.
+/// entry with nothing to read is left out and passed to `on_left`. A run
+/// the stand turned through positions gives a reading for each, whatever
+/// the entries its file has for it ([`cycled::read`]). With them, the run
+/// of an entry read as a long take, and the seconds heard that could hold
+/// one: none of a run turned through positions, which is in no one.
 pub(crate) fn read_entries(
     m: &Manifest,
     ctx: &Ctx<'_>,
     mut on_left: impl FnMut(&LeftOut),
 ) -> Result<Entries, String> {
-    if let (Some(run), [e]) = (take::cycled_run(ctx.base, m)?, &m.recordings[..]) {
+    if let (Some(run), Some(e)) = (take::cycled_run(ctx.base, m)?, m.recordings.last()) {
         let read = cycled::read(e, &run, ctx)?;
         read.1.iter().for_each(on_left);
         return Ok(read);

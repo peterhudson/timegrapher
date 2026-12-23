@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use timegrapher_core::audio::write_wav;
+use timegrapher_core::library;
 use timegrapher_core::synth::{generate, SynthConfig};
 
 struct Dir(PathBuf);
@@ -229,6 +230,52 @@ fn check_read_as_written(root: &Path) {
     }
 }
 
+/// `watches show` gives the take no one reading, names the positions it
+/// measured and never reads its sound, a reading kept for it before
+/// included; the same sound in one position keeps its reading (#3593).
+fn check_watches(root: &Path) {
+    let config = root.join("config");
+    std::env::set_var("TIMEGRAPHER_CONFIG_DIR", &config);
+    let watches = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+            .env("TIMEGRAPHER_CONFIG_DIR", &config)
+            .args(["watches", "--library"])
+            .arg(root.join("library"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    let show = || {
+        let out = watches(&["show", "Diver", "--json"]);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (doc["takes"][0].clone(), out.stderr)
+    };
+    watches(&["new", "Diver"]);
+    watches(&["add-take", "Diver", root.join("take").to_str().unwrap()]);
+    let dir = root.join("library/Diver/takes/take");
+    // As a version before this one kept it: one Dial Up reading of it all.
+    let whole = library::reading(&dir).unwrap();
+    assert_eq!(whole.position.as_deref(), Some("DU"));
+    assert!(library::kept_reading(&dir).is_some());
+    let (t, said) = show();
+    assert!(t["reading"].is_null(), "{t:#}");
+    assert_eq!(t["positions"], json!(["DU", "DD"]));
+    assert!(said.is_empty(), "{said:?}");
+    let text = String::from_utf8(watches(&["show", "Diver"]).stdout).unwrap();
+    assert!(text.contains(" · Dial Up, Dial Down · "), "{text}");
+    // A run in one position has its reading, as before.
+    let kept = dir.join("power-reserve.json");
+    let mut run: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    run["cycle"] = Value::Null;
+    run["position"] = json!("DU");
+    std::fs::write(&kept, run.to_string()).unwrap();
+    let (t, _) = show();
+    assert_eq!(t["reading"], serde_json::to_value(&whole).unwrap());
+    assert_eq!(t["positions"], json!(["DU"]));
+}
+
 #[test]
 fn a_cycle_step_gives_each_position_its_own_reading() {
     let root = scratch("cycled");
@@ -240,6 +287,7 @@ fn a_cycle_step_gives_each_position_its_own_reading() {
     let settled = json_of(&root.0, &["--settle", "15"]);
     assert_eq!(settled["readings"], doc["readings"]);
     check_files(&root.0);
+    check_watches(&root.0);
     check_read_as_written(&root.0);
 }
 
@@ -380,4 +428,52 @@ fn a_run_in_one_position_says_nothing_of_differences() {
     std::fs::write(take.join("session.toml"), toml).unwrap();
     let plain = rate(json_of(&root.0, &[]));
     assert!((held - plain).abs() < 0.05, "{held} for {plain} s/d");
+}
+
+/// A take the stand turned to the first position after it had begun, with
+/// an entry for the position it left: each position's reading is what the
+/// one entry gives, to the bit, and the position left is in none, its wind
+/// given or not (Norm 263 on #3440, tests 1, 2, 3 and 6; Shane 11 on
+/// #3592). The masks of both entries count.
+#[test]
+fn a_take_begun_before_its_run_reads_each_position_too() {
+    let root = scratch("cycled-late");
+    take(&root.0);
+    let take = root.0.join("take");
+    // Dial Up reached at 2 s, and measured from 5 s as before.
+    let kept = take.join("power-reserve.json");
+    let mut run: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    run["cycle"]["visits"][0]["from_s"] = json!(2.0);
+    std::fs::write(&kept, run.to_string()).unwrap();
+    let read = |entries: &str| {
+        std::fs::write(take.join("session.toml"), entries).unwrap();
+        json_of(&root.0, &["--no-shape"])
+    };
+    let entry = |rest: &str| format!("[[recording]]\nfile = \".\"\nsettle_s = 0.0\n{rest}\n");
+    let one = read(&entry(
+        "position = \"DU\"\nmasked = [[10.0, 12.0], [60.0, 62.0]]",
+    ));
+    let before =
+        "position = \"CR\"\nstart_s = 0.0\nend_s = 2.0\nwind_h = 0.0\nmasked = [[10.0, 12.0]]";
+    let first = "position = \"DU\"\nstart_s = 5.0\nmasked = [[60.0, 62.0]]";
+    let two = read(&(entry(before) + &entry(first)));
+    assert_eq!(two["readings"].as_array().unwrap().len(), 2, "{two:#}");
+    // 40 s over two visits, less a mask of 2 s in each.
+    let read_s = two["readings"][0]["duration_s"].as_f64().unwrap();
+    assert!((read_s - 36.0).abs() < 1e-6, "{read_s}");
+    assert_eq!(two["readings"], one["readings"]);
+    assert_eq!(two["report"]["states"], one["report"]["states"]);
+    let left = two["left_out"].as_array().unwrap();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert_eq!(
+        (&left[0]["position"], &left[0]["start_s"]),
+        (&json!("12H"), &json!(0.0))
+    );
+    assert_eq!(left[0]["why"], "before the run began");
+    assert_eq!(left[1], one["left_out"][0]);
+    let text = session(&root.0, &["--no-shape"]);
+    assert!(
+        text.contains("Crown Right (CR, 12H), 0\u{2013}2 s, left out: before the run began"),
+        "{text}"
+    );
 }

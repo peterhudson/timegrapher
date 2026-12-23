@@ -133,6 +133,7 @@ fn take(name: &str, notes: Option<&str>) -> Take {
         named_start: None,
         duration_s: Some(60.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,

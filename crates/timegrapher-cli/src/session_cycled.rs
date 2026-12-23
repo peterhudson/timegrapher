@@ -60,7 +60,8 @@ pub(super) fn read(
         });
     }
     let left = (read.left_out.iter()).map(|l| left_out(e, l)).collect();
-    Ok((readings, left, None, read.log.duration_s))
+    // Turned through positions, it holds no long run in one.
+    Ok((readings, left, None, 0.0))
 }
 
 /// A position of a cycled run left out, over its last visit.

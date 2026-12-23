@@ -66,7 +66,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// ([`Clocks::Later`]) is listed as such (#2413). 7: a take gained its
 /// note, `notes` (#2222). 8: a take gained its Test Plan run, `plan_run`
 /// (#3062). 9: a take gained its stand's notes, `stand_notes` (#3053).
-const CACHE_FORMAT: u32 = 9;
+/// 10: a take a stand turned lists every position it measured, and gained
+/// `by_position` (#3593).
+const CACHE_FORMAT: u32 = 10;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -666,8 +668,14 @@ pub struct Take {
     /// From `session.json`, else the length of the sound its files'
     /// headers give ([`sound_length`], #1272).
     pub duration_s: Option<f64>,
-    /// The positions `session.toml` names, in order, each once.
+    /// The positions `session.toml` names, in order, each once; for a take
+    /// read a position at a time (`by_position`), those its run measured.
     pub positions: Vec<String>,
+    /// Whether a stand turned the watch through positions during the take,
+    /// so that it has no one reading: `session` gives each position's
+    /// ([`crate::take::cycled_run`], #3593).
+    #[serde(default)]
+    pub by_position: bool,
     pub at_end: Option<AtEnd>,
     /// For a Power Reserve Test's take, its run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2334,6 +2342,29 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
     read_take_with(dir, bytes, Clocks::Now).map(|(t, _)| t)
 }
 
+/// The positions of the take whose session file is `m` and whose Power
+/// Reserve results are `run`, each once, and whether it is read a position
+/// at a time ([`Take::by_position`]).
+fn positions_of(
+    m: Option<&Manifest>,
+    run: Option<&crate::power_reserve::Results>,
+) -> (Vec<String>, bool) {
+    if let Some(over) = m.zip(run).and_then(|(m, r)| take::positions_measured(m, r)) {
+        return (over, true);
+    }
+    let mut positions: Vec<String> = Vec::new();
+    // A position left at once, unread, is not one of the take's (#1980).
+    let read = m
+        .into_iter()
+        .flat_map(|m| m.recordings.iter().filter(|r| !take::listed_unread(r, m)));
+    for p in read.filter_map(|r| r.position.as_ref()) {
+        if !positions.contains(p) {
+            positions.push(p.clone());
+        }
+    }
+    (positions, false)
+}
+
 /// What a take folder says about itself, and whether its clock was left
 /// for later (`clocks`): it then keeps no corrected end rate.
 fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool), String> {
@@ -2362,18 +2393,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         }),
         None => false,
     };
-    let mut positions: Vec<String> = Vec::new();
-    // A position left at once, unread, is not one of the take's (#1980).
-    let read = manifest
-        .iter()
-        .flat_map(|m| m.recordings.iter().filter(|r| !take::listed_unread(r, m)));
-    for r in read {
-        if let Some(p) = &r.position {
-            if !positions.contains(p) {
-                positions.push(p.clone());
-            }
-        }
-    }
+    let run = fs::read_to_string(dir.join(crate::power_reserve::FILE))
+        .ok()
+        .and_then(|t| crate::power_reserve::Results::from_json(&t).ok());
+    let (positions, by_position) = positions_of(manifest.as_ref(), run.as_ref());
     let at = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_f64);
     // The rate kept is as heard, on the sound card's clock; the take's
     // clock reads it again as reading the take does
@@ -2436,11 +2459,9 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
             })
             .or_else(|| (!audio && !incomplete).then(|| kept_length(dir)).flatten()),
         positions,
+        by_position,
         at_end,
-        power_reserve: fs::read_to_string(dir.join(crate::power_reserve::FILE))
-            .ok()
-            .and_then(|t| crate::power_reserve::Results::from_json(&t).ok())
-            .map(|r| r.summary()),
+        power_reserve: run.map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
