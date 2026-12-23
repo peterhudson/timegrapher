@@ -259,7 +259,9 @@ pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
 /// reason none is, `no_watch`, is that its beats skip places of the set
 /// rate's ([`crate::measure::NoWatchReason::SkipsPlaces`]): a watch
 /// beating at another rate, whose rate heard is named while its figures
-/// are withheld (Hugh 120 on #2904, Norm's other option on #2656).
+/// are withheld (Hugh 120 on #2904, Norm's other option on #2656). A take
+/// read alone names one for any reason, once its sound read at that rate
+/// hears a watch ([`crate::take::measure_opened`], #3472).
 pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>) -> bool {
     watch_heard || no_watch == Some(crate::measure::NoWatchReason::SkipsPlaces)
 }
