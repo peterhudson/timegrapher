@@ -182,7 +182,8 @@ to that position, the status bar saying so until it is there. The card
 takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position (#3265). A turn the stand can't make says why on the status bar and
+position (#3265). A turn the stand can't make says "The stand couldn't
+turn the watch" on the status bar, with why in the whole message, and
 stops listening, and the take keeps no visit to the position picked
 (#3515). While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
@@ -1202,7 +1203,8 @@ each position), leads through the six (or ten) positions in the app's order: Dia
 Dial Down, Crown Down, Crown Left, Crown Up, Crown Right. Its toolbar
 has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
-listening stops once asked): the pane shows, the Position card reads Dial
+listening stops once asked; while a watch's take listens, New Test is
+greyed in every test's pane, its hover saying why, #3730): the pane shows, the Position card reads Dial
 Up, where the test begins (with a stand on the station it goes on saying
 where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
