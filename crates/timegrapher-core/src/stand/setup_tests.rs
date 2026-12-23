@@ -383,6 +383,24 @@ fn set_up_changed_the_stand_only_where_it_kept_something() {
     assert!(s.changed(), "Match kept new zeros");
 }
 
+/// Hugh 211 on #3625: Set Up says whether it sent a servo a move. Looking,
+/// reading and keeping what is there send none; a jog does, and so does
+/// Which Motor.
+#[test]
+fn set_up_moved_the_stand_once_it_sent_a_servo_a_move() {
+    let p = scratch("moved");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.angles();
+    s.outside("Stand A").unwrap();
+    assert!(!s.moved(), "only read and kept");
+    s.jog(Role::Rotation, 1.0).unwrap();
+    assert!(s.moved(), "a jog");
+    let (_bus, mut s) = set_up([2048, 2048], &scratch("moved-shown"));
+    s.show(HIGH).unwrap();
+    assert!(s.moved(), "Which Motor");
+}
+
 #[test]
 fn a_short_press_makes_one_step() {
     let p = scratch("press");

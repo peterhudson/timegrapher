@@ -19,6 +19,9 @@
 //! heard after it names no position, takes the pick out of the take
 //! (#3515), and puts the card back to where the
 //! watch last was known to be (Walter 232 on #3237, #3448).
+//!
+//! It also turns the watch back after Set Up, for whatever listens with no
+//! stand of its own open (#3625): [`TimegrapherApp::card_turns_back`].
 
 use super::*;
 use timegrapher_core::plan::words;
@@ -34,6 +37,9 @@ pub(crate) struct CardTurn {
     asked: std::collections::VecDeque<Asked>,
     at: Position,
     from: Option<f64>,
+    /// It turns the watch back after Set Up (#3348): the hold masks the
+    /// turn and settles the watch after it, for a test or plan too.
+    back: bool,
 }
 
 /// A position asked of the card's stand, and where the take was at its
@@ -59,6 +65,11 @@ impl CardTurn {
     pub(super) fn going_to(&self) -> Option<Position> {
         self.asked.back().map(|a| a.p)
     }
+
+    /// Whether it turns the watch back after Set Up.
+    pub(super) fn turns_back(&self) -> bool {
+        self.back
+    }
 }
 
 impl TimegrapherApp {
@@ -80,18 +91,89 @@ impl TimegrapherApp {
         }
     }
 
-    /// Set Up closed on this bench's station while it listened, with no
-    /// test's, run's or plan's stand open to take it back (#3348): the
-    /// stand turns back to where the card says the watch is, as a pick
-    /// there would, its turn masked and the watch settled from its
-    /// arrival.
-    pub(super) fn card_turns_back(&mut self) {
-        // Not to a position nobody knew it was in (#3449).
-        let known = self.not_known_open().is_none();
-        if !self.bench.take_only && self.running() && !self.stand_taken() && known {
-            let p = self.shown_position();
-            self.card_turn_to(p, p);
+    /// Set Up closed on this bench's station while it listened: the card's
+    /// stand turns the watch back ([`Self::card_turns_back`]). Where Set Up
+    /// sent no servo a move (`moved`) the watch is where it was, so what
+    /// listens goes on (Hugh 211 on #3625), the status bar saying so of a
+    /// stand not set up or not connected; but one whose set-up `changed` has
+    /// that position elsewhere now, and turns there.
+    pub(super) fn card_after_set_up(&mut self, moved: bool, changed: bool) {
+        let Some(id) = self.station().stand.clone() else {
+            return;
+        };
+        if !moved {
+            if !self.card_owes_turn_back() || !self.card_stand_ready(&id) {
+                return;
+            }
+            if !changed {
+                return self.stand_motion(&id).set_lost(false);
+            }
         }
+        self.card_turns_back();
+    }
+
+    /// Whether the watch is the card's stand's to turn back after Set Up:
+    /// something listens, in a position known, and nothing else has the
+    /// stand open.
+    fn card_owes_turn_back(&mut self) -> bool {
+        self.running()
+            && !self.bench.take_only
+            && self.bench_stands().is_empty()
+            && self.bench.test.reserve_stand.is_none()
+            // Not to a position nobody knew it was in (#3449).
+            && self.not_known_open().is_none()
+    }
+
+    /// Set Up closed on this bench's station while it listened, and holds
+    /// its stand still (#3348). Where nothing has the stand open to turn it
+    /// back (a Quick Listen or a test in one position), the card's stand is
+    /// opened for it, lent as a test's is: as the hold is released it turns
+    /// to where the card says the watch is, and the take resumes only then
+    /// (#3625). Not in a cycled run whose stand failed: it goes on in no
+    /// named position.
+    pub(super) fn card_turns_back(&mut self) {
+        if !self.card_owes_turn_back() {
+            return;
+        }
+        let Some(id) = self.station().stand.clone() else {
+            return;
+        };
+        let p = self.shown_position();
+        applog::info(&format!("stand to turn the watch back to {}", p.code()));
+        let motion = self.stand_motion(&id);
+        let mut stand = self.open_test_stand(id, motion);
+        stand.turn(p.core().into());
+        self.bench.test.card_turn = Some(CardTurn {
+            stand,
+            asked: [Asked { p, picked: None }].into(),
+            at: p,
+            from: None,
+            back: true,
+        });
+    }
+
+    /// The stand couldn't turn the watch back after Set Up: nothing heard
+    /// from here is in the position named, so what listens stops, a test
+    /// by its own rule for a stand that fails, and a plan with its step
+    /// (#3625).
+    fn not_turned_back(&mut self, why: String) {
+        let said = reserve_cycle::couldnt_turn(&why);
+        if self.guided_running() {
+            return self.stand_failed(why);
+        }
+        if self.reserve_running() && self.plan_running() {
+            // The plan stops on it, saying why.
+            self.bench.test.reserve_fault = Some(said);
+            return self.stop_listening();
+        }
+        let said = match self.reserve_running() {
+            true => format!("The Power Reserve Test stopped\n{said}"),
+            false => said,
+        };
+        if self.running() {
+            self.stop_listening();
+        }
+        self.error(said);
     }
 
     /// Set Up finished on stand `id`, which it leaves at 6 down: the card
@@ -131,6 +213,24 @@ impl TimegrapherApp {
         turning.map_or(self.bench.take.position, CardTurn::at)
     }
 
+    /// Whether the card's stand `id` can turn the watch: connected and set
+    /// up. One that can't says why on the status bar, and the watch is where
+    /// the hand put it.
+    fn card_stand_ready(&mut self, id: &StandId) -> bool {
+        // Listed afresh (it opens no port): plugged in or out since.
+        let listed = (self.stands.lister)(std::slice::from_ref(id));
+        self.stand_listed(id, &listed);
+        let why = match stand_turn::unready(id) {
+            _ if !listed.iter().any(|s| s.id == *id) => words::CARD_NOT_CONNECTED,
+            Some(why) => words::card_unready(why),
+            None => return true,
+        };
+        self.stand_motion(id).set_lost(true);
+        self.said_by_hand();
+        self.info_msg(why.into());
+        false
+    }
+
     /// The station's stand turns the watch to `p`, the card at `p` now and
     /// at `was` before, when it is set up and connected; a stand not set
     /// up or not connected says why on the status bar.
@@ -138,18 +238,8 @@ impl TimegrapherApp {
         let Some(id) = self.station().stand.clone() else {
             return;
         };
-        // Listed afresh (it opens no port): plugged in or out since.
-        let listed = (self.stands.lister)(std::slice::from_ref(&id));
-        self.stand_listed(&id, &listed);
-        if !listed.iter().any(|s| s.id == id) {
-            self.stand_motion(&id).set_lost(true);
-            self.said_by_hand();
-            return self.info_msg(words::CARD_NOT_CONNECTED.into());
-        }
-        if let Some(why) = stand_turn::unready(&id) {
-            self.stand_motion(&id).set_lost(true);
-            self.said_by_hand();
-            return self.info_msg(words::card_unready(why).into());
+        if !self.card_stand_ready(&id) {
+            return;
         }
         applog::info(&format!("stand turns the watch to {}", p.code()));
         self.info_msg(words::card_turning(p.name_in(self.position_names)));
@@ -163,6 +253,7 @@ impl TimegrapherApp {
             asked: Default::default(),
             at: was,
             from: None,
+            back: false,
         });
         turn.stand.turn(p.core().into());
         turn.asked.push_back(Asked {
@@ -268,8 +359,10 @@ impl TimegrapherApp {
     /// [`Self::follow_card_turn`] at `now` in the take's sound.
     fn follow_card_turn_at(&mut self, now: Option<f64>) {
         // A test or plan has taken the stand: the card's turn under way
-        // stops where it is, torque off.
-        if self.stand_taken() {
+        // stops where it is, torque off. One turning back after Set Up is
+        // that test's or plan's own.
+        let back = (self.bench.test.card_turn.as_ref()).is_some_and(CardTurn::turns_back);
+        if self.stand_taken() && !back {
             self.bench.test.card_turn = None;
         }
         while let Some(t) = self.bench.test.card_turn.as_mut() {
@@ -296,6 +389,9 @@ impl TimegrapherApp {
                     let (at, from) = (t.at, t.from);
                     let picked = t.asked.front().and_then(|a| a.picked);
                     self.bench.test.card_turn = None;
+                    if back {
+                        return self.not_turned_back(why);
+                    }
                     self.mask_turn(from, now);
                     if let Some(picked) = picked {
                         self.never_moved(picked, at);
