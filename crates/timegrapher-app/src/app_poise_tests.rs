@@ -1523,6 +1523,7 @@ fn guided_test_saved(
     guided_test: guided::Test,
 ) -> TimegrapherApp {
     guided_test_on_a_card(
+        synthetic_varying(0.0, 0.0, |_| 0.0),
         base,
         block,
         (settle, measure, turn),
@@ -1532,8 +1533,10 @@ fn guided_test_saved(
     )
 }
 
-/// [`guided_test_saved`] on a sound card `slow_ppm` slow of true time.
+/// [`guided_test_saved`] in `app`, on a sound card `slow_ppm` slow of true
+/// time.
 fn guided_test_on_a_card(
+    mut app: TimegrapherApp,
     base: &Path,
     block: usize,
     (settle, measure, turn): (f64, f64, f64),
@@ -1543,7 +1546,6 @@ fn guided_test_on_a_card(
 ) -> TimegrapherApp {
     let _ = std::fs::remove_dir_all(base);
     std::fs::create_dir_all(base).unwrap();
-    let mut app = synthetic_varying(0.0, 0.0, |_| 0.0);
     app.bench.session.listen();
     app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
@@ -1736,8 +1738,8 @@ fn a_finished_test_reads_as_session_reads_its_saved_take() {
 /// any difference between positions: running, its table is on the card's
 /// clock, as the big Rate is; finished and read again from its saved take,
 /// it gives the figures `timegrapher session` gives, on the log's clock, to
-/// the bit, a Positions Test and a Dynamic Poise Test alike (Norm 263's
-/// ruling on #3480).
+/// the bit: a Positions Test, and a Dynamic Poise Test on a second station
+/// (Norm 263's ruling on #3480).
 #[test]
 fn a_finished_test_on_a_card_far_off_reads_as_session() {
     let base = std::env::temp_dir().join(format!("tg-app-3480-{}", std::process::id()));
@@ -1747,7 +1749,13 @@ fn a_finished_test_on_a_card_far_off_reads_as_session() {
         } else {
             guided::Test::new()
         };
+        let mut app = synthetic_varying(0.0, 0.0, |_| 0.0);
+        if poise {
+            app.add_station();
+            app.bench.station = 1;
+        }
         let app = guided_test_on_a_card(
+            app,
             &base.join(poise.to_string()),
             960,
             (5.0, 30.0, 0.0),
