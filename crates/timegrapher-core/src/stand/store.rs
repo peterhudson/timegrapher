@@ -260,15 +260,14 @@ impl StandSettings {
 
     /// Whether the stand is set up either way: matched to the reference
     /// design ([`StandSettings::stand`]), or taught position by position,
-    /// with Finish done since teaching last started, both servos' limits
-    /// kept and each seam in its gap, as Finish leaves them.
+    /// with Finish done since teaching last started; and both servos'
+    /// limits kept and each seam in its gap, as Finish leaves them. A
+    /// Match or Finish stopped part way can leave a seam inside the
+    /// limits, which refuses some turns (#3571).
     pub(crate) fn set_up(&self) -> bool {
-        if self.stand().is_some() {
-            return true;
-        }
         let ready = |servo: &ServoSettings, role| servo.axis(role).is_some_and(|a| a.seam_in_gap());
-        !self.teaching
-            && !self.taught.is_empty()
+        let taught = !self.teaching && !self.taught.is_empty();
+        (self.stand().is_some() || taught)
             && ready(&self.rotation, Role::Rotation)
             && ready(&self.tilt, Role::Tilt)
     }

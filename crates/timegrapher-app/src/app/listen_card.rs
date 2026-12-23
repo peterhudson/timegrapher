@@ -55,13 +55,19 @@ impl TimegrapherApp {
         // A plan sets it from its start to its end, between its steps too
         // (#3486).
         let testing = self.guided_running() || self.reserve_running() || self.plan_running();
-        !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
+        !testing && !self.opened_position()
+    }
+
+    /// Whether the position on the card is an opened take's, its history:
+    /// not the bench's own, which a stand may hold.
+    pub(super) fn opened_position(&self) -> bool {
+        !self.bench.session.mic() && self.bench.recording.live.is_some()
     }
 
     /// Whether the position on the card is a running plan's: never a
     /// recording's opened while the plan waits, which is its history.
     fn plan_holds_position(&self) -> bool {
-        self.plan_running() && (self.bench.session.mic() || self.bench.recording.live.is_none())
+        self.plan_running() && !self.opened_position()
     }
 
     /// Why the Position card's buttons can't be pressed now.
@@ -1396,6 +1402,9 @@ impl TimegrapherApp {
         if self.ready_test() == Some(NewTake::PowerReserve) && self.reserve_positions_blocked() {
             return Some(reserve_cycle::NO_NAMED_STOP.into());
         }
+        if let Some(why) = self.not_known_start(self.ready_test()) {
+            return Some(why);
+        }
         let w = self.open_watch()?;
         if self.ready_test() != Some(NewTake::Positions)
             || !self.bench.test.guided_after
@@ -1820,6 +1829,9 @@ impl TimegrapherApp {
     pub(super) fn set_position(&mut self, pos: Position) {
         let old = self.bench.take.position;
         applog::info(&format!("position {} to {}", old.code(), pos.code()));
+        if self.first_placed(pos) {
+            return;
+        }
         self.bench.take.position = pos;
         let going = self.bench.session.allows(Action::Move);
         if let (Some(l), true) = (self.bench.recording.live.as_mut(), going) {

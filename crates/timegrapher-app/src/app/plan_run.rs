@@ -20,11 +20,6 @@ use std::path::PathBuf;
 use timegrapher_core::plan::{self, store, Next, Run, Step, Wind};
 use timegrapher_core::power_reserve::Ending;
 
-/// Start Plan's hover, greyed, with no watch picked: each step's take is
-/// kept with a watch, and so is the run.
-pub(super) const NEEDS_WATCH: &str =
-    "A plan keeps each step's take with a watch: pick the watch in Watches first";
-
 /// The step a plan runs now, as the app runs it.
 enum Doing {
     /// A Positions Test or a Dynamic Poise: the bench's guided test.
@@ -70,9 +65,8 @@ pub(super) struct Running {
     /// The visits the run's rules read, from the steps ended
     /// ([`plan::next`]'s `reads`, #3272).
     pub(super) reads: Vec<plan::until::Read>,
-    /// The Cycle under way's: its step, how many spans they were read
-    /// from, and the reads, made again only when a span is added.
-    pub(super) live_reads: Option<(super::plan_reads::LiveKey, Vec<plan::until::Read>)>,
+    /// The Cycle under way's.
+    pub(super) live_reads: Option<super::plan_reads::LiveReads>,
     /// Continue pressed on the Cycle step until Continue under way.
     continued: Option<usize>,
 }
@@ -83,12 +77,6 @@ impl Running {
     pub(super) fn runs_at(&self, now: f64) -> bool {
         self.stopping.is_none()
             && (self.doing.is_some() || plan::next(&self.run, now, &[]) != Next::Done)
-    }
-
-    /// Whether the plan is still to be followed at `now`: it runs, or
-    /// was stopped and the take under way isn't kept yet.
-    pub(super) fn goes_on_at(&self, now: f64) -> bool {
-        self.stopping.is_some() || self.runs_at(now)
     }
 
     /// The watch's folder the run's takes are kept in.
@@ -141,13 +129,17 @@ pub(super) fn utc_of(unix: f64) -> String {
 
 impl TimegrapherApp {
     /// Why Start Plan can't start the plan set up, if it can't.
-    /// In this order (Hugh 160 on #3095, Hugh 175 on #3129): the library
-    /// only read, its reason as the hover (#3162); no stand; a
+    /// The Test Plan pane says the same under the plan's title (#3530).
+    /// In this order (Hugh 160 on #3095, Hugh 175 on #3129, Hugh 211 on
+    /// #3530): no plan picked (#3170); the library only read, its reason as the hover (#3162); no stand; a
     /// 24 Hours After step with no Full Wind Positions Test before it to
     /// pair with; a Run Down cycling My List with no named position; the
     /// stand not set up, or set up by Teach, as a test begun on it would
     /// refuse it (#3107); no watch picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
+        let Some(p) = self.plan_picked() else {
+            return Some(plan::words::NEEDS_PLAN.into());
+        };
         // A copy that only reads the library (another copy holds its lock)
         // writes no run into it (Felix 52, #3162).
         if let Ok(Some(l)) = &self.library {
@@ -158,19 +150,16 @@ impl TimegrapherApp {
         let Some(stand) = &self.station().stand else {
             return Some(plan::words::NEEDS_STAND.into());
         };
-        if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
+        if let Some(i) = plan::first_unpaired(p) {
             return Some(plan::words::needs_full_wind_hover(i));
         }
         // A fall with no full-wind visit before it, as its card says
         // (Hugh 199 on #3272).
-        if let Some(p) = self.plan_picked() {
-            let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
-            let list_n = self.positions_list_n();
-            let lacking =
-                (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list, list_n));
-            if let Some(pos) = lacking {
-                return Some(plan::words::needs_reference(pos, self.position_names));
-            }
+        let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
+        let list_n = self.positions_list_n();
+        let lacking = (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list, list_n));
+        if let Some(pos) = lacking {
+            return Some(plan::words::needs_reference(pos, self.position_names));
         }
         // A Cycle through My List with no named position to turn to
         // (Hugh 167 on #3114).
@@ -185,14 +174,26 @@ impl TimegrapherApp {
                 )
             })
         };
-        if self.plan_picked().is_some_and(cycles_list) && self.cycle_list_unnamed() {
+        if cycles_list(p) && self.cycle_list_unnamed() {
             return Some(reserve_cycle::NO_NAMED_STOP.into());
         }
         if let Some(why) = stand_turn::unready(stand) {
             return Some(plan::words::unready_hover(why).into());
         }
+        // A first step that stays where the card says (#3449).
+        let first = self.plan_picked().and_then(|p| p.steps.first());
+        let stays = matches!(
+            first,
+            Some(Step::Cycle {
+                positions: plan::RunDownPositions::Current,
+                ..
+            })
+        );
+        if stays && self.position_not_known() {
+            return Some(timegrapher_core::stand::position_not_known::PICKER_HOVER.into());
+        }
         if self.open_watch().is_none() {
-            return Some(NEEDS_WATCH.into());
+            return Some(plan::words::NEEDS_WATCH.into());
         }
         None
     }
@@ -268,12 +269,6 @@ impl TimegrapherApp {
     pub(super) fn new_test_why_not(&self) -> Option<&'static str> {
         self.plan_running()
             .then_some("A test plan is running: Stop Plan… on the Listen card ends it.")
-    }
-
-    /// Whether the plan on this bench is still to be followed, so the
-    /// listening thread follows it too ([`Self::pump`]).
-    pub(super) fn plan_goes_on(&self) -> bool {
-        (self.bench.test.plan_run.as_ref()).is_some_and(|r| r.goes_on_at(plan_clock()))
     }
 
     /// The runs some bench runs at `now`, by id: the Takes table says
@@ -1040,7 +1035,7 @@ impl TimegrapherApp {
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
         let r = self.bench.test.plan_run.as_ref()?;
         let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())?;
-        let live = r.live_reads.as_ref().map(|(_, v)| v.as_slice());
+        let live = r.live_reads.as_ref().map(|l| l.reads.as_slice());
         let reads: Vec<_> = r.reads.iter().chain(live.unwrap_or(&[])).copied().collect();
         let names = self.position_names;
         let words = plan::words::waiting(&r.run, i, &reads, plan_clock(), names)?;

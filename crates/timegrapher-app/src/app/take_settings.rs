@@ -38,6 +38,9 @@ pub(super) struct TakeSettings {
     /// Stretches masked out of the readings on the strip, start and end in
     /// the session's seconds, sorted and apart. Saved with the take.
     pub(super) masked: Vec<(f64, f64)>,
+    /// What was heard before the stand's position was known (#3449),
+    /// among `masked` once it ends.
+    pub(super) not_known: Option<super::not_known::NotKnown>,
     /// For a recording opened from disk: the stretches its session file
     /// masked when it was opened or last saved to, so a change can be
     /// asked about before it is thrown away. None for a microphone session.
@@ -122,6 +125,7 @@ impl Default for TakeSettings {
             escapement_set: None,
             usb_whine: Default::default(),
             masked: Vec::new(),
+            not_known: None,
             opened_masks: None,
             masking: false,
             opened_positions: None,

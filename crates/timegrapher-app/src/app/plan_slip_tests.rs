@@ -449,6 +449,34 @@ fn a_visit_left_out_is_read_again_for_distributions() {
     assert!(b.app.dist_key() != held, "the visit was left out");
 }
 
+/// Held at one position while Set Up changes its stand, the visit starts
+/// again, so the plan reads none of what it read in it before (Norm 263
+/// on #3600): until the stand's next read in place there is nothing to
+/// read.
+#[test]
+fn a_visit_set_up_changed_leaves_no_reads_from_before() {
+    let one = Plan {
+        name: "One".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["DD".into()]),
+            HOURS,
+        )],
+    };
+    let mut b = run("set-up-reads", one, &[], 55);
+    let figures = |b: &mut Bench| -> Vec<bool> {
+        let reads = b.app.plan_reads(T0 + 55.0);
+        reads.iter().map(|r| r.amplitude_deg.is_some()).collect()
+    };
+    assert_eq!(figures(&mut b), [true, true]);
+    let ctx = set_up_at(&mut b, T0 + 55.0);
+    crate::app::set_up_hold::tests::set_up_kept(&b.app);
+    set_up_closed_at(&mut b, &ctx, T0 + 60.0);
+    assert!(figures(&mut b).is_empty(), "read from sound left out");
+    hear(&mut b, 62);
+    let again = figures(&mut b);
+    assert_eq!(again.last(), Some(&true), "read in place again: {again:?}");
+}
+
 /// Stopped while the stand, back from Set Up, still asks whether it
 /// matches its drawing: its thread ends with the visit's end read never
 /// made, which counts as a stand that couldn't be read (Norm 262, point 3).
