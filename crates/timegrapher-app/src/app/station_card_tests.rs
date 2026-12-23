@@ -891,6 +891,78 @@ fn the_shown_cards_whine_switch_keys_on_the_device_heard() {
     assert_eq!(app.usb_whine_on, vec!["alsa:hw:2".to_string()]);
 }
 
+/// Reduce USB Whine changed while a station listens: its own card says the
+/// take isn't read the way the switch shows, until they agree again, by
+/// the switch or by the next Listen. The take, and the other station's
+/// card, stay as they were (Hugh 211 and Norm 262 on #3230).
+#[test]
+fn a_whine_switch_changed_mid_take_says_how_the_take_is_read() {
+    use timegrapher_core::whine::UsbWhine;
+    const WITHOUT: &str = "This take is read without it. Stop, then Listen, to read with it.";
+    const WITH: &str = "This take is read with it. Stop, then Listen, to read without it.";
+    const NORMAL: &str = "Lowers a USB stand's 1 kHz whine.";
+    let base = std::env::temp_dir().join(format!("otg-whine-says-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
+    let mut inputs = Vec::new();
+    let mut listen = |app: &mut TimegrapherApp| {
+        app.start_microphone();
+        assert!(app.opening_input(), "{:?}", app.message);
+        let (capture, tx) = quiet_input(&base.join(inputs.len().to_string()));
+        app.opened_with(capture);
+        inputs.push(tx);
+        app.poll();
+        assert!(app.running(), "{:?}", app.message);
+    };
+    let ctx = themed();
+    // Each card's caption, Station 1's first.
+    let captions = |app: &mut TimegrapherApp| -> Vec<&'static str> {
+        let out = settled(app, &ctx, 2560.0, 1440.0);
+        let mut at: Vec<(f32, &str)> = ([WITHOUT, WITH, NORMAL].into_iter())
+            .flat_map(|w| placed(&out, w).into_iter().map(move |r| (r.left(), w)))
+            .collect();
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        at.into_iter().map(|(_, w)| w).collect()
+    };
+    let (a, b) = ("coreaudio:a".to_string(), "coreaudio:b".to_string());
+    let mut app = three();
+    app.bench.recording.quick_listen = true;
+    listen(&mut app);
+    let other = app.add_station_on(Some(b.clone()));
+    let at = app.add_bench(other).unwrap();
+    app.show_bench(at);
+    app.bench.recording.quick_listen = true;
+    listen(&mut app);
+    app.show_bench(0);
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL]);
+
+    // Station 2's switch, its bench not on show.
+    app.usb_whine_on = vec![b.clone()];
+    assert_eq!(captions(&mut app), [NORMAL, WITHOUT]);
+    app.usb_whine_on = vec![a.clone()];
+    assert_eq!(captions(&mut app), [WITHOUT, NORMAL]);
+    assert!(app.bench.take.usb_whine.is_off(), "the take as it was");
+    app.usb_whine_on = Vec::new();
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL], "switched back");
+
+    // Stopped, the next Listen would read with it: nothing to say.
+    app.usb_whine_on = vec![a];
+    app.stop();
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL], "stopped");
+    app.new_session();
+    listen(&mut app);
+    assert_eq!(app.take_manifest().usb_whine, Some(UsbWhine::V2));
+    assert_eq!(captions(&mut app), [NORMAL, NORMAL], "the next Listen");
+    app.usb_whine_on = Vec::new();
+    assert_eq!(captions(&mut app), [WITH, NORMAL]);
+    assert_eq!(app.take_manifest().usb_whine, Some(UsbWhine::V2));
+
+    app.stop();
+    app.with_bench(at, |a| a.stop());
+    crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A station with no microphone says how its clock gets timed, not that
 /// none is kept.
 #[test]

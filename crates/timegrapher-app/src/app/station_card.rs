@@ -272,12 +272,13 @@ impl TimegrapherApp {
             self.card_stand(g, i, w);
         }
         let key = self.card_whine_key(i);
-        g.row(
-            "Reduce USB Whine",
-            theme::Caption::Text(WHINE_WORDS),
-            WHINE_HINT,
-            |ui| self.whine_control(ui, key),
-        );
+        let caption = match self.whine_differs(i) {
+            Some(w) => theme::Caption::Alert(theme::Alert::Warning, w),
+            None => theme::Caption::Text(WHINE_WORDS),
+        };
+        g.row("Reduce USB Whine", caption, WHINE_HINT, |ui| {
+            self.whine_control(ui, key)
+        });
         g.whole(|ui| self.beat_view(ui, i, ui.available_width()));
         self.card_clock(g, i);
         self.card_remove(g)

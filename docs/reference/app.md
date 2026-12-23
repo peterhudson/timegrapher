@@ -3067,7 +3067,9 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   through them, so the switch can be compared on and off mid-take. The take's readings use the switch as it stood
   when Listen started, for the whole take: it is written into
   `session.toml` as `usb_whine`, and a take opened again is read through
-  it. Clipping, the peak meter and the USB clock read the sound as it
+  it. Changed while a station listens, the caption on its card says in
+  its place "This take is read without it. Stop, then Listen, to read
+  with it.", or the reverse, until the two agree again (#3230). Clipping, the peak meter and the USB clock read the sound as it
   came.
 - **Automatic Gain.** In Settings, on the station's card (its caption
   "Keep this off for steady readings.", the whole warning in its hover),
