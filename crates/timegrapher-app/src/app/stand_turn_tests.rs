@@ -174,7 +174,11 @@ fn fake(log: &Log) -> Fake {
 }
 
 /// A bench listening, with `test` begun on it and `stand` turning it.
-fn bench_with(test: guided::Test, stand: Fake, base: &str) -> (TimegrapherApp, impl Drop) {
+fn bench_with(
+    test: guided::Test,
+    stand: impl Drive + 'static,
+    base: &str,
+) -> (TimegrapherApp, impl Drop) {
     let dir = std::env::temp_dir().join(format!("otg-stand-turn-{base}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = synthetic(20.0, 0.0);
@@ -697,6 +701,83 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     assert_eq!(*log.lock().unwrap(), [first.as_str(), "start"]);
 }
 
+/// A [`Fake`] that starts the first reading and refuses every one after,
+/// saying `why`.
+struct RefusesAgain {
+    fake: Fake,
+    starts: usize,
+    why: &'static str,
+}
+
+impl Drive for RefusesAgain {
+    fn turn(&mut self, stop: Stop) -> Result<(), String> {
+        self.fake.turn(stop)
+    }
+    fn reading_starts(&mut self) -> Result<(), String> {
+        self.starts += 1;
+        self.fake.reading_starts()?;
+        match self.starts {
+            1 => Ok(()),
+            _ => Err(self.why.into()),
+        }
+    }
+    fn reading_ends(&mut self, label: &str) -> Option<String> {
+        self.fake.reading_ends(label)
+    }
+    fn confirmed(&self) -> bool {
+        self.fake.confirmed()
+    }
+    fn pose(&mut self) -> Result<setup::Pose, String> {
+        self.fake.pose()
+    }
+    fn confirm(&mut self) {
+        self.fake.confirm()
+    }
+}
+
+/// Vernon 404 on #3386: the first position measures, the person presses
+/// Measure Again, and the stand refuses the restarted reading's start.
+/// Time was measured before that attempt, so it says the test stopped,
+/// not that it stopped before it began, though nothing is kept (Hugh 211:
+/// a refusal takes back only its own attempt's time).
+#[test]
+fn a_reading_refused_after_measure_again_says_stopped() {
+    let log = Log::default();
+    let why = "the stand's tilt servo is at +92.5°, more than 2° from +90° where this position \
+               holds it, so no reading starts";
+    let stand = RefusesAgain {
+        fake: fake(&log),
+        starts: 0,
+        why,
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "refused-after-redo");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for t in [100.0, 100.25, 101.0] {
+        app.follow_stand_at(Some(t));
+    }
+    assert!(test_of(&app).measured_any(), "half a second measured");
+    (app.bench.test.guided.as_mut().unwrap()).redo(101.2);
+    for t in [101.3, 101.8] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 101.8, |a| a.bench.test.stand.is_none());
+    assert!(app.bench.test.guided.is_none(), "nothing kept");
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.clone()),
+        Some(format!(
+            "The Positions Test stopped\nThe stand couldn't turn the watch: {why}."
+        ))
+    );
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    // The first reading given up ends with no step's label, then the
+    // second start is refused.
+    assert_eq!(
+        *log.lock().unwrap(),
+        [first.as_str(), "start", "end ", "start"]
+    );
+}
+
 /// Stop Test pressed after a reading's start is asked and before the
 /// stand's refusal comes in: the person's Stop, so the status bar blames
 /// no stand (Vernon 333 on #3238).
@@ -1139,4 +1220,165 @@ fn a_refused_reading_start_leaves_the_stand_not_known() {
     assert_eq!(app.stand_doing(), Some(StandDoing::NotKnown));
     assert_eq!(app.position_sub_line(), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A bench whose stand, known to be at Crown Left, turns as `open` says;
+/// its input held opening until [`begun`].
+fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
+    let log = Log::default();
+    open(&log);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id: StandId = serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(id.clone());
+    app.stand_motion(&id).set_lost(false);
+    app.set_position(Position::CrownLeft);
+    app.new_take(kind, false);
+    assert_eq!(app.ready_test(), Some(kind));
+    (app, log)
+}
+
+/// Start Test on [`ready`]'s bench, its input opened.
+fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
+    use crate::app::recording::opening::HOLD_OPEN;
+    let dir = std::env::temp_dir().join(format!("otg-stand-ready-{tag}-{}", std::process::id()));
+    HOLD_OPEN.with(|h| h.set(true));
+    app.start_ready_test();
+    HOLD_OPEN.with(|h| h.set(false));
+    let (c, input) = crate::app::tests::quiet_input(&dir);
+    app.opened_with(c);
+    assert!(app.running(), "{:?}", app.message);
+    Gone { _input: input, dir }
+}
+
+/// #3446: New Test turns no stand, so the card goes on saying where the
+/// stand is until Start Test turns it to the test's first position.
+#[test]
+fn new_test_leaves_the_card_where_the_stand_is() {
+    for (kind, first) in [
+        (NewTake::Positions, guided::ORDER[0]),
+        (NewTake::Poise, guided::POISE_ORDER[0]),
+    ] {
+        let (mut app, log) = ready(kind, open_fakes);
+        assert_eq!(app.shown_position(), Position::CrownLeft, "{kind:?}");
+        let _gone = begun(&mut app, "new-test");
+        assert_eq!(app.shown_position(), first, "{kind:?}: turned to");
+        follow_until(&mut app, 1.0, |a| !moving(a));
+        assert_eq!(
+            *log.lock().unwrap(),
+            [format!("turn {}", first.core().code())]
+        );
+        app.bench.test.stand = None;
+    }
+}
+
+/// A position picked on the card with a test set up turned the stand:
+/// Cancel Test leaves the card there (#3447).
+#[test]
+fn cancel_test_leaves_the_card_where_a_pick_turned_the_stand() {
+    let (mut app, _log) = ready(NewTake::Positions, open_fakes);
+    app.bench.take.position = Position::CrownUp;
+    app.leave_ready_test();
+    assert_eq!(app.shown_position(), Position::CrownUp);
+}
+
+/// #3447: a test's take thrown away moves no stand, so the card stays at
+/// the last position the stand got to, not where it was before New Test;
+/// a stand that got nowhere leaves the card where it was.
+#[test]
+fn throw_away_leaves_the_card_where_the_stand_is() {
+    let throw = |app: &mut TimegrapherApp| {
+        app.pause();
+        app.new_session();
+        app.shown_position()
+    };
+    // At the first position.
+    let (mut app, _log) = ready(NewTake::Positions, open_fakes);
+    let _gone = begun(&mut app, "first");
+    follow_until(&mut app, 1.0, |a| !moving(a));
+    assert_eq!(throw(&mut app), guided::ORDER[0]);
+    // On at the second.
+    let (mut app, _log) = ready(NewTake::Positions, open_fakes);
+    let _gone = begun(&mut app, "second");
+    let t = app.bench.test.guided.take().unwrap();
+    app.bench.test.guided = Some(t.timed(0.5, 2.0));
+    run_through(&mut app, 1);
+    follow_until(&mut app, 103.0, |a| test_of(a).step == 1);
+    assert_eq!(throw(&mut app), guided::ORDER[1]);
+    // It couldn't turn: never at the first, so back at Crown Left.
+    let (mut app, _log) = ready(NewTake::Positions, |l| {
+        open_fakes_failing_at(l, guided::ORDER[0].core())
+    });
+    let _gone = begun(&mut app, "failed");
+    follow_until(&mut app, 1.0, |a| a.bench.test.guided.is_none());
+    assert_eq!(app.shown_position(), Position::CrownLeft);
+}
+
+/// The same for a Power Reserve Test the stand turns through positions:
+/// thrown away, the card stays where the stand last held the watch.
+#[test]
+fn a_reserve_cycle_thrown_away_leaves_the_card_where_the_stand_is() {
+    use timegrapher_core::plan::RunDownPositions;
+    let (mut app, _log) = ready(NewTake::PowerReserve, open_fakes);
+    app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    let _gone = begun(&mut app, "reserve");
+    let began = Instant::now();
+    while app.reserve_stand_follow(1.0) {
+        assert!(began.elapsed() < Duration::from_secs(5), "never there");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let first = Position::of_core(StandPosition::ALL[0]).unwrap();
+    assert_ne!(first, Position::CrownLeft);
+    app.pause();
+    app.new_session();
+    assert_eq!(app.shown_position(), first);
+}
+
+/// #3447: a pick on the card with a test set up turned the stand, so the
+/// test thrown away before its stand gets anywhere leaves the card at the
+/// pick, not where it was before New Test; with a second pick's turn
+/// still under way at Start Test, it goes back to where that turn began.
+#[test]
+fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
+    use timegrapher_core::plan::RunDownPositions;
+    let picked = |app: &mut TimegrapherApp| {
+        app.stands.lister = |ids| {
+            let found = |id: &StandId| timegrapher_core::stand::pairing::FoundStand {
+                id: id.clone(),
+                name: "Stand A".into(),
+                detail: String::new(),
+                set_up: true,
+            };
+            ids.iter().map(found).collect()
+        };
+        app.pick_position(Position::CrownDown);
+        let began = Instant::now();
+        while app.bench.test.card_turn.is_some() {
+            assert!(began.elapsed() < Duration::from_secs(5), "never there");
+            app.follow_card_turn();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for kind in [NewTake::Positions, NewTake::PowerReserve] {
+        for under_way in [false, true] {
+            let release = Arc::new(AtomicBool::new(false));
+            let (mut app, _log) = ready(kind, |l| {
+                open_fakes_holding(l, Position::CrownUp.core(), &release);
+            });
+            app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+            picked(&mut app);
+            if under_way {
+                app.pick_position(Position::CrownUp);
+                assert!(app.bench.test.card_turn.is_some(), "held");
+                assert_eq!(app.shown_position(), Position::CrownUp);
+            }
+            // Let go unread: Start Test waits for the turn to stop.
+            release.store(true, Ordering::Relaxed);
+            let _gone = begun(&mut app, "at-once");
+            assert!(app.bench.test.card_turn.is_none(), "the test's now");
+            app.pause();
+            app.new_session();
+            let at = app.shown_position();
+            assert_eq!(at, Position::CrownDown, "{kind:?}, {under_way}");
+        }
+    }
 }

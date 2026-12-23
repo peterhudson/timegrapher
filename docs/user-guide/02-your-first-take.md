@@ -120,7 +120,8 @@ menu:
 | 4 | **Save in a Folder…** | Saves the take into a folder you choose. | To keep a take outside your watches, for example to share it. |
 
 - You can also keep a take in a watch **while still listening**: pick
-  the watch from Keep in a Watch, and listening carries on into it.
+  the watch from Keep in a Watch, and listening carries on into it. A
+  watch another station is listening to is greyed.
 - Once kept, the take records into its folder as it goes, every 5 s.
 - **Listen** again starts a new take. **An unsaved Quick Listen take
   goes without a question**: save it first if you want to keep it. A

@@ -486,7 +486,7 @@ fn keep_analysis_only(library: Option<&Path>, take: &Path) -> Result<Done, Strin
         ..done(
             "keep-analysis-only",
             format!(
-                "kept the analysis of {}: {}, down from {}",
+                "kept the analysis of {}: {} (was {})",
                 take.display(),
                 library::size_text(after),
                 library::size_text(before)

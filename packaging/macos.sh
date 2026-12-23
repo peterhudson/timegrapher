@@ -8,7 +8,7 @@
 #
 # Expects both programs built for aarch64-apple-darwin and
 # x86_64-apple-darwin under target/<triple>/release. Runs on macOS only
-# (lipo, sips, iconutil, codesign, hdiutil). DOCS is the folder
+# (lipo, iconutil, codesign, hdiutil). DOCS is the folder
 # packaging/docs_html.py rendered for macos; without it the pages are
 # rendered here, which needs pandoc.
 set -euo pipefail
@@ -41,11 +41,8 @@ sed "s/@VERSION@/$version/g" "$here/macos/Info.plist" > "$app/Contents/Info.plis
 iconset="$work/timegrapher.iconset"
 mkdir "$iconset"
 for s in 16 32 128 256 512; do
-  sips -z "$s" "$s" "$here/icon.png" --out "$iconset/icon_${s}x${s}.png" >/dev/null
-  d=$((s * 2))
-  if [ "$d" -le 512 ]; then
-    sips -z "$d" "$d" "$here/icon.png" --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
-  fi
+  cp "$root/brand/logo/png/app-icon-$s.png" "$iconset/icon_${s}x${s}.png"
+  cp "$root/brand/logo/png/app-icon-$((s * 2)).png" "$iconset/icon_${s}x${s}@2x.png"
 done
 iconutil -c icns -o "$app/Contents/Resources/timegrapher.icns" "$iconset"
 # The manual inside the app too, so Help > User Guide opens it offline

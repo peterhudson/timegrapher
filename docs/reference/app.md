@@ -182,8 +182,8 @@ takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
 position (#3265). A turn the stand can't make says why on the status bar and
-stops listening; not listening, the card goes back to where the watch
-last was and the status bar names it. While a test or a plan uses the stand, or with no stand,
+stops listening, and the card, and so the next take, goes back to where
+the watch last was, the status bar naming it (#3448). While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
 The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
@@ -212,17 +212,27 @@ and reads **Copied** for 1.5 s. An open Details wider than the 300 pt
 column widens it, and the drawing beside it gives way.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
-torque off, and holds it: no move starts until All Clear. Each held stand
-is read back. Takes keep recording; what is heard from the stop until All
+torque off, and holds it: no move starts until All Clear. It stops every
+stand the app has open, whatever its station's Stand menu says now, on
+every tab, before anything is logged or written (#3416), and Find Pairs,
+which pairs nothing it heard (#3417). While any stand is held, Find
+Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
+greyed, saying why, and so is Start Test on a held station (#3458); a
+Stand menu is greyed too while a test, plan or turn has its stand. Each
+held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
 E-STOP**.
 The status bar shows a red **E-STOP: N stands held · All Clear…** chip,
 and a held station's card says **Held by E-STOP**, its buttons replaced
 by a red **All Clear…**; either opens **All Clear**: a row per held
-station, ticked, with where its stand is and what resumes. A stand that
-couldn't be read back is **Not known**, can't be ticked, and offers
-**Set Up…**. **Resume N Stands** (Return) finishes each ticked stand's
+station, ticked, with where its stand is and what resumes. Until its
+stand is read back since the last press, a row says **Reading where it
+stopped…** and can't be ticked (#3419). A stand that couldn't be read
+back is **Not known**, can't be ticked, and offers **Set Up…**; one whose
+controller isn't plugged in is **Not connected**, and Resume lets it go;
+the ports are listed every 2 s while one can't be read, and a stand
+plugged in again is read again (#3444). **Resume N Stands** (Return) finishes each ticked stand's
 interrupted turn, asking first whether it matches its drawing where the
 app lost track of it. A test or cycled visit held part way settles for
 its own Settle, then measures the time it had left: the held stretch, to
@@ -236,7 +246,7 @@ due while held starts once the settle after All Clear is over. A
 Cycle's other Untils are judged only on what is heard outside the held
 stretch. If the watch stops while held, the step ends at the stop heard
 and the plan ends, as at any time; the stand stays held. With no stand
-paired, Esc does nothing. With a take
+paired and none open, Esc stops only a Find Pairs under way. With a take
 opened from Watches or a folder, and during a test not yet ended (stopped
 too) or a Power Reserve Test, the picker only shows the position, the
 take's latest or the one the test set: an opened take's positions can't
@@ -354,7 +364,10 @@ until it is saved. While it is still listening, **Keep in a Watch** in
 the Save menu, or a watch on the Watch line, makes it that watch's take
 without stopping: the readings take the watch's calibre, lift angle and
 beat rate from then (a beat rate already heard stays), and Stop saves it
-into the watch as any take of it is. Once it has stopped, **Keep in a
+into the watch as any take of it is. A watch another station listens to,
+or has a test set up for, can't be picked for it: greyed in both menus,
+with "Station 1 is listening to this watch." in its hover, and refused
+with the same words from the Watches list (#3451). Once it has stopped, **Keep in a
 Watch** saves it into the watch picked from the Save menu (or **New Watch…** there adds one
 first, and the take is kept in it when the form's button is pressed),
 with the watch's calibre, lift angle and beat rate (a beat rate heard
@@ -547,8 +560,10 @@ under it its calibre, beat rate, lift angle and added fields, with
   Fault always first. Tags that don't fit after the date are left out
   whole, from the last, never cut with "…"; Stand Fault is never left
   out, as the date is cut first to show it (Hugh 186). A Stand Fault
-  take's hover gives the stand's notes after its Beat Error lines, a
-  Dynamic Poise Test's too. A take still being
+  take's hover gives the stand's notes in a paragraph of their own after
+  its Beat Error lines, one to a line, a Dynamic Poise Test's too. A
+  take's hover leads with its whole start where known, which a narrow
+  row cuts short (#3202). A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after
   Started, as its library entry holds only its first write; its hover
   says they come once it stops, and it is read then (#2027). Nothing is inserted
@@ -587,7 +602,12 @@ Linux),
 **Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). **Note…** opens **Take Note**:
+leaves the window empty, as at the start). Keep Analysis Only…, Move to
+Another Watch and Delete… are greyed out on the take the Bench is
+recording into. On one another station is recording, the status bar
+names the station to press Stop on, and on one being played says to
+press Stop first, with no question asked (#2870).
+**Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level
 `notes` of the take's `session.toml` (core `take_note::set_take_notes`,
@@ -891,7 +911,7 @@ window shows everything heard as soon as it is back. The exceptions are a
 file dialog (Open, Save, choosing a folder) and Save, Save Again or Save
 As copying the take: meanwhile the sound waits in memory, and is saved and
 read once they finish. With **Keep Awake** on (in Settings, under
-General; it is on unless switched off), the app asks the computer not to go to sleep on its own while it listens;
+General; it is on unless switched off), the app asks the computer not to go to sleep on its own while it listens or runs a test plan;
 the screen can still lock and switch off as usual. Off, its caption reads "Off: the computer can sleep while listening, except in a Power Reserve Test." If the system refuses while the app asks (Keep Awake on, or a Power Reserve Test running), the caption says so in its place. When the sound's own timestamps jump by
 more than 5 seconds (as when the computer sleeps: a laptop's lid closed,
 Sleep chosen from a menu, or Keep Awake off), the app leaves the jump out
@@ -943,7 +963,8 @@ then its "?". The body is the plan's title line ("Morning Check · 5
 steps") and a row per step, its kind and setting, its state at the right
 at 2560 and 1000 points wide and under the settings line below 1000:
 "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h
-after winding", "Never starts: the plan ends when the watch stops", "Not
+after winding" ("After step 2, 24 h or more after winding" where the steps
+before it last longer, #3429), "Never starts: the plan ends when the watch stops", "Not
 run", with ✓ for a step done and ▶ for the one under way; before the start
 it says "Wind the watch fully, put it in the clamp, then Start Plan on the
 Listen card.". A step waiting on its Until says so under its row, with
@@ -986,8 +1007,12 @@ no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a hold by
 the stand turning the watch there, torque off, and a take listening until
 its time is up; a 24 Hours After step waiting for its time. Each step
-keeps its own take in the watch, its session file naming the run, and
-the run file in the watch's folder notes when each step began and ended
+keeps its own take in the watch, its session file naming the run. The
+listening thread follows the plan too, so a step starts and ends when
+due with the window hidden (#3424). A plan stops, saying why, when a
+step's input or recording fails or a Cycle ends at the Power Reserve
+Test's time limit with its Until not met (#3421), its takes kept. The
+run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat (`power_reserve::Results::wind_s`,
 left out of the file at 0), and its power reserve, title and library line
@@ -1034,10 +1059,11 @@ Dial Down, Crown Down, Crown Left, Crown Up, Crown Right. Its toolbar
 has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
 listening stops once asked): the pane shows, the Position card reads Dial
-Up, where the test begins, and the status bar says "Positions Test ·
+Up, where the test begins (with a stand on the station it goes on saying
+where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
+Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1312,15 +1338,21 @@ test's own Not Used words where the test put them, and the gaps
 `session.toml` leaves between its entries read as settling only where the
 test settled. A take without the file opens as before.
 
+A take opened is read to where `session.toml` ends its last position, as
+`timegrapher session` reads it: the sound after that is in no position, so
+the track names none there and no reading takes it in (#2975).
+
 **Dynamic Poise.** The Dynamic Poise pane (#1474), a hidden tab beside
 the Positions Test to begin with, runs the same guided test through the
 eight upright stops, 45° apart, from 9H at the top: 9H, 7H30, 6H, 4H30,
 3H, 1H30, 12H and 10H30, turned the same way round as the Positions Test.
 **New Test** in its toolbar, or **Dynamic Poise Test** under New Take in
 the Watches view, sets it up at 9H and turns the Current Position card to
-10, where it stays until switched back; Start Test on the Listen card
+10, where it stays until switched back (with a stand on the station the
+card's position stays where the stand is until Start Test); Start Test on the Listen card
 starts it. Cancel Test, or the test's take thrown away, puts the card
-back to the position and the 6 or 10 it had before New Test. The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
+back to the position and the 6 or 10 it had before New Test; with a stand,
+to the position the stand has the watch in now (#3447). The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
 lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own,
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
@@ -1509,7 +1541,12 @@ facts row too, as core's short form ("Still needed: none clear of the noise",
 "Still needed: trial not seen", "Still needed: can't say"), its sentence in
 the drawing's hover and Info. Where the newest trial kept can't be read, there
 is no answer and the app says "The trial kept with … can't be read", never
-setting the test against an older trial. A kept test's watch is its take's:
+setting the test against an older trial. A change to anything the answer
+rests on takes it away until it is worked out again (#3427): either test's
+wind, masks, positions or figures and their ±, the trial, the lift on show,
+the user's calibres. A test whose upright positions span more than one state
+of wind gives no answer, and the app says why, as the CLI does (core
+`poise_balance::take_winds_mixed`). A kept test's watch is its take's:
 a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
 is greyed; nor can it be pressed while the Watches folder is read-only (another
 copy of the app, Move Watches). The Balance view's on or off is kept in the
@@ -1573,10 +1610,11 @@ failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, taught position by position, a stop
 outside its limits, its controller gone, a reading refused because a
 servo isn't at the position), nothing more moves and the test stops (#3146):
-before a position is measured, the status bar says "The Positions Test
-stopped before it began" (or "The Dynamic Poise Test …") over "The stand
-couldn't turn the watch: {why}.", and its take is thrown away with no
-question; after, it ends as Stop Test ends it, the positions measured
+before a position is measured whole, its take is thrown away with no
+question and the status bar says "The Positions Test stopped before it
+began" (or "The Dynamic Poise Test …") over "The stand couldn't turn the
+watch: {why}.", or "The Positions Test stopped" over it where part of a
+position was measured (#3357); after, it ends as Stop Test ends it, the positions measured
 keeping their rows, and says "The Positions Test stopped" over the same
 second line. Listening that stops under the test stops it the same way,
 the input's own error kept on the status bar. Under a plan the plan
@@ -2830,8 +2868,8 @@ then moves, with only its role's two pictures. Under them, **Nothing
 Moved** (says to check the controller cable, the tilt cable and the
 controller's power), **Move It Again**,
 and the link **My stand is built differently**, which leads to Teach
-after Which Motor. A stand on the same bus IDs as one already set up
-starts at Match with its motors copied, naming the station whose stand
+after Which Motor. A stand with no answers of its own yet, on the same
+bus IDs as one already set up, starts at Match with its motors copied, naming the station whose stand
 it is ("Motors copied from Station 2.")
 and **Ask me instead** to go back to Which Motor. **Match** draws the
 reference stand at 6 Down (in the user's Position Names setting), to scale
@@ -2844,7 +2882,14 @@ words go under the drawing). The view turns with a drag and back on a
 double-click. The column says "Make your stand look like this", with
 three points to look at (silver tube upright; dial toward you, 12 at the
 top; tilt cable not wrapped round anything), the jog pad, and **It Looks
-Like This**. Nothing is drawn on the drawing. The jog pad (#3308), the
+Like This**. Nothing is drawn on the drawing. Reaching Match on a stand
+whose position the app knows (set up, said to match its drawing since the
+app last lost track of it, and nothing kept in this Set Up yet), Set Up
+first turns it to 6 Down by the move a test's turn makes (core
+`SetUp::turn_to_drawing`, #3357): the column says "Turning to 6 Down…" and
+**It Looks Like This** is greyed until it arrives, so a stand a take left
+elsewhere isn't kept as its zeros there. During a take the turn is under
+Set Up's hold, masked. Any other stand is matched by eye as before. The jog pad (#3308), the
 same wherever Set Up jogs (Match, a stand outside its limits, Teach):
 "Turn on its dial" with **Anticlockwise** and **Clockwise**, "Tilt the
 clamp" with **Clamp Away From You** and **Clamp Toward You** (Teach names
@@ -2870,9 +2915,16 @@ the Same Way** keeps the reference limits (rotation −163.75° to
 +186.25°, tilt ±95°), puts each servo's seam in the middle of its gap
 and closes Set Up, the station card saying "Set up." under its Stand
 row; **No** turns the
-servos' torque off and goes back to Which Motor. Each servo's limits
+servos' torque off and goes back to Which Motor. After the E-STOP, Set Up
+starts no move by itself (Which Motor's next move, the turn to 6 Down,
+Try It's moves) until the person moves the stand: a tap or hold, a
+picture tapped, **Move It Again** or **It Looks Like This** (#3389). Until
+then Which Motor reads "The E-STOP stopped the moves. Click Move It Again,
+then watch the real stand from the front." (Hugh 211 on #3386). Each servo's limits
 span less than a full turn, leaving a gap of at least 10°
 (`MIN_GAP_DEG`), because the app reads one turn of the encoder.
+Yes leaves the stand at 6 Down, so unless the station listens (then it
+turns back) the Current Position card takes 6 Down (#3449).
 **Teach**, for a stand built differently: jog rows (**−** and **+** by
 the angle the rows show, held to keep moving); a row per position (the
 ten, in the user's Position Names setting), each **Saved** with both
