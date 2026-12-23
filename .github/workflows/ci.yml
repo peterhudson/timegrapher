@@ -68,7 +68,6 @@ jobs:
     outputs:
       full: ${{ steps.mode.outputs.full }}
       quick: ${{ steps.mode.outputs.quick }}
-      linux_test: ${{ steps.runner.outputs.test }}
       linux_regress: ${{ steps.runner.outputs.regress }}
       linux_regress_heavy: ${{ steps.runner.outputs.heavy }}
       # Whether the code is ours (TRUSTED below), for the test halves'
@@ -98,7 +97,7 @@ jobs:
           EVENT_DRAFT: ${{ github.event.pull_request.draft }}
           EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash .github/ci/pr_mode.sh
-      # The runners for the heavy Linux jobs (test-linux, regress):
+      # The runners for the regress jobs:
       # Peter's workstation when the code is ours and enough of its runners
       # are idle, else GitHub's (.github/ci/linux_runner.sh, agents#48). A
       # fork's pull request runs on GitHub's runners. A fork could still
@@ -141,42 +140,32 @@ jobs:
           REPO: ${{ github.repository }}
         run: python3 .github/ci/tested_at.py
 
-  test:
-    name: test (${{ matrix.os }}${{ matrix.part && format(' {0}', matrix.part) || '' }})
+  # Windows's and Linux's tests are built once and run in three parts, each on
+  # a runner of its own (#3774). Until then each ran as two halves that both
+  # built everything, 12 to 15 of a job's 33 to 47 minutes. macOS's stay in
+  # two halves that build (test-macos below): a build of its own would wait
+  # for one of the five Macs, and its parts for a Mac again.
+  # The build job also runs what needs no part: the offline tests, fmt,
+  # clippy, the doc tests and, on Linux, the checks of the dependencies.
+  test-windows-build:
+    name: test (${{ matrix.os }} ${{ matrix.part }})
     strategy:
-      fail-fast: false
       matrix:
         os: [windows-latest]
-        # Linux's and macOS's tests run in test-linux and test-macos
-        # below, with these same steps.
-        # Windows runs its tests as two halves on two runners (nextest's
-        # --partition), as `test (windows-latest 1/2)` and `2/2`: its job
-        # finished last in 17 of 33 green PR runs on 2-3 Nov, about 13
-        # minutes, 5 of them a CPU-bound test run (#907). Each half builds
-        # the tests (about 15 minutes, 11 Dec) and runs half of them. Only
-        # 1/2 runs fmt, clippy and the doc tests, and saves the rust cache.
-        part: ['']
-        exclude:
-          - os: windows-latest
-            part: ''
-        include:
-          - os: windows-latest
-            part: 1/2
-          - os: windows-latest
-            part: 2/2
+        part: [build]
     # Every job below but `quick` runs only off a draft (the comment at the
     # top), and this anchor names the rule for all of them.
     needs: mode
     if: &full-suite ${{ needs.mode.outputs.full == 'true' }}
     runs-on: ${{ matrix.os }}
     # Time limits count from when a runner starts the job, not the queue, and
-    # sit above the slowest recent run so a hung job fails within the hour
+    # sit well above the slowest run so a hung job fails within the hour
     # instead of GitHub's six. The CI watchdog does not re-run a job that
-    # hits one. 60 minutes, not 45 (#3130): on 11 Dec Windows 1/2 took 43 to
-    # 45 minutes on main with a full cache hit (a release build of the tests
-    # of about 15 minutes, then about 25 minutes of tests), and was cancelled
-    # at 45 three times on #3118.
+    # hits one.
     timeout-minutes: 60
+    outputs: &build-outputs
+      # false in a light run, which builds nothing and runs no part.
+      full: ${{ steps.changes.outputs.full }}
     # No debug info in CI's release builds, as release.yml already builds the
     # downloads (Cargo.toml's [profile.release] keeps debug = 1 for local
     # builds). Measured locally, a warm build of the tests was about 9%
@@ -189,17 +178,12 @@ jobs:
     env: &test-env
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: ${{ matrix.os == 'ubuntu-24.04' && 'true' || 'false' }}
-    # test-linux and test-macos run these same steps (a YAML alias of this list).
+    # test-linux-build and test-macos run these same steps (a YAML alias of this list).
     steps: &test-steps
       # Two commits: on a pull request, GitHub's merge commit and its base.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      # On the workstation's runners (agents#48): keep the build folder,
-      # and the corpus audio, outside the cleaned workspace.
-      - name: Warm build folder (self-hosted)
-        if: runner.environment == 'self-hosted'
-        run: bash .github/ci/self_hosted_prep.sh
       - name: Full or light run
         id: changes
         shell: bash
@@ -218,7 +202,7 @@ jobs:
       # skill runs release.yml's render and link check of the downloads'
       # pages, so what would fail there fails here, not at the next draft.
       - name: Documentation pages
-        if: runner.os == 'Linux' && matrix.part != '2/2' && steps.changes.outputs.pages == 'true'
+        if: runner.os == 'Linux' && steps.changes.outputs.pages == 'true'
         env:
           REF: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -239,12 +223,11 @@ jobs:
       # One cache key for each OS, as before Linux and macOS had jobs of
       # their own: the key otherwise names the job, and a new key would add a
       # cache while the repository's sit near GitHub's 10 GB limit.
-      # Not on the workstation, whose build folder stays warm on its own.
       # Saved only by a run on main (agents#47, Colin 43): a pull
       # request's cache sits under its own ref, where no other run can read
       # it, and pushes main's out of the repository's 10 GB by age.
       - uses: Swatinem/rust-cache@v2
-        if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
+        if: steps.changes.outputs.full != 'false'
         with:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != '2/2' }}
@@ -253,7 +236,14 @@ jobs:
         run: .github/ci/apt-install.sh libasound2-dev
       - run: cargo fmt --check
         if: matrix.part != '2/2' && steps.changes.outputs.full != 'false'
-      - run: cargo clippy --locked --all-targets ${{ steps.changes.outputs.packages }} -- -D warnings
+      # Rust 1.90.0's clippy on every system, as in quick, so that a pull
+      # request that passes quick meets no newer rule here (#3700 lost a full
+      # run to one). To raise it, raise the compiler floor: the numbers here,
+      # in quick and in the toolchain step above go up together.
+      - name: Clippy's toolchain
+        if: runner.os != 'Linux' && matrix.part != '2/2' && steps.changes.outputs.full != 'false'
+        run: rustup toolchain install 1.90.0 --profile minimal --component clippy
+      - run: cargo +1.90.0 clippy --locked --all-targets ${{ steps.changes.outputs.packages }} -- -D warnings
         if: matrix.part != '2/2' && steps.changes.outputs.full != 'false'
       # nextest runs the tests of every test program side by side, one to
       # a core, where cargo test runs the programs one after another (about
@@ -263,8 +253,22 @@ jobs:
         if: steps.changes.outputs.full != 'false'
         with:
           tool: cargo-nextest@0.9.148
+      # Windows and Linux: every test program and what the tests run, packed
+      # for the parts, which build nothing.
+      - name: Build the tests
+        if: matrix.part == 'build' && steps.changes.outputs.full != 'false'
+        run: cargo nextest archive --locked --release ${{ steps.changes.outputs.packages }} --archive-file tests.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'build' && steps.changes.outputs.full != 'false'
+        with:
+          name: tests-${{ matrix.os }}
+          path: tests.tar.zst
+          # Long enough for a part run again the next day.
+          retention-days: 2
+          compression-level: 0
+          overwrite: true
       - name: Tests
-        if: steps.changes.outputs.full != 'false'
+        if: matrix.part != 'build' && steps.changes.outputs.full != 'false'
         # The MCP server's end-to-end tests run the `timegrapher` program
         # this build makes, not each building it again with cargo in a
         # folder of its own: nextest starts every test in a process of its
@@ -272,7 +276,7 @@ jobs:
         # (#804). Not TIMEGRAPHER_CLI, which also turns on the corpus and
         # edge-take comparisons the regress checks run.
         env:
-          TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher${{ runner.os == 'Windows' && '.exe' || '' }}
+          TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher
         # On a pull request, every OS leaves out the tests named `_on_main`
         # (#3207), and macOS and Windows the heaviest pure-maths tests too,
         # which Linux runs (.config/nextest.toml, #1755). Pushes to main run
@@ -286,13 +290,13 @@ jobs:
         # that run's tests share out 4,084 to 3,318 on Linux and 2,909 to
         # 2,800 on Windows (#2441).
         # A narrow run (the comment at the top) names its packages here.
-        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages }} ${{ matrix.part && format('--partition slice:{0}', matrix.part) || '' }} ${{ github.event_name == 'pull_request' && (runner.os == 'Linux' && '--profile pr' || '--profile pr-off-linux') || '' }}
+        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages }} --partition slice:${{ matrix.part }} ${{ github.event_name == 'pull_request' && '--profile pr-off-linux' || '' }}
       # Test times: nextest's JUnit report (.config/nextest.toml), kept for
       # 7 days, failed tests included, so each test's time on each platform
       # can be read later (#2490, for #2442). One artifact per job, named
       # by its OS and half (1 or 2).
       - name: Test times
-        if: ${{ !cancelled() && steps.changes.outputs.full != 'false' }}
+        if: ${{ !cancelled() && matrix.part != 'build' && steps.changes.outputs.full != 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-times-${{ matrix.os }}-${{ matrix.part == '2/2' && '2' || '1' }}
@@ -308,30 +312,31 @@ jobs:
       # Unused dependencies and libraries' licences (architecture guide,
       # section 12; deny.toml). Each takes seconds.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
-        if: runner.os == 'Linux' && matrix.part != '2/2' && steps.changes.outputs.full != 'false'
+        if: runner.os == 'Linux' && steps.changes.outputs.full != 'false'
         with:
           tool: cargo-machete@0.9.2,cargo-deny@0.20.2
       - name: Unused dependencies
-        if: runner.os == 'Linux' && matrix.part != '2/2' && steps.changes.outputs.full != 'false'
+        if: runner.os == 'Linux' && steps.changes.outputs.full != 'false'
         run: cargo machete
       - name: Licences and bans
-        if: runner.os == 'Linux' && matrix.part != '2/2' && steps.changes.outputs.full != 'false'
+        if: runner.os == 'Linux' && steps.changes.outputs.full != 'false'
         run: cargo deny --all-features check licenses bans
-      # Where this half's summary check (test-linux-result,
-      # test-macos-result) runs, read live as the half ends: the
+      # Where this part's summary check (test-linux-result,
+      # test-windows-result, test-macos-result) runs, read live as the half ends: the
       # workstation if one of its runners is idle now, else ubuntu-24.04
       # (linux_runner.sh's summary rule: idle >= 1, our own code, switch not
       # off). The summary only reads its halves' results, in seconds, but
       # on GitHub's runners it queued behind the account's ~20-job cap for
       # 20 to 30 minutes after both halves were green (#2636, 29 Nov).
       # Read here, not in mode, so the answer is minutes old, not half an
-      # hour. Both halves write it and the one that ends last wins, which
-      # is the summary's moment. Windows has no summary: skipped there.
-      # A failed half still writes it (its summary must run, and fail).
-      - name: Summary runner
+      # hour. Every part writes it and the one that ends last wins, which
+      # is the summary's moment.
+      # A failed part still writes it (its summary must run, and fail).
+      - &summary-runner
+        name: Summary runner
         id: summary
-        if: ${{ !cancelled() && github.job != 'test' }}
-        # A question about runners never fails a half's tests.
+        if: ${{ !cancelled() && matrix.part != 'build' }}
+        # A question about runners never fails a part's tests.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ needs.mode.outputs.trusted == 'true' && secrets.RUNNER_STATUS_TOKEN || '' }}
@@ -340,77 +345,172 @@ jobs:
           REPO: ${{ github.repository }}
         run: bash .github/ci/linux_runner.sh
 
-  # Linux's tests as two halves on two runners, like Windows's, as
-  # `test (ubuntu-24.04 1/2)` and `2/2`. The whole set had grown to about
-  # 37 minutes of a CPU-bound test run on one runner (main at 0c63103: a
-  # 45-minute job; #2207), near the 45-minute limit. Each half builds the
-  # tests and runs half of them; only 1/2 runs fmt, clippy, the doc tests
-  # and the Linux-only checks, and saves the rust cache.
-  test-linux:
+  test-windows:
+    name: test (${{ matrix.os }} part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        part: [1/3, 2/3, 3/3]
+    needs: [mode, test-windows-build]
+    # A failed or light build job skips the parts; test-windows-result then
+    # fails or passes for them.
+    if: ${{ needs.test-windows-build.outputs.full != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # Where test-windows-result runs (the Summary runner step).
+    outputs:
+      summary_runner: ${{ steps.summary.outputs.summary }}
+    # test-linux runs these same steps (a YAML alias of this list).
+    steps: &part-steps
+      - uses: actions/checkout@v7
+      # build_provenance's test runs cargo itself, the one that built it.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ matrix.os == 'ubuntu-24.04' && '1.90.0' || 'stable' }}
+      - name: ALSA library for sound input
+        if: runner.os == 'Linux'
+        run: .github/ci/apt-install.sh libasound2-dev
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        with:
+          tool: cargo-nextest@0.9.148
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-${{ matrix.os }}
+      # As macOS's halves run theirs (test-steps' Tests), from the programs
+      # the build job packed, put back where it had them.
+      - name: Tests
+        shell: bash
+        env:
+          TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: cargo nextest run --archive-file tests.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-fail-fast --partition slice:${{ matrix.part }} ${{ github.event_name == 'pull_request' && (runner.os == 'Linux' && '--profile pr' || '--profile pr-off-linux') || '' }}
+      - name: Test times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-times-${{ matrix.os }}-${{ strategy.job-index }}
+          path: target/nextest/*/junit.xml
+          retention-days: 7
+          if-no-files-found: warn
+          # A re-run job (by hand or the CI watchdog) replaces its report.
+          overwrite: true
+      - *summary-runner
+
+  # The required checks `test (windows-latest 1/2)` and `2/2` (branch
+  # protection, and the Release gate's .github/scripts/release_ci_gate.py):
+  # the names of the two halves Windows ran as until 23 Dec, kept so that no
+  # setting changes and no waiting pull request loses its checks. Each is
+  # green only when the build and all three parts are, as test-linux-result,
+  # whose comment says why it is made as it is.
+  test-windows-result:
+    name: test (${{ matrix.os }} ${{ matrix.half }})
+    needs: [mode, test-windows-build, test-windows]
+    if: ${{ !cancelled() && needs.mode.outputs.full == 'true' }}
+    strategy:
+      matrix:
+        os: [windows-latest]
+        half: [1/2, 2/2]
+    runs-on: ${{ fromJSON(needs.test-windows.outputs.summary_runner || '"ubuntu-24.04"') }}
+    timeout-minutes: 5
+    steps:
+      - name: The build and every part passed
+        env:
+          BUILD: ${{ needs.test-windows-build.result }}
+          FULL: ${{ needs.test-windows-build.outputs.full }}
+          RESULT: ${{ needs.test-windows.result }}
+        run: |
+          echo "build: $BUILD, parts: $RESULT"
+          test "$BUILD" = success
+          if [ "$FULL" = false ]; then
+            echo "A light run: no test was built."
+            test "$RESULT" = skipped
+          else
+            test "$RESULT" = success
+          fi
+
+  # On GitHub's runners only: the workstation's runners keep the repository
+  # in folders of their own, and a test program holds the path it was built
+  # at. Main's build then also saves the cache pull requests' builds use.
+  test-linux-build:
     name: test (${{ matrix.os }} ${{ matrix.part }})
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        part: [build]
+    needs: mode
+    if: *full-suite
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    outputs: *build-outputs
+    env: *test-env
+    steps: *test-steps
+
+  test-linux:
+    name: test (${{ matrix.os }} part ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        part: [1/2, 2/2]
-    needs: mode
-    if: *full-suite
-    # The workstation or ubuntu-24.04 (the mode job); the name stays
-    # `test (ubuntu-24.04 1/2)` on either.
-    runs-on: ${{ fromJSON(needs.mode.outputs.linux_test) }}
+        part: [1/3, 2/3, 3/3]
+    needs: [mode, test-linux-build]
+    if: ${{ needs.test-linux-build.outputs.full != 'false' }}
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-    # 75 minutes on the workstation and on GitHub's machines alike. The
-    # workstation's five runners share one computer: with two or three pull
-    # requests in full CI, a half took 39 to 45 minutes there on 2 Dec and
-    # two were cancelled at 45 with every test passed. On 12 Dec a half on
-    # one of GitHub's machines was cancelled at 45 with 2544 of 2546 tests
-    # passed (#3171), so GitHub's get the same 75.
-    timeout-minutes: 75
+    timeout-minutes: 60
     # Where test-linux-result runs (the Summary runner step).
     outputs:
       summary_runner: ${{ steps.summary.outputs.summary }}
-    env: *test-env
-    steps: *test-steps
+    steps: *part-steps
 
   # The required check `test (ubuntu-24.04)` (branch protection, and the
   # Release gate's .github/scripts/release_ci_gate.py): green only when
-  # both of Linux's halves are. `!cancelled()` runs it after a failed half
-  # too, so it fails then. When the run is cancelled it never runs, and
+  # Linux's build and its three parts are. `!cancelled()` runs it after a
+  # failed one too, so it fails then. When the run is cancelled it never runs, and
   # GitHub marks it cancelled, not skipped (a skipped required check would
   # count as a pass), so the cancelled head still shows no green check.
   # It used to run on a pull request even then; it waited for a runner,
   # and the PR's next run waited for it in the same concurrency group for
   # 7 to 40 minutes (#2455). Main stopped that on 25 Nov (6bedbea).
-  # On a draft it is skipped with its halves (the comment at the top): run,
+  # On a draft it is skipped with them (the comment at the top): run,
   # it would fail on their "skipped". It is a one-entry matrix so that a
   # skipped run of it is never named `test (ubuntu-24.04)`: GitHub names a
   # skipped matrix job by its unexpanded name. Once the PR is ready, this
-  # check is only made when both halves end, about 30 minutes in, and until
+  # check is only made when every part ends, about 30 minutes in, and until
   # then a draft run's "skipped" under the required name would read as
   # passing.
   test-linux-result:
     name: test (${{ matrix.os }})
-    needs: test-linux
-    if: ${{ !cancelled() && needs.test-linux.result != 'skipped' }}
+    needs: [mode, test-linux-build, test-linux]
+    if: ${{ !cancelled() && needs.mode.outputs.full == 'true' }}
     strategy:
       matrix:
         os: [ubuntu-24.04]
-    # The workstation when its halves found a runner idle there as they
-    # ended, else ubuntu-24.04 (the Summary runner step). No output (a half
+    # The workstation when its parts found a runner idle there as they
+    # ended, else ubuntu-24.04 (the Summary runner step). No output (a part
     # timed out before that step, or an old run) means ubuntu-24.04. Its
     # one step needs no checkout. The check's name is the same on either.
     runs-on: ${{ fromJSON(needs.test-linux.outputs.summary_runner || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     steps:
-      - name: Both halves passed
+      - name: The build and every part passed
         env:
+          BUILD: ${{ needs.test-linux-build.result }}
+          FULL: ${{ needs.test-linux-build.outputs.full }}
           RESULT: ${{ needs.test-linux.result }}
         run: |
-          echo "Linux tests, both halves: $RESULT"
-          test "$RESULT" = success
+          echo "build: $BUILD, parts: $RESULT"
+          test "$BUILD" = success
+          if [ "$FULL" = false ]; then
+            echo "A light run: no test was built."
+            test "$RESULT" = skipped
+          else
+            test "$RESULT" = success
+          fi
 
-  # macOS's tests as two halves, as Linux's are, as `test (macos-latest
+  # macOS's tests as two halves that each build, as `test (macos-latest
   # 1/2)` and `2/2`. Once Linux's were split it was the slowest job: on
   # 25 Nov a pull request's test run took 25 to 27 minutes after a 7-minute
   # build (35 minutes of 45), and main, which runs every test on macOS,
@@ -428,7 +528,7 @@ jobs:
     # tested step); test-macos-result then says where.
     if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
     runs-on: ${{ matrix.os }}
-    # 60 minutes, not 45 (#3130), as the Windows halves: on 11 Dec #3132's
+    # 60 minutes, not 45 (#3130): on 11 Dec #3132's
     # macOS 2/2 was cancelled at 45 with a full cache hit and its tests still
     # finishing, with no test hung.
     timeout-minutes: 60
@@ -518,7 +618,7 @@ jobs:
   # top): what most often fails first, on one Linux runner, while the
   # reviews go on. It tests core, or a narrow run's packages. Not a
   # required check, and never run off a draft.
-  # It builds as Linux's test halves do (same toolchain and CARGO_*
+  # It builds as Linux's test build does (same toolchain and CARGO_*
   # settings), so it restores their rust cache; it saves none, as the
   # repository's caches sit near GitHub's 10 GB limit.
   quick:
@@ -593,7 +693,7 @@ jobs:
   #   mcp:    each sound file read through the MCP server's
   #           analyze_recording reads what `timegrapher session` reads.
   # The audio is downloaded from the corpus's releases, checked by SHA-256
-  # and cached between runs.
+  # in each run.
   regress:
     name: regress (${{ matrix.check }})
     strategy:
@@ -661,10 +761,7 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write(report)
           PY
-      # The audio cache is a 7.1 GB archive at f85f586 and is unpacked
-      # beside itself, which a runner's free disk (about 14 GB) no longer
-      # always holds: a regress job at 9d89326 failed restoring it with "No
-      # space left on device". The runner image's Android SDK, .NET and
+      # The audio is about 10 GB. The runner image's Android SDK, .NET and
       # CodeQL bundle, which these jobs never use, make room.
       - name: Make disk room for the corpus audio
         if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
@@ -672,26 +769,18 @@ jobs:
           df -h / | tail -1
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           df -h / | tail -1
-      # The workstation keeps its own copy of the audio instead
+      # Fetched from the corpus's releases in each job (about 3 minutes), not
+      # kept in the Actions cache (#3774): the audio filled the repository's
+      # whole 10 GB, so Linux's builds never found theirs, and it saved about
+      # 80 seconds a job. The workstation keeps a copy of its own
       # (.github/ci/self_hosted_audio.py), so the next step's links are free.
-      # Every run restores it; only a run on main saves it, at the end (the
-      # step "Save the corpus audio cache (main)"), as the rust caches.
-      - name: Corpus audio cache
-        id: audio
-        if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            corpus/takes/**/*.flac
-          key: corpus-audio-${{ hashFiles('corpus/corpus.json') }}
-          restore-keys: corpus-audio-
       - name: Corpus audio kept on the workstation
         if: steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
         run: python3 .github/ci/self_hosted_audio.py restore "$OTG_CACHE/corpus-audio" corpus/takes
-      # A cache from an older corpus.json can hold files the corpus has
+      # A copy from an older corpus.json can hold files the corpus has
       # since renamed; a take read as a whole folder would read them too.
-      - name: Drop cached audio the corpus no longer lists
-        if: steps.changes.outputs.full != 'false'
+      - name: Drop kept audio the corpus no longer lists
+        if: steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
         run: |
           python3 - <<'PY'
           import json, pathlib
@@ -705,8 +794,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: steps.changes.outputs.full != 'false'
       # The three checks share one cache, the one the single regress job
-      # kept before they were split (the repository's caches are near
-      # GitHub's 10 GB limit with the corpus audio). Only the app check,
+      # kept before they were split. Only the app check,
       # which builds the most, saves it, and only on main, as the test cache.
       - uses: Swatinem/rust-cache@v2
         if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
@@ -721,14 +809,12 @@ jobs:
         run: |
           set -o pipefail
           ./target/release/timegrapher regress corpus --fetch --smoke --baseline regress/baseline.json --quiet | tee regress.txt
-      # The engine check fetches any audio the cache did not hold. On a cache
-      # miss (a new corpus revision), and always on the workstation, where
-      # there is no Actions cache and its own copy was linked in above, the
-      # app and MCP checks fetch the same files and check each one's SHA-256,
-      # reading no take (--fetch-only): the engine check's full read took
-      # about 9 min there (agents#47).
+      # The engine check fetches the audio as it reads. The app and MCP checks
+      # fetch the same files and check each one's SHA-256, reading no take
+      # (--fetch-only): the engine check's full read took about 9 min on the
+      # workstation (agents#47).
       - name: Fetch the corpus audio
-        if: matrix.check != 'engine' && steps.changes.outputs.full != 'false' && steps.audio.outputs.cache-hit != 'true'
+        if: matrix.check != 'engine' && steps.changes.outputs.full != 'false'
         run: ./target/release/timegrapher regress corpus --fetch-only --smoke --baseline regress/baseline.json --quiet
       # On a pull request the app and MCP checks read a cut of the corpus:
       # each take's first three sound files and its last (about 8 h of
@@ -782,9 +868,9 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked --release -p timegrapher-cli --no-default-features --test record_reserve_corpus -- --nocapture 2>&1 | tee -a equivalence.txt
-      # The example take's audio stays out of the corpus audio cache, which
-      # this job may save, so the cache and the other checks read as before.
-      - name: Leave the example take's audio out of the cache
+      # The example take's audio stays out of the workstation's kept copy, so
+      # the other checks read as before.
+      - name: Leave the example take's audio out of the kept copy
         if: always() && matrix.check == 'engine'
         run: rm -f corpus/takes/datejust41_3235_multipos_105min/*.flac
       # #514: each take opened as the app opens it reads what
@@ -813,22 +899,11 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked --release -p timegrapher-mcp --bins corpus_tests -- --nocapture 2>&1 | tee mcp-corpus.txt
-      # After the example take's audio is gone, as from the Actions cache. Only
+      # After the example take's audio is gone. Only
       # after a passing job, so a cut-off fetch is never kept.
       - name: Keep the corpus audio on the workstation
         if: success() && steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
         run: python3 .github/ci/self_hosted_audio.py keep "$OTG_CACHE/corpus-audio" corpus/takes
-      # Where actions/cache saved before, at the end of a passing job and
-      # after the example take's audio is gone, but only on main and only
-      # when the restore missed this corpus.json's key (a pull request's
-      # copy would sit under its own ref, unread, and push main's out).
-      - name: Save the corpus audio cache (main)
-        if: success() && github.ref == 'refs/heads/main' && steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted' && steps.audio.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            corpus/takes/**/*.flac
-          key: ${{ steps.audio.outputs.cache-primary-key }}
       - name: Summary
         if: always()
         run: |

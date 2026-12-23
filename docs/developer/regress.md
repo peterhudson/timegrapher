@@ -173,9 +173,8 @@ in the job log and summary before fetching audio. New corpus commits therefore
 do not silently change an existing engine revision's CI inputs.
 
 The job runs `regress corpus --fetch --smoke --baseline regress/baseline.json --quiet`. It needs no
-secret, so pull requests from forks get the check too. The audio is cached
-between runs and keyed on `corpus.json`, so a run downloads only what
-changed. A required baseline take with no `session.toml` fails the check.
+secret, so pull requests from forks get the check too. Each job fetches the
+audio from the corpus's releases, in about 3 minutes. A required baseline take with no `session.toml` fails the check.
 The `not_run` list also includes deliberately unselected takes; those do not fail.
 
 ### The app and MCP corpus checks
@@ -267,9 +266,9 @@ on it, and expects `by_hand` at 772.0 s. Without the corpus it skips, unless
    remain reported as new until their reviewed baseline entries are added.
 4. Require the pull request's corpus regression to pass on its current engine
    head and confirm the logged corpus commit and manifest hash match the review.
-   The cache remains keyed by the manifest: old cache entries are pruned against
-   it, and `--fetch` checks each selected audio file's SHA-256 before reuse.
-   A cache hit supplies audio bytes, not acceptance of new scientific results.
+   The workstation's kept copy of the audio is pruned against the manifest, and
+   `--fetch` checks each selected audio file's SHA-256 before reuse. Audio kept
+   from before is not acceptance of new scientific results.
 
 The holdout takes are read only by `.github/workflows/holdout.yml`, a job
 started by hand from the Actions tab (`workflow_dispatch`) at a milestone.
