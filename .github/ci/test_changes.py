@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 class Light(unittest.TestCase):
     def test_edited_or_added_plain_markdown_is_light(self):
         self.assertTrue(changes.light([("M", "docs/app.md"), ("A", "docs/new-page.md"),
-                                       ("M", "README.md"), ("M", "fuzz/README.md")]))
+                                       ("M", "fuzz/README.md")]))
 
     def test_code_or_any_other_file_is_full(self):
         for path in ("crates/timegrapher-core/src/lib.rs", "Cargo.lock", "regress/baseline.json",
@@ -54,11 +54,12 @@ class Light(unittest.TestCase):
         self.assertFalse(changes.light([("D", "guide-figures/figures/scope.toml"),
                                         ("A", "guide-figures/figures/scope2.toml")]))
 
-    def test_compiled_in_markdown_is_full(self):
+    def test_compiled_in_or_tested_markdown_is_full(self):
         for path in sorted(changes.MCP_DOCS) + ["skills/watchmaker/SKILL.md",
                                                  "skills/watchmaker/references/long-runs.md",
                                                  "packaging/macos/start-here.md",
-                                                 "crates/timegrapher-core/data/README.md"]:
+                                                 "crates/timegrapher-core/data/README.md",
+                                                 "README.md", "docs/research/validation.md"]:
             self.assertFalse(changes.light([("M", path)]), path)
 
     def test_deleting_or_renaming_markdown_is_full(self):
@@ -227,24 +228,22 @@ class Tree(unittest.TestCase):
     and in packaging's and .github's Python, except this folder's own files,
     whose literals are the rule and its test cases. They cannot see a path
     that code assembles from pieces at run time, or a whole folder listed at
-    run time; nothing in CI's tests reads Markdown that way today
+    run time. Core's factory name check reads the root README.md and
+    docs/research/ that way, so FULL_PREFIXES names both (#3541).
     (packaging's docs_html.py lists docs/ only to map page names, whose files'
     existence its tests check, so deleting or renaming any file is a full
-    run).
+    run.)
     """
 
     # Literals that name a Markdown file without reading the repository's copy.
     # An entry covers every literal of that path in its file, so a real read
     # of the same path added there later would be missed: remove the entry.
     NOT_READ = {
-        # Writes a new README.md into the synthetic take's folder.
-        ("crates/timegrapher-cli/src/synth_cmd.rs", "README.md"),
         # Page names and existence checks; the text is read only when the
         # Release workflow renders the pages.
         ("packaging/docs_html.py", "docs/reference/install.md"),
         ("packaging/docs_html.py", "docs/reference/mcp.md"),
         ("packaging/docs_html.py", "docs/reference/agent-interface.md"),
-        ("packaging/test_docs_html.py", "README.md"),
     }
 
     def sources(self):
