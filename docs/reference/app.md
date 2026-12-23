@@ -1395,7 +1395,11 @@ figures are for the watchmaker to judge. With no test on the Bench, the
 three write the take's **This Take** table the same way (#1660): a take
 opened from Watches has no test of its own, so they leave out when a
 test began and its settling and measuring times, and list the rows in
-the table's own order, the card's. On an opened 24 hour half they write
+the table's own order, the card's. An opened Positions Test's take is
+headed **This Test** and has the test's own table, read again from its
+sound: the rows in the test's order, From Average, a beat error read
+from the drop greyed, and why a position has no figures (#2348, #2835,
+#2844); the three write it in that order. On an opened 24 hour half they write
 its saved results as the pane shows them (#1706): the watch, beat rate,
 lift angle, start and times the results keep, the table, and the
 full-wind test against it. They are greyed with

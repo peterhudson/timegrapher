@@ -647,7 +647,8 @@ impl LeftOut {
     pub(crate) fn new(e: &RecordingEntry, why: &take::NoReading) -> Self {
         let start_s = e.start_s.unwrap_or(0.0);
         let end_s = e.end_s.or(match why {
-            take::NoReading::Unsettled { length_s, .. } => Some(start_s + length_s),
+            take::NoReading::Unsettled { length_s, .. }
+            | take::NoReading::Short { length_s, .. } => Some(start_s + length_s),
             _ => None,
         });
         // The file is named beside the reason, so not again inside it.
@@ -1065,9 +1066,12 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let ctx = Ctx::of(&m, &selection, &base, o, false);
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
+        // The first reason with it: the MCP server passes on this line alone.
+        let why = left_out.first().map(|l| format!(": {}", l.why));
         return Err(format!(
-            "{}: no recording listed with anything to read",
-            base.join(take::MANIFEST).display()
+            "{}: no recording listed with anything to read{}",
+            base.join(take::MANIFEST).display(),
+            why.unwrap_or_default()
         ));
     }
     if ctx.tty {
@@ -2791,6 +2795,7 @@ mod tests {
         fs::write(base.join(MANIFEST), nothing).unwrap();
         let why = run(std::slice::from_ref(&base), &o).unwrap_err();
         assert!(why.contains("with anything to read"), "{why}");
+        assert!(why.ends_with("ended in Settle"), "{why}");
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -3577,6 +3577,10 @@ mod replay_tests;
 mod cards_tests;
 
 #[cfg(test)]
+#[path = "app_opened_test_tests.rs"]
+mod opened_test_tests;
+
+#[cfg(test)]
 #[path = "app_read_end_tests.rs"]
 mod read_end_tests;
 

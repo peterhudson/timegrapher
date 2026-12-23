@@ -265,17 +265,21 @@ fn a_mask_between_two_stretches_counts_once_on_the_whole_take() {
 /// whole take once it is opened give one rate, amplitude and beat error,
 /// with the same caveats, to the last bit (#2121, Trevor): the row reads
 /// the whole position as the Bench does. Two files in Dial Up, and Dial
-/// Up, Dial Down, Dial Up, where the position's stretches are apart.
+/// Up, Dial Down, Dial Up, where the position's stretches are apart; and
+/// the same with the last visit under 10 s once settled, which both read
+/// with the first (Norm 263 on #3606).
 #[test]
 fn a_takes_row_reads_its_last_position_as_the_bench_does() {
     use timegrapher_core::synth::{generate, SynthConfig};
-    let cases: [&[(&str, f64)]; 2] = [
-        &[("DU", 40.0), ("DU", 0.0)],
-        &[("DU", 0.0), ("DD", 200.0), ("DU", 6.0)],
-    ];
     let part_s = 60.0;
+    // The last file's length; 12 s settles for 6 s, so holds 6 s.
+    let cases: [(&[(&str, f64)], f64); 3] = [
+        (&[("DU", 40.0), ("DU", 0.0)], part_s),
+        (&[("DU", 0.0), ("DD", 200.0), ("DU", 6.0)], part_s),
+        (&[("DU", 0.0), ("DD", 200.0), ("DU", 6.0)], 12.0),
+    ];
     let mut wrong = Vec::new();
-    for (k, parts) in cases.iter().enumerate() {
+    for (k, &(parts, last_s)) in cases.iter().enumerate() {
         let dir = std::env::temp_dir().join(format!("tg-row-bench-{k}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -283,7 +287,7 @@ fn a_takes_row_reads_its_last_position_as_the_bench_does() {
         let n = rates.len();
         let audio = generate(
             &SynthConfig {
-                duration_s: part_s * n as f64,
+                duration_s: part_s * (n - 1) as f64 + last_s,
                 rate_s_per_day: 0.0,
                 ..Default::default()
             },
