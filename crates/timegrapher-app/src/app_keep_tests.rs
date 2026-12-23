@@ -241,6 +241,12 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.watches_view.take_readings.set_now(Some(take.clone()));
+    app.move_take(&take, "");
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some("\"2026-12-17 09.50\" moves to Unsorted Takes once its figures are read.")
+    );
+    // The last watch asked for is the one it goes to.
     app.move_take(&take, &reverso);
     assert!(take.exists() && !at.exists(), "not moved while it is read");
     assert_eq!(

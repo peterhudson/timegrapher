@@ -1465,10 +1465,11 @@ fn unsaved_pepsi(tag: &str) -> (TimegrapherApp, PathBuf) {
 /// kept that one; the page looked at is picked only for a take on it.
 #[test]
 fn a_take_opened_over_an_unsaved_one_keeps_its_own_watch() {
-    for (folder, words, picked) in [
-        ("Unsorted", "old one · No watch picked · Opened", None),
-        ("Pepsi", "old one · Pepsi · Opened", Some("Pepsi")),
-    ] {
+    let pepsis = ("Pepsi", "old one · Pepsi · Opened", Some("Pepsi"));
+    let unsorted = ("Unsorted", "old one · No watch picked · Opened", None);
+    for ((folder, words, picked), looked_at) in
+        [(unsorted, None), (pepsis, None), (pepsis, Some("Seiko"))]
+    {
         let (mut app, base) = unsaved_pepsi("unsaved-open");
         let take = base
             .join("Timegrapher Data")
@@ -1480,12 +1481,14 @@ fn a_take_opened_over_an_unsaved_one_keeps_its_own_watch() {
             10.0,
         ));
         app.scan_library();
+        match looked_at {
+            Some(name) => app.list_pick(watch_id(&app, name)),
+            None => app.unsorted_clicked(),
+        }
         if picked.is_none() {
-            app.unsorted_clicked();
             app.take_action(Some(watches::TakeAction::Open(take)));
         } else {
-            // From the File menu, with Seiko's page looked at.
-            app.list_pick(watch_id(&app, "Seiko"));
+            // From the File menu, with another page looked at.
             app.open_picked(take);
         }
         assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
