@@ -703,6 +703,54 @@ fn the_rate_named_is_heard_in_the_stretch_read() {
     assert!(m.caveats.contains(&other), "{:?}", m.caveats);
 }
 
+/// The rate `m`'s caveat `other_rate_heard` names, one of a test's
+/// positions'.
+fn position_rate(m: &session::Measurement) -> Option<u32> {
+    m.caveats.iter().find_map(|c| match c {
+        Caveat::OtherRateHeard { heard } => Some(*heard),
+        _ => None,
+    })
+}
+
+/// One of a test's positions with a watch too quiet to read, set to its
+/// own rate, is told no other one: listening locks on to 43,200 or 72,000
+/// in its noise (#3518). Over seeds 1 to 4 of four beat rates.
+#[test]
+fn a_position_too_quiet_to_read_names_no_rate() {
+    let mut wrong = Vec::new();
+    for bph in [18_000, 21_600, 28_800, 36_000] {
+        for seed in 1..5 {
+            let m = read_entry(&watch(bph, 4.0, seed, 30.0, 0.0), Some(bph), 0.0, 2);
+            assert!(!m.watch_heard, "{bph}, seed {seed}");
+            wrong.extend(position_rate(&m).map(|n| format!("{bph}, seed {seed}: {n}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A position with a watch plain at 14 dB is still told its rate, where
+/// the take is set to another (#3518).
+#[test]
+fn a_position_at_a_wrong_rate_names_the_rate_heard() {
+    for (bph, set) in [(21_600, 28_800), (18_000, 21_600), (28_800, 36_000)] {
+        let m = read_entry(&watch(bph, 14.0, 1, 30.0, 0.0), Some(set), 0.0, 2);
+        assert!(!m.watch_heard, "{bph} at {set}");
+        assert_eq!(position_rate(&m), Some(bph), "at {set}: {:?}", m.caveats);
+    }
+}
+
+/// A position's whole stretch is listened to, not its first 60 s: 90 s of
+/// an 18,000 watch and then 180 s of a 21,600 one, set to 28,800, is told
+/// 21,600 (Norm 262 on #3518).
+#[test]
+fn a_position_is_judged_over_its_whole_stretch() {
+    let mut two = watch(18_000, 26.0, 1, 90.0, 0.0).samples;
+    two.extend(watch(21_600, 26.0, 2, 180.0, 0.0).samples);
+    let m = read_entry(&take_of(two), Some(28_800), 0.0, 2);
+    assert!(!m.watch_heard);
+    assert_eq!(position_rate(&m), Some(21_600), "{:?}", m.caveats);
+}
+
 /// With no watch to read, no rate is named, though listening locks on to
 /// one now and then: hiss, a watch too quiet to read at its own rate
 /// (Norm 262 on #3516), and hiss with taps at random times, 5 and 10 a
