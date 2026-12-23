@@ -37,8 +37,12 @@ pub const RUN_NOTE: &str = "The positions were read at different stages of the r
 /// one position, and for no other take: a plan's step held in one position
 /// keeps a cycle too (#3525), with no differences to speak of.
 pub fn run_note(readings: &[session::Reading]) -> Option<&'static str> {
-    let mut of_a_run = readings.iter().filter(|r| r.run.is_some());
-    of_a_run.nth(1).map(|_| RUN_NOTE)
+    run_note_over(readings.iter().filter(|r| r.run.is_some()).count())
+}
+
+/// [`run_note`] for a run read in this many positions.
+pub fn run_note_over(positions: usize) -> Option<&'static str> {
+    (positions > 1).then_some(RUN_NOTE)
 }
 
 /// One position of a cycled run, read.
