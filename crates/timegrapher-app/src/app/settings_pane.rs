@@ -354,7 +354,7 @@ impl TimegrapherApp {
     /// (#3230). A take is read one way, start to end, as it was when its
     /// Listen began. None while they agree, or with no take listening.
     pub(super) fn whine_differs(&self, i: usize) -> Option<&'static str> {
-        let b = (self.bench_of_station(i)).filter(|b| b.running() && b.session.mic())?;
+        let b = self.bench_of_station(i).filter(|b| b.running())?;
         let on = self.usb_whine_on.contains(&self.card_whine_key(i)?);
         match (on, b.take.usb_whine.is_off()) {
             (true, true) => Some(READ_WITHOUT),

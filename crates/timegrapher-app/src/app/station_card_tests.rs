@@ -416,15 +416,19 @@ fn a_station_left_empty_keeps_its_number_when_one_before_it_goes() {
     assert_eq!(app.station_title(1), "Station 3");
 }
 
-/// The accent and the tertiary text colour.
-fn accent_and_grey() -> (egui::Color32, egui::Color32) {
+/// The colours the Settings window is drawn in.
+fn palette() -> &'static theme::Palette {
     let mut pal = None;
     let _ = themed().run(Default::default(), |ctx| {
-        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| {
-            pal = Some((theme::pal(ui).accent, theme::pal(ui).text_tertiary));
-        });
+        egui::Area::new(egui::Id::new("palette")).show(ctx, |ui| pal = Some(theme::pal(ui)));
     });
     pal.unwrap()
+}
+
+/// The accent and the tertiary text colour.
+fn accent_and_grey() -> (egui::Color32, egui::Color32) {
+    let pal = palette();
+    (pal.accent, pal.text_tertiary)
 }
 
 /// Three frames of the Settings window, `w` by `h`, seconds apart, so the
@@ -600,6 +604,15 @@ fn a_cards_headphones_button_hears_it_and_the_lit_one_stops() {
     assert_eq!(app.selected_card(), Some(0));
     let lit = lit_buttons(&out, accent)[0];
     let second = button_on(&out, lit, 0, 1);
+    // A dim button is in the text colour, not greyed (#3529).
+    let text_ink = |out: &egui::FullOutput, button: egui::Rect| {
+        let on = inks(out, button);
+        assert!(
+            !on.is_empty() && on.iter().all(|&c| c == palette().text),
+            "{on:?}"
+        );
+    };
+    text_ink(&out, second);
     // On: a click on Station 2's dim button moves the headphones there.
     click(&mut app, &ctx, second.center(), size);
     assert_eq!(app.selected_card(), Some(1));
@@ -610,6 +623,8 @@ fn a_cards_headphones_button_hears_it_and_the_lit_one_stops() {
     assert!(!app.bench.recording.hearing.on);
     let out = faded_in(&mut app, &ctx, size);
     assert!(lit_buttons(&out, accent).is_empty(), "none lit while off");
+    text_ink(&out, lit);
+    text_ink(&out, second);
     let text = painted_text(&hovered(&mut app, second.center(), size));
     assert!(text.contains(HEADPHONES_OFF_HINT), "{text}");
     // Off: a click on Station 1's dim button selects it and hears it.
