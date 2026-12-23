@@ -396,11 +396,9 @@ fn hours_kept_before_the_ruling_are_left_out() {
     near(&kept.hours[0], 260.0, (0.5, 0.2));
 }
 
-/// A round's beat error is of one source, and an hour's never mixes two.
-#[test]
-fn an_hours_beat_error_never_mixes_its_sources() {
-    use BeatErrorSource::{Drop, Unlock};
-    let visit = |position: &str, ms: f64, source| Read {
+/// A visit read over a minute, its beat error `ms` from `source`.
+fn visit(position: &str, ms: f64, source: BeatErrorSource) -> Read {
+    Read {
         position: position.into(),
         rate: Some(1.0),
         amplitude: Some(250.0),
@@ -412,18 +410,35 @@ fn an_hours_beat_error_never_mixes_its_sources() {
         },
         caveats: Vec::new(),
         read_s: 60.0,
-    };
+    }
+}
+
+/// A round's beat error is of one source, and an hour's never mixes two.
+/// A round that mixes them has no say in the hour's source.
+#[test]
+fn an_hours_beat_error_never_mixes_its_sources() {
+    use BeatErrorSource::{Drop, Unlock};
     let mixed = vec![visit("DU", 0.9, Unlock), visit("DD", 0.5, Drop)];
     let unlock = vec![visit("DU", 0.3, Unlock), visit("DD", -0.1, Unlock)];
     let drop = vec![visit("DU", 0.8, Drop), visit("DD", 0.6, Drop)];
-    let h = hour_from(&[mixed, unlock, drop.clone()], 0, H, 28_800);
+    let h = hour_from(&[mixed.clone(), unlock, drop.clone()], 0, H, 28_800);
     assert!((h.beat_error_ms.unwrap() - 0.1).abs() < 1e-12);
     assert_eq!(h.beat_error_source, Some(Unlock));
     // √(0.04² + 0.04²) / 2 for its one round; the rate's has three.
     assert!((h.beat_error_se.unwrap() - 0.04 / 2f64.sqrt()).abs() < 1e-12);
     assert!((h.rate_se.unwrap() - 0.3 / 6f64.sqrt()).abs() < 1e-12);
-    let h = hour_from(&[drop], 0, H, 28_800);
+    let h = hour_from(&[mixed, drop], 0, H, 28_800);
     assert_eq!(h.beat_error_source, Some(Drop));
+    assert!((h.beat_error_ms.unwrap() - 0.7).abs() < 1e-12);
+}
+
+/// A last part hour shorter than the round whose middle it holds is read
+/// whole, never more than its own length.
+#[test]
+fn an_hour_is_never_read_for_longer_than_it_lasts() {
+    let round = ["DU", "DD"].map(|p| visit(p, 0.4, BeatErrorSource::Unlock));
+    let h = hour_from(&[round.to_vec()], 3, 90.0, 28_800);
+    assert_eq!((h.read_s, h.read_share()), (90.0, Some(1.0)));
 }
 
 /// Acceptance 12: the ± holds the true mean at ±1.96 SE in 90% to 99% of
