@@ -49,6 +49,11 @@ impl Heard {
     fn hears(&mut self, seconds: f64) {
         self.sent(seconds);
         while self.app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        // The figures are read in the background, which sound sent faster
+        // than it is heard outruns.
+        if let Some(live) = self.app.bench.recording.live.as_mut() {
+            live.read_as_file_now();
+        }
         self.app.follow_not_known();
     }
 
@@ -322,6 +327,23 @@ fn a_take_saved_before_any_pick_names_no_position() {
     // Unmasked, it reads as any take with no position named.
     again.set_masked(Vec::new());
     assert!(names_any(&card_texts(&mut again)));
+}
+
+/// A take masked from end to end by the person was in a position all the
+/// same: opened again, it still names it.
+#[test]
+fn a_take_all_masked_by_hand_keeps_its_position() {
+    let mut b = Heard::from(TimegrapherApp::with_devices(Vec::new(), None), "by-hand");
+    b.app.pick_position(Position::CrownDown);
+    b.hears(12.0);
+    let now = b.now();
+    b.app.stop();
+    b.app.set_masked(vec![(0.0, now)]);
+    let (at, _) = b.saved("kept");
+    let again = opened(&at);
+    assert_eq!(again.bench.take.masked, [(0.0, now)]);
+    assert!(!again.names_no_position());
+    assert_eq!(again.shown_position(), Position::CrownDown);
 }
 
 /// Condition 1: a station with no servo stand, one unplugged, one not
