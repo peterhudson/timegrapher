@@ -615,6 +615,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   window never stands for the test: a Positions Test's row shows its Mean row, the
   figures its table shows ("Mean of the six positions" in the row's hover, or
   "the mean of 5 of the 6 positions measured" where one gave no reading),
+  worked out again from the take, blank meanwhile, where the take is read
+  at another lift angle or beat rate now than the test's results were, as
+  after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says; "and by position" too for one a stand turned through positions). A Dynamic Poise Test's row shows its pane's Average row:

@@ -1017,9 +1017,30 @@ pub fn row_test(dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
 /// A Positions Test take's count of positions, its Mean row, and its
 /// hover's paragraphs under the row's figures: what the means are of,
 /// the Beat Error lines and the stand's notes.
-fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], String)> {
-    type Means = (usize, [Option<f64>; 3], String);
-    type Cache = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, Means)>;
+pub type TestSummary = (usize, [Option<f64>; 3], String);
+
+/// The [`TestSummary`] of the results a test kept.
+pub fn test_summary(f: &crate::guided::FullWind) -> TestSummary {
+    let t = crate::guided::kept_table(f);
+    let means = [t.mean_rate, t.mean_amplitude, t.mean_beat_error];
+    let over = [0, 1].map(|i| (t.mean_over[i], means[i].is_some()));
+    let mut text = means_hover(t.rows.len(), over);
+    // The stand's notes on readings it flagged follow in a
+    // paragraph of their own, one to a line (#3053, #3202).
+    for p in [
+        t.beat_error_lines.join(" "),
+        crate::guided::kept_notes(f).join("\n"),
+    ] {
+        if !p.is_empty() {
+            text.push_str(&format!("\n\n{p}"));
+        }
+    }
+    (t.rows.len(), means, text)
+}
+
+/// The [`TestSummary`] of the results kept in the take folder `dir`.
+fn positions_summary(dir: &std::path::Path) -> Option<TestSummary> {
+    type Cache = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, TestSummary)>;
     thread_local! {
         static MEANS: std::cell::RefCell<Cache> = Default::default();
     }
@@ -1035,23 +1056,7 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
         let means = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| crate::guided::FullWind::from_json(&t).ok())
-            .map(|f| {
-                let t = crate::guided::kept_table(&f);
-                let means = [t.mean_rate, t.mean_amplitude, t.mean_beat_error];
-                let over = [0, 1].map(|i| (t.mean_over[i], means[i].is_some()));
-                let mut text = means_hover(t.rows.len(), over);
-                // The stand's notes on readings it flagged follow in a
-                // paragraph of their own, one to a line (#3053, #3202).
-                for p in [
-                    t.beat_error_lines.join(" "),
-                    crate::guided::kept_notes(&f).join("\n"),
-                ] {
-                    if !p.is_empty() {
-                        text.push_str(&format!("\n\n{p}"));
-                    }
-                }
-                (t.rows.len(), means, text)
-            })
+            .map(|f| test_summary(&f))
             .unwrap_or_default();
         m.insert(dir.to_path_buf(), (modified, means.clone()));
         Some(means)
@@ -1710,27 +1715,32 @@ fn take_hover(
     let test = count
         .map(|_| TakeTest::Positions)
         .or_else(|| timegrapher_core::library::take_test(dir));
-    let mut figures = if t.by_position {
-        in_the_take("hour by hour, and by position,")
-    } else {
-        positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2)
+    let row = cx.readings.poise().of(dir);
+    let mut figures = match row {
+        _ if t.by_position => in_the_take("hour by hour, and by position,"),
+        Some(PoiseRow::Positions(s)) => s.2.clone(),
+        // A Positions Test's results being read again (#3691).
+        Some(_) if test == Some(TakeTest::Positions) => String::new(),
+        _ => positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2),
     };
     if test == Some(TakeTest::Poise) {
-        figures.push_str(&poise_hover(cx.readings.poise().of(dir)));
+        figures.push_str(&poise_hover(row));
         // The stand's notes its take kept, after its Beat Error lines, as
         // a Positions Test's follow its own (#3053, Hugh 186).
         if !t.stand_notes.is_empty() {
             figures.push_str(&format!("\n\n{}", t.stand_notes.join("\n")));
         }
     }
-    match cx.readings.of(dir) {
-        Some(TakeReading::Reading) => figures
+    let again = row.filter(|_| test == Some(TakeTest::Positions));
+    match (cx.readings.of(dir), again) {
+        (Some(TakeReading::Reading), _) | (_, Some(PoiseRow::Reading)) => figures
             .push_str("\n\nRate, Amplitude and Beat Error: being read from the take's sound."),
-        Some(TakeReading::Read(Err(why))) => figures.push_str(&format!(
-            "\n\nRate, Amplitude and Beat Error: the take couldn't be read: {why}"
-        )),
-        Some(TakeReading::Read(Ok(_))) => figures.push_str(&format!("\n\n{}", engine_line())),
-        None => {}
+        (Some(TakeReading::Read(Err(why))), _) | (_, Some(PoiseRow::Read(Err(why)))) => figures
+            .push_str(&format!(
+                "\n\nRate, Amplitude and Beat Error: the take couldn't be read: {why}"
+            )),
+        (Some(TakeReading::Read(Ok(_))), _) => figures.push_str(&format!("\n\n{}", engine_line())),
+        _ => {}
     }
     // Where a start not recorded in the take comes from, or unknown (#1272).
     let start = match (&t.started_utc, &t.named_start) {
@@ -1779,7 +1789,7 @@ fn row_cells(t: &Take, dir: &Path, cx: &TakesContext) -> ([String; 7], bool) {
         // Its figures blank, as any take's until they are worked out; the
         // hover says where its read is.
         let mut cells = take_cells(t, None, None);
-        cells[1] = TakeTest::Poise.name().to_string();
+        cells[1] = row.map_or_else(String::new, |r| r.0.name().to_string());
         return (cells, false);
     }
     let test = poise_figures(row, poise);
@@ -1795,7 +1805,8 @@ fn row_cells(t: &Take, dir: &Path, cx: &TakesContext) -> ([String; 7], bool) {
 
 /// A row's test with its figures: a Dynamic Poise Test's are the pane's
 /// Average row over its stops, once they are read again from the take
-/// (#2010); any other's as [`row_test`] gives them.
+/// (#2010); a Positions Test's its Mean row, read again where its take is
+/// read otherwise now (#3691); any other's as [`row_test`] gives them.
 fn poise_figures(
     test: Option<(TakeTest, [Option<f64>; 3])>,
     poise: Option<&PoiseRow>,
@@ -1804,14 +1815,24 @@ fn poise_figures(
         (Some((TakeTest::Poise, _)), Some(PoiseRow::Read(Ok(p)))) => {
             Some((TakeTest::Poise, p.figures))
         }
+        (Some((TakeTest::Positions, _)), Some(PoiseRow::Positions(s))) => {
+            Some((TakeTest::Positions, s.1))
+        }
         _ => test,
     }
 }
 
-/// Whether a Dynamic Poise Test's row has no figures yet: its stops are
-/// being read, wait to be, or couldn't be read.
+/// Whether a guided test's row has no figures yet: a Dynamic Poise Test's
+/// stops, or a Positions Test's to be read again, are being read, wait to
+/// be, or couldn't be read.
 fn poise_unread(test: Option<(TakeTest, [Option<f64>; 3])>, poise: Option<&PoiseRow>) -> bool {
-    matches!(test, Some((TakeTest::Poise, _))) && !matches!(poise, Some(PoiseRow::Read(Ok(_))))
+    match test {
+        Some((TakeTest::Poise, _)) => !matches!(poise, Some(PoiseRow::Read(Ok(_)))),
+        Some((TakeTest::Positions, _)) => {
+            poise.is_some_and(|p| !matches!(p, PoiseRow::Positions(_)))
+        }
+        None => false,
+    }
 }
 
 /// The takes row's hover on a Dynamic Poise Test's figures: what they
@@ -1863,7 +1884,7 @@ fn poise_hover(poise: Option<&PoiseRow>) -> String {
         Some(PoiseRow::Read(Err(why))) => {
             format!("Rate, Amplitude and Beat Error: the take's stops couldn't be read: {why}.")
         }
-        Some(PoiseRow::Reading) | None => {
+        Some(PoiseRow::Reading | PoiseRow::Positions(_)) | None => {
             "Rate, Amplitude and Beat Error: being read from the take's stops.".to_string()
         }
     };
