@@ -884,6 +884,7 @@ impl TimegrapherApp {
 
     /// Whether the Watch line asks before putting the take on show away:
     /// what any new take asks about, and Quick Listen's unsaved sound too.
+    /// Closing a tab asks the same ([`Self::close_asks`]).
     pub(super) fn line_pick_asks(&self) -> bool {
         self.needs_save_confirmation() || self.quick_unsaved() && self.unsaved_s() > 5.0
     }
