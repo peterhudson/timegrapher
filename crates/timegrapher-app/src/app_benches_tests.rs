@@ -965,18 +965,24 @@ fn daytona_and_reverso(b: &Path) -> (PathBuf, String) {
         lib.add(&w).unwrap();
     }
     let mut w = lib.find("Reverso").unwrap().watch.clone();
-    w.bph = Some(28_800);
+    (w.bph, w.calibre) = (Some(28_800), Some("Test 1".into()));
     lib.update(&w).unwrap();
     (root, w.id)
 }
 
-/// The watch, the lift angle and whether it is known, as `take`'s session
-/// file has them.
-fn filed(take: &Path) -> (String, f64, bool) {
+/// The watch, its calibre, the lift angle and whether it is known, as
+/// `take`'s session file has them.
+fn filed(take: &Path) -> (String, String, f64, bool) {
     let (m, _) = read_manifest(take).unwrap().unwrap();
     let known = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
     let known = known.contains("lift_known = true");
-    (m.watch.unwrap(), m.lift.unwrap(), known)
+    let calibre = m.calibre.unwrap_or_default();
+    (m.watch.unwrap(), calibre, m.lift.unwrap(), known)
+}
+
+/// [`filed`] for a take in Reverso, with the lift angle known.
+fn as_reverso(lift: f64) -> (String, String, f64, bool) {
+    ("Reverso".into(), "Test 1".into(), lift, true)
 }
 
 /// A take still being saved, on a station not on show, is neither moved
@@ -1138,7 +1144,6 @@ fn a_move_keeps_what_its_station_has_not_saved() {
         let mask = vec![(1.0, 2.5)];
         let left = app.with_bench(station, |a| {
             while a.poll_for(Duration::from_secs(5)) > 0 {}
-            a.bench.recording.capture = None;
             a.stop();
             if sound {
                 a.save_failed(Streamed::No, &take, "No space left".into());
@@ -1146,6 +1151,8 @@ fn a_move_keeps_what_its_station_has_not_saved() {
                 a.change_position(Position::from_name("CU").unwrap());
                 a.put_masked(mask.clone());
             }
+            // Only the move may start it again.
+            a.bench.results.bg.stop_read = None;
             a.unsaved_s()
         });
         assert_eq!(left.unwrap() > 8.0, sound, "{what}: {left:?}");
@@ -1177,6 +1184,13 @@ fn a_move_keeps_what_its_station_has_not_saved() {
             assert_eq!(a.bench.session.saved_to(), Some(to[0].as_path()));
             assert_eq!(a.bench.take.lift_deg, 44.0, "{what}");
             assert_eq!(a.bench.take.bph, Some(28_800), "{what}");
+            // Its sound is read with them, and the file it would be offered
+            // back from after a crash has them too.
+            assert!(a.bench.results.bg.stop_read.is_some(), "{what}");
+            let kept = a.bench.session.recorder.as_ref().unwrap().dir();
+            let kept = std::fs::read_to_string(kept.join("session.json")).unwrap();
+            let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+            assert_eq!(kept["bph"], 28_800, "{what}: {kept}");
             if !sound {
                 assert_eq!(a.bench.take.masked, mask, "{what}");
                 assert_eq!(a.position_code(), "CU", "{what}");
@@ -1187,10 +1201,11 @@ fn a_move_keeps_what_its_station_has_not_saved() {
             assert_eq!(a.unsaved_s(), 0.0, "{what}: {:?}", a.message);
             assert!(!a.metadata_unsaved(), "{what}");
         });
-        assert_eq!(filed(&to[0]), ("Reverso".into(), 44.0, true), "{what}");
+        assert_eq!(filed(&to[0]), as_reverso(44.0), "{what}");
         if sound {
-            // 6 s of the 15 before.
-            assert!(bytes(&to[0]) > 2 * was, "{} of {was}", bytes(&to[0]));
+            // 6 s of the 15 before, as WAV; whole, it is FLAC, about two
+            // thirds of that a second.
+            assert!(2 * bytes(&to[0]) > 3 * was, "{} of {was}", bytes(&to[0]));
         } else {
             let toml = std::fs::read_to_string(to[0].join(MANIFEST)).unwrap();
             assert!(toml.contains("CU") && toml.contains("2.5"), "{toml}");
@@ -1202,7 +1217,10 @@ fn a_move_keeps_what_its_station_has_not_saved() {
 
 /// After such a move the take ends with its new watch's settings however
 /// it goes on: listened to again and stopped, listened to again and quit,
-/// quit while it is being saved (Vernon 411), or with a lift angle corrected by hand, which stands (Felix 89 on #3669).
+/// quit while it is being saved, moved with nothing unsaved but its file
+/// not written, moved to a watch with the lift angle it assumed (Vernon
+/// 411), or with a lift angle corrected by hand, which stands (Felix 89 on
+/// #3669).
 #[test]
 fn a_moved_take_keeps_its_new_settings_however_it_goes_on() {
     for (station, how) in [
@@ -1210,11 +1228,19 @@ fn a_moved_take_keeps_its_new_settings_however_it_goes_on() {
         (1, "stop"),
         (0, "quit"),
         (1, "saving"),
+        (0, "damaged"),
+        (0, "same lift"),
         (0, "edit"),
     ] {
         let what = format!("station {station}, {how}");
         let b = base(&format!("goes-on-{station}-{how}"));
         let (root, reverso) = daytona_and_reverso(&b);
+        if how == "same lift" {
+            let mut lib = library::Library::open(&root).unwrap();
+            let mut w = lib.find("Reverso").unwrap().watch.clone();
+            w.lift = Some(52.0);
+            lib.update(&w).unwrap();
+        }
         let mut app = two_benches();
         app.use_library(Some(root.clone()));
         let tx = listening(&mut app, station, &b);
@@ -1227,11 +1253,19 @@ fn a_moved_take_keeps_its_new_settings_however_it_goes_on() {
             a.bench.session.saved_to().unwrap().to_path_buf()
         });
         let take = take.unwrap();
-        send_watch(&tx, 28_800, 3.0);
+        assert!(!filed(&take).3, "{what}: a lift angle assumed");
+        if how != "damaged" {
+            send_watch(&tx, 28_800, 3.0);
+        }
         app.with_bench(station, |a| {
             while a.poll_for(Duration::from_secs(5)) > 0 {}
             a.stop();
-            a.save_failed(Streamed::No, &take, "No space left".into());
+            if how == "damaged" {
+                assert_eq!(a.unsaved_s(), 0.0, "{what}");
+                std::fs::write(take.join(MANIFEST), "[not").unwrap();
+            } else {
+                a.save_failed(Streamed::No, &take, "No space left".into());
+            }
         });
         app.move_take(&take, &reverso);
         let to = takes_of(&root, "Reverso").remove(0);
@@ -1246,7 +1280,7 @@ fn a_moved_take_keeps_its_new_settings_however_it_goes_on() {
                 return a.bench_exit(false);
             } else if how == "edit" {
                 a.set_lift(48.0);
-            } else {
+            } else if how != "same lift" {
                 let (capture, tx) = quiet_input(&b);
                 a.bench.recording.capture = Some(capture);
                 a.bench.recording.opened_at = Instant::now();
@@ -1264,8 +1298,12 @@ fn a_moved_take_keeps_its_new_settings_however_it_goes_on() {
             written(a);
             assert_eq!(a.unsaved_s(), 0.0, "{what}: {:?}", a.message);
         });
-        let lift = if how == "edit" { 48.0 } else { 44.0 };
-        assert_eq!(filed(&to), ("Reverso".into(), lift, true), "{what}");
+        let lift = match how {
+            "edit" => 48.0,
+            "same lift" => 52.0,
+            _ => 44.0,
+        };
+        assert_eq!(filed(&to), as_reverso(lift), "{what}");
         let _ = std::fs::remove_dir_all(&b);
     }
 }
@@ -1299,6 +1337,7 @@ fn a_move_keeps_the_masks_painted_on_an_opened_take() {
     assert!(app.marks_unsaved(), "{:?}", app.message);
     app.move_take(&take, &reverso);
     assert_eq!(takes_of(&root, "Reverso").len(), 1, "{:?}", app.message);
+    assert!(app.bench.recording.batch.is_some(), "read again");
     read(&mut app);
     assert_eq!(app.bench.take.masked, mask);
     assert!(app.marks_unsaved(), "still to save");
