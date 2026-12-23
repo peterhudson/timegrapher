@@ -584,6 +584,10 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         )
     );
     let other = PathBuf::from("/nowhere/Pepsi 2/takes/2026-11-19 05.40");
+    // Two stations recording, the other watch's take first (#3479).
+    let both = [Recording::on_show(&other), Recording::on_show(&dir)];
+    let size = crate::size_wait::size_or_wait(&e.dir, &both, what, || list_size(e.bytes()));
+    assert_eq!(size.0, "—");
     let shown = ("3.9 MB".to_string(), what.to_string());
     assert_eq!(
         crate::size_wait::size_or_wait(&e.dir, &[Recording::on_show(&other)], what, || list_size(

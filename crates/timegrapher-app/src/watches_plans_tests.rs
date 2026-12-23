@@ -379,6 +379,11 @@ fn a_runs_size_is_a_dash_while_a_step_records() {
     recording.writing = &now;
     assert_eq!(plans::plan_cells(e, &g, &recording)[6], "—");
     assert!(!Table::new().frame(e, &recording, Vec::new()).has(&total));
+    // Two stations recording, another watch's take first (#3479).
+    let other = Recording::on_show(std::path::Path::new("/nowhere/takes/x"));
+    let both = [other, Recording::on_show(&a)];
+    recording.writing = &both;
+    assert_eq!(plans::plan_cells(e, &g, &recording)[6], "—");
 }
 
 /// A long plan name beside long tags, in the Takes table of a 1000-point

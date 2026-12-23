@@ -240,12 +240,17 @@ fn a_take_recorded_on_a_bench_not_on_show_is_read_once_it_stops() {
     let recording = app.takes_writing();
     app.want_take_readings(&e, &ctx);
     let read_early = app.watches_view.take_readings.of(&dir).is_some();
+    app.show_bench(1);
+    let on_show = app.takes_writing();
+    app.show_bench(0);
     app.with_bench(1, |a| a.bench.recording.capture = None);
     let stopped = app.takes_writing();
     app.want_take_readings(&e, &ctx);
     let read = app.watches_view.take_readings.of(&dir).is_some();
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
+    let here = watches::Recording::on_show(&dir);
+    assert_eq!(on_show, [here], "its own bench on show");
     let there = watches::Recording {
         take: dir,
         station: Some("Station 2".into()),
@@ -253,6 +258,24 @@ fn a_take_recorded_on_a_bench_not_on_show_is_read_once_it_stops() {
     assert_eq!(recording, [there]);
     assert!(!read_early, "read while it grows");
     assert!(stopped.is_empty() && read, "{stopped:?}");
+}
+
+/// The only station's take, a take's own tab on show: no station is named,
+/// as there is no other (#3479).
+#[test]
+fn a_take_recorded_on_the_only_station_names_no_station() {
+    let b = base("only");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let _tx = listening(&mut app, 0, &b);
+    let dir = b.join("t");
+    let m = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, dir.clone(), m);
+    let tab = app.add_take_bench(&b.join("other"));
+    app.show_bench(tab);
+    let recording = app.takes_writing();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(recording, [watches::Recording::on_show(&dir)]);
 }
 
 /// A take busy with what ends by itself, a read for the list, still gets
