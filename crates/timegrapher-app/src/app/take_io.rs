@@ -647,7 +647,8 @@ impl TimegrapherApp {
     /// its `masked` changes on the entries for what was opened. A lone file,
     /// or a folder with no session file, gets a new one, as a take
     /// recorded here with the same settings would have, which makes its
-    /// folder a take; refused where the folder holds other recordings.
+    /// folder a take; refused where the folder holds other recordings, and
+    /// in a Watches folder this copy of the app can only read (#3426).
     pub(super) fn save_marks(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.moving_refuses(&path) {
@@ -666,7 +667,10 @@ impl TimegrapherApp {
             (false, true) => "the positions",
             _ => "the masked stretches",
         };
-        let saved = match read_manifest(&path) {
+        let saved = match self
+            .only_reads(&path)
+            .map_or_else(|| read_manifest(&path), Err)
+        {
             Ok(Some(_)) => {
                 save_marks_to_take(&path, &masked, positions.as_ref(), &self.opened_recorded())
             }

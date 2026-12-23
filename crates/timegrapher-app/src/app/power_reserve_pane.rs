@@ -773,7 +773,7 @@ impl TimegrapherApp {
 
     /// Write the ended run's results into its take `take`; when that
     /// fails, tried again a minute later ([`Self::reserve_write_again`]).
-    fn write_reserve_into(&mut self, take: PathBuf) {
+    pub(super) fn write_reserve_into(&mut self, take: PathBuf) {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };

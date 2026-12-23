@@ -127,3 +127,56 @@ fn the_flac_read_for_a_kept_wav_is_refused() {
     std::fs::remove_file(&wav).unwrap();
     refused(&wav, &flac, "recording being read");
 }
+
+/// One command reads one recording: the WAV it names, for its summary, its
+/// trend and `long`, with an unrelated FLAC of the same name beside it
+/// (#3402).
+#[test]
+fn a_named_wav_is_read_for_every_figure() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-one-recording-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let synth = |name: &str, rate: &str, seconds: &str| {
+        let wav = dir.0.join(name);
+        let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+            .arg("synth")
+            .arg(&wav)
+            .args([format!("--rate={rate}"), format!("--duration={seconds}")])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        wav
+    };
+    let (wav, other) = (synth("DU.wav", "10", "45"), synth("other.wav", "-25", "80"));
+    timegrapher_core::flac::encode_wav(&other, &dir.0.join("DU.flac")).unwrap();
+    std::fs::remove_file(&other).unwrap();
+    let json = |command: &str, more: &[&std::ffi::OsStr]| -> serde_json::Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+            .arg(command)
+            .arg(&wav)
+            .arg("--json")
+            .args(more)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let trend = dir.0.join("trend.csv");
+    let summary = json("analyze", &["--trend".as_ref(), trend.as_os_str()]);
+    let long = json("long", &[]);
+    for (read, rate) in [
+        (&summary, &summary["overall"]["rate_s_per_day"]),
+        (&long, &long["overall"]["rate_s_per_day"]),
+    ] {
+        assert_eq!(read["duration_s"].as_f64(), Some(45.0), "{read:#}");
+        assert!((rate.as_f64().unwrap() - 10.0).abs() < 0.5, "{rate}");
+        let named = read["input"]["files"][0]["path"].as_str().unwrap();
+        assert_eq!(Path::new(named), wav);
+    }
+    let trend = std::fs::read_to_string(&trend).unwrap();
+    let last: Vec<&str> = trend.lines().last().unwrap().split(',').collect();
+    assert_eq!(last[0], "45.00");
+    assert!(
+        (last[2].parse::<f64>().unwrap() - 10.0).abs() < 0.5,
+        "{last:?}"
+    );
+}

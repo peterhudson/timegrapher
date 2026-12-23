@@ -952,7 +952,7 @@ impl TimegrapherApp {
     /// A folder moved, from `from` to `to`: a take, or the whole Watches
     /// folder (#1646). Every path inside it follows: the take saved into
     /// it and its next Save Again, every save noted, the recording opened
-    /// and the path typed, and the sound Report a Problem reads (#2764).
+    /// and the path typed, Power Reserve results waiting to be written, and the sound Report a Problem reads (#2764).
     pub(super) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.report.paths_moved(from, to);
         for i in 0..self.bench_count() {
@@ -986,6 +986,18 @@ impl TimegrapherApp {
             // kept as no sound (Walter 262 on #3312).
             let r = &mut self.bench.results;
             (r.sound_job, r.sound_at, r.scope_job, r.scope_audio) = (None, None, None, None);
+        }
+        // Power Reserve results waiting to be written go into their take
+        // where it is now, tried at once: opened again there, the take
+        // reads them (#3508).
+        let moved = |p: &PathBuf| Some(to.join(p.strip_prefix(from).ok()?));
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            if let Some(p) = t.saved.as_ref().and_then(moved) {
+                t.saved = Some(p);
+            }
+            if let Some(p) = t.unwritten.as_ref().and_then(|(p, _)| moved(p)) {
+                self.write_reserve_into(p);
+            }
         }
         // A plan running notes its steps where its watch is now (Felix 46
         // on #3095).

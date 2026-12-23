@@ -725,7 +725,7 @@ to the front, so a take another program added meanwhile
 sync) is listed without a restart; only takes whose files changed are
 read again.
 Watches another copy of the app has open are read only: New Watch…, Edit…, Add Photos… and a photo's Delete… are
-off, the Listen icon says Quick Listen can't keep its take, and Save…
+off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries
 on into the new session, unless closing the kept sound fails). Picking or

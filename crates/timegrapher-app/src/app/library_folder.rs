@@ -521,6 +521,18 @@ impl TimegrapherApp {
         held
     }
 
+    /// Why nothing can be written beside the recording at `path`: it is in
+    /// the Watches folder, links followed, and this copy of the app can
+    /// only read that.
+    pub(super) fn only_reads(&self, path: &Path) -> Option<String> {
+        let Ok(Some(l)) = &self.library else {
+            return None;
+        };
+        let why = l.read_only.as_ref()?;
+        let at = take_dir(path)?.canonicalize().ok()?;
+        (at.starts_with(l.root.canonicalize().ok()?)).then(|| why.clone())
+    }
+
     /// Read the Watches folder again, its rows showing what was just
     /// written; not while it is moved, as on focus (#2664, #2718). The
     /// move's end reads it again either way.
@@ -1068,6 +1080,62 @@ mod tests {
         assert!(!app.marks_unsaved());
         assert_ne!(std::fs::read(&file).unwrap(), before, "saved now");
         drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A copy of the app that can only read the Watches folder, as another
+    /// has it open, saves no masks into a take in it, opened by its folder,
+    /// by its sound file or through a link: it says why and keeps them
+    /// unsaved (#3426). One outside the folder is saved.
+    #[test]
+    fn masks_are_not_saved_into_watches_this_copy_can_only_read() {
+        use timegrapher_core::take::MANIFEST;
+        let base = std::env::temp_dir().join(format!("tg-app-read-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        let first = library::Library::create(&root).unwrap();
+        let dir = root.join(library::UNSORTED).join(library::TAKES).join("t");
+        let outside = base.join("outside");
+        for d in [&dir, &outside] {
+            crate::take_readings::clock_take(d, 8000);
+        }
+        let sound = recordings_in(&dir).unwrap().remove(0);
+        #[allow(unused_mut)]
+        let mut inside = vec![dir.clone(), sound];
+        #[cfg(unix)]
+        {
+            let link = base.join("link");
+            std::os::unix::fs::symlink(&dir, &link).unwrap();
+            inside.push(link);
+        }
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let why = match &app.library {
+            Ok(Some(l)) => l.read_only.clone().expect("the first copy has it"),
+            _ => panic!("the watches opened"),
+        };
+        let file = dir.join(MANIFEST);
+        let before = std::fs::read(&file).unwrap();
+        app.bench.take.opened_masks = Some(Vec::new());
+        app.bench.take.masked = vec![(1.0, 2.0)];
+        for path in &inside {
+            app.bench.keeping.opened_path = path.display().to_string();
+            app.save_marks();
+            let said = app.message.take().expect("said");
+            assert_eq!(
+                said,
+                (format!("Couldn't save the masked stretches: {why}"), true)
+            );
+            assert!(app.marks_unsaved(), "kept to save later");
+            assert_eq!(std::fs::read(&file).unwrap(), before, "{path:?}");
+        }
+        app.bench.keeping.opened_path = outside.display().to_string();
+        app.save_marks();
+        assert!(!app.marks_unsaved(), "{:?}", app.message);
+        assert!(std::fs::read_to_string(outside.join(MANIFEST))
+            .unwrap()
+            .contains("masked"));
+        drop((app, first));
         let _ = std::fs::remove_dir_all(&base);
     }
 
