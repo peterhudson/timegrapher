@@ -8,13 +8,17 @@ use timegrapher_core::breaks::Live;
 
 impl TimegrapherApp {
     /// Run `work` for the bench as it is now, through a crash in it: None
-    /// when it crashed. The sound is kept before it is read, so none of it
-    /// is lost; what was being read is let go, as at a break. Called inside
+    /// when it crashed. The sound is kept before it is read, and what core's
+    /// gap rule let through waits for the next turn, so none is lost; what
+    /// was being read is let go, as at a break. Called inside
     /// [`Self::with_bench`], which puts the bench back after it.
     pub(super) fn through_crash<R>(&mut self, work: impl FnOnce(&mut Self) -> R) -> Option<R> {
         // Three in a row, each within a minute of the last, end the station's
-        // recording: listening on would crash again and again.
-        let crashed_out = |a: &Self| (a.bench.recording.crashes).is_some_and(|(n, _)| n >= 3);
+        // recording, and its turns until a minute later or its next take:
+        // going on would crash again and again.
+        let lately = |c: &(u32, Instant)| c.1.elapsed() < Duration::from_secs(60);
+        let crashed_out =
+            |a: &Self| (a.bench.recording.crashes).is_some_and(|c| c.0 >= 3 && lately(&c));
         if crashed_out(self) && !self.running() {
             return None;
         }
@@ -23,7 +27,7 @@ impl TimegrapherApp {
             return Some(r);
         }
         let row = (self.bench.recording.crashes)
-            .filter(|(_, at)| at.elapsed() < Duration::from_secs(60))
+            .filter(lately)
             .map_or(0, |(n, _)| n);
         self.bench.recording.crashes = Some((row + 1, Instant::now()));
         let on = self.station_title(self.bench.station);

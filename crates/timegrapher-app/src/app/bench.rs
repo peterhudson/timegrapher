@@ -11,6 +11,7 @@
 //! (#1830).
 
 use super::*;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 /// Why a take's own tab doesn't listen, said where a way to listen is
 /// greyed or refused on it (Hugh 157).
@@ -159,10 +160,11 @@ impl TimegrapherApp {
         let page = self.watches_view.looking_at.take();
         let h = self.hidden_index(i);
         self.swap_bench(h);
-        let r = f(self);
+        // Put back through a crash too, or the wrong take is on show (#3755).
+        let r = catch_unwind(AssertUnwindSafe(|| f(self)));
         self.swap_bench(h);
         self.watches_view.looking_at = page;
-        Some(r)
+        Some(r.unwrap_or_else(|crash| resume_unwind(crash)))
     }
 
     /// Swap `hidden[h]` with the bench on show, and with it what the

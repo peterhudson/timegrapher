@@ -1514,3 +1514,79 @@ fn a_crash_beside_the_sound_leaves_the_take_recording() {
     let _ = std::fs::remove_dir_all(&b);
     assert!((saved[1] - 5.0).abs() < 1e-6, "{saved:?}");
 }
+
+/// A stall of 2 s, after which core's gap rule holds the sound back and
+/// then lets it all go at once: a crash in reading the first of it loses
+/// none (Felix 89 on #3769).
+#[test]
+fn a_crash_after_a_stall_loses_no_sound() {
+    let b = base("crash-stall");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 1, &b);
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        bph: 28800,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    for (k, samples) in audio.samples.chunks(960).enumerate() {
+        if k == 1000 {
+            for _ in 0..200 {
+                app.pump_bench(1).unwrap();
+            }
+            crash::CRASHES.set(1);
+        }
+        let late = if k < 1000 { 0 } else { 2000 };
+        let at = std::time::UNIX_EPOCH + Duration::from_millis(1000 + late + 20 * k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(capture::Block { samples, at }))
+            .unwrap();
+    }
+    for _ in 0..200 {
+        app.pump_bench(1).unwrap();
+    }
+    let crashed = crash::CRASHES.replace(0) == 0;
+    // What the gap rule still holds at the end comes in at the stop.
+    app.with_bench(1, TimegrapherApp::pause);
+    let saved = recorded(&mut app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(crashed && (saved[1] - 40.0).abs() < 1e-6, "{saved:?}");
+}
+
+/// A station that three crashes stopped opens a recording as any other
+/// does, at once (Felix 89 on #3769).
+#[test]
+fn a_station_that_kept_crashing_opens_a_recording() {
+    let b = base("crashes-open");
+    let mut app = two_benches();
+    let take = b.join("take");
+    drop(super::tests::opened_recording(&take, "audio-001.wav", 2.0));
+    let opening = |a: &mut TimegrapherApp| a.bench.recording.batch.is_some();
+    app.with_bench(1, |a| {
+        a.bench.recording.crashes = Some((3, Instant::now()));
+        a.open_recording(&take, false);
+        assert!(opening(a), "{:?}", a.message);
+    });
+    let began = Instant::now();
+    while app.with_bench(1, opening).unwrap() && began.elapsed().as_secs() < 40 {
+        app.pump_bench(1).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let opened = !app.with_bench(1, opening).unwrap();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(opened, "still opening");
+}
+
+/// A crash in a bench's work puts back the one on show, so no other's take
+/// takes its place.
+#[test]
+fn a_crash_puts_back_the_bench_on_show() {
+    let mut app = two_benches();
+    let was = app.bench.station;
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        app.with_bench(1, |_| panic!("a test's crash"))
+    }));
+    assert!(crash.is_err() && app.bench.station == was);
+}

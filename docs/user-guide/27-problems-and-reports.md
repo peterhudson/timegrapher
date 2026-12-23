@@ -85,15 +85,15 @@ It records the version, the microphone opened, level changes, the beat
 found and lost, position changes and every message the app shows. It is
 kept under 1 MB, with the two before it.
 
-**If the app closes unexpectedly,** it writes `crash-<time>.txt` in the
+**If part of the app crashes,** it writes `crash-<time>.txt` in the
 settings folder itself (not in `logs/`), with the message, where it happened and the last 200 lines of
-the log. The next start shows **Closed Unexpectedly…** in the status
+the log. The next start shows **Crashed Last Time…** in the status
 bar, which offers:
 
 | Button | What it does |
 | --- | --- |
 | **Make a Report…** | Copies the record and opens a new GitHub issue to paste it into. The crash isn't offered again. |
-| **Show the Record** | Shows what the app wrote down as it closed, in the message itself. |
+| **Show the Record** | Shows what the app wrote down as it crashed, in the message itself. |
 | **Dismiss** | Closes the message. The crash isn't offered again; its record stays in the settings folder. |
 
 The record shown and copied has your home folder, user name and

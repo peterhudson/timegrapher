@@ -94,6 +94,8 @@ impl TimegrapherApp {
         self.take_thrown_away();
         self.bench.session.discard_recording();
         self.bench.session.clear();
+        self.bench.recording.due.clear();
+        self.bench.recording.crashes = None;
         self.put_input_clock(None);
         self.bench.recording.live = Some(
             LiveAnalyzer::new(sample_rate, self.live_config())
@@ -232,10 +234,9 @@ impl TimegrapherApp {
 
     /// The events a live input has already sent and the window hasn't
     /// taken yet, as listening takes them: what core's gap rule lets
-    /// through, and why the input failed, if it did. A replayed file is
-    /// left as it was.
-    fn queued_blocks(&mut self) -> (Vec<Live>, Option<CaptureFailure>) {
-        let mut lives = Vec::new();
+    /// through is due ([`Self::take_due`]). Returns why the input failed, if
+    /// it did. A replayed file is left as it was.
+    fn queued_blocks(&mut self) -> Option<CaptureFailure> {
         let mut failure = None;
         // Taken faster than a live input sends, so this ends.
         while let Some(cap) = self.bench.recording.capture.as_ref().filter(|c| !c.is_file) {
@@ -244,7 +245,7 @@ impl TimegrapherApp {
                 event => event,
             };
             let (came, ended, fail) = self.input_event(event, false);
-            lives.extend(came);
+            self.bench.recording.due.extend(came);
             if fail.is_some() {
                 failure = fail;
             }
@@ -252,7 +253,7 @@ impl TimegrapherApp {
                 break;
             }
         }
-        (lives, failure)
+        failure
     }
 
     /// Stop listening for now, keeping everything.
@@ -269,9 +270,10 @@ impl TimegrapherApp {
             }
         };
         reads(self, true);
-        let (queued, failure) = self.queued_blocks();
+        let failure = self.queued_blocks();
         let held = self.finish_gaps();
-        let taken = (queued.into_iter().chain(held)).try_for_each(|l| self.take_live(l));
+        self.bench.recording.due.extend(held);
+        let taken = self.take_due();
         reads(self, false);
         if let Err(CaptureFailure::Recording(e)) = taken {
             return self.recording_failed(e);
@@ -1923,6 +1925,7 @@ impl TimegrapherApp {
             // one fail while it is read.
             self.bench.take.opened_positions = None;
         }
+        self.bench.recording.crashes = None;
         self.bench.take.pending_recorded = None;
         self.bench.take.pending_joins.clear();
         self.bench.take.pending_ends = Default::default();
@@ -2396,6 +2399,15 @@ impl TimegrapherApp {
             .unwrap_or_default()
     }
 
+    /// Take in what core's gap rule let through, each off the list as it is
+    /// taken: a crash in one leaves the rest for the next turn (#3755).
+    fn take_due(&mut self) -> Result<(), CaptureFailure> {
+        while let Some(l) = self.bench.recording.due.pop_front() {
+            self.take_live(l)?;
+        }
+        Ok(())
+    }
+
     /// Take the blocks the input has sent, for up to `budget` once one is
     /// taken, through core's gap rule for a live input. Returns how many were
     /// taken, whether the input ended and why it failed, if it did.
@@ -2406,6 +2418,10 @@ impl TimegrapherApp {
     ) -> (usize, bool, Option<CaptureFailure>) {
         let mut taken = 0;
         let mut ended = false;
+        // What a crash in the last turn left.
+        if let Err(e) = self.take_due() {
+            return (taken, ended, Some(e));
+        }
         let mut failure = None;
         while self.bench.recording.live.is_some() {
             let Some(cap) = self.bench.recording.capture.as_ref() else {
@@ -2426,7 +2442,8 @@ impl TimegrapherApp {
             if fail.is_some() {
                 failure = fail;
             }
-            if let Err(e) = came.into_iter().try_for_each(|l| self.take_live(l)) {
+            self.bench.recording.due.extend(came);
+            if let Err(e) = self.take_due() {
                 failure = Some(e);
                 break;
             }

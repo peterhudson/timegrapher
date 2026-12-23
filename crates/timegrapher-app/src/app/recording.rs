@@ -81,6 +81,8 @@ pub(super) struct Recording {
     /// Core's gap rule over a live input's blocks: a break where the
     /// computer slept or the input stalled.
     pub(super) gaps: Option<GapWatch>,
+    /// What it let through, still to be saved and read.
+    pub(super) due: std::collections::VecDeque<Live>,
     /// When the sound was last taken in, to tell when nothing ran at all
     /// (the computer asleep, a dialog open) from an input gone quiet.
     pub(super) polled_at: Instant,
@@ -126,6 +128,7 @@ impl Default for Recording {
             opened_at: Instant::now(),
             audio_at: None,
             gaps: None,
+            due: Default::default(),
             polled_at: Instant::now(),
             counts: Default::default(),
             crashes: None,
