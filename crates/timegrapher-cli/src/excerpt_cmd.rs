@@ -53,6 +53,20 @@ pub fn check_span(from: f64, to: Option<f64>) -> Result<(), String> {
     }
 }
 
+/// `--out` checked before anything is read: the excerpt is FLAC, and a
+/// file named otherwise is not one a reader opens.
+pub fn check_out(out: &Path) -> Result<(), String> {
+    let flac = |e: &std::ffi::OsStr| e.eq_ignore_ascii_case("flac");
+    if out.extension().is_some_and(flac) {
+        Ok(())
+    } else {
+        Err(format!(
+            "--out {}: the excerpt is FLAC, so the name must end in .flac",
+            out.display()
+        ))
+    }
+}
+
 /// Writes `bytes` to `path` as a new file, refusing one already there.
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new()
@@ -126,6 +140,15 @@ mod tests {
         assert!(check_span(10.0, Some(10.0)).is_err());
         assert!(check_span(10.0, Some(5.0)).is_err());
         assert!(check_span(0.0, Some(f64::INFINITY)).is_err());
+    }
+
+    #[test]
+    fn the_file_must_be_named_flac() {
+        assert!(check_out(Path::new("a/x.flac")).is_ok());
+        assert!(check_out(Path::new("X.FLAC")).is_ok());
+        for bad in ["x.wav", "x", "flac"] {
+            assert!(check_out(Path::new(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

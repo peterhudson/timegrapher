@@ -2031,6 +2031,16 @@ pub fn no_regular_beat(jitter_us: Option<f64>, bph_set: Option<u32>) -> String {
 /// amplitude or beat error readings."
 pub const NO_READINGS: &str = "There are no rate, amplitude or beat error readings.";
 
+/// What a reading still waiting under 10 s says in its rate's place: how
+/// long its beats span, from its `caveats`, and [`NO_READINGS`].
+pub fn no_readings_yet(caveats: &[crate::measure::Caveat]) -> String {
+    let span = caveats
+        .iter()
+        .find(|c| matches!(c, crate::measure::Caveat::ShortSpan { .. }))
+        .and_then(|c| c.long(None));
+    span.map_or_else(|| NO_READINGS.into(), |s| format!("{s} {NO_READINGS}"))
+}
+
 /// [`crate::measure::no_watch_text`] for a measurement, by its no-watch
 /// reason ([`crate::measure::NoWatchReason::Scatter`] where it gives none).
 /// One heard at another beat rate than its take's

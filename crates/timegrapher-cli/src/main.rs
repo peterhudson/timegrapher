@@ -826,7 +826,8 @@ enum Command {
         /// The recording (a file, or a take folder of segments).
         #[arg(required = true)]
         recording: Vec<PathBuf>,
-        /// The FLAC file to write. It must not exist yet.
+        /// The FLAC file to write, its name ending in .flac. It must not
+        /// exist yet.
         #[arg(long)]
         out: PathBuf,
         /// Start of the excerpt, seconds into the recording.
@@ -1217,7 +1218,9 @@ fn run(c: Command) -> Result<(), String> {
             to,
             json,
         } => {
-            if let Err(e) = excerpt_cmd::check_span(from, to) {
+            if let Err(e) =
+                excerpt_cmd::check_span(from, to).and_then(|()| excerpt_cmd::check_out(&out))
+            {
                 usage_error("excerpt", &e)
             }
             excerpt_cmd::run(&excerpt_cmd::Options {
@@ -1932,8 +1935,9 @@ fn run_analyze(
 }
 
 /// The line between a listed file's take readings and the whole file's.
-const WHOLE_FILE: &str =
-    "Whole file   read alone, with no settling, at the take's beat rate and lift angle:";
+/// The Calibre and Beat rate lines say what it is read at: a flag may have
+/// replaced the take's own (#3475).
+const WHOLE_FILE: &str = "Whole file   read alone, with no settling:";
 
 /// What `session` reads of a take's file ([`session_cmd::take_of`]), one
 /// line for each entry naming it ([`take_lines`]).
@@ -2250,7 +2254,7 @@ fn print_summary(
         "Jitter       {} us per beat (within 10 s windows)",
         opt(s.jitter_us, 0)
     );
-    if measure::off_standard(&s.caveats).is_none() {
+    if s.gives_rate() {
         println!(
             "{}",
             rate_spread_line(s.rate_p05, s.rate_p95, clock.map(|c| c.0))
@@ -2356,6 +2360,11 @@ fn print_rate(s: &timegrapher_core::analysis::Summary, clock: Option<&(f64, Stri
                 beat_error_text(s.beat_error_unlock_ms, drop, &s.caveats)
             ),
         }
+    } else if s.awaiting {
+        println!(
+            "Rate         {}",
+            timegrapher_core::session::no_readings_yet(&s.caveats)
+        );
     } else {
         println!("Rate         not enough clean beats to fit");
     }

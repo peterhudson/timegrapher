@@ -68,13 +68,22 @@ fn readable(sample_rate: u32, channels: u32, bits: u32) -> Result<(), AudioError
     Ok(())
 }
 
+/// Why a file whose name ends in `extension` is not read: it isn't there,
+/// or it is no kind of sound file read here.
+pub(crate) fn unsupported(path: &Path, extension: &str) -> AudioError {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => AudioError::Io(e),
+        _ => AudioError::Unsupported(format!("file extension '{extension}'")),
+    }
+}
+
 /// Load a WAV or FLAC file (chosen by extension), averaging channels to mono
 /// and scaling integers to [-1, 1).
 pub fn load(path: &Path) -> Result<Audio, AudioError> {
     kept(path, |path| match extension(path).as_str() {
         "wav" => load_wav(path),
         "flac" => load_flac(path),
-        other => Err(AudioError::Unsupported(format!("file extension '{other}'"))),
+        other => Err(unsupported(path, other)),
     })
 }
 
@@ -415,7 +424,7 @@ fn info_of(path: &Path) -> Result<AudioInfo, AudioError> {
                 bytes_per_frame: i.channels * i.bits_per_sample.div_ceil(8),
             })
         }
-        other => Err(AudioError::Unsupported(format!("file extension '{other}'"))),
+        other => Err(unsupported(path, other)),
     }
 }
 
@@ -789,6 +798,21 @@ mod tests {
         let read = kept(&alone, |_| Err::<Audio, _>(refused()));
         assert!(delete_pending(&read.unwrap_err()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A name with no sound file's ending says the file isn't there when it
+    /// isn't, and what is wrong with it when it is (#3475).
+    #[test]
+    fn a_missing_file_of_any_name_is_said_to_be_missing() {
+        let gone = std::env::temp_dir().join(format!("tg-audio-nope-{}", std::process::id()));
+        for e in [load(&gone).unwrap_err(), info(&gone).unwrap_err()] {
+            assert!(not_found(&e), "{e}");
+        }
+        std::fs::write(&gone, "x").unwrap();
+        for e in [load(&gone).unwrap_err(), info(&gone).unwrap_err()] {
+            assert_eq!(e.to_string(), "unsupported audio: file extension ''");
+        }
+        std::fs::remove_file(&gone).unwrap();
     }
 
     /// A take folder holding one recording is read as that recording by
