@@ -879,6 +879,7 @@ mod tests {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 600.0,
             bph: 18_000,
@@ -917,6 +918,7 @@ mod tests {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 600.0,
             bph: 18_000,
@@ -952,6 +954,7 @@ mod tests {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 600.0,
             bph: 18_000,

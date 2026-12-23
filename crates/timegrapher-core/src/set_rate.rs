@@ -223,13 +223,17 @@ pub fn mark_watch_rate(dir: &std::path::Path) -> Result<bool, String> {
 /// not given for this reading, and the take was recorded on Auto
 /// ([`recorded_on_auto`]), on Auto. Its session file's `bph` was then the
 /// rate Auto guessed, never one set, and the calibre's rate was not the
-/// one chosen. A rate given for the reading stands. The one rule for
+/// one chosen. A take two watches were heard in is read, still on Auto, at
+/// the rate of the one heard the longest, where the recorder kept it
+/// ([`AnalysisConfig::bph_heard_longest`], Norm on #3450). A rate given for
+/// the reading stands. The one rule for
 /// every reader of a take's entries ([`crate::take::open_entry`]) and
 /// for what a reading says it was read at.
 pub fn read_as_recorded(dir: &std::path::Path, a: &mut AnalysisConfig) {
     let kept = matches!(a.bph_from, Some(BphFrom::Session | BphFrom::Calibre));
-    if kept && recorded_on_auto(dir) {
+    if (kept || a.bph.is_none()) && recorded_on_auto(dir) {
         (a.bph, a.bph_from) = (None, None);
+        a.bph_heard_longest = crate::recorder::heard_longest(dir);
     }
 }
 

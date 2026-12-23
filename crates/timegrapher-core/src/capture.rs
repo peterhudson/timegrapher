@@ -581,6 +581,15 @@ pub struct InputChoice {
     pub is_default: bool,
 }
 
+/// Under a microphone menu that offers the system default as an entry of
+/// its own beside the microphones it stands for: which one it is, the app
+/// can't tell (#3462). None where the default is one of the microphones,
+/// marked so: only ALSA's list has a system default of its own.
+pub fn default_note(offered: &[InputChoice]) -> Option<&'static str> {
+    (offered.len() > 1 && offered.iter().any(|c| c.id == "alsa:default"))
+        .then_some("System default may be one of these microphones.")
+}
+
 /// The inputs worth offering a person, from a device list (see `list`).
 ///
 /// On Linux, ALSA lists every card several times over (front, dsnoop,
@@ -2043,6 +2052,9 @@ mod tests {
         // The inputs' menu says "input" in the same words.
         let inputs = choices(&[dev("alsa:default", pulse, true)]);
         assert!(inputs[0].detail.starts_with("Whichever input "));
+        // Alone it repeats no other; beside others it may be one (#3462).
+        assert_eq!(default_note(&inputs), None);
+        assert!(default_note(&c).is_some());
         assert_eq!(inputs[0].label, c[0].label);
         // Elsewhere the list is kept, the default first and so named.
         let mac = output_choices(&[

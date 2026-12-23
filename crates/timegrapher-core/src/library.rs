@@ -1465,32 +1465,6 @@ impl Library {
         Ok(())
     }
 
-    /// Rename a take's folder to `name` (cleaned for every system, as a
-    /// watch's is). Returns the folder.
-    pub fn rename_take(&mut self, take: &Path, name: &str) -> Result<PathBuf, String> {
-        self.take_to_change(take)?;
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("A take needs a name".into());
-        }
-        let to = take.with_file_name(folder_name(name));
-        if to == take {
-            return Ok(to);
-        }
-        // Another take of that name; a change of case alone renames.
-        if fs::symlink_metadata(&to).is_ok()
-            && !file_name(&to).eq_ignore_ascii_case(&file_name(take))
-        {
-            return Err(format!(
-                "There is already a take called \"{}\"",
-                file_name(&to)
-            ));
-        }
-        fs::rename(take, &to).map_err(|e| format!("Renaming {}: {e}", take.display()))?;
-        self.scan();
-        Ok(to)
-    }
-
     /// Move a take into another watch (by its id), keeping its name, or
     /// with a number added where that watch has a take of that name. A
     /// take in Unsorted is filed under a watch this way.
@@ -1633,13 +1607,8 @@ impl Library {
     /// deleted. On an error the take is as it was, and so is `kept`, unless
     /// the take couldn't be moved back either: then the error names the
     /// hidden folder its sound is in (#1890).
-    pub fn replace_take(&mut self, take: &Path, kept: &Path) -> Result<Option<String>, String> {
-        self.replace_take_with(take, kept, &SWAP_ON_DISK)
-    }
-
-    /// [`Library::replace_take`] with `steps`, so a test can make any one
-    /// of its moves or deletes fail (#1890).
-    pub(crate) fn replace_take_with(
+    /// `steps` are the disk's, but a test's, which makes any one fail.
+    fn replace_take(
         &mut self,
         take: &Path,
         kept: &Path,
@@ -1706,14 +1675,14 @@ impl Library {
         self.put_kept_with(take, kept, &SWAP_ON_DISK)
     }
 
-    /// [`Library::put_kept`] with `steps` ([`Library::replace_take_with`]).
+    /// [`Library::put_kept`] with `steps` ([`Library::replace_take`]).
     pub(crate) fn put_kept_with(
         &mut self,
         take: &Path,
         kept: &Path,
         steps: &SwapSteps,
     ) -> Result<Option<String>, String> {
-        let placed = self.replace_take_with(take, kept, steps);
+        let placed = self.replace_take(take, kept, steps);
         let sound_aside = !take.is_dir() && aside_of(take).exists();
         if placed.is_err() && kept == crate::analysis_take::kept_beside(take) && !sound_aside {
             let _ = fs::remove_dir_all(kept);

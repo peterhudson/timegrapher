@@ -621,6 +621,35 @@ impl Measurement {
     /// What says what was heard (`beats`, `jitter_us`, the clock and the
     /// cuts) stays. The caller finds the rate; this never does.
     pub fn heard_at_another_rate(&mut self, heard: u32) {
+        self.no_figures_of_another_rate();
+        let (from_s, to_s) = (self.start_s, self.end_s);
+        crate::measure::add(
+            &mut self.caveats,
+            crate::measure::Caveat::OtherRateHeard {
+                heard,
+                from_s,
+                to_s,
+            },
+        );
+    }
+
+    /// The other watches of its take in this reading, `others`, named; one
+    /// that hears no watch at the take's rate gives no figures (Norm on
+    /// #3450).
+    fn name_other_rates(&mut self, others: &[crate::other_rate::OtherRate]) {
+        let read = self.heard_as_watch() && self.beats_fitted > 0;
+        if !others.is_empty() && !read {
+            self.no_figures_of_another_rate();
+            self.awaiting = false;
+        }
+        for o in others {
+            crate::measure::add(&mut self.caveats, (*o).into());
+        }
+    }
+
+    /// No figures, as where no regular beat is found, for beats heard at
+    /// another rate than the one read at: no "no regular beat" either.
+    fn no_figures_of_another_rate(&mut self) {
         use crate::measure::Caveat;
         self.watch_heard = false;
         self.rate_s_per_day = None;
@@ -640,7 +669,8 @@ impl Measurement {
         // Caveats on figures no longer given go with them.
         self.caveats
             .retain(|c| c.scopes() == [crate::measure::Scope::Take]);
-        crate::measure::add(&mut self.caveats, Caveat::OtherRateHeard { heard });
+        self.caveats
+            .retain(|c| !matches!(c, Caveat::NoWatch { .. }));
     }
 
     /// The lift angle was a default, not the calibre's: the caveat is
@@ -1228,6 +1258,16 @@ pub(crate) fn measure_reading_joined(
     // A reversed or out-of-range stretch reads as an empty one.
     let to_s = to_s.min(log.duration_s).max(0.0);
     let from_s = from_s.max(0.0).min(to_s);
+    // Another watch's part of the take, heard at another beat rate, is
+    // left out as a mask is, but named and not said to be masked (Norm on
+    // #3450).
+    let others = crate::other_rate::within(&log.other_rates, masked, (from_s, to_s));
+    let by_hand_s = masked_within(masked, from_s, to_s);
+    let others_at = crate::other_rate::spans(&log.other_rates);
+    let (masked, take_masked) = (
+        &with_holes(masked, &others_at)[..],
+        &with_holes(take_masked, &others_at)[..],
+    );
     let masked_s = masked_within(masked, from_s, to_s);
     // Every cut (each gap, each mask, each clock step no break explains),
     // the beats outside the masks on true time, and which bins are whole:
@@ -1476,10 +1516,10 @@ pub(crate) fn measure_reading_joined(
     if log.lock_template_kept {
         crate::measure::add(&mut m.caveats, crate::measure::Caveat::LockTemplateKept);
     }
-    if masked_s > 0.0 {
+    if by_hand_s > 0.0 {
         crate::measure::add(
             &mut m.caveats,
-            crate::measure::Caveat::Masked { seconds: masked_s },
+            crate::measure::Caveat::Masked { seconds: by_hand_s },
         );
     }
     if let Some(d) = clock.and_then(ClockFit::sources_disagree) {
@@ -1555,6 +1595,7 @@ pub(crate) fn measure_reading_joined(
     }
     let read = m.heard_as_watch();
     say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
+    m.name_other_rates(&others);
     m
 }
 
@@ -1851,13 +1892,12 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 /// values `session` gives, for any interface that shows them.
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
-pub(crate) use session_aggregates::and_list;
 pub use session_aggregates::{
-    comparison, group_count, group_mean, has_mean, judge_rows_lock, largest_beat_error,
-    mean_of_words, mean_se, position_rows, positions_table, six_only_note, sourced,
-    sourced_indices, sourced_indices_over, Comparison, FigureSes, LargestBeatError, LiftGap,
-    PositionGroup, PositionRow, PositionsTable, SourcedFigures, TakeRead, IE_NAME, IM_NAME,
-    MEAN_LEAST_POSITIONS, POSITION_MIN_S, SIX_ONLY_NOTE,
+    comparison, group_count, group_mean, has_mean, holds_reading, judge_rows_lock,
+    largest_beat_error, mean_of_words, mean_se, position_rows, positions_table, settled_s,
+    six_only_note, sourced, sourced_indices, sourced_indices_over, Comparison, FigureSes,
+    LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable, SourcedFigures,
+    TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S, SIX_ONLY_NOTE,
 };
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
@@ -2068,7 +2108,7 @@ pub fn no_readings_yet(caveats: &[crate::measure::Caveat]) -> String {
 /// on #2448): "Heard at 21600 bph, not at the test's beat rate".
 pub fn no_regular_beat_in(m: &Measurement, bph_set: Option<u32>) -> String {
     let other = m.caveats.iter().find_map(|c| match c {
-        crate::measure::Caveat::OtherRateHeard { heard } => Some(*heard),
+        crate::measure::Caveat::OtherRateHeard { heard, .. } => Some(*heard),
         _ => None,
     });
     if let Some(heard) = other {

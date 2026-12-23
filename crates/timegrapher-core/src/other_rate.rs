@@ -1,0 +1,413 @@
+//! Another watch in a recording read at one beat rate (Norm on #3450): the
+//! stretches where no watch is heard at the take's rate, Auto locks on at
+//! another, and at that one a watch is heard. Each is left out of the
+//! take's readings as a mask is, and named
+//! ([`crate::measure::Caveat::OtherRateHeard`]).
+//!
+//! Not told apart: a second watch at the same rate, and one at a whole
+//! multiple of the take's rate or a whole part of it (28,800 and 14,400),
+//! whose beats fall on every place of the slower grid (#2905).
+
+use crate::analysis::AnalysisConfig;
+use crate::audio::AudioError;
+use crate::beats::{Beat, RETURN_MIN_BEATS};
+use crate::measure::SHORT_SPAN_S;
+use crate::stream::{self, BeatLog, StreamConfig};
+use serde::{Deserialize, Serialize};
+
+/// A stretch of a take where a watch is heard at another beat rate than
+/// the take's: from its first beat to its last, seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OtherRate {
+    pub bph: u32,
+    pub from_s: f64,
+    pub to_s: f64,
+}
+
+impl From<OtherRate> for crate::measure::Caveat {
+    fn from(o: OtherRate) -> Self {
+        Self::OtherRateHeard {
+            heard: o.bph,
+            from_s: o.from_s,
+            to_s: o.to_s,
+        }
+    }
+}
+
+/// Gives the stretches asked for (samples, in time order) of the sound a
+/// log was read from, through the USB whine filter where it is on, each
+/// block with the number of its stretch ([`stream::feed_spans`]).
+pub(crate) type Feed<'a> =
+    &'a (dyn Fn(&[(usize, usize)], &mut dyn FnMut(usize, &[f32])) -> Result<(), AudioError> + Sync);
+
+/// A [`Feed`] of `sound`, held in memory.
+pub(crate) fn feed_held(
+    sound: &[f32],
+    spans: &[(usize, usize)],
+    take: &mut dyn FnMut(usize, &[f32]),
+) -> Result<(), AudioError> {
+    for (i, &(from, to)) in spans.iter().enumerate() {
+        let to = to.min(sound.len());
+        take(i, &sound[from.min(to)..to]);
+    }
+    Ok(())
+}
+
+/// The most sound listened to at once for another rate, seconds: what is
+/// held of a long empty stand.
+const PIECE_S: f64 = 60.0;
+
+/// Where a watch beats at the rate `beats` are numbered at, seconds in
+/// time order: the runs of [`RETURN_MIN_BEATS`] good beats or more, one
+/// number after another, those under [`SHORT_SPAN_S`] apart joined, each
+/// long enough for the fit and half of it such runs. A watch at another
+/// rate that is no whole multiple of this one falls on every second place
+/// at most, so only a stray few of its beats, or of noise's, run on.
+fn beating(beats: &[Beat]) -> Vec<(f64, f64)> {
+    let good: Vec<&Beat> = beats.iter().filter(|b| b.is_good()).collect();
+    // Each stretch's start and end, and the seconds of it in such runs.
+    let mut out: Vec<(f64, f64, f64)> = Vec::new();
+    for run in good.chunk_by(|a, b| b.index == a.index + 1) {
+        let [first, .., last] = run else { continue };
+        if run.len() < RETURN_MIN_BEATS {
+            continue;
+        }
+        let ran = last.time - first.time;
+        match out.last_mut() {
+            Some(o) if first.time - o.1 < SHORT_SPAN_S => (o.1, o.2) = (last.time, o.2 + ran),
+            _ => out.push((first.time, last.time, ran)),
+        }
+    }
+    out.retain(|(a, b, ran)| b - a >= crate::timing::MIN_PIECE_S && 2.0 * ran >= b - a);
+    out.into_iter().map(|(a, b, _)| (a, b)).collect()
+}
+
+/// What is read of a recording at one rate: its beats, that rate and the
+/// one its lock measured ([`crate::analysis::lock_rate_of`]).
+pub(crate) struct Read<'a> {
+    pub beats: &'a [Beat],
+    pub bph: u32,
+    pub lock_rate: Option<f64>,
+    pub duration_s: f64,
+    pub sample_rate: u32,
+}
+
+/// The stretches of `read`, long enough to judge, where no watch beats at
+/// its rate ([`beating`]); none where one beats nowhere in it, whose set
+/// rate is said to disagree instead.
+fn silent(read: &Read) -> Vec<(f64, f64)> {
+    let beating = beating(read.beats);
+    if beating.is_empty() {
+        return Vec::new();
+    }
+    let starts = std::iter::once(0.0).chain(beating.iter().map(|b| b.1));
+    let ends = (beating.iter().map(|b| b.0)).chain([read.duration_s]);
+    (starts.zip(ends))
+        .filter(|(a, b)| b - a >= SHORT_SPAN_S)
+        .collect()
+}
+
+/// Whether a watch at `n` can be told from one at `bph`: neither is a
+/// whole multiple of the other (#2905).
+fn told_apart(n: u32, bph: u32) -> bool {
+    !n.is_multiple_of(bph) && !bph.is_multiple_of(n)
+}
+
+/// The stretches of a recording, `feed`'s sound read with `cfg` as `read`,
+/// where a watch is heard at another beat rate than the read's, in time
+/// order. Its sound is read again only where no watch beats at that rate.
+pub(crate) fn find(
+    read: &Read,
+    cfg: &StreamConfig,
+    feed: Feed,
+) -> Result<Vec<OtherRate>, AudioError> {
+    // On Auto a log takes the standard rate its watch beats nearest once it
+    // is opened ([`BeatLog::take_nearest_standard`]): no other watch's.
+    let own = (cfg.analysis.bph.is_none())
+        .then_some(read.lock_rate)
+        .flatten()
+        .and_then(|r| crate::timing::OffStandard::nearest_in_reach(read.bph, r));
+    let locked = locked_on(feed, &silent(read), read.sample_rate, &cfg.analysis)?;
+    let mut out: Vec<OtherRate> = Vec::new();
+    for (bph, sound) in locked {
+        if !told_apart(bph, read.bph) || own.is_some_and(|o| !told_apart(bph, o)) {
+            continue;
+        }
+        if let Some(o) = watch_in(feed, sound, (bph, read.sample_rate), cfg)? {
+            if out.iter().all(|x| o.to_s <= x.from_s || x.to_s <= o.from_s) {
+                out.push(o);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.from_s.total_cmp(&b.from_s));
+    Ok(out)
+}
+
+/// The samples a stretch starts at, the first sound locked on to in it
+/// starts at, and the last ends at.
+type Sound = (usize, usize, usize);
+
+/// A beat rate, and the sound it was locked on to in.
+type Locked = (u32, Sound);
+
+/// The beat rates Auto locks on to in each of the stretches `spans`
+/// (seconds), a piece at a time.
+fn locked_on(
+    feed: Feed,
+    spans: &[(f64, f64)],
+    sample_rate: u32,
+    a: &AnalysisConfig,
+) -> Result<Vec<Locked>, AudioError> {
+    let fs = f64::from(sample_rate);
+    let at = |t: f64| (t * fs).round() as usize;
+    // Each piece takes in the end of the one before, so a watch heard
+    // over the seam is heard whole in one of them.
+    let pieces: Vec<(usize, (usize, usize))> = (spans.iter().enumerate())
+        .flat_map(|(i, &(from, to))| {
+            let n = ((to - from) / PIECE_S).ceil() as usize;
+            (0..n).map(move |k| {
+                let start = from + k as f64 * PIECE_S;
+                let from = (start - SHORT_SPAN_S).max(from);
+                (i, (at(from), at((start + PIECE_S).min(to))))
+            })
+        })
+        .collect();
+    let stretches: Vec<(usize, usize)> = pieces.iter().map(|p| p.1).collect();
+    let listen = |(p, sound): (usize, Vec<f32>)| {
+        let (span, (from, to)) = pieces[p];
+        let (lo, hi) = may_lock_in(&sound, fs, a)?;
+        let (bph, since) = stream::locked_in_sound((&sound[lo..hi], from + lo), fs, &[], a)?;
+        Some((span, bph, since, to))
+    };
+    let mut held: Vec<(usize, Vec<f32>)> = Vec::new();
+    // A piece is listened to on each core while the next is read.
+    let mut heard: Vec<_> = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (pieces, listen) = (&pieces, &listen);
+        let listener = s.spawn(move || {
+            let rx = std::sync::Mutex::new(rx);
+            let next = || rx.lock().expect("a listener panicked").recv().ok();
+            let heard = crate::cores::on_every_core(pieces, |_| next().and_then(listen));
+            heard.into_iter().flatten().collect()
+        });
+        let read = feed(&stretches, &mut |p, block| {
+            match held.iter_mut().find(|h| h.0 == p) {
+                Some(h) => h.1.extend_from_slice(block),
+                None => held.push((p, block.to_vec())),
+            }
+            let (from, to) = pieces[p].1;
+            if let Some(full) = (held.iter()).position(|h| h.0 == p && h.1.len() >= to - from) {
+                // Refused only where the listener panicked, which its join says.
+                let _ = tx.send(held.swap_remove(full));
+            }
+        });
+        drop(tx);
+        let heard = (listener.join()).unwrap_or_else(|e| std::panic::resume_unwind(e));
+        read.map(|()| heard)
+    })?;
+    heard.sort_by_key(|h: &(usize, u32, usize, usize)| h.2);
+    let mut out: Vec<(usize, Locked)> = Vec::new();
+    for (span, bph, since, to) in heard {
+        match out.iter_mut().find(|o| o.0 == span && o.1 .0 == bph) {
+            Some(o) => o.1 .1 .2 = to,
+            None => out.push((span, (bph, (at(spans[span].0), since, to)))),
+        }
+    }
+    Ok(out.into_iter().map(|o| o.1).collect())
+}
+
+/// Where in `sound` Auto may lock on, samples, on a first look at half a
+/// [`SHORT_SPAN_S`] at a time: from that long before the first half where
+/// beats stand over the noise as a lock's do ([`crate::live::locks_on`]) or
+/// scatter as little as one by the timing
+/// ([`crate::beats::NOISE_DOUBT_FRACTION`]), to that long after the last. The
+/// same must show a quarter of a span earlier or later at the same rate:
+/// any part long enough to name holds both, noise seldom does. Live's
+/// passes cost ten times as much, and a stopped watch's sound can go on for
+/// hours.
+fn may_lock_in(sound: &[f32], fs: f64, a: &AnalysisConfig) -> Option<(usize, usize)> {
+    let min_snr = crate::live::LiveConfig::default().min_snr;
+    let env = crate::dsp::envelope(sound, fs, &a.envelope);
+    // One sample for each width the envelope is smoothed over, and the
+    // loudest of the sound's there, which clips if any does.
+    let thin = ((a.envelope.smooth_s * fs).round() as usize).max(1);
+    let louder = |m: f32, &v: &f32| if v.abs() > m.abs() { v } else { m };
+    let peaks = sound.chunks(thin).map(|c| c.iter().fold(0.0, louder));
+    let x: Vec<f32> = peaks.collect();
+    let env: Vec<f32> = env.into_iter().step_by(thin).collect();
+    let fs = fs / thin as f64;
+    let span = (SHORT_SPAN_S * fs) as usize;
+    let rate_in = |from: usize| {
+        let to = x.len().min(from + span / 2);
+        let (x, env) = (&x[from..to], &env[from..to]);
+        let bph = crate::beats::guess_bph(env, fs);
+        let (beats, _) = crate::beats::detect(env, fs, bph);
+        let jitter_us = crate::timing::fit(&beats, bph).map(|f| f.jitter_us);
+        let scatter = crate::beats::timing_scatter_fraction(jitter_us, bph);
+        (crate::live::locks_on(x, env, fs, &beats, min_snr)
+            || scatter.is_some_and(|f| f < crate::beats::NOISE_DOUBT_FRACTION))
+        .then_some(bph)
+    };
+    let starts: Vec<usize> = (0..x.len()).step_by((span / 2).max(1)).collect();
+    let locks = |from: &usize| {
+        let near = [from.checked_sub(span / 4), Some(from + span / 4)];
+        rate_in(*from).is_some_and(|bph| {
+            (near.into_iter().flatten()).any(|f| f < x.len() && rate_in(f) == Some(bph))
+        })
+    };
+    let first = starts.iter().copied().find(locks)?;
+    let last = starts.iter().copied().rfind(locks)?;
+    let (lo, hi) = (first.saturating_sub(span), last + 2 * span);
+    Some((lo * thin, sound.len().min(hi * thin)))
+}
+
+/// Where the first beat of a watch is, samples, in the sound from sample
+/// `from` to `to`, read at the rate `cfg` sets, where it beats a window
+/// from `from`; None where none is found.
+///
+/// A reading that starts on the noise before a watch can settle on the
+/// wrong place in its beats and run on as steadily (#2954); one that starts
+/// among them doesn't. So it is read from each of live's passes through
+/// that window, last first, and an earlier start's beats are the watch's
+/// only where they fall on the last one's, as near as a watch's scatter
+/// ([`crate::beats::NO_WATCH_JITTER_FRACTION`]).
+fn first_beat(
+    feed: Feed,
+    (from, to): (usize, usize),
+    (bph, sample_rate): (u32, u32),
+    cfg: &StreamConfig,
+) -> Result<Option<usize>, AudioError> {
+    let live = crate::live::LiveConfig::default();
+    let fs = f64::from(sample_rate);
+    let n = |s: f64| (s * fs).round() as usize;
+    let (window, step, read) = (n(live.window_s), n(live.update_s), n(2.0 * SHORT_SPAN_S));
+    let mut sound = Vec::new();
+    feed(&[(from, to.min(from + window + read))], &mut |_, b| {
+        sound.extend_from_slice(b)
+    })?;
+    let held: Feed = &|spans, take| feed_held(&sound, spans, take);
+    let near = crate::beats::NO_WATCH_JITTER_FRACTION * 3600.0 / f64::from(bph);
+    let mut first: Option<f64> = None;
+    // A beat of the last start's reading.
+    let mut sure = None;
+    for start in (0..window.min(sound.len()) + 1).step_by(step.max(1)).rev() {
+        let span = (start, sound.len().min(start + read));
+        let beats = stream::analyze_span(held, span, sample_rate, cfg)?.beats;
+        let start = start as f64 / fs;
+        let Some(at) = beating(&beats).first().map(|b| start + b.0) else {
+            continue;
+        };
+        let sure = *sure.get_or_insert(at);
+        if (beats.iter()).any(|b| (start + b.time - sure).abs() < near) {
+            first = Some(first.map_or(at, |f| f.min(at)));
+        }
+    }
+    Ok(first.map(|t| from + n(t)))
+}
+
+/// The watch heard at `bph` in the sound locked on to at it, by the usual
+/// verdict for [`SHORT_SPAN_S`] or more, from its first beat to its last.
+fn watch_in(
+    feed: Feed,
+    (stretch, since, to): Sound,
+    (bph, sample_rate): (u32, u32),
+    cfg: &StreamConfig,
+) -> Result<Option<OtherRate>, AudioError> {
+    let mut at_rate = cfg.clone();
+    at_rate.analysis.bph = Some(bph);
+    let n = |s: f64| (s * f64::from(sample_rate)) as usize;
+    let live = crate::live::LiveConfig::default();
+    // Back a window at a time while the watch beats from the very start:
+    // the lock can come later than its first beat.
+    let (mut from, mut first) = (since, since);
+    while let Some(at) = first_beat(feed, (from, to), (bph, sample_rate), &at_rate)? {
+        first = at;
+        if from == stretch || at - from > n(live.update_s) {
+            break;
+        }
+        from = from.saturating_sub(n(live.window_s)).max(stretch);
+    }
+    let from = first
+        .saturating_sub(n(crate::beats::ONSET_LEAD_S))
+        .max(stretch);
+    let log = stream::analyze_span(feed, (from, to), sample_rate, &at_rate)?;
+    let beating = beating(&log.beats);
+    let (Some(first), Some(last)) = (beating.first(), beating.last()) else {
+        return Ok(None);
+    };
+    let (a, b) = (first.0, last.1);
+    let heard = || crate::session::measure_masked(&log, None, &[], &[], a, b).heard_as_watch();
+    if b - a < SHORT_SPAN_S || !heard() {
+        return Ok(None);
+    }
+    let start = from as f64 / f64::from(log.sample_rate);
+    Ok(Some(OtherRate {
+        bph,
+        from_s: start + a,
+        to_s: start + b,
+    }))
+}
+
+/// Finds in `log`, `feed`'s sound read with `cfg`, each stretch another watch
+/// is heard in at another beat rate ([`find`]), and leaves it out
+/// ([`leave_out`]).
+pub(crate) fn find_and_leave_out(
+    log: &mut BeatLog,
+    cfg: &StreamConfig,
+    feed: Feed,
+) -> Result<(), AudioError> {
+    if log.bph == 0 || log.rate_guessed {
+        return Ok(());
+    }
+    let read = Read {
+        beats: &log.beats,
+        bph: log.bph,
+        lock_rate: crate::analysis::lock_rate_of(log),
+        duration_s: log.duration_s,
+        sample_rate: log.sample_rate,
+    };
+    let others = find(&read, cfg, feed)?;
+    leave_out(log, others);
+    Ok(())
+}
+
+/// Leaves each stretch of `others` out of `log`, and lists it in
+/// [`BeatLog::other_rates`]: its beats were numbered at a rate that isn't
+/// that watch's, so none of them, nor what was read from them, is kept.
+pub(crate) fn leave_out(log: &mut BeatLog, others: Vec<OtherRate>) {
+    log.other_rates = others;
+    if log.other_rates.is_empty() {
+        return;
+    }
+    let spans = spans(&log.other_rates);
+    crate::session::mask_log(log, &spans);
+    let kept = |t: f64| !crate::session::in_mask(&spans, t);
+    log.snippets.retain(|s| kept(s.0));
+    for at in [&mut log.jumps, &mut log.sided, &mut log.by_count] {
+        at.retain(|&t| kept(t));
+    }
+}
+
+/// Those of `rates` a reading from `from_s` to `to_s` holds sound of
+/// outside the stretches `masked`, which it leaves out and names.
+pub(crate) fn within(
+    rates: &[OtherRate],
+    masked: &[(f64, f64)],
+    (from_s, to_s): (f64, f64),
+) -> Vec<OtherRate> {
+    let masked = crate::session::with_holes(masked, &[]);
+    let holds = |o: &OtherRate| {
+        let (a, b) = (o.from_s.max(from_s), o.to_s.min(to_s));
+        b - a > crate::session::masked_within(&masked, a, b).max(0.0) && a < b
+    };
+    rates.iter().copied().filter(holds).collect()
+}
+
+/// Where each of `rates` starts and ends.
+pub fn spans(rates: &[OtherRate]) -> Vec<(f64, f64)> {
+    rates.iter().map(|o| (o.from_s, o.to_s)).collect()
+}
+
+#[cfg(test)]
+#[path = "other_rate_tests.rs"]
+mod tests;

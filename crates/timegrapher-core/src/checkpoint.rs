@@ -152,6 +152,7 @@ impl Writer {
             shape: Vec::new(),
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
         };
         Writer {
             dir: w.take.join(DIR),

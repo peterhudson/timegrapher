@@ -138,3 +138,111 @@ fn a_stand_that_never_lets_go_is_waited_for_no_longer_than_the_limit() {
     );
     done.send(()).unwrap();
 }
+
+/// Shane 11's #3655: a stand unplugged part way through a turn and plugged
+/// in again still turns, with nothing in the app driving it. Quitting takes
+/// its torque off.
+#[test]
+fn quitting_lets_go_of_a_stand_nothing_drives() {
+    if !in_its_own_process("quitting_lets_go_of_a_stand_nothing_drives") {
+        return;
+    }
+    let app = slow_stand();
+    bench::sim_left_turning(1);
+    assert!(bench::sim_torque_on(1));
+    quit(app);
+}
+
+/// Until simulated stand 1's torque is off, `app` drawing on.
+fn lets_go(app: &mut TimegrapherApp, case: &str) {
+    let asked = Instant::now();
+    while bench::sim_torque_on(1) {
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "{case}: its motor on"
+        );
+        app.e_stop_follow();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The same stand at Esc (#3655): held means its torque is off, whatever
+/// station's Set Up is open, and one that didn't hear is asked again.
+#[test]
+fn esc_lets_go_of_a_stand_nothing_drives() {
+    if !in_its_own_process("esc_lets_go_of_a_stand_nothing_drives") {
+        return;
+    }
+    let mut app = slow_stand();
+    app.stations.push(crate::settings::Station::named(2));
+    app.stations[1].stand = Some(sim_stand(2));
+    for set_up in [None, Some(0), Some(1)] {
+        if let Some(i) = set_up {
+            // Opened, Set Up lets its own stand go, and moves nothing.
+            bench::sim_left_turning(1);
+            app.open_set_up(&egui::Context::default(), i, true);
+            if i == 0 {
+                lets_go(&mut app, "Set Up opening");
+            }
+        }
+        bench::sim_left_turning(1);
+        assert!(bench::sim_torque_on(1));
+        tests::press_esc(&mut app);
+        lets_go(&mut app, &format!("Set Up on {set_up:?}"));
+        app.stands.setup = None;
+    }
+    // Set Up closed, it is read back; the last read failed.
+    let read = |app: &TimegrapherApp| {
+        matches!(
+            app.e_stop.as_ref().unwrap().rows[0].read,
+            Some(Read::Done(_))
+        )
+    };
+    app.e_stop_follow();
+    while !read(&app) {
+        app.e_stop_follow();
+    }
+    app.e_stop.as_mut().unwrap().rows[0].read = Some(Read::Done(Err("no answer".into())));
+    app.e_stop.as_mut().unwrap().listed = None;
+    bench::sim_left_turning(1);
+    app.e_stop_follow();
+    lets_go(&mut app, "not heard");
+}
+
+/// Set Up lets go of such a stand as it opens it, before anything asks it
+/// to move (#3655).
+#[test]
+fn set_up_opens_a_stand_nothing_drives_let_go() {
+    if !in_its_own_process("set_up_opens_a_stand_nothing_drives_let_go") {
+        return;
+    }
+    let mut app = slow_stand();
+    bench::sim_left_turning(1);
+    app.open_set_up(&egui::Context::default(), 0, true);
+    lets_go(&mut app, "Set Up opened");
+}
+
+/// Knocked past its encoder's seam between two tests (#3659), a stand is
+/// asked about as the next one opens it, before anything tries to turn it.
+#[test]
+fn a_stand_knocked_past_its_seam_is_asked_about_as_it_opens() {
+    if !in_its_own_process("a_stand_knocked_past_its_seam_is_asked_about_as_it_opens") {
+        return;
+    }
+    let servo = |id: u8| {
+        format!(r#"{{"bus_id":{id},"direction":"forward","zero":2048,"limits_deg":[-175,175]}}"#)
+    };
+    let kept = format!(
+        r#"{{"schema":"timegrapher.stands/1","stands":[{{"controller":{{"sim":1}},"rotation":{},"tilt":{}}}]}}"#,
+        servo(2),
+        servo(1)
+    );
+    let folder = std::env::var_os("TIMEGRAPHER_CONFIG_DIR").unwrap();
+    std::fs::write(std::path::Path::new(&folder).join("stands.json"), kept).unwrap();
+    let open = || Turner::open(&sim_stand(1), Arc::default(), Default::default()).unwrap();
+    bench::sim_turn_by_hand(1, 3900);
+    open().confirm();
+    assert!(open().confirmed());
+    bench::sim_turn_by_hand(1, 100);
+    assert!(!open().confirmed());
+}

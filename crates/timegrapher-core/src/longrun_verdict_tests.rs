@@ -48,6 +48,7 @@ fn take() -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: TAKE_S,
         bph: 18_000,
