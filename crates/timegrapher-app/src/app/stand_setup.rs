@@ -221,6 +221,9 @@ pub(crate) struct StandSetup {
     /// Set by the thread once core's Set Up has changed the stand's
     /// set-up ([`SetUp::changed`]); the thread lets go of it as it ends.
     pub(super) changed: Arc<AtomicBool>,
+    /// Set by the thread once core's Set Up has sent a servo a move
+    /// ([`SetUp::moved`]).
+    pub(super) moved: Arc<AtomicBool>,
 }
 
 const CLOSE_HINT: &str = "Stop setting up this stand. What it has kept stays kept.";
@@ -232,7 +235,7 @@ fn run(
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
     (stop, e_stop): (Arc<AtomicBool>, Arc<AtomicBool>),
-    changed: Arc<AtomicBool>,
+    (changed, moved): (Arc<AtomicBool>, Arc<AtomicBool>),
     ctx: egui::Context,
 ) {
     let mut s = match SetUp::open(&id, e_stop) {
@@ -281,6 +284,7 @@ fn run(
         };
         at = s.angles();
         changed.store(s.changed(), Ordering::Relaxed);
+        moved.store(s.moved(), Ordering::Relaxed);
         if answers.send(answer).is_err()
             || answers.send(Answer::At(at)).is_err()
             || answers.send(Answer::Taught(s.taught())).is_err()
@@ -308,10 +312,10 @@ impl StandSetup {
         ));
         let stops = (Arc::clone(&sheet.stop), Arc::clone(&sheet.e_stopped));
         let ctx = ctx.clone();
-        let changed = Arc::clone(&sheet.changed);
+        let did = (Arc::clone(&sheet.changed), Arc::clone(&sheet.moved));
         std::thread::Builder::new()
             .name("stand set up".into())
-            .spawn(move || run(id, name, asked, answered, stops, changed, ctx))
+            .spawn(move || run(id, name, asked, answered, stops, did, ctx))
             .ok();
         sheet
     }
@@ -356,6 +360,7 @@ impl StandSetup {
             rematch: false,
             taught: Vec::new(),
             changed: Arc::new(AtomicBool::new(false)),
+            moved: Arc::default(),
         };
         (sheet, asked, answered)
     }
@@ -792,6 +797,8 @@ impl TimegrapherApp {
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
             let mut s = StandSetup::opening(&self.station_title(i));
             (s.id, s.rematch) = (Some(id), at_match);
+            // Which Motor moves a servo as soon as Set Up opens.
+            s.moved.store(true, Ordering::Relaxed);
             self.stands.setup = Some(s);
             return;
         }

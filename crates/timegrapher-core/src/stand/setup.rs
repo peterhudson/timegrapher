@@ -345,6 +345,13 @@ impl SetUp {
         self.changed
     }
 
+    /// Whether this Set Up sent a servo any move: Which Motor's, a jog,
+    /// Match's or Try It's. One that sent none left the watch where it was
+    /// (Hugh 211 on #3625).
+    pub fn moved(&mut self) -> bool {
+        self.bench.controller().moved()
+    }
+
     /// Both servos' counts from their zeros now, rotation then tilt, each
     /// from one reading ([`ServoSettings::counts_from_zero`]): refused before
     /// Match.

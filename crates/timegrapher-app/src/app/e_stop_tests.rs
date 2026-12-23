@@ -20,7 +20,7 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 thread_local! {
     /// The test's stands aren't plugged in.
-    pub(super) static UNPLUGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(in crate::app) static UNPLUGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A stand in a test: its first turn runs until `stop` is set, as a long
