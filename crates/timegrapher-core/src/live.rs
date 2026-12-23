@@ -478,6 +478,10 @@ pub struct LiveAnalyzer {
     /// Changes whenever `beats` do, to a number no beats of any analyzer
     /// had before ([`LiveAnalyzer::beats_gen`]).
     beats_gen: u64,
+    /// The places the latest lock's beats fall at, counted as they settle
+    /// ([`Self::count_places`]); started again where beats already counted
+    /// change or go.
+    places: crate::measure::skipped_places::RunningPlaces,
     /// Times of the settled beats whose sound clipped, oldest first.
     clipped: Vec<f64>,
     amp: Vec<AmplitudeWindow>,
@@ -636,6 +640,7 @@ impl LiveAnalyzer {
             locks: Default::default(),
             beats: Vec::new(),
             beats_gen: fresh_gen(),
+            places: Default::default(),
             clipped: Vec::new(),
             amp: Vec::new(),
             next_amp_s: None,
@@ -869,6 +874,7 @@ impl LiveAnalyzer {
         self.guessed_heard = false;
         self.forget_locks();
         self.beats.clear();
+        self.places = Default::default();
         self.by_timing.clear();
         self.taken_late.clear();
         self.beats_gen = fresh_gen();
@@ -997,6 +1003,19 @@ impl LiveAnalyzer {
         }
     }
 
+    /// Every beat from `t` on, and every one to come, numbered one further.
+    fn number_one_further_from(&mut self, t: f64) {
+        let from = self.beats.iter().find(|b| b.time >= t).map(|b| b.index);
+        for b in self.beats.iter_mut().filter(|b| b.time >= t) {
+            b.index += 1;
+        }
+        self.beats_gen = fresh_gen();
+        self.places = Default::default();
+        if let Some(from) = from {
+            self.numbering.one_further_from(from);
+        }
+    }
+
     /// Once the beats after a jump have been compared with those before
     /// ([`beats::SideCheck::settle`]) and they match the other way round,
     /// number every beat from the jump on one further, which swaps the
@@ -1006,14 +1025,7 @@ impl LiveAnalyzer {
         let Some((t, beats::SideCall::Swapped)) = self.sides.settle() else {
             return;
         };
-        let from = self.beats.iter().find(|b| b.time >= t).map(|b| b.index);
-        for b in self.beats.iter_mut().filter(|b| b.time >= t) {
-            b.index += 1;
-        }
-        self.beats_gen = fresh_gen();
-        if let Some(from) = from {
-            self.numbering.one_further_from(from);
-        }
+        self.number_one_further_from(t);
         for s in self.snippets.iter_mut().filter(|s| s.0 >= t) {
             s.1 = !s.1;
         }
@@ -1860,12 +1872,14 @@ impl LiveAnalyzer {
         }
         if self.beats.len() > self.cfg.max_beats {
             let cut = self.beats.len() - self.cfg.max_beats;
+            self.places.drop_first(&self.beats, cut);
             self.beats.drain(..cut);
             self.beats_gen = fresh_gen();
             let first = self.beats[0].time;
             let gone = self.clipped.partition_point(|&t| t < first);
             self.clipped.drain(..gone);
         }
+        self.count_places();
     }
 
     /// Amplitude on a grid of windows that have settled by `to`. `env`
