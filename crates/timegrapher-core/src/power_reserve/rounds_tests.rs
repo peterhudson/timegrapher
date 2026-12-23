@@ -441,6 +441,44 @@ fn an_hour_is_never_read_for_longer_than_it_lasts() {
     assert_eq!((h.read_s, h.read_share()), (90.0, Some(1.0)));
 }
 
+/// A round's visits, each too short for its own ±, read the same from the
+/// sound near the round as from the whole run's: the first round, which
+/// borrows from the sound after it, and the last, from before.
+#[test]
+fn a_round_reads_as_it_does_in_the_whole_run() {
+    // Rounds of 2 min measured, under the 5 min a rate's noise takes.
+    let run = made(Make {
+        list: &["DU", "CL"],
+        end_s: H,
+        ..default_run()
+    });
+    let sound = run.sound();
+    let masked = left_out(run.cycle.visits(), run.end_s);
+    let stops = measured(run.cycle.visits(), run.end_s);
+    let closed = run.cycle.rounds(&[]).unwrap().closed();
+    for round in [&closed[0], closed.last().unwrap()] {
+        let read = round_read(&sound, &masked, &stops, round);
+        for (s, r) in round.iter().zip(read) {
+            let span = (s.from_s, s.to_s);
+            let m = session::measure_reading(&run.log, None, &[], &masked, span, &stops);
+            assert_eq!((r.rate, r.amplitude), (m.rate_s_per_day, m.amplitude_deg));
+            let (near, whole) = (r.ses, FigureSes::of(&m));
+            assert!(whole.rate.is_some() && whole.amplitude.is_some());
+            assert_eq!(near.rate, whole.rate, "{} at {span:?}", s.position);
+            assert_eq!(
+                near.amplitude, whole.amplitude,
+                "{} at {span:?}",
+                s.position
+            );
+            assert_eq!(
+                near.beat_error, whole.beat_error,
+                "{} at {span:?}",
+                s.position
+            );
+        }
+    }
+}
+
 /// Acceptance 12: the ± holds the true mean at ±1.96 SE in 90% to 99% of
 /// hours, on 200 seeds of noise independent from window to window: 1.5°
 /// on each amplitude window, 2 s/d on each 10 s of rate and 0.05 ms on
