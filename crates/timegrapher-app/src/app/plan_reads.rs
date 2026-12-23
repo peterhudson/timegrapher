@@ -101,7 +101,8 @@ impl TimegrapherApp {
         });
         let log = || steady::log_of_at(live, Some(bph));
         let had = l.kept.visits().len();
-        // Read again too when a visit kept is one no more.
+        // Read again too when a visit kept is one no more, as when Set Up
+        // changed the stand in it (Norm 263 on #3600).
         if l.kept.read(&spans, final_s, from, log) > 0 || l.kept.visits().len() < had {
             l.reads = (l.kept.visits().iter())
                 .filter_map(|(s, (amplitude_deg, rate_s_per_day))| {
