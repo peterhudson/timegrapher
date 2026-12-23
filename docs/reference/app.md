@@ -2478,8 +2478,10 @@ the strip runs down):
   time ("10 s", "8 to 10 s" where they differ, "—" where the take didn't
   keep it), so nothing there changes what the test measured (#2263); on
   any other opened take the field starts at the settling that take was
-  read with. A change painted with the Position Brush starts at the fade. The plot behind the beats takes the same at a sixth of
-  the strength.
+  read with, counted, as a new one is, from where the stand's masked turn
+  ended (#3750). A change painted with the Position Brush starts at the
+  fade. The plot behind the beats takes the same at a sixth of the
+  strength.
 - Masked stretches are grey hatching over it, named "Masked", or
   "Position not known" over what was heard before the stand's position
   was known, for as long as the take is on the Bench it was heard on.

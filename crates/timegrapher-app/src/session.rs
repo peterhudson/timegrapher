@@ -191,6 +191,9 @@ pub struct Session {
     /// Settle is set on it: the middle one of its lengths, as one can be
     /// cut short by the next move.
     opened_settle_s: Option<f64>,
+    /// What an opened take had masked: a settling that began with one, the
+    /// stand's turn, is counted from its end ([`settled_after`]).
+    turns: Vec<(f64, f64)>,
     events: Vec<Event>,
     /// The positions and settling as recorded, kept under what the
     /// Position Brush painted over them: `None` while nothing painted
@@ -234,6 +237,7 @@ impl Session {
         self.settle_pending = false;
         self.settle_to = None;
         self.opened_settle_s = None;
+        self.turns.clear();
         self.events.clear();
         self.recorded = None;
         self.joins.clear();
@@ -537,14 +541,15 @@ impl Session {
     pub fn resettle(&mut self, s: f64) {
         self.set_settle_s(s);
         self.opened_settle_s = None;
+        let turns = &self.turns;
         let under_way = self.settle_to.is_some();
         let tests = self.tests.clone();
         match self.recorded.as_mut() {
             Some(r) => {
-                redraw_settles(r, s, &tests);
+                redraw_settles(r, s, &tests, turns);
                 self.compose();
             }
-            None => redraw_settles(&mut self.events, s, &tests),
+            None => redraw_settles(&mut self.events, s, &tests, turns),
         }
         // A settling under way ends where its band now does.
         if under_way {
@@ -931,7 +936,16 @@ impl Session {
         for &(from_s, to_s) in settles {
             self.events.push(Event::Settle { from_s, to_s });
         }
-        let mut lengths: Vec<f64> = settles.iter().map(|s| s.1 - s.0).collect();
+        self.load_turns(&[]);
+    }
+
+    /// What the take loaded had `masked`, the stand's turns with it: the
+    /// watch settled from where each ends, not from where it began.
+    pub fn load_turns(&mut self, masked: &[(f64, f64)]) {
+        self.turns = masked.to_vec();
+        let mut lengths: Vec<f64> = (self.settles().iter())
+            .map(|&(from, to)| to - settled_after(from, to, masked))
+            .collect();
         lengths.sort_by(f64::total_cmp);
         self.opened_settle_s = lengths.get(lengths.len() / 2).copied();
     }
@@ -1615,12 +1629,22 @@ fn record_settle(events: &mut Vec<Event>, t: f64, len: f64) {
     });
 }
 
-/// Every settling in `events` redrawn `s` long, each still ending by the
+/// Where the watch began to settle in a settling from `from` to `to`: the
+/// end of the stretch in `turns` that covers its start, the stand still
+/// turning until then (#3750), else its start.
+fn settled_after(from: f64, to: f64, turns: &[(f64, f64)]) -> f64 {
+    (turns.iter())
+        .find(|t| (t.0 <= from || same_time(t.0, from)) && t.1 > from && t.1 <= to)
+        .map_or(from, |t| t.1)
+}
+
+/// Every settling in `events` redrawn `s` long from where the watch began
+/// to settle ([`settled_after`] its `turns`), each still ending by the
 /// next change of position. One running right up to the next settling
 /// (a stand's turn in a take kept before #3265, settled again from its
 /// arrival, #3237) keeps its end: redrawn shorter, it would leave the
 /// turn read.
-fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)]) {
+fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)], turns: &[(f64, f64)]) {
     let changes: Vec<f64> = changes_in(events).iter().map(|c| c.0).collect();
     let starts: Vec<f64> = settles_in(events).iter().map(|x| x.0).collect();
     let in_test = |t: f64| tests.iter().any(|&(a, b)| t >= a && t < b);
@@ -1637,7 +1661,7 @@ fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)]) {
                 .copied()
                 .find(|&c| c > *from_s + 1e-9)
                 .unwrap_or(f64::INFINITY);
-            *to_s = (*from_s + s).min(next);
+            *to_s = (settled_after(*from_s, *to_s, turns) + s).min(next);
         }
     }
 }
