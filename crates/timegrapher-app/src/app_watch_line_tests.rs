@@ -1755,14 +1755,14 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
     };
     assert_eq!(e.take_dir(&take), dir);
     let ctx = egui::Context::default();
-    assert_eq!(app.take_writing(), Some(dir.clone()));
+    assert_eq!(app.takes_writing(), [watches::Recording::on_show(&dir)]);
     app.want_take_readings(&e, &ctx);
     assert_eq!(app.watches_view.take_readings.of(&dir), None);
 
     app.stop();
     assert!(app.bench.session.paused());
     assert_eq!(app.take_held(), Some(dir.clone()));
-    assert_eq!(app.take_writing(), None);
+    assert!(app.takes_writing().is_empty());
     app.want_take_readings(&e, &ctx);
     assert!(app.watches_view.take_readings.of(&dir).is_some());
     app.bench.session.discard_recording();

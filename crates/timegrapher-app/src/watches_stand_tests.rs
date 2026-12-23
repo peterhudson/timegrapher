@@ -49,7 +49,7 @@ fn cx(readings: &TakeReadings) -> TakesContext<'_> {
         picked: None,
         on_show: None,
         held: None,
-        writing: None,
+        writing: &[],
         readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],

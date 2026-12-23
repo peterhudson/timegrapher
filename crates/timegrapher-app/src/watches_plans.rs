@@ -31,9 +31,10 @@ fn holds(e: &WatchEntry, g: &PlanGroup, dir: Option<&Path>) -> bool {
 /// must never be hidden.
 pub fn kept_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
     cx.plans_running.iter().any(|id| id == g.run(e).id())
-        || [cx.writing, cx.on_show, cx.held]
-            .into_iter()
-            .any(|d| holds(e, g, d))
+        || (cx.writing.iter().map(|r| r.take.as_path()))
+            .chain(cx.on_show)
+            .chain(cx.held)
+            .any(|d| holds(e, g, Some(d)))
 }
 
 /// Whether `g`'s takes show under its row: opened by a click, kept open
@@ -63,7 +64,7 @@ pub fn plan_cells(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> [String; 
         dash(),
         dash(),
         // A dim "—" while a step records, as its take's own row (Hugh 166).
-        if holds(e, g, cx.writing) {
+        if (cx.writing.iter()).any(|r| holds(e, g, Some(&r.take))) {
             dash()
         } else {
             size_text(bytes)
