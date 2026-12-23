@@ -744,13 +744,16 @@ impl TimegrapherApp {
         #[cfg(test)]
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
             let mut s = StandSetup::opening(&self.station_title(i));
+            self.stand_motion(&id).set_up_opens(&s.moved);
             (s.id, s.rematch) = (Some(id), at_match);
             // Which Motor moves a servo as soon as Set Up opens.
             s.moved.store(true, Ordering::Relaxed);
             self.stands.setup = Some(s);
             return;
         }
+        let motion = self.stand_motion(&id);
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
+        motion.set_up_opens(&s.moved);
         s.mark = Some(self.station_mark(i));
         s.rematch = at_match;
         self.stands.set_ups.retain(|f| f.strong_count() > 0);
@@ -784,8 +787,9 @@ impl TimegrapherApp {
             .map(|s| s.name.clone())
     }
 
-    /// Stand `id` is set up now: its row says so without another look.
-    fn stand_set_up(&mut self, id: &StandId) {
+    /// Stand `id` is set up now, or no longer: its row says so without
+    /// another look.
+    fn stand_set_up(&mut self, id: &StandId, set_up: bool) {
         let found = self
             .stands
             .found
@@ -793,7 +797,7 @@ impl TimegrapherApp {
             .flat_map(|f| f.stands.iter_mut());
         let listed = self.stands.connected.iter_mut().flatten();
         for f in found.chain(listed).filter(|f| f.id == *id) {
-            f.set_up = true;
+            f.set_up = set_up;
         }
         // What an earlier Finish left out is said no longer.
         self.stands.missed.remove(id);
@@ -854,16 +858,23 @@ impl TimegrapherApp {
         // station card says the stand is set up (#3310).
         let finished = s.finished.take().zip(s.id.clone());
         close |= finished.is_some();
+        // Closed with its motors answered otherwise than before, the stand
+        // isn't set up, though it was (#3657).
+        let left =
+            (s.id.clone()).filter(|id| close && finished.is_none() && stand_turn::unready(id));
         if close {
             s.let_go();
             self.stands.setup = None;
         }
         if let Some((missed, id)) = finished {
-            self.stand_set_up(&id);
+            self.stand_set_up(&id, true);
             self.card_at_set_up_end(&id);
             if !missed.is_empty() {
                 self.stands.missed.insert(id, missed);
             }
+        }
+        if let Some(id) = left {
+            self.stand_set_up(&id, false);
         }
     }
 }

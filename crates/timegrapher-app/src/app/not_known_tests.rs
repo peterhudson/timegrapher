@@ -9,12 +9,13 @@ use crate::app::stand_turn::tests::{
 };
 use timegrapher_core::capture::{Block, Event};
 use timegrapher_core::session::Position as CorePosition;
+use timegrapher_core::stand::pairing;
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// A bench listening from its start, through the app's own opening, and
 /// what its input hears next.
-struct Heard {
-    app: TimegrapherApp,
+pub(in crate::app) struct Heard {
+    pub(in crate::app) app: TimegrapherApp,
     input: std::sync::mpsc::Sender<Event>,
     dir: std::path::PathBuf,
     blocks: u64,
@@ -28,7 +29,7 @@ impl Drop for Heard {
 }
 
 impl Heard {
-    fn from(mut app: TimegrapherApp, tag: &str) -> Heard {
+    pub(in crate::app) fn from(mut app: TimegrapherApp, tag: &str) -> Heard {
         let dir = std::env::temp_dir().join(format!("otg-not-known-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         HOLD_OPEN.with(|h| h.set(true));
@@ -46,7 +47,7 @@ impl Heard {
     }
 
     /// `seconds` of a watch ticking, and a frame after.
-    fn hears(&mut self, seconds: f64) {
+    pub(in crate::app) fn hears(&mut self, seconds: f64) {
         self.sent(seconds);
         while self.app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
         // The figures are read in the background, which sound sent faster
@@ -74,19 +75,30 @@ impl Heard {
         }
     }
 
-    fn now(&self) -> f64 {
+    pub(in crate::app) fn now(&self) -> f64 {
         self.app.heard_now().unwrap()
     }
 
     /// The pick's turn arrives.
-    fn arrives(&mut self) {
+    pub(in crate::app) fn arrives(&mut self) {
         let now = self.app.heard_now();
         follow_until_let_go(&mut self.app, now);
         self.app.follow_not_known();
     }
 
+    /// What a crash now would leave of the take.
+    pub(in crate::app) fn cut_off(&self, to: &str) -> std::path::PathBuf {
+        let recorder = self.app.bench.session.recorder.as_ref().unwrap();
+        let to = self.dir.join(to);
+        std::fs::create_dir_all(&to).unwrap();
+        for f in std::fs::read_dir(recorder.dir()).unwrap().flatten() {
+            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+        }
+        to
+    }
+
     /// The take saved now, and its session file.
-    fn saved(&mut self, to: &str) -> (std::path::PathBuf, Manifest) {
+    pub(in crate::app) fn saved(&mut self, to: &str) -> (std::path::PathBuf, Manifest) {
         self.app.save_into(&self.dir.join(to));
         self.app.wait_for_save();
         let at = self.app.bench.session.saved_to().expect("saved").to_owned();
@@ -96,7 +108,7 @@ impl Heard {
 }
 
 /// The texts one frame of the Current Position card draws.
-fn card_texts(app: &mut TimegrapherApp) -> Vec<String> {
+pub(in crate::app) fn card_texts(app: &mut TimegrapherApp) -> Vec<String> {
     let ctx = crate::app::tests::themed();
     let mut texts = Vec::new();
     for compact in [false, true] {
@@ -115,7 +127,7 @@ fn card_texts(app: &mut TimegrapherApp) -> Vec<String> {
     texts
 }
 
-fn names_any(texts: &[String]) -> bool {
+pub(in crate::app) fn names_any(texts: &[String]) -> bool {
     Position::TEN.iter().any(|p| {
         texts
             .iter()
@@ -123,7 +135,7 @@ fn names_any(texts: &[String]) -> bool {
     })
 }
 
-fn waits(app: &TimegrapherApp) -> Option<String> {
+pub(in crate::app) fn waits(app: &TimegrapherApp) -> Option<String> {
     app.cards_state(app.card_reading()).2.map(|w| w.0)
 }
 
@@ -236,7 +248,7 @@ fn the_position_kept_from_before_is_named_nowhere() {
 }
 
 /// The take at `at` opened in an app of its own.
-fn opened(at: &std::path::Path) -> TimegrapherApp {
+pub(in crate::app) fn opened(at: &std::path::Path) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.start_batch(at);
     let began = std::time::Instant::now();
@@ -257,18 +269,7 @@ fn a_take_cut_off_before_any_pick_opens_in_no_position() {
     open_fakes(&log);
     let mut b = Heard::from(idle(), "cut-off");
     b.hears(32.0);
-    let copied = |b: &Heard, to: &str| {
-        let (from, to) = (
-            b.app.bench.session.recorder.as_ref().unwrap().dir(),
-            b.dir.join(to),
-        );
-        std::fs::create_dir_all(&to).unwrap();
-        for f in std::fs::read_dir(from).unwrap().flatten() {
-            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
-        }
-        to
-    };
-    let left = copied(&b, "left");
+    let left = b.cut_off("left");
     assert!(!left.join("session.toml").exists());
     let mut again = opened(&left);
     let end = again.heard_now().unwrap();
@@ -293,7 +294,7 @@ fn a_take_cut_off_before_any_pick_opens_in_no_position() {
     b.app.pick_position(Position::CrownDown);
     b.arrives();
     b.hears(30.0);
-    let picked = opened(&copied(&b, "picked"));
+    let picked = opened(&b.cut_off("picked"));
     assert_eq!(picked.shown_position(), Position::CrownDown);
     assert!(picked.bench.take.masked.is_empty());
 }
@@ -682,4 +683,91 @@ fn what_comes_in_as_a_failed_turn_stops_the_take_is_masked() {
     let end = b.now();
     assert!(end > click + 0.5, "{click} to {end}");
     assert_eq!(b.app.bench.take.masked, [(click, end)]);
+}
+
+/// Set Up on the bench's station, closed with the stand not set up: it
+/// sent the stand a move, or was only looked into.
+fn set_up_left(app: &mut TimegrapherApp, moved: bool) {
+    let ctx = egui::Context::default();
+    app.open_set_up(&ctx, 0, false);
+    let s = app.stands.setup.take().unwrap();
+    // Its thread tells of the last move once Set Up has closed.
+    UNREADY.with(|u| u.set(true));
+    s.moved.store(moved, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Hugh 211 on #3657: Set Up moved the stand and closed with it not set
+/// up. The card names no position, and a Listen is masked, until a pick
+/// says where the watch is; the stand turns to none.
+#[test]
+fn a_stand_set_up_left_moved_and_not_set_up_is_not_known_until_a_pick() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut app = idle();
+    app.stands.lister = |ids| {
+        (ids.iter().map(crate::app::card_turn::tests::found))
+            .map(|s| pairing::FoundStand { set_up: false, ..s })
+            .collect()
+    };
+    app.list_stands();
+    app.bench.take.position = Position::CrownUp;
+    set_up_left(&mut app, true);
+    app.follow_not_known();
+    assert!(!names_any(&card_texts(&mut app)));
+    let pane = pane_texts(&mut app, &crate::app::tests::themed());
+    assert!(pane.iter().any(|t| t == words::PICKER), "{pane:?}");
+    assert!(
+        pane.iter().any(|t| t == "Not known until Set Up"),
+        "{pane:?}"
+    );
+    app.bench.test.reserve_positions = RunDownPositions::Current;
+    let start = app.not_known_start(Some(NewTake::PowerReserve));
+    let by_hand =
+        "The watch's position isn't known. Pick where it is on the Current Position card.";
+    assert_eq!(start.as_deref(), Some(by_hand));
+
+    // A look into Set Up again moves nothing, and tells nothing.
+    set_up_left(&mut app, false);
+    let mut b = Heard::from(app, "set-up-left");
+    b.hears(40.0);
+    assert_eq!(waits(&b.app).as_deref(), Some("Position Not Known"));
+    assert_eq!(b.app.masked_drawn(), [(0.0, b.now())]);
+
+    b.app.pick_position(Position::CrownLeft);
+    b.app.follow_not_known();
+    let known = b.now();
+    b.hears(40.0);
+    assert!(card_texts(&mut b.app).iter().any(|t| t == "Crown Left"));
+    assert_eq!(b.app.bench.take.masked, [(0.0, known)]);
+    assert_eq!(waits(&b.app), None);
+    assert!(log.lock().unwrap().is_empty(), "nothing turned");
+    UNREADY.with(|u| u.set(false));
+}
+
+/// Only looked into, or finished, Set Up leaves the card its position; and
+/// a stand set up since is back to the rule for one that turns (#3657).
+#[test]
+fn set_up_that_moved_nothing_leaves_the_card_its_position() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut app = idle();
+    app.list_stands();
+    app.bench.take.position = Position::CrownUp;
+    set_up_left(&mut app, false);
+    app.follow_not_known();
+    assert!(!app.position_not_known());
+
+    set_up_left(&mut app, true);
+    app.follow_not_known();
+    assert!(app.position_not_known());
+    // Set Up again, to its end, then left only looked into.
+    UNREADY.with(|u| u.set(false));
+    let id = app.station().stand.clone().unwrap();
+    app.card_at_set_up_end(&id);
+    app.follow_not_known();
+    assert!(!app.position_not_known());
+    set_up_left(&mut app, false);
+    app.follow_not_known();
+    assert!(!app.position_not_known());
+    UNREADY.with(|u| u.set(false));
 }

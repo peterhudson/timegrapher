@@ -1497,6 +1497,26 @@ fn a_visit_holds_only_with_both_servos_in_place_at_both_ends() {
     }
 }
 
+/// #3658: a stand left holding a position is there still with both servos
+/// within `REST_DEG` of its angles, whichever way they are off, and not
+/// beyond, nor with one outside its limits, where it has no pose.
+#[test]
+fn a_stand_rests_where_it_was_turned_until_a_servo_is_knocked() {
+    for id in [TILT, ROTATION] {
+        for sign in [1, -1] {
+            let (mut t, w, _) = wide();
+            t.turn_to(Position::H3).unwrap();
+            let planned = placed_pose(&t.stand, &Position::H3.into()).unwrap();
+            assert!(rests_at(Some(t.pose().unwrap()), planned));
+            knock(&w, id, 20 * sign);
+            assert!(rests_at(Some(t.pose().unwrap()), planned));
+            knock(&w, id, 9 * sign);
+            assert!(!rests_at(Some(t.pose().unwrap()), planned), "{id} {sign}");
+            assert!(!rests_at(None, planned));
+        }
+    }
+}
+
 /// The owner's pick on #3415: an unattended run carries on after one
 /// slip, its next turn made with nobody asked. A second before a visit
 /// has held stops it; one after a visit held is a single slip again.

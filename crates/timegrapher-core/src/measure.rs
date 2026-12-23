@@ -465,8 +465,8 @@ impl Wait {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
-            Wait::PositionNotKnown => "Figures start once the stand has turned the watch to a \
-                                       position. Pick one on the Current Position card."
+            Wait::PositionNotKnown => "Figures start once the watch's position is known. Pick \
+                                       one on the Current Position card."
                 .into(),
             Wait::TickAndTock => "Beat error needs the Tick and the Tock told apart: reading \
                                   starts once they are."
@@ -2074,8 +2074,8 @@ mod tests {
             says(Wait::PositionNotKnown),
             pair(
                 "Position Not Known",
-                "Figures start once the stand has turned the watch to a position. Pick one on \
-                 the Current Position card."
+                "Figures start once the watch's position is known. Pick one on the Current \
+                 Position card."
             )
         );
         assert_eq!(

@@ -100,6 +100,10 @@ pub(crate) fn forget(id: &StandId) {
     confirmed_stands().retain(|c| c != id);
 }
 
+/// How often the app reads that a stand still rests where it was turned,
+/// while its bench listens ([`Turner::still_at`], #3658).
+pub const REST_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How far a servo may move while a reading is taken before the reading
 /// is flagged, degrees: #3030's "if either moved more than 1°".
 pub(crate) const READBACK_DEG: f64 = 1.0;
@@ -547,6 +551,17 @@ impl Turner {
         placed_pose(&stand, stop)
     }
 
+    /// Whether stand `id`, held open by no one, still holds the watch at
+    /// `stop`: both servos read now, each within [`REST_DEG`] of the angles
+    /// that hold it there, as a cycled run's visit is read (#3658). Opens
+    /// its controller and closes it; moves nothing. Refused when the stand
+    /// can't be read, or its set-up has no angles for `stop`.
+    pub fn still_at(id: &StandId, stop: &Stop) -> Result<bool, String> {
+        let read = super::bench::details(id)?;
+        let planned = Turner::pose_at(id, stop).ok_or(NOT_SET_UP)?;
+        Ok(rests_at(read.pose(), planned))
+    }
+
     /// Whether stand `id` can't turn the watch in a test, as Set Up isn't
     /// done, read from the stands' settings without opening its controller,
     /// by the check [`Turner::open`] makes. Start Plan is greyed by it
@@ -930,6 +945,15 @@ fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
     Some(Pose {
         tilt_deg: stand.axis(Role::Tilt).limits().place(a.tilt_deg)?,
         rotation_deg: stand.axis(Role::Rotation).limits().place(a.rotation_deg)?,
+    })
+}
+
+/// Whether a stand whose servos read `at` (`None`: one is outside its
+/// limits) rests where `planned` has it, each within [`REST_DEG`].
+fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
+    at.is_some_and(|at| {
+        (at.tilt_deg - planned.tilt_deg).abs() <= REST_DEG
+            && (at.rotation_deg - planned.rotation_deg).abs() <= REST_DEG
     })
 }
 

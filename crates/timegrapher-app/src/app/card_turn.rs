@@ -225,7 +225,9 @@ impl TimegrapherApp {
             true => words::CARD_NOT_SET_UP,
             false => return true,
         };
-        self.stand_motion(id).set_lost(true);
+        let motion = self.stand_motion(id);
+        motion.set_lost(true);
+        motion.placed_by_hand();
         self.said_by_hand();
         self.info_msg(why.into());
         false

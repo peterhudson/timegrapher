@@ -25,7 +25,7 @@ pub(in crate::app) fn paired(mut app: TimegrapherApp) -> TimegrapherApp {
 }
 
 /// Stand `id` as the ports list it, set up.
-fn found(id: &StandId) -> pairing::FoundStand {
+pub(in crate::app) fn found(id: &StandId) -> pairing::FoundStand {
     pairing::FoundStand {
         id: id.clone(),
         name: "Stand A".into(),
