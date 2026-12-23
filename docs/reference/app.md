@@ -185,7 +185,8 @@ stand's arrival, so nothing heard while it turns counts for either
 position (#3265). Where listening runs behind the microphone, a turn
 ends for the app, here and in every test, only once the sound up to the
 stand's arrival is taken in, so none from before it is filed under the
-new position (#3709). A turn the stand can't make says why on the status bar and
+new position (#3709), and the card and the Stand pane say **Arrived,
+catching up** meanwhile. A turn the stand can't make says why on the status bar and
 stops listening, and the take keeps no visit to the position picked
 (#3515). While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
@@ -275,8 +276,9 @@ nothing reads it. A read that fails says why where the values would be.
 Values read before the stand's last turn are never shown once it is
 still, nor a drawing of another pose: the pane waits for the next
 (#3707). While a test, a run or a plan sets the position, a read more
-than 2° from it (core's `stand::turn::rests_at`) makes it not known until
-the next turn arrives, and the stand is drawn where it reads (#3708).
+than 2° from it (core's `stand::turn::rests_at`) makes it not known, in
+the pane and on the Current Position card, until the next turn arrives,
+and the stand is drawn where it reads (#3708).
 **Copy Details** copies core's `Details::text` (the software line, the
 read as `stand read` prints it, the stand's Set Up settings) for a bug
 report, and reads **Copied** for 1 s.

@@ -577,6 +577,10 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
         b.app.reserve_follow();
         assert_eq!(visits(&b), 1, "arrived at {} s heard", b.app.heard_s());
         assert!(turning(&mut b));
+        assert_eq!(
+            b.app.position_sub_line().as_deref(),
+            Some("Arrived, catching up")
+        );
     }
     for _ in 0..10 {
         b.app.poll_for(std::time::Duration::ZERO);

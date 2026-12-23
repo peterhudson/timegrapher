@@ -958,7 +958,7 @@ impl TimegrapherApp {
                 let to = id.and_then(|id| self.stands.motions.get(id)?.to());
                 match to.filter(|_| self.stand_position_lost(doing)) {
                     Some(to) => turning_to(&to.words_in(self.position_names)),
-                    None => position_card::TURNING_LINE.to_string(),
+                    None => self.turning_line().to_string(),
                 }
             }
             (_, Some(p)) => format!(

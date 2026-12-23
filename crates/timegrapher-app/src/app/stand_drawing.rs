@@ -855,15 +855,14 @@ pub(crate) struct Pose {
     pub tilt_deg: f64,
 }
 
-/// How far a picture may be from the pose it is shown for, degrees: what a
-/// turning stand covers between one picture and the next.
-const NEAR_DEG: f64 = 10.0;
-
 impl Pose {
     /// Whether a picture of `self` can stand for `of`.
     fn near(self, of: Pose) -> bool {
-        (self.rotation_deg - of.rotation_deg).abs() <= NEAR_DEG
-            && (self.tilt_deg - of.tilt_deg).abs() <= NEAR_DEG
+        let core = |p: Pose| timegrapher_core::stand::setup::Pose {
+            tilt_deg: p.tilt_deg,
+            rotation_deg: p.rotation_deg,
+        };
+        timegrapher_core::stand::turn::pictures(core(self), core(of))
     }
 
     /// Where the level-`lv` point `p` (built at 3 Down) lies at this pose.

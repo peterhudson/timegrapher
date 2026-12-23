@@ -797,7 +797,7 @@ impl Motion {
     /// Whether the sound up to the last arrival is still to be taken in:
     /// a listening that runs behind is hearing the position before, so the
     /// turn ends for the app only once that sound is in.
-    fn unheard(&self) -> bool {
+    pub(super) fn unheard(&self) -> bool {
         matches!(*self.sound(), (Some(arrived), Some(to)) if to < arrived)
     }
 

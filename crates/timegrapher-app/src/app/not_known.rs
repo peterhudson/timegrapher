@@ -76,12 +76,23 @@ impl TimegrapherApp {
             && id.is_some_and(|id| self.stands.motions.get(id).is_some_and(|m| m.moving()))
     }
 
-    /// Whether the card names none: its stand's isn't known, the E-STOP
-    /// stopped it part way, or the take opened never was in one
+    /// Whether a test's stand was read away from the position it holds the
+    /// watch in (#3708), which the test's next turn makes good.
+    fn knocked(&self) -> bool {
+        let id = self.station().stand.as_ref();
+        let to = id.and_then(|id| self.stands.motions.get(id)?.last_stop());
+        !self.position_editable()
+            && self.stand_doing() == Some(position_card::StandDoing::NotKnown)
+            && to == Some(self.shown_position().core().into())
+    }
+
+    /// Whether the card names none: its stand's isn't known or was knocked
+    /// from it in a test, the E-STOP stopped it part way, or the take opened never was in one
     /// ([`Self::opened_not_known`]).
     pub(super) fn names_no_position(&self) -> bool {
         self.position_not_known()
             || self.held_part_way()
+            || self.knocked()
             || !self.bench.session.mic() && self.bench.session.unplaced()
     }
 

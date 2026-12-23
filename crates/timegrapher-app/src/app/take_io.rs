@@ -2400,8 +2400,7 @@ impl TimegrapherApp {
                 event => event,
             };
             if let Ok(Event::Audio(b)) = &event {
-                let ago = b.at.elapsed().unwrap_or_default();
-                heard_to = asked.checked_sub(ago).or(heard_to);
+                heard_to = Some(self.sound_came_at(asked, b.at));
             }
             let audio = matches!(event, Ok(Event::Audio(_)));
             taken += usize::from(audio);
@@ -2437,6 +2436,17 @@ impl TimegrapherApp {
             }
         }
         (taken, ended, failure)
+    }
+
+    /// When a block taken now and stamped `at` came from the input. One
+    /// stamped longer before the input opened than its queue holds was
+    /// stamped by another clock, such as one set right since: it came now.
+    fn sound_came_at(&self, now: Instant, at: std::time::SystemTime) -> Instant {
+        let opened = self.bench.recording.opened_at;
+        let queue = Duration::from_secs_f64(capture::QUEUE_SOUND_S);
+        (now.checked_sub(at.elapsed().unwrap_or_default()))
+            .filter(|t| opened.saturating_duration_since(*t) <= queue)
+            .unwrap_or(now)
     }
 
     /// Stop when the input ended and say why it failed, if it did.

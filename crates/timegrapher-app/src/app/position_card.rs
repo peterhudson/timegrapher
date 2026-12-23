@@ -16,7 +16,9 @@ const POSITION_NAME_PT: f32 = 17.0;
 /// Typed angles' name, which runs long (Hugh 180).
 const TYPED_NAME_PT: f32 = 13.0;
 /// The line under the name.
-pub(super) const TURNING_LINE: &str = "Turning";
+const TURNING_LINE: &str = "Turning";
+/// While the sound from before it arrived is still to be taken in.
+const ARRIVED_LINE: &str = "Arrived, catching up";
 pub(super) const HELD_LINE: &str = "Held by the stand";
 /// The E-STOP's button while the stand turns (Hugh 200's card B).
 pub(super) const STOP_BUTTON: &str = "Stop  Esc";
@@ -202,7 +204,7 @@ impl TimegrapherApp {
         if let Some(doing) = doing.filter(|_| !elsewhere) {
             match doing {
                 StandDoing::EStopped => Some(e_stop::HELD_LINE.into()),
-                StandDoing::Turning => Some(TURNING_LINE.into()),
+                StandDoing::Turning => Some(self.turning_line().into()),
                 StandDoing::Held => Some(HELD_LINE.into()),
                 StandDoing::NotKnown | StandDoing::NotConnected => None,
             }
@@ -245,6 +247,16 @@ impl TimegrapherApp {
         } else {
             StandDoing::NotKnown
         })
+    }
+
+    /// The line for [`StandDoing::Turning`]: whether the stand still turns,
+    /// or is there and its turn waits only for the sound up to then.
+    pub(super) fn turning_line(&self) -> &'static str {
+        let id = self.station().stand.as_ref();
+        match id.and_then(|id| self.stands.motions.get(id)) {
+            Some(m) if m.unheard() => ARRIVED_LINE,
+            _ => TURNING_LINE,
+        }
     }
 
     /// The Current Position card, in `ui`'s rect inside its padding: the

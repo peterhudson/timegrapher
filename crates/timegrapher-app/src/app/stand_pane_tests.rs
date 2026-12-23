@@ -2030,6 +2030,8 @@ fn a_stand_knocked_in_a_test_is_not_known() {
         assert_eq!(motion.lost(), !known, "{what}");
         assert_eq!(has(&texts, "Dial Down"), known, "{what}");
         assert_eq!(has(&texts, "Not known"), !known, "{what}");
+        // The card says the same.
+        assert_eq!(app.names_no_position(), !known, "{what}");
         app.bench.test.stand = None;
     }
     DETAILS.with(|d| *d.borrow_mut() = None);
