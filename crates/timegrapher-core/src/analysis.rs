@@ -516,9 +516,9 @@ fn analyze_guessed(audio: &Audio, cfg: &AnalysisConfig, env: &[f32]) -> Analysis
 /// half the watch's rate keeps every other beat at a full share; else the
 /// one whose scatter within 10 s windows (`overall.jitter_us`) is smaller:
 /// about one line through a long take, the drift of its rate, the same at
-/// both, would hide the difference (Norm 263 on #3638). A read at a harmonic of the watch's rate sets beats
-/// on the wrong sound or between beats, or keeps only the cleanest few.
-/// A tie keeps the first.
+/// both, would hide the difference (Norm 263 on #3638). A read at a
+/// harmonic of the watch's rate sets beats on the wrong sound or between
+/// beats, or keeps only the cleanest few. A tie keeps the first.
 pub fn reads_better(again: &Summary, first: &Summary) -> bool {
     if !again.watch_heard {
         return false;

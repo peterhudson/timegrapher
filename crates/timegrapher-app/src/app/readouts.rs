@@ -735,17 +735,23 @@ impl TimegrapherApp {
     /// That the Rate figure `rate` is on the sound card's clock until the
     /// recording's own is read (#1721): only with a figure it is about,
     /// as a wait has none (Walter on #2036, where a cleared take's clock
-    /// line followed New Session).
+    /// line followed New Session), and never once the take is stopped and
+    /// read, as its file's reading waits for nothing (#3640).
     pub(super) fn clock_not_yet(&self, rate: Option<f64>) -> Option<String> {
-        rate.and_then(|_| self.live_usb_not_yet())
+        rate.filter(|_| self.stopped_take().is_none())
+            .and_then(|_| self.live_usb_not_yet())
     }
 
     /// What the recording's own clock, once read live, did to the Rate
-    /// figure `rate` (#2283), or for a take opened, why its USB lines are
-    /// not used, in the words the live Rate says it with (core's
-    /// `UsbClock::not_used_text`, #2298): only with a figure it is about.
+    /// figure `rate` (#2283), or for a take opened, or stopped and read
+    /// (#3640), why its USB lines are not used, in the words the live Rate
+    /// says it with (core's `UsbClock::not_used_text`, #2298): only with a
+    /// figure it is about.
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
         rate.and_then(|_| {
+            if let Some(s) = self.stopped_take() {
+                return s.usb_not_used.as_ref()?.not_used_text();
+            }
             self.live_usb_read_note().or_else(|| {
                 let lines = self.bench.take.take_usb_not_used.as_ref()?;
                 lines.not_used_text()

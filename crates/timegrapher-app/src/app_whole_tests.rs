@@ -941,53 +941,93 @@ fn a_stopped_take_saved_leaves_its_beats_for_its_open() {
     assert_eq!(beat_cache::encode(&log, 0.0), beat_cache::encode(&own, 0.0));
 }
 
-/// From Stop on, the Rate's hover names the clock its figure is on, in
-/// the words the take saved and opened again uses (#3640): the correction
-/// kept for its input, and why its clock log isn't used.
+/// From Stop on, the Rate's hover is the one the take saved and opened
+/// again has (#3640): on the sound card's clock where its log corrects
+/// nothing and its USB lines aren't used, which it says, and on the
+/// correction kept for its input, whose words come
+/// first and name the log, as listening's don't (Vernon 407 on #3670).
 #[test]
 fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
+    use timegrapher_core::audio::Audio;
+    use timegrapher_core::clockstore::{ClockStore, DeviceClock};
     use timegrapher_core::synth::{generate, SynthConfig};
-    let base = std::env::temp_dir().join(format!("tg-stop-hover-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
+    const MARKER: &str = "TG_STOPPED_HOVER_CLOCK";
+    if std::env::var_os(MARKER).is_none() {
+        // The kept clocks are read from the settings folder: one of its
+        // own, in a child test process.
+        let root = std::env::temp_dir().join(format!("tg-stop-hover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = module_path!().split_once("::").unwrap().1;
+        let name = "a_stopped_takes_rate_hover_names_its_clock_as_its_file_does";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{out}\n{err}");
+        assert!(out.contains("1 passed"), "{out}");
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let root = PathBuf::from(std::env::var_os("TIMEGRAPHER_CONFIG_DIR").unwrap());
     let cfg = SynthConfig {
         bph: 28_800,
-        duration_s: 58.0,
+        duration_s: 32.0,
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-    let mut app = stopped_listened(&base, &audio, |app| {
-        app.bench.recording.clock = Some(timegrapher_core::clockstore::DeviceClock {
-            device: "short return".into(),
-            id: None,
-            ppm: -20.0,
-            ppm_sd: None,
-            span_s: 600.0,
-            measured_utc: "2026-10-20T10:00:00Z".into(),
-            source: "measure".into(),
-        });
-    });
-    let said = |app: &TimegrapherApp| {
-        let rate = app
-            .reading()
-            .and_then(|r| r.rate_s_per_day)
-            .expect("a rate");
-        (rate, app.true_clock_words(rate).expect("a clock's words"))
+    let kept = DeviceClock {
+        device: "short return".into(),
+        id: None,
+        ppm: -20.0,
+        ppm_sd: None,
+        span_s: 600.0,
+        measured_utc: "2026-10-20T10:00:00Z".into(),
+        source: "measure".into(),
     };
-    let stopped = said(&app);
-    app.save_into(&base.join("saved"));
-    app.wait_for_save();
-    let saved = said(&app);
-    let kept = app.bench.session.saved_to().expect("saved").to_path_buf();
-    let opened = said(&opened_take(&kept));
-    let _ = std::fs::remove_dir_all(&base);
+    let rate_hover = |app: &mut TimegrapherApp| whole_hovers(app).remove(0);
+    // The hover stopped, saved and opened, the same words each time.
+    let hover = |base: &Path, audio: &Audio, clock: Option<DeviceClock>| {
+        std::fs::create_dir_all(base).unwrap();
+        let mut app = stopped_listened(base, audio, |_| {});
+        app.bench.recording.clock = clock;
+        let stopped = rate_hover(&mut app);
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let saved = rate_hover(&mut app);
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let opened = rate_hover(&mut opened_take(&dir));
+        assert_eq!(stopped, opened, "stopped");
+        assert_eq!(saved, opened, "saved");
+        opened
+    };
+    // The bus's lines from a card 151 ppm fast, past a card's error (#2291).
+    let mut lined = audio.clone();
+    for k in 3..=10 {
+        let f = 1000.0 * f64::from(k) * (1.0 - 151e-6);
+        for (i, v) in lined.samples.iter_mut().enumerate() {
+            *v += (0.001 * (std::f64::consts::TAU * f * i as f64 / 48000.0).sin()) as f32;
+        }
+    }
+    let on_card = hover(&root.join("card"), &lined, None);
     assert!(
-        (stopped.0 - opened.0).abs() < 1e-6,
-        "{stopped:?} {opened:?}"
+        on_card.starts_with("The USB lines read the card 151 ppm off"),
+        "{on_card}"
     );
-    assert_eq!(stopped.1, opened.1, "stopped");
-    assert_eq!(saved.1, opened.1, "saved");
-    assert!(opened.1.contains("not applied"), "{}", opened.1);
+    assert!(
+        on_card.contains("stays on the sound card's clock"),
+        "{on_card}"
+    );
+    let mut store = ClockStore::default();
+    store.set(kept.clone());
+    store.save_to(&root.join("clocks.json")).unwrap();
+    let corrected = hover(&root.join("kept"), &audio, Some(kept));
+    assert!(corrected.starts_with("The rate corrected"), "{corrected}");
+    assert!(corrected.contains("for its breaks"), "{corrected}");
 }
 
 /// A take saved part way while listening, listened on, then stopped:
