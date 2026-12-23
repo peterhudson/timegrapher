@@ -1049,7 +1049,10 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
         assert!(text.contains(want), "{want} in {text}");
     }
     let tilt = b.read(&[TILT], false).unwrap().to_string();
-    assert!(tilt.contains("overload protection off"), "{tilt}");
+    assert!(
+        tilt.contains("overload protection off, then holds at —"),
+        "{tilt}"
+    );
     assert!(writes(&bus).is_empty(), "reading moves nothing");
 }
 
