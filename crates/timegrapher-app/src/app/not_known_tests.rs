@@ -514,6 +514,14 @@ fn stopped_part_way_through_a_turn_no_position_is_named() {
     app.follow_not_known();
     let texts = card_texts(&mut app);
     assert!(!names_any(&texts), "{texts:?}");
+    // In the picker's place is All Clear, so the card says so itself, on a
+    // compact one too, over how it is held where there is room (Hugh 211).
+    let says = |what: &str| texts.iter().filter(|t| *t == what).count();
+    assert_eq!(
+        (says("Not known"), says("Held by E-STOP")),
+        (2, 1),
+        "{texts:?}"
+    );
     assert_eq!(app.known_position_name(), "Not known");
     app.all_clear();
     release.store(true, std::sync::atomic::Ordering::Relaxed);

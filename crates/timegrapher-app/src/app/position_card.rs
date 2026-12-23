@@ -234,7 +234,6 @@ impl TimegrapherApp {
         } else {
             "Current Position"
         };
-        let here = self.shown_position();
         let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
         let settle = settle_hint(self.bench.session.settle_len());
         let side = if compact {
@@ -248,31 +247,33 @@ impl TimegrapherApp {
             egui::pos2(rows.inner.left(), mid - side / 2.0),
             Vec2::splat(side),
         );
-        // Nothing that names a position while nobody knows it (#3449).
+        // Nothing that names a position while nobody knows it (#3449):
+        // the picker says so, or its name's place where the E-STOP's All
+        // Clear has the picker's (Hugh 211).
+        let doing = self.stand_doing();
         let not_known = self.names_no_position();
+        let held = doing == Some(StandDoing::EStopped);
+        let name = match not_known {
+            true => held.then_some(Name::NotKnown),
+            false => Some(Name::Of(self.shown_position(), self.position_names)),
+        };
         if !not_known {
             self.position_picture(ui, pic, &settle);
         }
         if compact {
             compact_caption(ui, rows.title, self.bench.test.position_card_title);
-            if !not_known {
-                self.position_typed_compact(ui, &rows, pic);
+            if let Some(name) = name.filter(|n| !n.pictured()) {
+                paint_name_compact(ui, &rows, pic, name);
             }
         } else {
             self.position_caption(ui, rows.title);
-            if !not_known {
-                paint_position_lines(
-                    ui,
-                    &rows,
-                    pic,
-                    (here, self.position_names),
-                    self.position_sub_line().as_deref(),
-                );
+            if let Some(name) = name {
+                paint_position_lines(ui, &rows, pic, name, self.position_sub_line().as_deref());
             }
         }
         // Held by the E-STOP, All Clear in its place; while the stand
         // turns, the E-STOP itself (#3285, Hugh 200's card B).
-        match self.stand_doing() {
+        match doing {
             Some(StandDoing::EStopped) => self.held_button(ui, rows.controls),
             Some(StandDoing::Turning) => self.stop_button(ui, rows.controls),
             _ => self.position_picker(ui, rows.controls, compact, &settle),
@@ -298,27 +299,6 @@ impl TimegrapherApp {
             } else {
                 format!("{named}: {} {settle}", self.position_lock_words())
             });
-    }
-
-    /// On a compact card, typed angles' name in place of the picture
-    /// `pic`, which they have none of, folding as it needs (Hugh 180).
-    /// Nothing else is drawn beside the picture: the picker names the
-    /// position (Hugh 200 on #3290).
-    fn position_typed_compact(&self, ui: &egui::Ui, rows: &CardRows, pic: egui::Rect) {
-        let here = self.shown_position();
-        if !here.is_typed() {
-            return;
-        }
-        let pal = theme::pal(ui);
-        let painter = ui.painter();
-        let name = painter.layout(
-            here.name_in(self.position_names).to_string(),
-            theme::semibold(TYPED_NAME_PT),
-            pal.text,
-            rows.figure.right() - pic.left(),
-        );
-        let at = egui::pos2(pic.left(), pic.center().y - name.size().y / 2.0);
-        painter.galley(at, name, pal.text);
     }
 
     /// The card's caption in `rect`, with its 6 | 10 switch and help at
@@ -545,7 +525,51 @@ fn paint_cursor(painter: &egui::Painter, r: egui::Rect, c: Cursor, now_s: f64, a
     painter.rect_filled(bar, 1.0, accent);
 }
 
-/// The card's name for `here` in `names`, beside the picture `pic`, and
+/// What the card writes where it names the position.
+#[derive(Clone, Copy)]
+enum Name {
+    /// This position, in these names.
+    Of(Position, super::position::Names),
+    /// None: the E-STOP holds the stand somewhere nobody knows.
+    NotKnown,
+}
+
+impl Name {
+    fn words(&self) -> &str {
+        match self {
+            Name::Of(here, names) => here.name_in(*names),
+            Name::NotKnown => position_not_known::PICKER,
+        }
+    }
+
+    fn typed(&self) -> bool {
+        matches!(self, Name::Of(here, _) if here.is_typed())
+    }
+
+    /// Whether the watch's picture stands beside it: typed angles have
+    /// none, nor has a position nobody knows.
+    fn pictured(&self) -> bool {
+        !self.typed() && !matches!(self, Name::NotKnown)
+    }
+}
+
+/// On a compact card, a `name` with no picture in the picture `pic`'s
+/// place, folding as it needs (Hugh 180). Nothing else is drawn beside a
+/// picture: the picker names the position (Hugh 200 on #3290).
+fn paint_name_compact(ui: &egui::Ui, rows: &CardRows, pic: egui::Rect, name: Name) {
+    let pal = theme::pal(ui);
+    let painter = ui.painter();
+    let name = painter.layout(
+        name.words().to_string(),
+        theme::semibold(TYPED_NAME_PT),
+        pal.text,
+        rows.figure.right() - pic.left(),
+    );
+    let at = egui::pos2(pic.left(), pic.center().y - name.size().y / 2.0);
+    painter.galley(at, name, pal.text);
+}
+
+/// The card's `name`, beside the picture `pic` where it has one, and
 /// the `sub` line under it where there is one, centred between the title
 /// and the picker: the card's, and each Position Names preview's in
 /// Settings (#3240). Each folds onto another line where it is wider than
@@ -554,28 +578,28 @@ fn paint_position_lines(
     ui: &egui::Ui,
     rows: &CardRows,
     pic: egui::Rect,
-    (here, names): (Position, super::position::Names),
+    name: Name,
     sub: Option<&str>,
 ) {
     let pal = theme::pal(ui);
-    // Typed angles have no picture: their name takes its room too.
-    let x = if here.is_typed() {
-        pic.left()
-    } else {
+    // With no picture the name takes its room too.
+    let x = if name.pictured() {
         pic.right() + theme::GAP
+    } else {
+        pic.left()
     };
     let fig = egui::Rect::from_x_y_ranges(
         x..=rows.inner.right(),
         rows.title.bottom()..=rows.controls.top(),
     );
-    let pt = if here.is_typed() {
+    let pt = if name.typed() {
         TYPED_NAME_PT
     } else {
         POSITION_NAME_PT
     };
     let painter = ui.painter();
     let name = painter.layout(
-        here.name_in(names).to_string(),
+        name.words().to_string(),
         theme::semibold(pt),
         pal.text,
         fig.width(),
@@ -622,7 +646,7 @@ pub(super) fn position_preview(ui: &egui::Ui, card: egui::Rect, names: super::po
     if let Some(lying) = here.lying() {
         crate::icons::watch(painter, pic, lying, pal.positions, pal.text, pal.card);
     }
-    paint_position_lines(ui, &rows, pic, (here, names), None);
+    paint_position_lines(ui, &rows, pic, Name::Of(here, names), None);
     let radius = egui::CornerRadius::same(theme::CONTROL_RADIUS);
     painter.rect_filled(rows.controls, radius, pal.control);
     let face = egui::FontId::proportional(13.0);
