@@ -599,6 +599,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   take opened shows the same reading on its cards at its end, to the last
   bit, where the Average Over holds the whole stretch it reads and a
   watch is heard there (core's `LiveReading::at_whole_end`, #2073).
+  The Charts and the Paper Strip's lines of a take just stopped read it
+  as the cards do, once it is read whole (#3693).
   Otherwise a stopped take's cards, opened or just stopped, read the
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's

@@ -2215,7 +2215,14 @@ impl TimegrapherApp {
             if !self.bench.session.replay_reading_allowed(r.time_s) {
                 return Ok(());
             }
-            self.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
+            // Until a new read as a file lands, a reading keeps its time,
+            // and the first to land goes back to that read's end: it takes
+            // the place of those from there on, as with two at one time the
+            // charts' lines took the steps beside them for gaps (#3683).
+            // The run is in time order, so those are its last.
+            let trend = &mut self.bench.results.trend;
+            while trend.pop_if(|p| p.t >= r.time_s).is_some() {}
+            trend.push(TrendPoint::of(r.time_s, &r));
             let p = live.tick_profiles();
             let sound = &mut self.bench.results.sound_history;
             let due = sound.last().is_none_or(|h| r.time_s - h.0 >= SOUND_EVERY_S);

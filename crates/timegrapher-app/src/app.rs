@@ -1973,19 +1973,23 @@ impl TimegrapherApp {
     /// Work the charts out again over the whole session, for a new
     /// averaging time or lift angle.
     fn rebuild_trend(&mut self) {
+        let average_s = self.bench.take.average_s;
         let points = self
-            .bench
-            .recording
-            .live
-            .as_ref()
-            .map_or_else(Vec::new, |l| l.trend(self.bench.take.average_s));
+            .engine_read()
+            .map_or_else(Vec::new, |l| l.trend(average_s));
         self.put_trend(points);
     }
 
     /// The charts from the engine's readings at the averaging time,
-    /// `points`, read here or off the window's thread.
+    /// `points`, read here or off the window's thread. A stopped take's
+    /// come in its saved sound's time, which leaves the pauses out.
     fn put_trend(&mut self, mut points: Vec<TrendPoint>) {
         self.bench.results.strip_points = None;
+        if self.stopped_take().is_some() {
+            for p in &mut points {
+                p.t = self.bench.session.elapsed_of(p.t).unwrap_or(p.t);
+            }
+        }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
         self.bench.results.trend_key = self.trend_now();

@@ -302,9 +302,7 @@ impl TimegrapherApp {
             return None;
         }
         let stopped = self.stopped_take();
-        let live = stopped
-            .map(|s| &s.live)
-            .or(self.bench.recording.live.as_ref())?;
+        let live = self.engine_read()?;
         let end = self
             .opened_end_s()
             .unwrap_or_else(|| self.last_heard_s().min(live.duration_s()));
@@ -742,7 +740,7 @@ impl TimegrapherApp {
             self.bench.results.bg.trend = None;
         }
         let Some(job) = &self.bench.results.bg.trend else {
-            let (live, average_s) = (self.bench.recording.live.clone(), self.bench.take.average_s);
+            let (live, average_s) = (self.engine_read().cloned(), self.bench.take.average_s);
             self.bench.results.bg.trend = Some(Job::start(key, ctx, move || {
                 live.map_or_else(
                     || (Vec::new(), 0.0),
@@ -755,14 +753,10 @@ impl TimegrapherApp {
             Ok((mut points, read_to)) => {
                 self.bench.results.bg.trend = None;
                 let first = self.bench.results.trend.is_empty();
-                points.extend(
-                    self.bench
-                        .results
-                        .trend
-                        .iter()
-                        .filter(|p| p.t > read_to)
-                        .copied(),
-                );
+                if self.running() {
+                    let heard_since = self.bench.results.trend.iter().filter(|p| p.t > read_to);
+                    points.extend(heard_since.copied());
+                }
                 self.put_trend(points);
                 if first {
                     self.refit_opened();
