@@ -67,6 +67,12 @@ impl Bench {
         self.recording.capture.is_some()
     }
 
+    /// Whether a plan runs on this bench at `now`: started, not stopped,
+    /// with a step to come or under way.
+    pub(super) fn plan_running_at(&self, now: f64) -> bool {
+        (self.test.plan_run.as_ref()).is_some_and(|r| r.runs_at(now))
+    }
+
     /// The take this bench shows, opened from disk and read whole
     /// ([`TimegrapherApp::take_on_show`]).
     pub(super) fn take_on_show(&self) -> Option<PathBuf> {
@@ -149,10 +155,13 @@ impl TimegrapherApp {
         if i == self.shown_at {
             return Some(f(self));
         }
+        // A pick made on that bench doesn't end the page looked at here.
+        let page = self.watches_view.looking_at.take();
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let r = f(self);
         self.swap_bench(h);
+        self.watches_view.looking_at = page;
         Some(r)
     }
 
@@ -330,6 +339,9 @@ impl TimegrapherApp {
             return;
         }
         let refused = self.listen_refused();
+        let taken = self.says_taken();
+        // The page looked at over that bench's listening goes with it.
+        self.watches_view.looking_at = None;
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let mut was = self.hidden.remove(h);
@@ -349,11 +361,11 @@ impl TimegrapherApp {
         self.bench.test.cursor = None;
         self.hidden.insert(back, was);
         self.shown_at = i;
-        // A take tab's refusal, or a refusal for the watch picked there
-        // (#3109), answered a press on the bench left: the one now shown
+        // A take tab's refusal, or a refusal for a watch another station
+        // has (#3109, #3451), answered a press on the bench left: the one now shown
         // says its own on its greyed Listen.
         let said = |m: &(String, bool)| {
-            m.0 == TAKE_TAB_LISTENS_NOT || refused.as_deref() == Some(m.0.as_str())
+            taken || m.0 == TAKE_TAB_LISTENS_NOT || refused.as_deref() == Some(m.0.as_str())
         };
         if self.message.as_ref().is_some_and(said) {
             self.message = None;
@@ -363,8 +375,12 @@ impl TimegrapherApp {
     /// Take in the sound bench `i` (in tab order) has been sent and follow
     /// its tests, as the listening thread does for each bench whether it
     /// shows or not ([`Self::pump`]). Returns the blocks taken; None when
-    /// there is no bench `i`.
+    /// there is no bench `i`. The first bench's turn also follows a stand
+    /// turning back after Set Up, whichever bench it is on (#3555).
     pub(crate) fn pump_bench(&mut self, i: usize) -> Option<usize> {
+        if i == 0 {
+            self.set_up_closed_follow();
+        }
         self.with_bench(i, Self::pump)
     }
 
@@ -373,7 +389,8 @@ impl TimegrapherApp {
     /// too (`take_sound`, [`Self::poll`]); the others are tended by
     /// [`Self::tend_hidden_benches`]. Its saves, reads of a take whole,
     /// asks waiting on a save, a test's take written and a take kept or
-    /// added go ahead whichever bench shows (#1862).
+    /// added go ahead whichever bench shows (#1862). The listening thread
+    /// runs it too ([`Self::pump`]).
     pub(super) fn bench_frame(&mut self, take_sound: bool) {
         self.take_opened();
         if take_sound {
@@ -382,8 +399,8 @@ impl TimegrapherApp {
         self.follow_live_usb();
         self.poll_test_read();
         self.poll_stop_read();
-        // Asks waiting on a save go ahead on the window's frame, never on
-        // the listening thread, which takes the sound in too.
+        // Asks waiting on a save go ahead here, not while the sound is
+        // taken in.
         self.run_after_save();
         self.reserve_saved();
         self.poll_take_keep();
@@ -392,6 +409,7 @@ impl TimegrapherApp {
         // runs on a hidden bench as on the one on show (#3062).
         self.follow_stand();
         self.follow_card_turn();
+        self.follow_not_known();
         self.plan_tick();
     }
 

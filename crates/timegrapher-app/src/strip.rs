@@ -322,6 +322,9 @@ pub struct Extras<'a> {
     /// Stretches masked out of the readings: start and end. They are
     /// shaded and their beats drawn faintly.
     pub masked: &'a [(f64, f64)],
+    /// The stretch of `masked` heard before the stand's position was known,
+    /// named so on the track (#3449).
+    pub not_known: Option<(f64, f64)>,
     /// The Mask tool is on: dragging along the strip masks a stretch in
     /// place of looking back, and a click brings one back.
     pub masking: bool,
@@ -626,6 +629,7 @@ pub fn paint_track(
     track: &[(f64, f64, &str, &str)],
     settles: &[(f64, f64, &str)],
     masked: &[(f64, f64)],
+    not_known: Option<(f64, f64)>,
     covered: Option<(f64, f64)>,
     at: impl Fn(f64) -> Pos2,
     horizontal: bool,
@@ -728,14 +732,18 @@ pub fn paint_track(
             }
         }
     }
-    track_masked(&painter, lane, masked, &at, horizontal, vis, pal);
+    track_masked(&painter, lane, masked, not_known, &at, horizontal, vis, pal);
 }
 
-/// Masked stretches in the track's `lane`: hatched grey, named "Masked".
+/// Masked stretches in the track's `lane`: hatched grey, named "Masked",
+/// or as heard before the stand's position was known, where one holds
+/// `not_known`.
+#[allow(clippy::too_many_arguments)]
 fn track_masked(
     painter: &egui::Painter,
     lane: Rect,
     masked: &[(f64, f64)],
+    not_known: Option<(f64, f64)>,
     at: &impl Fn(f64) -> Pos2,
     horizontal: bool,
     vis: &egui::Visuals,
@@ -747,12 +755,16 @@ fn track_masked(
         if let Some(seg) = along_rect(lane, a, b, at, horizontal) {
             painter.rect_filled(seg, 0.0, vis.extreme_bg_color);
             crate::theme::hatch(painter, seg, pal.text_tertiary, 2.5, 6.0);
+            let name = match not_known.is_some_and(|n| n.0 < b && n.1 > a) {
+                true => timegrapher_core::stand::position_not_known::STRIP,
+                false => "Masked",
+            };
             track_label(
                 painter,
                 lane,
                 seg,
                 along(at(a)),
-                "Masked",
+                name,
                 "",
                 ink,
                 pal.card,
@@ -1227,6 +1239,30 @@ struct Drags {
     reshaping: Option<(f64, f64)>,
     /// The stretch the Position Brush is painting so far.
     painting_now: Option<(f64, f64)>,
+}
+
+/// `track`, with a change being dragged where it will be.
+fn dragged_track<'t>(
+    track: &[(f64, f64, &'t str, &'t str)],
+    drags: &Drags,
+) -> Vec<(f64, f64, &'t str, &'t str)> {
+    let mut t = track.to_vec();
+    let (Some(was), Some(now)) = (drags.moving_change, drags.change_now) else {
+        return t;
+    };
+    if let Some(i) = t.iter().position(|s| (s.0 - was).abs() < 1e-6) {
+        if i > 0 {
+            let lo = t[i - 1].0 + 0.5;
+            let hi = t[i].1 - 0.5;
+            let now = now.clamp(lo, hi.max(lo));
+            // Not over time between them that isn't read.
+            if t[i - 1].1 >= t[i].0 {
+                t[i - 1].1 = now;
+            }
+            t[i].0 = now;
+        }
+    }
+    t
 }
 
 impl Frame<'_> {
@@ -1712,9 +1748,10 @@ impl Frame<'_> {
         paint_track(
             painter,
             self.lane,
-            &self.dragged_track(drags),
+            &dragged_track(self.extras.track, drags),
             extras.settles,
             &track_masked,
+            extras.not_known,
             drags.painting_now.filter(|_| extras.brush.is_some()),
             place,
             horizontal,
@@ -1724,24 +1761,6 @@ impl Frame<'_> {
         if let (Some(code), Some((a, b))) = (extras.brush, drags.painting_now) {
             self.paint_brushed(code, a, b);
         }
-    }
-
-    /// The track, with a change being dragged where it will be.
-    fn dragged_track(&self, drags: &Drags) -> Vec<(f64, f64, &str, &str)> {
-        let mut t: Vec<(f64, f64, &str, &str)> = self.extras.track.to_vec();
-        let (Some(was), Some(now)) = (drags.moving_change, drags.change_now) else {
-            return t;
-        };
-        if let Some(i) = t.iter().position(|s| (s.0 - was).abs() < 1e-6) {
-            if i > 0 {
-                let lo = t[i - 1].0 + 0.5;
-                let hi = t[i].1 - 0.5;
-                let now = now.clamp(lo, hi.max(lo));
-                t[i].0 = now;
-                t[i - 1].1 = now;
-            }
-        }
-        t
     }
 
     /// The stretch from `a` to `b` being painted `code`, in teal over the
@@ -2122,6 +2141,34 @@ impl Frame<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A change dragged takes the end of the position before it along,
+    /// but not where time that isn't read lies between them.
+    #[test]
+    fn a_dragged_change_keeps_the_time_not_read_before_it() {
+        let track = [
+            (0.0, 30.0, "Dial Up", "DU"),
+            (30.0, 60.0, "Crown Down", "CD"),
+            (75.0, 90.0, "Crown Up", "CU"),
+        ];
+        let dragged = |was, now| -> Vec<(f64, f64)> {
+            let drags = Drags {
+                moving_change: Some(was),
+                change_now: Some(now),
+                ..Default::default()
+            };
+            let t = dragged_track(&track, &drags);
+            t.iter().map(|t| (t.0, t.1)).collect()
+        };
+        assert_eq!(
+            dragged(75.0, 78.0),
+            [(0.0, 30.0), (30.0, 60.0), (78.0, 90.0)]
+        );
+        assert_eq!(
+            dragged(30.0, 35.0),
+            [(0.0, 35.0), (35.0, 60.0), (75.0, 90.0)]
+        );
+    }
 
     #[test]
     fn missing_overlay_readings_break_the_line_even_without_a_time_gap() {
@@ -2667,6 +2714,7 @@ mod tests {
                         &track,
                         &settles,
                         &[],
+                        None,
                         None,
                         at,
                         true,

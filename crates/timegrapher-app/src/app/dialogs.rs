@@ -62,6 +62,7 @@ impl TimegrapherApp {
                         None,
                         Confirm::NewSession
                         | Confirm::NewTake(_)
+                        | Confirm::PageTake(..)
                         | Confirm::ReserveStart
                         | Confirm::PickWatch(_)
                         | Confirm::Open { .. }
@@ -127,7 +128,9 @@ impl TimegrapherApp {
     /// rule for showing the question and for carrying on after Save….
     pub(super) fn confirm_asks(&self, what: &Confirm) -> bool {
         match what {
-            Confirm::PickWatch(_) | Confirm::ReserveStart => self.line_pick_asks(),
+            Confirm::PickWatch(_) | Confirm::ReserveStart | Confirm::PageTake(..) => {
+                self.line_pick_asks()
+            }
             Confirm::NewTake(kind) => self.new_take_asks(*kind),
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
             Confirm::CloseBench => self.close_asks(),
@@ -139,6 +142,11 @@ impl TimegrapherApp {
     /// lost: the files' fault, the unsaved masks, or the sound and settings.
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
+        let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
+        let into_unsorted = self.unsaved_held()
+            && self.open_watch().is_none()
+            && !test
+            && self.watch_takes_dir().is_some();
         if let Some(fault) = fault {
             fault.to_string()
         } else if masks {
@@ -149,6 +157,11 @@ impl TimegrapherApp {
             "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
         } else if metadata {
             format!("This session's {unsaved} of sound and changes to its settings or position history haven't been saved and will be thrown away.")
+        } else if into_unsorted {
+            format!(
+                "This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
+                 Unsorted Takes; otherwise it is thrown away."
+            )
         } else {
             format!("This session's {unsaved} of sound hasn't been saved and will be thrown away.")
         }
@@ -298,13 +311,27 @@ impl TimegrapherApp {
         match what {
             Confirm::NewSession => self.new_session(),
             Confirm::NewTake(kind) => self.new_take(kind, true),
+            Confirm::PageTake(kind, id) => self.page_take(kind, id),
             Confirm::ReserveStart => self.start_reserve_asked(true),
             Confirm::PickWatch(id) => {
                 // Not asked while listening since #2107; were it, it stops.
                 self.pause();
                 self.line_pick(id, true)
             }
-            Confirm::Open { path, no_watch } => self.open_recording_as(&path, false, no_watch),
+            Confirm::Open { path, no_watch } => {
+                // Opened on its watch's page, or in Unsorted Takes: picked
+                // now, not before.
+                let page = self.watches_view.shown();
+                let on_page = match (&self.library, &page.watch) {
+                    (Ok(Some(l)), Some(id)) => l.watch_of(&path).is_some_and(|e| e.watch.id == *id),
+                    (Ok(Some(l)), None) => page.unsorted && l.is_unsorted(&path),
+                    _ => false,
+                };
+                if on_page && !self.pick_shown(page) {
+                    return;
+                }
+                self.open_recording_as(&path, false, no_watch)
+            }
             Confirm::Microphone => self.listen_after_ask(),
             Confirm::QuickListen => self.quick_listen(true),
             // Not asked: what else Listen asks about still is.
@@ -609,13 +636,14 @@ impl TimegrapherApp {
         match (kind, watch) {
             (TestKeep::Positions, Some(id)) => self.keep_in_watch(id),
             (TestKeep::Positions, None) => {
-                self.watches_view.watch_open = None;
-                self.watches_view.unsorted_open = true;
+                self.watches_view.pick(watches_view::Picked::UNSORTED);
                 self.save_again();
             }
             (TestKeep::PowerReserve, watch) => {
-                self.watches_view.watch_open = watch.map(str::to_string);
-                self.watches_view.unsorted_open = watch.is_none();
+                self.watches_view.pick(match watch {
+                    Some(id) => watches_view::Picked::watch(id.to_string()),
+                    None => watches_view::Picked::UNSORTED,
+                });
                 // The take is named for the watch it goes into.
                 if let Some(e) = self.open_watch() {
                     self.bench.take.watch = e.watch.name.clone();
@@ -737,8 +765,7 @@ impl TimegrapherApp {
         match self.add_opened(&a, need) {
             Ok((take, id, fill_error)) => {
                 self.bench.keeping.keep_back = None;
-                self.watches_view.watch_open = Some(id);
-                self.watches_view.unsorted_open = false;
+                self.watches_view.pick(watches_view::Picked::watch(id));
                 match fill_error {
                     Some(e) => self.error(e),
                     None => self.info_msg(format!(
@@ -1050,7 +1077,8 @@ impl TimegrapherApp {
         let Some(path) = self.bench.keeping.crash.clone() else {
             return;
         };
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut private = timegrapher_core::redact::Redactor::from_env();
+        let text = applog::crash_text(&path, &mut private);
         let (mut report, mut show, mut dismiss) = (false, false, false);
         notice(
             ui,
@@ -1072,8 +1100,9 @@ impl TimegrapherApp {
                 report = ui
                     .add(theme::primary(ui, "Make a Report…"))
                     .on_hover_text(
-                        "Copy the crash record and open a new bug report on GitHub in \
-                     your browser, to paste it into. Nothing is sent until you submit it.",
+                        "Copy the crash record, without your user and computer names, and open a \
+                         new bug report on GitHub to paste it into. Bug reports are public: read \
+                         it before you submit it.",
                     )
                     .clicked();
             },
@@ -1167,7 +1196,9 @@ pub(super) const REMOVE_UNSAVED: (&str, &str) = (
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
     match what {
         Confirm::NewSession => "Start a new session?",
-        Confirm::NewTake(_) | Confirm::ReserveStart => "Start a new take without saving?",
+        Confirm::NewTake(_) | Confirm::PageTake(..) | Confirm::ReserveStart => {
+            "Start a new take without saving?"
+        }
         // A watch picked on the Watch line is the next take's.
         Confirm::PickWatch(_) => "Start a new take without saving?",
         Confirm::Quit => "Quit without saving?",

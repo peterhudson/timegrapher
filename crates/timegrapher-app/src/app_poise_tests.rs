@@ -1397,8 +1397,9 @@ fn a_take_with_no_stops_says_how_the_test_fits() {
 /// sound (no handling between stops), settling 5 s and measuring 30 s at
 /// each, saved and opened again: every stop reads the same live as
 /// reopened (#1720, Norm: the reopened table is right).
+/// Main only (Vernon 327 on #3215).
 #[test]
-fn a_poise_test_reads_the_same_live_as_reopened() {
+fn a_poise_test_reads_the_same_live_as_reopened_on_main() {
     let base = std::env::temp_dir().join(format!("tg-app-poise-live1720-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
@@ -1864,8 +1865,9 @@ fn only_the_table_scrolls_and_a_short_pane_scrolls_the_picture(app: &mut Timegra
 
 /// Plot and Dial both off (#1852): the table and the wave's words stand
 /// alone, no picture drawn; either on again brings its picture back.
+/// Main only (Vernon 327 on #3215).
 #[test]
-fn both_views_off_leave_the_table_and_words() {
+fn both_views_off_leave_the_table_and_words_on_main() {
     let (mut app, base) = saved_and_opened("views-off", guided::Kind::Poise.order());
     let axis = timegrapher_core::poise_picture::HOUR_AXIS;
     let key = timegrapher_core::poise_picture::DIAL_KEY;

@@ -7,8 +7,10 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::*;
+use crate::stand::controller::tests::OnItsWay;
 use crate::stand::feetech::sim::{Fault, SimBus, SimServo};
 use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
@@ -82,6 +84,9 @@ impl ByteStream for Watched {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
     }
 }
 
@@ -466,6 +471,9 @@ impl ByteStream for StopOnTurn {
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
 }
 
 /// Stop while the stand turns the watch (#3030, "What never happens"):
@@ -486,7 +494,7 @@ fn stop_part_way_leaves_the_stand_where_it_is_torque_off() {
     let stand = Stand::new(rotation, tilt).unwrap();
     // Centring turned nothing the stop watches for: it starts clear.
     stop.store(false, Ordering::Relaxed);
-    c.stop_on(Arc::clone(&stop));
+    c.stop_on(Some(Arc::clone(&stop)));
     let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
     let tilt_at = w.bus.bus().position(TILT);
     let e = t.turn_to(Position::CH).unwrap_err();
@@ -580,6 +588,11 @@ fn only_a_stand_set_up_can_turn_the_watch() {
     assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
     kept.rotation.limits_deg = Some([-50.0, 300.0]);
     kept.tilt.limits_deg = Some([-95.0, 95.0]);
+    store.set(kept.clone());
+    // The seam still inside the limits, as a Match stopped part way leaves
+    // it: a turn to 180° would be refused (#3571).
+    assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
+    kept.rotation.zero = Some(626);
     store.set(kept);
     let (_, tilt, rotation) = set_up(&store, &id).unwrap();
     assert_eq!((tilt, rotation), (TILT, ROTATION));
@@ -1024,6 +1037,9 @@ impl ByteStream for NudgeTilt {
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
 }
 
 /// Norm 200 on #3182, check 3: the tilt levelled and rested, then pushed
@@ -1119,6 +1135,9 @@ impl ByteStream for SlipRotation {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
     }
 }
 
@@ -1451,4 +1470,156 @@ fn details_read_the_turners_two_servos_and_move_nothing() {
         [TILT, ROTATION].map(|id| w.bus.bus().position(id).unwrap()),
         at
     );
+}
+
+/// Turn servo `id` by hand to `off` counts from where it is.
+fn knock(w: &Watched, id: u8, off: i32) {
+    let at = w.bus.bus().position(id).unwrap();
+    assert!(w.bus.bus().turn_by_hand(id, slipped(at, off)));
+}
+
+/// Norm 262 on #3415: a cycled run's visit counts only with both servos
+/// within `REST_DEG` of the planned angles as it starts and as it ends,
+/// whichever way they are off. A drift from one side to the other that
+/// ends in place keeps it.
+#[test]
+fn a_visit_holds_only_with_both_servos_in_place_at_both_ends() {
+    for id in [TILT, ROTATION] {
+        for sign in [1, -1] {
+            let (mut t, w, _) = wide();
+            t.turn_to(Position::H3).unwrap();
+            knock(&w, id, 22 * sign);
+            t.visit_starts().unwrap();
+            // From 22 counts one side to 10 the other: 2.8° of drift.
+            knock(&w, id, -32 * sign);
+            t.visit_ends().unwrap();
+            assert!(!t.moved());
+            knock(&w, id, 39 * sign);
+            let role = role_name(if id == TILT {
+                Role::Tilt
+            } else {
+                Role::Rotation
+            });
+            let e = t.visit_ends().unwrap_err();
+            assert!(
+                e.starts_with(&format!("the stand's {role} servo is at "))
+                    && e.ends_with(" where this position holds it, so the visit is left out"),
+                "{e}"
+            );
+            assert!(t.moved());
+            assert!(t.visit_starts().is_err(), "29 counts off as it starts");
+        }
+    }
+}
+
+/// The owner's pick on #3415: an unattended run carries on after one
+/// slip, its next turn made with nobody asked. A second before a visit
+/// has held stops it; one after a visit held is a single slip again.
+#[test]
+fn a_run_carries_on_after_one_slip_and_stops_at_two_in_a_row() {
+    let (mut t, w, _) = opened(9051);
+    t.confirm();
+    t.turn(Position::CB).unwrap();
+    t.visit_starts().unwrap();
+    assert!(!t.carries_on(), "nothing slipped");
+    for _ in 0..2 {
+        // 28° in the visit: left out, and the next turn arrives.
+        knock(&w, ROTATION, -319);
+        assert!(t.visit_ends().is_err());
+        assert!(!t.confirmed());
+        assert!(t.carries_on());
+        t.turn(Position::H3).unwrap();
+        t.visit_starts().unwrap();
+        t.visit_ends().unwrap();
+    }
+    // A slip, then a turn that misses: two in a row.
+    knock(&w, ROTATION, -319);
+    assert!(t.visit_ends().is_err());
+    assert!(t.carries_on());
+    w.bus.bus().set_sag(TILT, 25, 0);
+    let e = t.turn(Position::CH).unwrap_err();
+    assert!(e.contains("came to rest at"), "{e}");
+    assert!(!t.carries_on());
+    assert!(!t.confirmed(), "the person is asked before it turns again");
+}
+
+/// A run stops at once for a servo that can't be read, or one outside its
+/// limits: neither is a slip to carry on after (#3415).
+#[test]
+fn a_run_never_carries_on_past_an_unread_servo_or_a_limit() {
+    let (mut t, w, _) = opened(9052);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    for _ in 0..8 {
+        w.bus.bus().queue_fault(Fault::Drop);
+    }
+    assert!(t.visit_ends().is_err());
+    assert!(!t.moved(), "it may have moved, or not");
+    assert!(!t.carries_on() && !t.confirmed());
+    let (mut t, w, _) = opened(9053);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    knock(&w, ROTATION, -1650);
+    assert_eq!(
+        t.visit_ends().unwrap_err(),
+        "the stand's rotation servo is outside its limits, not at +90° where this position \
+         holds it, so the visit is left out. Jog it back between its limits"
+    );
+    assert!(t.moved());
+    assert!(!t.carries_on() && !t.confirmed());
+    // Unplugged between the slip and the read that would carry on.
+    let (mut t, w, _) = opened(9054);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    knock(&w, ROTATION, 40);
+    assert!(t.visit_ends().is_err());
+    for _ in 0..8 {
+        w.bus.bus().queue_fault(Fault::Drop);
+    }
+    assert!(!t.carries_on() && !t.confirmed());
+}
+
+/// Norm 262's ruling on #3142, test 8: a turn that stalls, its servo still
+/// saying it moves, is a turn that missed. Its words say where it stopped
+/// (Hugh 211), the torque goes off on both servos and the stand's position
+/// is not known; a run carries on after one, and stops at the second in a
+/// row.
+#[test]
+fn a_run_carries_on_after_one_stalled_turn() {
+    let stuck: [(u8, Position, Position, &str); 2] = [
+        (
+            TILT,
+            Position::H9,
+            Position::CH,
+            "the stand's tilt servo stopped at 0°, short of −90°: something may be in its way. The stand stopped with its torque off",
+        ),
+        (
+            ROTATION,
+            Position::H9,
+            Position::H6,
+            "the stand's rotation servo stopped at +90°, short of +180°: something may be in \
+             its way. The stand stopped with its torque off",
+        ),
+    ];
+    for (k, (id, from, to, said)) in stuck.into_iter().enumerate() {
+        let (mut t, w, _) = opened(9055 + k);
+        t.confirm();
+        t.turn(from).unwrap();
+        let at = w.bus.bus().position(id).unwrap();
+        let stuck = OnItsWay {
+            inner: w.bus.clone(),
+            id,
+            way: Box::new(move |_| (at, true)),
+            sent: None,
+        };
+        t.bench = Bench::bare(Controller::new(Box::new(stuck)));
+        for carries_on in [true, false] {
+            assert_eq!(t.turn(to).unwrap_err(), said);
+            for id in [TILT, ROTATION] {
+                assert_eq!(w.bus.bus().torque_on(id), Some(false));
+            }
+            assert!(t.at.is_none() && !t.confirmed());
+            assert_eq!(t.carries_on(), carries_on);
+        }
+    }
 }

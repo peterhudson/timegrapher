@@ -28,11 +28,19 @@
 //! files are retained for manual recovery rather than treated as a valid take.
 
 use crate::app::Position;
+use crate::strip::showing;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use timegrapher_core::recorder::Recorder;
 use timegrapher_core::take_context::{stretches_of, Stretches};
+
+/// Where an opened take's last position stops being read, as its session
+/// file ends it (core `take::read_to`), none where it runs to the end of
+/// the sound; and the stretches painted after that, which are read (one
+/// painted to the newest beat ends at infinity). What lies after the end
+/// and isn't painted is in no position (#2975).
+pub type Ends = (Option<f64>, Vec<(f64, f64)>);
 
 /// A layer of positions: the changes, oldest first, and the settling.
 pub type Layer = (Vec<(f64, Position)>, Vec<(f64, f64)>);
@@ -184,12 +192,21 @@ pub struct Session {
     /// Position Brush painted over them: `None` while nothing painted
     /// shows, when they are the positions in `events`.
     recorded: Option<Vec<Event>>,
+    /// Where an opened take's sound runs from one entry of its session file
+    /// into one that says something else, such as another wind: Save keeps
+    /// them apart, so painting does too, one position or not.
+    joins: Vec<f64>,
+    /// Where an opened take's positions stop being read ([`Ends`]).
+    ends: Ends,
     audio_timeline: Vec<AudioAnchor>,
     saved_metadata: Option<MetadataSnapshot>,
     notes_revision: u64,
     recording_fault: Option<RecordingFault>,
     /// Loaded history is immutable while replaying; position choices filter it.
     imported_context: bool,
+    /// Listening with nobody knowing which position the watch is in
+    /// (#3449): no stretch is in one.
+    unplaced: bool,
     /// Each guided test's stretch of the session, start and end seconds:
     /// a changed Settle never redraws the settling in one (#1956).
     tests: Vec<(f64, f64)>,
@@ -209,10 +226,13 @@ impl Session {
         }
         self.state = State::Idle;
         self.imported_context = false;
+        self.unplaced = false;
         self.settle_pending = false;
         self.settle_to = None;
         self.events.clear();
         self.recorded = None;
+        self.joins.clear();
+        self.ends = Ends::default();
         self.audio_timeline.clear();
         self.saved_metadata = None;
         self.notes_revision = 0;
@@ -409,6 +429,26 @@ impl Session {
         Ok(())
     }
 
+    /// The moves from `at_s` on (`audio_s` in the saved sound) never came
+    /// about, the watch still in `was`: they go, with their settling, from
+    /// the take and from its recording's file (#3515).
+    pub fn take_back_moves(
+        &mut self,
+        (at_s, audio_s): (f64, f64),
+        was: Position,
+    ) -> io::Result<()> {
+        let gone = |e: &Event| matches!(e, Event::Position { at_s: t, .. } if *t >= at_s);
+        for events in std::iter::once(&mut self.events).chain(self.recorded.as_mut()) {
+            events.retain(|e| !gone(e));
+        }
+        self.unsettle(at_s, f64::INFINITY);
+        let code = if self.unplaced { "" } else { was.code() };
+        match self.recorder.as_mut() {
+            Some(r) => r.never_moved(audio_s, code),
+            None => Ok(()),
+        }
+    }
+
     /// The settling under way goes on past `t`, however short the Settle:
     /// a stand still turning the watch (#3237, Norm 230). Run out by `t`,
     /// it is drawn out a Settle more (never open-ended: its end is
@@ -581,6 +621,12 @@ impl Session {
         let at = |t: f64| position_at(&old, t);
         let from = from.max(0.0);
         let to_end = to >= end - 1e-6;
+        if let (Some(e), read) = &mut self.ends {
+            let to = if to_end { f64::INFINITY } else { to };
+            if to > *e {
+                read.push((from.max(*e), to));
+            }
+        }
         let after = at(to);
         let mut new: Vec<(f64, Position)> = old
             .iter()
@@ -598,15 +644,21 @@ impl Session {
     /// either side of it, its settling with it; the take reaches `end`.
     /// Returns the position at the end.
     pub fn move_change(&mut self, was: f64, to: f64, now: Position, end: f64) -> Position {
-        let old = self.changes(now);
-        let Some(i) = (1..old.len()).find(|&i| (old[i].0 - was).abs() < 1e-6) else {
+        let mut old = self.changes(now);
+        // A join that changes no position is no neighbour.
+        old.dedup_by(|b, a| a.1 == b.1 && self.joins.iter().any(|&j| same_time(j, b.0)));
+        let Some(i) = (1..old.len()).find(|&i| same_time(old[i].0, was)) else {
             return old.last().map_or(now, |c| c.1);
         };
         self.keep_recorded(now);
+        // Short of where its own stretch stops being read.
+        let end = (self.unread().iter())
+            .find(|u| u.0 > old[i].0)
+            .map_or(end, |u| end.min(u.0 - MIN_STRETCH_S));
         let recorded = changes_in(self.recorded.as_deref().unwrap_or_default());
         // A recorded change moves in both layers, so it stays short of the
         // recorded changes either side as well.
-        let j = (1..recorded.len()).find(|&j| (recorded[j].0 - was).abs() < 1e-6);
+        let j = (1..recorded.len()).find(|&j| same_time(recorded[j].0, was));
         let mut lo = old[i - 1].0 + MIN_STRETCH_S;
         let mut hi = old.get(i + 1).map_or(end, |c| c.0 - MIN_STRETCH_S);
         if let Some(j) = j {
@@ -622,16 +674,21 @@ impl Session {
             let audio = self.recorder.as_ref().and_then(|_| self.audio_of(to));
             for e in self.recorded.iter_mut().flatten() {
                 match e {
-                    Event::Position { at_s, audio_s, .. } if (*at_s - was).abs() < 1e-6 => {
+                    Event::Position { at_s, audio_s, .. } if same_time(*at_s, was) => {
                         *at_s = to;
                         *audio_s = audio;
                     }
-                    Event::Settle { from_s, to_s } if (*from_s - was).abs() < 1e-6 => {
+                    Event::Settle { from_s, to_s } if same_time(*from_s, was) => {
                         *from_s += shift;
                         *to_s += shift;
                     }
                     _ => {}
                 }
+            }
+        }
+        for t in self.ends.1.iter_mut().flat_map(|(a, b)| [a, b]) {
+            if *t == old[i].0 {
+                *t = to;
             }
         }
         let mut new = old;
@@ -671,6 +728,9 @@ impl Session {
                 (x, position_at(layer, x))
             })
             .collect();
+        self.ends.1 = (self.ends.1.iter())
+            .flat_map(|&(a, b)| showing(a, b, std::iter::once((from, to))))
+            .collect();
         Some(self.set_changes(new, end))
     }
 
@@ -698,7 +758,7 @@ impl Session {
                 _ => spans.push((a, b, p)),
             }
         }
-        spans
+        self.read_of(spans)
     }
 
     /// The positions and settling as recorded, under any painting: the
@@ -744,26 +804,36 @@ impl Session {
         };
         let shown = self.stretches();
         let recorded = changes_in(r);
+        // Where the watch shows in another position than before.
+        let moves: Vec<f64> = (shown.windows(2))
+            .filter(|w| w[0].1 != w[1].1)
+            .map(|w| w[1].0)
+            .collect();
         let settles: Vec<(f64, f64)> = settles_in(r)
             .into_iter()
             .filter_map(|(a, b)| {
                 let began = recorded.iter().rposition(|c| c.0 <= a + 1e-9);
                 let kept = began.is_none_or(|j| {
                     j == 0
-                        || shown
-                            .iter()
-                            .skip(1)
-                            .any(|c| (c.0 - recorded[j].0).abs() < 1e-6)
+                        || recorded[j - 1].1 == recorded[j].1
+                        || moves.iter().any(|&t| same_time(t, recorded[j].0))
                 });
                 let unpainted =
                     shown.is_empty() || position_at(&shown, a) == position_at(&recorded, a);
-                let next = shown
-                    .iter()
-                    .map(|c| c.0)
-                    .find(|&c| c > a + 1e-9)
-                    .unwrap_or(f64::INFINITY);
-                let b = b.min(next);
+                let b = (moves.iter().copied())
+                    .chain(recorded.iter().map(|c| c.0))
+                    .filter(|&c| c > a + 1e-9)
+                    .fold(b, f64::min);
                 (kept && unpainted && b > a).then_some((a, b))
+            })
+            // In two where it runs over a join, one to each stretch.
+            .flat_map(|(a, b)| {
+                let mut at: Vec<f64> = (shown.iter().map(|c| c.0))
+                    .filter(|&c| c > a && c < b)
+                    .collect();
+                at.insert(0, a);
+                at.push(b);
+                at.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
             })
             .collect();
         let same = |x: &[(f64, Position)]| {
@@ -786,10 +856,26 @@ impl Session {
     /// Make `changes` the positions shown over what was recorded, the take
     /// reaching `end`: a change to the position already in place goes, and
     /// the settling is what [`Session::compose`] keeps of the recorded
-    /// settling. Returns the position at the end.
+    /// settling. A stretch over one of the `joins` is cut there, and one
+    /// recorded as begun again in the same position stays so where nothing
+    /// is painted over it. Returns the position at the end.
     fn set_changes(&mut self, mut changes: Vec<(f64, Position)>, end: f64) -> Position {
         changes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // No position begins in time not read.
+        let unread = self.unread();
+        changes.retain(|c| !unread.iter().any(|u| c.0 >= u.0 && c.0 < u.1));
         changes.dedup_by(|b, a| a.1 == b.1);
+        let recorded = changes_in(self.recorded.as_deref().unwrap_or_default());
+        let again = (recorded.windows(2))
+            .filter(|w| w[0].1 == w[1].1 && position_at(&changes, w[1].0) == w[1].1)
+            .map(|w| w[1].0);
+        let cuts: Vec<f64> = self.joins.iter().copied().chain(again).collect();
+        for t in cuts {
+            if !changes.iter().any(|c| same_time(c.0, t)) {
+                let i = changes.partition_point(|c| c.0 < t);
+                changes.insert(i, (t, position_at(&changes, t)));
+            }
+        }
         let audio = |s: &Self, t: f64| s.recorder.as_ref().and_then(|_| s.audio_of(t));
         let positions: Vec<Event> = changes
             .iter()
@@ -816,6 +902,7 @@ impl Session {
     /// The positions and settling a take's session file gives, for a
     /// recording opened.
     pub fn load(&mut self, stretches: &[(f64, Position)], settles: &[(f64, f64)]) {
+        self.ends = Ends::default();
         self.imported_context = !stretches.is_empty() || !settles.is_empty();
         self.settle_pending = false;
         self.settle_to = None;
@@ -831,6 +918,47 @@ impl Session {
         for &(from_s, to_s) in settles {
             self.events.push(Event::Settle { from_s, to_s });
         }
+    }
+
+    /// Where the positions loaded stop being read.
+    pub fn load_ends(&mut self, ends: Ends) {
+        self.ends = ends;
+    }
+
+    /// Where the positions stop being read ([`Session::load_ends`]), with
+    /// what was painted after.
+    pub fn ends(&self) -> &Ends {
+        &self.ends
+    }
+
+    /// The time after the last position's end that nothing painted covers:
+    /// in no position, so nothing of it is read.
+    fn unread(&self) -> Vec<(f64, f64)> {
+        let (end, read) = &self.ends;
+        end.map_or_else(Vec::new, |e| {
+            showing(e, f64::INFINITY, read.iter().copied())
+        })
+    }
+
+    /// `spans` without the time not read ([`Session::unread`]).
+    fn read_of(&self, spans: Vec<(f64, f64, Position)>) -> Vec<(f64, f64, Position)> {
+        let unread = self.unread();
+        if unread.is_empty() {
+            return spans;
+        }
+        spans
+            .into_iter()
+            .flat_map(|(a, b, p)| {
+                let read = showing(a, b, unread.iter().copied());
+                read.into_iter().map(move |(a, b)| (a, b, p))
+            })
+            .collect()
+    }
+
+    /// Where the last stretch in one position stops being read; infinity
+    /// where it runs on.
+    pub fn read_end(&self, now: Position) -> f64 {
+        (self.position_spans(now).last()).map_or(f64::INFINITY, |s| s.1)
     }
 
     /// The positions and settling a take's session file gives as recorded,
@@ -871,6 +999,11 @@ impl Session {
         }
     }
 
+    /// Where the entries of the take opened that say different things meet.
+    pub fn set_joins(&mut self, joins: Vec<f64>) {
+        self.joins = joins;
+    }
+
     /// A replay's positions came from its manifest, rather than manual moves.
     pub fn has_replay_context(&self) -> bool {
         self.imported_context && matches!(self.state, State::Replaying | State::ReplayStopped)
@@ -901,21 +1034,36 @@ impl Session {
         !self.has_replay_context() || !self.settling_at(at_s)
     }
 
+    /// Whether nobody knows which position the watch has been in so far.
+    pub fn set_unplaced(&mut self, unplaced: bool) {
+        self.unplaced = unplaced;
+    }
+
+    /// Whether nobody knows it ([`Self::set_unplaced`]).
+    pub fn unplaced(&self) -> bool {
+        self.unplaced
+    }
+
     /// Each stretch in one position: start, end and position, with `now`
     /// the position the watch is in. One stretch over everything while it
-    /// stayed put.
+    /// stayed put; none while nobody knows where it is, nor of the time an
+    /// opened take doesn't read ([`Session::unread`]).
     pub fn position_spans(&self, now: Position) -> Vec<(f64, f64, Position)> {
+        if self.unplaced {
+            return Vec::new();
+        }
         let stretches = self.stretches();
         if stretches.is_empty() {
             return vec![(f64::NEG_INFINITY, f64::INFINITY, now)];
         }
-        (0..stretches.len())
+        let spans = (0..stretches.len())
             .map(|i| {
                 let (a, p) = stretches[i];
                 let b = stretches.get(i + 1).map_or(f64::INFINITY, |s| s.0);
                 (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
             })
-            .collect()
+            .collect();
+        self.read_of(spans)
     }
 
     /// The stretches in position `now`, each without the settling it began
@@ -1325,13 +1473,27 @@ impl Session {
                 .map_or(at, |s| s.1);
             self.audio_of(to).expect("recorder present")
         };
-        timegrapher_core::recorder::saved_ranges(
+        let mut ranges = timegrapher_core::recorder::saved_ranges(
             r.first_position().to_string(),
             moves,
             self.settle_len(),
             r.duration_s(),
             settled,
-        )
+        );
+        // A take that began with its position not known (#3449): its first
+        // stretch is read from the settling after the stand's first turn,
+        // which no move marks.
+        let unknown = r.first_position().is_empty();
+        if let Some(first) = ranges.first_mut().filter(|_| unknown) {
+            let end = first.1.unwrap_or(r.duration_s());
+            let mut own = (settles.iter())
+                .filter_map(|s| Some((self.audio_of(s.0)?, self.audio_of(s.1)?)))
+                .filter(|s| s.0 < end);
+            if let Some((_, to)) = own.next_back() {
+                first.0 = Some(to.min(end));
+            }
+        }
+        ranges
     }
 }
 
@@ -1361,6 +1523,11 @@ fn settles_in(events: &[Event]) -> Vec<(f64, f64)> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether two times of the session are one.
+fn same_time(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
 }
 
 /// The position at `t` given `changes`, oldest first, the first from the

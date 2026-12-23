@@ -240,7 +240,9 @@ differently unseen.
 `plan_run = { run = "0123456789abcdef", step = 2 }` (#3062) says the take
 is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
-when it began and ended, and any stop. The app writes it as a plan's step
+when it began and ended, any stop, and in `left_out` the position of each
+Cycle visit left out and why (`moved` or `not_read`, #3415; absent when
+none, and an older build can't read a file with it). The app writes it as a plan's step
 begins its take, and keeps it when the take is saved again. Absent, no
 plan made the take. A run id is 16 hex digits; any other is never read as
 a path. Older builds refuse a session file with the key.
@@ -384,10 +386,9 @@ Witschi's codes count round the dial with the crown at 3 o'clock, so crown
 up is 3H and crown right 12H. The report's tables and the text table
 name each position as the app does: in words with the common code, and
 Witschi's beside it for the crown positions: "Crown Up (CU, 3H)", "Dial
-Down (DD)". A finding's `evidence`, shown as it is in the JSON and in
-the findings of the summary and the report, keeps Witschi's code alone:
-"Crown Up (3H)", "Dial Down (CB)"; the charts, the facts line and the
-Im line ("excluding 12H") show Witschi's codes.
+Down (DD)". A finding's `evidence` names it the same way, in the JSON
+too. The charts, the facts line and the Im line ("excluding 12H") show
+Witschi's codes.
 
 `wind_h` is the hours since the watch was fully wound: 0 just after
 winding, 24 a day later. The report says it in words ("full wind", "24 h
@@ -397,6 +398,49 @@ as fully wound, and it takes no part in the isochronism, Im or Ie. In the
 JSON its state's `wind_h` is null. `session --init` leaves it commented
 out, so a take whose winding is unknown is not logged as freshly
 wound.
+
+## A take the stand turned through positions
+
+A take of a Power Reserve Test or a test plan's Cycle step whose stand
+turned the watch through several positions has one entry in its session
+file, for the whole take in the first position; the turns are the run's
+visits, `cycle` in its `power-reserve.json`. `session` reads each position
+over all its visits together, each from the end of its Settle to the next
+turn, as the app's This Take table does, and gives one reading for each.
+
+- Such a reading covers the whole run, so it is of no one state of wind:
+  its `wind_h` is null (empty in `readings.csv`), whatever the entry's is.
+  The Wind column gives the run instead: "over a 24 h run from full
+  wind", "over a 24 h run from 295.7 h after winding", or "over a 24 h run"
+  where the wind was not given. The readings are one state together, and
+  take no part in the isochronism, Im or Ie.
+- In the JSON its `run` gives `from_wind_h` (the entry's `wind_h`, or
+  null), `length_h` (true hours from the first beat to the last),
+  `visits` (how many were read), `middle_h` (the middle of the time
+  measured in the position, true hours from the first beat, each visit
+  weighted by its measured seconds) and `text`, the Wind column's words.
+- A note says, for such a take read in two or more positions, that they
+  were read at different stages of the run, so the differences between them can include
+  some of the watch running down (`run_note` in the JSON's `report`).
+- A position whose every visit ended in its Settle, or with under 10 s
+  measured, is left out, and said. A visit the stand slipped in is in no
+  reading; a position with no other visits is left out as "the stand moved
+  during it".
+- The beat shape is measured inside one of the position's own visits: the
+  longest stretch clear of masks, up to a minute. A take kept as its
+  analysis alone gives its one kept shape to the position whose visit it
+  was measured in, if any.
+- There is no search for repeating changes (`cycles` is empty): the gaps
+  between the visits repeat as the stand turned. `long` and `series` read
+  the take whole.
+- `--settle` changes nothing, as the visits say where measuring began.
+  Masks are left out as everywhere. The entry's `reference` is set beside
+  its own position alone.
+
+A session file that lists several entries for such a take, or gives its
+one entry a `start_s`, `end_s`, `measure_s` or a `settle_s` above 0, is
+read as it is written. A `measure_s` or `settle_s` at the top of the file
+counts as the entry's where the entry gives none.
 
 ## A take kept as its analysis alone
 
@@ -583,7 +627,10 @@ Each reading is:
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is
   fitted on its own, a stretch whose beats span under 10 s is left out,
-  and the rest are combined weighted by their beats;
+  and the rest are combined weighted by their beats. A reading that
+  hears 35 min or more gives the time the watch gained over the time
+  heard instead, from the beats at each stretch's two ends, as `long`
+  does;
 - beat error measured from the unlock, as tg and bench timegraphers do
   (median of the 2 s windows); this is the value the report shows first.
   The beat error from the drop (the same fit as the rate) is
@@ -599,8 +646,8 @@ Each reading is:
   windows: how steady the rate is. A 10 s window is used only when each
   2 s of it holds a good beat (one the fit times from) and it reaches
   into no cut (#1432); it needs no beat at
-  or after its end, so a stretch of exactly 10 s has one. The headline rate is the fit over
-  every beat (over the stretches between cuts, as above), the average the
+  or after its end, so a stretch of exactly 10 s has one. The headline rate covers
+  the whole reading (each stretch between cuts, as above), the average the
   hands keep; where the rate wanders with dips (the Yacht-Master crown
   left), the 10 s median sits a few s/d above it, as tg's median reading
   sits above its mean, so compare tg's mean with the headline and tg's
@@ -695,7 +742,7 @@ hour, and those with none as one state of their own), following Witschi:
 
 | Value | Meaning |
 | --- | --- |
-| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each a line fit over its own settled stretch, not from the time gained over the time heard (`long`'s rate over the run gives that) |
+| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each over its own settled stretch (from 35 min heard, the time gained in it), not from the time gained over the whole take (`long`'s rate over the run gives that) |
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |

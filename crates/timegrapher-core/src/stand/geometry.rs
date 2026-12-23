@@ -286,7 +286,7 @@ pub(crate) const fn counts_of(deg: f64) -> f64 {
     deg * COUNTS_PER_TURN as f64 / DEG_PER_TURN
 }
 
-fn deg_of(counts: f64) -> f64 {
+pub(crate) fn deg_of(counts: f64) -> f64 {
     counts * DEG_PER_TURN / f64::from(COUNTS_PER_TURN)
 }
 

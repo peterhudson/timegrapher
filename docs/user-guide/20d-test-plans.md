@@ -30,7 +30,7 @@ menu, hidden until you show it.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 4 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." |
+| 4 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." While **Start Plan** is greyed, the line says why instead. |
 | 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
 | 6 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. Greyed here, because no watch is picked. |
 
@@ -58,7 +58,7 @@ one under another in a narrow one. Every change is kept at once.
 
 | Step | Its setting | What it does |
 | --- | --- | --- |
-| **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)). A 24 Hours After step waits until 24 hours after Start Plan, and needs a Full Wind step before it in the plan to compare with. |
+| **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)). A 24 Hours After step waits until 24 hours after Start Plan, or starts later when the steps before it last longer, and needs a Full Wind step before it in the plan to compare with. |
 | **Dynamic Poise** | **8 Stops** | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). It is skipped, its row saying so, if the verticals already average under 150° when it falls due. |
 | **Cycle** | Its positions (**Current Position Only**, one of the six, the six in turn, or the Positions Test's list) and its **Until** | The stand turns the watch through the positions, one Settle and Each Position in each, round and round, until its Until is met. |
 
@@ -109,7 +109,8 @@ change them on its card.
    first beat: a Cycle that began 24 h after Start Plan and stopped 17 h
    later reads a power reserve of 41 h.
 
-- **Start Plan** is greyed, its hover saying why, with no stand picked
+- **Start Plan** is greyed, the line under the plan's title and its hover
+  saying why, with no plan kept, no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
   it, a Cycle until it has fallen with no visit to its position within
   2 h of the wind before it, a Cycle through My List with no
@@ -121,16 +122,27 @@ change them on its card.
   **Keep Measuring** the default (**Keep Waiting** while a step waits).
   The step under way ends and its take is kept, with every take before
   it; no more steps start.
+- **If the stand moves during a Cycle's visit**, that visit is left out,
+  the Cycle goes on to its next position, and the step's row says so:
+  "Left out a Dial Down visit: the stand moved during it". Two in a row,
+  or a stand that can't be read, end the stand's turns: a Cycle **until
+  the watch stops** goes on without them, and any other stops the plan.
 - **The plan stops on its own**, saying why, when the stand can't turn
-  the watch, the input stops, or a 24 Hours After step has no Full Wind
+  the watch, the input stops or the recording fails, a Cycle reaches 80 h
+  before its Until is met, or a 24 Hours After step has no Full Wind
   Positions Test from this run to compare with. The takes made so far
-  are kept.
+  are kept and no more steps start.
+- **The Position card and New Test are greyed** until the plan ends or
+  you stop it: the plan sets the position and starts the tests.
 - **Keep the app open** until the plan ends: the plan runs only while
-  the app does.
+  the app does. The window can be minimised or behind another. With
+  **Keep Awake** on, the computer stays awake until the plan ends, while
+  a step waits for its time too.
 - **If the app stops while a plan runs** (the computer loses power, or
   the app is closed or crashes), the plan can't be taken up again. The
   next launch ends it where it got to, as Stop Plan would have: every
-  take made so far is kept, the take under way too, and the plan's row
+  take made so far is kept, the take under way too (a Cycle's with each
+  position it had reached), and the plan's row
   says how far it got, for example "Stopped · 2 of 5 steps done". Hold
   the pointer over the row to see when the step it reached stopped, for
   example "Stopped 03:00 · 41:00".

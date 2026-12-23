@@ -37,9 +37,10 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::bench::{load_store, Bench};
+use super::bench::{load_store, Bench, Target};
 use super::geometry::{ways, Direction, REST};
 use super::port;
 use super::store::{ServoSettings, StandId, StandSettings, StandStore};
@@ -225,6 +226,9 @@ impl Pose {
     }
 }
 
+/// Where Finish leaves the stand: the rest pose, 6 Down.
+pub const FINISHED_AT: crate::session::Position = REST;
+
 /// The rest pose Match asks the stand to match.
 pub fn rest_pose() -> Pose {
     let a = ways(REST)[0];
@@ -258,6 +262,14 @@ pub struct SetUp {
     /// This Set Up kept something: Which Motor's roles or directions,
     /// Match's zeros, a taught position or limits ([`SetUp::changed`]).
     changed: bool,
+    /// [`SetUp::turn_to_drawing`] turned the stand to 6 Down by its kept
+    /// zeros, and nothing has moved it since: Match then keeps those
+    /// zeros rather than the turn's arrival error (Norm 258 on #3386).
+    /// Any jog, tap, Which Motor move or keep, Try It move or recentre
+    /// clears it.
+    at_drawing: bool,
+    /// The E-STOP ([`SetUp::stop_on`]).
+    e_stop: Arc<AtomicBool>,
 }
 
 /// The last tap: its role, its signed step, its servo's bus ID and the
@@ -273,8 +285,9 @@ struct TapOwed {
 impl SetUp {
     /// Open the controller of stand `id`, wherever it is plugged in now.
     /// Refused when the stands' settings can't be read (they would be
-    /// written over) or there is no settings folder.
-    pub fn open(id: &StandId) -> Result<SetUp, String> {
+    /// written over) or there is no settings folder. Every move it makes
+    /// stops at `e_stop` ([`SetUp::stop_on`]).
+    pub fn open(id: &StandId, e_stop: Arc<AtomicBool>) -> Result<SetUp, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = (infos.iter())
             .find(|i| i.has(&id.controller))
@@ -285,7 +298,9 @@ impl SetUp {
         }
         let store = p.ok_or("there is no settings folder")?;
         let bench = Bench::open(Some(&info.port))?;
-        Ok(SetUp::on(bench, id.clone(), store))
+        let mut s = SetUp::on(bench, id.clone(), store);
+        s.stop_on(e_stop);
+        Ok(s)
     }
 
     fn on(mut bench: Bench, id: StandId, store: PathBuf) -> SetUp {
@@ -299,7 +314,21 @@ impl SetUp {
             shown_home: None,
             tap_owed: None,
             changed: false,
+            at_drawing: false,
+            e_stop: Arc::default(),
         }
+    }
+
+    /// From now on every move Set Up makes stops where the servo is, its
+    /// torque off, once `e_stop` is set, and none starts while it is.
+    fn stop_on(&mut self, e_stop: Arc<AtomicBool>) {
+        self.bench.controller().stop_on(Some(Arc::clone(&e_stop)));
+        self.e_stop = e_stop;
+    }
+
+    /// Whether the E-STOP is on.
+    fn stopped(&self) -> bool {
+        self.e_stop.load(Ordering::Relaxed)
     }
 
     /// Whether this Set Up changed the stand's set-up: Which Motor's
@@ -354,6 +383,7 @@ impl SetUp {
         if !self.id.bus_ids.contains(&bus_id) {
             return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
         }
+        self.at_drawing = false;
         let home = (self.shown_home).filter(|h| h.0 == bus_id).map(|h| h.1);
         let (moved, way) = self.bench.nudge(bus_id, home)?;
         self.shown_home = moved.wiggle_start.map(|h| (bus_id, h));
@@ -386,6 +416,7 @@ impl SetUp {
     pub fn keep_roles(&mut self, roles: Roles) -> Result<(), String> {
         // The roles are given again: no tap's carry goes on (Norm 253).
         self.tap_owed = None;
+        self.at_drawing = false;
         let id = self.id.clone();
         let mut ids = [roles.rotation, roles.tilt];
         ids.sort_unstable();
@@ -463,6 +494,7 @@ impl SetUp {
     /// it (see the module's header). Whether it moved: a servo at a limit
     /// doesn't.
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
+        self.at_drawing = false;
         if self.matched {
             if self.teaching {
                 self.widen(role, step_deg)?;
@@ -608,9 +640,15 @@ impl SetUp {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
+        // Turned to the drawing by its kept zeros and not moved since: the
+        // person says it matches, so those zeros stay, not where the turn
+        // happened to arrive (Norm 258 on #3386).
+        let keep_zeros = std::mem::take(&mut self.at_drawing);
         self.keep(|kept| {
             for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
-                servo.zero = Some(raw);
+                if !keep_zeros {
+                    servo.zero = Some(raw);
+                }
                 servo.direction.get_or_insert(Direction::Forward);
             }
             // Matched to the drawing, it is the reference design: positions
@@ -629,10 +667,47 @@ impl SetUp {
                 // A zero forgotten on the way leaves nothing to count
                 // from: Set Up goes back to Match.
                 self.matched = false;
+                // Stopped, the zeros still hold: Match pressed again, with
+                // nothing moved since, brings the stand back to them. Not
+                // when an answer went missing too, which forgets a zero.
+                let zeros = |k: StandSettings| k.rotation.zero.and(k.tilt.zero).is_some();
+                self.at_drawing = self.stopped() && self.kept().is_some_and(zeros);
                 return Err(e);
             }
         }
         Ok(())
+    }
+
+    /// Before Match (Hugh 211 on #3357): a stand whose position the app
+    /// knows turns to 6 Down, the pose Match draws, by the move a test's
+    /// turn and the Current Position card make ([`Bench::move_to`]), so
+    /// Match keeps zeros that are the drawing's pose and not wherever a
+    /// take left the stand. Known: matched to the reference design,
+    /// confirmed since the app last lost track of it
+    /// ([`super::turn::Turner::confirmed`]), and nothing kept in this Set
+    /// Up since. Set `stop` and it stops part way, torque off. Whether it
+    /// turned: a stand whose position isn't known isn't turned, and is
+    /// matched by eye as before. A turn that fails loses the app's track
+    /// of the stand, so it asks again before its next turn. Turned, Match
+    /// pressed before anything moves it keeps the kept zeros.
+    pub fn turn_to_drawing(&mut self, stop: Arc<AtomicBool>) -> Result<bool, String> {
+        let kept = self.kept().filter(|k| k.stand().is_some());
+        let known = !self.changed && super::turn::confirmed(&self.id);
+        let Some(kept) = kept.filter(|_| known) else {
+            return Ok(false);
+        };
+        self.tap_owed = None;
+        let rest = REST.code();
+        self.bench.controller().stop_on(Some(stop));
+        let turned = (self.bench).move_to(Target::Position(rest), Some(kept.rotation.bus_id));
+        let e_stop = Some(Arc::clone(&self.e_stop));
+        self.bench.controller().stop_on(e_stop);
+        if turned.is_err() {
+            super::turn::forget(&self.id);
+        }
+        turned?;
+        self.at_drawing = true;
+        Ok(true)
     }
 
     /// Recentre both servos of stand `s` where they stand: each seam goes
@@ -640,6 +715,7 @@ impl SetUp {
     /// whose answer went missing forgets the zero (Felix 38), so the stand
     /// is matched again.
     fn recentre_both(&mut self, s: &StandSettings) -> Result<(), String> {
+        self.at_drawing = false;
         for id in [s.rotation.bus_id, s.tilt.bus_id] {
             self.bench.recentre(id)?;
         }

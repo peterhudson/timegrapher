@@ -29,13 +29,15 @@
 use super::stand_drawing::{Pose, StandDrawing};
 use super::*;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use timegrapher_core::position_names::PositionNames;
+use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::stand::bench::Details;
+use timegrapher_core::stand::live::Live;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup;
 use timegrapher_core::stand::turn::{Turner, Unready};
@@ -68,11 +70,33 @@ pub(crate) trait Drive: Send {
     fn pose(&mut self) -> Result<setup::Pose, String>;
     /// The person said the stand matches its drawing.
     fn confirm(&mut self);
+    /// A cycled run's visit starts, or ends: both servos read, and why
+    /// when the stand isn't in place (core's [`Turner::visit_starts`],
+    /// [`Turner::visit_ends`]).
+    fn visit_starts(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn visit_ends(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Whether the last failure was a stand found off its position (core's
+    /// [`Turner::moved`]).
+    fn moved(&self) -> bool {
+        false
+    }
+    /// Whether an unattended run carries on after the failure just given
+    /// (core's [`Turner::carries_on`]).
+    fn carries_on(&mut self) -> bool {
+        false
+    }
     /// The Stand pane's Details (#3342): both servos read, as core reads
     /// them. Moves nothing.
     fn details(&mut self) -> Result<Details, String> {
         Err(NO_DETAILS.into())
     }
+    /// Tell `live` what both servos read as it turns, for the Stand pane
+    /// (#3510).
+    fn tell(&mut self, _live: Live) {}
 }
 
 impl Drive for Turner {
@@ -94,8 +118,23 @@ impl Drive for Turner {
     fn confirm(&mut self) {
         Turner::confirm(self)
     }
+    fn visit_starts(&mut self) -> Result<(), String> {
+        Turner::visit_starts(self)
+    }
+    fn visit_ends(&mut self) -> Result<(), String> {
+        Turner::visit_ends(self)
+    }
+    fn moved(&self) -> bool {
+        Turner::moved(self)
+    }
+    fn carries_on(&mut self) -> bool {
+        Turner::carries_on(self)
+    }
     fn details(&mut self) -> Result<Details, String> {
         Turner::details(self)
+    }
+    fn tell(&mut self, live: Live) {
+        Turner::tell(self, live)
     }
 }
 
@@ -107,6 +146,12 @@ enum Ask {
     /// End the reading open: of step `step`, labelled `label`, to note;
     /// `None` for one given up (Restart, Pause), whose note isn't kept.
     End(Option<(usize, String)>),
+    /// A cycled run's visit starts to be measured, its Settle over: read
+    /// both servos (#3415).
+    VisitStarts,
+    /// It ends, or in one position runs another Each Position: read them
+    /// again, before anything drives the stand.
+    VisitEnds,
     /// The person's answer to [`Answer::Confirm`]: whether the stand
     /// matches its drawing.
     Confirm(bool),
@@ -139,6 +184,14 @@ enum Answer {
     /// position (Norm 200 on #3182). Its torque is off, and it does
     /// nothing more.
     NotStarted(String),
+    /// A cycled run's visit held to its end.
+    VisitHeld,
+    /// A cycled run's visit under way is left out, and whether the run
+    /// carries on; otherwise why it doesn't follows (#3415).
+    LeftOut(LeftOut, bool),
+    /// A cycled run's turn found the stand off the position it was sent
+    /// to, and the run carries on.
+    Missed,
     /// The stand isn't confirmed (plan #3198 step 3): the person is to
     /// say whether it matches its drawing at this pose. It turns nothing
     /// until then.
@@ -158,6 +211,8 @@ pub(crate) struct HeldAt {
     pub(crate) to: Option<Stop>,
     /// The last stop it got to since it opened.
     pub(crate) from: Option<Stop>,
+    /// Whether the turn to `to` had begun to move.
+    pub(crate) began: bool,
 }
 
 /// A stand thread's flags (#3285): `stop` stops a move part way, torque
@@ -175,6 +230,8 @@ pub(crate) struct Flags {
     /// the pane takes them: kept apart from the answers, which only the
     /// test, plan or card that opened the stand takes in.
     details: Arc<Mutex<Option<Result<Details, String>>>>,
+    /// Set once a cycled run has begun ([`TestStand::cycles`]).
+    cycling: Arc<AtomicBool>,
 }
 
 /// Why a lent stand does nothing until it is taken back.
@@ -278,6 +335,24 @@ impl Drive for Port {
             s.confirm();
         }
     }
+    fn visit_starts(&mut self) -> Result<(), String> {
+        match &mut self.stand {
+            Some(s) => s.visit_starts(),
+            None => Err(self.why()),
+        }
+    }
+    fn visit_ends(&mut self) -> Result<(), String> {
+        match &mut self.stand {
+            Some(s) => s.visit_ends(),
+            None => Err(self.why()),
+        }
+    }
+    fn moved(&self) -> bool {
+        self.stand.as_ref().is_some_and(|s| s.moved())
+    }
+    fn carries_on(&mut self) -> bool {
+        self.stand.as_mut().is_some_and(|s| s.carries_on())
+    }
     // Lent, its port is free once Set Up has closed (the pane reads
     // nothing while Set Up is open): opened just for the read.
     fn details(&mut self) -> Result<Details, String> {
@@ -294,6 +369,8 @@ impl Drive for Port {
 struct Course {
     to: Option<Stop>,
     from: Option<Stop>,
+    /// Whether the turn to `to` has begun to move.
+    began: bool,
 }
 
 impl Flags {
@@ -370,6 +447,7 @@ fn held_at(stand: &mut Port, course: &Course) -> HeldAt {
         },
         to: course.to.clone(),
         from: course.from.clone(),
+        began: course.began,
     }
 }
 
@@ -429,7 +507,11 @@ fn turn_held(
     waiting: &mut VecDeque<Ask>,
 ) -> Option<Answer> {
     let (asks, answers) = io;
-    course.to = Some(stop.clone());
+    (course.to, course.began) = (Some(stop.clone()), false);
+    // Asked while held: All Clear says the turn it will make (#3458).
+    if flags.held.load(Ordering::SeqCst) {
+        let _ = answers.send(Answer::Held(held_at(stand, course)));
+    }
     loop {
         if !flags.wait_release(stand, course, asks, answers, waiting) {
             return None;
@@ -437,6 +519,7 @@ fn turn_held(
         if !confirm_first(stand, flags, asks, answers, waiting) {
             return None;
         }
+        course.began = true;
         match stand.turn(stop.clone()) {
             Ok(()) => {
                 course.from = course.to.take();
@@ -472,8 +555,6 @@ fn once(open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static) 
     Box::new(move || open.take().map_or_else(|| Err(LENT.into()), |o| o()))
 }
 
-/// [`run`] with an [`Opener`] that opens the stand again each time it is
-/// taken back from Set Up (#3348).
 /// The thread's stand opened, and said to match its drawing where it
 /// asks: none when it couldn't be, its failure answered, or the test let
 /// it go. One opened while Set Up holds its station opens once Set Up
@@ -508,6 +589,32 @@ fn first_open(
     confirm_first(&mut stand, flags, asks, answers, waiting).then_some(stand)
 }
 
+/// A cycled run's visit read back, as its Settle ends or as it `ends`
+/// (#3415): what it finds, none where there is nothing to say. One off its
+/// goal or not read is left out, and is a failure unless the run carries on.
+fn read_visit(stand: &mut Port, ends: bool, motion: &Motion) -> Vec<Answer> {
+    let read = match ends {
+        true => stand.visit_ends(),
+        false => stand.visit_starts(),
+    };
+    let Err(e) = read else {
+        return ends.then_some(Answer::VisitHeld).into_iter().collect();
+    };
+    motion.set_lost(true);
+    let why = match stand.moved() {
+        true => LeftOut::Moved,
+        false => LeftOut::NotRead,
+    };
+    let on = stand.carries_on();
+    let mut said = vec![Answer::LeftOut(why, on)];
+    if !on {
+        said.push(Answer::Failed(e));
+    }
+    said
+}
+
+/// [`run`] with an [`Opener`] that opens the stand again each time it is
+/// taken back from Set Up (#3348).
 fn run_port(
     open: Opener,
     flags: &Flags,
@@ -531,22 +638,30 @@ fn run_port(
     let mut course = Course {
         to: None,
         from: None,
+        began: false,
     };
     // Asked before the person answered, kept for after.
     let mut waiting = VecDeque::new();
+    // The cycled run's visit under way is left out already: not read again.
+    let mut left_out = false;
     let io = (&asks, &answers);
     let Some(mut stand) = first_open(open, flags, &course, io, &mut waiting) else {
         return;
     };
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
+        let cycling = flags.cycling.load(Ordering::SeqCst);
         let answer = match ask {
             Ask::Turn(stop) => {
-                motion.moving.store(true, Ordering::Relaxed);
+                left_out = false;
+                motion.starts(Some(&stop));
                 let io = (&asks, &answers);
                 match turn_held(&mut stand, stop, flags, &mut course, io, &mut waiting) {
                     Some(a) => {
                         motion.ended(a == Answer::Arrived);
-                        a
+                        match a {
+                            Answer::Failed(_) if cycling && stand.carries_on() => Answer::Missed,
+                            a => a,
+                        }
                     }
                     None => return,
                 }
@@ -569,7 +684,7 @@ fn run_port(
                     motion.moving.store(false, Ordering::Relaxed);
                     continue;
                 };
-                motion.moving.store(true, Ordering::Relaxed);
+                motion.starts(Some(&back));
                 let io = (&asks, &answers);
                 match turn_held(&mut stand, back, flags, &mut course, io, &mut waiting) {
                     Some(Answer::Arrived) => {
@@ -593,6 +708,16 @@ fn run_port(
                     Answer::NotStarted(e)
                 }
             },
+            Ask::VisitStarts | Ask::VisitEnds if left_out => continue,
+            Ask::VisitStarts | Ask::VisitEnds => {
+                let mut said = read_visit(&mut stand, ask == Ask::VisitEnds, motion);
+                left_out = matches!(said.first(), Some(Answer::LeftOut(..)));
+                let Some(last) = said.pop() else { continue };
+                for a in said {
+                    let _ = answers.send(a);
+                }
+                last
+            }
             Ask::End(of) => {
                 let label = of.as_ref().map_or("", |(_, l)| l.as_str());
                 let note = stand.reading_ends(label);
@@ -617,11 +742,18 @@ fn run_port(
 /// was last asked: from launch (nothing in the app knows where a stand
 /// is until it turns, Vernon 360 on #3290), or since a turn failed, was
 /// stopped part way, or a pick found it unplugged or not set up. A turn
-/// that arrives, or Set Up finished, makes it known.
+/// that arrives, or Set Up finished, makes it known. And how many turns
+/// have ended, so the Stand pane reads again after a turn it wasn't drawn
+/// for (#3384); where the turn under way goes, which the pane names
+/// (Hugh 211 on #3567); and what both servos read as it turned, which the
+/// pane shows as it comes (#3510).
 #[derive(Debug)]
 pub(crate) struct Motion {
     pub(crate) moving: AtomicBool,
     pub(crate) lost: AtomicBool,
+    turns: AtomicUsize,
+    to: Mutex<Option<Stop>>,
+    pub(crate) live: Live,
 }
 
 impl Default for Motion {
@@ -629,6 +761,9 @@ impl Default for Motion {
         Motion {
             moving: AtomicBool::new(false),
             lost: AtomicBool::new(true),
+            turns: AtomicUsize::new(0),
+            to: Mutex::new(None),
+            live: Live::default(),
         }
     }
 }
@@ -646,9 +781,27 @@ impl Motion {
         self.lost.store(lost, Ordering::Relaxed);
     }
 
+    /// How many turns have ended since the app started.
+    pub(crate) fn turns(&self) -> usize {
+        self.turns.load(Ordering::Relaxed)
+    }
+
+    /// A turn starts, to `to` where that is known yet.
+    pub(super) fn starts(&self, to: Option<&Stop>) {
+        *self.to.lock().unwrap_or_else(|e| e.into_inner()) = to.cloned();
+        self.moving.store(true, Ordering::Relaxed);
+    }
+
+    /// Where the turn under way goes, once its thread has it.
+    pub(super) fn to(&self) -> Option<Stop> {
+        let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
+        to.clone().filter(|_| self.moving())
+    }
+
     /// A turn ended: there (`arrived`), or not known where.
-    fn ended(&self, arrived: bool) {
+    pub(super) fn ended(&self, arrived: bool) {
         self.set_lost(!arrived);
+        self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
     }
 }
@@ -669,8 +822,26 @@ pub(crate) struct TestStand {
     asking: Option<Box<(setup::Pose, Option<StandDrawing>)>>,
     /// Where the E-STOP left it, once its thread has read it back.
     pub(super) held_at: Option<Box<HeldAt>>,
+    /// Read-backs asked for and not yet come: only the last E-STOP's
+    /// answer says where the stand is (#3419).
+    held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
     motion: Arc<Motion>,
+}
+
+/// What a cycled run's stand did, in order ([`TestStand::cycle_answer`]).
+#[derive(Debug, PartialEq)]
+pub(super) enum Cycled {
+    /// The watch is where the last turn asked.
+    Arrived,
+    /// The turn missed its position; the run carries on.
+    Missed,
+    /// The visit under way was read in place.
+    VisitHeld,
+    /// The visit under way is left out; whether the run carries on.
+    LeftOut(LeftOut, bool),
+    /// The stand turns no more, and why.
+    Stopped(String),
 }
 
 /// Why stand `id` can't turn the watch in a test, from the stands'
@@ -710,7 +881,8 @@ impl TestStand {
         // The one opener, again for each time it is taken back from Set
         // Up: core's, which reads the set-up as kept then.
         let open = move || {
-            Turner::open(&id, Arc::clone(&flag), names).map(|t| Box::new(t) as Box<dyn Drive>)
+            let t = Turner::open(&id, Arc::clone(&flag), names)?;
+            Ok(Box::new(t) as Box<dyn Drive>)
         };
         TestStand::spawn(stop, motion, lent, Box::new(open))
     }
@@ -728,7 +900,19 @@ impl TestStand {
 
     /// A stand opened by `open` on a thread of its own, stopped by `stop`;
     /// lent from the start when `lent`.
-    fn spawn(stop: Arc<AtomicBool>, motion: Arc<Motion>, lent: bool, open: Opener) -> TestStand {
+    fn spawn(
+        stop: Arc<AtomicBool>,
+        motion: Arc<Motion>,
+        lent: bool,
+        mut open: Opener,
+    ) -> TestStand {
+        // However it is opened, and each time, it tells the pane.
+        let live = motion.live.clone();
+        let open: Opener = Box::new(move || {
+            let mut stand = open()?;
+            stand.tell(live.clone());
+            Ok(stand)
+        });
         let (asks, asked) = mpsc::channel();
         let (answered, answers) = mpsc::channel();
         let flags = Flags {
@@ -753,6 +937,7 @@ impl TestStand {
             reading: None,
             asking: None,
             held_at: None,
+            held_asked: 0,
             motion,
         }
     }
@@ -764,6 +949,7 @@ impl TestStand {
         self.flags.held.store(true, Ordering::SeqCst);
         self.flags.stop.store(true, Ordering::SeqCst);
         self.held_at = None;
+        self.held_asked += 1;
         self.ask(Ask::Held);
     }
 
@@ -775,7 +961,7 @@ impl TestStand {
         // Its return turn is under way from now, before its thread takes
         // the ask up.
         if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
-            self.motion.moving.store(true, Ordering::Relaxed);
+            self.motion.starts(None);
         }
         self.flags.held.store(false, Ordering::SeqCst);
         self.ask(Ask::Release);
@@ -808,9 +994,16 @@ impl TestStand {
     /// was, so the caller passes it over.
     fn kept_held(&mut self, a: &Answer) -> bool {
         if let Answer::Held(at) = a {
-            self.held_at = Some(Box::new(at.clone()));
+            self.held_asked = self.held_asked.saturating_sub(1);
+            self.held_at = (self.held_asked == 0).then(|| Box::new(at.clone()));
         }
         matches!(a, Answer::Held(_))
+    }
+
+    /// Whether its thread, let go, still has the stand's port open: no
+    /// one can ask it to read the servos, nor open the stand yet.
+    pub(super) fn closing(&self) -> bool {
+        self.asks.is_none() && !self.ended()
     }
 
     /// Ask its thread to read both servos for the Stand pane's Details
@@ -831,16 +1024,19 @@ impl TestStand {
 
     fn ask(&self, ask: Ask) {
         if let Some(a) = &self.asks {
-            // Turning from the ask, before its thread takes it up.
-            if matches!(ask, Ask::Turn(_)) {
-                self.motion.moving.store(true, Ordering::Relaxed);
+            // Turning from the ask, before its thread takes it up; one
+            // asked during another turn waits for it.
+            if let Ask::Turn(stop) = &ask {
+                if !self.motion.moving() {
+                    self.motion.starts(Some(stop));
+                }
             }
             let _ = a.send(ask);
         }
     }
 
-    /// Turn the watch to `stop`, outside a guided test (a plan's Hold a
-    /// Position, #3062): [`Self::answer`] says when it is there.
+    /// Turn the watch to `stop`, outside a guided test (the Current Position
+    /// card's, #3237): [`Self::answer`] says when it is there.
     pub(super) fn turn(&mut self, stop: Stop) {
         self.ask(Ask::Turn(stop));
     }
@@ -850,15 +1046,59 @@ impl TestStand {
     /// it turns.
     pub(super) fn answer(&mut self) -> Option<Result<(), String>> {
         loop {
+            match self.cycle_answer()? {
+                Cycled::Arrived => return Some(Ok(())),
+                Cycled::Stopped(why) => return Some(Err(why)),
+                Cycled::Missed | Cycled::VisitHeld | Cycled::LeftOut(..) => {}
+            }
+        }
+    }
+
+    /// What a cycled run's stand did next since last asked: none while it
+    /// turns or waits.
+    pub(super) fn cycle_answer(&mut self) -> Option<Cycled> {
+        loop {
             match self.answers.try_recv() {
                 Ok(Answer::Confirm(pose)) => self.asking = Some(Box::new((pose, None))),
-                Ok(Answer::Held(at)) => self.held_at = Some(Box::new(at)),
-                Ok(Answer::Arrived) => return Some(Ok(())),
-                Ok(Answer::Failed(why) | Answer::NotStarted(why)) => return Some(Err(why)),
-                Ok(Answer::Ended(..)) => {}
+                Ok(a) if self.kept_held(&a) => {}
+                Ok(Answer::Arrived) => return Some(Cycled::Arrived),
+                Ok(Answer::Missed) => return Some(Cycled::Missed),
+                Ok(Answer::LeftOut(why, on)) => return Some(Cycled::LeftOut(why, on)),
+                Ok(Answer::VisitHeld) => return Some(Cycled::VisitHeld),
+                Ok(Answer::Failed(why) | Answer::NotStarted(why)) => {
+                    return Some(Cycled::Stopped(why))
+                }
+                Ok(Answer::Ended(..) | Answer::Held(_)) => {}
                 Err(TryRecvError::Empty) => return None,
-                Err(TryRecvError::Disconnected) => return Some(Err(STOPPED_ANSWERING.into())),
+                Err(TryRecvError::Disconnected) => {
+                    return Some(Cycled::Stopped(STOPPED_ANSWERING.into()))
+                }
             }
+        }
+    }
+
+    /// A cycled run has begun on the stand: from now a slip leaves out the
+    /// visit it fell in and the run carries on ([`Turner::carries_on`]).
+    pub(super) fn cycles(&self) {
+        self.flags.cycling.store(true, Ordering::SeqCst);
+    }
+
+    /// A cycled run's visit starts to be measured: both servos are read.
+    pub(super) fn visit_starts(&self) {
+        self.ask(Ask::VisitStarts);
+    }
+
+    /// The visit ends, or runs on in one position: both are read again.
+    pub(super) fn visit_ends(&self) {
+        self.ask(Ask::VisitEnds);
+    }
+
+    /// The run is over: the stand let go and its thread waited for, so
+    /// every answer it gave, the last visit's among them, is in.
+    pub(super) fn finish(&mut self) {
+        self.let_go();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
         }
     }
 
@@ -1021,10 +1261,19 @@ impl TimegrapherApp {
                 }
             }
             Answer::Ended(_, None) => {}
-            Answer::Arrived => self.stand_arrived(now),
+            Answer::Arrived => {
+                self.stand_arrived(now);
+                self.bench_before_at(self.bench.take.position);
+            }
             Answer::Failed(why) if held => self.stand_failed(why),
             Answer::NotStarted(why) if held => self.stand_not_at_position(why, now),
-            Answer::Failed(_) | Answer::NotStarted(_) | Answer::Confirm(_) | Answer::Held(_) => {}
+            Answer::Failed(_)
+            | Answer::NotStarted(_)
+            | Answer::Confirm(_)
+            | Answer::Held(_)
+            | Answer::VisitHeld
+            | Answer::LeftOut(..)
+            | Answer::Missed => {}
         }
     }
 
@@ -1034,7 +1283,7 @@ impl TimegrapherApp {
     /// turn.
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
         if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
-            test.pause(now);
+            test.reading_refused(now);
         }
         self.stand_failed(why);
     }
@@ -1058,9 +1307,9 @@ impl TimegrapherApp {
     /// The stand couldn't be opened or failed to turn the watch: its torque
     /// is off, nothing more moves, and the test stops, saying why (Hugh
     /// 179 on #3146): nobody turns a watch held in the stand by hand.
-    /// Before a position is measured it stops before it began and keeps
-    /// nothing; after, it ends as Stop Test ends it, keeping the positions
-    /// measured. Under a plan, the plan stops it, saying why.
+    /// Before a position is measured whole it keeps nothing, and says it
+    /// stopped before it began only where nothing was measured; after, it
+    /// ends as Stop Test ends it, keeping the positions measured. Under a plan, the plan stops it, saying why.
     fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {
@@ -1080,8 +1329,12 @@ impl TimegrapherApp {
         if why == LISTENING_STOPPED {
             return self.stop_test();
         }
+        // Nothing is kept before a position is measured whole; only a test
+        // that measured nothing stopped before it began (Hugh 211 on
+        // #3357).
         if test.stretches().is_empty() {
-            return self.stopped_before_begun(name, &why);
+            let measured = test.measured_any();
+            return self.stopped_before_begun(name, &why, measured);
         }
         self.stop_test();
         self.error(format!(
@@ -1109,8 +1362,8 @@ const CONFIRM_W: f32 = 420.0;
 
 impl TimegrapherApp {
     /// The stand on this bench that waits for the person to say it
-    /// matches its drawing: its guided test's, its Power Reserve run's,
-    /// its plan's or its Current Position card's (#3237).
+    /// matches its drawing: its guided test's, its Power Reserve run's
+    /// or its Current Position card's (#3237).
     pub(super) fn asking_stand(&mut self) -> Option<&mut TestStand> {
         if (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking) {
             return self.bench.test.stand.as_mut();
@@ -1118,10 +1371,7 @@ impl TimegrapherApp {
         if self.reserve_test_stand().is_some_and(|s| s.asking()) {
             return self.reserve_test_stand();
         }
-        if self.card_test_stand().is_some_and(|s| s.asking()) {
-            return self.card_test_stand();
-        }
-        self.plan_test_stand().filter(|s| s.asking())
+        self.card_test_stand().filter(|s| s.asking())
     }
 
     /// Before a stand turns the watch for the first time since the app

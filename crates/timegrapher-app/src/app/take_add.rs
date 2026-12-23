@@ -146,8 +146,7 @@ impl TimegrapherApp {
     fn added_in_use(&mut self, id: String, done: Result<(PathBuf, Option<String>), String>) {
         match done {
             Ok((to, _)) => {
-                self.watches_view.watch_open = Some(id);
-                self.watches_view.unsorted_open = false;
+                self.watches_view.pick(watches_view::Picked::watch(id));
                 self.info_msg(in_use_words(&file_name(&to)));
             }
             Err(e) => self.error(format!("The take couldn't be added: {e}")),
@@ -167,8 +166,7 @@ impl TimegrapherApp {
                 // What is on show is now the watch's take, copied or
                 // moved.
                 self.take_moved(from, &to);
-                self.watches_view.watch_open = Some(id);
-                self.watches_view.unsorted_open = false;
+                self.watches_view.pick(watches_view::Picked::watch(id));
                 match left {
                     Some(why) => self.error(why),
                     None => self.info_msg(said.unwrap_or_else(|| {
@@ -199,9 +197,10 @@ impl TimegrapherApp {
     /// take opened from outside Watches that names a watch not in them
     /// (#1628).
     pub(super) fn own_watch_add(&self) -> Option<OwnWatchAdd> {
-        let Some((name, false)) = self.named_watch() else {
+        if self.open_watch().is_some() {
             return None;
-        };
+        }
+        let (name, _) = self.named_watch()?;
         let dir = self.opened_take_folder()?;
         let (into, refused) = match &self.library {
             Ok(Some(l)) => (

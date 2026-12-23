@@ -3,11 +3,15 @@
 
 use super::*;
 
+/// A reading the strip worked out, and what it rested on then
+/// ([`timegrapher_core::live::LiveAnalyzer::rests_on`]).
+pub(super) type StripPoint = (TrendPoint, Option<u64>);
+
 /// What the bench has read from the take on show, and what it is reading.
 pub(super) struct Results {
     /// Readings worked out afresh over the strip's window when the run kept
     /// for the whole take is too sparse there, with what they were for.
-    pub(super) strip_points: Option<(StripKey, Vec<TrendPoint>)>,
+    pub(super) strip_points: Option<(StripKey, Vec<StripPoint>)>,
     /// Core's readings the Distributions pane counts (#1144), what they were
     /// read for and up to, and the run in the background that replaces them.
     pub(super) dist_readings: Option<result_keys::DistRead<DistReadings>>,
@@ -43,6 +47,9 @@ pub(super) struct Results {
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
     pub(super) trend_key: TrendKey,
+    /// The seconds the reading cards' sparklines have read
+    /// ([`TimegrapherApp::spark_trend`]).
+    pub(super) sparks: std::cell::RefCell<readouts::SparkKept>,
     /// The last [`TimegrapherApp::whole_take`] and what it was read from.
     pub(super) whole_take: std::cell::RefCell<Option<(WholeKey, Option<WholeTake>)>>,
     /// The last stopped card's own span read, and what it was read from
@@ -83,6 +90,7 @@ impl Default for Results {
             steady_work: (Default::default(), std::time::Instant::now()),
             trend: Vec::new(),
             trend_key: TrendKey::default(),
+            sparks: Default::default(),
             whole_take: Default::default(),
             own_span: Default::default(),
             free_table: Default::default(),

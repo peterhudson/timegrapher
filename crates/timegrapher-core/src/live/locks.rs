@@ -92,9 +92,7 @@ impl LiveAnalyzer {
         let i = locks.iter().rposition(|l| l.from_s <= t)?;
         let lock = &locks[i];
         let to = locks.get(i + 1).map_or(t, |n| n.from_s.min(t));
-        let a = self.beats.partition_point(|b| b.time < lock.from_s);
-        let z = self.beats.partition_point(|b| b.time <= to);
-        let beats = &self.beats[a..z.max(a)];
+        let beats = &self.beats[self.beats_from_to(lock.from_s, to)];
         let rate = crate::timing::lock_rate(beats, lock.bph, &self.lock_cuts(beats));
         Some((lock, rate))
     }
@@ -141,23 +139,43 @@ impl LiveAnalyzer {
             crate::set_rate::judged(no_watch.is_none(), no_watch),
             awaiting,
         );
-        // The lock's beats so far, where the reading's own stretch can be
-        // too short to say whether they fall on every place.
-        let lock_beats = {
-            let a = self.beats.partition_point(|b| b.time < lock.from_s);
-            let z = self.beats.partition_point(|b| b.time <= t);
-            &self.beats[a..z.max(a)]
+        let heard = |every_place| {
+            crate::set_rate::disagrees_with(
+                Some(set),
+                verdict,
+                every_place,
+                lock.guessed,
+                rate,
+                measured,
+            )
         };
-        let every_place = no_watch != Some(measure::NoWatchReason::SkipsPlaces)
-            && measure::skipped_places::holds_every_place(lock_beats, lock.from_s);
-        crate::set_rate::disagrees_with(
-            Some(set),
-            verdict,
-            every_place,
-            lock.guessed,
-            rate,
-            measured,
-        )
+        // Whether the beats fall on every place is asked only where the
+        // answer turns on it, as each of a redraw's readings comes here
+        // (#3494).
+        let skips = heard(false);
+        if no_watch == Some(measure::NoWatchReason::SkipsPlaces) || heard(true) == skips {
+            return skips;
+        }
+        // The lock's beats so far, where the reading's own stretch can be
+        // too short to say whether they fall on every place: kept count of
+        // as they settle, not gone through again for every reading (#3553).
+        let run = self.beats_from_to(lock.from_s, t);
+        heard(self.places.holds(&self.beats, run))
+    }
+
+    /// The beats from `from_s` to `to`, by place in the list.
+    fn beats_from_to(&self, from_s: f64, to: f64) -> std::ops::Range<usize> {
+        let a = self.beats.partition_point(|b| b.time < from_s);
+        a..self.beats.partition_point(|b| b.time <= to).max(a)
+    }
+
+    /// Counts the places the latest lock's beats fall at, those settled
+    /// since the last pass ([`measure::skipped_places::RunningPlaces`]).
+    pub(super) fn count_places(&mut self) {
+        if let Some(lock) = self.locks.0.last() {
+            let run = self.beats_from_to(lock.from_s, f64::INFINITY);
+            self.places.count(&self.beats, run);
+        }
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is
@@ -308,6 +326,8 @@ impl LiveAnalyzer {
         self.beats.retain(|b| !out(b.time));
         if self.beats.len() < n {
             self.beats_gen = fresh_gen();
+            self.past_gen = fresh_gen();
+            self.places = Default::default();
         }
         self.clipped.retain(|&t| !out(t));
         self.amp.retain(|w| !out(w.start_s));
@@ -541,5 +561,222 @@ mod tests {
         };
         assert_eq!(points(&l), points(&watch));
         assert!(points(&l)[0].is_some());
+    }
+
+    /// A 28,800 watch heard for 30 s at 28,800 set, the rate its lock
+    /// guessed put at `guessed`.
+    fn heard_at_a_set_rate(guessed: Option<u32>) -> LiveAnalyzer {
+        let sound = crate::synth::generate(
+            &crate::synth::SynthConfig {
+                duration_s: 30.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.bph = Some(28_800);
+        let mut l = LiveAnalyzer::new(sound.sample_rate, cfg);
+        l.push(&sound.samples);
+        assert!(l.reading(10.0).rate_s_per_day.is_some());
+        l.locks.0.last_mut().unwrap().guessed = guessed;
+        l
+    }
+
+    /// The lock's beats at 28,800 go on to `to_s`, those kept whose number
+    /// `keeps` says so, as if heard all along.
+    fn go_on(l: &mut LiveAnalyzer, to_s: f64, keeps: impl Fn(i64) -> bool) {
+        let mut b = *l.beats.last().unwrap();
+        while b.time + 0.125 < to_s {
+            b.index += 1;
+            b.time += 0.125;
+            if keeps(b.index) {
+                l.beats.push(b);
+            }
+        }
+        l.beats_gen = fresh_gen();
+        l.count_places();
+    }
+
+    /// The places a 21,600 watch's beats fall at on the 28,800 grid.
+    fn of_21_600(i: i64) -> bool {
+        i % 4 != 0
+    }
+
+    /// The beat rate a reading over the last 10 s before `t` names.
+    fn named_at(l: &LiveAnalyzer, t: f64) -> Option<u32> {
+        l.reading_at(t, 10.0).caveats.iter().find_map(|c| match c {
+            measure::Caveat::SetRateDisagrees { heard } => Some(*heard),
+            _ => None,
+        })
+    }
+
+    /// With the beat rate set, as a calibre sets it, a reading costs no
+    /// more a day into the take than an hour in: whether the rate guessed
+    /// at the lock was the one set or was wrong, and where every fourth
+    /// place was empty until the last minutes, so the places' medians are
+    /// asked for too (#3494, #3553).
+    #[test]
+    fn a_reading_at_a_set_rate_costs_no_more_a_day_in() {
+        for (guessed, skips) in [(28_800, false), (21_600, false), (21_600, true)] {
+            let mut l = heard_at_a_set_rate(Some(guessed));
+            let mut quickest_at = |hours: f64| {
+                let t = hours * 3600.0;
+                if skips {
+                    go_on(&mut l, t - 250.0, of_21_600);
+                }
+                go_on(&mut l, t, |_| true);
+                let once = || {
+                    let start = std::time::Instant::now();
+                    assert!(l.reading_at(t, 10.0).rate_s_per_day.is_some());
+                    start.elapsed()
+                };
+                (0..5).map(|_| once()).min().unwrap()
+            };
+            let (hour, day) = (quickest_at(1.0), quickest_at(24.0));
+            assert!(
+                day < hour * 4,
+                "guessed {guessed}, skips {skips}: an hour in {hour:?}, a day in {day:?}"
+            );
+        }
+    }
+
+    /// Whether the count kept answers as going through every beat of the
+    /// lock does ([`measure::skipped_places::holds_every_place`]), at the
+    /// newest beat and at readings back in the take; and that answer. Once
+    /// a pass has counted, it holds what a count from nothing does.
+    fn kept_as_gone_through(l: &LiveAnalyzer, what: &str) -> bool {
+        let end = l.beats.last().map_or(0.0, |b| b.time);
+        let from_s = l.locks.0.last().map_or(0.0, |k| k.from_s);
+        let at = |t: f64| {
+            let run = l.beats_from_to(from_s, t);
+            let is = measure::skipped_places::holds_every_place(&l.beats[run.clone()], from_s);
+            assert_eq!(l.places.holds(&l.beats, run), is, "{what}, at {t} s");
+            is
+        };
+        for back in [0.7, 5.0, 0.2 * end, 0.6 * end] {
+            at(end - back);
+        }
+        let mut counted = l.clone();
+        counted.count_places();
+        let mut afresh = l.clone();
+        afresh.places = Default::default();
+        afresh.count_places();
+        assert_eq!(counted.places, afresh.places, "{what}");
+        at(end)
+    }
+
+    /// The count of a lock's places is kept through a listen as going
+    /// through its beats gives it, from several starts: a watch at the
+    /// rate set and one at another, silences between, and only the newest
+    /// beats kept. On Auto a second watch's lock starts the count again
+    /// (#3553).
+    #[test]
+    fn the_places_counted_are_the_locks_all_along() {
+        let sound = |bph, seed| {
+            let cfg = crate::synth::SynthConfig {
+                bph,
+                duration_s: 70.0,
+                snr_db: 14.0,
+                seed,
+                ..Default::default()
+            };
+            crate::synth::generate(&cfg, |_| 280.0, |_| 0.0)
+        };
+        let (a, b) = (sound(21_600, 3), sound(28_800, 4));
+        let quiet = vec![0.0; 12 * a.sample_rate as usize];
+        let heard = [&a.samples[..], &quiet, &b.samples, &quiet, &a.samples].concat();
+        let (mut yes, mut no, mut locks, mut passes) = (0, 0, 0, 0);
+        for (set, start_s) in [
+            (Some(28_800), 0.0),
+            (Some(28_800), 0.7),
+            (Some(28_800), 1.9),
+            (None, 0.0),
+            (None, 1.3),
+        ] {
+            let mut cfg = LiveConfig::default();
+            cfg.analysis.bph = set;
+            cfg.max_beats = 400;
+            let mut l = LiveAnalyzer::new(a.sample_rate, cfg);
+            let from = (start_s * f64::from(a.sample_rate)) as usize;
+            for (i, x) in heard[from..].chunks(a.sample_rate as usize).enumerate() {
+                l.push(x);
+                if kept_as_gone_through(&l, &format!("{set:?} from {start_s} s, {i} s in")) {
+                    yes += 1;
+                } else {
+                    no += 1;
+                }
+                locks = locks.max(l.locks.0.len());
+                // Each pass has counted its own beats.
+                let mut counted = l.clone();
+                counted.count_places();
+                passes += usize::from(counted.places == l.places);
+            }
+        }
+        assert!(yes > 20 && no > 20 && locks > 1, "{yes} {no} {locks}");
+        assert!(passes * 10 > (yes + no) * 9, "{passes} of {}", yes + no);
+    }
+
+    /// Beats already counted that change or go are counted again: numbered
+    /// one further after a jump, let go from the middle, and moved in time
+    /// across the lock's start and a reading's (Norm 262 on #3553).
+    #[test]
+    fn the_places_counted_follow_beats_that_change() {
+        let long = || {
+            let mut l = heard_at_a_set_rate(Some(21_600));
+            go_on(&mut l, 300.0, of_21_600);
+            assert!(!kept_as_gone_through(&l, "as heard"));
+            l
+        };
+        // Beats of a watch at every place, let go but for the first 30 s.
+        let mut l = long();
+        l.let_go_within(&[(30.0, 298.0)]);
+        assert!(kept_as_gone_through(&l, "let go"));
+        l.count_places();
+        assert!(kept_as_gone_through(&l, "let go, and counted"));
+        // A few let go, the rest of those counted staying.
+        let mut l = long();
+        l.let_go_within(&[(100.0, 104.1)]);
+        kept_as_gone_through(&l, "a few let go");
+        // Started again, nothing is counted.
+        let mut l = long();
+        l.start_again();
+        assert_eq!(l.places, Default::default());
+        // One further from a jump on, as `settle_sides` numbers them.
+        let mut l = long();
+        l.number_one_further_from(150.0);
+        kept_as_gone_through(&l, "one further");
+        l.count_places();
+        kept_as_gone_through(&l, "one further, and counted");
+        // Each block timed again, 3 ms on.
+        let mut l = long();
+        let first = l.beats[0].time;
+        l.locks.0.last_mut().unwrap().from_s = first + 0.001;
+        l.count_places();
+        let again: Vec<Beat> = (l.beats.iter())
+            .map(|b| Beat {
+                time: b.time - 0.003,
+                ..*b
+            })
+            .collect();
+        l.redrop_heard_blocks(&again, 0.0);
+        kept_as_gone_through(&l, "timed again");
+    }
+
+    /// A watch at the rate set names no other rate however long the take,
+    /// though its lock guessed 21,600; one that beats at 21,600 is named
+    /// all along (#3553).
+    #[test]
+    fn a_long_take_names_the_rate_a_short_one_does() {
+        let mut right = heard_at_a_set_rate(Some(21_600));
+        let mut wrong = heard_at_a_set_rate(Some(21_600));
+        wrong.beats.retain(|b| of_21_600(b.index));
+        wrong.places = Default::default();
+        for t in [60.0, 3600.0, 86_400.0] {
+            go_on(&mut right, t, |_| true);
+            go_on(&mut wrong, t, of_21_600);
+            assert_eq!(named_at(&right, t), None, "{t} s");
+            assert_eq!(named_at(&wrong, t), Some(21_600), "{t} s");
+        }
     }
 }

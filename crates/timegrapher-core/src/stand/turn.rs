@@ -58,6 +58,7 @@ use super::geometry::{
     Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
 };
+use super::live::Live;
 use super::port;
 use super::setup::{angle_words, Pose};
 use super::store::{StandId, StandStore};
@@ -81,8 +82,22 @@ fn confirmed_stands() -> MutexGuard<'static, Vec<StandId>> {
     CONFIRMED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the person has said stand `id` matches its drawing since the
+/// app last lost track of it ([`Turner::confirmed`]).
+pub(crate) fn confirmed(id: &StandId) -> bool {
+    confirmed_stands().contains(id)
+}
+
+/// The person has said stand `id` matches its drawing.
+pub(crate) fn confirm(id: &StandId) {
+    let mut c = confirmed_stands();
+    if !c.contains(id) {
+        c.push(id.clone());
+    }
+}
+
 /// The app has lost track of stand `id`: it asks again before it moves.
-fn forget(id: &StandId) {
+pub(crate) fn forget(id: &StandId) {
     confirmed_stands().retain(|c| c != id);
 }
 
@@ -136,6 +151,9 @@ pub(crate) enum Check {
     /// As a reading starts, more than [`REST_DEG`] from the stop's
     /// planned angle.
     Reading,
+    /// As a cycled run's visit starts or ends, the same (Norm 262 on
+    /// #3415).
+    Visit,
 }
 
 /// Why the stand didn't turn the watch, or a reading couldn't be read
@@ -294,6 +312,9 @@ fn missed_words(miss: &Miss) -> String {
             Check::Reading => {
                 format!("not at {goal} where this position holds it, so no reading starts")
             }
+            Check::Visit => {
+                format!("not at {goal} where this position holds it, so the visit is left out")
+            }
         };
         return format!(
             "the stand's {servo} servo is outside its limits, {then}. Jog it back between its \
@@ -302,8 +323,8 @@ fn missed_words(miss: &Miss) -> String {
     };
     match miss.check {
         Check::Held => format!(
-            "the stand's {servo} servo stopped at {at}, not at {goal} where it was sent: it \
-             didn't get there, so the stand stopped with its torque off"
+            "the stand's {servo} servo stopped at {at}, short of {goal}: something may be in \
+             its way. The stand stopped with its torque off"
         ),
         Check::Rest => format!(
             "the stand's {servo} servo came to rest at {at}, more than {REST_DEG:.0}° from \
@@ -316,6 +337,10 @@ fn missed_words(miss: &Miss) -> String {
         Check::Reading => format!(
             "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
              this position holds it, so no reading starts"
+        ),
+        Check::Visit => format!(
+            "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
+             this position holds it, so the visit is left out"
         ),
     }
 }
@@ -407,7 +432,18 @@ pub struct Turner {
     /// The stand, once opened by [`Turner::open`]: it turns only once
     /// confirmed ([`Turner::confirm`]). None in core's own tests.
     id: Option<StandId>,
+    /// Told what both servos read as it turns (the Stand pane, #3510).
+    live: Option<Live>,
+    /// Whether the last turn or visit's read found a servo off its goal
+    /// ([`Turner::moved`]).
+    slipped: bool,
+    /// How many such slips since a visit last held.
+    slips: u32,
 }
+
+/// How many slips in a row an unattended run carries on after: a second
+/// means something is wrong with the stand, not one knock (#3415).
+const SLIPS_CARRIED: u32 = 1;
 
 impl Turner {
     /// The stand `stand` on `bench`, its tilt servo on bus ID `tilt_id`
@@ -422,7 +458,17 @@ impl Turner {
             reading: None,
             names: PositionNames::default(),
             id: None,
+            live: None,
+            slipped: false,
+            slips: 0,
         }
+    }
+
+    /// From now on, tell `live` what both servos read as the stand turns:
+    /// read whole once, before its next turn moves anything, then at each
+    /// check the turn makes.
+    pub fn tell(&mut self, live: Live) {
+        self.live = Some(live);
     }
 
     /// Open the controller of stand `id`, wherever it is plugged in now,
@@ -455,7 +501,7 @@ impl Turner {
         let (_, store, unreadable) = load_store();
         let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;
         let mut bench = Bench::open(Some(&info.port))?;
-        bench.controller().stop_on(stop);
+        bench.controller().stop_on(Some(stop));
         Ok(Turner {
             names,
             id: Some(id.clone()),
@@ -482,10 +528,7 @@ impl Turner {
     /// running free: it turns from now until the app loses track of it.
     pub fn confirm(&mut self) {
         if let Some(id) = &self.id {
-            let mut c = confirmed_stands();
-            if !c.contains(id) {
-                c.push(id.clone());
-            }
+            confirm(id);
         }
     }
 
@@ -549,9 +592,36 @@ impl Turner {
         if !self.confirmed() {
             return Err(TurnError::NotConfirmed.to_string());
         }
-        (self.turn_to_stop(&stop.into()))
+        let turned = self.turn_to_stop(&stop.into());
+        self.slipped = matches!(turned, Err(TurnError::Missed(_)));
+        turned
             .map(|_| ())
             .map_err(|e| self.lost(e).in_names(names).to_string())
+    }
+
+    /// Whether the last turn or visit's read failed because a servo was found
+    /// off where it was sent, rather than one that couldn't be
+    /// driven or read.
+    pub fn moved(&self) -> bool {
+        self.slipped
+    }
+
+    /// Whether an unattended run carries on after the failure just given,
+    /// its stand turning on with nobody asked (the owner's pick on #3415,
+    /// which changes #3184 for these runs): only after a slip
+    /// ([`Turner::moved`]), the first since a visit held, with both
+    /// servos read inside their limits now. A slip isn't a lost angle, and
+    /// the next turn is checked on arrival as any is.
+    pub fn carries_on(&mut self) -> bool {
+        if !std::mem::take(&mut self.slipped) {
+            return false;
+        }
+        self.slips += 1;
+        let on = self.slips <= SLIPS_CARRIED && self.pose().is_ok();
+        if on {
+            self.confirm();
+        }
+        on
     }
 
     /// A reading starts ([`Turner::begin_reading`]). One that fails to
@@ -607,6 +677,12 @@ impl Turner {
             return Err(TurnError::Reading);
         }
         self.at = None;
+        // Tried again at the next turn if it fails: only the pane waits.
+        if let Some(live) = self.live.as_ref() {
+            if !self.bench.controller().followed() {
+                let _ = self.bench.follow([self.tilt_id, self.rotation_id], live);
+            }
+        }
         let turned = self.legs(stop);
         if turned.is_err() {
             let _ = self.bench.controller().release();
@@ -708,6 +784,14 @@ impl Turner {
         if self.reading.is_some() {
             return Err(TurnError::Reading);
         }
+        self.reading = Some(self.in_place(planned, Check::Reading)?);
+        Ok(())
+    }
+
+    /// Both servos read now, each within [`REST_DEG`] of the angles
+    /// `planned` that hold the watch where it was turned; else the miss,
+    /// as `check`.
+    fn in_place(&mut self, planned: Angles, check: Check) -> Result<Start, TurnError> {
         let start = Start {
             tilt: self.bench.controller().read(self.tilt_id)?,
             rotation: self.bench.controller().read(self.rotation_id)?,
@@ -722,11 +806,36 @@ impl Turner {
                     role,
                     at_deg,
                     goal_deg,
-                    check: Check::Reading,
+                    check,
                 }));
             }
         }
-        self.reading = Some(start);
+        Ok(start)
+    }
+
+    /// Both servos read as a cycled run's visit starts or ends, each in
+    /// place or the visit is left out (Norm 262 on #3415): against the
+    /// planned angles alone, as the turn's arrival is, so a drift that
+    /// ends in place keeps it.
+    fn visit_read(&mut self) -> Result<(), String> {
+        let read = match self.at.clone() {
+            Some((_, planned)) => self.in_place(planned, Check::Visit).map(|_| ()),
+            None => Err(TurnError::NoReading),
+        };
+        self.slipped = matches!(read, Err(TurnError::Missed(_)));
+        read.map_err(|e| self.lost(e).to_string())
+    }
+
+    /// A cycled run's visit starts to be measured, its Settle over.
+    pub fn visit_starts(&mut self) -> Result<(), String> {
+        self.visit_read()
+    }
+
+    /// The visit ends, before anything drives the stand. One that held
+    /// means the next slip is again a single one ([`Turner::carries_on`]).
+    pub fn visit_ends(&mut self) -> Result<(), String> {
+        self.visit_read()?;
+        self.slips = 0;
         Ok(())
     }
 
@@ -812,9 +921,9 @@ fn unready_in(store: &StandStore, unreadable: bool, id: &StandId) -> Option<Unre
 fn kept_stand(store: &StandStore, id: &StandId) -> Result<(Stand, u8, u8), Unready> {
     let kept = store.get(id).ok_or(Unready::NotSetUp)?;
     match kept.stand() {
+        _ if !kept.set_up() => Err(Unready::NotSetUp),
         Some(stand) => Ok((stand, kept.tilt.bus_id, kept.rotation.bus_id)),
-        None if kept.set_up() => Err(Unready::Taught),
-        None => Err(Unready::NotSetUp),
+        None => Err(Unready::Taught),
     }
 }
 

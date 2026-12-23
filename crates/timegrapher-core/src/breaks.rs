@@ -415,6 +415,48 @@ pub fn from_clock_at(pairs: &[(f64, f64)], at: &[f64]) -> Vec<Break> {
     out
 }
 
+/// Where the system clock was set back in a clock log's `(audio_s,
+/// true_s)` entries, sorted by audio time: the first entry after each step
+/// back, and the step, below zero. The sound ran on and no time was lost,
+/// so it is no break: only the offset between the clocks steps (#3406). It
+/// is a break's own rule ([`kept_gap`]) turned over, from the lowest of the
+/// last [`HELD_ENTRIES`] offsets: a late entry only raises the offset, so
+/// falling back after one is no step. After the log's start, one of its
+/// breaks (`found`, from [`from_clock_at`]), any other rise of
+/// [`MIN_GAP_S`] or a step back, none is looked for until that many entries
+/// in a row lie within [`MIN_GAP_S`] of each other, as a long stall's
+/// entries come in late by less and less.
+pub fn steps_back(pairs: &[(f64, f64)], found: &[Break]) -> Vec<Break> {
+    let off: Vec<f64> = pairs.iter().map(|q| q.1 - q.0).collect();
+    let mut out = Vec::new();
+    // The first entry since the last step either way.
+    let mut from = 0;
+    let mut settled = false;
+    for i in 1..off.len() {
+        if found.iter().any(|b| b.audio_s == pairs[i].0) {
+            (from, settled) = (i, false);
+            continue;
+        }
+        let near = &off[from.max(i.saturating_sub(HELD_ENTRIES))..i];
+        let before = near.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = near.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        settled |= near.len() == HELD_ENTRIES && high - before < MIN_GAP_S;
+        if !settled {
+            continue;
+        }
+        if let Some(back) = kept_gap(before - off[i], -held_step(before, &off[i..])) {
+            out.push(Break {
+                audio_s: pairs[i].0,
+                gap_s: -back,
+            });
+            (from, settled) = (i, false);
+        } else if off[i] - before >= MIN_GAP_S {
+            (from, settled) = (i, false);
+        }
+    }
+    out
+}
+
 /// Why a take's breaks are not all from the list its `session.json`
 /// keeps, but from its clock log ([`crate::clock::ClockFit`]) instead: the
 /// caveat [`crate::measure::Caveat::BreaksUnlisted`].
@@ -429,6 +471,21 @@ pub enum Unlisted {
     /// The files are not the take's segments in order (one opened alone
     /// out of several), so its list, for the whole take, is not used.
     NotTheTake,
+}
+
+impl Unlisted {
+    /// It in words, to open a sentence.
+    pub fn what(&self) -> &'static str {
+        match self {
+            Unlisted::Unreadable => "This take's session.json could not be read",
+            Unlisted::EntriesSkipped => {
+                "Some of the breaks this take's session.json lists give no place or gap"
+            }
+            Unlisted::NotTheTake => {
+                "These files are not the whole of the take its session.json describes"
+            }
+        }
+    }
 }
 
 /// A take's breaks, and why they are not all its own list's.
@@ -579,6 +636,30 @@ pub fn of_files_on_clock(
     Found {
         breaks: on_clock(found.breaks, clock),
         ..found
+    }
+}
+
+/// The files of the whole take that `file` belongs to, in order, as the
+/// `session.json` beside it lists them; `file` alone when none there lists
+/// it. A take's clock log and its breaks run over all of them, so a reader
+/// given one file with the log takes its breaks from these (#3405). They
+/// are names from the list, and need not all still be there.
+pub fn whole_take(file: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let dir = file.parent().unwrap_or(std::path::Path::new(""));
+    let json = read_session(&dir.join(crate::take::RECORD)).ok().flatten();
+    let listed: Vec<std::path::PathBuf> = json
+        .as_ref()
+        .and_then(|v| v.get("segments")?.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str())
+        .map(|s| dir.join(s))
+        .collect();
+    let same = |f: &std::path::PathBuf| crate::flac::kept_name(f) == crate::flac::kept_name(file);
+    if listed.iter().any(same) {
+        listed
+    } else {
+        vec![file.to_path_buf()]
     }
 }
 

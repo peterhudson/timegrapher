@@ -19,6 +19,12 @@ pub fn in_wind_state(reading: Option<f64>, state: Option<f64>) -> bool {
     wind_key(reading) == wind_key(state)
 }
 
+/// The cycled run the readings of one state are over, in words
+/// ([`crate::take::RunRead`]); none for any other readings.
+pub(crate) fn run_of<'a>(mut readings: impl Iterator<Item = &'a Reading>) -> Option<String> {
+    readings.find_map(|r| Some(r.run.as_ref()?.text.clone()))
+}
+
 /// The readings a session's text report is of, and the full-wind state
 /// it is set against: the least wound state whose wind was given, against
 /// full wind (`wind_h` 0) when that was measured too, with the later

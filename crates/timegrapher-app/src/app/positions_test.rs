@@ -71,7 +71,7 @@ impl TimegrapherApp {
     /// The guided test of `kind` (with `half`, as [`Self::start_guided_test`])
     /// begins on the input listening; `fresh` when this Start began the
     /// take. Nothing when the input didn't open.
-    fn begin_guided_test(
+    pub(super) fn begin_guided_test(
         &mut self,
         kind: guided::Kind,
         half: Option<guided::FullWind>,
@@ -109,6 +109,12 @@ impl TimegrapherApp {
             && !test.order().iter().all(|p| guided::ORDER.contains(p))
         {
             self.bench.test.ten_positions = true;
+        }
+        self.test_places();
+        // Thrown away before the stand gets anywhere, the watch is where
+        // the card has it now (#3447).
+        if self.station().stand.is_some() {
+            self.bench_before_at(self.card_has_watch_at());
         }
         // The Complication Test stays where the card is; the others begin
         // at their first stop.
@@ -231,12 +237,21 @@ impl TimegrapherApp {
     /// or not: read each position as it is measured, and keep what the
     /// strip marks.
     pub(super) fn guided_tick(&mut self, ctx: &egui::Context) {
+        if self.guided_follow() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    /// [`Self::guided_tick`] with no window to draw, as the listening
+    /// thread follows a test ([`Self::pump`]). Whether its phase
+    /// counts, so shows a new time soon.
+    pub(super) fn guided_follow(&mut self) -> bool {
         self.note_take_carries_on();
         let Some(now) = self.bench.recording.live.as_ref().map(|l| l.duration_s()) else {
-            return;
+            return false;
         };
         let Some(test) = self.bench.test.guided.as_mut() else {
-            return;
+            return false;
         };
         let phase = test.tick(now);
         let live = self.bench.recording.live.as_ref();
@@ -259,21 +274,11 @@ impl TimegrapherApp {
             }
         }
         let Some(test) = self.bench.test.guided.as_mut() else {
-            return;
+            return false;
         };
         self.bench.test.guided_unused = test.unused(now);
         self.bench.test.guided_measured = test.measured(now);
         let began = test.began_s();
-        if matches!(
-            phase,
-            guided::Phase::Settling(_)
-                | guided::Phase::Measuring(_)
-                | guided::Phase::Paused
-                | guided::Phase::Held
-                | guided::Phase::Moving
-        ) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
-        }
         // The sixth position measured and read: the test ends by itself,
         // stops listening and keeps its take, as Stop does.
         let done =
@@ -284,6 +289,14 @@ impl TimegrapherApp {
         if done && self.running() {
             self.end_guided(now, true);
         }
+        matches!(
+            phase,
+            guided::Phase::Settling(_)
+                | guided::Phase::Measuring(_)
+                | guided::Phase::Paused
+                | guided::Phase::Held
+                | guided::Phase::Moving
+        )
     }
 
     /// The Positions Test ended at `now`, all six measured (`whole`) or
@@ -439,7 +452,7 @@ impl TimegrapherApp {
                     self.next_list().0.name().to_lowercase()
                 ),
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::Positions, false);
             }
@@ -452,6 +465,15 @@ impl TimegrapherApp {
         theme::bar_gap(ui);
         self.positions_lengths(ui, running, ("Each Position", guided::Kind::Positions));
         self.positions_results(ui);
+    }
+
+    /// How many stops the Positions Test's list has, My List's unnamed
+    /// ones too: what a plan step's planned length counts.
+    pub(super) fn positions_list_n(&self) -> usize {
+        match self.bench.test.positions_list {
+            guided::List::Mine => self.my_list.stops.len(),
+            l => l.order().len(),
+        }
     }
 
     /// The list the next Positions Test runs, and whether it is a 24
@@ -959,8 +981,9 @@ impl TimegrapherApp {
             .guided
             .as_ref()
             .map(|t| (t.position().core(), phase));
-        let free = self.bench.take.position.core();
-        let now = crate::position_lanes::worked_on(self.running(), test, free);
+        let free = self.shown_position().core();
+        let listening = self.running() && !self.never_placed();
+        let now = crate::position_lanes::worked_on(listening, test, free);
         crate::position_lanes::set_now(ctx, now);
     }
 
@@ -987,15 +1010,7 @@ impl TimegrapherApp {
         // A take on show being read again: that alone, not the words for
         // a pane with no take.
         if self.bench.test.guided.is_none() && free.is_none() && self.free_table_reading() {
-            let pal = theme::pal(ui);
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(12.0).color(pal.text_secondary));
-                ui.label(
-                    RichText::new("Reading the take…")
-                        .small()
-                        .color(pal.text_secondary),
-                );
-            });
+            theme::reading_line(ui, "Reading the take…");
             return;
         }
         let live = match phase {

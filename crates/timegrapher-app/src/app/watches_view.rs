@@ -18,6 +18,10 @@ pub(super) struct WatchesView {
     pub(super) watch_open: Option<String>,
     /// The pane shows Unsorted's takes instead of the list.
     pub(super) unsorted_open: bool,
+    /// A page only looked at while the bench on show listens, or holds a take
+    /// not saved or a test set up (#3489, #3565, #3577), shown instead of what is
+    /// picked. Any pick ends it.
+    pub(super) looking_at: Option<Picked>,
     /// The list shown over the watch picked, or Unsorted, by ‹ All
     /// Watches: kept with what was picked then, so picking anything else
     /// shows that instead. Its row is marked in the list.
@@ -62,6 +66,7 @@ impl Default for WatchesView {
             new_watch_on_mic: false,
             watch_open: None,
             unsorted_open: false,
+            looking_at: None,
             list_for: None,
             quick_defaults: false,
             watch_search: String::new(),
@@ -90,10 +95,24 @@ pub(super) struct Picked {
 }
 
 impl Picked {
+    /// The watch `id`.
+    pub(super) fn watch(id: String) -> Self {
+        Self {
+            watch: Some(id),
+            unsorted: false,
+        }
+    }
+
     /// Unsorted Takes, with no watch.
     pub(super) const UNSORTED: Picked = Picked {
         watch: None,
         unsorted: true,
+    };
+
+    /// No watch, nor Unsorted Takes: a recording opened where it is.
+    pub(super) const NOTHING: Picked = Picked {
+        watch: None,
+        unsorted: false,
     };
 }
 
@@ -106,12 +125,30 @@ impl WatchesView {
         }
     }
 
+    /// What the Watches view shows: what is picked for the Bench, or the
+    /// page looked at while it listens.
+    pub(super) fn shown(&self) -> Picked {
+        self.looking_at.clone().unwrap_or_else(|| self.picked())
+    }
+
+    /// Show `p`'s page, what is picked for the Bench left as it is.
+    pub(super) fn look_at(&mut self, p: Picked) {
+        self.list_for = None;
+        self.looking_at = (!self.is_picked(&p)).then_some(p);
+    }
+
     /// Whether `p` is what is picked now.
     pub(super) fn is_picked(&self, p: &Picked) -> bool {
         p.watch == self.watch_open && p.unsorted == self.unsorted_open
     }
 
-    /// Pick `p` again.
+    /// Pick `p` for the Bench: every pick ends the page looked at.
+    pub(super) fn pick(&mut self, p: Picked) {
+        self.looking_at = None;
+        self.pick_again(p);
+    }
+
+    /// Pick `p` again, as benches are swapped.
     pub(super) fn pick_again(&mut self, p: Picked) {
         self.watch_open = p.watch;
         self.unsorted_open = p.unsorted;

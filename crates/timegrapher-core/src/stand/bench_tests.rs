@@ -902,9 +902,10 @@ fn a_move_whose_leg_misses_leaves_both_torques_off() {
         rotation_deg: Some(0.0),
     };
     let e = b.move_to(to, None).unwrap_err();
-    assert!(
-        e.starts_with("the stand's tilt servo stopped at +88.5°, not at +90° where it was sent"),
-        "{e}"
+    assert_eq!(
+        e,
+        "the stand's tilt servo stopped at +88.5°, short of +90°: something may be in its way. \
+         The stand stopped with its torque off"
     );
     assert_eq!(
         bus.bus().position(ROTATION),
@@ -957,7 +958,7 @@ fn list_says_when_a_board_kept_by_port_name_is_in_doubt() {
 
 /// A read gives everything the servo reports of itself (#3342), in the
 /// ST table's units: speed by the phase's unit, load and speed without
-/// their direction bits, current at 6.5 mA a step; and moves nothing.
+/// their direction bits, current at 6.5 mA a step without bit 15; and moves nothing.
 #[test]
 fn a_read_gives_every_value_the_servo_reports_in_its_units() {
     let bus = sim(&[(TILT, 2048), (ROTATION, count(30.0))]);
@@ -966,7 +967,8 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
         // The fine unit: one count a second a step.
         sim.set_phase(ROTATION, 0x0C);
         // Speed 410 counts/s the − way (bit 15), load 25.0 % the − way
-        // (bit 10), 7.9 V, 41 °C, moving, 20 steps of current.
+        // (bit 10), 7.9 V, 41 °C, moving, 20 steps of current
+        // with bit 15 set.
         sim.set_registers(
             ROTATION,
             register::PRESENT_SPEED,
@@ -979,7 +981,11 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
         );
         sim.set_registers(ROTATION, register::PRESENT_VOLTAGE, &[79, 41]);
         sim.set_registers(ROTATION, register::MOVING, &[1]);
-        sim.set_registers(ROTATION, register::PRESENT_CURRENT, &20u16.to_le_bytes());
+        sim.set_registers(
+            ROTATION,
+            register::PRESENT_CURRENT,
+            &0x8014u16.to_le_bytes(),
+        );
     }
     let mut b = bench(&bus, vec![stand()], None);
     let r = b.read(&[ROTATION], false).unwrap();

@@ -288,6 +288,12 @@ pub const SETTLE_S: f64 = 20.0;
 #[path = "take_lift.rs"]
 mod lift;
 pub use lift::{file_lift_known, kept_at_lift, lift_setting, LiftSetting};
+#[path = "take_cycled.rs"]
+mod cycled;
+pub use cycled::{
+    cycled_run, measure_cycled, read_cycled, run_note, run_note_over, CycledLeft, CycledPosition,
+    CycledRead, RunRead, RUN_NOTE,
+};
 #[path = "take_settle.rs"]
 mod settle;
 pub use settle::{
@@ -348,6 +354,12 @@ pub enum NoReading {
         settle_s: f64,
         length_s: f64,
     },
+    /// Its `measured_s` after settling are under the least a position is
+    /// read from ([`session::POSITION_MIN_S`]).
+    Short { measured_s: f64 },
+    /// Every visit of a cycled run to its position was left out, the last
+    /// of them for this ([`crate::power_reserve::LeftOut`]).
+    Slipped(crate::power_reserve::LeftOut),
 }
 
 impl std::fmt::Display for NoReading {
@@ -364,6 +376,13 @@ impl std::fmt::Display for NoReading {
                 "{file}: a settle_s of {settle_s} s leaves nothing of its {length_s:.0} s \
                  stretch to read; give it a shorter settle_s"
             ),
+            NoReading::Short { measured_s } => write!(
+                f,
+                "{} measured after settling, {} needed",
+                crate::figure_text::duration_text(*measured_s),
+                crate::figure_text::duration_text(session::POSITION_MIN_S)
+            ),
+            NoReading::Slipped(why) => write!(f, "{}", why.text()),
         }
     }
 }
@@ -623,6 +642,15 @@ pub fn positions_of<P: Copy>(listed: impl Iterator<Item = ListedPosition<P>>) ->
         out.push((began, p));
     }
     (out, settles)
+}
+
+/// Where a take's last position listed stops being read: the end its
+/// entry gives (`end_s`, `measure_s` or its recording's end), so nothing
+/// after it is read as that position, as `session` reads the entry alone
+/// (#2975). None where it reads on with no end known, or none is listed.
+/// [`positions_of`]'s last change runs to here.
+pub fn read_to<P>(listed: impl Iterator<Item = ListedPosition<P>>) -> Option<f64> {
+    listed.max_by(|a, b| a.0.total_cmp(&b.0))?.2
 }
 
 /// Where no reading over a take may reach across: its breaks, each change
@@ -1646,15 +1674,7 @@ pub fn measure_opened(
             );
         }
     }
-    measurement.clock_ppm = clock_ppm;
-    measurement.clock_source = clock_source.clone();
-    // Lines that don't apply are said, as `analyze` says them (#2298).
-    if let Some(c) = usb_not_used {
-        crate::measure::add(
-            &mut measurement.caveats,
-            crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
-        );
-    }
+    clock_said(&mut measurement, clock_ppm, &clock_source, usb_not_used);
     Ok(EntryRead {
         files,
         kept,
@@ -1673,6 +1693,22 @@ pub fn measure_opened(
         end_s,
         measurement,
     })
+}
+
+/// The clock a take's reading `m` is on, as [`OpenedEntry`] gives it. Lines
+/// that don't apply are said, as `analyze` says them (#2298).
+fn clock_said(
+    m: &mut Measurement,
+    ppm: Option<f64>,
+    source: &Option<String>,
+    usb_not_used: Option<UsbClock>,
+) {
+    m.clock_ppm = ppm;
+    m.clock_source = source.clone();
+    if let Some(c) = usb_not_used {
+        let c = crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm };
+        crate::measure::add(&mut m.caveats, c);
+    }
 }
 
 /// The take described by `m` as one entry over the whole of its sound,
@@ -2149,6 +2185,18 @@ mod tests {
         assert_eq!(listed[1].1, 377.0);
         let (changes, _) = positions_of(listed.into_iter());
         assert_eq!(changes.len(), 2);
+    }
+
+    /// The last position listed, in time and not in the file's order, says
+    /// where the take stops being read; one with no end reads on (#2975).
+    #[test]
+    fn a_take_is_read_to_its_last_positions_end() {
+        let a = (0.0, 20.0, Some(80.0), 'A', false);
+        let b = (90.0, 100.0, Some(150.0), 'B', false);
+        assert_eq!(read_to([b, a].into_iter()), Some(150.0));
+        let on = (90.0, 100.0, None, 'B', false);
+        assert_eq!(read_to([a, on].into_iter()), None);
+        assert_eq!(read_to(std::iter::empty::<ListedPosition<char>>()), None);
     }
 
     /// A reading reaches across no break, no change of position after the

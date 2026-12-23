@@ -626,7 +626,7 @@ impl TimegrapherApp {
         // Looking back into a masked stretch, it says Masked (#3329).
         r.and_then(|r| r.listening)
             .filter(|_| !none && heard(r) && self.settling_left().is_none())
-            .filter(|_| !self.masked_looked_back())
+            .filter(|_| !self.masked_looked_back() && !self.cards_not_known())
             .map(|since| match self.sound_over() {
                 // The sound over, under 10 s heard is a fact, not a wait:
                 // no more will come (Hugh on #2066).
@@ -669,6 +669,10 @@ impl TimegrapherApp {
         use measure::Wait;
         // No beat in the stretch: a wait while listening, a fact once
         // stopped or opened (Hugh on #2036).
+        // Said before a settle: nothing is read however long it settles.
+        if self.cards_not_known() {
+            return Some(wait_words(Wait::PositionNotKnown));
+        }
         let quiet = if self.cards_masked() {
             Wait::Masked
         } else if self.running() {
@@ -837,6 +841,7 @@ impl TimegrapherApp {
         };
         let unheard = (!heard)
             .then(|| (unheard_line.clone(), unheard_hover.clone()))
+            .filter(|_| !self.cards_not_known())
             .or_else(|| self.listening(r.as_ref()))
             .or_else(|| self.waiting(r.as_ref()));
         (r, heard, unheard)
@@ -931,7 +936,7 @@ impl TimegrapherApp {
             // sparkline beside it, as with no watch heard (#2627).
             spark: r
                 .filter(|r| !no_beat(r))
-                .map_or_else(Vec::new, |r| self.spark_trend(ui.ctx(), r)),
+                .map_or_else(Vec::new, |r| self.spark_trend(r)),
             moment: self.moment_hover(),
             short: cards_short(
                 ui,
@@ -1117,10 +1122,11 @@ impl TimegrapherApp {
     /// The figures the reading cards showed each whole second over the
     /// last [`sparkline::SPAN_S`] seconds up to `r`'s, the card's figure
     /// itself last: each the reading at that second over Average Over, as
-    /// the figure is read. The seconds already read are kept in egui's
-    /// memory, so listening reads one more each second; a change to what
-    /// the readings rest on, or to Average Over, reads them all again.
-    pub(super) fn spark_trend(&self, ctx: &egui::Context, r: &LiveReading) -> Vec<TrendPoint> {
+    /// the figure is read. The seconds already read are kept with the
+    /// bench's readings, so listening reads one more each second; a change
+    /// to what the readings rest on, or to Average Over, reads them all
+    /// again.
+    pub(super) fn spark_trend(&self, r: &LiveReading) -> Vec<TrendPoint> {
         // Just stopped: the take as its saved take opens (#2151).
         let stopped = self.stopped_take();
         let Some(live) = stopped
@@ -1129,15 +1135,14 @@ impl TimegrapherApp {
         else {
             return Vec::new();
         };
-        let id = egui::Id::new("reading card sparklines");
         let key = SparkKey {
             rev: self.bench.take.rev,
             average: self.bench.take.average_s.to_bits(),
             stopped: stopped.is_some(),
         };
-        let mut kept: SparkKept = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+        let mut kept = self.bench.results.sparks.borrow_mut();
         if kept.key != key {
-            kept = SparkKept {
+            *kept = SparkKept {
                 key,
                 seconds: Vec::new(),
             };
@@ -1164,7 +1169,6 @@ impl TimegrapherApp {
             })
             .map(|(_, p)| *p)
             .collect();
-        ctx.data_mut(|d| d.insert_temp(id, kept));
         // The figure the card shows, as the newest point.
         out.push(TrendPoint {
             t: end,
@@ -2954,9 +2958,10 @@ struct SparkKey {
 }
 
 /// The sparklines' seconds already read (each second and its reading),
-/// kept in egui's memory with what they were read on.
-#[derive(Debug, Clone, Default)]
-struct SparkKept {
+/// with what they were read on. Kept in each bench's own results: two
+/// stations' [`Revision`]s can stand at the same counts.
+#[derive(Debug, Default)]
+pub(super) struct SparkKept {
     key: SparkKey,
     seconds: Vec<(i64, TrendPoint)>,
 }
