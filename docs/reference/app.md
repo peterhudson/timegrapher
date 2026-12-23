@@ -1098,7 +1098,9 @@ keeps every step's take and starts no more. From its start to its end,
 between its steps too, the Position card shows where the plan has the
 watch and is greyed, and so is New Test in every test's pane, each hover
 saying why. The plan runs only while the
-app is open. **After a cut** (#3198: no Resume): at launch the app ends
+app is open: Quit, or closing the window, asks Stop Plan…'s question
+first, on the plan's station, and closes once the plan is stopped
+(#3664). **After a cut** (#3198: no Resume): at launch the app ends
 every run it stopped in, as Stop Plan would have (core
 `plan::interrupted`: the step under way, ending or due; when it stopped,
 the latest time the run notes or the end of the sound of a take of the

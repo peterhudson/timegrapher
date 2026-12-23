@@ -3670,6 +3670,81 @@ fn a_waiting_plan_greys_the_watch_lines_watches() {
     assert_eq!(b.app.open_watch().unwrap().watch.name, "Seiko");
 }
 
+/// Quit, or the window's close, while a plan waits or measures, on show or
+/// hidden, asks what Stop Plan… asks (#3664). Keep calls the close off and
+/// the plan goes on; Stop Plan stops it as Stop Plan does, its take kept,
+/// then the window closes. So a step cut short never reads as finished
+/// (#3665).
+#[test]
+fn quitting_asks_before_it_ends_a_plan() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    // One frame, with the window's close asked for or not: what it told the
+    // window, and whether the question shows with `keep` on its button.
+    let frame = |a: &mut TimegrapherApp, close: bool, keep: &str| {
+        let mut input = egui::RawInput::default();
+        if close {
+            let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            root.events.push(egui::ViewportEvent::Close);
+        }
+        let out = ctx.run(input, |ctx| {
+            a.close_requests(ctx);
+            a.stop_plan_dialog(ctx);
+        });
+        let shown = format!("{:?}", out.shapes);
+        let asks = shown.contains(STOP_PLAN_TITLE) && shown.contains(keep);
+        let told = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        (told.clone(), asks)
+    };
+    for (measuring, hidden) in [(false, false), (false, true), (true, false)] {
+        let what = format!("measuring {measuring}, hidden {hidden}");
+        let mut b = waiting_a_day(&format!("quit-{measuring}-{hidden}"));
+        let due = T0 + 24.0 * H;
+        let keep = if measuring {
+            "Keep Measuring"
+        } else {
+            "Keep Waiting"
+        };
+        if measuring {
+            b.until(due, "began", |a| a.guided_running());
+        }
+        if hidden {
+            b.app.stations.push(Default::default());
+            let i = b.app.add_bench(1).expect("a second station's tab");
+            b.app.show_bench(i);
+        }
+        let cancel = [egui::ViewportCommand::CancelClose];
+        let (told, _) = frame(&mut b.app, true, keep);
+        assert_eq!(told, cancel, "{what}");
+        assert_eq!(b.app.shown_at, 0, "{what}: the plan's station shows");
+        let (told, asks) = frame(&mut b.app, false, keep);
+        assert!(told.is_empty() && asks, "{what}: {told:?}");
+        // Keep: nothing closes, and the plan goes on.
+        b.app.bench.test.plan_run.as_mut().unwrap().stop_ask = false;
+        for _ in 0..2 {
+            let (told, asks) = frame(&mut b.app, false, keep);
+            assert!(told.is_empty() && !asks, "{what}: {told:?}");
+        }
+        assert!(b.app.plan_running(), "{what}");
+
+        assert_eq!(frame(&mut b.app, true, keep).0, cancel, "{what}");
+        b.app.stop_plan();
+        let mut told = Vec::new();
+        let began = std::time::Instant::now();
+        while told.is_empty() {
+            assert!(began.elapsed().as_secs() < 20, "{what}: never closed");
+            told = frame(&mut b.app, false, keep).0;
+            b.app.poll();
+            b.app.plan_tick_at(due);
+        }
+        assert_eq!(told, [egui::ViewportCommand::Close], "{what}");
+        let run = b.run();
+        assert!(run.stopped.is_some(), "{what}: its row reads Stopped");
+        assert_eq!(run.steps[1].take.is_some(), measuring, "{what}");
+        assert!(frame(&mut b.app, true, keep).0.is_empty(), "{what}");
+    }
+}
+
 /// The 24 Hours After test of [`waiting_a_day`]'s plan, on bench `i`,
 /// begins at `now`, is stopped and its take kept.
 fn end_day_after(b: &mut Bench, i: usize, now: f64) {

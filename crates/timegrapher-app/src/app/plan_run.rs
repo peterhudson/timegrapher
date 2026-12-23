@@ -1044,6 +1044,42 @@ impl TimegrapherApp {
         }
     }
 
+    /// The window's close asked for while a plan runs on any station: the
+    /// app closing ends it, so Stop Plan…'s question comes first, on that
+    /// station (#3664). Stopped, and its take kept, the close goes on; kept,
+    /// it is called off. Returns whether the close waits.
+    pub(super) fn quit_asks_about_plans(&mut self, ctx: &egui::Context) -> bool {
+        let now = plan_clock();
+        let find = |is: &dyn Fn(&Running) -> bool| {
+            let run = |i: usize| self.bench_at(i).test.plan_run.as_ref();
+            (0..self.bench_count()).find(|&i| run(i).is_some_and(is))
+        };
+        let stopping = find(&|r| r.stopping.is_some()).is_some();
+        let running = find(&|r| r.runs_at(now));
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !stopping && running.is_none() {
+                return false;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_stops_plan = true;
+            if let Some(i) = running {
+                self.show_bench(i);
+                if let Some(r) = self.bench.test.plan_run.as_mut() {
+                    r.stop_ask = true;
+                }
+            }
+        } else if self.quit_stops_plan && !stopping {
+            let asked = self.bench.test.plan_run.as_ref();
+            if !asked.is_some_and(|r| r.stop_ask && r.runs_at(now)) {
+                self.quit_stops_plan = false;
+                if !asked.is_some_and(|r| r.runs_at(now)) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        self.quit_stops_plan
+    }
+
     /// The status bar's words while a plan runs: core's, naming the step,
     /// then what it waits for.
     pub(super) fn plan_status(&self) -> Option<String> {
