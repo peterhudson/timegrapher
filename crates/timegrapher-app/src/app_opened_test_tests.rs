@@ -244,3 +244,52 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
     assert!(t.six.0.len() == 2, "{said}");
     assert!(!said.contains("14400"), "{said}");
 }
+
+/// An opened test's Settle is its own, as words with no field to change
+/// it: a new one would cut into what the test measured, and Save would
+/// keep that. A test's take that kept no marks has a dash; the same sound
+/// marked by hand keeps the field, at the settling it was read with, not
+/// the app's 20 s, until another is set (#2263).
+#[test]
+fn an_opened_tests_settle_is_its_own_and_not_changed() {
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 28_800)];
+    let settle_shown = |app: &mut TimegrapherApp| {
+        let drawn = draw(app, Pane::PositionsTest);
+        let mut lines = drawn.lines().skip_while(|l| *l != "Settle");
+        lines.nth(1).expect("the Settle").to_string()
+    };
+    for (name, test, marked, shown) in [
+        ("own", true, true, "8 to 10 s"),
+        ("unmarked", true, false, "—"),
+        ("plain", false, false, "10 s"),
+    ] {
+        let dir = take(name, &stops, test);
+        settle(&dir, &[10.0, 10.0, 8.0]);
+        if marked {
+            let mark = |start_s, end_s, mark| Marked {
+                start_s,
+                end_s,
+                mark,
+            };
+            let marks = vec![
+                mark(0.0, 10.0, Mark::Settling),
+                mark(25.0, 35.0, Mark::Settling),
+                mark(50.0, 58.0, Mark::Settling),
+            ];
+            let measured = vec![(10.0, 25.0), (35.0, 50.0), (58.0, 75.0)];
+            let m = TestMarks::new(Test::Positions, marks, measured);
+            std::fs::write(dir.join(FILE), m.to_json()).unwrap();
+        }
+        let mut app = reopened(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(app.recorded_settle().is_some(), test, "{name}");
+        assert_eq!(settle_shown(&mut app), shown, "{name}");
+        assert!(!app.marks_unsaved(), "{name}: opened, not changed");
+        assert_eq!(app.bench.session.settle_len(), guided::SETTLE_S, "{name}");
+        if !test {
+            app.bench.session.resettle(12.0);
+            assert_eq!(settle_shown(&mut app), "12 s", "set again");
+        }
+    }
+}

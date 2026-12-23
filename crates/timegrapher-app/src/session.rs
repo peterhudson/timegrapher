@@ -187,6 +187,10 @@ pub struct Session {
     /// The one record of it (#1988): the strip, the cards, each guided
     /// test as it starts and the saved Settings all read it here.
     settle_s: Option<f64>,
+    /// The settling an opened take came with ([`Session::load`]), until
+    /// Settle is set on it: the middle one of its lengths, as one can be
+    /// cut short by the next move.
+    opened_settle_s: Option<f64>,
     events: Vec<Event>,
     /// The positions and settling as recorded, kept under what the
     /// Position Brush painted over them: `None` while nothing painted
@@ -229,6 +233,7 @@ impl Session {
         self.unplaced = false;
         self.settle_pending = false;
         self.settle_to = None;
+        self.opened_settle_s = None;
         self.events.clear();
         self.recorded = None;
         self.joins.clear();
@@ -531,6 +536,7 @@ impl Session {
     /// stays as the test read it: its table is fixed (#1956).
     pub fn resettle(&mut self, s: f64) {
         self.set_settle_s(s);
+        self.opened_settle_s = None;
         let under_way = self.settle_to.is_some();
         let tests = self.tests.clone();
         match self.recorded.as_mut() {
@@ -549,6 +555,13 @@ impl Session {
     /// How long the watch settles after a change of position.
     pub fn settle_len(&self) -> f64 {
         self.settle_s.unwrap_or(crate::guided::SETTLE_S)
+    }
+
+    /// The settling the positions on show were read with, for the Settle
+    /// field: an opened take's own, never the app's setting (Hugh 215 on
+    /// #2263), else [`Session::settle_len`].
+    pub fn settle_read(&self) -> f64 {
+        self.opened_settle_s.unwrap_or_else(|| self.settle_len())
     }
 
     /// While listening at `now`: `Some(true)` while settling (read
@@ -918,6 +931,9 @@ impl Session {
         for &(from_s, to_s) in settles {
             self.events.push(Event::Settle { from_s, to_s });
         }
+        let mut lengths: Vec<f64> = settles.iter().map(|s| s.1 - s.0).collect();
+        lengths.sort_by(f64::total_cmp);
+        self.opened_settle_s = lengths.get(lengths.len() / 2).copied();
     }
 
     /// Where the positions loaded stop being read.

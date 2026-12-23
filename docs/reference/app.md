@@ -2473,7 +2473,12 @@ the strip runs down):
   it. Hovering the band always says "Settling" and how long. Changing
   **Settle** on the Positions Test pane redraws every band and the
   table, except those in a guided test already run: a test's stretches
-  stay as it read them, and the new Settle is for the next test. A change painted with the Position Brush starts at the fade. The plot behind the beats takes the same at a sixth of
+  stay as it read them, and the new Settle is for the next test. On an
+  opened take of a guided test, Settle is no field but the test's own
+  time ("10 s", "8 to 10 s" where they differ, "—" where the take didn't
+  keep it), so nothing there changes what the test measured (#2263); on
+  any other opened take the field starts at the settling that take was
+  read with. A change painted with the Position Brush starts at the fade. The plot behind the beats takes the same at a sixth of
   the strength.
 - Masked stretches are grey hatching over it, named "Masked", or
   "Position not known" over what was heard before the stand's position
