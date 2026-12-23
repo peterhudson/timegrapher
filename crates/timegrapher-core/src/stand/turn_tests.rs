@@ -1668,14 +1668,17 @@ fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
         assert!((w.bus.bus()).turn_by_hand_across(ROTATION, at, -across));
         assert!(t.pose().is_err());
         // By hand to 6 Down, its lead free.
-        let raw = |d| {
-            let mv = t.stand.axis(Role::Rotation).plan(MID_POSITION, d);
-            mv.unwrap().goal
-        };
-        let down = raw(10.0);
-        assert!((w.bus.bus()).turn_by_hand(ROTATION, down));
+        let stand = t.stand;
+        let raw = |r, d| stand.axis(r).plan(MID_POSITION, d).unwrap().goal;
+        // Not 6 Down yet, or not level.
+        for (tilt, rotation) in [(0.0, 50.0), (0.0, -50.0), (50.0, 10.0), (0.0, 10.0)] {
+            let at = (raw(Role::Tilt, tilt), raw(Role::Rotation, rotation));
+            assert!((w.bus.bus()).turn_by_hand(TILT, at.0));
+            assert!((w.bus.bus()).turn_by_hand(ROTATION, at.1));
+            let asked = (tilt, rotation) == (0.0, 10.0);
+            assert_eq!(t.pose().is_ok(), asked, "{tilt} {rotation}");
+        }
         assert!(w.turned().is_empty(), "nothing moved");
-        t.pose().unwrap();
         assert!(!t.confirmed(), "asked about");
         t.confirm();
         t.turn(near_the_end).unwrap();

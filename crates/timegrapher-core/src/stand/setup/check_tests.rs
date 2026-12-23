@@ -1385,6 +1385,8 @@ fn only_match_makes_a_stand_past_its_seam_known_again() {
         assert_eq!(s.jog(Role::Rotation, 15.0), Ok(true));
         assert!(s.bench.controller().past(&[LOW, HIGH]));
     }
+    s.bench.controller().recentre_here(HIGH).unwrap();
+    assert!(s.bench.controller().read_known(HIGH).is_err(), "recentred");
     s.matched().unwrap();
     assert!(!s.bench.controller().past(&[LOW, HIGH]));
 }

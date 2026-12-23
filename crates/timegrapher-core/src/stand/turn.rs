@@ -570,8 +570,7 @@ impl Turner {
     fn asked_at(&mut self) -> Result<(f64, f64), TurnError> {
         let read = [self.angle(Role::Tilt), self.angle(Role::Rotation)];
         let past = (self.bench.controller()).past(&[self.tilt_id, self.rotation_id]);
-        // Whole turns apart, 6 Down is 6 Down.
-        let near = |d: &f64| (d - 360.0 * (d / 360.0).round()).abs() <= ASK_DEG;
+        let near = |d: &f64| d.abs() <= ASK_DEG;
         if past && !read.iter().all(|r| r.as_ref().is_ok_and(near)) {
             return Err(ControlError::PastSeam.into());
         }
