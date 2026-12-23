@@ -58,6 +58,7 @@ use super::geometry::{
     Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
 };
+use super::live::Live;
 use super::port;
 use super::setup::{angle_words, Pose};
 use super::store::{StandId, StandStore};
@@ -431,6 +432,8 @@ pub struct Turner {
     /// The stand, once opened by [`Turner::open`]: it turns only once
     /// confirmed ([`Turner::confirm`]). None in core's own tests.
     id: Option<StandId>,
+    /// Told what both servos read as it turns (the Stand pane, #3510).
+    live: Option<Live>,
     /// Whether the last turn or visit's read found a servo off its goal
     /// ([`Turner::moved`]).
     slipped: bool,
@@ -455,9 +458,17 @@ impl Turner {
             reading: None,
             names: PositionNames::default(),
             id: None,
+            live: None,
             slipped: false,
             slips: 0,
         }
+    }
+
+    /// From now on, tell `live` what both servos read as the stand turns:
+    /// read whole once, before its next turn moves anything, then at each
+    /// check the turn makes.
+    pub fn tell(&mut self, live: Live) {
+        self.live = Some(live);
     }
 
     /// Open the controller of stand `id`, wherever it is plugged in now,
@@ -666,6 +677,12 @@ impl Turner {
             return Err(TurnError::Reading);
         }
         self.at = None;
+        // Tried again at the next turn if it fails: only the pane waits.
+        if let Some(live) = self.live.as_ref() {
+            if !self.bench.controller().followed() {
+                let _ = self.bench.follow([self.tilt_id, self.rotation_id], live);
+            }
+        }
         let turned = self.legs(stop);
         if turned.is_err() {
             let _ = self.bench.controller().release();
