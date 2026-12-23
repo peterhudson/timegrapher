@@ -597,7 +597,7 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
     let results = serde_json::json!({
         "schema": power_reserve::SCHEMA, "started_utc": "2026-12-18T19:00:00Z",
         "position": "DU CL", "sound_kept": true, "ending": "stopped",
-        "first_beat_s": 0.1, "last_beat_s": 9.0, "run_s": 8.9,
+        "first_beat_s": 0.1, "last_beat_s": 9.0, "run_s": 8.9, "wind_s": 198.2,
         "cycle": {
             "positions": ["DU", "CL"], "settle_s": 1.0, "each_s": 4.0,
             "visits": visits(&["DU", "CL"], 1.0, 4.0, 10.0),
@@ -614,6 +614,12 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
         r.caption,
         r.unread
     );
+    // Its place in the run is by its results' exact time from the wind,
+    // where the session file has one (#3747).
+    let wind_h = || open(6, &last).unwrap().wind_h;
+    assert_eq!(wind_h(), None);
+    crate::full_wind::set_take_wind_h(&last, Some(0.1)).unwrap();
+    assert!((wind_h().unwrap() * 3600.0 - 198.1).abs() < 1e-6);
     // All gone: opened, saying so, with no time from the wind.
     std::fs::remove_dir_all(&watch).unwrap();
     let r = read(&watch, &run.plan, &run).unwrap();
