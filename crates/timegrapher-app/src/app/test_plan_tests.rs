@@ -273,7 +273,8 @@ fn before_the_start_the_pane_lists_the_steps_with_the_specs_words() {
     let texts = drawn(&mut app, 2560.0);
     for w in [
         "Morning Check · 5 steps",
-        words::BEFORE_START,
+        // No stand on this station: the line says so (#3530).
+        words::NEEDS_STAND,
         "Positions Test",
         "Full Wind",
         "Dynamic Poise",

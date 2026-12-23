@@ -27,9 +27,12 @@
 
 use super::stand_turn::{HeldAt, TestStand};
 use super::*;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Weak;
 use timegrapher_core::plan;
 use timegrapher_core::stand::pairing::{self, StandId};
+pub(super) use timegrapher_core::stand::window::QUIT_WAIT;
 
 /// The held station's Current Position card, under its name, and the
 /// Stand pane's state line.
@@ -100,22 +103,22 @@ pub(crate) fn between(from: &str, to: &str) -> String {
     format!("Between {from} and {to}")
 }
 
+/// Whether the raw input holds Esc pressed.
+pub(crate) fn esc_in(raw: &egui::RawInput) -> bool {
+    (raw.events.iter()).any(|e| is_esc(e) && matches!(e, egui::Event::Key { pressed: true, .. }))
+}
+
+fn is_esc(e: &egui::Event) -> bool {
+    let esc = egui::Key::Escape;
+    matches!(e, egui::Event::Key { key, .. } if *key == esc)
+}
+
 /// Whether the raw input holds Esc pressed, and take every Esc out of it
 /// first (#3285): egui, its dialogs, menus, fields and drags never see
 /// it, so the E-STOP is its only job.
 pub(crate) fn catch_esc(raw: &mut egui::RawInput) -> bool {
-    let mut pressed = false;
-    raw.events.retain(|e| match e {
-        egui::Event::Key {
-            key: egui::Key::Escape,
-            pressed: p,
-            ..
-        } => {
-            pressed |= *p;
-            false
-        }
-        _ => true,
-    });
+    let pressed = esc_in(raw);
+    raw.events.retain(|e| !is_esc(e));
     pressed
 }
 
@@ -325,6 +328,7 @@ impl TimegrapherApp {
     /// end, masked, so the take is saved without it; listening again
     /// opens a new one (Norm 247 on #3289).
     pub(super) fn close_held_span(&mut self) {
+        self.close_not_known();
         let from = self.bench.test.e_stop_from.take();
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         self.mask_turn(from, now);
@@ -431,7 +435,6 @@ impl TimegrapherApp {
         v.extend(test.stand.as_mut());
         v.extend(test.card_turn.as_mut().map(|t| t.stand_mut()));
         v.extend((test.reserve_stand.as_mut()).and_then(|r| r.stand_mut()));
-        v.extend(test.plan_run.as_mut().and_then(|r| r.stand_mut()));
         v
     }
 
@@ -471,6 +474,43 @@ impl TimegrapherApp {
     pub(super) fn hold_bench(&mut self) {
         self.stop_bench();
         self.pause_bench();
+    }
+
+    /// Quitting: every moving stand stops where it is, on every bench, and
+    /// none moves after (#3587). One a test, run, plan or card turns is
+    /// waited for as it is dropped. Set Up's and Find Pairs' threads are
+    /// given back, to wait for ([`Self::wait_for_stands`]), each by a flag
+    /// it lets go of once its stand's torque is off; one of a Set Up
+    /// closed just before quitting too.
+    pub(super) fn stop_stands_to_quit(&mut self) -> Vec<Weak<AtomicBool>> {
+        for b in 0..self.bench_count() {
+            self.with_bench(b, |a| {
+                for s in a.bench_stands() {
+                    s.let_go();
+                }
+            });
+        }
+        // Set Up stops as it is dropped, and a hold keeps its flag.
+        self.stands.setup = None;
+        self.stands.hold = None;
+        self.stands.backs.clear();
+        let mut ending = std::mem::take(&mut self.stands.set_ups);
+        ending.extend(self.stands.find.stop_to_quit());
+        ending
+    }
+
+    /// Wait until each of `ending` has ended, its stand's torque off, for
+    /// at most `limit`, so a stand that doesn't answer can't keep the app
+    /// from closing.
+    pub(super) fn wait_for_stands(ending: &[Weak<AtomicBool>], limit: Duration) {
+        let asked = Instant::now();
+        while ending.iter().any(|f| f.strong_count() > 0) {
+            if asked.elapsed() > limit {
+                applog::warn("Quit: a stand didn't answer in time, so its torque may be on");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Each stand this bench holds open stops and is held: its station,
@@ -745,7 +785,10 @@ impl TimegrapherApp {
                 // the turn's end: it began where the card's turn last was.
                 let was = (a.bench.test.card_turn.as_ref())
                     .map_or_else(|| a.shown_position(), |t| t.at());
-                let here = was.name_in(names).to_string();
+                let here = match a.stand_lost() {
+                    true => NOT_KNOWN.to_string(),
+                    false => was.name_in(names).to_string(),
+                };
                 let to = (held.as_ref().and_then(|h| h.to.as_ref())).map(|s| s.words_in(names));
                 let from = (held.as_ref().and_then(|h| h.from.as_ref())).map(|s| s.words_in(names));
                 let began = held.as_ref().is_some_and(|h| h.began);
@@ -753,6 +796,8 @@ impl TimegrapherApp {
                     // A test begun while held, at the position the card
                     // already shows (#3458).
                     (None, Some(to)) if !began && *to == here => not_yet_at(to),
+                    // Its first turn, from nobody knows where (#3449).
+                    (None, Some(_)) if here == NOT_KNOWN => here,
                     // Stopped as it turned back after Set Up, to where it
                     // was before it.
                     (Some(from), Some(to)) if from == *to => not_yet_at(to),
@@ -950,6 +995,10 @@ pub(crate) fn esc_frame(
 #[cfg(test)]
 #[path = "e_stop_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "e_stop_quit_tests.rs"]
+mod quit_tests;
 
 #[cfg(test)]
 #[path = "e_stop_reach_tests.rs"]

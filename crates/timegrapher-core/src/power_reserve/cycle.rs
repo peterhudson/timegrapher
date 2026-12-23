@@ -78,11 +78,17 @@ impl Cycled {
 /// say this.
 pub fn left_out_text(position: &str, why: LeftOut, names: PositionNames) -> String {
     let named = Position::parse(position).map_or_else(|| position.into(), |p| p.words_in(names));
-    let why = match why {
-        LeftOut::Moved => "the stand moved during it",
-        LeftOut::NotRead => "the stand couldn't be read",
-    };
-    format!("Left out a {named} visit: {why}")
+    format!("Left out a {named} visit: {}", why.text())
+}
+
+impl LeftOut {
+    /// Why, in the words every surface says it with.
+    pub fn text(self) -> &'static str {
+        match self {
+            LeftOut::Moved => "the stand moved during it",
+            LeftOut::NotRead => "the stand couldn't be read",
+        }
+    }
 }
 
 /// The status bar's words as a visit is left out and the run carries on

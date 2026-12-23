@@ -404,7 +404,7 @@ impl StandSetup {
     }
 
     /// Take in what the thread answered.
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         while let Ok(a) = self.answers.try_recv() {
             let was = self.busy.take();
             match a {
@@ -798,6 +798,8 @@ impl TimegrapherApp {
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
         s.mark = Some(self.station_mark(i));
         s.rematch = at_match;
+        self.stands.set_ups.retain(|f| f.strong_count() > 0);
+        self.stands.set_ups.push(Arc::downgrade(&s.changed));
         self.stands.setup = Some(s);
     }
 
@@ -887,11 +889,6 @@ impl TimegrapherApp {
                     ui.add(egui::Label::new(words).wrap());
                 }
             });
-        // The press on Set Up… lifts Settings to the top on the frame Set
-        // Up first shows, so Set Up is kept above it.
-        if !egui::Popup::is_any_open(ctx) {
-            ctx.move_to_top(modal.response.layer_id);
-        }
         // A click outside stops a moving stand first.
         let s = self.stands.setup.as_mut().expect("shown above");
         if modal.should_close() {

@@ -622,6 +622,10 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
         assert_eq!(app.bench.test.guided_earlier_file, loaded);
     }
     assert_eq!(app.bench.test.guided_earlier, read);
+    // With no watch, no Compare With names it: the status bar does (#2911).
+    let loaded = format!("Loaded {} as the Full Wind table", guided::RESULTS_FILE);
+    let said = app.message.as_ref().map(|m| m.0.as_str());
+    assert!(said.is_some_and(|m| m.starts_with(&loaded)), "{said:?}");
     // Loaded, the next test runs against them.
     app.reset_session(48000, "test".into());
     app.bench.session.listen();
@@ -1127,5 +1131,52 @@ fn a_settling_is_left_out_of_an_opened_takes_readings() {
             .all(|p| !(10.0..14.0).contains(&p.t) || p.rate_s_per_day.is_none()),
         "nothing read in the settling"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Painted over where two entries that say different things meet, a
+/// stretch is cut there at once, as Save writes it, so what shows before
+/// Save shows when the take is opened again (Walter 297 on #3526).
+/// Entries that say the same are one stretch, before and after.
+#[test]
+fn paint_over_two_entries_shows_as_it_is_saved() {
+    use Position::{CrownUp, DialDown, DialUp};
+    let base = std::env::temp_dir().join(format!("tg-app-paint-joins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (second, apart) in [("24.0", true), ("0.0", false)] {
+        let dir = base.join(second);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry = |rest: &str| format!("[[recording]]\nfile = \"take.wav\"\n{rest}\n");
+        let toml = entry("position = \"DU\"\nend_s = 40.0\nsettle_s = 0.0\nwind_h = 0.0")
+            + &entry(&format!(
+                "position = \"DD\"\nstart_s = 40.0\nsettle_s = 0.0\nwind_h = {second}"
+            ));
+        std::fs::write(dir.join(MANIFEST), toml).unwrap();
+        let mut app = opened_recording(&dir, "take.wav", 80.0);
+        app.bench.take.brush = Some(CrownUp);
+        app.paint_position(30.0, 50.0);
+        let shown = app.bench.session.stretches();
+        let mut want = vec![(0.0, DialUp), (30.0, CrownUp), (50.0, DialDown)];
+        if apart {
+            want.insert(2, (40.0, CrownUp));
+        }
+        assert_eq!(shown, want);
+        let breaks = app.bench.recording.live.as_ref().unwrap().breaks().to_vec();
+        assert_eq!(breaks.contains(&40.0), apart, "{breaks:?}");
+        app.save_marks();
+        assert!(!app.marks_unsaved(), "{:?}", app.message);
+        let again = reopened(&dir.join("take.wav"));
+        assert_eq!(again.bench.session.stretches(), shown);
+        // Dragged across the join and taken off again, as if never painted.
+        app.move_position_change(30.0, 45.0);
+        app.move_position_change(45.0, 35.0);
+        want[1].0 = 35.0;
+        assert_eq!(app.bench.session.stretches(), want);
+        app.remove_painting(45.0);
+        assert_eq!(
+            app.bench.session.stretches(),
+            [(0.0, DialUp), (40.0, DialDown)]
+        );
+    }
     let _ = std::fs::remove_dir_all(&base);
 }

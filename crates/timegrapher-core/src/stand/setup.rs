@@ -668,8 +668,10 @@ impl SetUp {
                 // from: Set Up goes back to Match.
                 self.matched = false;
                 // Stopped, the zeros still hold: Match pressed again, with
-                // nothing moved since, brings the stand back to them.
-                self.at_drawing = self.stopped();
+                // nothing moved since, brings the stand back to them. Not
+                // when an answer went missing too, which forgets a zero.
+                let zeros = |k: StandSettings| k.rotation.zero.and(k.tilt.zero).is_some();
+                self.at_drawing = self.stopped() && self.kept().is_some_and(zeros);
                 return Err(e);
             }
         }

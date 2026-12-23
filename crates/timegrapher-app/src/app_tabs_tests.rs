@@ -953,3 +953,102 @@ fn opening_a_test_pane_never_moves_the_bar() {
     assert_eq!(closed.0, open.0);
     assert_eq!(closed.1, open.1, "the gear moved");
 }
+
+/// A question asked from Settings shows above it: Remove Station's and
+/// Delete Plan…'s, though the click that asks lands in one frame, so
+/// Settings is lifted with it, and Settings was last above (#3452, #3485).
+#[test]
+fn a_question_asked_from_settings_shows_above_it() {
+    let b = base("over-settings");
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, &b);
+    // Heard until the end: a sender let go would end the input.
+    let (capture, _tx) = quiet_input(&b);
+    app.bench.recording.capture = Some(capture);
+    app.bench.recording.quick_listen = false;
+    app.settings_tab = Some(Tab::Stations);
+    let ctx = themed();
+    let mut window = eframe::Frame::_new_kittest();
+    let mut frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let size = egui::vec2(1600.0, 1000.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut window))
+    };
+    let press = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    // Where Settings has nothing to press.
+    let idle = egui::pos2(800.0, 900.0);
+    type Ask = fn(&mut TimegrapherApp);
+    let asks: [(&str, Ask, Ask); 2] = [
+        (
+            "confirm",
+            |a| a.remove_station_asked(1),
+            |a| a.confirm = None,
+        ),
+        (
+            "delete plan",
+            |a| a.card_asked("Overnight", plan_cards::CardAsk::Delete),
+            |a| a.plans.deleting = None,
+        ),
+    ];
+    let centre = egui::pos2(800.0, 500.0);
+    let on_top = |ctx: &egui::Context| ctx.layer_id_at(centre).map(|l| l.id);
+    for (id, ask, answered) in asks {
+        // Asked and answered with Settings shut, then asked again from
+        // Settings: the question opened last, though it was there first.
+        app.settings_tab = None;
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        answered(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        app.settings_tab = Some(Tab::Stations);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        assert_eq!(on_top(&ctx), Some(egui::Id::new(id)), "asked before");
+        answered(&mut app);
+        frame(&mut app, Vec::new());
+        // Asked and answered once, then Settings pressed.
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        answered(&mut app);
+        frame(&mut app, Vec::new());
+        frame(&mut app, vec![egui::Event::PointerMoved(idle)]);
+        frame(&mut app, vec![press(idle, true)]);
+        frame(&mut app, vec![press(idle, false)]);
+        assert_eq!(on_top(&ctx), Some(egui::Id::new("settings")), "{id}");
+        // The whole click in the frame that asks.
+        ask(&mut app);
+        frame(&mut app, vec![press(idle, true), press(idle, false)]);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        assert_eq!(on_top(&ctx), Some(egui::Id::new(id)));
+        assert!(app.settings_tab.is_some(), "Settings stays open under it");
+        answered(&mut app);
+        for _ in 0..2 {
+            frame(&mut app, Vec::new());
+        }
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+}
