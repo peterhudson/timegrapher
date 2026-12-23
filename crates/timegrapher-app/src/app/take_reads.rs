@@ -604,7 +604,8 @@ impl TimegrapherApp {
     /// spans, what the E-STOP holds now among them, as the engine masks it
     /// ([`Self::mask_engine`]); none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
-        let end = self.read_end(self.bench.recording.live.as_ref()?);
+        let live = self.bench.recording.live.as_ref()?;
+        let end = self.read_end(live);
         let masked = core_session::masked_spans(
             &self
                 .bench
@@ -616,8 +617,10 @@ impl TimegrapherApp {
                 .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
-        // And those heard at another beat rate, another watch's (#3450).
+        // And those heard at another beat rate, another watch's (#3450),
+        // and with no sound, so its seconds are those heard (#3735).
         let masked = core_session::with_holes(&masked, &self.other_rate());
+        let masked = core_session::with_holes(&masked, live.lost());
         Some((clipped(stretches, end), masked))
     }
 

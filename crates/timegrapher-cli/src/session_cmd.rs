@@ -2745,6 +2745,7 @@ mod tests {
             first_s: Some(2.0),
             last_s: Some(2.0 + 151_200.0),
             pauses: Vec::new(),
+            lost: Vec::new(),
         };
         let r = Results::of(
             &heard,

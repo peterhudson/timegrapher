@@ -1830,7 +1830,9 @@ far. The run ends at the last beat heard before 10 minutes with none
 in a run of at least eight such beats each within one and a half beats of
 the last, so a lone click is not the watch); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
-stop on the way. A run still going at 80 h ends there. While it runs the
+stop on the way. Silence is counted over sound listened to: seconds the
+app lost (the computer asleep, an input stall) are none of it (core
+`power_reserve::Heard::lost`, #3729). A run still going at 80 h ends there. While it runs the
 pane shows one line, the run time from the first beat heard and how the
 beats stand, with the count of stops on the way, and under it the hours so
 far as at the end: about once a minute the hour in progress is measured
@@ -1911,7 +1913,9 @@ the next (Norm 193); what comes next is core's (`power_reserve::cycle::Cycle::ne
 Norm 175 Q4): a due turn starts only while the watch is heard (its last
 beat, up to the second the beats are final to, no more than one and a half
 beats old), after 30 s of silence the position is held, and the run ends
-by the rule above. The stand's torque is off from the end of each move.
+by the rule above. Sound the app lost is not measured: a visit runs later
+by what it lost after its Settle, and in a Cycle of one position an Each
+Position stretch that lost any isn't whole (Norm 262 on #3729). The stand's torque is off from the end of each move.
 While it runs the Current Position card shows where the stand last held
 the watch, its hover "The stand turns the watch for this Power Reserve
 Test: Stop Test to change the positions.". Until the first turn ends the
@@ -2015,12 +2019,30 @@ doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
 `input_failed`, each of the last three "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
-the silences of 30 s or more inside the run) and `hours[]`: `hour` (0,
+the silences of 30 s or more inside the run), `times` (below) and
+`hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
 when not read. A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
+Every time in it, a cycle's visits' too, is in seconds of the take's own
+sound, which leaves out sound the app lost, and `times`, `sound`, says so
+(#3735). Files kept before that have no `times`. A cycled run in one ran on
+through lost sound: opening the take, `session` and the Watches view move
+its times by the breaks `session.json` lists, drop a pause that was lost
+sound, and write nothing into the take (core `power_reserve::Times`). Where
+its visits can't be placed the results are refused, in words:
+`session.json` can't be read, lists a break with no place or no length, or
+lists breaks under 0.5 s that come to more than the Settle. The Watches
+view lists such a take as Power Reserve, with dashes for its figures and no
+position, and its hover says why. With no
+`session.json`, which the app always writes, they are read as they stand.
+A run in one position with no `times` is read as it stands too: its first
+and last beat and its pauses may run on through lost sound, and none of its
+figures rests on them. In any file without `times`, a stop where sound was
+lost at or after the last beat, with under 10 minutes heard after it, reads
+as `stop_not_confirmed`.
 
 **Isochronism.** A tab beside the Steadiness panes, from the same run of tests: the
 rate by amplitude in 2° steps (the median rate as a dot, with bars over the

@@ -5,7 +5,7 @@
 use super::super::*;
 use super::*;
 use crate::position_names::PositionNames;
-use crate::power_reserve::{Pause, Visit};
+use crate::power_reserve::{Heard, Pause, Visit};
 
 const H: f64 = 3600.0;
 /// 2026-12-09 09:00:00 UTC.
@@ -382,6 +382,43 @@ fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
             (620.0, 620.0, false)
         ]
     );
+}
+
+/// Norm 262 on #3729: a stretch of one position that lost sound isn't
+/// whole, as it ran its time with less measured; a visit the stand turned
+/// from ran that much longer instead, and is. A pause is still no whole
+/// visit in either.
+#[test]
+fn a_stretch_of_one_position_that_lost_sound_is_not_whole() {
+    let heard = |lost: &[(f64, f64)]| Heard {
+        lost: lost.to_vec(),
+        ..Heard::default()
+    };
+    let v = |position: &str, from_s: f64, to_s: Option<f64>| Visit {
+        position: position.into(),
+        from_s,
+        measure_from_s: from_s + 20.0,
+        to_s,
+        held: Vec::new(),
+        left_out: None,
+    };
+    let whole = |h: &Heard, v: &[Visit], k: usize| -> Vec<bool> {
+        let spans = h.spans(v, k, 300.0, 1000.0);
+        spans.iter().map(|s| s.whole).collect()
+    };
+    let one = [v("CL", 0.0, None)];
+    assert_eq!(whole(&heard(&[]), &one, 1), [true; 3]);
+    // Lost in the Settle, then for one second of the second stretch.
+    let lost = heard(&[(5.0, 15.0), (400.0, 401.0)]);
+    assert_eq!(whole(&lost, &one, 1), [true, false, true]);
+    let turned = [v("DU", 0.0, Some(440.0)), v("CL", 450.0, Some(770.0))];
+    let mut lost = heard(&[(100.0, 220.0)]);
+    assert_eq!(whole(&lost, &turned, 2), [true, true]);
+    lost.pauses = vec![Pause {
+        from_s: 500.0,
+        to_s: 540.0,
+    }];
+    assert_eq!(whole(&lost, &turned, 2), [true, false]);
 }
 
 #[test]
