@@ -982,6 +982,7 @@ fn viewer_external_cuts_cannot_replace_intrinsic_jumps() {
     assert_eq!(a.breaks(), &[60.03, 100.0]);
     a.set_breaks(vec![90.0, 30.0, 60.0, 40.0, 60.03, 100.0]);
     assert_eq!(a.breaks(), &[30.0, 40.0, 60.0, 60.03, 90.0, 100.0]);
+    assert!(a.given_breaks().eq([30.0, 40.0, 60.0, 90.0]));
     a.set_breaks(vec![80.0]);
     assert_eq!(
         a.breaks(),

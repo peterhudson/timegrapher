@@ -11,15 +11,25 @@ impl LiveAnalyzer {
     /// to the latest of them.
     pub(super) fn heard_cuts(&self) -> Cuts<'static> {
         let breaks: Vec<Break> = self
-            .breaks
-            .iter()
-            .filter(|b| !self.intrinsic_breaks.contains(b))
-            .map(|&audio_s| Break {
+            .given_breaks()
+            .map(|audio_s| Break {
                 audio_s,
                 gap_s: 0.0,
             })
             .collect();
         Cuts::new(None, &breaks, &self.masked)
+    }
+
+    /// The breaks that are not jumps in the beats, oldest first. The jumps
+    /// are in time order, so each is looked up by halving: every reading
+    /// asks, and going through them all for each break cost more with
+    /// every jump.
+    pub(super) fn given_breaks(&self) -> impl Iterator<Item = f64> + '_ {
+        let jump = |b: &f64| {
+            let found = self.intrinsic_breaks.binary_search_by(|j| j.total_cmp(b));
+            found.is_ok()
+        };
+        self.breaks.iter().copied().filter(move |b| !jump(b))
     }
 
     /// The peaks heard from `from_s` to `to_s`: the settled beats, and
