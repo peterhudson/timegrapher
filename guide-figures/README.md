@@ -52,7 +52,9 @@ Each figure is a TOML file:
   starts, each key a file name and its value the file's JSON, such as
   `plans.json` for the Test Plan pane's plans.
 - `[env]`: more variables for the app's environment, such as
-  `OTG_SIM_STAND = "1"` for one simulated motorised stand.
+  `OTG_SIM_STAND = "1"` for one simulated motorised stand, and with it
+  `OTG_SIM_STAND_PACED = "1"` for one that takes as long over a turn as a
+  real stand does.
 - `crop`: `[x, y, w, h]` in the screen's pixels, to keep only that part
   of the screen, such as one drawing, in place of the whole window.
 - `[window]`: `size` in points, on a 1920x1080 screen.

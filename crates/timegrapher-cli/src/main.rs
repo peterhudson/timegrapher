@@ -680,7 +680,9 @@ enum Command {
         #[arg(long)]
         calibre: Option<String>,
         /// Seconds skipped at the start of each recording while the watch
-        /// settles (overrides the session file; default 20).
+        /// settles (overrides the session file; default 20). It changes
+        /// nothing where the stand turned the watch through positions: the
+        /// run's visits say where each began to be measured.
         #[arg(long, value_parser = parse_non_negative)]
         settle: Option<f64>,
         /// Skip the beat-shape measurement.
@@ -1956,7 +1958,9 @@ fn print_take(t: &serde_json::Value) {
 
 /// The take block's lines: who lists the file, then each entry's rate,
 /// amplitude and beat error with their ± (core's `pm_text`), as the MCP
-/// lead gives them, and each entry left out.
+/// lead gives them, and each entry left out. A position of a run the stand
+/// turned the watch in names the run, not the stretch from its first visit
+/// to its last, which holds other positions, and the run's note follows.
 fn take_lines(t: &serde_json::Value) -> Vec<String> {
     let mut lines = vec![format!(
         "Take         {} lists this file; `timegrapher session` reads it:",
@@ -1966,12 +1970,12 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
         let m = &r["measurement"];
         let at = |k: &str| m[k].as_f64().map_or("-".into(), |x| fixed_text(x, 0));
         let said = timegrapher_core::reading_text::measurement(m);
-        lines.push(format!(
-            "             {} from {} to {} s: {said}",
-            position_label(&r["position"]),
-            at("start_s"),
-            at("end_s"),
-        ));
+        let over = match r["run"]["text"].as_str() {
+            Some(run) => run.to_string(),
+            None => format!("from {} to {} s", at("start_s"), at("end_s")),
+        };
+        let position = position_label(&r["position"]);
+        lines.push(format!("             {position} {over}: {said}"));
     }
     for l in t["left_out"].as_array().into_iter().flatten() {
         lines.push(format!(
@@ -1979,6 +1983,12 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
             position_label(&l["position"]),
             l["why"].as_str().unwrap_or("")
         ));
+    }
+    let of_a_run = (t["readings"].as_array().into_iter().flatten())
+        .filter(|r| r["run"].is_object())
+        .count();
+    if let Some(note) = timegrapher_core::take::run_note_over(of_a_run) {
+        lines.push(format!("             {note}"));
     }
     lines
 }
@@ -2691,6 +2701,33 @@ mod take_lines_tests {
             lines[2].contains("is left out: nothing to read"),
             "{}",
             lines[2]
+        );
+    }
+
+    /// A position of a run the stand turned the watch in names the run: the
+    /// stretch from its first visit to its last holds other positions. The
+    /// run's note follows, once (Max 102 on #3592), and not for a run read
+    /// in one position (Vernon 415 on #3627).
+    #[test]
+    fn take_lines_of_a_cycled_run_name_the_run() {
+        let read = |position: &str| {
+            serde_json::json!({
+                "position": position,
+                "run": { "text": "over a 2 min run from full wind" },
+                "measurement": { "watch_heard": false, "start_s": 5.0, "end_s": 79.0 }
+            })
+        };
+        let one = take_lines(&serde_json::json!({ "readings": [read("DU")] }));
+        let lines = take_lines(&serde_json::json!({ "readings": [read("DU"), read("DD")] }));
+        assert_eq!(one[1..], lines[1..2]);
+        assert_eq!(
+            lines[1..],
+            [
+                "             Dial Up (DU) over a 2 min run from full wind: no regular beat found",
+                "             Dial Down (DD) over a 2 min run from full wind: no regular beat found",
+                "             The positions were read at different stages of the run, so the \
+                 differences between them can include some of the watch running down.",
+            ]
         );
     }
 }

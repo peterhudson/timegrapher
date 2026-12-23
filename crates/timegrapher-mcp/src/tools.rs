@@ -234,7 +234,8 @@ pub const TOOLS: &[ToolSpec] = &[
                 Arg::Flag("--settle"),
                 false,
                 "Seconds skipped at the start of each recording while the watch settles \
-                 (20 if left out).",
+                 (20 if left out). It changes nothing on a take the stand turned through \
+                 positions.",
             ),
         ],
         charts: true,

@@ -32,6 +32,9 @@ the controls each read in one line across:
 - **When the picker only shows:** with a take on show, or during a
   Positions Test or Power Reserve Test, the picker shows the position but
   can't change it. A saved take's positions are fixed.
+- **Not known:** with a servo stand set up, the app doesn't know where it
+  is until it turns. The picker says **Not known**, and no figure shows
+  until you pick a position and the stand gets there (chapter 3c).
 - **Settling:** after each change of position, the first seconds aren't
   read while the watch settles. The picture's hover gives the time.
 

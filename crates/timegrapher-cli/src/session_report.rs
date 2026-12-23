@@ -342,7 +342,7 @@ fn charts(lines: &StateLines, readings: &[&Reading], n: usize) -> String {
 fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
     let mut s = String::from(r#"<table class="data"><thead><tr><th>Value</th>"#);
     for st in states {
-        let _ = write!(s, r#"<th class="num">{}</th>"#, wind_words(st.wind_h));
+        let _ = write!(s, r#"<th class="num">{}</th>"#, st.words());
     }
     s.push_str("<th>Meaning</th></tr></thead><tbody>");
     let di = format!(
@@ -426,7 +426,7 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
 
 fn readings_table(sn: &Session) -> String {
     let mut s = String::from(
-        r#"<table class="data"><thead><tr><th>Position</th><th title="Hours since the watch was fully wound (wind_h in the session file). Where it is not given, the reading is its own state, never taken as fully wound.">Wind</th><th class="num" title="Fitted over every beat: the average the hands keep.">Rate<br>s/d</th><th class="num" title="Median of the 10 s rates. Where the rate wanders with dips, as tg's median reading does, it sits above the fitted rate.">10 s median<br>s/d</th><th class="num">Amplitude<br>deg</th><th class="num">Tick / Tock<br>deg</th><th class="num" title="The size of the difference between Tick and Tock, from the unlock where it was found. Which beat is longer is not shown: it depends on the beat the analysis locked on first, so it can change from one run to the next.">Beat error<br>ms</th><th class="num" title="The same size, measured from the drop.">from the drop<br>ms</th><th class="num" title="How much each beat strays from a steady rhythm: the median beat-to-beat timing scatter over 10 s, in millionths of a second. A noisy recording raises it too.">Jitter<br>µs</th><th class="num">10 s rates<br>s/d</th><th class="num" title="Share of the 2 s windows that found the unlock on both sides. Amplitude and the beat error from the unlock rest on those windows.">Unlock<br>found</th><th class="num" title="Share of the beats with a clipped sample. Clipping flattens the loudest part of the tick.">Clipped</th><th class="num">Measured</th><th>Recording</th></tr></thead><tbody>"#,
+        r#"<table class="data"><thead><tr><th>Position</th><th title="Hours since the watch was fully wound (wind_h in the session file). Where it is not given, the reading is its own state, never taken as fully wound.">Wind</th><th class="num" title="The average the hands keep.">Rate<br>s/d</th><th class="num" title="Median of the 10 s rates. Where the rate wanders with dips, as tg's median reading does, it sits above the rate.">10 s median<br>s/d</th><th class="num">Amplitude<br>deg</th><th class="num">Tick / Tock<br>deg</th><th class="num" title="The size of the difference between Tick and Tock, from the unlock where it was found. Which beat is longer is not shown: it depends on the beat the analysis locked on first, so it can change from one run to the next.">Beat error<br>ms</th><th class="num" title="The same size, measured from the drop.">from the drop<br>ms</th><th class="num" title="How much each beat strays from a steady rhythm: the median beat-to-beat timing scatter over 10 s, in millionths of a second. A noisy recording raises it too.">Jitter<br>µs</th><th class="num">10 s rates<br>s/d</th><th class="num" title="Share of the 2 s windows that found the unlock on both sides. Amplitude and the beat error from the unlock rest on those windows.">Unlock<br>found</th><th class="num" title="Share of the beats with a clipped sample. Clipping flattens the loudest part of the tick.">Clipped</th><th class="num">Measured</th><th>Recording</th></tr></thead><tbody>"#,
     );
     for r in &sn.readings {
         let m = &r.measurement;
@@ -435,12 +435,17 @@ fn readings_table(sn: &Session) -> String {
         } else {
             r#" <span class="sub">card clock</span>"#
         };
+        let run = if r.run.is_some() {
+            r#" class="run""#
+        } else {
+            ""
+        };
         if !m.watch_heard {
             let _ = write!(
                 s,
-                r#"<tr><th>{}</th><td>{}</td><td colspan="10">{}</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
+                r#"<tr><th>{}</th><td{run}>{}</td><td colspan="10">{}</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
                 r.position.label_in(sn.names),
-                wind(r.wind_h),
+                wind(r),
                 esc(&timegrapher_core::session::no_regular_beat_in(m, r.bph_set)),
                 length_text(m.measured_s()),
                 esc(&r.label),
@@ -449,9 +454,9 @@ fn readings_table(sn: &Session) -> String {
         }
         let _ = write!(
             s,
-            r#"<tr><th>{}</th><td>{}</td>{}<td class="num">{}</td>{}<td class="num">{} / {}</td>{}<td class="num">{}</td><td class="num">{}</td><td class="num">{} to {}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
+            r#"<tr><th>{}</th><td{run}>{}</td>{}<td class="num">{}</td>{}<td class="num">{} / {}</td>{}<td class="num">{}</td><td class="num">{}</td><td class="num">{} to {}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
             r.position.label_in(sn.names),
-            wind(r.wind_h),
+            wind(r),
             cell(signed(m.rate_s_per_day, 1)),
             signed(m.rate_window_median_s_per_day, 1),
             cell(opt(m.amplitude_deg, 0)),
@@ -781,6 +786,9 @@ fn readings_section(sn: &Session) -> String {
     let mut body = String::new();
     body.push_str("<h2>Readings</h2>");
     body.push_str(&readings_table(sn));
+    if let Some(n) = sn.report.run_note {
+        let _ = write!(body, r#"<p class="note">{}</p>"#, esc(n));
+    }
     for l in &sn.left_out {
         body.push_str(&format!(
             r#"<p class="note">Left out: {}</p>"#,
@@ -832,7 +840,7 @@ fn poise_section(sn: &Session) -> String {
         let _ = write!(
             body,
             "<h3>Dynamic Poise, {}</h3><p>{}</p>",
-            esc(&wind_words(p.wind_h)),
+            esc(&p.words()),
             esc(&sn.names.poise_text(&p.fit.text))
         );
     }
@@ -907,6 +915,7 @@ svg {{ width: 100%; height: auto; display: block; }}
 .data thead th {{ color: var(--text2); font-weight: 600; font-size: 12px; }}
 .data .num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
 .data .file {{ color: var(--text2); font-size: 12px; word-break: break-all; }}
+.data .run {{ min-width: 9em; }}
 .states {{ margin: 4px 0; }}
 .states .file {{ color: var(--text2); font-size: 12px; margin-left: 6px; }}
 .data .what {{ color: var(--text2); font-size: 12px; }}
@@ -1065,6 +1074,7 @@ mod tests {
         Reading {
             bph_set: Some(28800),
             bph_set_from: None,
+            run: None,
             label: format!("{}.wav", position.code()),
             position,
             wind_h: None,
@@ -1156,6 +1166,25 @@ mod tests {
         assert_eq!(later.poise[0].wind_h, later.report.states[0].wind_h);
         assert_eq!(later.poise[0].wind_h, Some(24.0));
         assert_eq!(later.poise[0].fit.positions, 8);
+        // Over a cycled run (#3440) the fit is headed by the run.
+        let mut run = s.readings.clone();
+        for r in &mut run {
+            r.wind_h = None;
+            r.run = Some(timegrapher_core::take::RunRead {
+                from_wind_h: Some(0.0),
+                length_h: 1.0,
+                visits: 7,
+                middle_h: Some(0.5),
+                text: "over a 1 h run from full wind".into(),
+            });
+        }
+        let run = session_of(run);
+        let page = html(&run);
+        let head = "<h3>Dynamic Poise, over a 1 h run from full wind</h3>";
+        assert!(page.contains(head), "{page}");
+        let lines = crate::session_cmd::poise_lines(&run);
+        let start = "Poise over a 1 h run from full wind: ";
+        assert!(lines[0].starts_with(start), "{lines:?}");
         let six = session_of(Position::ALL.iter().map(|&p| reading(None, p)).collect());
         assert!(six.poise.is_empty() && !html(&six).contains("Dynamic Poise"));
         assert!(serde_json::to_value(&six).unwrap().get("poise").is_none());

@@ -373,7 +373,10 @@ impl Recorder {
         if !watch.is_empty() {
             name = format!("{name}_{watch}");
         }
-        name = format!("{name}_{}", safe_name(&info.position));
+        // None where nobody knows it (#3449).
+        if !info.position.is_empty() {
+            name = format!("{name}_{}", safe_name(&info.position));
+        }
         let dir = new_dir(parent, &name)?;
         // Best effort: a system that can't lock only loses the in-use check.
         let lock = File::create(lock_path(&dir))
@@ -698,6 +701,18 @@ impl Recorder {
             return self.write_session(None, None);
         }
         self.note(&format!("{MOVED_TO}{code}"))
+    }
+
+    /// The moves noted from `audio_s` on never came about: a stand that
+    /// couldn't turn the watch (#3515). Their notes go, and a take that
+    /// began with one begins at `was` instead.
+    pub fn never_moved(&mut self, audio_s: f64, was: &str) -> io::Result<()> {
+        self.notes
+            .retain(|n| n.audio_s < audio_s || !n.text.starts_with(MOVED_TO));
+        if audio_s <= 0.0 {
+            self.first_position = was.to_string();
+        }
+        self.write_session(None, None)
     }
 
     /// Update the settings saved with the recording (a new position, lift
