@@ -114,19 +114,23 @@ impl TimegrapherApp {
         }
     }
 
-    /// Where the card has the watch: the position shown, or, in a test,
-    /// where its stand turns it to or has arrived while the sound still
-    /// comes from the one before (Walter 299 on #3710), as a pick names it.
+    /// Where the card has the watch: the position shown, or where a test's
+    /// stand turns it ([`Self::test_turns_to`]).
     pub(super) fn watch_at(&self) -> Position {
-        let shown = self.shown_position();
+        self.test_turns_to()
+            .unwrap_or_else(|| self.shown_position())
+    }
+
+    /// Where a test's stand turns the watch to, or has arrived while the
+    /// sound still comes from the position before (Walter 299 on #3710):
+    /// named as a pick is. None while it turns nothing.
+    pub(super) fn test_turns_to(&self) -> Option<Position> {
         if self.position_editable() || self.opened_position() {
-            return shown;
+            return None;
         }
-        let id = self.station().stand.as_ref();
-        (id.and_then(|id| self.stands.motions.get(id)))
-            .filter(|m| m.moving())
-            .and_then(|m| Position::of_core(m.last_stop()?.key()?))
-            .unwrap_or(shown)
+        let motion = self.stands.motions.get(self.station().stand.as_ref()?)?;
+        let to = motion.last_stop().filter(|_| motion.moving())?;
+        Position::of_core(to.key()?)
     }
 
     /// Each frame: whether the stand's position is known, and a take

@@ -895,9 +895,9 @@ pub(crate) struct TestStand {
     held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
     motion: Arc<Motion>,
-    /// Its thread said it arrived, and the sound up to then is still to be
-    /// taken in ([`Self::next_answer`]).
-    arrived: bool,
+    /// How often its thread said it arrived, the sound up to then still to
+    /// be taken in ([`Self::next_answer`]).
+    arrived: usize,
     /// It was lent to Set Up, and turns back.
     back: bool,
 }
@@ -1012,7 +1012,7 @@ impl TestStand {
             held_at: None,
             held_asked: 0,
             motion,
-            arrived: false,
+            arrived: 0,
             back: false,
         }
     }
@@ -1115,17 +1115,23 @@ impl TestStand {
     /// in the position before ([`Motion::unheard`]), nor while the stand
     /// turns back after Set Up.
     fn next_answer(&mut self) -> Result<Answer, TryRecvError> {
-        if !self.arrived {
+        loop {
+            let waits = self.motion.unheard() || self.back && self.motion.turning();
+            if self.arrived > 0 && !waits {
+                self.arrived -= 1;
+                self.back = false;
+                return Ok(Answer::Arrived);
+            }
+            // Where the E-STOP left it doesn't wait for the sound, or All
+            // Clear would.
+            if self.arrived > 0 && self.held_asked == 0 {
+                return Err(TryRecvError::Empty);
+            }
             match self.answers.try_recv()? {
-                Answer::Arrived => self.arrived = true,
+                Answer::Arrived => self.arrived += 1,
                 a => return Ok(a),
             }
         }
-        if self.motion.unheard() || self.back && self.motion.turning() {
-            return Err(TryRecvError::Empty);
-        }
-        (self.arrived, self.back) = (false, false);
-        Ok(Answer::Arrived)
     }
 
     fn ask(&self, ask: Ask) {

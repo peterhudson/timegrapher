@@ -850,7 +850,7 @@ impl TimegrapherApp {
 
     /// Where the held stand of this bench's station is, read back by the
     /// thread of a stand it holds open: the first that has answered.
-    fn bench_held_at(&mut self) -> Option<HeldAt> {
+    pub(super) fn bench_held_at(&mut self) -> Option<HeldAt> {
         self.bench_stands()
             .into_iter()
             .find_map(|s| s.held_at.as_deref().cloned())
