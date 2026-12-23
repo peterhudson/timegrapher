@@ -228,7 +228,8 @@ fn path_in(line: &str) -> Option<(usize, usize)> {
             return Some((i, i + 3));
         }
         let in_word = one.is_some_and(|n| !n.is_whitespace() && n != '/');
-        if apart && c == '/' && in_word && rest.contains('/') {
+        // A stand's port, `/dev/ttyUSB0`, names nobody.
+        if apart && c == '/' && in_word && rest.contains('/') && !rest.starts_with("dev/") {
             return Some((i, i + 1));
         }
         if apart && c == '\\' && one == Some('\\') {
@@ -385,6 +386,10 @@ mod tests {
             ("path:/media/Müller/a.wav", "path:/…/….wav"),
             ("at file:///media/Müller/a.wav", "at file://…/….wav"),
             // Not paths.
+            (
+                "Stand 1 (/dev/ttyUSB0, bus IDs 1 and 2): lost",
+                "Stand 1 (/dev/ttyUSB0, bus IDs 1 and 2): lost",
+            ),
             ("a // b/c, a / b/c, /s", "a // b/c, a / b/c, /s"),
             ("rate +3.1 s/d, 12 h / 24 h", "rate +3.1 s/d, 12 h / 24 h"),
             ("a \" alone.wav", "a \" alone.wav"),
