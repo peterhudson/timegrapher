@@ -1089,13 +1089,15 @@ fn a_failed_save_calls_off_the_move_waiting_for_it() {
     }
 }
 
-/// A take moved after its last save failed keeps the sound only its
-/// station holds, on show or not: Save Again adds it to the take where it
-/// is now (#3669).
+/// A take moved while its station, on show or not, holds what the take
+/// lacks keeps it: sound a failed save left out, or a mask and a position
+/// changed since. Save Again adds it to the take where it is now, which is
+/// then read with its new watch's settings (#3669).
 #[test]
-fn a_move_keeps_the_sound_a_failed_save_left_out() {
-    for station in [0, 1] {
-        let b = base(&format!("left-out-{station}"));
+fn a_move_keeps_what_its_station_has_not_saved() {
+    for (station, sound) in [(0, true), (1, true), (0, false), (1, false)] {
+        let what = format!("station {station}, sound {sound}");
+        let b = base(&format!("left-out-{station}-{sound}"));
         let (root, reverso) = daytona_and_reverso(&b);
         let mut app = two_benches();
         app.use_library(Some(root.clone()));
@@ -1110,34 +1112,58 @@ fn a_move_keeps_the_sound_a_failed_save_left_out() {
             a.bench.session.saved_to().unwrap().to_path_buf()
         });
         let take = take.unwrap();
-        send_watch(&tx, 28_800, 9.0);
+        if sound {
+            send_watch(&tx, 28_800, 9.0);
+        }
+        let mask = vec![(1.0, 2.5)];
         let left = app.with_bench(station, |a| {
             while a.poll_for(Duration::from_secs(5)) > 0 {}
             a.bench.recording.capture = None;
             a.stop();
-            a.save_failed(Streamed::No, &take, "No space left".into());
+            if sound {
+                a.save_failed(Streamed::No, &take, "No space left".into());
+            } else {
+                a.change_position(Position::from_name("CU").unwrap());
+                a.put_masked(mask.clone());
+            }
             a.unsaved_s()
         });
-        assert!(left.unwrap() > 8.0, "{left:?}");
-        let sound = |take: &Path| -> u64 {
+        assert_eq!(left.unwrap() > 8.0, sound, "{what}: {left:?}");
+        let bytes = |take: &Path| -> u64 {
             (std::fs::read_dir(take).unwrap().flatten())
                 .filter(|e| e.file_name().to_string_lossy().starts_with("audio-"))
                 .map(|e| e.metadata().unwrap().len())
                 .sum()
         };
-        let was = sound(&take);
+        let was = bytes(&take);
         app.move_take(&take, &reverso);
         let to = takes_of(&root, "Reverso");
-        assert_eq!(to.len(), 1, "{:?}", app.message);
+        assert_eq!(to.len(), 1, "{what}: {:?}", app.message);
         app.with_bench(station, |a| {
-            assert_eq!(Some(a.unsaved_s()), left);
+            assert_eq!(Some(a.unsaved_s()), left, "{what}");
             assert_eq!(a.bench.session.saved_to(), Some(to[0].as_path()));
+            if !sound {
+                assert_eq!(a.bench.take.masked, mask, "{what}");
+                assert_eq!(a.position_code(), "CU", "{what}");
+                assert!(a.metadata_unsaved(), "{what}: still says so");
+            }
             a.save_again();
             a.wait_for_save();
-            assert_eq!(a.unsaved_s(), 0.0, "{:?}", a.message);
+            assert_eq!(a.unsaved_s(), 0.0, "{what}: {:?}", a.message);
+            // Whole now, it is the new watch's as after any move.
+            a.run_after_save();
+            assert!(a.bench.recording.batch.is_some(), "{what}: {:?}", a.message);
+            assert_eq!(a.bench.take.lift_deg, 44.0, "{what}");
         });
-        // 6 s of the 15 before.
-        assert!(sound(&to[0]) > 2 * was, "{} of {was}", sound(&to[0]));
+        let (m, _) = read_manifest(&to[0]).unwrap().unwrap();
+        assert_eq!((m.watch.as_deref(), m.lift), (Some("Reverso"), Some(44.0)));
+        if sound {
+            // 6 s of the 15 before.
+            assert!(bytes(&to[0]) > 2 * was, "{} of {was}", bytes(&to[0]));
+        } else {
+            let toml = std::fs::read_to_string(to[0].join(MANIFEST)).unwrap();
+            assert!(toml.contains("CU") && toml.contains("2.5"), "{toml}");
+        }
         assert_eq!(takes_of(&root, "Daytona"), [] as [PathBuf; 0]);
         let _ = std::fs::remove_dir_all(&b);
     }

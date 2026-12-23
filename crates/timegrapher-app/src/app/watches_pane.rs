@@ -643,26 +643,9 @@ impl TimegrapherApp {
                 if id.is_empty() {
                     return self.unfiled(&to);
                 }
-                let watch = self
-                    .library
-                    .as_ref()
-                    .ok()
-                    .and_then(|l| l.as_ref())
-                    .and_then(|l| l.watch_of(&to))
-                    .map(|w| w.watch.clone());
-                let name = watch.as_ref().map(|w| w.name.clone()).unwrap_or_default();
-                let read_again =
-                    match watch.map(|w| library::file_take_under(&to, &w, &self.cal.user)) {
-                        Some(Err(e)) => {
-                            return self.error(format!(
-                                "\"{}\" is in {name} now, but its session file still says what \
-                             it was recorded with: {e}",
-                                file_name(&to)
-                            ))
-                        }
-                        Some(Ok(changed)) => changed,
-                        None => false,
-                    };
+                let Some((name, read_again)) = self.file_under_its_watch(&to) else {
+                    return;
+                };
                 if read_again {
                     for i in 0..self.bench_count() {
                         self.with_bench(i, |a| a.read_moved_again(&to));
@@ -678,17 +661,63 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take now at `to` filed under the watch it is in
+    /// ([`library::file_take_under`]): the watch's name, and whether the
+    /// take reads otherwise now. None, saying why, where its session file
+    /// can't be written.
+    fn file_under_its_watch(&mut self, to: &Path) -> Option<(String, bool)> {
+        let watch = match &self.library {
+            Ok(Some(l)) => l.watch_of(to).map(|w| w.watch.clone()),
+            _ => None,
+        };
+        let Some(w) = watch else {
+            return Some((String::new(), false));
+        };
+        match library::file_take_under(to, &w, &self.cal.user) {
+            Ok(changed) => Some((w.name, changed)),
+            Err(e) => {
+                self.error(format!(
+                    "\"{}\" is in {} now, but its session file still says what \
+                     it was recorded with: {e}",
+                    file_name(to),
+                    w.name
+                ));
+                None
+            }
+        }
+    }
+
+    /// Whether the session saved before holds sound, masks or settings its
+    /// take lacks.
+    fn holds_unsaved(&self) -> bool {
+        self.unsaved_s() > 0.0 || self.metadata_unsaved()
+    }
+
+    /// Once Save Again has added what a moved take lacked, the take
+    /// is filed under its watch as the move did, and read again: the save
+    /// wrote the settings it was recorded with (Shane 11 on #3669).
+    pub(super) fn refile(&mut self) {
+        let saved = self.bench.session.saved_to().map(Path::to_path_buf);
+        let Some(to) = saved.filter(|_| !self.holds_unsaved()) else {
+            return;
+        };
+        self.bench.keeping.refile = None;
+        if let Some((_, true)) = self.file_under_its_watch(&to) {
+            self.read_moved_again(&to);
+        }
+    }
+
     /// The bench's take, moved to `to`, read again with its new watch's
     /// settings where the bench shows it: opened, or the session's own,
     /// stopped (#1978). On every bench, as each names the new watch (#3663).
-    /// Not one holding sound or marks the take lacks, which that would lose.
+    /// Not one holding what the take lacks, which that would lose: once it
+    /// is saved ([`Self::refile`]), or, painted on an opened take, not.
     fn read_moved_again(&mut self, to: &Path) {
-        if self.unsaved_s() > 0.0 || self.marks_unsaved() {
-            return;
-        }
         let shown = self.take_on_show().as_deref() == Some(to)
             || (!self.running() && self.bench.session.saved_to() == Some(to));
-        if shown {
+        if shown && self.holds_unsaved() {
+            self.bench.keeping.refile = Some(self.bench.recording.take_no);
+        } else if shown && !self.marks_unsaved() {
             // Opened as Open opens it, so the status line names it (Walter
             // on #1999).
             self.bench.recording.input = Input::File;
