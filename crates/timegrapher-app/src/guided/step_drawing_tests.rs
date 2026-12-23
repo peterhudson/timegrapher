@@ -3,6 +3,7 @@
 //! while the test waits to be turned.
 
 use super::*;
+use crate::app::position::Names;
 use timegrapher_core::pose::Face;
 
 /// What one drawing painted: the tile, the texts, the filled polygons
@@ -309,15 +310,19 @@ fn the_step_panel_keeps_one_height_beside_the_drawing() {
     }
 }
 
-/// Every position has its chip in every phase, whole and inside the
-/// panel, or, in a panel too narrow for them, none has (#2820, #3058).
+/// Every position has its chip in every phase and choice of names, its
+/// words inside it and all of them inside the panel, or, in a panel too
+/// narrow for them, none has (#2820, #3058, Walter 299 on #3597).
 #[test]
 fn the_step_panel_draws_every_chip_inside_it_or_none() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
-    for test in [Test::new(), Test::poise()] {
-        let test = test.timed(20.0, 60.0);
-        for w in [300.0, 420.0, 600.0, 1000.0, 1900.0] {
+    let tests: [fn() -> Test; 2] = [Test::new, Test::poise];
+    let each = tests.into_iter().flat_map(|t| Names::ALL.map(|n| (t(), n)));
+    for (test, names) in each {
+        let mut test = test.timed(20.0, 60.0);
+        test.names = names;
+        for w in [300.0, 420.0, 700.0, 1000.0, 1900.0] {
             for phase in [
                 Phase::Settling(12.0),
                 Phase::Measuring(30.0),
@@ -335,19 +340,35 @@ fn the_step_panel_draws_every_chip_inside_it_or_none() {
                         super::super::banner(ui, &test, phase, None);
                     });
                 });
-                let width = super::super::step_line::chip_w(test.kind);
                 let chips: Vec<Rect> = out
                     .shapes
                     .iter()
                     .filter_map(|c| match &c.shape {
-                        Shape::Rect(r) if r.rect.size() == Vec2::new(width, 16.0) => Some(r.rect),
+                        Shape::Rect(r) if r.rect.height() == 16.0 => Some(r.rect),
                         _ => None,
                     })
                     .collect();
+                let words: Vec<Rect> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        Shape::Text(t) => Some(t.galley.rect.translate(t.pos.to_vec2())),
+                        _ => None,
+                    })
+                    .filter(|r| chips.iter().any(|c| c.contains(r.center())))
+                    .collect();
                 let all = test.order().len();
-                let at = format!("{:?} at {w} {phase:?}: {chips:?}", test.kind);
-                assert!(chips.len() == all || w < 600.0 && chips.is_empty(), "{at}");
+                let at = format!("{:?} {names:?} at {w} {phase:?}: {chips:?}", test.kind);
+                assert!(chips.len() == all || w < 700.0 && chips.is_empty(), "{at}");
                 assert!(chips.iter().all(|r| r.right() <= edge), "{edge} {at}");
+                assert_eq!(words.len(), chips.len(), "{at}");
+                for (word, chip) in words.iter().zip(&chips) {
+                    let inside = chip.shrink2(Vec2::new(3.0, 0.0)).x_range();
+                    assert!(
+                        inside.contains(word.left()) && inside.contains(word.right()),
+                        "{word:?} {at}"
+                    );
+                }
             }
         }
     }

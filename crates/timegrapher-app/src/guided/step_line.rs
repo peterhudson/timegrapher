@@ -2,6 +2,7 @@
 //! position after it: done, under way and to come.
 
 use super::{again_words, phase_words_at, theme, Kind, Phase, Test};
+use crate::app::position::{Names, Position};
 use eframe::egui::{self, RichText, Vec2};
 
 /// Between one chip and the next, and between them and the line before.
@@ -33,8 +34,9 @@ pub(super) fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test, room: f3
     let pal = theme::pal(ui);
     // The chips beside it where the panel's own width has room for them,
     // all or none (#2820, #3058).
-    let n = test.order().len() as f32;
-    let chips_w = n * (chip_w(test.kind) + CHIP_GAP) - CHIP_GAP;
+    let words = chip_words(test);
+    let (chip_font, w) = chip_size(ui, &words);
+    let chips_w = words.len() as f32 * (w + CHIP_GAP) - CHIP_GAP;
     let beside = room >= CHIPS_OFF + chips_w + 60.0;
     let detail_w = if beside {
         room - CHIPS_OFF - chips_w
@@ -69,21 +71,19 @@ pub(super) fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test, room: f3
             },
         );
         if beside {
-            step_chips(ui, test);
+            step_chips(ui, test, &words, (chip_font, w));
         }
     });
 }
 
 /// The six positions as chips after what the step is doing: done, the one
 /// under way, and those to come, each its code.
-fn step_chips(ui: &mut egui::Ui, test: &Test) {
+fn step_chips(ui: &mut egui::Ui, test: &Test, words: &[&str], (font, w): (egui::FontId, f32)) {
     let pal = theme::pal(ui);
-    let font = egui::FontId::proportional(11.0);
-    let (w, h) = (chip_w(test.kind), 16.0);
     ui.spacing_mut().item_spacing.x = CHIP_GAP;
     let done = test.stretches().len();
-    for i in 0..test.order().len() {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+    for (i, word) in words.iter().enumerate() {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 16.0), egui::Sense::hover());
         let (fill, ink) = if i < done {
             (pal.accent.gamma_multiply(0.35), pal.text)
         } else if i == test.step {
@@ -101,7 +101,7 @@ fn step_chips(ui: &mut egui::Ui, test: &Test) {
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            test.step_code(i),
+            *word,
             font.clone(),
             ink,
         );
@@ -116,10 +116,27 @@ fn step_chips(ui: &mut egui::Ui, test: &Test) {
     }
 }
 
-/// A chip's width: room for "10H30" in the Dynamic Poise test.
-pub(super) fn chip_w(kind: Kind) -> f32 {
-    match kind {
-        Kind::Positions | Kind::Complication => 26.0,
-        Kind::Poise => 38.0,
-    }
+/// What each step's chip says: its position's tag where Hour Down's codes
+/// are words, "9" for "9 Down", else its code.
+fn chip_words(test: &Test) -> Vec<&'static str> {
+    let tags = test.kind != Kind::Complication && test.names == Names::HourDown;
+    let word = |(i, p): (usize, &Position)| match tags {
+        true => p.tag_in(test.names),
+        false => test.step_code(i),
+    };
+    test.order().iter().enumerate().map(word).collect()
+}
+
+/// The chips' font, and the one width they all have: the longest word's,
+/// with room at both sides.
+fn chip_size(ui: &egui::Ui, words: &[&str]) -> (egui::FontId, f32) {
+    let font = egui::FontId::proportional(11.0);
+    let width = |w: &&str| {
+        let text = w.to_string();
+        ui.fonts_mut(|f| f.layout_no_wrap(text, font.clone(), egui::Color32::WHITE))
+            .size()
+            .x
+    };
+    let widest = words.iter().map(width).fold(0.0_f32, f32::max);
+    (font, (widest + 10.0).ceil().max(26.0))
 }
