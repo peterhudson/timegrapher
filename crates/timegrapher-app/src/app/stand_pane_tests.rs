@@ -702,6 +702,17 @@ fn details_read_only_when_opened_and_stay_open() {
         }
     }
     assert!(has(&texts, "−90°") && has(&texts, "−163.75° to +186.25°"));
+    // Below the last value, scrolled to.
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -200.0),
+        modifiers: Default::default(),
+    };
+    let over = egui::Event::PointerMoved(egui::pos2(200.0, 400.0));
+    let mut texts = frame(&mut app, &ctx, vec![over, wheel]).0;
+    for _ in 0..30 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+    }
     assert!(
         texts
             .iter()
@@ -1599,6 +1610,34 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
         }
         app.bench.test.stand = None;
     }
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Once a turn finishes, its line has gone to the app's log, and Details,
+/// read again after it, still say its heaviest load, which the servos
+/// don't keep (#3537).
+#[test]
+fn details_keep_the_heaviest_load_after_a_turn() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let motion = turning_stand(&mut app);
+    app.stands.details_open = true;
+    turn_to(&mut app, -80.0);
+    let mut seen = Vec::new();
+    for _ in 0..2000 {
+        seen = frame(&mut app, &ctx, Vec::new()).0;
+        let read = app.stands.details.reading.is_none();
+        if !motion.moving() && read && app.stands.details.turns_read == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!motion.moving(), "the turn ended");
+    assert_eq!(motion.live.take_turned(), None, "logged");
+    assert!(has(&seen, "Heaviest load"), "{seen:?}");
+    assert!(has(&seen, "8.6% in 1 turn"), "{seen:?}");
+    app.bench.test.stand = None;
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
 

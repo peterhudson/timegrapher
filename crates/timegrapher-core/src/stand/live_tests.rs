@@ -37,6 +37,8 @@ struct Probe {
     /// Press Stop at the check of the resting servo numbered this.
     stop_at: Option<usize>,
     stop: Arc<AtomicBool>,
+    /// Lose the reply to the moving servo's check numbered this.
+    lose: Arc<Mutex<Option<usize>>>,
 }
 
 impl ByteStream for Probe {
@@ -50,6 +52,10 @@ impl ByteStream for Probe {
             let mut seen = self.seen.lock().unwrap();
             seen.checks.push((id, id == moving));
             seen.told.extend(self.live.last().map(|(_, d)| d));
+            let own = seen.checks.iter().filter(|c| c.1).count();
+            if id == moving && *self.lose.lock().unwrap() == Some(own) {
+                self.bus.bus().queue_fault(Fault::Drop);
+            }
             if id != moving {
                 let resting = seen.checks.iter().filter(|c| !c.1).count();
                 if self.stop_at == Some(resting) {
@@ -83,6 +89,7 @@ struct Rig {
     bus: SharedSim,
     live: Live,
     seen: Arc<Mutex<Seen>>,
+    lose: Arc<Mutex<Option<usize>>>,
 }
 
 /// The simulated stand at rotation −90°, tilt 0°, opened to turn.
@@ -90,6 +97,7 @@ fn rig(resting_silent: bool, stop_at: Option<usize>) -> Rig {
     let bus = SharedSim::new(sim_bus().paced());
     let (live, seen) = (Live::default(), Arc::default());
     let stop = Arc::new(AtomicBool::new(false));
+    let lose = Arc::default();
     let probe = Probe {
         bus: bus.clone(),
         live: live.clone(),
@@ -97,6 +105,7 @@ fn rig(resting_silent: bool, stop_at: Option<usize>) -> Rig {
         resting_silent,
         stop_at,
         stop: Arc::clone(&stop),
+        lose: Arc::clone(&lose),
     };
     let (mut bench, stand) = sim_bench(Box::new(probe));
     bench.controller().stop_on(Some(stop));
@@ -105,6 +114,7 @@ fn rig(resting_silent: bool, stop_at: Option<usize>) -> Rig {
         bus,
         live,
         seen,
+        lose,
     }
 }
 
@@ -232,4 +242,99 @@ fn only_a_watched_turn_reads_the_resting_servo() {
     assert!(r.live.last().is_some());
     r.live.clear();
     assert_eq!(r.live.last(), None);
+}
+
+/// Servo `id`'s heaviest load, as Details says it now.
+fn heaviest(r: &mut Rig, id: u8) -> String {
+    let d = r.turner.details().unwrap();
+    let facts = row(&r.live.with_loads(d), id).facts();
+    facts
+        .into_iter()
+        .find(|f| f.0 == "Heaviest load")
+        .unwrap()
+        .1
+}
+
+/// Back to rotation −90°, tilt 0°.
+fn back() -> Stop {
+    Stop::Typed {
+        name: "Back".into(),
+        tilt_deg: 0.0,
+        rotation_deg: -90.0,
+    }
+}
+
+/// A load that rises to 35 % (its direction bit set) and falls again
+/// before the servo stops: the turn's line for the log says 35 %, once;
+/// Details keep it over a lighter turn after, and count a turn that moves
+/// the tilt twice once (Norm 262 on #3537).
+#[test]
+fn a_finished_turn_keeps_its_heaviest_load() {
+    let mut r = rig(false, None);
+    r.turner.tell(r.live.clone());
+    assert_eq!(heaviest(&mut r, SIM_ROTATION_ID), "no turns yet");
+    let loads = [86, 200, 1024 + 350, 1024 + 90, 40];
+    r.bus.bus().set_loads(SIM_ROTATION_ID, &loads);
+    r.turner.turn_to_stop(&both_turn()).unwrap();
+    assert_eq!(
+        r.live.take_turned().as_deref(),
+        Some(
+            "stand turned: rotation −90° to −80°, heaviest load 35.0%; \
+             tilt 0° to +10°, heaviest load 8.6%"
+        )
+    );
+    assert_eq!(r.live.take_turned(), None);
+    assert_eq!(heaviest(&mut r, SIM_ROTATION_ID), "35.0% in 1 turn");
+    let up = Stop::Typed {
+        name: "Up".into(),
+        tilt_deg: 10.0,
+        rotation_deg: -90.0,
+    };
+    r.turner.turn_to_stop(&up).unwrap();
+    assert_eq!(
+        r.live.take_turned().as_deref(),
+        Some(
+            "stand turned: tilt +10° to 0°, heaviest load 8.6%; \
+             rotation −80° to −90°, heaviest load 8.6%; \
+             tilt 0° to +10°, heaviest load 8.6%"
+        )
+    );
+    assert_eq!(heaviest(&mut r, SIM_ROTATION_ID), "35.0% in 2 turns");
+    assert_eq!(heaviest(&mut r, SIM_TILT_ID), "8.6% in 2 turns");
+    // What the pane shows as it turns says so too, and Copy Details.
+    let (_, told) = r.live.last().unwrap();
+    assert!(told.text("").contains("heaviest load 35.0% in 2 turns"));
+}
+
+/// A turn that moves nothing, one that fails: neither is a finished turn,
+/// so neither is logged or counted.
+#[test]
+fn a_turn_that_moves_nothing_or_fails_keeps_no_load() {
+    let mut r = rig(false, Some(5));
+    r.turner.tell(r.live.clone());
+    r.turner.turn_to_stop(&back()).unwrap();
+    assert_eq!(r.live.take_turned(), None);
+    r.turner.turn_to_stop(&both_turn()).unwrap_err();
+    assert_eq!(r.live.take_turned(), None);
+    assert_eq!(heaviest(&mut r, SIM_ROTATION_ID), "no turns yet");
+}
+
+/// A check's reply lost, its load with it: the turn finishes as before, one
+/// check more, with the heaviest of the loads that came.
+#[test]
+fn a_lost_load_reply_leaves_the_turn_finishing_as_before() {
+    let turned = |lose: Option<usize>| {
+        let mut r = rig(false, None);
+        r.turner.tell(r.live.clone());
+        r.bus.bus().set_loads(SIM_ROTATION_ID, &[86, 200, 350, 120]);
+        *r.lose.lock().unwrap() = lose;
+        let at = r.turner.turn_to_stop(&both_turn()).unwrap().angles;
+        let line = r.live.take_turned().unwrap();
+        let checks = r.seen.lock().unwrap().checks.iter().filter(|c| c.1).count();
+        (at, line, checks)
+    };
+    let (at, line, checks) = turned(None);
+    let (at_lost, line_lost, checks_lost) = turned(Some(1));
+    assert_eq!((at_lost, line_lost), (at, line));
+    assert!(checks_lost <= checks + 1, "{checks_lost} after {checks}");
 }

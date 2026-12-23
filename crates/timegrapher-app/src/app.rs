@@ -2068,11 +2068,12 @@ impl TimegrapherApp {
     }
 
     /// The reading at `t` in the session, as the newest is read: none
-    /// while the watch settles. The reading cards show it at the strip's
+    /// while the watch settles, or where an opened test's take says the
+    /// test didn't use it. The reading cards show it at the strip's
     /// newest edge when the strip is moved off the newest beats.
     fn reading_at_time(&self, t: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
-        if self.settle_left_at(t).is_some() {
+        if self.settle_left_at(t).is_some() || self.not_used_at(t).is_some() {
             return None;
         }
         let average = self.bench.take.average_s;

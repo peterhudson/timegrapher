@@ -95,7 +95,7 @@ $ timegrapher analyze take_part01-001.flac --calibre "Dandong 3235"
 Calibre      Dandong 3235: 28800 bph, lift 59°, unless a flag or the take's session file says otherwise
 Take         …/session.toml lists this file; `timegrapher session` reads it:
              Dial Up (DU) from 20 to 600 s: rate -0.7 ± 0.5 s/d, amplitude 282 ± 2°, beat error 0.24 ± 0.05 ms
-Whole file   read alone, with no settling, at the take's beat rate and lift angle:
+Whole file   read alone, with no settling:
 Duration     600.0 s at 48000 Hz
 Beat rate    28800 bph, 4711 beats found (98.1% of those expected)
 Rate         -0.7 ± 0.4 s/d, corrected for the sound card's clock (18.9 ppm slow, …); +0.9 s/d on the card's clock

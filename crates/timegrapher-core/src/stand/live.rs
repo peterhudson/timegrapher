@@ -7,6 +7,7 @@
 //!
 //! [`Controller::arrive`]: super::controller::Controller
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::bench::Details;
@@ -23,6 +24,18 @@ struct Last {
     /// How many times they were read: another number is another read.
     reads: u64,
     details: Option<Details>,
+    /// The heaviest load of each servo, by bus ID, over its finished turns.
+    loads: BTreeMap<u8, Heaviest>,
+    /// The last finished turn's line for the app's log, until taken.
+    turned: Option<String>,
+}
+
+/// The heaviest load a servo read as it turned, %, and how many finished
+/// turns drove it (#3537).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Heaviest {
+    pub(super) load_pct: f64,
+    pub(super) turns: u32,
 }
 
 impl Live {
@@ -34,7 +47,42 @@ impl Live {
     /// None before its first turn, or since [`Live::clear`].
     pub fn last(&self) -> Option<(u64, Details)> {
         let l = self.lock();
-        l.details.clone().map(|d| (l.reads, d))
+        let d = l.details.clone()?;
+        Some((l.reads, l.with_loads(d)))
+    }
+
+    /// `d`, read of this stand, with the heaviest load of each servo's
+    /// turns, which the servos themselves don't keep.
+    pub fn with_loads(&self, d: Details) -> Details {
+        self.lock().with_loads(d)
+    }
+
+    /// The last finished turn in words for the app's log, once: each move,
+    /// from and to, and its heaviest load. None when no turn has finished
+    /// since, or it moved nothing.
+    pub fn take_turned(&self) -> Option<String> {
+        self.lock().turned.take()
+    }
+
+    /// A turn finished: `drove`, the bus ID and heaviest load of each move
+    /// it made, a servo it moved twice (the tilt, by way of level) counted
+    /// once; and `line` for the log.
+    pub(super) fn turned(&self, drove: impl Iterator<Item = (u8, f64)>, line: String) {
+        let mut turn: BTreeMap<u8, f64> = BTreeMap::new();
+        for (id, pct) in drove {
+            let heaviest = turn.entry(id).or_default();
+            *heaviest = heaviest.max(pct);
+        }
+        let mut l = self.lock();
+        for (id, pct) in turn {
+            let h = l.loads.entry(id).or_insert(Heaviest {
+                load_pct: 0.0,
+                turns: 0,
+            });
+            h.load_pct = h.load_pct.max(pct);
+            h.turns += 1;
+        }
+        l.turned = Some(line);
     }
 
     /// Something other than a turn moves the stand (Set Up): where its
@@ -47,6 +95,17 @@ impl Live {
         let mut l = self.lock();
         l.reads += 1;
         l.details = Some(d.clone());
+    }
+}
+
+impl Last {
+    fn with_loads(&self, mut d: Details) -> Details {
+        for (id, h) in &self.loads {
+            if let Some(row) = d.servo_mut(*id) {
+                row.keep_heaviest(*h);
+            }
+        }
+        d
     }
 }
 

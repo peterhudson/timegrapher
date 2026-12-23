@@ -27,7 +27,7 @@ use super::feetech::{Answer, Present, SpeedUnit, Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
 };
-use super::live::{Feed, Live};
+use super::live::{Feed, Heaviest, Live};
 use super::port::{self, ControllerInfo, ControllerKey, PortError};
 use super::setup::{angle_words, Pose};
 use super::store::{self, StandSettings, StandStore};
@@ -341,6 +341,18 @@ pub struct ServoRow {
     voltage_range_v: [f64; 2],
     /// The most torque it gives, % of its own top.
     max_torque_pct: f64,
+    /// Whether its own protection from an overload is on (#3537): a load
+    /// above `overload_torque_pct` for `protection_time_s` then drops it to
+    /// `holding_torque_pct`, each % of its top torque.
+    overload_protection: bool,
+    overload_torque_pct: u8,
+    protection_time_s: f64,
+    holding_torque_pct: u8,
+    /// The heaviest load of its finished turns, where the app turned it
+    /// ([`Live::with_loads`]): the servo doesn't keep it, so `stand read`
+    /// has none.
+    #[serde(skip)]
+    heaviest: Option<Heaviest>,
     /// What its speed register counts in.
     #[serde(skip)]
     unit: SpeedUnit,
@@ -384,6 +396,11 @@ impl ServoRow {
         self.moving = p.moving;
     }
 
+    /// Its turns' heaviest load is `h`.
+    pub(super) fn keep_heaviest(&mut self, h: Heaviest) {
+        self.heaviest = Some(h);
+    }
+
     /// `rotation` or `tilt` when a stand in the store has this servo.
     pub fn role(&self) -> Option<&'static str> {
         self.role
@@ -409,7 +426,7 @@ impl ServoRow {
 
     /// Everything read from it, named, in the order the Stand pane's
     /// Details and Copy Details list them: its bus ID, count, torque and
-    /// faults, then [`ServoRow::reported`].
+    /// faults, the heaviest load of its turns, then [`ServoRow::reported`].
     pub fn facts(&self) -> Vec<(&'static str, String)> {
         let faults = match self.faults.is_empty() {
             true => "none".to_string(),
@@ -420,6 +437,10 @@ impl ServoRow {
             ("Count", self.raw.to_string()),
             ("Torque", on_off(self.torque_on).into()),
             ("Faults", faults),
+            (
+                HEAVIEST,
+                self.heaviest.map_or("no turns yet".into(), heaviest_words),
+            ),
         ];
         v.extend(self.reported());
         v
@@ -429,6 +450,17 @@ impl ServoRow {
     /// faults, named, in the units of the ST table's registers.
     fn reported(&self) -> Vec<(&'static str, String)> {
         let [low_v, high_v] = self.voltage_range_v;
+        let (protection, holds) = match self.overload_protection {
+            true => (
+                format!(
+                    "{}% for {} s",
+                    self.overload_torque_pct, self.protection_time_s
+                ),
+                format!("{}%", self.holding_torque_pct),
+            ),
+            // Off, nothing makes it drop (Walter 297 on #3675).
+            false => ("off".into(), "—".into()),
+        };
         vec![
             ("Speed", format!("{:.1}°/s", self.speed_deg_per_s)),
             ("Load", format!("{:.1}%", self.load_pct)),
@@ -441,8 +473,20 @@ impl ServoRow {
             ("Fault above", format!("{} °C", self.max_temperature_c)),
             ("Fault outside", format!("{low_v:.1} to {high_v:.1} V")),
             ("Torque limit", format!("{:.1}%", self.max_torque_pct)),
+            // On two rows: a wider value would push Details under the drawing.
+            ("Overload protection", protection),
+            ("Then holds at", holds),
         ]
     }
+}
+
+/// [`ServoRow::facts`]' name for the heaviest load of a servo's turns.
+const HEAVIEST: &str = "Heaviest load";
+
+/// "8.6% in 12 turns".
+fn heaviest_words(h: Heaviest) -> String {
+    let turns = if h.turns == 1 { "turn" } else { "turns" };
+    format!("{:.1}% in {} {turns}", h.load_pct, h.turns)
 }
 
 /// How far a `role` servo reads outside its limits, in words.
@@ -495,6 +539,9 @@ impl fmt::Display for ServoRow {
         }
         for (name, value) in self.reported() {
             write!(f, ", {} {value}", name.to_lowercase())?;
+        }
+        if let Some(h) = self.heaviest {
+            write!(f, ", {} {}", HEAVIEST.to_lowercase(), heaviest_words(h))?;
         }
         Ok(())
     }
@@ -1177,6 +1224,11 @@ impl Bench {
                 max_temperature_c: report.max_temperature_c,
                 voltage_range_v: [report.voltage_range_v.0, report.voltage_range_v.1],
                 max_torque_pct: report.max_torque_pct,
+                overload_protection: report.overload.on,
+                overload_torque_pct: report.overload.above_pct,
+                protection_time_s: report.overload.for_s,
+                holding_torque_pct: report.overload.holds_pct,
+                heaviest: None,
                 unit: report.unit,
             };
             let now = Answer {

@@ -234,10 +234,16 @@ on or off; a turn that doesn't arrive leaves it at the last ones. The
 resting servo's read is only for show: it waits for a reply no longer
 than a check, never asks again, and never fails a turn. `timegrapher
 stand` and Set Up don't make it.
+**The heaviest load** (#3537) each servo read at a turn's checks is kept
+too. Each finished turn puts a line in the app log: every move it made,
+from and to, and its heaviest load; one stopped or failed puts none. The
+`Live` keeps the heaviest of all of them, and how many turns drove the
+servo, until the app closes; Details and Copy Details show it ("8.6% in
+12 turns").
 **Details** (#3342) shows both servos side by side: first what can
 change (what the app believes each should read, what it reads, then
-count, torque, moving, faults, speed, load, current, voltage and
-temperature), then its limits and the rest of core's
+count, torque, moving, faults, speed, load, the heaviest load of its
+turns, current, voltage and temperature), then its limits and the rest of core's
 `stand::bench::ServoRow::facts` (the same values as `timegrapher stand
 read`), the controller's port and when it was read. A value whose words
 change sits on blue, bold, until 1 s after they last changed; the first
@@ -460,8 +466,9 @@ as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
 back at the next start after a crash. Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording, and is not kept for the next start to offer
-back. Starting a take of a watch ends Quick Listen.
+take or open a recording (once Unsorted Takes is clicked, opening one
+asks), and is not kept for the next start to offer back. Starting a take
+of a watch ends Quick Listen.
 
 **The Watches view** fills the window below the tabs' row, which
 holds only the menus, the tabs and the gear; the view's toolbar is its
@@ -875,7 +882,10 @@ for: the readings are fitted to the beats there are, and the rate's hover says s
 been moved or have drifted meanwhile. Average Over is one setting for the
 whole app: the panes that average (the Paper Strip's Rate Line, guides
 and overlays, the Tick Tock Profile, Charts and Distributions) all
-average over it, and have no time of their own. The cards follow the
+average over it, and have no time of their own. A new Average Over, lift
+angle, position or mask moves the cards at once; the charts are read again
+in the background, their old curves on show until then, and when that takes
+more than 0.5 s the status bar says "Redrawing the charts…" (#3535). The cards follow the
 Paper Strip: with the strip moved back off the newest beats, Rate,
 Amplitude and Beat Error and their sparklines are read over Average Over
 ending at the strip's newest edge. The strip's own label says when
@@ -1405,14 +1415,14 @@ bar says "Analysed the saved take again: the test's figures are
 updated." A Save Again while it runs starts it over on what that save
 wrote. While it runs, a plain line at the top of the test's pane, where
 the banner was, outside the table's scrolling, says "Analysing the saved
-take: these figures may change slightly."; if it fails, the table keeps
+take: these figures may change."; if it fails, the table keeps
 the listening's figures and that line says "These are the figures heard while listening: the saved take couldn't be
-analysed again (why). Opened again, the take may read slightly
+analysed again (why). Opened again, the take may read
 differently.", and `positions-test.json` says `listened: true`. A take
 kept by Save Analysis Only is not read again: its figures stay the
 listening's, the line at the top of the pane says "These are the figures heard while
 listening: the take was saved without its sound, so it couldn't be
-analysed again. Opened again, the take may read slightly differently.",
+analysed again. Opened again, the take may read differently.",
 and its file says `listened: true` too.
 A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
@@ -2118,7 +2128,8 @@ would cross an edge's name drawn in the plot is left off. A name drawn in the pl
 line passing behind it doesn't run through its letters. Hovering a line, a ring or a name
 gives its name and time. The edges and the sounds are two different
 measurements of the same averaged sound, not single beats, so they sit
-near but not exactly on each other. A sound is missing when it can't be
+near but not exactly on each other. A profile worked out from the recording leaves out the
+beats inside a mask (#3373). A sound is missing when it can't be
 told apart from its neighbour (a soft unlock merged into the impulse,
 say). The Unlock Sound and Impulse Sound are found from the Unlock, so
 where a side has no Unlock, it has neither. Each plot carries its side's facts in its top-left corner, over
@@ -3494,8 +3505,8 @@ keeps up to date. Sound that hasn't been saved is never thrown away
 without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
-without a question, unless a watch is picked or a New Test set up over
-it, and the hover on its "Not saved" says so. Until it is
+without a question, unless a watch is picked, a New Test set up over it
+or its station removed, and the hover on its "Not saved" says so. Until it is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -3511,7 +3522,10 @@ size, and **Open** (analysed here with the calibre, escapement, lift angle, beat
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on
 to the next once one is answered, Later included; with several stations
-it says which one recorded it, "This one was recorded on Station 2." (#3453). When the
+it says which one recorded it, "This one was recorded on Station 2."
+(#3453), and **Open** and **Open Take** open it on that station's tab,
+where the message goes too; on the tab showing when no station has its
+microphone now, or that station is listening or has a test set up (#3532). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
 copy, and not of all of it: each closed hour the take holds whole is deleted
@@ -3576,7 +3590,11 @@ included, on a stopped take, an opened recording or with the strip moved
 back, as the Tick Tock Profile says it; while listening at the newest
 moment the settle's count shows instead (#3300); and "Position Not
 Known" where it was heard before the station's stand had turned the watch
-to a position (#3449). A card that says "No
+to a position (#3449). On a test's take opened,
+a moment before its last position ends that the test didn't use reads as
+the strip names it, "Not Used for
+Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
+never a settle (#3392). A card that says "No
 Beats", "No Beats Heard", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count

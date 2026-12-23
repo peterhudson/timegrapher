@@ -203,7 +203,7 @@ impl TimegrapherApp {
     fn stop_read_failed(&mut self, e: &str) {
         let m = format!(
             "The take stopped couldn't be analysed whole\nThe cards show the figures heard \
-             while listening ({e}). Saved and opened again, the take may read slightly \
+             while listening ({e}). Saved and opened again, the take may read \
              differently."
         );
         if self.bench.recording.input_fault.is_some() {

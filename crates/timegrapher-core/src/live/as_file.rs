@@ -480,6 +480,9 @@ impl LiveAnalyzer {
 /// caveats on those figures. The figures
 /// that name a side are the read's too, its sides as it tells them, as an
 /// opened take's are: never held back on live's sides (Norm on #2133).
+/// Where the read is still finding the beat, as just after a dropout, it
+/// gives no figures, and so is this reading, as live's own says (Norm 261,
+/// #3434).
 fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
     let mut caveats: Vec<Caveat> = (read.caveats.into_iter())
         .filter(|c| !listening_caveat(c))
@@ -493,8 +496,8 @@ fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
         snr: own.snr,
         clipped_beats: own.clipped_beats,
         clipped_fraction: own.clipped_fraction,
-        watch_heard: own.watch_heard,
-        finding_beat: own.finding_beat,
+        watch_heard: own.watch_heard && !read.finding_beat,
+        finding_beat: own.finding_beat || read.finding_beat,
         caveats,
         ..read
     }
