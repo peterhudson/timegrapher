@@ -145,9 +145,9 @@ pub fn wind_name(wind: Wind) -> &'static str {
 
 /// A step's settings, on the small line under its name, positions in
 /// `names`: "Full Wind: 6 Positions" ("Full Wind" alone in a run made
-/// before #3705, which doesn't say them), "24 Hours After", "8 Stops", "CL for 2 h",
-/// "CL until 24 h after winding", "Cycle DU DD CD CL CU CR until it
-/// stops", "Cycle DU DD CD CL CU CR until the verticals average 190°".
+/// before #3705, which doesn't say them), "24 Hours After", "8 Stops",
+/// "Crown Left for 2 h", "Crown Left until 24 h after winding", "6
+/// Positions until the verticals average 190°".
 pub fn settings_line(step: &Step, names: PositionNames) -> String {
     match step {
         Step::PositionsTest {
@@ -301,35 +301,24 @@ fn hold_length(s: f64) -> String {
     }
 }
 
-/// A Cycle's positions, as its settings line and the Power Reserve
-/// pane's Positions menu say them: "CL", "Cycle DU DD CD CL CU CR".
-pub fn positions_line(positions: &RunDownPositions, names: PositionNames) -> String {
-    let cycle = |codes: Vec<String>| format!("Cycle {}", codes.join(" "));
+/// A Cycle's positions, as its settings line says them: the words of its
+/// picker's button, "Dial Down, 4:30 Down" (#3779).
+fn positions_line(positions: &RunDownPositions, names: PositionNames) -> String {
     match positions {
-        RunDownPositions::Current => "Current Position Only".into(),
-        RunDownPositions::One(code) => {
-            Position::parse(code).map_or_else(|| code.clone(), |p| p.short_in(names))
-        }
-        RunDownPositions::CycleSix => {
-            cycle(Position::ALL.iter().map(|p| p.short_in(names)).collect())
-        }
-        RunDownPositions::CycleList => "Cycle the Positions Test's List".into(),
-        RunDownPositions::Chosen(list) => cycle(
-            list.iter()
-                .map(|c| Position::parse(c).map_or_else(|| c.clone(), |p| p.short_in(names)))
-                .collect(),
-        ),
+        RunDownPositions::Current => CURRENT_ONLY.into(),
+        // In a run made before #3705.
+        RunDownPositions::CycleList => "The Positions Test's List".into(),
+        p => super::picks::button(&p.picked(), names),
     }
 }
+
+/// A run that stays in the position held now.
+const CURRENT_ONLY: &str = "Current Position Only";
 
 /// The Power Reserve picker's item above its boxes, naming `current`,
 /// the position held now: "Current Position Only (CL)".
 pub fn current_item(current: Position, names: PositionNames) -> String {
-    format!(
-        "{} ({})",
-        positions_line(&RunDownPositions::Current, names),
-        current.short_in(names)
-    )
+    format!("{CURRENT_ONLY} ({})", current.short_in(names))
 }
 
 /// The Edit Plan sheet's small line under a 24 Hours After step: with no

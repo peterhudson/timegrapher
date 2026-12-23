@@ -294,7 +294,7 @@ fn a_cards_rows_move_take_out_and_add_steps() {
         [
             "Full Wind: 6 Positions",
             "8 Stops",
-            "Cycle DU DD CD CL CU CR until it stops"
+            "6 Positions until it stops"
         ]
     );
 }
@@ -312,10 +312,10 @@ fn before_the_start_the_pane_lists_the_steps_with_the_specs_words() {
         "Dynamic Poise",
         "8 Stops",
         "Cycle",
-        "DU until 24 h after winding",
+        "Dial Up until 24 h after winding",
         "24 Hours After",
         "Cycle",
-        "Cycle DU DD CD CL CU CR until it stops",
+        "6 Positions until it stops",
         "After step 1",
         "After step 2",
         "Due 24 h after winding",

@@ -310,23 +310,29 @@ fn each_step_names_itself_and_its_settings() {
         [
             "Positions Test / Full Wind: 6 Positions",
             "Dynamic Poise / 8 Stops",
-            "Cycle / CL until 24 h after winding",
+            "Cycle / Crown Left until 24 h after winding",
             "Positions Test / 24 Hours After",
-            "Cycle / Cycle DU DD CD CL CU CR until it stops",
+            "Cycle / 6 Positions until it stops",
         ]
     );
     let hold = Step::hold("CL", Some(7200.0));
-    assert_eq!(words::settings_line(&hold, crown), "CL for 2 h");
+    assert_eq!(words::settings_line(&hold, crown), "Crown Left for 2 h");
     assert_eq!(
         words::settings_line(&hold, PositionNames::HourDown),
         "12 Down for 2 h"
     );
     // A length that isn't whole hours reads as the take's length does.
     let short_hold = Step::hold("CL", Some(600.0));
-    assert_eq!(words::settings_line(&short_hold, crown), "CL for 10:00");
+    assert_eq!(
+        words::settings_line(&short_hold, crown),
+        "Crown Left for 10:00"
+    );
     // An hour and a half is not whole hours: it reads as a length.
     let half_hours = Step::hold("CL", Some(5400.0));
-    assert_eq!(words::settings_line(&half_hours, crown), "CL for 1:30:00");
+    assert_eq!(
+        words::settings_line(&half_hours, crown),
+        "Crown Left for 1:30:00"
+    );
     let line = |p| words::settings_line(&Step::cycle(p, Until::Stops), crown);
     assert_eq!(
         line(RunDownPositions::Current),
@@ -334,11 +340,11 @@ fn each_step_names_itself_and_its_settings() {
     );
     assert_eq!(
         line(RunDownPositions::CycleList),
-        "Cycle the Positions Test's List until it stops"
+        "The Positions Test's List until it stops"
     );
     assert_eq!(
         line(RunDownPositions::Chosen(vec!["CH".into(), "9H".into()])),
-        "Cycle DU CD until it stops"
+        "Dial Up, Crown Down until it stops"
     );
 }
 

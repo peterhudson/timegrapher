@@ -713,25 +713,28 @@ fn a_cycle_keeps_its_until_its_note_and_its_timings_in_this_form() {
 fn a_cycles_settings_line_says_its_positions_and_its_until() {
     let n = PositionNames::Crown;
     let line = |s: Step| words::settings_line(&s, n);
-    assert_eq!(line(cycle(&["CL"], Until::ForH { h: 30.0 })), "CL for 30 h");
+    assert_eq!(
+        line(cycle(&["CL"], Until::ForH { h: 30.0 })),
+        "Crown Left for 30 h"
+    );
     assert_eq!(
         line(cycle(&["CL"], Until::VerticalsAtOrUnder { deg: 190.0 })),
-        "CL until it is under 190°"
+        "Crown Left until it is under 190°"
     );
     assert_eq!(
         line(cycle(
             &["CL", "DU"],
             Until::VerticalsAtOrUnder { deg: 190.0 }
         )),
-        "Cycle CL DU until the verticals average 190°"
+        "Crown Left, Dial Up until the verticals average 190°"
     );
     assert_eq!(
         line(Step::cycle(RunDownPositions::CycleSix, Until::Stops)),
-        "Cycle DU DD CD CL CU CR until it stops"
+        "6 Positions until it stops"
     );
     assert_eq!(
         line(cycle(&["DU", "CL"], Until::FallenBy { deg: 70.0 })),
-        "Cycle DU CL until it has fallen 70°"
+        "Dial Up, Crown Left until it has fallen 70°"
     );
 }
 
