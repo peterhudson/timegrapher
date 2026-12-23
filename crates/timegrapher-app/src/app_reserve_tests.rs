@@ -1555,6 +1555,56 @@ fn the_listening_thread_ends_a_power_reserve_test_without_frames() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Let the frames come until a long take's run is read for the Power
+/// Reserve pane.
+fn reserve_read(app: &mut TimegrapherApp, ctx: &egui::Context) {
+    let start = Instant::now();
+    app.take_reads_shown(ctx);
+    let reading = |app: &TimegrapherApp| {
+        let bg = &app.bench.results.bg;
+        bg.reserve_live.is_some() || !app.running() && bg.reserve.is_some()
+    };
+    while reading(app) {
+        assert!(start.elapsed() < Duration::from_secs(60), "never came");
+        std::thread::sleep(Duration::from_millis(5));
+        app.take_reads_shown(ctx);
+    }
+}
+
+/// Ten minutes masked while listening, in an hour of a long take read
+/// before: that hour is not kept from the reading before, but reads as the
+/// opened take's does (#3494).
+#[test]
+fn a_mask_drawn_on_a_long_quick_listen_reaches_the_hours_read_before() {
+    let base = std::env::temp_dir().join(format!("tg-live-reserve-mask-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let log = || long_log(power_reserve::LONG_TAKE_S + 1800.0);
+    let hours = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref();
+        t.and_then(|t| t.results.as_ref()).unwrap().hours.clone()
+    };
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.land_log(log(), "long".into(), vec![], vec![]);
+    let _tx = queued_capture(&mut app, &base);
+    app.show_pane(Pane::PowerReserve, true);
+    reserve_read(&mut app, &ctx);
+    let heard = hours(&app)[1].read_s;
+    let mask = vec![(5000.0, 5600.0)];
+    app.set_masked(mask.clone());
+    app.bench.results.bg.reserve_live_s -= power_reserve::READ_AGAIN_S;
+    reserve_read(&mut app, &ctx);
+    let mut here = TimegrapherApp::with_devices(Vec::new(), None);
+    here.show_log(log(), "long".into(), vec![], vec![]);
+    here.set_masked(mask);
+    reserve_read(&mut here, &ctx);
+    assert!(hours(&app)[1].read_s < heard - 500.0);
+    assert_eq!(hours(&app), hours(&here));
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a
@@ -1566,15 +1616,7 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     std::fs::create_dir_all(&base).unwrap();
     let ctx = egui::Context::default();
     theme::install(&ctx);
-    let settle = |app: &mut TimegrapherApp| {
-        let start = Instant::now();
-        app.take_reads_shown(&ctx);
-        while app.bench.results.bg.reserve_live.is_some() {
-            assert!(start.elapsed() < Duration::from_secs(60), "never came");
-            std::thread::sleep(Duration::from_millis(5));
-            app.take_reads_shown(&ctx);
-        }
-    };
+    let settle = |app: &mut TimegrapherApp| reserve_read(app, &ctx);
 
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.land_log(
@@ -1650,29 +1692,10 @@ fn a_long_quick_listen_shows_its_run_so_far_in_the_power_reserve_pane() {
     );
     settle(&mut app);
     assert_eq!(text(&app), so_far(&here));
-    let read_whole = |app: &mut TimegrapherApp| {
-        app.take_reads_shown(&ctx);
-        let start = Instant::now();
-        while app.bench.results.bg.reserve.is_some() {
-            assert!(start.elapsed() < Duration::from_secs(60), "never came");
-            std::thread::sleep(Duration::from_millis(5));
-            app.take_reads_shown(&ctx);
-        }
-    };
-    // Ten minutes masked out of an hour read before: that hour is not kept
-    // from the reading before, but reads as the opened take's does.
-    let heard = run(&app).hours[1].read_s;
-    app.set_masked(vec![(5000.0, 5600.0)]);
-    app.bench.results.bg.reserve_live_s -= power_reserve::READ_AGAIN_S;
-    settle(&mut app);
-    assert!(run(&app).hours[1].read_s < heard - 500.0);
-    here.set_masked(vec![(5000.0, 5600.0)]);
-    read_whole(&mut here);
-    assert_eq!(text(&app), so_far(&here));
     // Stopped: read once more, and kept.
     app.bench.recording.capture = None;
     assert!(app.bench.results.bg.reserve.is_some());
-    read_whole(&mut app);
+    settle(&mut app);
     assert_eq!(text(&app), text(&here));
     let _ = std::fs::remove_dir_all(&base);
 }
