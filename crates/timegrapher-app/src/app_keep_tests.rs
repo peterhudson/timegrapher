@@ -3157,7 +3157,7 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
         t.saved_read_note().as_deref(),
         Some(
             "These are the figures heard while listening: the take was saved without its \
-             sound, so it couldn't be analysed again. Opened again, the take may read slightly \
+             sound, so it couldn't be analysed again. Opened again, the take may read \
              differently."
         )
     );
@@ -3266,7 +3266,7 @@ fn a_stop_read_that_fails_says_so() {
         Some((
             "The take stopped couldn't be analysed whole\nThe cards show the figures heard \
              while listening (it stopped part way). Saved and opened again, the take may read \
-             slightly differently."
+             differently."
                 .to_string(),
             true
         ))
