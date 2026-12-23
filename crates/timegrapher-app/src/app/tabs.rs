@@ -774,9 +774,10 @@ impl TimegrapherApp {
     }
 
     /// Whether closing the bench on show asks first: it is recording, or
-    /// holds sound or changes not saved.
+    /// holds sound or changes not saved, a Quick Listen's sound too: its
+    /// tab goes with it, and removing a station says nothing of sound.
     pub(super) fn close_asks(&self) -> bool {
-        self.running() || self.needs_save_confirmation()
+        self.running() || self.line_pick_asks()
     }
 
     /// The × on bench `i`'s tab, a take's own: it shows, then closes,

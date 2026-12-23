@@ -466,8 +466,9 @@ as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
 back at the next start after a crash. Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording, and is not kept for the next start to offer
-back. Starting a take of a watch ends Quick Listen.
+take or open a recording (once Unsorted Takes is clicked, opening one
+asks), and is not kept for the next start to offer back. Starting a take
+of a watch ends Quick Listen.
 
 **The Watches view** fills the window below the tabs' row, which
 holds only the menus, the tabs and the gear; the view's toolbar is its
@@ -3498,8 +3499,8 @@ keeps up to date. Sound that hasn't been saved is never thrown away
 without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
-without a question, unless a watch is picked or a New Test set up over
-it, and the hover on its "Not saved" says so. Until it is
+without a question, unless a watch is picked, a New Test set up over it
+or its station removed, and the hover on its "Not saved" says so. Until it is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -3515,7 +3516,10 @@ size, and **Open** (analysed here with the calibre, escapement, lift angle, beat
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on
 to the next once one is answered, Later included; with several stations
-it says which one recorded it, "This one was recorded on Station 2." (#3453). When the
+it says which one recorded it, "This one was recorded on Station 2."
+(#3453), and **Open** and **Open Take** open it on that station's tab,
+where the message goes too; on the tab showing when no station has its
+microphone now, or that station is listening or has a test set up (#3532). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
 copy, and not of all of it: each closed hour the take holds whole is deleted
