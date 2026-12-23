@@ -103,6 +103,34 @@ fn a_slip_in_a_visit_leaves_it_out_and_the_run_goes_on() {
     assert_eq!(why, [None, Some(LeftOut::Moved), None]);
 }
 
+/// A crash after a slip opens with that visit still left out, and in no row
+/// of the positions table (#3483 joined with #3415): the run so far is
+/// written with why.
+#[test]
+fn a_crash_after_a_slip_leaves_the_visit_out() {
+    let mut b = run("slip-crash", cycle(HOURS), &[Fault::Slip("ends CB")], 72);
+    b.app.wait_for_so_far();
+    b.app.keep_cycle_so_far();
+    b.app.wait_for_so_far();
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let why: Vec<_> = visits.iter().map(|v| v.left_out).collect();
+    assert_eq!(why, [None, Some(LeftOut::Moved), None]);
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let app = opened_after_a_crash(&kept, &b.base.join("crashed"));
+    assert_eq!(app.reserve_visits(), Some(&visits[..]));
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    assert_eq!(t.results.as_ref().unwrap().position, "DU CD");
+    let table = app.free_table(&egui::Context::default()).unwrap();
+    let row = |p: CorePosition| {
+        let label = guided::position_label(p);
+        (table.rows.iter().find(|r| r.0 == label)).map_or(0.0, |r| r.1)
+    };
+    assert!(row(CorePosition::CH) > 15.0 && row(CorePosition::H9) > 0.0);
+    assert_eq!(row(CorePosition::CB), 0.0, "left out");
+}
+
 /// Slipped by the time its Settle ends: nothing of the visit is measured,
 /// and the stand turns on at once.
 #[test]
