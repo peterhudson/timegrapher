@@ -329,7 +329,8 @@ impl TimegrapherApp {
     /// A watch picked in the Watches view's list, or just added there.
     /// While the Bench listens, its page shows and the Bench is left as it
     /// is: looking at a watch never files the take in it (#3489), nor a
-    /// take stopped with no watch and not saved (#3565).
+    /// take stopped with no watch and not saved (#3565), nor moves a test
+    /// set up for another watch (#3577).
     pub(super) fn list_pick(&mut self, id: String) {
         if self.running() {
             return (self.watches_view).look_at(watches_view::Picked::watch(id));
@@ -338,7 +339,7 @@ impl TimegrapherApp {
         if self.behind_save(move |a| a.list_pick(again)) {
             return;
         }
-        if self.no_watch_held() {
+        if self.no_watch_held() || self.ready_for_watch() {
             return (self.watches_view).look_at(watches_view::Picked::watch(id));
         }
         self.pick_watch(&id);

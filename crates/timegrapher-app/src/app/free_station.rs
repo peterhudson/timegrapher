@@ -157,7 +157,7 @@ impl TimegrapherApp {
     /// while the bench on show listens, its page only shown, as a watch's
     /// is in [`Self::list_pick`].
     pub(super) fn unsorted_clicked(&mut self) {
-        if self.running() {
+        if self.running() || self.ready_for_watch() {
             return self.watches_view.look_at(watches_view::Picked::UNSORTED);
         }
         self.pick_unsorted();
@@ -257,6 +257,12 @@ impl TimegrapherApp {
         self.line_pick(Some(id), true);
         self.watches_view.view = View::Bench;
         self.new_take(kind, true);
+    }
+
+    /// Whether a test or plan is set up on the Bench for the watch picked,
+    /// waiting for Start: a click in Watches leaves it that watch's (#3577).
+    pub(super) fn ready_for_watch(&self) -> bool {
+        self.ready_test().is_some() && self.open_watch().is_some()
     }
 
     /// Whether the Bench holds sound heard with no watch picked and not
