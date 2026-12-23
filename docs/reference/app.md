@@ -2977,7 +2977,9 @@ kept set-up (Norm 258). That holds for a Quick Listen
 and a test in one position too, whose stand isn't open: it is
 opened to turn back to the card's position before anything counts, and
 if it can't get there, listening stops, with the test, and the
-status bar says why (#3625). A Set Up closed
+status bar says why (#3625). Where Set Up moved the stand and left it not
+set up, only a test stops: a Quick Listen goes on masked, its position
+"Not known" until a pick (#3657). A Set Up closed
 having sent no servo a move and kept nothing turns nothing back: what
 listens goes on, and the status bar says so where the stand isn't set up
 or isn't connected. The caption
