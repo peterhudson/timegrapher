@@ -197,7 +197,7 @@ pub(super) fn measure_take_with(
     dir: &Path,
     mut correction: impl FnMut(&Manifest, &Path) -> Result<Option<(f64, String)>, String>,
 ) -> Result<(Reading, Outside), String> {
-    use crate::take::EntryError;
+    use crate::take::{EntryError, NoReading};
     let m = manifest_of(dir)?;
     let linked = linked(dir, &m);
     let cal = calibre_of(&m)?;
@@ -205,10 +205,16 @@ pub(super) fn measure_take_with(
     let mut used = None;
     let mut unread = None;
     let mut found = None;
-    for e in m.recordings.iter().rev() {
-        if crate::take::reads_nothing(e) {
-            continue;
-        }
+    let position = |e: &crate::session::RecordingEntry| {
+        let p = e.position.as_deref();
+        p.and_then(Position::parse)
+    };
+    let mut entries: Vec<_> = (m.recordings.iter().rev())
+        .filter(|e| !crate::take::reads_nothing(e))
+        .collect();
+    let mut next = 0;
+    while let Some(&e) = entries.get(next) {
+        next += 1;
         used = None;
         let read = crate::take::measure_entry(dir, &m, e, &settings, crate::take::usb, |first| {
             let c = correction(&m, first);
@@ -225,6 +231,12 @@ pub(super) fn measure_take_with(
             // As `session` leaves such a position out, so does the
             // reading, and it takes the one before (audit R2-3).
             Err(EntryError::NoReading(why)) => {
+                // A visit too short to read by itself: its position's
+                // others first, as the take is read in the position it
+                // ended in (Norm 263 on #3606).
+                if matches!(why, NoReading::Short { .. }) {
+                    entries[next..].sort_by_key(|r| position(r) != position(e));
+                }
                 unread.get_or_insert(why.to_string());
             }
             Err(EntryError::Failed(why)) => return Err(why),
@@ -241,12 +253,8 @@ pub(super) fn measure_take_with(
     // A position listed as more than one entry (a take kept as one file
     // every ten minutes) is read whole, as the Bench reads it (#2121).
     let mut whole = None;
-    if let Some(p) = e.position.as_deref().and_then(Position::parse) {
-        let in_p = |r: &&crate::session::RecordingEntry| {
-            !crate::take::reads_nothing(r)
-                && r.position.as_deref().and_then(Position::parse) == Some(p)
-        };
-        if m.recordings.iter().filter(in_p).count() > 1 {
+    if let Some(p) = position(e) {
+        if entries.iter().filter(|r| position(r) == Some(p)).count() > 1 {
             let mut asked = None;
             whole = position_whole(dir, &m, &cal, p, |first| {
                 let c = correction(&m, first);

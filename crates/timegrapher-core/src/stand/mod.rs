@@ -28,7 +28,7 @@
 // module. S3b's `timegrapher stand` calls [`bench`], the one public part;
 // S5 and S7 (the app's stand rows and Set Up) and S9a (the stand turns
 // the watch in a test) call the rest. Until they land, some items here
-// (centring the seam, taught positions, the reach check) are called only
+// (centring the seam, the reach check) are called only
 // by this module's tests, so dead code is allowed here; the last of those
 // steps drops this allow.
 #![cfg_attr(not(test), allow(dead_code))]

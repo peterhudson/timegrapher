@@ -548,27 +548,24 @@ fn start_plan_waits_for_a_pick_when_its_first_step_stays_put() {
     }
 }
 
-/// Start Plan is greyed for a stand picked but not set up, and for one
-/// set up by Teach, each hover saying which in core's words; greyed, it
-/// starts nothing; set up, it starts (#3107). A fault in the plan's own
-/// content comes first: a Run Down cycling My List with no named
-/// position on a taught stand says My List's (Hugh 175 on #3129).
+/// Start Plan is greyed for a stand picked but not set up, its hover
+/// saying so in core's words; greyed, it starts nothing; set up, it starts
+/// (#3107). A fault in the plan's own content comes first: a Run Down
+/// cycling My List with no named position on a stand not set up says My
+/// List's (Hugh 175 on #3129).
 #[test]
 fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     use crate::app::stand_turn::tests::UNREADY;
     use timegrapher_core::plan::words;
-    use timegrapher_core::stand::turn::Unready;
     let mut b = bench("unready", &[four_steps()]);
-    for (why, hover) in [
-        (Unready::NotSetUp, words::STAND_NOT_SET_UP),
-        (Unready::Taught, words::STAND_TAUGHT),
-    ] {
-        UNREADY.with(|u| u.set(Some(why)));
-        assert_eq!(b.app.start_plan_why_not().as_deref(), Some(hover));
-        b.app.start_plan_at(T0);
-        assert!(b.app.bench.test.plan_run.is_none(), "{why:?}");
-    }
-    UNREADY.with(|u| u.set(None));
+    UNREADY.with(|u| u.set(true));
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(words::STAND_NOT_SET_UP)
+    );
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none());
+    UNREADY.with(|u| u.set(false));
     assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.start_plan_at(T0);
     assert!(b.app.bench.test.plan_run.is_some());
@@ -580,12 +577,12 @@ fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     b.app.bench.test.positions_list = guided::List::Mine;
     b.app.my_list.stops =
         vec![timegrapher_core::stop::Stop::typed("Wrist Out", 30.0, 90.0).unwrap()];
-    UNREADY.with(|u| u.set(Some(Unready::Taught)));
+    UNREADY.with(|u| u.set(true));
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
         Some("My List has no named position for the stand to turn the watch to")
     );
-    UNREADY.with(|u| u.set(None));
+    UNREADY.with(|u| u.set(false));
 }
 
 /// Through core's own check of the stands' settings: a stand that isn't
@@ -4473,6 +4470,62 @@ fn a_visit_that_ends_as_its_step_does_is_read() {
     let reads = &b.app.bench.test.plan_run.as_ref().unwrap().reads;
     let whole: Vec<_> = reads.iter().map(|r| (r.position, r.whole)).collect();
     assert_eq!(whole, [(CorePosition::CH, true), (CorePosition::H6, true)]);
+}
+
+/// A waiting plan's last take moved to another watch leaves the plan its
+/// own: the station, on show or not, reads that take again, and the next
+/// step's take is still the plan's watch's (Vernon 411 on #3663).
+#[test]
+fn a_waiting_plan_keeps_its_watch_when_its_last_take_is_moved() {
+    for hidden in [false, true] {
+        let mut b = waiting_a_day(&format!("moved-take-{hidden}"));
+        let Ok(Some(lib)) = &mut b.app.library else {
+            panic!("a library");
+        };
+        let mut w = lib.find("W").unwrap().watch.clone();
+        (w.lift, w.bph) = (Some(46.0), Some(21_600));
+        lib.update(&w).unwrap();
+        let mut s = library::Watch::new("Seiko");
+        (s.lift, s.bph) = (Some(53.0), Some(28_800));
+        lib.add(&s).unwrap();
+        let seiko = lib.find("Seiko").unwrap().watch.id.clone();
+        if hidden {
+            b.app.stations.push(Default::default());
+            let i = b.app.add_bench(1).expect("a second station's tab");
+            b.app.show_bench(i);
+        }
+        let run = |a: &mut TimegrapherApp| a.bench.test.plan_run.as_ref().unwrap().run.clone();
+        let first = b.app.with_bench(0, run).unwrap().steps[0].take.clone();
+        let takes = b.watch_dir.join(library::TAKES);
+        let first = takes.join(first.unwrap());
+        let toml = first.join("session.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        let no_clock = |l: &&str| !l.starts_with("clock");
+        let text: Vec<_> = text.lines().filter(no_clock).collect();
+        std::fs::write(&toml, text.join("\n")).unwrap();
+        // Sound to read again: the test's was stopped as it began.
+        drop(crate::app::tests::opened_recording(
+            &first,
+            "audio-001.wav",
+            10.0,
+        ));
+        b.app.move_take(&first, &seiko);
+        let read = b.app.with_bench(0, |a| a.bench.recording.batch.is_some());
+        assert_eq!(read, Some(true), "hidden {hidden}: {:?}", b.app.message);
+
+        // Put back, as a step with no take to compare with stops the plan.
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::write(first.join("session.toml"), text.join("\n")).unwrap();
+        std::fs::write(first.join(guided::RESULTS_FILE), full_wind(T0).to_json()).unwrap();
+        let due = T0 + 24.0 * H;
+        CLOCK.with(|c| c.set(Some(due)));
+        end_day_after(&mut b, 0, due);
+        let take = b.app.with_bench(0, run).unwrap().steps[1].take.clone();
+        let (m, _) = read_manifest(&takes.join(take.unwrap())).unwrap().unwrap();
+        assert_eq!(m.watch.as_deref(), Some("W"), "hidden {hidden}");
+        assert_eq!((m.lift, m.bph), (Some(46.0), Some(21_600)));
+        let _ = std::fs::remove_dir_all(&b.base);
+    }
 }
 
 #[path = "plan_slip_tests.rs"]

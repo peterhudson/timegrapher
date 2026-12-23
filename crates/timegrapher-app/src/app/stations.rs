@@ -383,6 +383,10 @@ impl TimegrapherApp {
                             r.on_hover_text(&c.detail);
                         }
                     }
+                    let note = timegrapher_core::capture::default_note(&choices);
+                    if let Some(note) = note.filter(|_| self.stations.len() > 1) {
+                        ui.weak(note);
+                    }
                     ui.separator();
                     if theme::menu_item(ui, every, SHOW_EVERY_INPUT)
                         .on_hover_text(SHOW_EVERY_HINT)

@@ -11,9 +11,7 @@
 //! handles on it; It Looks Like This keeps both zeros. **Try It** turns
 //! the stand to 4:30 down, tilts it and brings it back, the drawing
 //! following the stand; Yes keeps the reference limits (Finish), No goes
-//! back to Which Motor. **My stand is built differently**, a link on Which
-//! Motor, teaches the stand each position instead (variant B,
-//! `stand_teach.rs`). A stand set up before that now stands outside its
+//! back to Which Motor. A stand set up before that now stands outside its
 //! limits is first jogged back between them.
 //!
 //! The stand's controller is opened by the press of Set Up and held by a
@@ -33,17 +31,13 @@ use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
-    self, Role, Roles, Saw, SetUp, StandLimits, TaughtRow, ANTICLOCKWISE, CLAMP_AWAY_FROM_YOU,
+    self, Role, Roles, Saw, SetUp, StandLimits, ANTICLOCKWISE, CLAMP_AWAY_FROM_YOU,
     CLAMP_TOWARD_YOU, CLOCKWISE, JOG_STEPS_DEG, SHOW_AGAIN, TAP_DEG,
 };
 
 #[path = "stand_checks.rs"]
 mod checks;
 use checks::{outside_step, try_step};
-
-#[path = "stand_teach.rs"]
-mod teach;
-use teach::{differently_link, teach_jogs, teach_step, TEACH_STEPS};
 
 #[path = "stand_pictures.rs"]
 mod pictures;
@@ -72,13 +66,6 @@ enum Ask {
     Finish(PositionNames),
     /// Read whether the stand is still outside its limits.
     Outside,
-    /// My stand is built differently: teach it from where it stands.
-    BuiltDifferently,
-    /// Save Here: keep where the stand stands as this position.
-    Teach(Position),
-    /// Finish a stand built differently: keep its limits, put each seam
-    /// in its gap.
-    FinishTaught(PositionNames),
 }
 
 /// What the thread answers: the stand opened (its two servos), or the
@@ -92,15 +79,10 @@ enum Answer {
     Shown(Result<i32, String>),
     /// The stand set up already on the same bus IDs, if any.
     Twin(Option<StandId>),
-    /// Whether the stand was taught position by position before: Set Up
-    /// opens with My stand is built differently chosen.
-    WasTaught(bool),
     Outside(Result<Option<String>, String>),
     Copied(Result<Roles, String>),
     Finished(Result<Vec<String>, String>),
     At(Option<[f64; 2]>),
-    /// The positions to teach, each saved or not yet.
-    Taught(Vec<TaughtRow>),
 }
 
 /// What the thread is doing now.
@@ -118,10 +100,6 @@ enum Busy {
     Copying,
     Finishing,
     Looking,
-    /// Teaching starts.
-    Starting,
-    /// Saving where the stand stands as this position.
-    Saving(Position),
 }
 
 /// Set Up's step.
@@ -135,8 +113,6 @@ enum Step {
     /// Try It: moving to pose `n` of [`setup::try_poses`], or at 3 asking
     /// whether the stand moved the same way.
     TryIt(usize),
-    /// A stand built differently: jog to each position and save it.
-    Teach,
 }
 
 /// The steps as the header names them (Hugh 189 on #3219).
@@ -207,17 +183,12 @@ pub(crate) struct StandSetup {
     copied: Option<StandId>,
     /// Why the stand stands outside its limits, while it does.
     outside: Option<String>,
-    /// Once Finish kept the limits, what they miss; or, for a stand built
-    /// differently, the positions not taught. Set Up closes then, and the
-    /// station card says them under its Stand row (#3310).
+    /// Once Finish kept the limits, what they miss. Set Up closes then,
+    /// and the station card says it under its Stand row (#3310).
     finished: Option<Vec<String>>,
-    /// My stand is built differently chosen: Which Motor leads to Teach.
-    differently: bool,
     /// Opened because the person said the stand doesn't match its
     /// drawing: it goes straight to Match.
     rematch: bool,
-    /// The positions to teach, each saved or not yet.
-    taught: Vec<TaughtRow>,
     /// Set by the thread once core's Set Up has changed the stand's
     /// set-up ([`SetUp::changed`]); the thread lets go of it as it ends.
     pub(super) changed: Arc<AtomicBool>,
@@ -250,7 +221,6 @@ fn run(
     // its gap is jogged back first (#3030, After power-off).
     let _ = answers.send(Answer::Outside(s.outside(&name)));
     let _ = answers.send(Answer::Twin(s.twin()));
-    let _ = answers.send(Answer::WasTaught(s.is_taught()));
     let _ = answers.send(Answer::Opened(Ok(s.servos())));
     ctx.request_repaint();
     let mut at = s.angles();
@@ -278,17 +248,11 @@ fn run(
             Ask::Copy(from) => Answer::Copied(s.copy_from(&from)),
             Ask::Finish(names) => Answer::Finished(s.finish(StandLimits::REFERENCE, names)),
             Ask::Outside => Answer::Outside(s.outside(&name)),
-            Ask::BuiltDifferently => Answer::Done(s.built_differently()),
-            Ask::Teach(p) => Answer::Done(s.teach(p)),
-            Ask::FinishTaught(names) => Answer::Finished(s.finish_taught(names)),
         };
         at = s.angles();
         changed.store(s.changed(), Ordering::Relaxed);
         moved.store(s.moved(), Ordering::Relaxed);
-        if answers.send(answer).is_err()
-            || answers.send(Answer::At(at)).is_err()
-            || answers.send(Answer::Taught(s.taught())).is_err()
-        {
+        if answers.send(answer).is_err() || answers.send(Answer::At(at)).is_err() {
             break;
         }
         ctx.request_repaint();
@@ -356,9 +320,7 @@ impl StandSetup {
             copied: None,
             outside: None,
             finished: None,
-            differently: false,
             rematch: false,
-            taught: Vec::new(),
             changed: Arc::new(AtomicBool::new(false)),
             moved: Arc::default(),
         };
@@ -422,9 +384,7 @@ impl StandSetup {
                         // The person said it doesn't match its drawing:
                         // where it is isn't known, so nothing turns.
                         _ if self.rematch => self.step = Step::Match,
-                        (_, Some(twin)) if !self.differently => {
-                            self.ask(Ask::Copy(twin), Busy::Copying)
-                        }
+                        (_, Some(twin)) => self.ask(Ask::Copy(twin), Busy::Copying),
                         _ => self.show_unless_stopped(0),
                     }
                 }
@@ -465,14 +425,6 @@ impl StandSetup {
                     self.angles = at;
                     self.busy = was;
                 }
-                Answer::WasTaught(taught) => {
-                    self.differently = taught;
-                    self.busy = was;
-                }
-                Answer::Taught(rows) => {
-                    self.taught = rows;
-                    self.busy = was;
-                }
                 Answer::Opened(Err(e)) => {
                     self.fault = Some(format!("Couldn't open the stand: {e}."))
                 }
@@ -500,11 +452,7 @@ impl StandSetup {
     /// The thread finished `was`: on to what comes next.
     fn done(&mut self, was: Option<Busy>) {
         match was {
-            Some(Busy::Keeping) if self.differently => {
-                self.ask(Ask::BuiltDifferently, Busy::Starting)
-            }
             Some(Busy::Keeping) => self.on_to_match(),
-            Some(Busy::Starting) => self.step = Step::Teach,
             // After an E-STOP, Match is kept and Try It waits: It Looks
             // Like This again goes on (#3389).
             Some(Busy::Matching) if self.e_stopped() => {}
@@ -560,7 +508,7 @@ impl StandSetup {
         self.e_stopped.store(false, Ordering::Relaxed);
     }
 
-    /// Yes, the Same Way, or a taught stand's Finish, as the person asked.
+    /// Yes, the Same Way, as the person asked.
     fn finish(&mut self, ask: Ask) {
         self.goes_on();
         self.ask(ask, Busy::Finishing);
@@ -792,22 +740,28 @@ impl TimegrapherApp {
         let motion = self.stand_motion(&id);
         motion.live.clear();
         motion.set_lost(true);
-        // A test's own stands: Set Up opens no controller of its own.
-        #[cfg(test)]
-        if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
-            let mut s = StandSetup::opening(&self.station_title(i));
-            (s.id, s.rematch) = (Some(id), at_match);
-            // Which Motor moves a servo as soon as Set Up opens.
-            s.moved.store(true, Ordering::Relaxed);
-            self.stands.setup = Some(s);
-            return;
-        }
-        let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
-        s.mark = Some(self.station_mark(i));
+        let mut s = self.set_up_sheet(ctx, id, i);
+        motion.set_up_opens(&s.moved);
         s.rematch = at_match;
         self.stands.set_ups.retain(|f| f.strong_count() > 0);
         self.stands.set_ups.push(Arc::downgrade(&s.changed));
         self.stands.setup = Some(s);
+    }
+
+    /// Set Up opening on stand `id`, station `i`'s.
+    fn set_up_sheet(&self, ctx: &egui::Context, id: StandId, i: usize) -> StandSetup {
+        // A test's own stands: Set Up opens no controller of its own.
+        #[cfg(test)]
+        if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
+            let mut s = StandSetup::opening(&self.station_title(i));
+            s.id = Some(id);
+            // Which Motor moves a servo as soon as Set Up opens.
+            s.moved.store(true, Ordering::Relaxed);
+            return s;
+        }
+        let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
+        s.mark = Some(self.station_mark(i));
+        s
     }
 
     /// [`Self::set_up_stand`], going straight to Match once open: the
@@ -887,7 +841,6 @@ impl TimegrapherApp {
                     Step::WhichMotor(n) => which_motor(ui, s, n),
                     Step::Match => match_step(ui, s, names, copied.as_deref()),
                     Step::TryIt(n) => try_step(ui, s, n, names),
-                    Step::Teach => teach_step(ui, s, names),
                 }
                 if let Some(f) = &s.fault {
                     let words = RichText::new(f)
@@ -907,24 +860,18 @@ impl TimegrapherApp {
         // Finished, Set Up closes, back where it was opened from: the
         // station card says the stand is set up (#3310).
         let finished = s.finished.take().zip(s.id.clone());
-        let taught = s.differently;
         close |= finished.is_some();
-        // Closed while teaching, the stand is kept as being taught, so not
-        // set up, though it was before (Walter 189).
-        let teaching = s.step == Step::Teach || s.busy == Some(Busy::Starting);
-        let left = (close && teaching && finished.is_none())
-            .then(|| s.id.clone())
-            .flatten();
+        // Closed with its motors answered otherwise than before, the stand
+        // isn't set up, though it was (#3657).
+        let left =
+            (s.id.clone()).filter(|id| close && finished.is_none() && stand_turn::unready(id));
         if close {
             s.let_go();
             self.stands.setup = None;
         }
         if let Some((missed, id)) = finished {
             self.stand_set_up(&id, true);
-            // A taught stand ends where its limits' middles are.
-            if !taught {
-                self.card_at_set_up_end(&id);
-            }
+            self.card_at_set_up_end(&id);
             if !missed.is_empty() {
                 self.stands.missed.insert(id, missed);
             }
@@ -955,12 +902,8 @@ fn header(ui: &mut egui::Ui, s: &StandSetup, w: f32) -> bool {
             super::stations::mark(ui, m);
         }
         ui.label(RichText::new(&s.title).size(16.0).color(pal.text));
-        let steps: &[&str] = match s.differently {
-            true => &TEACH_STEPS,
-            false => &STEPS,
-        };
         let (at, current) = step_at(s.step);
-        let bar = steps_bar(steps, at, current, w < NARROW, pal);
+        let bar = steps_bar(&STEPS, at, current, w < NARROW, pal);
         let rest = ui.available_width();
         ui.allocate_ui_with_layout(
             Vec2::new(rest, 34.0),
@@ -986,7 +929,7 @@ fn step_at(step: Step) -> (usize, bool) {
     match step {
         Step::Outside => (0, false),
         Step::WhichMotor(_) => (0, true),
-        Step::Match | Step::Teach => (1, true),
+        Step::Match => (1, true),
         Step::TryIt(_) => (2, true),
     }
 }
@@ -1051,7 +994,7 @@ const PAD_KEYS_WORDS: &str =
 
 /// The jog pad (#3308): each row of `jogs` with its name above its two
 /// buttons, the Step picker, and the keys; the arrow keys of those roles
-/// jog too. For Match, Teach and a stand outside its limits.
+/// jog too. For Match and a stand outside its limits.
 fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
     jog_keys(ui, s, jogs);
     let pal = theme::pal(ui);
@@ -1134,10 +1077,11 @@ fn jog_held(
     let button = button.selected(marked).sense(egui::Sense::click_and_drag());
     let resp = ui.add_enabled(free, button).on_hover_text(hint);
     let down = resp.is_pointer_button_down_on();
-    // A tap whose press and release land in one frame is never down: it
-    // still makes its one step.
-    let tapped = resp.clicked() && ui.input(|i| i.pointer.any_pressed());
-    if (down || tapped) && !holding {
+    // Only the press starts it: still down after a stop, it moves nothing
+    // more (#3649). A tap whose press and release land in one frame is
+    // never down: it still makes its one step.
+    let pressed = ui.input(|i| i.pointer.primary_pressed());
+    if pressed && (down || resp.clicked()) && !holding {
         s.press(role, sign, By::Button);
     }
     if s.held

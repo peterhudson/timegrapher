@@ -145,6 +145,7 @@ pub fn lead(doc: &Value) -> Option<String> {
         }
         lines.push("Readings by position:".to_string());
         lines.extend(position_lines(&doc["readings"]));
+        lines.extend(left_out_lines(&doc["left_out"]));
         for s in doc["report"]["states"].as_array().into_iter().flatten() {
             lines.push(characteristic_values(s));
         }
@@ -230,14 +231,17 @@ fn take_lines(take: &Value) -> Vec<String> {
     let mut lines =
         vec!["The take's session file lists this file; `session` reads it:".to_string()];
     lines.extend(position_lines(&take["readings"]));
-    for l in take["left_out"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "- {}: left out, {}",
-            position_name(l["position"].as_str().unwrap_or("")),
-            l["why"].as_str().unwrap_or("")
-        ));
-    }
+    lines.extend(left_out_lines(&take["left_out"]));
     lines
+}
+
+/// A line for each position left out (`left_out[]`), with its reason.
+fn left_out_lines(list: &Value) -> Vec<String> {
+    let line = |l: &Value| {
+        let name = position_name(l["position"].as_str().unwrap_or(""));
+        format!("- {name}: left out, {}", l["why"].as_str().unwrap_or(""))
+    };
+    list.as_array().into_iter().flatten().map(line).collect()
 }
 
 /// The figures the lead gives for each reading of an `analyze`
@@ -710,6 +714,29 @@ mod tests {
                 "The session file in this file's folder couldn't be read for it (bad toml); \
                  the readings below are the whole file's.\nReadings: rate +6.0 s/d"
             ),
+            "{s}"
+        );
+    }
+
+    /// A session leads with each stop left out and why, after those read
+    /// (Max 102 on #3606).
+    #[test]
+    fn a_session_leads_with_the_stops_left_out() {
+        let why = "5 s measured after settling, 10 s needed";
+        let doc = json!({
+            "schema": "timegrapher.session/1",
+            "readings": [{ "position": "DU", "measurement": {
+                "rate_s_per_day": 5.2, "amplitude_deg": 281.0,
+                "beat_error_unlock_ms": null, "beat_error_ms": -0.3 } }],
+            "left_out": [{ "position": "6H", "why": why }],
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.starts_with(&format!(
+                "Readings by position:\n\
+                 - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
+                 - Crown Left (CL, 6H): left out, {why}"
+            )),
             "{s}"
         );
     }
