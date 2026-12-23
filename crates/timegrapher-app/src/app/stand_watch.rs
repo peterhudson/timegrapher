@@ -20,9 +20,17 @@ pub(super) struct StandWatch {
     look: Option<(StandId, Receiver<Vec<FoundStand>>)>,
     pub(super) read_at: Option<Instant>,
     read: Option<Read>,
-    /// The second of the take's sound at which the stand was last known to
-    /// be where the card says; none while it isn't read.
-    good: Option<f64>,
+    /// The stand and the card's position, and the last second of the take's
+    /// sound at which the stand was known to be there; none while it is
+    /// turned or held by anything else.
+    good: Option<((StandId, Position), f64)>,
+}
+
+impl StandWatch {
+    /// A take starts: no second of the one before is one of its.
+    pub(super) fn take_starts(&mut self) {
+        (self.read, self.good, self.read_at) = (None, None, None);
+    }
 }
 
 /// A read of the stand under way: what was asked, and the second of the
@@ -110,21 +118,22 @@ impl TimegrapherApp {
         let held = self.running()
             && self.position_editable()
             && self.stand_doing() == Some(StandDoing::Held)
-            && self.stands.setup.is_none()
-            && !self.stands.find.running()
             && self.bench_stands().is_empty();
+        // Set Up or Find on any stand only puts the reads off: a knock
+        // meanwhile is masked from the last good one (Norm 262 on #3658).
+        let paused = self.stands.setup.is_some() || self.stands.find.running();
         let now = self.heard_now().unwrap_or(0.0);
         let of = (id, self.shown_position());
         let watch = &mut self.bench.test.stand_watch;
-        // A read asked before a turn, a pick or a stop says nothing now.
-        if !held || watch.read.as_ref().is_some_and(|r| r.of != of) {
-            (watch.read, watch.good, watch.read_at) = (None, None, None);
+        // What was read before a turn, a pick or a stop says nothing now.
+        if !held || watch.good.as_ref().is_some_and(|g| g.0 != of) {
+            watch.take_starts();
         }
         if !held {
             return;
         }
-        let good = *watch.good.get_or_insert(now);
-        if watch.read.is_none() && due(watch.read_at, REST_READ_EVERY) {
+        let good = watch.good.get_or_insert_with(|| (of.clone(), now)).1;
+        if watch.read.is_none() && !paused && due(watch.read_at, REST_READ_EVERY) {
             watch.read_at = Some(Instant::now());
             let (id, p) = of.clone();
             watch.read = Some(Read {
@@ -138,7 +147,7 @@ impl TimegrapherApp {
         };
         match read.answer.try_recv() {
             Err(TryRecvError::Empty) => watch.read = Some(read),
-            Ok(Ok(true)) => watch.good = Some(read.heard),
+            Ok(Ok(true)) => watch.good = Some((read.of, read.heard)),
             Ok(Ok(false)) => {
                 applog::warn(&format!(
                     "the stand no longer holds the watch in {}",

@@ -137,3 +137,42 @@ fn a_stand_is_lost_only_by_a_read_away_from_the_card() {
     later(&mut b.app);
     assert_eq!(asked(), before, "nothing listens");
 }
+
+/// Norm 262 on #3658: a knock while nothing reads the stand, Set Up open on
+/// another one or its reads failing, is masked from the last good read
+/// before, not from the read that finds it.
+#[test]
+fn a_knock_while_the_stand_isnt_read_is_masked_from_the_last_good_read() {
+    for set_up in [true, false] {
+        reads(Ok(true));
+        let (mut b, _log) = held(
+            Position::DialDown,
+            if set_up { "put-off" } else { "failed" },
+        );
+        b.hears(30.0);
+        later(&mut b.app);
+        let good = b.now();
+        if set_up {
+            b.app.stands.setup = Some(stand_setup::StandSetup::opening("Station 2"));
+            reads(Ok(false));
+        } else {
+            reads(Err("no answer".into()));
+        }
+        for _ in 0..3 {
+            b.hears(20.0);
+            later(&mut b.app);
+        }
+        assert_eq!(b.app.stand_doing(), Some(StandDoing::Held));
+        b.app.stands.setup = None;
+        reads(Ok(false));
+        later(&mut b.app);
+        assert_eq!(b.app.stand_doing(), Some(StandDoing::NotKnown));
+        assert_eq!(b.app.masked_drawn(), [(good, b.now())], "{set_up}");
+        // The next take is read from its own start.
+        b.app.stop();
+        let id = b.app.station().stand.clone().unwrap();
+        b.app.bench.test.stand_watch.good = Some(((id, Position::DialDown), good));
+        b.app.take_starts();
+        assert!(b.app.bench.test.stand_watch.good.is_none());
+    }
+}

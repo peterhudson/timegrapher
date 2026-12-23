@@ -121,6 +121,7 @@ impl TimegrapherApp {
     /// A take starts: not known where the stand is, it is masked from its
     /// start, before its recording is named.
     pub(super) fn take_starts(&mut self) {
+        self.bench.test.stand_watch.take_starts();
         self.list_stands();
         self.bench.test.not_known = self.stand_not_known();
         self.open_not_known(self.heard_now().unwrap_or(0.0));
