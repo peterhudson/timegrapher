@@ -644,6 +644,19 @@ impl TimegrapherApp {
             })
     }
 
+    /// While a test's stand turns the watch, or has and listening catches
+    /// up, the cards name where it goes: no figure of the position before
+    /// stands under that name (Walter 299 on #3710).
+    fn turned_from(&self) -> Option<(String, String)> {
+        let live = self.bench.panes_view.strip_end.is_none() && self.running();
+        self.test_turns_to().filter(|_| live).map(|_| {
+            (
+                measure::LISTENING_TITLE.to_string(),
+                measure::listening_text(measure::HeardSince::Break),
+            )
+        })
+    }
+
     /// What the Beat Error card says in its figure's place for reading
     /// `r` ([`beat_error_card_wait`]), with the sound over as the cards
     /// show it ([`Self::sound_over`]): "Tick and Tock Unclear" once it is,
@@ -888,7 +901,8 @@ impl TimegrapherApp {
             .then(|| (unheard_line.clone(), unheard_hover.clone()))
             .filter(|_| !self.cards_not_known())
             .or_else(|| self.listening(r.as_ref()))
-            .or_else(|| self.waiting(r.as_ref()));
+            .or_else(|| self.waiting(r.as_ref()))
+            .or_else(|| self.turned_from());
         (r, heard, unheard)
     }
 

@@ -1417,7 +1417,13 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
         there(&mut app);
         if k > 0 {
             app.e_stop();
-            app.follow_card_turn_at(Some(HEARD));
+            // Read where it stopped, for All Clear, the sound still behind.
+            let began = Instant::now();
+            while app.bench_held_at().is_none() {
+                assert!(began.elapsed() < Duration::from_secs(5), "never read");
+                app.follow_card_turn_at(Some(HEARD));
+                std::thread::sleep(Duration::from_millis(1));
+            }
             if k == 2 {
                 app.bench_stands()[0].lend();
                 let began = Instant::now();

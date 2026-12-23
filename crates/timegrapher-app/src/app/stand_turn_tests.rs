@@ -1604,11 +1604,16 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
         let there = std::mem::replace(&mut app.bench.take.position, Position::CrownLeft);
         assert_ne!(there, Position::CrownLeft);
         assert_eq!(app.watch_at(), there);
+        // No figure of the one before under its name.
+        let word = app.cards_unheard().map(|w| w.0);
+        assert_eq!(word.as_deref(), Some("Listening"));
         app.bench.take.position = there;
     }
     heard_to(&mut app, Some(Instant::now()));
     follow_until(&mut app, 100.0, |a| !moving(a));
     assert_eq!(test_of(&app).began_s(), Some(100.0));
+    let word = app.cards_unheard().unwrap().0;
+    assert!(word.starts_with("Settling"), "{word}");
     let stand = app.bench.test.stand.as_mut().unwrap();
     stand.hears(Some(long_ago));
     assert!(stand.motion.moving());
