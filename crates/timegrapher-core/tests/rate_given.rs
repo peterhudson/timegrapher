@@ -29,6 +29,7 @@ fn log(scatter_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 60.0,
         bph: 28800,

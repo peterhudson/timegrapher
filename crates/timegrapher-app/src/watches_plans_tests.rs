@@ -183,6 +183,22 @@ fn started(utc: &str) -> String {
     timegrapher_core::library::date_time_text(utc).unwrap()
 }
 
+/// The Position column is in the names Position Names picks, as the strip
+/// is (#3462).
+#[test]
+fn the_position_column_is_in_the_names_picked() {
+    let l = lib("names");
+    let e = l.lib.find("W").unwrap();
+    let readings = TakeReadings::default();
+    let none = BTreeSet::new();
+    let t = Table::new();
+    let cx = cx(e, &none, &readings);
+    assert!(t.frame(e, &cx, Vec::new()).has("DU"));
+    crate::app::position::set_names(&t.ctx, Names::HourUp);
+    let shown = t.frame(e, &cx, Vec::new());
+    assert!(shown.has("CH") && !shown.has("DU"), "{:?}", shown.texts);
+}
+
 /// Closed, the run is one row: ⏵ and when it started, its tags, the
 /// plan's name whole in Position, dim dashes for its figures and its
 /// takes' size; its takes are hidden, the take of no plan shown as ever.

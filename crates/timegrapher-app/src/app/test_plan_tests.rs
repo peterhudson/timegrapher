@@ -755,6 +755,28 @@ fn a_plans_pencil_or_name_selects_the_name_to_type_over() {
     assert_eq!(app.plans.list()[0].name, "Dusk", "{:?}", app.plans.error);
 }
 
+/// A Cycle's hours are typed as hours: "24" with ":30" after it is 24 h
+/// 30 min, shown as 24.5 (#3462).
+#[test]
+fn a_cycles_hours_are_typed_as_hours() {
+    let ctx = themed();
+    let until = plan::Until::ForH { h: 24.0 };
+    let plan = Plan {
+        name: "Hours".into(),
+        steps: vec![Step::cycle(RunDownPositions::CycleSix, until)],
+    };
+    let mut app = app_with("hours", &[plan]);
+    plans_shown(&mut app, &ctx, vec![]);
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    let hours = *find(&texts, "24");
+    let end = egui::pos2(hours.right() - 0.5, hours.center().y);
+    click_and_type(&mut app, &ctx, end, ":30");
+    let until = plan::Until::ForH { h: 24.5 };
+    let kept = &app.plans.list()[0].steps[0];
+    assert_eq!(*kept, Step::cycle(RunDownPositions::CycleSix, until));
+    find(&plans_shown(&mut app, &ctx, vec![]), "24.5");
+}
+
 /// Plan cards fill upwards (Hugh 211 on #3340): three across at 2560, a
 /// tall plan first, then four of one step. The fourth goes under the
 /// second, beside the tall one, not under it; New Plan goes under the

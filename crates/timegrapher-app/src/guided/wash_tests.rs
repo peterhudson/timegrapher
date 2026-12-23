@@ -193,6 +193,7 @@ fn a_settling_stop_listed_from_its_mark_is_washed() {
         ended: Vec::new(),
         settle_s: 20.0,
         stand_notes: Vec::new(),
+        opened_test: false,
     };
     let names = crate::app::position::Names::default();
     let (texts, washes) = washed(Some(stop), |ui| free_grid_marked(ui, &t, &marks));

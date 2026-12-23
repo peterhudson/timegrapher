@@ -2,8 +2,6 @@
  "crates/timegrapher-core/src/capture.rs::replay_file",
  "crates/timegrapher-core/src/capture.rs::set_speed",
  "crates/timegrapher-core/src/edge_takes.rs::caveat_codes",
- "crates/timegrapher-core/src/library.rs::rename_take",
- "crates/timegrapher-core/src/library.rs::replace_take",
  "crates/timegrapher-core/src/live.rs::spaced_readings",
  "crates/timegrapher-core/src/live/as_file.rs::read_as_file_to",
  "crates/timegrapher-core/src/measure.rs::FROM_DROP",

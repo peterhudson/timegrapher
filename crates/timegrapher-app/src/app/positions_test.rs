@@ -365,11 +365,15 @@ impl TimegrapherApp {
     pub(super) fn guided_bph(&self) -> Option<u32> {
         let live = self.bench.recording.live.as_ref();
         live.and_then(|l| l.config().analysis.bph)
-            .or_else(|| {
-                let test = self.bench.test.guided.as_ref()?;
-                test.readings_so_far().first().map(|r| r.bph)
-            })
+            .or_else(|| self.tested_bph())
             .or_else(|| live.and_then(|l| l.bph()))
+    }
+
+    /// The beat rate the guided test's first position was read at; none
+    /// with no test, or before one is read.
+    pub(super) fn tested_bph(&self) -> Option<u32> {
+        let test = self.bench.test.guided.as_ref()?;
+        test.readings_so_far().first().map(|r| r.bph)
     }
 
     /// The take's beats as the guided test on the Bench reads them: at
@@ -910,8 +914,17 @@ impl TimegrapherApp {
             return None;
         }
         self.free_table_shown(ctx)
-            .map(|t| t.six.0)
+            .map(|t| match self.opened_test() {
+                true => guided::opened_readings(&t),
+                false => t.six.0,
+            })
             .filter(|k| !k.is_empty())
+    }
+
+    /// Whether the take on show is a Positions Test's, opened again: its
+    /// table and exports are the test's, not This Take's (#2348).
+    pub(super) fn opened_test(&self) -> bool {
+        self.bench.test.positions_take && self.bench.test.guided.is_none() && !self.running()
     }
 
     /// Save as Text…: the plain-text report (core `text_report`) of the

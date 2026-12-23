@@ -6,7 +6,7 @@
 use super::photos::{CalibrePhotos, Photo};
 use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
-use timegrapher_core::calibre_page::{self, figure_words, source_parts};
+use timegrapher_core::calibre_page::{self, figure_words, source_parts, without_pointers};
 use timegrapher_core::calibre_specs::{self, SpecPart, SPECS_SEPARATOR};
 use timegrapher_core::calibres::{self, Asset, Calibre};
 
@@ -241,7 +241,14 @@ pub(super) fn sources_and_notes(ui: &mut egui::Ui, c: &Calibre) {
         });
     }
     if let Some(n) = &c.notes {
-        ui.add(egui::Label::new(RichText::new(n).small().color(pal.text_tertiary)).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(without_pointers(n))
+                    .small()
+                    .color(pal.text_tertiary),
+            )
+            .wrap(),
+        );
     }
 }
 
