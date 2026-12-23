@@ -34,15 +34,23 @@
 //! still reached at once, at any speed; the speed each move went at is
 //! kept ([`SimBus::last_speed`]). The speed goes back to 0 at power off.
 //!
+//! A paced bus ([`SimBus::paced`]) takes its time instead: each read of a
+//! moving servo's position finds it as far on as its speed takes it
+//! between two checks of a move ([`ARRIVAL_POLL`]), so a move takes as
+//! many checks as on a real stand, and no clock is needed.
+//!
 //! Faults to test the driver's checks can be queued: a dropped reply, a
 //! corrupted checksum, stray bytes before the header, and status bits.
 
 use std::collections::VecDeque;
 use std::io;
+use std::time::Duration;
 
+use super::super::controller::ARRIVAL_POLL;
+use super::super::port::REPLY_TIMEOUT;
 use super::{
-    checksum, instruction, packet, register, ByteStream, BROADCAST_ID, HEADER, MAX_POSITION,
-    MID_POSITION,
+    checksum, instruction, packet, register, ByteStream, SpeedUnit, BROADCAST_ID, HEADER,
+    MAX_POSITION, MID_POSITION,
 };
 
 /// Counts in one turn.
@@ -101,6 +109,10 @@ pub(crate) struct SimServo {
     /// A raw count its shaft can't turn past, as one blocked by a part
     /// in the way: a move to a goal beyond it stops there.
     block: Option<u16>,
+    /// It takes its time to a goal ([`SimBus::paced`]), and the counts it
+    /// still has to go (+ up).
+    paced: bool,
+    to_go: i32,
 }
 
 /// A simulated servo's firmware and servo versions, as it reports them.
@@ -109,6 +121,10 @@ pub(crate) const SIM_SERVO: (u8, u8) = (9, 3);
 /// A simulated servo's supply, 0.1 V, and its temperature, °C.
 pub(crate) const SIM_VOLTAGE_DV: u8 = 74;
 pub(crate) const SIM_TEMPERATURE_C: u8 = 25;
+/// What a paced servo reads as it moves, made up: its load, 0.1 %, and its
+/// current, in 6.5 mA steps.
+const MOVING_LOAD: u16 = 86;
+const MOVING_CURRENT: u16 = 21;
 
 /// Phase bit 3 (the ST table, section 2.4): a speed of 0 is the top speed.
 const ZERO_IS_TOP: u8 = 0x08;
@@ -136,6 +152,8 @@ impl SimServo {
             stuck: false,
             short: 0,
             block: None,
+            paced: false,
+            to_go: 0,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         // What it reports of itself (Stand pane Details, #3342): made-up
@@ -237,19 +255,45 @@ impl SimServo {
         );
     }
 
-    /// Before a read of its position, a servo still sagging sags its next
-    /// few counts.
-    fn sag_on(&mut self, address: u8, len: u8) {
+    /// Before a read of its position, a servo on its way goes on, and one
+    /// still sagging sags its next few counts.
+    fn move_on(&mut self, address: u8, len: u8) {
         let start = usize::from(address);
         let reads_position =
             (start..start + usize::from(len)).contains(&usize::from(register::PRESENT_POSITION));
-        if !reads_position || self.sagging == 0 {
+        if !reads_position {
+            return;
+        }
+        if self.to_go != 0 {
+            let unit = SpeedUnit::of_phase(self.registers[usize::from(register::PHASE)]);
+            let per_s = f64::from(self.word(register::GOAL_SPEED)) * f64::from(unit.counts_per_s);
+            let step = ((per_s * ARRIVAL_POLL.as_secs_f64()).round() as i32).max(1);
+            self.go(self.to_go.clamp(-step, step));
+        }
+        if self.sagging == 0 {
             return;
         }
         let step = i16::try_from(self.sag_per_read).unwrap_or(i16::MAX);
         let now = self.sagging.clamp(-step, step);
         self.sagging -= now;
         self.shift_reading(now);
+    }
+
+    /// Go `counts` of what is left to go, and read as moving until there
+    /// is none left.
+    fn go(&mut self, counts: i32) {
+        self.to_go -= counts;
+        self.shift_reading(i16::try_from(counts).expect("under a turn"));
+        let moving = self.to_go != 0;
+        let speed = self.word(register::GOAL_SPEED);
+        self.registers[usize::from(register::MOVING)] = u8::from(moving);
+        for (r, v) in [
+            (register::PRESENT_SPEED, speed),
+            (register::PRESENT_LOAD, MOVING_LOAD),
+            (register::PRESENT_CURRENT, MOVING_CURRENT),
+        ] {
+            self.set_word(r, if moving { v } else { 0 });
+        }
     }
 
     /// The ST table's "calibrate any current position to 2048": the
@@ -273,6 +317,11 @@ impl SimServo {
     /// With torque on, the servo goes to its goal, the long way round by
     /// any turns it was turned through by hand, unless its speed is a stop.
     fn follow_goal(&mut self) {
+        if self.to_go != 0 {
+            // Let go, or sent elsewhere, on its way: from where it is now.
+            self.to_go = 0;
+            self.go(0);
+        }
         let speed = self.word(register::GOAL_SPEED);
         let stops = speed == 0 && self.registers[usize::from(register::PHASE)] & ZERO_IS_TOP == 0;
         if self.stuck {
@@ -302,6 +351,11 @@ impl SimServo {
                 }
                 _ => goal,
             };
+            if self.paced && speed != 0 {
+                self.to_go = i32::from(goal) - i32::from(present);
+                self.go(0);
+                return;
+            }
             self.set_word(register::PRESENT_POSITION, goal);
             self.registers[usize::from(register::MOVING)] = 0;
         } else {
@@ -324,14 +378,34 @@ pub(crate) struct SimBus {
     faults: VecDeque<Fault>,
     /// Every packet sent to the bus, in order.
     sent: Vec<Vec<u8>>,
+    /// How long a reply is waited for ([`ByteStream::set_reply_wait`]),
+    /// and how long the replies that never came were, in all.
+    reply_wait: Duration,
+    waited: Duration,
 }
 
 impl SimBus {
     pub(crate) fn new(servos: Vec<SimServo>) -> Self {
         SimBus {
             servos,
+            reply_wait: REPLY_TIMEOUT,
             ..SimBus::default()
         }
+    }
+
+    /// This bus, its servos taking their time to a goal wherever their
+    /// speed isn't 0 (the module's words).
+    pub(crate) fn paced(mut self) -> Self {
+        for s in &mut self.servos {
+            s.paced = true;
+        }
+        self
+    }
+
+    /// How long the replies that never came were waited for, in all.
+    #[cfg(test)]
+    pub(crate) fn waited(&self) -> Duration {
+        self.waited
     }
 
     /// Make the next reply go wrong as `fault` says.
@@ -512,7 +586,7 @@ impl SimBus {
             let data = match op {
                 instruction::PING => Some(Vec::new()),
                 instruction::READ if params.len() == 2 => {
-                    s.sag_on(params[0], params[1]);
+                    s.move_on(params[0], params[1]);
                     s.read(params[0], params[1])
                 }
                 instruction::WRITE if params.len() >= 2 => {
@@ -617,6 +691,7 @@ impl ByteStream for SimBus {
     fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
         if self.pending.len() < buf.len() {
             self.pending.clear();
+            self.waited += self.reply_wait;
             return Err(io::Error::new(io::ErrorKind::TimedOut, "no reply"));
         }
         for b in buf.iter_mut() {
@@ -627,6 +702,11 @@ impl ByteStream for SimBus {
 
     fn clear_input(&mut self) -> io::Result<()> {
         self.pending.clear();
+        Ok(())
+    }
+
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.reply_wait = wait;
         Ok(())
     }
 }
