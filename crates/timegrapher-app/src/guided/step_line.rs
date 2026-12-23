@@ -138,5 +138,5 @@ fn chip_size(ui: &egui::Ui, words: &[&str]) -> (egui::FontId, f32) {
             .x
     };
     let widest = words.iter().map(width).fold(0.0_f32, f32::max);
-    (font, (widest + 10.0).ceil().max(26.0))
+    (font, (widest + 10.0).ceil())
 }
