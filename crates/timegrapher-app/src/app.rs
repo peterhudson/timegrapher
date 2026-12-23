@@ -3231,14 +3231,6 @@ impl eframe::App for TimegrapherApp {
         self.draw_again(ctx, was_working);
     }
 
-    /// What shows where no panel paints (the seams between panels): the
-    /// window colour, not eframe's near-black.
-    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        theme::palette(visuals.dark_mode)
-            .window
-            .to_normalized_gamma_f32()
-    }
-
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         crate::settings::store(storage, &self.settings());
     }

@@ -299,11 +299,11 @@ impl eframe::App for Shell {
         }
     }
 
+    /// eframe asks for it before it hands over the frame's input, so it
+    /// waits for no one: an Esc in that input would wait too (Walter 297
+    /// on #3599).
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        self.window.frame_begins();
-        let color = self.app().clear_color(visuals);
-        self.window.frame_ends();
-        color
+        crate::theme::behind_panels(visuals)
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -394,7 +394,8 @@ mod tests {
     /// #3536: the app busy elsewhere for seconds. An Esc is told to the
     /// stands as the window's thread hears it, before it has the app; and
     /// a frame that waits too long for the app is told too. Neither
-    /// outlasts the frame.
+    /// outlasts the frame. The calls are eframe's, in its order: the
+    /// clear colour comes before the input (Walter 297 on #3599).
     #[test]
     fn esc_reaches_the_stands_while_the_app_is_held() {
         let mut shell = Shell::new(TimegrapherApp::with_devices(Vec::new(), None));
@@ -412,6 +413,7 @@ mod tests {
         std::thread::scope(|s| {
             s.spawn(|| {
                 let ctx = egui::Context::default();
+                eframe::App::clear_color(&shell, &ctx.style().visuals);
                 eframe::App::raw_input_hook(&mut shell, &ctx, &mut raw);
             });
             let began = Instant::now();

@@ -199,6 +199,12 @@ pub fn position_series(ui: &Ui, i: usize) -> Color32 {
     set[i % set.len()]
 }
 
+/// What shows where no panel paints (the seams between panels): the
+/// window colour, not eframe's near-black.
+pub fn behind_panels(visuals: &egui::Visuals) -> [f32; 4] {
+    palette(visuals.dark_mode).window.to_normalized_gamma_f32()
+}
+
 pub fn palette(dark: bool) -> &'static Palette {
     if dark {
         &DARK
