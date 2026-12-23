@@ -2,10 +2,16 @@
 //! fit (#2334).
 
 use std::path::Path;
+use timegrapher_core::analysis_take;
 use timegrapher_core::clock::{self, ClockError, ClockFit};
+use timegrapher_core::clockstore::recorded_device;
 use timegrapher_core::recorder::CLOCK_EARLY_S;
+use timegrapher_core::session::Manifest;
+use timegrapher_core::stream::StreamConfig;
 use timegrapher_core::synth::{generate, SynthConfig};
-use timegrapher_core::take::{clock, open_files, read_clock, ClockFrom, EntrySettings};
+use timegrapher_core::take::{
+    clock, measure_entry, open_files, read_clock, ClockFrom, EntryRead, EntrySettings,
+};
 
 /// Two clock log lines a second apart, the card on time.
 fn two_lines() -> String {
@@ -143,4 +149,64 @@ fn an_opened_take_judges_its_clock_log_after_its_listed_breaks() {
     let fit = cut.clock.unwrap();
     assert!(fit.withheld.is_none() && fit.ppm.abs() < 1.0, "{fit:?}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Kept as its analysis alone, such a take reads on the correction it read
+/// on with its sound, with its clock log or with none: its `session.json`
+/// still names the input the correction is known for (#3623).
+#[test]
+fn a_short_take_kept_as_its_analysis_keeps_a_known_correction() {
+    let base = std::env::temp_dir().join(format!("tg-kept-known-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (sound, kept) = (base.join("sound"), base.join("kept"));
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        ..SynthConfig::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    for dir in [&sound, &kept] {
+        std::fs::create_dir_all(dir).unwrap();
+        let json = r#"{"device": "USB Mic", "segments": ["audio-001.wav"], "duration_s": 60}"#;
+        std::fs::write(dir.join("session.json"), json).unwrap();
+        let log: String = (0..5)
+            .map(|k| format!("{},{}\n", 10 * k, 1_790_000_000 + 10 * k))
+            .collect();
+        std::fs::write(dir.join("clock.csv"), format!("audio_s,unix_s\n{log}")).unwrap();
+    }
+    let wav = sound.join("audio-001.wav");
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    let by = serde_json::json!({"name": "timegrapher", "version": "test"});
+    let cfg = StreamConfig::default();
+    let stored = analysis_take::measure(&[wav.as_path()], &cfg, &[], by, |_| {}).unwrap();
+    analysis_take::write(&kept, &stored).unwrap();
+    let known = |file: &Path| {
+        let input = recorded_device(file).map(|(d, _)| d.name);
+        Ok((input.as_deref() == Some("USB Mic")).then(|| (-20.0, "stored".to_string())))
+    };
+    for clock in ["clock = 'clock.csv'\n", ""] {
+        let read = |dir: &Path, top: &str| {
+            let text = format!(
+                "{top}bph = 28800\nlift = 52\n\n[[recording]]\nfile = '.'\nposition = 'DU'\n{clock}"
+            );
+            let m: Manifest = toml::from_str(&text).unwrap();
+            let s = EntrySettings {
+                stream: Default::default(),
+                card_clock: false,
+                settle_s: None,
+            };
+            let e = &m.recordings[0];
+            measure_entry(dir, &m, e, &s, |_| Ok(None), known).unwrap()
+        };
+        let (with, without) = (read(&sound, ""), read(&kept, "audio = false\n"));
+        assert!(without.kept.is_some() && with.kept.is_none());
+        for r in [&with, &without] {
+            assert_eq!(r.clock_ppm, Some(-20.0), "{clock}");
+            assert!(r.measurement.calibrated, "{clock}");
+        }
+        assert_eq!(without.clock_from, with.clock_from);
+        assert_eq!(without.clock_source, with.clock_source);
+        let rate = |r: &EntryRead| r.measurement.rate_s_per_day.unwrap();
+        assert!((rate(&with) - rate(&without)).abs() < 0.01, "{clock}");
+    }
+    std::fs::remove_dir_all(&base).unwrap();
 }

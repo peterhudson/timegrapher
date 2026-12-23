@@ -31,7 +31,7 @@ has, in this order:
 | 5 | **None** | The readings stay on the card's clock. |
 
 - **A short take's clock log** can't measure the card yet: it needs 10
-  lines or more that agree to 20 ppm, about two minutes of recording. Until then
+  entries or more that agree to 20 ppm, about two minutes of recording. Until then
   the log gives the pauses only, and the rate goes on the USB lines or the
   known correction.
 - **Quartz Correction** (Settings > Quartz Correction, chapter 3) times the card

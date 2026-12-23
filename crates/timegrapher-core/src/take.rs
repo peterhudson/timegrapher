@@ -1175,15 +1175,17 @@ pub fn open_entry(
     let json = kept
         .as_ref()
         .map(|_| breaks::read_session(&path.join(RECORD)));
+    let first = files.first().cloned().unwrap_or_else(|| path.join(RECORD));
     let sound = Sound {
         name: &e.file,
         kept,
         json,
         files,
+        first,
         clock_path: e.clock.as_ref().map(|p| base.join(p)),
         masked: &e.masked,
     };
-    open_sound(sound, m, s, usb, correction, progress)
+    open_sound(sound, s, usb, correction, progress)
 }
 
 /// The sound files [`open_entry`] reads of entry `e` of the take at `base`.
@@ -1209,20 +1211,18 @@ pub fn open_files(
     progress: impl FnMut(f64, f64),
 ) -> Result<OpenedEntry, String> {
     let files = sound_files(files)?;
-    let name = files
-        .first()
-        .ok_or("no recording given")?
-        .display()
-        .to_string();
+    let first = files.first().ok_or("no recording given")?.clone();
+    let name = first.display().to_string();
     let sound = Sound {
         name: &name,
         kept: None,
         json: None,
         files,
+        first,
         clock_path: clock_log.map(Path::to_path_buf),
         masked: &[],
     };
-    open_sound(sound, &Manifest::default(), s, usb, correction, progress)
+    open_sound(sound, s, usb, correction, progress)
 }
 
 /// What [`open_sound`] opens: a take's entry, or loose sound files.
@@ -1235,16 +1235,18 @@ struct Sound<'a> {
     json: Option<Result<Option<serde_json::Value>, breaks::Unlisted>>,
     /// The sound files, in order; empty for a kept take.
     files: Vec<PathBuf>,
+    /// The file the correction known for its input is asked for: the first
+    /// sound file, or a kept take's `session.json`, which names the input
+    /// too ([`crate::clockstore::recorded_device`]).
+    first: PathBuf,
     clock_path: Option<PathBuf>,
     /// The stretches masked by hand, as the session file lists them.
     masked: &'a [[f64; 2]],
 }
 
-/// Open `sound` with session file `m` (none for loose files), as
-/// [`open_entry`] says.
+/// Open `sound`, as [`open_entry`] says.
 fn open_sound(
     sound: Sound,
-    m: &Manifest,
     s: &EntrySettings,
     usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
@@ -1255,6 +1257,7 @@ fn open_sound(
         kept,
         json,
         files,
+        first,
         clock_path,
         masked,
     } = sound;
@@ -1279,12 +1282,11 @@ fn open_sound(
     } = entry_clock(
         kept.as_ref(),
         &files,
-        m,
         s.card_clock,
         (clock_text.as_deref(), clock_path.as_deref()),
         duration_s,
         usb,
-        correction,
+        || correction(&first),
         |fit| found = breaks(&mut log, listed, fit),
     )?;
     let breaks::Found { breaks, unlisted } = found;
@@ -1534,12 +1536,11 @@ fn read_placed_clock(
 fn entry_clock(
     kept: Option<&analysis_take::Stored>,
     files: &[PathBuf],
-    m: &Manifest,
     card_clock: bool,
     log: (Option<&str>, Option<&Path>),
     duration_s: f64,
     usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
-    correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
+    correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
     place: impl FnOnce(Option<&mut ClockFit>),
 ) -> Result<ReadClock, String> {
     match kept {
@@ -1560,10 +1561,7 @@ fn entry_clock(
                 (h.sample_rate, h.bytes_per_frame),
                 duration_s,
                 || Ok(usb_read),
-                || {
-                    Ok(m.card_ppm
-                        .map(|p| (p, format!("card_ppm_fast {p} in {MANIFEST}"))))
-                },
+                correction,
                 place,
             )
         }
@@ -1575,7 +1573,7 @@ fn entry_clock(
                 (info.sample_rate, info.bytes_per_frame),
                 duration_s,
                 || usb(files),
-                || correction(&files[0]),
+                correction,
                 place,
             )
         }
@@ -1588,7 +1586,8 @@ fn entry_clock(
 /// its masks, and the stretch measured once the watch has settled
 /// ([`measured`]). `usb` gives the sound card's error from the USB lines
 /// in the files, and `correction` the correction known for the input of
-/// the first file, each ppm fast: they only fetch, and the rule that
+/// the first file (a take kept as its analysis alone gives its
+/// `session.json`), each ppm fast: they only fetch, and the rule that
 /// picks between them and the clock log is this function's ([`clock`]).
 /// `correction` is asked only when the entry has no clock log, or one that
 /// can't correct ([`read_clock`]). An error either gives is passed
