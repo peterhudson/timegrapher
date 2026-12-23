@@ -473,3 +473,21 @@ fn an_end_read_never_answered_leaves_the_visit_out() {
         ["Left out a Dial Up visit: the stand couldn't be read"]
     );
 }
+
+/// A step's Until reads one position only as far as the stand was last
+/// read in place: a stretch run but not yet read back isn't in its reads
+/// (Vernon 415 on #3523).
+#[test]
+fn a_stretch_not_yet_read_back_is_not_in_the_reads() {
+    let one = Plan {
+        name: "One".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["DD".into()]),
+            plan::Until::Continue,
+        )],
+    };
+    let mut b = run("not-read-back", one, &[], 55);
+    assert_eq!(b.app.plan_reads(T0 + 55.0).len(), 2);
+    b.app.bench.test.reserve.as_mut().unwrap().now_s += 20.0;
+    assert_eq!(b.app.plan_reads(T0 + 75.0).len(), 2, "a third, unread");
+}
