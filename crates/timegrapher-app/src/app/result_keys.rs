@@ -43,13 +43,13 @@ pub(super) struct TrendKey {
 }
 
 impl TrendKey {
-    /// A key no Average Over gives (0 s): the run on show is to be read
-    /// again by the next frame, whatever the take rests on.
-    pub(super) fn unread() -> Self {
-        Self {
-            rev: Revision::default(),
-            average: 0,
-        }
+    /// The run on show is to be read again by the next frame, whatever the
+    /// take rests on: a key no take gives, at the Average Over it was read
+    /// at.
+    pub(super) fn unread(self) -> Self {
+        let mut key = self;
+        key.rev.opens = u64::MAX;
+        key
     }
 }
 

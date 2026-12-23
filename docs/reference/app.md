@@ -875,7 +875,10 @@ for: the readings are fitted to the beats there are, and the rate's hover says s
 been moved or have drifted meanwhile. Average Over is one setting for the
 whole app: the panes that average (the Paper Strip's Rate Line, guides
 and overlays, the Tick Tock Profile, Charts and Distributions) all
-average over it, and have no time of their own. The cards follow the
+average over it, and have no time of their own. A new Average Over, lift
+angle, position or mask moves the cards at once; the charts are read again
+in the background, their old curves on show until then, and when that takes
+more than 0.5 s the status bar says "Redrawing the charts…" (#3535). The cards follow the
 Paper Strip: with the strip moved back off the newest beats, Rate,
 Amplitude and Beat Error and their sparklines are read over Average Over
 ending at the strip's newest edge. The strip's own label says when
