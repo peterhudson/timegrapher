@@ -222,6 +222,11 @@ the characteristic values docs/reference/sessions.md defines:
   For "vertical against horizontal", quote `dvh_amplitude`, never
   `d_amplitude`.
 - **Di**: 6H minus CH.
+- **`test_positions`**: where the report has it, the test was of these
+  positions, not the six, and every value is over them. Say which they
+  are and how many D is over, and don't set X or D beside a figure over
+  the six. A null XH, XV, DVH or Di then means the test wasn't of those
+  positions, or they couldn't be read.
 - **Largest beat error** (`beat_error_max`): the largest unsigned beat
   error over the positions, `beat_error_ms`, and the `position` it was
   read in; null with fewer than two positions read from one source.

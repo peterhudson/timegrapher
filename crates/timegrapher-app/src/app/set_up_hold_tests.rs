@@ -710,16 +710,17 @@ fn a_stand_that_cant_turn_back_stops_what_listens() {
         app.stands.setup = None;
         resumes(&mut app, &ctx);
         assert!(!kind.goes_on(&app) && !app.running(), "{kind:?}");
-        let test = match kind {
-            InOne::QuickListen => "",
-            InOne::Complication => "The Complication Test stopped\n",
-            InOne::PowerReserve => "The Power Reserve Test stopped\n",
+        let said = match kind {
+            InOne::QuickListen => "The stand couldn't turn the watch\nThe port is gone.",
+            InOne::Complication => {
+                "The Complication Test stopped\nThe stand couldn't turn the watch: the port is gone."
+            }
+            InOne::PowerReserve => {
+                "The Power Reserve Test stopped\nThe stand couldn't turn the watch: the port is \
+                 gone."
+            }
         };
-        assert_eq!(
-            app.message.as_ref().map(|m| m.0.clone()),
-            Some(format!("{test}The stand couldn't turn the watch: {why}.")),
-            "{kind:?}"
-        );
+        assert_eq!(app.message.as_ref().unwrap().0, said, "{kind:?}");
         // A test that measured no stretch whole keeps no take at all.
         if kind != InOne::Complication {
             assert_eq!(app.bench.take.masked, [(pressed, heard(&app))], "{kind:?}");
@@ -751,7 +752,11 @@ fn a_stand_never_set_up_stops_what_listens_only_once_set_up_moved_it() {
             assert_eq!(kind.goes_on(&app), !moved, "{kind:?}");
             let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
             match moved {
-                true => assert!(said.contains(why), "{kind:?}: {said}"),
+                // Alone on its line, the reason begins with a capital.
+                true => assert!(
+                    said.contains("he stand isn't set up yet."),
+                    "{kind:?}: {said}"
+                ),
                 false => assert_eq!(said, words::CARD_NOT_SET_UP, "{kind:?}"),
             }
             UNREADY.with(|u| u.set(false));
