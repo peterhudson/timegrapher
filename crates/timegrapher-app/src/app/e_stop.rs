@@ -200,6 +200,9 @@ pub(crate) struct EStop {
     /// Set Up was open last frame: as it closes, each stand not known is
     /// read back again (Walter 253 on #3289).
     set_up_open: bool,
+    /// The sheet was open last frame: as it opens, too, so a stand turned
+    /// by hand meanwhile is read where it is (Walter 299 on #3687).
+    was_open: bool,
     /// When the ports were last listed for a stand that couldn't be read
     /// (#3444): every [`pairing::LIST_EVERY_S`].
     listed: Option<Instant>,
@@ -490,6 +493,7 @@ impl TimegrapherApp {
             rows: Vec::new(),
             open: false,
             set_up_open: false,
+            was_open: false,
             listed: None,
         });
         // Read afresh: nothing read before this press says where a stand
@@ -763,6 +767,7 @@ impl TimegrapherApp {
             return;
         };
         let closed = std::mem::replace(&mut e.set_up_open, set_up) && !set_up;
+        let opened = !std::mem::replace(&mut e.was_open, e.open) && e.open;
         // Which stands are plugged in, now and then: one plugged in again
         // is read again, and one that isn't can be let go (#3444).
         let every = Duration::from_secs_f64(pairing::LIST_EVERY_S);
@@ -791,9 +796,9 @@ impl TimegrapherApp {
                 Some(at) => matches!(at, Some(Err(_))),
                 None => matches!(r.read, Some(Read::Done(Err(_)))),
             };
-            // Set Up closed: a stand not known is read back again
-            // (Walter 253 on #3289).
-            let mut again = closed && failed;
+            // Set Up closed, or the sheet opened: a stand not known is read
+            // back again (Walter 253 on #3289).
+            let mut again = (closed || opened && !busy) && failed;
             if let (true, true, Some(id)) = (list || r.unplugged.is_none(), failed, &id) {
                 let was = r.unplugged.replace(!plugged_in(id));
                 again |= was == Some(true) && r.unplugged == Some(false);
@@ -998,6 +1003,9 @@ impl TimegrapherApp {
             return;
         };
         e.open |= pressed == Some(true);
+        // With nobody at the window too, a stand plugged in again is let go
+        // (Walter 299 on #3687).
+        ctx.request_repaint_after(Duration::from_secs_f64(pairing::LIST_EVERY_S));
         if !e.open {
             return;
         }

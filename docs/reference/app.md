@@ -290,8 +290,9 @@ stand is read back since the last press, a row says **Reading where it
 stopped…** and can't be ticked (#3419). A stand that couldn't be read
 back is **Not known**, can't be ticked, and offers **Set Up…**; one whose
 controller isn't plugged in is **Not connected**, and Resume lets it go;
-the ports are listed every 2 s while one can't be read, and a stand
-plugged in again is read again (#3444). **Resume N Stands** (Return) finishes each ticked stand's
+the ports are listed every 2 s while one can't be read, the sheet open or
+not, and a stand plugged in again is read again (#3444, #3655), as is one
+not known as the sheet opens. **Resume N Stands** (Return) finishes each ticked stand's
 interrupted turn, asking first whether it matches its drawing where the
 app lost track of it. A test or cycled visit held part way settles for
 its own Settle, then measures the time it had left: the held stretch, to

@@ -899,6 +899,33 @@ fn only_a_stand_not_known_is_read_back_and_only_as_set_up_closes() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
+/// Walter 299 on #3687: a stand not known is read back as the sheet opens,
+/// so one turned by hand meanwhile shows where it is. And with the sheet
+/// closed and nobody at the window, frames still come, for a stand plugged
+/// in again to be let go.
+#[test]
+fn a_held_stand_is_followed_with_the_sheet_closed_and_read_as_it_opens() {
+    let mut app = one_known_one_not();
+    let ctx = themed();
+    let shown =
+        |app: &mut TimegrapherApp| ctx.run(Default::default(), |ctx| app.all_clear_dialog(ctx));
+    let mut wait = Duration::ZERO;
+    for _ in 0..4 {
+        let out = shown(&mut app);
+        wait = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert!(wait <= Duration::from_secs(2), "{wait:?}");
+    let read = |app: &TimegrapherApp| {
+        let r = &app.e_stop.as_ref().unwrap().rows[0].read;
+        matches!(r, Some(Read::Done(Ok(()))))
+    };
+    assert!(!read(&app), "not read while closed");
+    app.e_stop.as_mut().unwrap().open = true;
+    shown(&mut app);
+    assert!(read(&app));
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// Hugh 200 on #3290: All Clear's Set Up… on a row not known opens Set
 /// Up for the held stand, though every other stand move is refused while
 /// it is held (#3293); the stand stays held until All Clear.
