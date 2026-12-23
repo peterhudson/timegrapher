@@ -2016,7 +2016,9 @@ its times by the breaks `session.json` lists, drop a pause that was lost
 sound, and write nothing into the take (core `power_reserve::Times`). Where
 its visits can't be placed the results are refused, in words:
 `session.json` can't be read, lists a break with no place or no length, or
-lists breaks under 0.5 s that come to more than the Settle. With no
+lists breaks under 0.5 s that come to more than the Settle. The Watches
+view lists such a take as Power Reserve, with dashes for its figures and no
+position, and its hover says why. With no
 `session.json`, which the app always writes, they are read as they stand.
 A run in one position with no `times` is read as it stands too: its first
 and last beat and its pauses may run on through lost sound, and none of its

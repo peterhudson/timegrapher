@@ -997,7 +997,7 @@ pub fn positions_means(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3]
 /// was measured, not blanks (#2007, #2010). One rule for its cells and
 /// their dimming (Vernon on #2021).
 fn dashed(t: &Take, test: Option<(TakeTest, [Option<f64>; 3])>) -> bool {
-    t.power_reserve.is_some()
+    t.is_power_reserve()
         || matches!(
             test,
             Some((TakeTest::Poise | TakeTest::Positions, [None, None, None]))
@@ -1084,7 +1084,7 @@ pub fn take_cells(
         .iter()
         .map(|p| Position::parse(p).map_or_else(|| p.clone(), |x| x.short_in(names)))
         .collect();
-    let position = if t.power_reserve.is_some() {
+    let position = if t.is_power_reserve() {
         "Power Reserve".to_string()
     } else if let Some((k, _)) = test {
         // The test's kind; its positions are in the row's hover.
@@ -1655,7 +1655,7 @@ pub(crate) const AT_STOP_LINE: &str = "The cards at Stop read only the last Aver
 /// listened to (#1979, #2073). Empty for a test's take, whose figures [`figures_hover`] says,
 /// or with nothing read.
 fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> String {
-    let Some(r) = reading.filter(|_| test.is_none() && t.power_reserve.is_none()) else {
+    let Some(r) = reading.filter(|_| test.is_none() && !t.is_power_reserve()) else {
         return String::new();
     };
     let figures: Vec<String> =
@@ -1710,13 +1710,17 @@ fn take_hover(
     if let Some(r) = cx.recording(dir) {
         return being_written_hover(r.station.as_deref());
     }
-    let reserve = t.power_reserve.is_some();
+    let reserve = t.is_power_reserve();
     let on_show = cx.on_bench(dir);
     // `count` comes only with a Positions Test's results, read already.
     let test = count
         .map(|_| TakeTest::Positions)
         .or_else(|| timegrapher_core::library::take_test(dir));
-    let mut figures = if t.by_position {
+    let unread = (reserve && t.power_reserve.is_none()).then_some(dir);
+    let why = unread.and_then(|d| timegrapher_core::power_reserve::read_in(d).err());
+    let mut figures = if let Some(why) = why {
+        format!("\n\n{why}")
+    } else if t.by_position {
         in_the_take("hour by hour, and by position,")
     } else {
         positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2)

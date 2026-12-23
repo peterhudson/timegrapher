@@ -2828,3 +2828,43 @@ fn a_take_keeps_the_stand_notes_its_entries_give() {
     assert!(read_take(&dir, 0).unwrap().stand_notes.is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A take whose Power Reserve results can't be read is listed as Power
+/// Reserve with no position and no figures, never as a take of the first
+/// position its session file names (Walter 299 on #3752): a turned run
+/// whose visits can't be placed, and a damaged file.
+#[test]
+fn a_run_that_cant_be_read_is_listed_with_no_position_or_figures() {
+    use crate::power_reserve::{cycle::Cycle, write, Ending, Heard, Results, FILE};
+    let dir = scratch("refused").join("2026-12-23 10.00 Power Reserve");
+    take(&dir, &[("a.flac", "DU")], 1, "2026-12-23T18:00:00Z");
+    let mut c = Cycle::start(&[Position::CH, Position::CB], 6.0, 20.0, 0.0).unwrap();
+    c.turned(26.0, 27.0);
+    let heard = Heard {
+        first_s: Some(0.0),
+        last_s: Some(90.0),
+        ..Heard::default()
+    };
+    let mut r = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    c.keep(&mut r);
+    write(&dir, &r).unwrap();
+    let mut about: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join(take::RECORD)).unwrap()).unwrap();
+    let mut lists = |gap: serde_json::Value| {
+        about["breaks"] = serde_json::json!([{ "frame": 10, "audio_s": 1.0, "gap_s": gap }]);
+        fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
+        read_take(&dir, 0).unwrap()
+    };
+    let t = lists(serde_json::json!(40.0));
+    assert!(t.power_reserve.is_some() && t.is_power_reserve(), "{t:?}");
+    let refused = lists(serde_json::Value::Null);
+    fs::write(dir.join(FILE), "{").unwrap();
+    for t in [refused, lists(serde_json::json!(40.0))] {
+        assert!(t.power_reserve.is_none() && t.is_power_reserve(), "{t:?}");
+        assert!(t.positions.is_empty() && t.at_end.is_some(), "{t:?}");
+        let facts = t.facts(None);
+        assert_eq!(facts[..2], ["Power Reserve", "Its results can't be read"]);
+        assert!(!facts.join(" ").contains("s/d"), "{facts:?}");
+    }
+    let _ = fs::remove_dir_all(dir.parent().unwrap());
+}
