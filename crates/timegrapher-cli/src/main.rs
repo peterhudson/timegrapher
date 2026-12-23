@@ -1980,12 +1980,11 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
             l["why"].as_str().unwrap_or("")
         ));
     }
-    let cycled = |r: &serde_json::Value| r["run"].is_object();
-    if t["readings"]
-        .as_array()
-        .is_some_and(|r| r.iter().any(cycled))
-    {
-        lines.push(format!("             {}", timegrapher_core::take::RUN_NOTE));
+    let of_a_run = (t["readings"].as_array().into_iter().flatten())
+        .filter(|r| r["run"].is_object())
+        .count();
+    if let Some(note) = timegrapher_core::take::run_note_over(of_a_run) {
+        lines.push(format!("             {note}"));
     }
     lines
 }
@@ -2698,7 +2697,8 @@ mod take_lines_tests {
 
     /// A position of a run the stand turned the watch in names the run: the
     /// stretch from its first visit to its last holds other positions. The
-    /// run's note follows, once (Max 102 on #3592).
+    /// run's note follows, once (Max 102 on #3592), and not for a run read
+    /// in one position (Vernon 415 on #3627).
     #[test]
     fn take_lines_of_a_cycled_run_name_the_run() {
         let read = |position: &str| {
@@ -2708,7 +2708,9 @@ mod take_lines_tests {
                 "measurement": { "watch_heard": false, "start_s": 5.0, "end_s": 79.0 }
             })
         };
+        let one = take_lines(&serde_json::json!({ "readings": [read("DU")] }));
         let lines = take_lines(&serde_json::json!({ "readings": [read("DU"), read("DD")] }));
+        assert_eq!(one[1..], lines[1..2]);
         assert_eq!(
             lines[1..],
             [
