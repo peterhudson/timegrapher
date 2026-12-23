@@ -1440,9 +1440,8 @@ impl TimegrapherApp {
         {
             return Some(format!("Reading {} to compare with…", r.name));
         }
-        // A cycle with no named position to turn to (Hugh 167 on #3114).
-        if self.ready_test() == Some(NewTake::PowerReserve) && self.reserve_positions_blocked() {
-            return Some(reserve_cycle::NO_NAMED_STOP.into());
+        if self.ready_test() == Some(NewTake::Positions) && self.next_has_typed() {
+            return Some(positions_test::TYPED_GONE.into());
         }
         if let Some(why) = self.not_known_start(self.ready_test()) {
             return Some(why);

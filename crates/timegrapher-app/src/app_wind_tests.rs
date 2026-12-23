@@ -914,15 +914,21 @@ fn full_over(positions: &[Position]) -> guided::FullWind {
     }
 }
 
+/// All ten, as the Positions Test's picker keeps them.
+fn ten() -> RunDownPositions {
+    use timegrapher_core::plan::picks;
+    picks::kept(&picks::ORDER)
+}
+
 /// The next Positions Test against full-wind results is their 24 hour
-/// half: the Positions menu shows, and the test runs, their list, not the
-/// menu's, and a half of a Ten test puts the card at 10 (Hugh 159 on
+/// half: the picker shows, and the test runs, their positions, not its
+/// own, and a half of a Ten test puts the card at 10 (Hugh 159 on
 /// #3091).
 #[test]
 fn a_24_hour_half_runs_its_full_wind_tests_list_not_the_menus() {
     // No watch, a Six test's results loaded, the menu left on Ten.
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.bench.test.positions_list = guided::List::Ten;
+    app.bench.test.test_positions = ten();
     app.bench.test.guided_earlier = Some(full_over(&guided::ORDER));
     app.bench.test.guided_earlier_file = true;
     assert_eq!(app.next_list(), (guided::List::Six, true));
@@ -932,7 +938,7 @@ fn a_24_hour_half_runs_its_full_wind_tests_list_not_the_menus() {
     // A Ten test's half, the menu on Six: ten stops, the card at 10.
     let (mut app, base) = save_failure_fixture("half-of-ten");
     let _tx = queued_capture(&mut app, &base);
-    app.bench.test.positions_list = guided::List::Six;
+    app.bench.test.test_positions = RunDownPositions::CycleSix;
     app.bench.test.ten_positions = false;
     app.start_guided(Some(full_over(&guided::TEN_ORDER)));
     let test = app.bench.test.guided.as_ref().expect("the test runs");
@@ -944,6 +950,47 @@ fn a_24_hour_half_runs_its_full_wind_tests_list_not_the_menus() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// The next test begins in the first of the positions picked, and a test
+/// running shows its own, whatever the picker holds by then (Walter 195).
+#[test]
+fn the_picker_shows_the_positions_of_the_test_running() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(app.next_first_stop(), "Dial Up");
+    let two = [Position::DialDown, Position::Up10h30];
+    app.bench.test.test_positions = timegrapher_core::plan::picks::kept(&two.map(|p| p.core()));
+    assert_eq!(app.next_first_stop(), "Dial Down");
+    assert_eq!(app.next_positions(), (two.to_vec(), false));
+    app.bench.test.guided = Some(guided::Test::of_positions(&app.test_positions()));
+    app.bench.test.test_positions = RunDownPositions::CycleSix;
+    assert_eq!(app.next_positions(), (two.to_vec(), false));
+    assert_eq!(app.next_list(), (guided::List::Picked, false));
+}
+
+/// The 24 hour half of a test made with typed angles, before #3705, can't
+/// be started: Start Test and New Test are greyed saying why. The same
+/// results with named positions alone start.
+#[test]
+fn the_half_of_a_typed_angles_test_is_greyed_saying_why() {
+    use timegrapher_core::stop::Stop;
+    let mut full = full_over(&[Position::DialUp]);
+    full.stops = vec![
+        Position::DialUp.core().into(),
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
+    ];
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.new_take(NewTake::Positions, false);
+    app.bench.test.guided_earlier = Some(full.clone());
+    assert!(app.next_has_typed());
+    assert_eq!(
+        app.start_test_why_not().as_deref(),
+        Some("This test has typed angles, which are no longer measured")
+    );
+    full.stops.pop();
+    app.bench.test.guided_earlier = Some(full);
+    assert!(!app.next_has_typed());
+    assert_eq!(app.start_test_why_not(), None);
+}
+
 /// With a watch, a full-wind Ten pick is the next test's list only in 24
 /// Hours After: back in Full Wind, with the pick still shown, the 6 | 10
 /// switch is live and shows the list the next test and a plan's Full
@@ -952,7 +999,7 @@ fn a_24_hour_half_runs_its_full_wind_tests_list_not_the_menus() {
 fn back_in_full_wind_the_switch_shows_the_list_the_next_test_runs() {
     let (mut app, base) = with_watch("list-follows-wind", "Seiko 5");
     assert!(app.open_watch().is_some());
-    app.bench.test.positions_list = guided::List::Six;
+    app.bench.test.test_positions = RunDownPositions::CycleSix;
     app.bench.test.guided_after = true;
     app.bench.test.guided_earlier = Some(full_over(&guided::TEN_ORDER));
     assert_eq!(app.next_list(), (guided::List::Ten, true));

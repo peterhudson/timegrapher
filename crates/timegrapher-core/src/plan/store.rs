@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{Plan, Run};
+use crate::session::Position;
 
 /// The plan store's schema name.
 pub(crate) const SCHEMA: &str = "timegrapher.plans/1";
@@ -73,6 +74,25 @@ impl PlanStore {
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
         store.check().map_err(|e| format!("{}: {e}", p.display()))?;
         Ok(store)
+    }
+
+    /// The store file `p` as the app opens it: a step kept before #3705
+    /// is given `list`, the positions the Positions Test holds, and
+    /// written so, once ([`Plan::fill_positions`]). Where it can't be
+    /// written the plans still open with them.
+    pub fn open_at(p: &Path, list: &[Position]) -> Result<PlanStore, String> {
+        let fill = |s: &mut PlanStore| {
+            (s.plans.iter_mut()).fold(false, |any, plan| plan.fill_positions(list) || any)
+        };
+        let mut s = PlanStore::load_from(p)?;
+        if !fill(&mut s) {
+            return Ok(s);
+        }
+        let written = PlanStore::update_at(p, |s| {
+            fill(s);
+            Ok(())
+        });
+        Ok(written.map_or(s, |(_, written)| written))
     }
 
     /// Change the store file `p` under its lock: read, changed by

@@ -244,6 +244,7 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
         figures: &full,
         hours: WindHours::measured(24.43),
         lifts: [Some(52.0); 2],
+        picked: &Position::ALL,
     };
     let text = positions(&head, &later, &[], Some(e), &order_of(&later), ',');
     assert!(
@@ -255,7 +256,7 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
         ),
         "{text}"
     );
-    let c = comparison(e, &later, Default::default(), ',').unwrap();
+    let c = comparison(e, (&later, &Position::ALL), Default::default(), ',').unwrap();
     assert!(text.ends_with(&format!("\n\n{c}")), "{text}");
     assert!(
         c.starts_with(
@@ -341,6 +342,7 @@ fn the_csv_names_positions_as_chosen() {
         figures: &full,
         hours: WindHours::measured(24.0),
         lifts: [Some(52.0); 2],
+        picked: &Position::ALL,
     };
     let head = Head {
         names: HourDown,

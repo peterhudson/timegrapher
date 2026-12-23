@@ -280,8 +280,7 @@ Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
 until the station's stand has finished turning to the position picked
-(#3629), and Start Plan before a first step in Current Position Only; a
-Stand menu is greyed too while a test, plan or turn has its stand. Each
+(#3629); a Stand menu is greyed too while a test, plan or turn has its stand. Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
@@ -1095,17 +1094,26 @@ step keeps its own Settle and Each Position and runs with them (core's
 `plan::Step`). A Cycle in one position shows neither: it is read in 5 min
 stretches after a 20 s settle (`plan::HELD_STRETCH_S`, #3706), which
 `Run::new` writes into the run's copy of the step, and a run made earlier
-keeps the times in its file. A plan kept before #3272 loads its Hold a Position steps as
+keeps the times in its file. A Cycle and a Full Wind Positions
+Test each keep their own positions, picked on the plan's card with the one
+picker (below, beside New Test; #3705), and never read the Positions
+Test's or the Power Reserve pane's; a 24 Hours After step runs those of
+the Full Wind step before it, its card saying "The positions of step 1". A
+plan kept before #3705, whose Full Wind steps and "Positions Test's list"
+Cycles followed the pane, is given the positions the pane holds the first
+time it is opened, and written back (`PlanStore::open_at`). A plan kept
+before #3272 loads its Hold a Position steps as
 a Cycle of that position and its Run Down steps as a Cycle until it stops,
 and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
 the station, a 24 Hours After step with nothing to pair with, a Cycle
-through My List with no named position, a Cycle until fallen with no step
+kept at Current Position Only before #3705 (core's `plan::needs_positions`,
+hover "Step 2 needs its positions: choose them in Settings, Test Plans"),
+a Cycle until fallen with no step
 sure to visit its position within 2 h of the wind (core's
 `plan::needs_reference`, hover "Needs a visit in DU within 2 h of the
-wind: …", or, at the current position, that it has to start by then:
-`plan::words::NEEDS_EARLY_START`), a
+wind: …"), a
 stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
 `plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
@@ -1188,7 +1196,29 @@ Up, where the test begins (with a stand on the station it goes on saying
 where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
+Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** picker, its button the count, picks the
+test's positions (#3705): a button for each usual set (**Dial Up/Down**,
+**4 Verticals**, **6 Positions**, **10 Positions**), then a tick box for
+each of the ten, in the Position Names chosen, and under them "In this
+order: …". The order is fixed (core's `plan::picks::ORDER`: the
+horizontals, then the uprights 45° apart in the Dynamic Poise's turn
+order), a tick takes effect at once, a click outside closes it, and the
+last one ticked is greyed ("At least one position stays picked"). It is
+kept in the settings (`test_positions`), greyed while a test runs and for
+a 24-hour half, which runs its full-wind test's positions. Every figure of
+the test is over the positions picked: the largest difference says how
+many ("Largest Difference over 2 stops"), and one that needs positions not
+picked has no row or line: Horizontal needs both dial positions, Vertical
+the four of the six, and vertical less horizontal, Im and Ie all six (Im
+and Ie in both tests; Norm 262 on #3705). A take of a test of positions
+picked, not the six or the ten, opens on its own table as the test kept
+it, as a 24-hour half does. Before #3705 a list of the user's own, My
+List, could hold tilt and rotation angles typed for a stand: such a take
+still opens and reports as it did, each typed stop a row and a lane of its
+own, never one of the named positions even on one's angles, in no
+horizontal or vertical figure, kept as `Wrist Out (tilt 30°, rotation
+90°)`; the 24-hour half of such a test can't be run ("This test has typed
+angles, which are no longer measured"). For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1736,7 +1766,7 @@ core's note under the test's table (in Info for the Dynamic Poise). The
 note is kept with the take, as `stand_note` on that position's entry in
 its `session.toml` and on its row in `positions-test.json` (#3053):
 opened again, the take shows it under This Take, under a saved 24 hour
-half's or My List's table, and in the Dynamic Poise's Info; a test set
+half's table or that of a test of positions picked, and in the Dynamic Poise's Info; a test set
 against it (24 Hours After, Compare With a file or a take) shows it under
 the Full Wind table; and saving the take's positions again keeps it on
 every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
@@ -1857,17 +1887,15 @@ which don't stand for the test.
 Every pane reads the take as any other.
 
 **Run-down in several positions** (#3062, pick 2A). With a stand on the
-station, the toolbar's "Runs in …" line becomes a **Positions** menu:
-"Current Position Only (DU)" (today's run, the default, naming the card's
-position), "Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List"
-(the six or ten its Positions menu picks, or My List's named positions: a My List with none greys it, hover "My List has no named position for the stand to turn the watch to: a run-down turns only to named positions", and kept so it greys Start Test and Start Plan; a mixed list's hover names the stops it leaves out), the positions last chosen, then **Choose Positions…**. Without a
-stand the line stays as above. The menu is kept in the settings (none for
-Current Position Only; a choice a build can't read is Current Position
-Only). Choose Positions… is a sheet: its first line, "The positions the
-stand turns the watch through as it runs down, in this order, round and
-round.", one row per position with ↑, ↓ and Remove, **Add a Position**
-(the ten), and **Use Positions** (greyed with none: "Add a position
-first") and Cancel. Core turns the choice into positions in one place
+station, the toolbar's "Runs in …" line becomes the Positions Test's
+**Positions** picker (#3705), with "Current Position Only (DU)" (today's
+run, the default, naming the card's position) above its sets. Its button
+names the set picked, up to four positions, or how many ("7 Positions").
+Without a stand the line stays as above. The pick is kept in the settings
+(none for Current Position Only; one a build can't read is Current
+Position Only); one kept before #3705 as the Positions Test's list opens
+as the positions that list held.
+Core turns the choice into positions in one place
 (`plan::RunDownPositions::positions`). With a cycle picked, Start Test
 has the stand turn the watch to the first position before the run
 begins: no beat counts until it is there, and the take notes that first

@@ -61,6 +61,8 @@ pub struct Earlier<'a> {
     /// The lift angles the two were read at, full wind first, as
     /// [`session::comparison`] takes them.
     pub lifts: [Option<f64>; 2],
+    /// The positions it was of, read or not.
+    pub picked: &'a [Position],
 }
 
 /// When a take began, as its folder's name records it (the app and
@@ -144,19 +146,21 @@ pub fn positions_listed(
     ]);
     out += &table(&rows, 2, 2);
     out.push('\n');
-    out += &facts(&[
-        (
+    let mut lines = Vec::new();
+    if pf.six {
+        lines.push((
             "Vertical less horizontal rate",
             unit(signed(ix.dvh_rate, base_digits::RATE), " s/d"),
-        ),
-        (
+        ));
+        lines.push((
             "Vertical less horizontal amplitude",
             unit(signed(ix.dvh_amplitude, base_digits::AMPLITUDE), "°"),
-        ),
-        ("Largest beat error", largest_beat_error(&ix, header.names)),
-    ]);
+        ));
+    }
+    lines.push(("Largest beat error", largest_beat_error(&ix, header.names)));
+    out += &facts(&lines);
     if let Some(e) = earlier {
-        out += &comparison(e, figures, &name);
+        out += &comparison(e, (figures, list), &name);
     }
     out += &notes(readings, &ix, &name);
     out
@@ -359,8 +363,14 @@ fn table(rows: &[Vec<String>], head: usize, summary: usize) -> String {
 /// ([`session::comparison`], as the app's pane reads it): each position's
 /// rate and amplitude at full wind and now, and the change, then Im and
 /// Ie. Positions read in only one of the two are left out.
-fn comparison(e: Earlier, later: &[SourcedFigures], name: &dyn Fn(Position) -> String) -> String {
-    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts) else {
+/// Im and Ie only where both were of the six.
+fn comparison(
+    e: Earlier,
+    (later, list): (&[SourcedFigures], &[Position]),
+    name: &dyn Fn(Position) -> String,
+) -> String {
+    let picked = [e.picked, list];
+    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts, picked) else {
         return String::new();
     };
     // The hours at the precision of their source, as the pane and the CSV
@@ -412,11 +422,13 @@ fn comparison(e: Earlier, later: &[SourcedFigures], name: &dyn Fn(Position) -> S
     }
     let mut out = format!("\nAgainst the Full-Wind Test, {now}\n\n");
     out += &table(&rows, 3, 0);
-    out.push('\n');
-    out += &facts(&[
-        (session::IM_NAME, unit(signed(c.im, r), " s/d")),
-        (session::IE_NAME, unit(plain(c.ie, r), " s/d")),
-    ]);
+    if c.six {
+        out.push('\n');
+        out += &facts(&[
+            (session::IM_NAME, unit(signed(c.im, r), " s/d")),
+            (session::IE_NAME, unit(plain(c.ie, r), " s/d")),
+        ]);
+    }
     if let Some(n) = c.amplitude_note(e.hours) {
         out += &wrap(&n, "");
     }

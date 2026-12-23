@@ -36,8 +36,11 @@ fn morning() -> Plan {
 /// `plans` kept there, each picked in turn, as New Plan picks one.
 fn app_with(name: &str, plans: &[Plan]) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.plans =
-        test_plan_pane::Plans::at(Some(scratch(name).join("plans.json")), app.plan_timings());
+    app.plans = test_plan_pane::Plans::at(
+        Some(scratch(name).join("plans.json")),
+        app.plan_timings(),
+        app.test_positions(),
+    );
     for p in plans {
         let kept = app.plans.change(&p.name, |s| s.save(p.clone(), None));
         assert!(kept.is_some(), "{:?}", app.plans.error);
@@ -126,7 +129,8 @@ fn a_plan_renamed_on_its_card_is_kept_and_another_of_its_name_is_refused() {
     assert_eq!(app.bench.test.plan.as_deref(), Some("Morning Check"));
     assert_eq!(app.plan_picked(), Some(&morning()));
     // Kept on disk: a fresh read finds it.
-    let again = test_plan_pane::Plans::at(Some(path.clone()), app.plan_timings());
+    let again =
+        test_plan_pane::Plans::at(Some(path.clone()), app.plan_timings(), app.test_positions());
     assert_eq!(again.list()[1], morning());
     // Another plan's name, case aside, is refused with core's words, under
     // the card renamed.
@@ -201,7 +205,11 @@ fn new_plan_duplicate_and_delete_keep_the_store_as_the_cards_show_it() {
     let mut p = morning();
     p.steps.swap(0, 1);
     app.card_asked("Morning Check", plan_cards::CardAsk::Changed(p.clone()));
-    let again = test_plan_pane::Plans::at(app.plans.path.clone(), app.plan_timings());
+    let again = test_plan_pane::Plans::at(
+        app.plans.path.clone(),
+        app.plan_timings(),
+        app.test_positions(),
+    );
     assert_eq!(again.list()[0], p);
 }
 
@@ -229,15 +237,13 @@ fn a_cards_rows_move_take_out_and_add_steps() {
     // A plan's only step has its × greyed: a plan keeps one (Vernon 357).
     assert!(plan_cards::row_can_go(2, 1));
     assert!(!plan_cards::row_can_go(1, 1));
-    // A Cycle through the Positions Test's list reads verticals only
-    // where the list has one (Vernon 357).
-    let through_list = Step::cycle(RunDownPositions::CycleList, plan::Until::Stops);
-    let flat = [CorePosition::CH, CorePosition::CB];
-    assert!(!plan_cards::verticals_of(&through_list, &flat));
-    assert!(plan_cards::verticals_of(
-        &through_list,
-        &[CorePosition::CH, CorePosition::H6]
-    ));
+    // A Cycle reads verticals only where its positions have one (Vernon
+    // 357).
+    let through = |ps: &[CorePosition]| Step::cycle(plan::picks::kept(ps), plan::Until::Stops);
+    let flat = through(&[CorePosition::CH, CorePosition::CB]);
+    assert!(!plan_cards::verticals_of(&flat));
+    let one_up = through(&[CorePosition::CH, CorePosition::H6]);
+    assert!(plan_cards::verticals_of(&one_up));
     assert_eq!(
         kinds(&steps),
         ["Dynamic Poise", "Positions Test", "Positions Test", "Cycle"]
@@ -260,9 +266,9 @@ fn a_cards_rows_move_take_out_and_add_steps() {
     assert_eq!(
         lines,
         [
-            "Full Wind",
+            "Full Wind: 6 Positions",
             "8 Stops",
-            "Current Position Only until it stops"
+            "Cycle DU DD CD CL CU CR until it stops"
         ]
     );
 }
@@ -276,7 +282,7 @@ fn before_the_start_the_pane_lists_the_steps_with_the_specs_words() {
         // No stand on this station: the line says so (#3530).
         words::NEEDS_STAND,
         "Positions Test",
-        "Full Wind",
+        "Full Wind: 6 Positions",
         "Dynamic Poise",
         "8 Stops",
         "Cycle",
@@ -294,28 +300,27 @@ fn before_the_start_the_pane_lists_the_steps_with_the_specs_words() {
 }
 
 /// The row of a 24 Hours After step counts the Positions Test before it
-/// at My List's own stops: with 23.9 h between, six stops (8 min) push it
+/// at its own positions: with 23.9 h between, six (8 min) push it
 /// past 24 h and one doesn't (Vernon 405 on #3469).
 #[test]
-fn a_24_h_steps_row_counts_my_lists_stops() {
-    use timegrapher_core::stop::Stop;
-    let plan = Plan {
-        name: "Nearly a Day".into(),
-        steps: vec![
-            Step::positions_test(Wind::FullWind),
-            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 23.9 }),
-            Step::positions_test(Wind::DayAfter),
-        ],
-    };
-    let mut app = app_with("my-list-stops", &[plan]);
-    app.bench.test.positions_list = guided::List::Mine;
-    for (stops, row) in [
+fn a_24_h_steps_row_counts_the_full_wind_steps_positions() {
+    let mut app = app_with("own-positions", &[]);
+    for (n, row) in [
         (6, "After step 2, 24 h or more after winding"),
         (1, "Due 24 h after winding"),
     ] {
-        app.my_list.stops = (CorePosition::ALL.into_iter().take(stops))
-            .map(Stop::Position)
-            .collect();
+        let mut full = Step::positions_test(Wind::FullWind);
+        full.set_positions(plan::picks::kept(&CorePosition::ALL[..n]));
+        let plan = Plan {
+            name: format!("Nearly a Day {n}"),
+            steps: vec![
+                full,
+                Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 23.9 }),
+                Step::positions_test(Wind::DayAfter),
+            ],
+        };
+        app.bench.test.plan = Some(plan.name.clone());
+        app.plans.change(&plan.name, |s| s.save(plan.clone(), None));
         find(&drawn(&mut app, 2560.0), row);
     }
 }
@@ -522,7 +527,8 @@ fn an_old_plans_steps_take_the_apps_settle_and_each_position() {
     .unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.set_positions_times(10.0, 30.0);
-    app.plans = test_plan_pane::Plans::at(Some(path.clone()), app.plan_timings());
+    app.plans =
+        test_plan_pane::Plans::at(Some(path.clone()), app.plan_timings(), app.test_positions());
     let timings = |app: &TimegrapherApp| -> Vec<(f64, f64)> {
         app.plan_picked()
             .unwrap()
@@ -668,8 +674,8 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
                 "{w}: Settle not on its Until's line: {settle:?} {until:?}"
             );
         }
-        // A Cycle's positions don't say Cycle again.
-        find(&texts, "DU DD CD CL CU CR");
+        // A Cycle and a Full Wind test each show their own positions' set.
+        assert_eq!(lines(&["6 Positions"]).len(), 2, "{w}: {texts:?}");
         // Every text inside the window.
         for (t, r) in &texts {
             assert!(r.right() <= w + 0.5, "{w}: {t} at {r:?}");
@@ -813,4 +819,62 @@ fn plan_cards_fill_upwards_beside_a_tall_one() {
     let x = new_plan.center().x;
     assert!(x > b.left() && x < c.left(), "{new_plan:?}");
     assert!(new_plan.top() > d.bottom(), "{new_plan:?}");
+}
+
+/// A click on the last text drawn `words` in Settings › Test Plans.
+fn click_words(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) {
+    let texts = plans_shown(app, ctx, vec![]);
+    let (_, r) = (texts.iter().rev().find(|(t, _)| t == words))
+        .unwrap_or_else(|| panic!("{words:?} in {texts:?}"));
+    let at = r.center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+        plans_shown(app, ctx, vec![e]);
+    }
+    plans_shown(app, ctx, vec![]);
+}
+
+/// Peter's run, set by clicks alone: a Cycle through Dial Down and 4:30
+/// Down for 36 h, kept in the plan's file as each click is made. Down to
+/// one position its Settle and Each Position go from the card (#3706), and
+/// back at two they are as they were (#3705).
+#[test]
+fn a_cycle_of_dial_down_and_4_30_is_set_by_clicks() {
+    let ctx = themed();
+    let until = plan::Until::ForH { h: 36.0 };
+    let plan = Plan {
+        name: "Two Down".into(),
+        steps: vec![Step::cycle(RunDownPositions::CycleSix, until).timed(25.0, 90.0)],
+    };
+    let mut app = app_with("two-down", &[plan]);
+    app.position_names = position::Names::HourDown;
+    plans_shown(&mut app, &ctx, vec![]);
+    let kept = |app: &TimegrapherApp| {
+        let path = app.plans.path.clone().unwrap();
+        plan::store::PlanStore::open_at(&path, &[]).unwrap().plans[0].steps[0].clone()
+    };
+    let step = |ps: &[&str]| {
+        let ps = match ps {
+            [p] => RunDownPositions::One(p.to_string()),
+            ps => RunDownPositions::Chosen(ps.iter().map(|p| p.to_string()).collect()),
+        };
+        Step::cycle(ps, until).timed(25.0, 90.0)
+    };
+    click_words(&mut app, &ctx, "6 Positions");
+    click_words(&mut app, &ctx, "Dial Up/Down");
+    click_words(&mut app, &ctx, "Dial Up");
+    assert_eq!(kept(&app), step(&["CB"]));
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    assert!(!texts.iter().any(|(t, _)| t == "Settle"), "{texts:?}");
+    click_words(&mut app, &ctx, "4:30 Down");
+    assert_eq!(kept(&app), step(&["CB", "10H30"]));
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    find(&texts, "Settle");
+    find(&texts, "Dial Down, 4:30 Down");
+    find(&texts, "In this order: Dial Down, 4:30 Down");
 }

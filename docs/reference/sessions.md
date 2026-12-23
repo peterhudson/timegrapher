@@ -371,7 +371,7 @@ start_s = 600
 | 3H | CU | PU | crown up |
 | 12H | CR | PR | crown right |
 
-Angles typed for a stand (a My List stop in the app) are written by
+Angles typed for a stand (in takes the app made before #3705) are written by
 their name with the tilt and rotation, `position = "Wrist Out (tilt 30°,
 rotation 90°)"`, and a reading's `position` in the JSON is that text.
 Each is a row of its own, never taken for a named position even on one's

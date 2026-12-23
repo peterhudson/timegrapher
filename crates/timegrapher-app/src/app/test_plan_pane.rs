@@ -10,6 +10,7 @@
 use super::*;
 use std::path::PathBuf;
 use timegrapher_core::plan::{self, run_down, store::PlanStore, words, Plan};
+use timegrapher_core::session::Position as CorePosition;
 
 /// The window width under which a step's state moves under its settings
 /// line, rather than at the row's right (the spec: at 2560 and 1000 it
@@ -49,6 +50,9 @@ pub(super) struct Plans {
     /// The app's Settle and Each Position, which a step kept before
     /// #3272 runs with ([`Plan::fill_timings`]).
     timings: (f64, f64),
+    /// The positions the Positions Test held as the app opened: what a
+    /// step kept before #3705 is given ([`PlanStore::open_at`]).
+    test_positions: Vec<CorePosition>,
 }
 
 impl Default for Plans {
@@ -62,17 +66,24 @@ impl Default for Plans {
                 timegrapher_core::take::SETTLE_S,
                 timegrapher_core::plan::EACH_POSITION_S,
             ),
+            test_positions: Vec::new(),
         }
     }
 }
 
 impl Plans {
     /// The plans at `path`, read now, a step kept before #3272 taking
-    /// the app's Settle and Each Position, `timings`.
-    pub(super) fn at(path: Option<PathBuf>, timings: (f64, f64)) -> Plans {
+    /// the app's Settle and Each Position, `timings`, and one kept before
+    /// #3705 the Positions Test's, `test_positions`.
+    pub(super) fn at(
+        path: Option<PathBuf>,
+        timings: (f64, f64),
+        test_positions: Vec<CorePosition>,
+    ) -> Plans {
         let mut p = Plans {
             path,
             timings,
+            test_positions,
             ..Plans::default()
         };
         p.read();
@@ -81,8 +92,10 @@ impl Plans {
 
     /// Read the plans again from where they are kept.
     pub(super) fn read(&mut self) {
-        let read =
-            (self.path.as_deref()).map_or_else(|| Ok(PlanStore::default()), PlanStore::load_from);
+        let read = (self.path.as_deref()).map_or_else(
+            || Ok(PlanStore::default()),
+            |p| PlanStore::open_at(p, &self.test_positions),
+        );
         self.keep(read);
     }
 
@@ -287,12 +300,11 @@ impl TimegrapherApp {
                     }
                 }
                 ui.add_space(8.0);
-                let list_n = self.positions_list_n();
                 let rows: Vec<StepRow> = (0..p.steps.len())
                     .map(|i| StepRow {
                         name: words::step_name(&p.steps[i]).to_string(),
                         settings: words::settings_line(&p.steps[i], names),
-                        state: plan::row_before_start(p, i, list_n).map(words::row_state),
+                        state: plan::row_before_start(p, i).map(words::row_state),
                         mark: None,
                         progress: None,
                         left_out: Vec::new(),
@@ -345,10 +357,9 @@ impl TimegrapherApp {
         let r = self.bench.test.plan_run.as_ref()?;
         let names = self.position_names;
         let steps = &r.run.plan.steps;
-        let list_n = self.positions_list_n();
         let rows = (0..steps.len())
             .map(|i| {
-                let state = plan::row_state(&r.run, i, now, list_n).map(|s| match s {
+                let state = plan::row_state(&r.run, i, now).map(|s| match s {
                     // A test's length is the app's: its positions, settled
                     // and measured.
                     plan::RowState::Now {

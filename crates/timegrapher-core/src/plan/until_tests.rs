@@ -164,7 +164,7 @@ fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
     // A skipped step reads as such, and the plan goes on past it.
     run.skip(1, &utc(30.0), 149.9).unwrap();
     assert_eq!(
-        row_state(&run, 1, now, 6),
+        row_state(&run, 1, now),
         Some(RowState::Skipped { mean_deg: 149.9 })
     );
     assert_eq!(
@@ -322,13 +322,13 @@ fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
     run.end_stopped(1, &utc(41.2 + STOP_H), &utc(41.2), None)
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &[]), Next::Done);
-    let state = row_state(&run, 1, T0 + 42.0 * H, 6).unwrap();
+    let state = row_state(&run, 1, T0 + 42.0 * H).unwrap();
     assert_eq!(
         words::row_state_utc(state),
         "Stopped at 41.2 h, before the verticals averaged 190°"
     );
     assert_eq!(
-        row_state(&run, 2, T0 + 42.0 * H, 6),
+        row_state(&run, 2, T0 + 42.0 * H),
         Some(RowState::NeverStarts)
     );
 }
@@ -386,39 +386,34 @@ fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
 
 #[test]
 fn needs_reference_names_a_position_no_step_visits_within_2_h() {
-    let list = [p("DU"), p("CL"), p("CR")];
     let fallen = cycle(&["DU", "CU"], Until::FallenBy { deg: 70.0 });
     let plan = |steps: Vec<Step>| Plan {
         name: "x".into(),
         steps,
     };
     // A first Cycle visits its own positions at once.
-    assert_eq!(
-        needs_reference(&plan(vec![fallen.clone()]), 0, &list, list.len()),
-        None
-    );
+    assert_eq!(needs_reference(&plan(vec![fallen.clone()]), 0), None);
     // After 30 h on CL, neither DU nor CU is visited in time.
     let late = plan(vec![
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&late, 1, &list, list.len()), Some(p("DU")));
-    // A Positions Test at full wind covers DU, not CU.
+    assert_eq!(needs_reference(&late, 1), Some(p("DU")));
+    // A Positions Test at full wind covers its own DU, not CU (#3705).
+    let mut full = Step::positions_test(Wind::FullWind);
+    full.set_positions(picks::kept(&[p("DU"), p("CL"), p("CR")]));
     let test = plan(vec![
-        Step::positions_test(Wind::FullWind),
+        full,
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&test, 2, &list, list.len()), Some(p("CU")));
+    assert_eq!(needs_reference(&test, 2), Some(p("CU")));
     // A step of no known length before it: nothing is sure.
     let unknown = plan(vec![
         cycle(&["CL"], Until::Steady),
         cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
     ]);
-    assert_eq!(
-        needs_reference(&unknown, 1, &list, list.len()),
-        Some(p("DU"))
-    );
+    assert_eq!(needs_reference(&unknown, 1), Some(p("DU")));
     // A Dynamic Poise step is timed as its eight stops: at 920 s each
     // they end at 7,360 s, past the 2 h, so DU is not visited in time
     // (timed as four, 3,680 s, it would be).
@@ -429,10 +424,7 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         },
         fallen.clone(),
     ]);
-    assert_eq!(
-        needs_reference(&poise_first, 1, &list, list.len()),
-        Some(p("DU"))
-    );
+    assert_eq!(needs_reference(&poise_first, 1), Some(p("DU")));
     let short_poise = plan(vec![
         Step::DynamicPoise {
             settle_s: Some(20.0),
@@ -440,78 +432,67 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         },
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&short_poise, 1, &list, list.len()), None);
+    assert_eq!(needs_reference(&short_poise, 1), None);
     assert_eq!(
         words::needs_reference(p("DU"), PositionNames::Crown),
         "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU."
     );
 }
 
-/// A Positions Test before the step is timed by all its stops, My List's
-/// unnamed ones too, as the row's hours are (Vernon 405 on #3469): at
-/// 1,320 s a stop, one named stop alone ends in time for a visit in CU,
-/// six end at 7,920 s, past the 2 h.
+/// A Positions Test before the step is timed by its own positions, as the
+/// row's hours are (Vernon 405 on #3469, #3705): at 1,320 s a position,
+/// one alone ends in time for a visit in CU, six end at 7,920 s, past the
+/// 2 h.
 #[test]
-fn a_reference_counts_a_tests_unnamed_stops() {
-    let list = [p("DU")];
-    let plan = Plan {
-        name: "x".into(),
-        steps: vec![
-            Step::positions_test(Wind::FullWind).timed(20.0, 1300.0),
-            cycle(&["CU"], Until::FallenBy { deg: 70.0 }),
-        ],
-    };
-    assert_eq!(needs_reference(&plan, 1, &list, 1), None);
-    assert_eq!(needs_reference(&plan, 1, &list, 6), Some(p("CU")));
-}
-
-/// A Cycle at the current position as the first step reads its fall
-/// against its own first visits, so the plan can start; after a step that
-/// leaves no visit there in time it can't, as the position held then
-/// isn't known (#3423).
-#[test]
-fn a_first_cycle_at_the_current_position_is_its_own_reference() {
-    let here = |until: Until| Step::cycle(RunDownPositions::Current, until);
-    let plan = |steps: Vec<Step>| Plan {
-        name: "x".into(),
-        steps,
-    };
-    let fallen = here(Until::FallenBy { deg: 70.0 });
-    assert_eq!(
-        needs_reference(&plan(vec![fallen.clone()]), 0, &[], 0),
-        None
-    );
-    let late = plan(vec![here(Until::ForH { h: 30.0 }), fallen]);
-    assert!(needs_reference(&late, 1, &[], 0).is_some());
-}
-
-/// A Cycle at the current position that starts too late to read its fall
-/// names no position, as the one held then isn't known; one at a position
-/// of its own names it (#3476).
-#[test]
-fn a_late_fall_at_the_current_position_names_no_position() {
-    let line = |last: Step| {
-        let steps = vec![cycle(&["CL"], Until::ForH { h: 30.0 }), last];
-        let plan = Plan {
+fn a_reference_counts_a_tests_own_positions() {
+    let plan = |test: &[Position]| {
+        let mut full = Step::positions_test(Wind::FullWind).timed(20.0, 1300.0);
+        full.set_positions(picks::kept(test));
+        Plan {
             name: "x".into(),
-            steps,
-        };
-        words::reference_line(&plan, 1, &[], 0, PositionNames::Crown)
+            steps: vec![full, cycle(&["CU"], Until::FallenBy { deg: 70.0 })],
+        }
     };
-    let fallen = Until::FallenBy { deg: 70.0 };
+    let of = |test: &[Position]| needs_reference(&plan(test), 1);
+    assert_eq!(of(&[p("DU")]), None);
+    let five = [p("DU"), p("DD"), p("CD"), p("CL"), p("CR"), p("7H30")];
+    assert_eq!(of(&five), Some(p("CU")));
+}
+
+/// A step kept at Current Position Only has no position of its own: the
+/// plan can't start until one is picked, and nothing else is said of it.
+/// A run made so keeps its words (#3705).
+#[test]
+fn a_step_kept_at_the_current_position_needs_its_positions() {
+    let fallen = Step::cycle(RunDownPositions::Current, Until::FallenBy { deg: 70.0 });
+    let mut plan = Plan {
+        name: "x".into(),
+        steps: vec![cycle(&["CL"], Until::ForH { h: 30.0 }), fallen],
+    };
+    assert_eq!(needs_positions(&plan), Some(1));
     assert_eq!(
-        line(Step::cycle(RunDownPositions::Current, fallen)).as_deref(),
-        Some(
-            "A Cycle at Current Position Only has to start within 2 h of the wind to read its \
-             fall: move it up, or pick its position."
-        )
+        words::needs_positions_hover(1),
+        "Step 2 needs its positions: choose them in Settings, Test Plans"
     );
+    assert_eq!(row_before_start(&plan, 1), Some(RowState::NeedsPositions));
     assert_eq!(
-        line(cycle(&["DU"], fallen)),
+        words::row_state(RowState::NeedsPositions),
+        "Needs its positions: choose them in Settings, Test Plans"
+    );
+    assert_eq!(words::reference_line(&plan, 1, PositionNames::Crown), None);
+    assert_eq!(
+        words::settings_line(&plan.steps[1], PositionNames::Crown),
+        "Current Position Only until it has fallen 70\u{b0}"
+    );
+    plan.steps[1].set_positions(picks::kept(&[p("DU")]));
+    assert_eq!(needs_positions(&plan), None);
+    assert_eq!(
+        words::reference_line(&plan, 1, PositionNames::Crown),
         Some(words::needs_reference(p("DU"), PositionNames::Crown))
     );
     // Picking the position the step before it was in is one way out.
-    assert_eq!(line(cycle(&["CL"], fallen)), None);
+    plan.steps[1].set_positions(picks::kept(&[p("CL")]));
+    assert_eq!(words::reference_line(&plan, 1, PositionNames::Crown), None);
 }
 
 /// The timings of `positions`' step in a new run, by its file, of a step
@@ -651,7 +632,12 @@ fn old_hold_and_run_down_steps_load_as_cycles() {
     assert_eq!(
         plan.steps,
         [
-            Step::positions_test(Wind::FullWind),
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+                positions: None,
+                settle_s: None,
+                each_s: None,
+            },
             cycle(&["CL"], Until::ForH { h: 2.0 }),
             cycle(&["DU"], Until::HoursAfterWind { h: 24.0 }),
             Step::cycle(RunDownPositions::CycleSix, Until::Stops),
@@ -702,6 +688,7 @@ fn a_cycle_keeps_its_until_its_note_and_its_timings_in_this_form() {
     assert!(bad(cycle(&["CL"], Until::FallenBy { deg: f64::NAN })));
     assert!(bad(Step::PositionsTest {
         wind: Wind::FullWind,
+        positions: None,
         settle_s: Some(20.0),
         each_s: Some(0.0)
     }));
@@ -812,7 +799,7 @@ fn a_fall_with_no_reference_runs_until_the_watch_stops() {
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &late), Next::Done);
     assert_eq!(
-        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H, 6).unwrap()),
+        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H).unwrap()),
         "Stopped at 41.2 h, before it had fallen 40°"
     );
 }
@@ -826,8 +813,7 @@ fn norm_244_a_one_position_fall_takes_the_full_wind_tests_one_visit() {
         cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
     ];
     let run = run_at(steps, 2, 4.2, &["DU"]);
-    let list = [p("DU"), p("CL"), p("CR")];
-    assert_eq!(needs_reference(&run.plan, 2, &list, list.len()), None);
+    assert_eq!(needs_reference(&run.plan, 2), None);
     let full = visits(0, &[("DU", 300.0), ("CL", 270.0), ("CR", 265.0)], 0.1);
     let now = |amp: f64| -> Vec<Read> {
         full.iter()
@@ -1065,8 +1051,7 @@ fn the_editor_and_the_fall_time_a_reference_by_the_visits_start() {
         cycle(&["DU", "CL"], Until::FallenBy { deg: 70.0 }),
     ];
     let run = run_at(steps, 1, 2.0, &["DU", "CL"]);
-    let list = [p("DU"), p("CL"), p("CR")];
-    assert_eq!(needs_reference(&run.plan, 1, &list, list.len()), None);
+    assert_eq!(needs_reference(&run.plan, 1), None);
     let settled = |r: Read| Read {
         from_unix: r.visit_unix + 20.0,
         ..r
@@ -1147,30 +1132,6 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
     assert_eq!(words::until_after(now), Some("from full wind"));
     assert_eq!(now.with_value(65.0), Until::FallenBy { deg: 65.0 });
     assert_eq!(now.value_range(), Some(1.0..=360.0));
-    let names = PositionNames::Crown;
-    assert_eq!(
-        words::cycle_positions(&RunDownPositions::CycleSix, names),
-        "DU DD CD CL CU CR"
-    );
-    assert_eq!(
-        words::cycle_positions(&RunDownPositions::CycleList, names),
-        "The Positions Test's List"
-    );
-    assert_eq!(
-        words::cycle_positions(&RunDownPositions::Current, names),
-        "Current Position Only"
-    );
-    assert_eq!(
-        words::cycle_positions(&RunDownPositions::One("CL".into()), names),
-        "CL"
-    );
-    assert_eq!(
-        words::cycle_positions(
-            &RunDownPositions::Chosen(vec!["DU".into(), "CU".into()]),
-            names
-        ),
-        "DU CU"
-    );
     assert_eq!(
         Until::HoursAfterWind { h: 24.0 }.value_range(),
         Some(0.1..=1000.0)
@@ -1194,7 +1155,7 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
         Step::dynamic_poise(),
         Step::positions_test(Wind::DayAfter),
     ]);
-    let line = |i| words::holds_line(&after, i, 6);
+    let line = |i| words::holds_line(&after, i);
     assert_eq!((line(0), line(1)), (None, None));
     for i in [2, 3] {
         assert_eq!(

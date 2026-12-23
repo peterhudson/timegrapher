@@ -11,8 +11,9 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
-use timegrapher_core::plan::RunDownPositions;
+use timegrapher_core::plan::{picks, RunDownPositions};
 use timegrapher_core::stand::pairing::StandId;
+use timegrapher_core::stop::Stop;
 
 /// Where the settings sit in eframe's storage.
 const KEY: &str = "timegrapher-settings";
@@ -82,16 +83,17 @@ pub struct Settings {
     /// settings.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "kept")]
     pub reserve_positions: Option<RunDownPositions>,
-    /// The Positions Test's Positions menu: which stops it measures,
-    /// "six" or "ten" (#3062). Six where an older app kept none, or a
-    /// later one kept a list this build can't read.
-    #[serde(deserialize_with = "kept_list")]
-    pub positions_list: crate::guided::List,
-    /// My List's stops, in order (#3062, step A1c): named positions and
-    /// typed angles, as core stores a `Stop`. Kept as written: a list
-    /// this build can't read (a later build's stop) is written back as it
-    /// was until a list is saved here (Felix 49), and never stops the
-    /// other settings being read. Empty where an older app kept none.
+    /// The Positions Test's positions (#3705): none for the six, in
+    /// settings kept before, which say them in `positions_list` and
+    /// `my_list`, or where this build can't read them.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "kept")]
+    pub test_positions: Option<RunDownPositions>,
+    /// The Positions Test's menu before #3705, "six", "ten" or "my_list",
+    /// and My List's stops: read once ([`Settings::positions_picked`]),
+    /// never written.
+    #[serde(skip_serializing)]
+    pub positions_list: serde_json::Value,
+    #[serde(skip_serializing)]
     pub my_list: serde_json::Value,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
@@ -356,10 +358,35 @@ fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSetti
     Ok(read.filter(|p| p.panes.is_some() || !tree_kept))
 }
 
-/// The kept Positions menu, Six where this build can't read it (a later
-/// build's list), so the other settings stay (Felix 45).
-fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::List, D::Error> {
-    Ok(kept(d)?.unwrap_or_default())
+impl Settings {
+    /// The positions the Positions Test's picker opens with: as kept, or
+    /// those its menu held before #3705, My List's typed angles left out;
+    /// the six where that leaves none.
+    pub fn positions_picked(&self) -> RunDownPositions {
+        let kept = (self.test_positions.clone()).filter(|p| !p.picked().is_empty());
+        kept.unwrap_or_else(|| {
+            let stops = || {
+                let kept: Vec<Stop> = serde_json::from_value(self.my_list.clone()).ok()?;
+                Some(kept.iter().filter_map(Stop::position).collect())
+            };
+            picks::kept(&match self.positions_list.as_str() {
+                Some("ten") => picks::ORDER.to_vec(),
+                Some("my_list") => stops().unwrap_or_default(),
+                _ => Vec::new(),
+            })
+        })
+    }
+
+    /// The Power Reserve pane's Positions as it opens with them: the
+    /// Positions Test's list, kept before #3705, is the positions `test`
+    /// it holds.
+    pub fn reserve_picked(&self, test: &RunDownPositions) -> RunDownPositions {
+        match &self.reserve_positions {
+            None => RunDownPositions::Current,
+            Some(RunDownPositions::CycleList) => test.clone(),
+            Some(p) => p.clone(),
+        }
+    }
 }
 
 /// A station's kept stand, `None` where this build can't read it.
@@ -442,8 +469,9 @@ impl Default for Settings {
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
             reserve_positions: None,
-            positions_list: crate::guided::List::Six,
-            my_list: serde_json::Value::Array(Vec::new()),
+            test_positions: None,
+            positions_list: serde_json::Value::Null,
+            my_list: serde_json::Value::Null,
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
             short_added: Vec::new(),

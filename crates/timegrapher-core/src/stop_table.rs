@@ -56,6 +56,9 @@ pub struct PositionsFigures {
     /// How many stops gave a rate, and an amplitude: those its mean is
     /// over, where it has one (#2922).
     pub over: [usize; 2],
+    /// All six positions are in the list, so vertical less horizontal has
+    /// what it is of; else no row or line names it ([`holds_the_six`]).
+    pub six: bool,
 }
 
 impl PositionsFigures {
@@ -68,6 +71,7 @@ impl PositionsFigures {
             largest_label: LARGEST_DIFFERENCE.into(),
             counts: None,
             over,
+            six: true,
         }
     }
 }
@@ -79,6 +83,7 @@ pub fn positions_figures(
     list: &[Position],
 ) -> PositionsFigures {
     let mut ix = crate::session::sourced_indices_over(None, figures, order);
+    let six = holds_the_six(list);
     let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
     if is_the_six(&list) {
         return PositionsFigures::of(ix);
@@ -101,6 +106,7 @@ pub fn positions_figures(
         largest_label: largest_difference_label(&list, &lf),
         counts: lf.counts_hover(),
         over: [lf.rate.stops, lf.amplitude.stops],
+        six,
     }
 }
 
@@ -135,6 +141,14 @@ pub struct GroupFigures {
 /// six as `session` gives them ([`crate::session::sourced_indices`]).
 pub fn is_the_six(list: &[Stop]) -> bool {
     list.len() == Position::ALL.len() && Position::ALL.iter().all(|p| list.iter().any(|s| s == p))
+}
+
+/// Whether a test of `list` was of all six positions, read or not, others
+/// with them or not: what a figure over the six is given for (vertical
+/// less horizontal, Im and Ie), and left out for any other list (Norm 262
+/// on #3705).
+pub fn holds_the_six(list: &[Position]) -> bool {
+    Position::ALL.iter().all(|p| list.contains(p))
 }
 
 /// One read stop's figures: the named position the stop is (none for

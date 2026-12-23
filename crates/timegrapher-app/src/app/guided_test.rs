@@ -22,9 +22,6 @@ pub(super) struct GuidedTest {
     /// Why the stand stopped turning the run's watch, in a sentence, until
     /// the next run.
     pub(super) reserve_fault: Option<String>,
-    /// The Choose Positions sheet, while it is open: the positions in
-    /// their order.
-    pub(super) reserve_choose: Option<Vec<timegrapher_core::session::Position>>,
     /// When the running test last read the beats, audio seconds.
     pub(super) reserve_read_s: f64,
     /// When the running Power Reserve Test's hours were last measured,
@@ -91,9 +88,9 @@ pub(super) struct GuidedTest {
     /// settling is the Settle the session keeps (`Session::settle_len`),
     /// the one record the strip and every test read.
     pub(super) guided_measure_s: f64,
-    /// The Positions Test's Positions menu: the stops the next test
-    /// measures (#3062, step A1b), kept in the settings.
-    pub(super) positions_list: guided::List,
+    /// The Positions Test's picker: the positions the next test measures
+    /// (#3705), kept in the settings. A plan's step has its own.
+    pub(super) test_positions: RunDownPositions,
     /// The guided test to begin once the ask before listening is
     /// answered, and for the Positions Test whether just after winding
     /// (`None`) or the 24 hour half.
@@ -147,7 +144,6 @@ impl Default for GuidedTest {
             reserve_plan_positions: None,
             reserve_stand: None,
             reserve_fault: None,
-            reserve_choose: None,
             reserve_read_s: 0.0,
             reserve_hours_s: f64::NEG_INFINITY,
             complication_saved: None,
@@ -171,7 +167,7 @@ impl Default for GuidedTest {
             ten_positions: false,
             cursor: None,
             guided_measure_s: guided::MEASURE_S,
-            positions_list: guided::List::Six,
+            test_positions: RunDownPositions::CycleSix,
             guided_after_ask: None,
             poise_trial: Default::default(),
             poise_compare: Default::default(),

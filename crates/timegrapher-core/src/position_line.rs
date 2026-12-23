@@ -1128,7 +1128,7 @@ mod tests {
         assert_eq!(bare["figure_pm"], "+4.0");
     }
 
-    /// A test holding typed angles (a My List of DU, Wrist Out and Flat
+    /// A test holding typed angles (a list of DU, Wrist Out and Flat
     /// Typed on dial up's angles, #3062 step A1d2) draws a lane for each
     /// stop the table has: DU in Horizontal, then each typed stop in a
     /// Typed group of its own, in the order read, by its name and its
@@ -1188,7 +1188,7 @@ mod tests {
     /// A test of a list other than the six draws its table's Average,
     /// over every stop of the list read, and no Vertical or Horizontal
     /// line unless all their positions are in the list (Norm 203 on
-    /// #3150): a My List of DU, 3 Down and 1:30 Down (Hour Down; 7H30),
+    /// #3150): a pick of DU, 3 Down and 1:30 Down (Hour Down; 7H30),
     /// and one of DU, 3 Down and 6 Down (two of the four verticals).
     #[test]
     fn a_list_draws_its_tables_average() {

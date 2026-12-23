@@ -2710,46 +2710,19 @@ fn the_reserve_positions_are_kept_in_the_settings() {
     );
 }
 
-/// Choose Positions… opens on the positions the menu has, none for
-/// Current Position Only; Use Positions takes them in their order, and
-/// with none keeps the sheet open, the menu as it was. The cycle runs
-/// through the chosen ones; the Positions Test's list is its six.
+/// The run goes through the positions picked, in the order kept: the card's
+/// alone for Current Position Only.
 #[test]
-fn choose_positions_gives_the_cycle_its_positions_in_order() {
-    use timegrapher_core::plan::RunDownPositions;
+fn the_reserve_positions_give_the_run_its_positions_in_order() {
+    use timegrapher_core::plan::picks;
     use timegrapher_core::session::Position as Core;
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.position = Position::CrownLeft;
-    app.open_choose_positions();
-    assert_eq!(app.bench.test.reserve_choose, Some(Vec::new()));
-    app.use_chosen_positions();
-    assert!(app.bench.test.reserve_choose.is_some(), "none: still open");
-    assert_eq!(app.bench.test.reserve_positions, RunDownPositions::Current);
-    // The six in their order are the six's own item (Hugh 167).
-    app.bench.test.reserve_choose = Some(Core::ALL.to_vec());
-    app.use_chosen_positions();
-    assert_eq!(app.bench.test.reserve_positions, RunDownPositions::CycleSix);
-    app.bench.test.reserve_choose = Some(vec![Core::H3, Core::CH, Core::H3]);
-    app.use_chosen_positions();
-    assert!(app.bench.test.reserve_choose.is_none());
-    let p = app.bench.test.reserve_positions.clone();
-    assert_eq!(
-        app.reserve_cycle_positions(&p),
-        [Core::H3, Core::CH, Core::H3]
-    );
-    app.open_choose_positions();
-    assert_eq!(
-        app.bench.test.reserve_choose,
-        Some(vec![Core::H3, Core::CH, Core::H3])
-    );
-    assert_eq!(
-        app.reserve_cycle_positions(&RunDownPositions::Current),
-        [Core::H6]
-    );
-    assert_eq!(
-        app.reserve_cycle_positions(&RunDownPositions::CycleList),
-        guided::ORDER.map(|p| p.core())
-    );
+    let of = |p| app.reserve_cycle_positions(&p);
+    assert_eq!(of(RunDownPositions::Current), [Core::H6]);
+    assert_eq!(of(RunDownPositions::CycleSix), Core::ALL);
+    let own = [Core::H3, Core::CH, Core::H3];
+    assert_eq!(of(picks::kept(&own)), own);
 }
 
 /// A cycled run's take opened: its pane shows the run in the first
@@ -2779,29 +2752,42 @@ fn an_opened_cycled_run_begins_in_its_first_visits_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Cycle the Positions Test's List turns through the list its Positions
-/// menu picks: the ten once it is set to ten (A1b, #3091).
+/// A Power Reserve Test kept before #3705 at the Positions Test's list
+/// opens with the positions that list held: the six, the ten, or My List's
+/// named ones in its order. The Positions Test opens with them too; both
+/// are written as their own from then on.
 #[test]
-fn cycling_the_positions_tests_list_follows_its_menu() {
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let six = app.reserve_cycle_positions(&RunDownPositions::CycleList);
-    assert_eq!(six.len(), 6);
-    app.bench.test.positions_list = crate::guided::List::Ten;
-    let ten = app.reserve_cycle_positions(&RunDownPositions::CycleList);
-    let want: Vec<_> = crate::guided::TEN_ORDER.iter().map(|p| p.core()).collect();
-    assert_eq!(ten, want);
-    // My List: its named positions, in its order, its other stops left
-    // out (#3116).
+fn settings_kept_before_open_with_the_positions_of_their_list() {
+    use timegrapher_core::plan::picks;
     use timegrapher_core::session::Position as Core;
-    use timegrapher_core::stop::Stop;
-    app.my_list.stops = vec![
-        Stop::Position(Core::H6),
-        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
-        Stop::Position(Core::CH),
-    ];
-    app.bench.test.positions_list = crate::guided::List::Mine;
-    let mine = app.reserve_cycle_positions(&RunDownPositions::CycleList);
-    assert_eq!(mine, [Core::H6, Core::CH]);
+    let plain = serde_json::to_value(TimegrapherApp::with_devices(Vec::new(), None).settings());
+    let mut json = plain.unwrap();
+    json.as_object_mut().unwrap().remove("test_positions");
+    json["reserve_positions"] = serde_json::json!("cycle-list");
+    // Main's own form of My List: two named positions and typed angles.
+    json["my_list"] = serde_json::json!([
+        "6H",
+        {"name": "Wrist Out", "tilt_deg": 30.0, "rotation_deg": 90.0},
+        "CH"
+    ]);
+    for (list, held) in [
+        ("six", Core::ALL.to_vec()),
+        ("ten", picks::ORDER.to_vec()),
+        ("my_list", vec![Core::H6, Core::CH]),
+    ] {
+        json["positions_list"] = serde_json::json!(list);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.apply_settings(serde_json::from_value(json.clone()).unwrap());
+        for again in [false, true] {
+            assert_eq!(app.test_positions(), held, "{list}, again {again}");
+            let reserve = &app.bench.test.reserve_positions;
+            assert_eq!(*reserve, picks::kept(&held), "{list}, again {again}");
+            let written = serde_json::to_value(app.settings()).unwrap();
+            assert!(written.get("my_list").is_none() && written.get("positions_list").is_none());
+            app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.apply_settings(serde_json::from_value(written).unwrap());
+        }
+    }
 }
 
 /// The line before a run names the position the stand turns the watch to
@@ -2835,59 +2821,4 @@ fn the_line_before_a_cycled_run_names_the_stands_first_position() {
         reserve::set_up_words("Current Position", None),
         "Wind fully, set the position on the Current Position card, then press Start Test."
     );
-}
-
-/// My List with no named position: "Cycle the Positions Test's List" is
-/// greyed saying why; kept, the line before the run and Start Test say
-/// it; a mixed list's hover names the stops left out (Hugh 167 on #3114).
-#[test]
-fn a_my_list_with_no_named_position_cant_be_cycled() {
-    use timegrapher_core::session::Position as Core;
-    use timegrapher_core::stop::Stop;
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let stand: timegrapher_core::stand::pairing::StandId =
-        serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
-    app.station_mut().stand = Some(stand);
-    app.bench.test.positions_list = crate::guided::List::Mine;
-    app.my_list.stops = vec![
-        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
-        Stop::typed("Wrist In", -30.0, 90.0).unwrap(),
-    ];
-    assert!(app.cycle_list_unnamed());
-    assert_eq!(
-        app.cycle_list_hover().as_deref(),
-        Some(
-            "My List has no named position for the stand to turn the watch to: a run-down \
-             turns only to named positions"
-        )
-    );
-    app.bench.test.reserve_positions = RunDownPositions::CycleList;
-    assert!(app.reserve_positions_blocked());
-    assert_eq!(
-        app.reserve_set_up_line("Current Position"),
-        "My List has no named position for the stand to turn the watch to. Pick other \
-         Positions, then press Start Test."
-    );
-    app.new_take(NewTake::PowerReserve, false);
-    assert_eq!(
-        app.start_test_why_not().as_deref(),
-        Some("My List has no named position for the stand to turn the watch to")
-    );
-    // A mixed list: live, its hover naming what is left out.
-    app.my_list.stops = vec![
-        Stop::Position(Core::H6),
-        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
-        Stop::Position(Core::CH),
-    ];
-    assert!(!app.reserve_positions_blocked());
-    assert_eq!(
-        app.cycle_list_hover().as_deref(),
-        Some(
-            "Turns the watch through My List's named positions, in its order, leaving out \
-             Wrist Out: a run-down turns only to named positions"
-        )
-    );
-    // Six: the menu's own hover.
-    app.bench.test.positions_list = crate::guided::List::Six;
-    assert_eq!(app.cycle_list_hover(), None);
 }
