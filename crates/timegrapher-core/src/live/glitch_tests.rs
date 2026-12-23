@@ -126,3 +126,57 @@ fn a_quiet_watch_is_read_again_at_a_set_rate_as_on_auto() {
         assert_eq!(times(&set), times(&auto), "{case}");
     }
 }
+
+/// A quiet watch lifted off the microphone for a few seconds, only the
+/// noise heard, and put back is read again with the beat rate set as on
+/// Auto (Vernon 412 on #3715).
+#[test]
+fn a_quiet_watch_put_back_is_read_again_at_a_set_rate() {
+    let (sound, _) = glitched(16.0, 14, 0.0);
+    // The noise between two beats, over and over from a place that moves.
+    let peak = |x: &[f32]| x.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let quiet = (sound.chunks_exact(960).take(200))
+        .min_by(|a, b| peak(a).total_cmp(&peak(b)))
+        .unwrap();
+    let (off, back) = (48_000 * 15, 48_000 * 15);
+    for gap_s in [3, 4, 8] {
+        let mut heard = sound[..off].to_vec();
+        let mut from = 0;
+        while heard.len() < off + 48_000 * gap_s {
+            from = (from * 7 + 131) % 480;
+            heard.extend_from_slice(&quiet[from..]);
+        }
+        let put_back_s = heard.len() as f64 / 48_000.0;
+        heard.extend_from_slice(&sound[back..]);
+        for cfg in auto_and_set() {
+            let set = cfg.analysis.bph;
+            let mut live = LiveAnalyzer::new(48_000, cfg);
+            let mut read_s = None;
+            for b in heard.chunks(4800) {
+                live.push(b);
+                let t = live.duration_s() - put_back_s;
+                if t > 10.0 && read_s.is_none() && live.reading(10.0).rate_s_per_day.is_some() {
+                    read_s = Some(t);
+                }
+            }
+            assert!(
+                read_s.is_some_and(|s| s < 25.0),
+                "{gap_s} s at {set:?}: {read_s:?}"
+            );
+        }
+    }
+}
+
+/// The lock let go, a beat rate set stays and one guessed goes
+/// (Vernon 412).
+#[test]
+fn a_rate_set_stays_when_the_lock_goes() {
+    let (sound, cut) = glitched(30.0, 1, 0.0);
+    for cfg in auto_and_set() {
+        let set = cfg.analysis.bph;
+        let mut live = heard(cfg, &sound, cut, 0.0).0;
+        assert_eq!(live.bph(), Some(28_800));
+        live.let_go_of_lock();
+        assert_eq!(live.bph(), set);
+    }
+}

@@ -1538,8 +1538,19 @@ impl LiveAnalyzer {
         // Judged at `from`, over the beats already settled: this pass's
         // own beats are judged with them in before they are taken
         // ([`Self::counted_by_timing`]).
-        if !quick && !self.timing_hears_at(bph, from) {
+        //
+        // A set rate's lock is held though the watch is long lost, where
+        // Auto lets its go. Once the timing hears it, the lock goes too,
+        // for one with every beat the timing judged, as on Auto: with this
+        // pass's beats alone taken, the peaks before them no longer
+        // counted, and a quiet watch was never read again (#3715).
+        let lost = self.lost_for_long();
+        if !quick && (lost || !self.timing_hears_at(bph, from)) {
             self.quiet_pass(&local, off, from, to, beat);
+            if lost && self.timing_hears_at(bph, to) {
+                self.let_go_of_lock();
+                self.lock_by_timing(buf, bph, to);
+            }
             return;
         }
         // Auto locked on to a rate the beats don't bear out: let it go,
@@ -1748,17 +1759,21 @@ impl LiveAnalyzer {
         } else {
             0
         };
-        // A long silence, or as long with no beat taken on the lock's
-        // count: start over on the next watch, which on Auto may beat at
-        // another rate. At a set rate too: held on to, the lock heard a
-        // few beats of a quiet watch now and then, and the timing never
-        // had its 10 s to hear it again by (#3715).
-        let quiet = self.quiet_passes.max(self.lost_passes);
-        if quiet as f64 * self.cfg.update_s >= QUIET_LET_GO_S && self.template.is_some() {
+        // A long silence with a guessed rate, or as long with no beat
+        // taken on the lock's count: start over on the next watch, which
+        // may beat at another rate.
+        if self.lost_for_long() && self.cfg.analysis.bph.is_none() && self.template.is_some() {
             self.let_go_of_lock();
         }
         self.settled_to = to;
         self.next_amp_s = None;
+    }
+
+    /// Whether no watch was heard, or no beat taken on the lock's count,
+    /// for [`QUIET_LET_GO_S`] of passes.
+    fn lost_for_long(&self) -> bool {
+        let quiet = self.quiet_passes.max(self.lost_passes);
+        quiet as f64 * self.cfg.update_s >= QUIET_LET_GO_S
     }
 
     /// A quiet pass's rate and peaks before a lock: on Auto, the rate
@@ -1810,8 +1825,8 @@ impl LiveAnalyzer {
         by_timing::timing_heard_rate(&peaks, bph, end_s, &holes)
     }
 
-    /// Let the lock go: the next pass heard locks on afresh, at the rate
-    /// set or, on Auto, at one guessed afresh.
+    /// Let the lock go: the next pass heard guesses the rate afresh. A
+    /// rate set stays.
     fn let_go_of_lock(&mut self) {
         self.template = None;
         self.forget_rebuild();
@@ -2496,9 +2511,8 @@ pub(crate) fn lock_rate_in(
     locks_on(x, &env, fs, &b, min_snr).then_some(bph)
 }
 
-/// Seconds with no watch heard after which a lock is let go: a long
-/// silence, and the next watch may sound otherwise, or on Auto beat at
-/// another rate.
+/// Seconds with no watch heard after which a guessed rate is let go: a
+/// long silence, and the next watch may beat at another rate.
 pub(crate) const QUIET_LET_GO_S: f64 = 5.0;
 
 /// The share of a window ([`LiveConfig::window_s`]) of sound a pass
