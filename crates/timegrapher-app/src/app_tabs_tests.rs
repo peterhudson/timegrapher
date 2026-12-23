@@ -1000,7 +1000,31 @@ fn a_question_asked_from_settings_shows_above_it() {
             |a| a.plans.deleting = None,
         ),
     ];
+    let centre = egui::pos2(800.0, 500.0);
+    let on_top = |ctx: &egui::Context| ctx.layer_id_at(centre).map(|l| l.id);
     for (id, ask, answered) in asks {
+        // Asked and answered with Settings shut, then asked again from
+        // Settings: the question opened last, though it was there first.
+        app.settings_tab = None;
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        answered(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        app.settings_tab = Some(Tab::Stations);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        ask(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        assert_eq!(on_top(&ctx), Some(egui::Id::new(id)), "asked before");
+        answered(&mut app);
+        frame(&mut app, Vec::new());
         // Asked and answered once, then Settings pressed.
         ask(&mut app);
         for _ in 0..3 {
@@ -1011,8 +1035,6 @@ fn a_question_asked_from_settings_shows_above_it() {
         frame(&mut app, vec![egui::Event::PointerMoved(idle)]);
         frame(&mut app, vec![press(idle, true)]);
         frame(&mut app, vec![press(idle, false)]);
-        let centre = egui::pos2(800.0, 500.0);
-        let on_top = |ctx: &egui::Context| ctx.layer_id_at(centre).map(|l| l.id);
         assert_eq!(on_top(&ctx), Some(egui::Id::new("settings")), "{id}");
         // The whole click in the frame that asks.
         ask(&mut app);

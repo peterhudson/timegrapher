@@ -1149,31 +1149,37 @@ fn quick_listen_sound_goes_without_asking() {
     let goes = "Save keeps this Quick Listen. Quitting, New Session, listening again or \
                 opening a recording throw it away without a question.";
     assert_eq!(says(&app), goes);
-    // It shows with the pointer on the words, not only on their dot.
-    let ctx = themed();
-    let mut at = None;
-    let mut hovered = false;
-    for i in 0..12 {
-        let input = egui::RawInput {
-            time: Some(f64::from(i) * 0.5),
-            events: (at.filter(|_| i == 2).map(egui::Event::PointerMoved))
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        };
-        let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.status_facts(ui));
-        });
-        for c in &out.shapes {
-            if let egui::Shape::Text(t) = &c.shape {
-                hovered |= t.galley.text() == goes;
-                if t.galley.text() == "Not saved" && at.is_none() {
-                    at = Some(t.galley.rect.translate(t.pos.to_vec2()).center());
+    // It shows with the pointer on the words and on their dot.
+    for on_dot in [false, true] {
+        let ctx = themed();
+        let mut at = None;
+        let mut hovered = false;
+        for i in 0..12 {
+            let input = egui::RawInput {
+                time: Some(f64::from(i) * 0.5),
+                events: (at.filter(|_| i == 2).map(egui::Event::PointerMoved))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.status_facts(ui));
+            });
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    hovered |= t.galley.text() == goes;
+                    if t.galley.text() == "Not saved" && at.is_none() {
+                        let words = t.galley.rect.translate(t.pos.to_vec2());
+                        at = Some(match on_dot {
+                            true => words.left_center() - Vec2::X * 8.0,
+                            false => words.center(),
+                        });
+                    }
                 }
             }
         }
+        assert!(hovered, "the hover, on the dot: {on_dot}");
     }
-    assert!(hovered, "the hover on the words");
     app.bench.keeping.analysis_kept_to = Some((base.clone(), 20.0));
     assert_eq!(says(&app), goes, "its analysis kept");
     app.bench.keeping.analysis_kept_to = None;

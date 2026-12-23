@@ -3282,9 +3282,18 @@ fn a_stop_read_that_fails_says_so() {
 /// After a crash with several stations listening every unsaved take is
 /// offered (#3453): the status bar counts them, each notice says how many
 /// are left and which station recorded it, and Later goes on to the next.
+/// So does the notice of a take that was recording into its own folder.
 #[test]
 fn later_goes_on_to_the_next_unsaved_take() {
-    let base = std::env::temp_dir().join(format!("tg-app-later-next-{}", std::process::id()));
+    later_goes_on(false);
+    later_goes_on(true);
+}
+
+fn later_goes_on(streamed: bool) {
+    let base = std::env::temp_dir().join(format!(
+        "tg-app-later-next-{streamed}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.add_station();
@@ -3300,6 +3309,11 @@ fn later_goes_on_to_the_next_unsaved_take() {
         r.flush().unwrap();
         drop(r);
         app.bench.keeping.kept.extend(kept_sounds(&base.join(mic)));
+    }
+    if streamed {
+        for k in &mut app.bench.keeping.kept {
+            k.streamed_to = Some(base.join("Take"));
+        }
     }
     let dirs: Vec<PathBuf> = (app.bench.keeping.kept.iter())
         .map(|k| k.dir.clone())
@@ -3357,9 +3371,13 @@ fn later_goes_on_to_the_next_unsaved_take() {
     draw(&mut app, None);
     let drawn = draw(&mut app, None);
     has(&drawn, "Unsaved Take Found…");
+    let notice = match streamed {
+        true => "Open Timegrapher stopped while \"Take\"",
+        false => "Sound from an earlier session",
+    };
     has(
         &drawn,
-        "This take was recorded on Station 2. Sound from an earlier session",
+        &format!("This take was recorded on Station 2. {notice}"),
     );
     let later = drawn.iter().find(|t| t.0 == "Later").unwrap().1;
     draw(&mut app, Some(later));
@@ -3367,4 +3385,31 @@ fn later_goes_on_to_the_next_unsaved_take() {
     assert!(dirs.iter().all(|d| d.is_dir()), "all still on the disk");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An unsaved take's notice names no station where the take gives no
+/// input, though a station has none set either, or with one station
+/// (#3453).
+#[test]
+fn an_unsaved_take_names_no_station_it_cannot_tell() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    app.stations[0].mic = None;
+    app.stations[1].mic = Some("coreaudio:b".into());
+    let mut k = KeptSound {
+        dir: PathBuf::new(),
+        started: None,
+        duration_s: None,
+        bytes: 0,
+        streamed_to: None,
+        parts: false,
+        partial: false,
+        device_id: Some("coreaudio:b".into()),
+    };
+    assert_eq!(app.kept_lead(&k), "This take was recorded on Station 2. ");
+    k.device_id = None;
+    assert_eq!(app.kept_lead(&k), "");
+    app.stations.remove(0);
+    k.device_id = Some("coreaudio:b".into());
+    assert_eq!(app.kept_lead(&k), "");
 }
