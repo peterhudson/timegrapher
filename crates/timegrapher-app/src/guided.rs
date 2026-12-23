@@ -1333,12 +1333,12 @@ impl Test {
             }
             SavedRead::Failed(why) => Some(format!(
                 "These are the figures heard while listening: the saved take couldn't be \
-                 analysed again ({why}). Opened again, the take may read slightly differently."
+                 analysed again ({why}). Opened again, the take may read differently."
             )),
             SavedRead::NoSound => Some(
                 "These are the figures heard while listening: the take was saved without its \
                  sound, so it couldn't be analysed again. Opened again, the take may read \
-                 slightly differently."
+                 differently."
                     .to_string(),
             ),
             SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,

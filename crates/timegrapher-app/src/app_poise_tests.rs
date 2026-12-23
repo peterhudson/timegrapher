@@ -2033,7 +2033,7 @@ fn a_test_read_again_says_so_in_its_table() {
         t.saved_read_note().as_deref(),
         Some(
             "These are the figures heard while listening: the saved take couldn't be analysed \
-             again (it stopped part way). Opened again, the take may read slightly differently."
+             again (it stopped part way). Opened again, the take may read differently."
         )
     );
 }
