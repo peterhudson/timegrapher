@@ -2888,6 +2888,64 @@ fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
     }
 }
 
+/// A plan of two Cycles that stay where the card says, an hour each, on a
+/// stand set up and connected.
+fn two_that_stay(tag: &str) -> Bench {
+    let hour = || Step::cycle(RunDownPositions::Current, plan::Until::ForH { h: 1.0 });
+    let two = Plan {
+        name: "Stays".into(),
+        steps: vec![hour(), hour()],
+    };
+    let mut b = bench(tag, &[two]);
+    crate::app::set_up_hold::tests::connected(&mut b.app);
+    b
+}
+
+/// Vernon 415 on #3646: a Cycle that stays where the card says opens no
+/// stand, so after Set Up the card's turns the watch back; one that can't
+/// stops the plan, saying why, and the next step never begins.
+#[test]
+fn a_plan_whose_stand_cant_turn_back_after_set_up_stops() {
+    use crate::app::stand_turn::tests::OPENER;
+    let mut b = two_that_stay("stays-back");
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.reserve_running());
+    let ctx = set_up_at(&mut b, T0 + 60.0);
+    let gone = || Err("the port is gone".into());
+    OPENER.with(|o| *o.borrow_mut() = Some(std::sync::Arc::new(gone)));
+    set_up_closed_at(&mut b, &ctx, T0 + 120.0);
+    assert!(!b.app.running(), "listening on where Set Up left it");
+    let why = reserve_cycle::couldnt_turn("the port is gone");
+    b.until(T0 + 120.0, "said why", |a| {
+        (a.message.as_ref()).is_some_and(|(m, _)| m.contains(&why))
+    });
+    assert!(b.run().stopped.is_some() && !b.app.plan_running_at(T0 + 120.0));
+    assert_eq!(b.run().steps[1].began, None, "the next step");
+}
+
+/// Vernon 415 on #3646: Start Plan waits for the card's turn when its first
+/// step opens no stand, which would cut it short (#3629); a plan whose
+/// first step turns the watch itself doesn't.
+#[test]
+fn start_plan_waits_for_the_cards_turn_when_its_first_step_stays_put() {
+    use crate::app::stand_turn::tests::open_fakes_holding;
+    let mut b = two_that_stay("stays-start");
+    let there = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::H9, &there);
+    b.app.pick_position(Position::CrownDown);
+    assert!(b.app.bench.test.card_turn.is_some());
+    let wait = "Wait for Station 1's stand to stop turning the watch";
+    assert_eq!(b.app.start_plan_why_not().as_deref(), Some(wait));
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none(), "started all the same");
+    there.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::app::e_stop::tests::wait("never arrived", || {
+        b.app.follow_card_turn();
+        b.app.bench.test.card_turn.is_none()
+    });
+    assert_eq!(b.app.start_plan_why_not(), None);
+}
+
 /// Vernon 388 on #3351: Set Up that changed the stand masks a timed Hold
 /// back to where its step began, in the take's seconds: `now` heard less
 /// the time since the step began, not where Set Up was clicked.

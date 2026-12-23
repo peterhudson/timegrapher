@@ -273,7 +273,7 @@ Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
 until the station's stand has finished turning to the position picked
-(#3629); a
+(#3629), and Start Plan before a first step in Current Position Only; a
 Stand menu is greyed too while a test, plan or turn has its stand. Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
@@ -2848,7 +2848,9 @@ kept set-up (Norm 258). That holds for a Quick Listen
 and a test in one position too, whose stand isn't open: it is
 opened to turn back to the card's position before anything counts, and
 if it can't get there, listening stops, with the test, and the
-status bar says why (#3625). The caption
+status bar says why (#3625). On a stand never set up, closing a Set Up
+that sent no servo a move changes nothing: what listens goes on, and the
+status bar says the stand isn't set up. The caption
 says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps

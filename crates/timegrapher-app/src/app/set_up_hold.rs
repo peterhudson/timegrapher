@@ -40,6 +40,9 @@ pub(crate) struct SetUpHold {
     /// Set Up's word on whether it changed the stand
     /// ([`super::stand_setup::StandSetup::changed`]), once it opened.
     changed: Option<Arc<AtomicBool>>,
+    /// Its word on whether it sent a servo a move
+    /// ([`super::stand_setup::StandSetup::moved`]).
+    moved: Option<Arc<AtomicBool>>,
     /// Set Up has closed: the stand turns back. Whether a turn of its
     /// was held part way, which it finishes instead.
     back: Option<bool>,
@@ -112,6 +115,7 @@ impl TimegrapherApp {
             station: i,
             opening: Some(at_match),
             changed: None,
+            moved: None,
             back: None,
         });
         applog::info(&format!(
@@ -148,9 +152,11 @@ impl TimegrapherApp {
                 soon = true;
             } else {
                 self.open_set_up(ctx, i, at_match);
-                let changed = (self.stands.setup.as_ref()).map(|s| Arc::clone(&s.changed));
                 if let Some(h) = self.stands.hold.as_mut() {
-                    (h.opening, h.changed) = (None, changed);
+                    let s = self.stands.setup.as_ref();
+                    h.opening = None;
+                    h.changed = s.map(|s| Arc::clone(&s.changed));
+                    h.moved = s.map(|s| Arc::clone(&s.moved));
                 }
             }
         }
@@ -184,14 +190,16 @@ impl TimegrapherApp {
             if (h.changed.as_ref()).is_some_and(|f| Arc::strong_count(f) > 1) {
                 return true;
             }
-            let changed = (h.changed.as_ref()).is_some_and(|f| f.load(Ordering::Relaxed));
+            let did =
+                |f: &Option<Arc<AtomicBool>>| f.as_ref().is_some_and(|f| f.load(Ordering::Relaxed));
+            let (changed, moved) = (did(&h.changed), did(&h.moved));
             let bench = self.bench_index_of(i);
             // The E-STOP holds it still: All Clear resumes it.
             let stopped = self.e_stop_holds(i);
             let turning = bench.and_then(|b| {
                 self.with_bench(b, |a| {
                     a.bench.test.set_up_changed |= changed;
-                    a.card_turns_back();
+                    a.card_after_set_up(moved);
                     let t = !stopped && a.bench_turning();
                     if !stopped {
                         a.release_bench();
@@ -268,6 +276,7 @@ impl TimegrapherApp {
             station: i,
             opening: None,
             changed: None,
+            moved: None,
             back: turning,
         };
         match self.stands.hold {

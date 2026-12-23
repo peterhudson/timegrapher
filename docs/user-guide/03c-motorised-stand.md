@@ -92,7 +92,8 @@ one when there is none to hand.
   lost track of it), the watch settles, and the test goes on. If Set Up
   changed the stand's zero, direction or limits, the position it was
   measuring is measured again in full. If the stand can't turn back,
-  listening stops, and the status bar says why. Other stations aren't
+  listening stops, and the status bar says why. On a stand never
+  set up, listening goes on if Set Up moved nothing. Other stations aren't
   touched.
 - **A station keeps its stand** by the controller's USB serial number,
   so it stays paired when the controller goes into another USB port. A

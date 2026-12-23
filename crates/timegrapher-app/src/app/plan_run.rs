@@ -192,6 +192,10 @@ impl TimegrapherApp {
         if stays && self.position_not_known() {
             return Some(timegrapher_core::stand::position_not_known::PICKER_HOVER.into());
         }
+        // It opens no stand, so it would cut the card's turn short (#3629).
+        if stays && self.bench.test.card_turn.is_some() {
+            return Some(self.wait_for_turn(self.bench.station));
+        }
         if self.open_watch().is_none() {
             return Some(plan::words::NEEDS_WATCH.into());
         }

@@ -7,7 +7,7 @@
 use super::*;
 use crate::app::e_stop::tests::{hear, heard, listening, open_reads, press_esc, wait};
 use crate::app::stand_row::tests::sim_stand;
-use crate::app::stand_turn::tests::OPENER;
+use crate::app::stand_turn::tests::{OPENER, UNREADY};
 use crate::app::stand_turn::{Drive, TestStand};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -726,6 +726,38 @@ fn a_stand_that_cant_turn_back_stops_what_listens() {
         }
         assert!(app.bench.test.card_turn.is_none());
         OPENER.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// Hugh 211 on #3625: Set Up closed on a stand never set up. Where it sent
+/// no servo a move, the watch is where the hand put it: what listens goes
+/// on, and the status bar says why the stand turns nothing. Where it sent
+/// one, listening stops.
+#[test]
+fn a_stand_never_set_up_stops_what_listens_only_once_set_up_moved_it() {
+    use timegrapher_core::plan::words;
+    use timegrapher_core::stand::turn::Unready;
+    let why = "the stand isn't set up yet";
+    for kind in IN_ONE {
+        for moved in [false, true] {
+            OPENER.with(|o| *o.borrow_mut() = Some(Arc::new(move || Err(why.into()))));
+            let (mut app, _gone) = kind.listens(&format!("never-set-up-{moved}"));
+            UNREADY.with(|u| u.set(Some(Unready::NotSetUp)));
+            let ctx = egui::Context::default();
+            set_up_opened(&mut app, &ctx);
+            let s = app.stands.setup.take().unwrap();
+            s.moved.store(moved, Ordering::Relaxed);
+            drop(s);
+            resumes(&mut app, &ctx);
+            assert_eq!(kind.goes_on(&app), !moved, "{kind:?}");
+            let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
+            match moved {
+                true => assert!(said.contains(why), "{kind:?}: {said}"),
+                false => assert_eq!(said, words::card_unready(Unready::NotSetUp), "{kind:?}"),
+            }
+            UNREADY.with(|u| u.set(None));
+            OPENER.with(|o| *o.borrow_mut() = None);
+        }
     }
 }
 
@@ -1628,6 +1660,7 @@ fn quitting_waits_for_no_stand_turning_back() {
             station,
             opening: None,
             changed: Some(changed),
+            moved: None,
             back: Some(false),
         }
     };

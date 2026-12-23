@@ -223,6 +223,8 @@ pub(crate) struct Controller {
     /// Servos this controller has sent a command to: the ones whose
     /// torque goes off on [`Controller::release`] and on drop.
     touched: Vec<u8>,
+    /// Whether it has sent a servo anywhere ([`Controller::drive`]).
+    moved: bool,
     /// Set to stop a move part way ([`Controller::stop_on`]).
     stop: Option<Arc<AtomicBool>>,
     /// The app's window: a move holds while it can't hear Esc.
@@ -256,6 +258,7 @@ impl Controller {
         Controller {
             bus: Bus::new(stream),
             touched: Vec::new(),
+            moved: false,
             stop: None,
             window: window(),
             limit: MOVE_TIMEOUT,
@@ -263,6 +266,11 @@ impl Controller {
             kept: Vec::new(),
             feed: None,
         }
+    }
+
+    /// Whether it has sent any servo a move, arrived or not.
+    pub(crate) fn moved(&self) -> bool {
+        self.moved
     }
 
     /// From now on, show `feed` both servos at each check of a move.
@@ -526,6 +534,7 @@ impl Controller {
         // turned by hand: [`Controller::arrive`] holds it.
         self.go_on(id)?;
         self.again(|b| b.set_torque(id, Torque::On))?;
+        self.moved = true;
         self.again(|b| b.set_goal_position(id, goal))?;
         self.arrive(id, goal)
     }

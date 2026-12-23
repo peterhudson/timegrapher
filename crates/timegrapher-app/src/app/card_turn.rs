@@ -91,6 +91,33 @@ impl TimegrapherApp {
         }
     }
 
+    /// Set Up closed on this bench's station while it listened: the card's
+    /// stand turns the watch back ([`Self::card_turns_back`]). One not set
+    /// up can't; if Set Up sent no servo a move, the watch is where it was,
+    /// so what listens goes on and the status bar says why the stand turns
+    /// nothing (Hugh 211 on #3625).
+    pub(super) fn card_after_set_up(&mut self, moved: bool) {
+        let id = self.station().stand.as_ref();
+        if moved || id.is_none_or(|id| stand_turn::unready(id).is_none()) {
+            self.card_turns_back();
+        } else if self.card_owes_turn_back() {
+            let p = self.shown_position();
+            self.card_turn_to(p, p);
+        }
+    }
+
+    /// Whether the watch is the card's stand's to turn back after Set Up:
+    /// something listens, in a position known, and nothing else has the
+    /// stand open.
+    fn card_owes_turn_back(&mut self) -> bool {
+        self.running()
+            && !self.bench.take_only
+            && self.bench_stands().is_empty()
+            && self.bench.test.reserve_stand.is_none()
+            // Not to a position nobody knew it was in (#3449).
+            && self.not_known_open().is_none()
+    }
+
     /// Set Up closed on this bench's station while it listened, and holds
     /// its stand still (#3348). Where nothing has the stand open to turn it
     /// back (a Quick Listen or a test in one position), the card's stand is
@@ -99,11 +126,7 @@ impl TimegrapherApp {
     /// (#3625). Not in a cycled run whose stand failed: it goes on in no
     /// named position.
     pub(super) fn card_turns_back(&mut self) {
-        // Nor to a position nobody knew it was in (#3449).
-        let skip = !self.bench_stands().is_empty()
-            || self.bench.test.reserve_stand.is_some()
-            || self.not_known_open().is_some();
-        if self.bench.take_only || !self.running() || skip {
+        if !self.card_owes_turn_back() {
             return;
         }
         let Some(id) = self.station().stand.clone() else {
@@ -125,11 +148,17 @@ impl TimegrapherApp {
 
     /// The stand couldn't turn the watch back after Set Up: nothing heard
     /// from here is in the position named, so what listens stops, a test
-    /// by its own rule for a stand that fails (#3625).
+    /// by its own rule for a stand that fails, and a plan with its step
+    /// (#3625).
     fn not_turned_back(&mut self, why: String) {
         let said = reserve_cycle::couldnt_turn(&why);
         if self.guided_running() {
             return self.stand_failed(why);
+        }
+        if self.reserve_running() && self.plan_running() {
+            // The plan stops on it, saying why.
+            self.bench.test.reserve_fault = Some(said);
+            return self.stop_listening();
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),
