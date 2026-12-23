@@ -2014,9 +2014,9 @@ fn live_puts_beats_on_their_drop_as_a_saved_read_does() {
     assert!(same * 100 >= s.len() * 95, "{same} of {}", s.len());
 }
 
-/// No beat before [`LiveAnalyzer::final_s`] moves, and no amplitude
-/// window there changes, while [`LiveAnalyzer::past_gen`] stands: what a
-/// plan's visits are kept on (#3407). On the watch whose impulse grows
+/// No beat before [`LiveAnalyzer::final_s`] moves while
+/// [`LiveAnalyzer::past_gen`] stands: what a plan's visits are kept on
+/// (#3407). On the watch whose impulse grows
 /// louder than its drop, where beats after it, settled already, do move
 /// by milliseconds as their drop is found late; and the first chunk read
 /// again changes `past_gen` once.
@@ -2039,19 +2039,13 @@ fn beats_before_the_final_second_never_move() {
             .map(|b| (b.index, b.time))
             .collect()
     };
-    let windows = |a: &LiveAnalyzer, t: f64| -> Vec<(f64, Option<f64>)> {
-        (a.amplitude_windows().iter().filter(|w| w.end_s < t))
-            .map(|w| (w.start_s, w.mean()))
-            .collect()
-    };
     let (mut read_again, mut moved_ms) = (0, 0.0f64);
-    let mut was = (a.past_gen(), 0.0, Vec::new(), Vec::new(), Vec::new());
+    let mut was = (a.past_gen(), 0.0, Vec::new(), Vec::new());
     for chunk in audio.samples.chunks(audio.sample_rate as usize / 2) {
         a.push(chunk);
-        let (generation, final_s, beats, amps, settled) = &was;
+        let (generation, final_s, beats, settled) = &was;
         if a.past_gen() == *generation {
             assert_eq!(before(&a, *final_s), *beats, "before {final_s}");
-            assert_eq!(windows(&a, *final_s), *amps, "before {final_s}");
             for (&(_, t), &(_, b)) in before(&a, f64::MAX).iter().zip(settled) {
                 moved_ms = moved_ms.max(f64::abs(t - b) * 1e3);
             }
@@ -2059,13 +2053,7 @@ fn beats_before_the_final_second_never_move() {
             read_again += 1;
         }
         let t = a.final_s();
-        was = (
-            a.past_gen(),
-            t,
-            before(&a, t),
-            windows(&a, t),
-            before(&a, f64::MAX),
-        );
+        was = (a.past_gen(), t, before(&a, t), before(&a, f64::MAX));
     }
     assert!(moved_ms > 1.0, "a beat settled moved {moved_ms} ms at most");
     assert!(a.template_switch_s().is_some());

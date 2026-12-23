@@ -290,13 +290,23 @@ impl ReadFrom {
     }
 }
 
-/// The figures of a Cycle's closed visits, each measured once and kept
-/// (#3407): a visit that ends costs one measurement, however long the
-/// run.
+/// The figures of a Cycle's closed visits, each measured as it closes and
+/// kept (#3407), so a visit that ends costs a measurement or a few,
+/// however long the run.
 #[derive(Clone, Debug, Default)]
 pub struct Kept {
     from: ReadFrom,
     visits: Vec<(Span, Figures)>,
+    /// The amplitudes each of `visits` was measured from.
+    sides: Vec<Vec<[Option<f64>; 2]>>,
+}
+
+/// Each side's amplitude in the windows of `log` that reach into `span`.
+fn sides_in<'a>(log: &'a BeatLog, span: &Span) -> impl Iterator<Item = [Option<f64>; 2]> + 'a {
+    let w = &log.amplitude_windows;
+    let from = w.partition_point(|w| w.end_s <= span.from_s);
+    let to = w.partition_point(|w| w.start_s < span.to_s).max(from);
+    w[from..to].iter().map(|w| [w.even_deg, w.odd_deg])
 }
 
 impl Kept {
@@ -309,8 +319,14 @@ impl Kept {
     /// are final (up to `final_s`), and again those a change in what they
     /// are read `from` reaches: all of them for the beats read again, the
     /// beat rate, lift angle or escapement, else those ending after the mask or break
-    /// that changed starts (Norm 263 on #3407). Reads `log`, the whole
-    /// take's, only if there is one to measure. How many were measured.
+    /// that changed starts (Norm 263 on #3407). With one to measure it
+    /// reads `log`, the whole take's, and measures again too each visit
+    /// kept whose amplitude windows have changed. Listening judges a
+    /// window against the sound up to about 80 s after it (its chunk
+    /// closing, its neighbours; Norm 263 on #3600), and a co-axial's
+    /// against the take so far, at any later time
+    /// ([`crate::amplitude::screen_unlock_beat_error`]). How many were
+    /// measured.
     pub fn read(
         &mut self,
         spans: &[Span],
@@ -323,19 +339,30 @@ impl Kept {
             .take_while(|((v, _), s)| v == *s && v.to_s <= changed_s)
             .count();
         let new = spans[keep..].iter().take_while(|s| s.to_s <= final_s);
-        let mut measured = Vec::new();
-        if new.clone().next().is_some() {
-            let Some(log) = log() else {
-                return 0;
-            };
-            measured.extend(new.map(|s| {
-                let f = figures(&log, &from, s);
-                (s.clone(), f)
-            }));
-        }
-        let n = measured.len();
+        let log = match new.clone().next() {
+            Some(_) => match log() {
+                Some(log) => Some(log),
+                None => return 0,
+            },
+            None => None,
+        };
         self.visits.truncate(keep);
-        self.visits.extend(measured);
+        self.sides.truncate(keep);
+        let mut n = 0;
+        if let Some(log) = log {
+            for ((span, f), sides) in self.visits.iter_mut().zip(&mut self.sides) {
+                if !sides_in(&log, span).eq(sides.iter().copied()) {
+                    *f = figures(&log, &from, span);
+                    *sides = sides_in(&log, span).collect();
+                    n += 1;
+                }
+            }
+            for s in new {
+                self.visits.push((s.clone(), figures(&log, &from, s)));
+                self.sides.push(sides_in(&log, s).collect());
+                n += 1;
+            }
+        }
         self.from = from;
         n
     }

@@ -776,7 +776,9 @@ impl LiveAnalyzer {
     /// is given again by the passes that hear its block
     /// ([`Self::redrop_heard_blocks`]), so it is final a pass's window
     /// after it was heard, later than [`Self::settled_s`]. Only a change
-    /// of [`Self::past_gen`] moves a beat before it.
+    /// of [`Self::past_gen`] moves a beat before it. Of the beats alone:
+    /// an amplitude window before it can still be judged again
+    /// ([`crate::plan::until::Kept::read`]).
     pub fn final_s(&self) -> f64 {
         self.settled_to.min(self.duration_s() - self.cfg.window_s)
     }
