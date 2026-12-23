@@ -123,6 +123,59 @@ mod tests {
         assert!(live.breaks().iter().any(|&b| (20.0..=120.0).contains(&b)));
     }
 
+    /// All a read holds is put in, in its time on this clock: what an
+    /// opened take's readings rest on besides its beats, read on Auto with
+    /// the rate heard or only guessed (Vernon on #3764).
+    #[test]
+    fn a_read_is_put_in_whole() {
+        let sound = watch(21_600, 5.0, 40.0);
+        let mut log = analyze_samples(&sound, FS, &StreamConfig::default());
+        log.clipped_beats = vec![10.0, 30.0];
+        log.jumps = vec![20.0, 25.0];
+        log.by_count = vec![15.0, 25.0];
+        log.lock_template_kept = true;
+        // One that starts where the pause does.
+        let after = (log.amplitude_windows.iter_mut()).find(|w| w.start_s >= 20.0);
+        after.expect("a window past 20 s").start_s = 20.0;
+        let at = |t: f64| if t > 20.0 { t + 100.0 } else { t };
+        for guessed in [false, true] {
+            log.rate_guessed = guessed;
+            let mut read = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+            read.log_off_standard = true;
+            read.log_other_rates = vec![crate::other_rate::OtherRate {
+                from_s: 5.0,
+                to_s: 30.0,
+                bph: 28_800,
+            }];
+            let mut live = LiveAnalyzer::new(FS, LiveConfig::default());
+            live.push(&vec![0.0; 10 * FS as usize]);
+            assert_eq!(live.reading(10.0).bph, None);
+            live.put_read(&read, at);
+
+            assert_eq!(live.reading(10.0).bph, Some(21_600), "{guessed}");
+            let rates = |l: &LiveAnalyzer| {
+                let read = (l.bph, l.logged_bph, l.log_read_on_auto);
+                (read, l.guessed_bph, l.guessed_heard)
+            };
+            assert_eq!(rates(&live), rates(&read));
+            assert_eq!((read.bph.is_none(), read.guessed_heard), (guessed, guessed));
+            assert!(live.log_off_standard && live.log_template_kept);
+            assert_eq!(live.clipped, [10.0, 130.0]);
+            assert_eq!(live.intrinsic_breaks, [20.0, 125.0]);
+            assert_eq!(live.breaks, [20.0, 125.0]);
+            assert_eq!(live.by_count, [15.0, 125.0]);
+            let other = &live.log_other_rates[0];
+            assert_eq!((other.from_s, other.to_s, other.bph), (5.0, 130.0, 28_800));
+            assert_eq!(live.sample.items().len(), read.sample.items().len());
+            assert!(live.amp.iter().any(|w| w.start_s == 120.0));
+            assert_eq!(live.amp.len(), read.amp.len());
+            for (l, r) in live.amp.iter().zip(&read.amp) {
+                assert_eq!(l.end_s, at(r.end_s));
+                assert!((l.end_s - l.start_s - (r.end_s - r.start_s)).abs() < 1e-9);
+            }
+        }
+    }
+
     /// Listening on after a sound read again reads what it reads with none
     /// put in: a first watch keeps no beats to be read at the second's
     /// rate, and the second's Tick and Tock are named by its own beats

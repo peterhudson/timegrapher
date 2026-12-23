@@ -796,6 +796,34 @@ fn a_take_read_with_no_figure_shows_a_dash_and_why() {
         (&cells[3..6], dim),
         (&["", "270", ""].map(String::from)[..], false)
     );
+    let only = |r: Reading| row(TakeReading::Read(Ok(r))).0[3..6].to_vec();
+    let error = only(Reading {
+        beat_error_ms: Some(0.3),
+        watch_heard: true,
+        ..Default::default()
+    });
+    assert_eq!(error, ["", "", "0.30"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A guided test's row and hover stay its own, whatever its take reads as
+/// a whole (#3744).
+#[test]
+fn a_tests_row_takes_no_dash_from_its_whole_reading() {
+    let (dir, take) = poise_take("own-figures");
+    let row = |r: Option<TakeReading>| {
+        let mut readings = TakeReadings::known(r.map(|r| (dir.clone(), r)));
+        let figures = [Some(4.0), Some(280.0), None];
+        readings
+            .poise_mut()
+            .set(&dir, poise_read(8, figures).unwrap());
+        row_of(&take, &dir, &readings)
+    };
+    let (cells, dim, _) = row(None);
+    let silent = TakeReading::Read(Ok(Reading::default()));
+    let (cells_too, dim_too, hover) = row(Some(silent));
+    assert_eq!((cells_too, dim_too), (cells, dim));
+    assert!(!hover.contains("Beat Error: none."), "{hover}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

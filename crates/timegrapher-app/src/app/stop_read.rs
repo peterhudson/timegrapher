@@ -35,6 +35,9 @@ pub(in crate::app) struct StopRead {
     pub(in crate::app) label: String,
     /// The beat rate set it is read at, or Auto.
     bph: Option<u32>,
+    /// Whether another was set since the Stop: the live engine then takes
+    /// what it reads ([`TimegrapherApp::put_stop_read_in_live`]).
+    rate_set: bool,
     /// The take read, once it is.
     read: Option<Box<StoppedTake>>,
 }
@@ -140,6 +143,7 @@ impl TimegrapherApp {
             started: Instant::now(),
             label,
             bph,
+            rate_set: false,
             read: None,
         });
     }
@@ -181,9 +185,13 @@ impl TimegrapherApp {
         if s.bph != now.bph {
             // Another beat rate set while stopped: the sound is read again
             // at it, unless its beats stand under it.
-            s.bph = now.bph;
+            (s.bph, s.rate_set) = (now.bph, true);
             if !(s.read.as_mut()).is_some_and(|t| t.live.set_bph(now.bph)) {
-                return self.start_stop_read();
+                self.start_stop_read();
+                if let Some(s) = self.bench.results.bg.stop_read.as_mut() {
+                    s.rate_set = true;
+                }
+                return;
             }
         }
         if let Some(t) = s.read.as_mut() {
@@ -210,9 +218,13 @@ impl TimegrapherApp {
     }
 
     /// The live engine lost its beats to a beat rate set while stopped:
-    /// those the take was read at it with, on the live engine's clock.
+    /// those the take was read at it with, on the live engine's clock. A
+    /// listen that heard none keeps the faint peaks it shows (Vernon on
+    /// #3764).
     fn put_stop_read_in_live(&mut self) {
-        let read = (self.bench.results.bg.stop_read.as_ref()).and_then(|s| s.read.as_deref());
+        let read = (self.bench.results.bg.stop_read.as_ref())
+            .filter(|s| s.rate_set)
+            .and_then(|s| s.read.as_deref());
         let (Some(read), Some(live)) = (read, self.bench.recording.live.as_mut()) else {
             return;
         };
@@ -221,8 +233,6 @@ impl TimegrapherApp {
         }
         let session = &self.bench.session;
         live.put_read(&read.live, |t| session.elapsed_of(t).unwrap_or(t));
-        self.bench.recording.anchor = None;
-        self.clear_trends();
         self.read_run_again();
     }
 

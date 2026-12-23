@@ -1160,43 +1160,64 @@ fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
                     Some(timegrapher_core::measure::Wait::Analysing.title())
                 );
                 waited += 1;
+                app.refresh_trend();
             }
             assert!(t.elapsed().as_secs() < 120, "still being read");
             std::thread::sleep(std::time::Duration::from_millis(5));
             app.poll_stop_read();
         }
         app.poll_stop_read();
+        app.poll();
+        app.refresh_trend();
         let live = app.bench.recording.live.as_ref().unwrap();
         let r = app.stopped_reading(live, 15.0);
         let strip = live.beats();
         let span = (strip.first().unwrap().time, strip.last().unwrap().time);
+        let mut charts = app.bench.results.trend.iter();
+        assert!(charts.any(|p| p.t < span.1 && p.rate_s_per_day.is_some()));
+        assert!(app.bench.recording.anchor.is_some());
         (live.bph(), r.rate_s_per_day.unwrap(), span)
     };
     hear(&mut app, 28_800, 40.0, 26.0);
+    // 5 s of pause, which the sound kept doesn't hold.
+    app.bench.session.pause_here(26.0).unwrap().unwrap();
+    app.bench.session.resume("rates").unwrap();
+    app.bench.recording.live.as_mut().unwrap().skip(5.0);
+    app.bench.session.resumed_at(31.0);
     hear(&mut app, 21_600, 4.0, 22.0);
     app.stop();
     let (bph, rate, first) = read(&mut app);
     assert_eq!(bph, Some(28_800));
     assert!((rate - 40.0).abs() < 1.0, "{rate}");
 
+    app.change_bph(Some(28_800));
+    app.poll_stop_read();
+    assert!(app.stop_read_waits().is_none(), "its beats stand");
+
     app.change_bph(Some(21_600));
     let (bph, rate, span) = read(&mut app);
     assert_eq!(bph, Some(21_600));
     assert!((rate - 4.0).abs() < 1.0, "{rate}");
-    assert!(span.1 > 45.0, "the strip shows the second watch: {span:?}");
+    let on_clock = (51.0..53.0).contains(&span.1);
+    assert!(on_clock, "the strip shows the second watch: {span:?}");
     assert!(app.bench.session.paused(), "Start goes on with it");
     assert!((app.unsaved_s() - 48.0).abs() < 0.1, "nothing lost");
 
     app.change_bph(None);
+    let results = (&app.bench.results.trend, &app.bench.recording.anchor);
+    assert!(results.0.is_empty() && results.1.is_none(), "the second's");
     let (bph, rate, again) = read(&mut app);
     assert_eq!((bph, again), (Some(28_800), first));
     assert!((rate - 40.0).abs() < 1.0, "{rate}");
 
     app.change_bph(Some(21_600));
     read(&mut app);
-    app.bench.session.resume("rates").unwrap();
-    app.bench.recording.live.as_mut().unwrap().skip(5.0);
-    app.bench.session.resumed_at(53.0);
+    let (capture, _tx) = super::tests::quiet_input(&base);
+    app.resume_opening().send(Ok(capture)).unwrap();
+    app.take_opened();
+    assert!(app.running(), "{:?}", app.message);
+    let results = (&app.bench.results.trend, &app.bench.recording.anchor);
+    assert!(results.0.is_empty() && results.1.is_none(), "the stop's");
     hear(&mut app, 21_600, 4.0, 22.0);
     let live = app.bench.recording.live.as_ref().unwrap();
     assert!(live.beats()[0].time >= 53.0, "none kept from the stop");
@@ -1209,6 +1230,38 @@ fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
     assert!((app.unsaved_s() - 70.0).abs() < 0.1, "both parts kept");
     assert!(waited > 0, "the panes waited while it was read again");
     drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A listen that heard no watch keeps its faint peaks on the strip once
+/// its sound is read whole after the Stop (Vernon on #3764).
+#[test]
+fn a_stop_with_no_watch_heard_keeps_its_faint_peaks() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("otg-stop-quiet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut cfg = SynthConfig {
+        duration_s: 30.0,
+        snr_db: 20.0,
+        ..Default::default()
+    };
+    cfg.sounds.iter_mut().for_each(|s| s.gain = 0.0);
+    let noise = generate(&cfg, |_| 270.0, |_| 0.0);
+    for (name, bph) in [("auto", None), ("set", Some(28_800))] {
+        let dir = base.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = stopped_listened(&dir, &noise, |a| a.put_bph(bph));
+        assert!(!app.stopped_take().unwrap().live.beats().is_empty());
+        let peaks = |a: &TimegrapherApp| {
+            let live = a.bench.recording.live.as_ref().unwrap();
+            assert!(live.beats().is_empty());
+            live.candidates().len()
+        };
+        let before = peaks(&app);
+        assert!(before > 50, "{name}: {before}");
+        app.poll_stop_read();
+        assert_eq!(peaks(&app), before, "{name}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 
