@@ -248,9 +248,11 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
 /// A test whose last stop holds only another watch says that watch's rate
 /// at the take's end, on the cards, the Tick Tock Profile and the strip's
 /// note, and with the strip dragged as far as it goes: with a settle, with
-/// silence before that watch, or neither. With nothing heard there, or the
-/// test's own watch after the other, the cards give the last figures, as
-/// before; moved back into the stop before, they read it (#3723).
+/// silence before that watch, or neither, and with the test's own watch in
+/// the settle and up to 10 s after it (Walter 297 on #3758). With nothing
+/// heard there, or the test's own watch for longer, before the other or
+/// after it, the cards give the last figures, as before; moved back into
+/// the stop before, they read it (#3723).
 #[test]
 fn a_test_ending_on_another_watch_names_its_rate_on_the_cards() {
     let heard = Some("21600 bph Heard");
@@ -260,11 +262,20 @@ fn a_test_ending_on_another_watch_names_its_rate_on_the_cards() {
         (&[0, 21_600], 0.0, heard),
         (&[0], 0.0, None),
         (&[21_600, 28_800], 0.0, None),
+        (&[28_800, 21_600], 25.0, heard),
+        (&[28_800, 21_600], 21.0, heard),
+        (&[28_800, 21_600], 5.0, None),
     ] {
         let mut stops = vec![("DU", 21_600), ("DD", 28_800), ("DD", 28_800)];
         stops.extend(last.iter().map(|&bph| ("CD", bph)));
         let dir = take("ends", &stops, true);
-        settle(&dir, &[0.0, 0.0, 0.0, settle_s, 0.0][..stops.len()]);
+        // The last stop is one entry, whatever is heard in it.
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let n = toml.match_indices("\n[[recording]]").nth(4);
+        let one = &toml[..n.map_or(toml.len(), |n| n.0)];
+        let end = format!("end_s = {:.1}", stops.len() as f64 * EACH_S);
+        std::fs::write(dir.join(MANIFEST), one.replace("end_s = 100.0", &end)).unwrap();
+        settle(&dir, &[0.0, 0.0, 0.0, settle_s]);
         let mut app = reopened(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         let what = format!("{last:?} bph, settle {settle_s} s");

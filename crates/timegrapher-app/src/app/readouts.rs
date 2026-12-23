@@ -1152,8 +1152,8 @@ impl TimegrapherApp {
     /// With the strip at a stopped or opened take's end, its reading where
     /// the other watch was last heard, if the position the take ends in
     /// holds that watch alone. The strip ends before that part, at the
-    /// take's own last beat; a stray beat or two of its own there, fewer
-    /// than end a strip (core's `beats::RETURN_MIN_BEATS`), don't count.
+    /// take's own last beat. Under [`measure::SHORT_SPAN_S`] of the take's
+    /// own beats there don't count: they give no figures.
     fn reading_of_other_watch(&self) -> Option<LiveReading> {
         if self.running() || self.strip_looking_back(self.strip_end_s()) {
             return None;
@@ -1164,9 +1164,10 @@ impl TimegrapherApp {
         let from = self.bench.session.audio_of(from).unwrap_or(from);
         let beats = live.beats();
         let own = &beats[beats.partition_point(|b| b.time < from)..];
-        let few = timegrapher_core::beats::RETURN_MIN_BEATS;
-        let alone = own.iter().filter(|b| b.is_good()).take(few).count() < few;
-        (alone && o.to_s > from).then(|| live.reading_at(o.to_s, self.bench.take.average_s))
+        let own = own.iter().filter(|b| b.is_good()).count() as f64;
+        let r = (o.to_s > from).then(|| live.reading_at(o.to_s, self.bench.take.average_s))?;
+        let own_s = own * 3600.0 / f64::from(r.bph?);
+        (own_s < measure::SHORT_SPAN_S).then_some(r)
     }
 
     /// The figures the reading cards showed each whole second over the
