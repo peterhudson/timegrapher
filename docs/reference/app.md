@@ -2179,7 +2179,10 @@ near but not exactly on each other. A profile worked out from the recording leav
 beats inside a mask (#3373). A sound is missing when it can't be
 told apart from its neighbour (a soft unlock merged into the impulse,
 say). The Unlock Sound and Impulse Sound are found from the Unlock, so
-where a side has no Unlock, it has neither. Each plot carries its side's facts in its top-left corner, over
+where a side has no Unlock, it has neither. A lever's two sides unlock
+about as long before their Drops, so where they lie more than 15% apart one
+was read on another sound: the side farther from where the readings around it
+put the Unlock then has none (#3395). Each plot carries its side's facts in its top-left corner, over
 the quiet lead-in before the unlock: Beats, Unlock, Drop and Unlock to
 Drop, a row each, the values with their units. The amplitude isn't
 there: the Amplitude card reads the same moment, with its ±. The box is the
