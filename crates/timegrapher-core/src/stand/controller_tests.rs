@@ -848,6 +848,8 @@ fn the_speed_is_written_before_the_goal_and_sent_again_when_its_reply_is_lost() 
 /// Where a servo reads, and whether it says it moves, `s` seconds after
 /// it was sent to its goal.
 type Way = Box<dyn Fn(f64) -> (u16, bool) + Send>;
+/// One with nothing of its own.
+type AtTime = fn(f64) -> (u16, bool);
 
 /// A stream to a stand whose servo on `id` takes its time to a goal, on
 /// its `way` there, where the simulated one is there at once. Torque off,
@@ -913,7 +915,7 @@ fn on(degrees: f64) -> u16 {
 /// move fails and its torque goes off then, not at 30 s.
 #[test]
 fn a_move_that_stalls_ends_within_a_second_and_a_half() {
-    let ways: [(&str, fn(f64) -> (u16, bool), u16); 4] = [
+    let ways: [(&str, AtTime, u16); 4] = [
         ("never starts", |_| (1000, true), 1000),
         ("blocked", |s| (on((30.0 * s).min(10.0)), true), on(10.0)),
         (
@@ -943,7 +945,7 @@ fn a_move_that_stalls_ends_within_a_second_and_a_half() {
 /// over half a turn, whose short way round grows at first.
 #[test]
 fn a_slow_or_late_move_arrives() {
-    let ways: [(&str, fn(f64) -> (u16, bool), u16, u16); 6] = [
+    let ways: [(&str, AtTime, u16, u16); 6] = [
         (
             "3° a second",
             |s| (on((3.0 * s).min(20.0)), s < 20.0 / 3.0),

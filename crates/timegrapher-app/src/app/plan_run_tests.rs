@@ -2971,9 +2971,10 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     );
     b.app.start_plan_at(T0);
     b.end_test(0, T0 + 600.0);
-    b.until(T0 + 600.0, "listening in CL", |a| a.running());
+    b.until(T0 + 600.0, "listening", |a| a.reserve_running());
+    let there = |a: &TimegrapherApp| a.shown_position() == Position::CrownLeft;
+    assert!(hear_until(&mut b, 20, T0 + 600.0, there), "never there");
     assert!(!b.app.position_editable(), "held in CL");
-    assert_eq!(b.app.shown_position(), Position::CrownLeft);
     assert_eq!(
         b.app.position_lock_words(),
         "The test plan sets the position."
