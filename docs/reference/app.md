@@ -263,7 +263,9 @@ it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. It stops every
 stand the app has open, whatever its station's Stand menu says now, on
 every tab, before anything is logged or written (#3416), and Find Pairs,
-which pairs nothing it heard (#3417). A servo under way stops as Esc
+which pairs nothing it heard (#3417). A button or key still held down
+as Esc is pressed does nothing more until it is let go and pressed again
+(#3649). A servo under way stops as Esc
 reaches the window, though the app is busy; while the window is over
 0.75 s in one frame and can't get an Esc, it holds where it is, torque
 on, then goes on (#3536, core's `stand::window`). Quitting stops every

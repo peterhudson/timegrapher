@@ -122,6 +122,70 @@ pub(crate) fn catch_esc(raw: &mut egui::RawInput) -> bool {
     pressed
 }
 
+/// Esc in `raw` lets go of what the mouse and the keys hold, so nothing
+/// pressed before it acts after it: a button held down isn't clicked as it
+/// comes up, and a held key's repeats, `let_go`, are dropped until the key
+/// comes up (#3649).
+fn let_go_at_esc(
+    let_go: &mut std::collections::HashSet<egui::Key>,
+    ctx: &egui::Context,
+    raw: &mut egui::RawInput,
+) {
+    use egui::{Event, PointerButton as Button};
+    // Far outside the window.
+    let away = egui::pos2(-1e5, -1e5);
+    let (mut down, mut keys, mut at) = ctx.input(|i| {
+        let mut down = vec![Button::Primary, Button::Secondary, Button::Middle];
+        down.retain(|b| i.pointer.button_down(*b));
+        (down, i.keys_down.clone(), i.pointer.latest_pos())
+    });
+    for e in std::mem::take(&mut raw.events) {
+        match &e {
+            Event::Key { pressed: true, .. } if is_esc(&e) => {
+                let_go.extend(keys.drain());
+                for button in down.drain(..) {
+                    // Moved far away first, its release is no click.
+                    raw.events.push(Event::PointerMoved(away));
+                    raw.events.push(Event::PointerButton {
+                        pos: at.unwrap_or(away),
+                        button,
+                        pressed: false,
+                        modifiers: raw.modifiers,
+                    });
+                }
+            }
+            // Let go where this window can't hear it; egui forgets its keys
+            // too.
+            Event::WindowFocused(false) => {
+                keys.clear();
+                let_go.clear();
+            }
+            Event::Key { key, pressed, .. } => {
+                match pressed {
+                    true if let_go.contains(key) => continue,
+                    true => keys.insert(*key),
+                    false => keys.remove(key) | let_go.remove(key),
+                };
+            }
+            Event::PointerMoved(pos) => at = Some(*pos),
+            Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                ..
+            } => {
+                at = Some(*pos);
+                down.retain(|b| b != button);
+                if *pressed {
+                    down.push(*button);
+                }
+            }
+            _ => {}
+        }
+        raw.events.push(e);
+    }
+}
+
 /// An E-STOP holding stands, until each is given the All Clear.
 pub(crate) struct EStop {
     /// When it stopped, local time ("14:32").
@@ -275,6 +339,11 @@ pub(super) fn open_id() -> egui::Id {
 }
 
 impl TimegrapherApp {
+    /// Esc in `raw` lets go of what is held down ([`let_go_at_esc`]).
+    pub(super) fn let_go_at_esc(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let_go_at_esc(&mut self.esc_let_go, ctx, raw);
+    }
+
     /// Take Esc out of `raw` before egui reads it, noting it pressed.
     pub(super) fn catch_esc(&mut self, raw: &mut egui::RawInput) {
         self.esc_pressed |= catch_esc(raw);
@@ -985,6 +1054,7 @@ pub(crate) fn esc_frame(
     mut raw: egui::RawInput,
     mut draw: impl FnMut(&mut TimegrapherApp, &egui::Context),
 ) -> egui::FullOutput {
+    app.let_go_at_esc(ctx, &mut raw);
     app.catch_esc(&mut raw);
     let esc = app.e_stop_if_pressed();
     let out = ctx.run(raw, |ctx| draw(app, ctx));

@@ -1127,10 +1127,11 @@ fn jog_held(
     let button = button.selected(marked).sense(egui::Sense::click_and_drag());
     let resp = ui.add_enabled(free, button).on_hover_text(hint);
     let down = resp.is_pointer_button_down_on();
-    // A tap whose press and release land in one frame is never down: it
-    // still makes its one step.
-    let tapped = resp.clicked() && ui.input(|i| i.pointer.any_pressed());
-    if (down || tapped) && !holding {
+    // Only the press starts it: still down after a stop, it moves nothing
+    // more (#3649). A tap whose press and release land in one frame is
+    // never down: it still makes its one step.
+    let pressed = ui.input(|i| i.pointer.primary_pressed());
+    if pressed && (down || resp.clicked()) && !holding {
         s.press(role, sign, By::Button);
     }
     if s.held
