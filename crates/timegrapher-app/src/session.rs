@@ -944,7 +944,7 @@ impl Session {
     pub fn load_turns(&mut self, masked: &[(f64, f64)]) {
         self.turns = masked.to_vec();
         let mut lengths: Vec<f64> = (self.settles().iter())
-            .map(|&(from, to)| to - settled_after(from, to, masked))
+            .map(|&(from, to)| (to - settled_after(from, masked)).max(0.0))
             .collect();
         lengths.sort_by(f64::total_cmp);
         self.opened_settle_s = lengths.get(lengths.len() / 2).copied();
@@ -1641,12 +1641,12 @@ fn record_settle(events: &mut Vec<Event>, t: f64, len: f64) {
     });
 }
 
-/// Where the watch began to settle in a settling from `from` to `to`: the
-/// end of the stretch in `turns` that covers its start, the stand still
-/// turning until then (#3750), else its start.
-fn settled_after(from: f64, to: f64, turns: &[(f64, f64)]) -> f64 {
+/// Where the watch began to settle in a settling from `from`: the end of
+/// the stretch in `turns` that covers its start, the stand still turning
+/// until then (#3750), else its start.
+fn settled_after(from: f64, turns: &[(f64, f64)]) -> f64 {
     (turns.iter())
-        .find(|t| (t.0 <= from || same_time(t.0, from)) && t.1 > from && t.1 <= to)
+        .find(|t| (t.0 <= from || same_time(t.0, from)) && t.1 > from)
         .map_or(from, |t| t.1)
 }
 
@@ -1673,7 +1673,7 @@ fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)], turns: &[(
                 .copied()
                 .find(|&c| c > *from_s + 1e-9)
                 .unwrap_or(f64::INFINITY);
-            *to_s = (settled_after(*from_s, *to_s, turns) + s).min(next);
+            *to_s = (settled_after(*from_s, turns) + s).min(next);
         }
     }
 }

@@ -331,7 +331,34 @@ fn an_opened_takes_settle_is_counted_from_the_stands_arrival() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(ends(&again), [42.0, 68.0, 91.0], "saved");
     assert_eq!(again.bench.session.settle_read(), 11.0);
-    // What comes next settles for the app's own Settle.
-    again.bench.session.clear();
-    assert_eq!(again.bench.session.settle_read(), guided::SETTLE_S);
+    // What comes next settles for the app's own Settle, and a new one runs
+    // from its own moves, not from the opened take's turns.
+    let next = &mut again.bench.session;
+    next.clear();
+    assert_eq!(next.settle_read(), guided::SETTLE_S);
+    next.listen();
+    next.move_to(25.0, Position::DialUp, Position::DialDown)
+        .unwrap();
+    next.resettle(9.0);
+    assert_eq!(next.settles(), [(25.0, 34.0)]);
+}
+
+/// A take whose Settle was counted from the turn's start and saved so
+/// (#3750) may end its settling before the stand arrived: none of it was
+/// settled, and one set anew runs from the arrival at once (Norm 262).
+#[test]
+fn a_settle_saved_shorter_than_the_turn_is_put_right_by_a_new_one() {
+    let dir = take("short", &[("DU", 28_800), ("DD", 28_800)], false);
+    settle(&dir, &[0.0, 9.0]);
+    let path = dir.join(MANIFEST);
+    let toml = std::fs::read_to_string(&path).unwrap();
+    let masks = "masked = [[25.0, 37.0]]\nfile =";
+    std::fs::write(&path, toml.replace("file =", masks)).unwrap();
+    let mut app = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let session = &mut app.bench.session;
+    assert_eq!(session.settles(), [(25.0, 34.0)], "as listed");
+    assert_eq!(session.settle_read(), 0.0);
+    session.resettle(10.0);
+    assert_eq!(session.settles(), [(25.0, 47.0)]);
 }
