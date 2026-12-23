@@ -164,7 +164,7 @@ fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
     // A skipped step reads as such, and the plan goes on past it.
     run.skip(1, &utc(30.0), 149.9).unwrap();
     assert_eq!(
-        row_state(&run, 1, now),
+        row_state(&run, 1, now, 6),
         Some(RowState::Skipped { mean_deg: 149.9 })
     );
     assert_eq!(
@@ -322,13 +322,13 @@ fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
     run.end_stopped(1, &utc(41.2 + STOP_H), &utc(41.2), None)
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &[]), Next::Done);
-    let state = row_state(&run, 1, T0 + 42.0 * H).unwrap();
+    let state = row_state(&run, 1, T0 + 42.0 * H, 6).unwrap();
     assert_eq!(
         words::row_state_utc(state),
         "Stopped at 41.2 h, before the verticals averaged 190°"
     );
     assert_eq!(
-        row_state(&run, 2, T0 + 42.0 * H),
+        row_state(&run, 2, T0 + 42.0 * H, 6),
         Some(RowState::NeverStarts)
     );
 }
@@ -393,26 +393,32 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         steps,
     };
     // A first Cycle visits its own positions at once.
-    assert_eq!(needs_reference(&plan(vec![fallen.clone()]), 0, &list), None);
+    assert_eq!(
+        needs_reference(&plan(vec![fallen.clone()]), 0, &list, list.len()),
+        None
+    );
     // After 30 h on CL, neither DU nor CU is visited in time.
     let late = plan(vec![
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&late, 1, &list), Some(p("DU")));
+    assert_eq!(needs_reference(&late, 1, &list, list.len()), Some(p("DU")));
     // A Positions Test at full wind covers DU, not CU.
     let test = plan(vec![
         Step::positions_test(Wind::FullWind),
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&test, 2, &list), Some(p("CU")));
+    assert_eq!(needs_reference(&test, 2, &list, list.len()), Some(p("CU")));
     // A step of no known length before it: nothing is sure.
     let unknown = plan(vec![
         cycle(&["CL"], Until::Steady),
         cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
     ]);
-    assert_eq!(needs_reference(&unknown, 1, &list), Some(p("DU")));
+    assert_eq!(
+        needs_reference(&unknown, 1, &list, list.len()),
+        Some(p("DU"))
+    );
     // A Dynamic Poise step is timed as its eight stops: at 920 s each
     // they end at 7,360 s, past the 2 h, so DU is not visited in time
     // (timed as four, 3,680 s, it would be).
@@ -423,7 +429,10 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         },
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&poise_first, 1, &list), Some(p("DU")));
+    assert_eq!(
+        needs_reference(&poise_first, 1, &list, list.len()),
+        Some(p("DU"))
+    );
     let short_poise = plan(vec![
         Step::DynamicPoise {
             settle_s: Some(20.0),
@@ -431,11 +440,49 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         },
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&short_poise, 1, &list), None);
+    assert_eq!(needs_reference(&short_poise, 1, &list, list.len()), None);
     assert_eq!(
         words::needs_reference(p("DU"), PositionNames::Crown),
         "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU."
     );
+}
+
+/// A Positions Test before the step is timed by all its stops, My List's
+/// unnamed ones too, as the row's hours are (Vernon 405 on #3469): at
+/// 1,320 s a stop, one named stop alone ends in time for a visit in CU,
+/// six end at 7,920 s, past the 2 h.
+#[test]
+fn a_reference_counts_a_tests_unnamed_stops() {
+    let list = [p("DU")];
+    let plan = Plan {
+        name: "x".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind).timed(20.0, 1300.0),
+            cycle(&["CU"], Until::FallenBy { deg: 70.0 }),
+        ],
+    };
+    assert_eq!(needs_reference(&plan, 1, &list, 1), None);
+    assert_eq!(needs_reference(&plan, 1, &list, 6), Some(p("CU")));
+}
+
+/// A Cycle at the current position as the first step reads its fall
+/// against its own first visits, so the plan can start; after a step that
+/// leaves no visit there in time it can't, as the position held then
+/// isn't known (#3423).
+#[test]
+fn a_first_cycle_at_the_current_position_is_its_own_reference() {
+    let here = |until: Until| Step::cycle(RunDownPositions::Current, until);
+    let plan = |steps: Vec<Step>| Plan {
+        name: "x".into(),
+        steps,
+    };
+    let fallen = here(Until::FallenBy { deg: 70.0 });
+    assert_eq!(
+        needs_reference(&plan(vec![fallen.clone()]), 0, &[], 0),
+        None
+    );
+    let late = plan(vec![here(Until::ForH { h: 30.0 }), fallen]);
+    assert!(needs_reference(&late, 1, &[], 0).is_some());
 }
 
 #[test]
@@ -610,7 +657,7 @@ fn a_fall_with_no_reference_runs_until_the_watch_stops() {
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &late), Next::Done);
     assert_eq!(
-        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H).unwrap()),
+        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H, 6).unwrap()),
         "Stopped at 41.2 h, before it had fallen 40°"
     );
 }
@@ -625,7 +672,7 @@ fn norm_244_a_one_position_fall_takes_the_full_wind_tests_one_visit() {
     ];
     let run = run_at(steps, 2, 4.2, &["DU"]);
     let list = [p("DU"), p("CL"), p("CR")];
-    assert_eq!(needs_reference(&run.plan, 2, &list), None);
+    assert_eq!(needs_reference(&run.plan, 2, &list, list.len()), None);
     let full = visits(0, &[("DU", 300.0), ("CL", 270.0), ("CR", 265.0)], 0.1);
     let now = |amp: f64| -> Vec<Read> {
         full.iter()
@@ -864,7 +911,7 @@ fn the_editor_and_the_fall_time_a_reference_by_the_visits_start() {
     ];
     let run = run_at(steps, 1, 2.0, &["DU", "CL"]);
     let list = [p("DU"), p("CL"), p("CR")];
-    assert_eq!(needs_reference(&run.plan, 1, &list), None);
+    assert_eq!(needs_reference(&run.plan, 1, &list, list.len()), None);
     let settled = |r: Read| Read {
         from_unix: r.visit_unix + 20.0,
         ..r

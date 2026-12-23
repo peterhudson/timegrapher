@@ -1943,9 +1943,11 @@ impl TimegrapherApp {
     }
 
     /// Whether to hold the computer awake now: listening to the
-    /// microphone, while the app asks to stay awake (`asks_awake`).
+    /// microphone or a test plan running, waiting for a step's time
+    /// included (#3424), while the app asks to stay awake (`asks_awake`).
     pub(crate) fn wants_awake(&self) -> bool {
-        self.asks_awake() && self.running() && self.bench.session.mic()
+        let listens = self.running() && self.bench.session.mic();
+        self.asks_awake() && (listens || self.plan_running())
     }
 
     /// Seconds of sound heard so far in this session, for the log.
@@ -1997,7 +1999,8 @@ impl TimegrapherApp {
         };
         live.follow_numbering(&mut rec.anchor, &mut rec.numbering_seen);
         let now = recording::RebuildSeen::of(live);
-        if now.switch_s != rec.rebuild_seen.switch_s {
+        // A template only dropped (the beat lost) leaves the points as they were read.
+        if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
             self.bench.results.bg.trend = None;
             self.bench.results.trend = live.trend(self.bench.take.average_s);
         }

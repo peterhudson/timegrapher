@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/server"
 cp "$bin/timegrapher-mcp$ext" "$bin/timegrapher$ext" "$work/server/"
 chmod +x "$work/server/"*
-cp "$root/packaging/icon.png" "$work/icon.png"
+cp "$root/brand/logo/png/app-icon-512.png" "$work/icon.png"
 cp "$root/LICENSE" "$work/LICENSE"
 sed -e "s/@VERSION@/$version/g" \
     -e "s/@SERVER@/timegrapher-mcp$ext/g" \
