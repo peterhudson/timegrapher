@@ -298,7 +298,7 @@ pub(crate) fn later_sound(unlock_s: f64, guide_s: f64) -> bool {
 /// 62 h. On Peter's Submariner at Crown Down a faint sound at 18.4 ms was
 /// read as the Tock's unlock against the Tick's 14 ms, about 27% apart
 /// (#1703, Norm's ruling).
-const SIDES_UNLOCK_AGREE_SHARE: f64 = 0.15;
+pub(crate) const SIDES_UNLOCK_AGREE_SHARE: f64 = 0.15;
 
 /// A sound 1 found from the start of a template [`template_pre_s`] long,
 /// earlier than the one found from the guide and at least this share of
