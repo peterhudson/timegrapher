@@ -42,6 +42,9 @@ pub struct Header {
     /// ([`take_date`]).
     pub date: Option<String>,
     pub calibre: Option<String>,
+    /// The beat rate set or found. On Auto off every standard rate the
+    /// Beat Rate line gives the first reading's rate heard instead
+    /// ([`crate::set_rate::off_standard_text`]).
     pub bph: Option<u32>,
     pub lift_angle_deg: Option<f64>,
     pub settle_s: Option<f64>,
@@ -129,7 +132,7 @@ pub fn positions_listed(
     (order, list): (&[Position], &[Position]),
     readings: &[Reading],
 ) -> String {
-    let mut out = heading("Positions Test", header);
+    let mut out = heading_of("Positions Test", header, readings);
     let pf = crate::stop::table::positions_figures(figures, order, list);
     let ix = pf.ix;
     let name = |p: Position| p.label_in(header.names);
@@ -170,7 +173,7 @@ pub fn positions_listed(
 /// the once-round wave and the heavy spot ([`poise::PoiseFit::sentence`])
 /// with its caveats, and the conditions found in the sound. No picture.
 pub fn poise(header: &Header, readings: &[Reading]) -> String {
-    let mut out = heading("Dynamic Poise Test", header);
+    let mut out = heading_of("Dynamic Poise Test", header, readings);
     let figures = figures(readings);
     let ix = session::sourced_indices_over(None, &figures, &Position::UPRIGHT);
     let name = |p: Position| p.poise_label_in(header.names);
@@ -199,7 +202,7 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
 
 /// The heading: the test's name, then the watch and how it was read, a
 /// line each, with the names lined up.
-fn heading(title: &str, h: &Header) -> String {
+fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     let mut lines: Vec<(&str, String)> = Vec::new();
     let mut add = |k, v: Option<String>| {
         if let Some(v) = v.filter(|v| !v.trim().is_empty()) {
@@ -211,7 +214,10 @@ fn heading(title: &str, h: &Header) -> String {
     add("Calibre", h.calibre.clone());
     add(
         "Beat Rate",
-        h.bph.map(|b| format!("{} bph", grouped(u64::from(b)))),
+        readings
+            .first()
+            .and_then(crate::set_rate::off_standard_text)
+            .or_else(|| h.bph.map(|b| format!("{} bph", grouped(u64::from(b))))),
     );
     add(
         "Lift Angle",

@@ -140,3 +140,33 @@ fn with_no_watch_heard_on_auto_the_header_says_auto_alone() {
     assert_eq!(watch_line(&text), format!("Watch        {want}"));
     assert_eq!(movement_row(&text), want);
 }
+
+/// The text reports' Beat Rate line gives the rate heard in the header's
+/// words where Auto's lock is off every standard rate, never the standard
+/// rate it was read against (#2554); a rate found or set as before.
+#[test]
+fn the_text_reports_give_the_rate_heard_off_every_standard() {
+    let cases = [
+        ("off", 17_570, "null", "Auto, 17570 bph heard"),
+        ("std", 18_000, "null", "18,000 bph"),
+        ("set", 17_570, "17280", "17,280 bph"),
+    ];
+    for (name, bph, rec, want) in cases {
+        let dir = Dir::new(&format!("report-{name}"));
+        let take = take(&dir.0, Some(bph), rec);
+        // A Positions Test's report and, for a 45° stop, a Dynamic
+        // Poise test's.
+        for (position, file) in [("DU", "positions-report.txt"), ("1H30", "poise-report.txt")] {
+            let toml = dir.0.join("session.toml");
+            let text = format!("[[recording]]\nfile = \"take.wav\"\nposition = \"{position}\"\n");
+            std::fs::write(toml, format!("bph = 17280\n\n{text}")).unwrap();
+            let doc: serde_json::Value =
+                serde_json::from_str(&run(&["session", &take, "--json"])).unwrap();
+            let report = &doc["text_reports"][0];
+            assert_eq!(report["file"], file, "{name}");
+            let text = report["text"].as_str().unwrap();
+            let line = text.lines().find(|l| l.starts_with("Beat Rate")).unwrap();
+            assert_eq!(line, format!("Beat Rate  {want}"), "{name}, {file}");
+        }
+    }
+}

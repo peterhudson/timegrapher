@@ -1368,7 +1368,8 @@ text has no mark. **Save as Text…** saves the plain-text report core
 `text_report::positions` writes, the one `timegrapher session` writes as
 `positions-report.txt`: the watch, the Date (the take's start, from its
 name, or the test's own start before the take is saved), calibre, beat
-rate, lift angle (left out only when it is the default and the calibre's
+rate (on Auto off every standard rate, the rate heard: "Auto, 17571 bph
+heard", core `set_rate::off_standard_text`), lift angle (left out only when it is the default and the calibre's
 name already gives it, as "Rolex 3235 (53°)"), settling and
 measuring times and the software, then the table lined up in columns, the
 vertical less horizontal figures and the notes, wrapped at 72 columns. It

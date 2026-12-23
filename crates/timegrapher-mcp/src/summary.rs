@@ -145,8 +145,16 @@ pub fn lead(doc: &Value) -> Option<String> {
         }
         lines.push("Readings by position:".to_string());
         lines.extend(position_lines(&doc["readings"]));
-        for s in doc["report"]["states"].as_array().into_iter().flatten() {
+        let states = doc["report"]["states"].as_array();
+        for s in states.into_iter().flatten() {
             lines.push(characteristic_values(s));
+        }
+        if states.is_some_and(|s| !s.is_empty()) {
+            // Core's own words for what they leave out (#3153).
+            let read = doc["readings"].as_array().into_iter().flatten();
+            let read = read.filter_map(|r| r["position"].as_str());
+            let read = read.filter_map(timegrapher_core::session::Position::parse);
+            lines.extend(timegrapher_core::session::six_only_note(read).map(String::from));
         }
         lines.extend(poise_lines(&doc["poise"]));
         // The two-amplitude comparison, whole, in core's words (#2672).
@@ -890,6 +898,41 @@ mod tests {
         );
         assert!(s.contains("Characteristic values, wind not given:"), "{s}");
         assert!(!s.contains("full wind"), "{s}");
+    }
+
+    /// The characteristic values are over the six positions: a session
+    /// that also read a 45° stop or typed angles says they are not in
+    /// them, once, after the values, and one of the six says nothing
+    /// (#3153).
+    #[test]
+    fn figures_that_leave_out_a_position_read_say_so() {
+        use timegrapher_core::session::{Position, SIX_ONLY_NOTE};
+        let typed = "Wrist Out (tilt 30°, rotation 90°)";
+        assert!(Position::parse(typed).unwrap().is_typed());
+        let read = |positions: &[&str]| {
+            let readings: Vec<Value> = positions
+                .iter()
+                .map(|p| {
+                    json!({ "position": p, "wind_h": null,
+                        "measurement": { "watch_heard": true, "rate_s_per_day": 4.0 } })
+                })
+                .collect();
+            lead(&json!({
+                "schema": "timegrapher.session/4",
+                "readings": readings,
+                "report": { "states": [{ "wind_h": null, "x": 4.0 }, { "wind_h": 24.0, "x": 5.0 }] },
+            }))
+            .unwrap()
+        };
+        let six = ["CH", "CB", "9H", "6H", "3H", "12H"];
+        for other in ["1H30", typed] {
+            let s = read(&[&six[..], &[other]].concat());
+            assert_eq!(s.matches(SIX_ONLY_NOTE).count(), 1, "{other}: {s}");
+            let after = s.find("Characteristic values after 24 h").unwrap();
+            assert!(s.find(SIX_ONLY_NOTE).unwrap() > after, "{other}: {s}");
+        }
+        let s = read(&six);
+        assert!(!s.contains(SIX_ONLY_NOTE), "{s}");
     }
 
     /// Positions read over a run the stand turned through them are said to

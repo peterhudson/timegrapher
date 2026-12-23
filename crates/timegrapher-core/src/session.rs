@@ -1854,10 +1854,10 @@ mod session_aggregates;
 pub(crate) use session_aggregates::and_list;
 pub use session_aggregates::{
     comparison, group_count, group_mean, has_mean, judge_rows_lock, largest_beat_error,
-    mean_of_words, mean_se, position_rows, positions_table, sourced, sourced_indices,
-    sourced_indices_over, Comparison, FigureSes, LargestBeatError, LiftGap, PositionGroup,
-    PositionRow, PositionsTable, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS,
-    POSITION_MIN_S,
+    mean_of_words, mean_se, position_rows, positions_table, six_only_note, sourced,
+    sourced_indices, sourced_indices_over, Comparison, FigureSes, LargestBeatError, LiftGap,
+    PositionGroup, PositionRow, PositionsTable, SourcedFigures, TakeRead, IE_NAME, IM_NAME,
+    MEAN_LEAST_POSITIONS, POSITION_MIN_S, SIX_ONLY_NOTE,
 };
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
@@ -2100,7 +2100,20 @@ fn findings(readings: &[Reading]) -> Vec<Finding> {
             .rsplit(['/', '\\'])
             .find(|s| !s.is_empty())
             .unwrap_or(&r.label);
-        format!("{} ({name}{w})", r.position.display_label())
+        // The whole take, "." or ". (17–77 s)", has no name to give (#3475).
+        let name = match name.strip_prefix('.') {
+            Some("") => "",
+            Some(s) if s.starts_with(" (") => s.trim_matches([' ', '(', ')']),
+            _ => name,
+        };
+        let of = format!("{name}{w}");
+        let of = of.trim_start_matches(", ");
+        let position = r.position.display_label();
+        if of.is_empty() {
+            position
+        } else {
+            format!("{position} ({of})")
+        }
     };
 
     for (ri, r) in readings.iter().enumerate() {

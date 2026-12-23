@@ -144,6 +144,15 @@ pub fn header_text(r: &crate::session::Reading) -> String {
     }
 }
 
+/// [`header_text`] of a reading on Auto whose lock was judged off every
+/// standard rate, "Auto, 17571 bph heard" (#2554): a report whose Beat
+/// Rate line would give the standard rate it was read against gives this.
+/// `None` for a rate set, or found.
+pub fn off_standard_text(r: &crate::session::Reading) -> Option<String> {
+    let off = crate::measure::off_standard(&r.measurement.caveats).is_some();
+    (r.bph_set.is_none() && off).then(|| header_text(r))
+}
+
 /// What a session file whose calibre's rate is set aside says
 /// ([`set_aside_why`]): its takes are read on Auto, unless a rate is set.
 pub fn session_set_aside_text(calibre: Option<&Calibre>, bph: Option<u32>) -> Option<String> {

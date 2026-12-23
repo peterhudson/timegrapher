@@ -745,7 +745,9 @@ the reader; the watchmaker skill discusses it.
 ## Characteristic values
 
 Per state of wind (readings with the same `wind_h` to a tenth of an
-hour, and those with none as one state of their own), following Witschi:
+hour, and those with none as one state of their own), over the six
+positions alone (DU, DD, CU, CD, CL, CR; readings at a 45° stop or typed
+angles are not in them), following Witschi:
 
 | Value | Meaning |
 | --- | --- |

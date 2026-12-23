@@ -94,6 +94,19 @@ pub fn sourced_indices(wind_h: Option<f64>, figures: &[SourcedFigures]) -> State
     sourced_indices_over(wind_h, figures, &Position::ALL)
 }
 
+/// Which positions a session's characteristic values are over
+/// ([`sourced_indices`]), said where it read any other (#3153).
+pub const SIX_ONLY_NOTE: &str = "The characteristic values take in only Dial Up, Dial Down, \
+    Crown Up, Crown Down, Crown Left and Crown Right; the other positions read are not in them.";
+
+/// [`SIX_ONLY_NOTE`] where `read` holds a position outside
+/// [`Position::ALL`]: a 45° stop or typed angles.
+pub fn six_only_note(read: impl IntoIterator<Item = Position>) -> Option<&'static str> {
+    read.into_iter()
+        .any(|p| !Position::ALL.contains(&p))
+        .then_some(SIX_ONLY_NOTE)
+}
+
 /// [`sourced_indices`] over `over`, the positions a test takes in: the
 /// six for the Positions Test and `session`, the eight upright stops
 /// ([`Position::UPRIGHT`]) for a Dynamic Poise test. Figures of other

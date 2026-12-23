@@ -198,6 +198,8 @@ fn scan(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     for p in paths {
         if !p.is_dir() {
+            // Not there: said so, not that its name gives no position (#3475).
+            fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
             out.push(p.clone());
             continue;
         }
@@ -1733,9 +1735,7 @@ fn print_notes(s: &Session) {
         "Readings leave out the settling time at the start of each position, as record's quick check does. That check uses the session file's settle_s (20 s when the file has none, as this summary does) and none of --settle, --bph, --lift, --calibre, a reading's own settle_s, measure_s, start_s, end_s, a clock log, card_ppm_fast or a restart in listening, so a reading that uses one of these can differ from it."
     );
     if s.readings.iter().any(|r| r.measurement.calibrated) {
-        println!(
-            "The sound card's clock is corrected where a clock log or card_ppm_fast is given."
-        );
+        println!("The sound card's clock is corrected in every reading not marked (card clock).");
     }
     if let Some(n) = s.report.run_note {
         println!("{n}");
