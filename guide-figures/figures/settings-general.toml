@@ -1,13 +1,13 @@
-# Chapter 24: Settings at Watches Folder.
-output = "settings-watches-folder.png"
+# Chapter 24: Settings at General.
+output = "settings-general.png"
 
-# 1 Location and Show in File Manager, 2 what it holds, 3 Move Watches…,
-# 4 Choose Another….
-marks = [[1, 1172, 268], [2, 1172, 312], [3, 664, 392], [4, 802, 392]]
+# 1 Appearance, 2 Position Names, 3 Listening, 4 Headphones,
+# 5 Watches Folder, 6 More.
+marks = [[1, 230, 193], [2, 260, 476], [3, 1158, 193], [4, 1189, 387], [5, 1231, 533], [6, 1124, 721]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 3], ["click", 1100, 19], ["sleep", 2], ["click", 424, 243], ["sleep", 3]]
+actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3]]
 
 [wait]
 at_least = 5

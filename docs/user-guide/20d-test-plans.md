@@ -114,10 +114,8 @@ change them on its card.
   for the station, a 24 Hours After step with no Full Wind step before
   it, a Cycle until it has fallen with no visit to its position within
   2 h of the wind before it, a Cycle through My List with no
-  named position, a stand that isn't set up yet or
-  was taught position by position (a taught stand doesn't turn the
-  watch in a test yet, [chapter 3c](03c-motorised-stand.md)), or no
-  watch picked.
+  named position, a stand that isn't set up yet
+  ([chapter 3c](03c-motorised-stand.md)), or no watch picked.
 - **Stop Plan…** on the Listen card ends the plan after asking, with
   **Keep Measuring** the default (**Keep Waiting** while a step waits).
   The step under way ends and its take is kept, with every take before
