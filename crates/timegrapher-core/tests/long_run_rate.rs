@@ -141,8 +141,11 @@ fn a_rate_that_falls_early_reads_its_gain_over_the_run() {
     let period = timegrapher_core::timing::period_s(3600.0 / BPH as f64, rate);
     assert_eq!(f.period_s, period, "the period follows the rate");
     // One line read it about 2.5 s/d low (#3490).
+    let fit = timing::fit_run(&beats, BPH, &[]).expect("a fit");
+    assert_eq!(fit.period_s, period, "a reading's period follows it too");
     let reading = reading_rate(&log_of(beats, RUN_S), &[]);
     assert!((reading - truth).abs() < 0.05, "{reading} against {truth}");
+    assert_eq!(reading, rate, "a reading and `long` give one rate");
 }
 
 /// A reading under 35 min keeps its fit, to the bit.
@@ -157,6 +160,14 @@ fn a_reading_under_35_min_keeps_its_fit() {
         let reading = reading_rate(&log_of(beats, run.run_s), &[]);
         assert_eq!(reading == one_line, same, "{run_s} s: {reading} {one_line}");
     }
+    // 34 min 55 s, a cut, and 9 s more: too short to read, so not heard.
+    run.run_s = 2104.0;
+    let (beats, _) = run.beats();
+    let rate = |f: Option<timing::TimingFit>| f.expect("a fit").rate_s_per_day;
+    assert_eq!(
+        rate(timing::fit_run(&beats, BPH, &[2095.0])),
+        rate(timing::fit_pieces(&beats, BPH, &[2095.0]))
+    );
 }
 
 /// The gains of a Power Reserve run's hours add up to the run's
