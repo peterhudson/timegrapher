@@ -201,7 +201,8 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
 }
 
 /// The heading: the test's name, then the watch and how it was read, a
-/// line each, with the names lined up.
+/// line each, with the names lined up. The beat rate heard is the first
+/// reading's with a watch in it: a first stop can be empty.
 fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     let mut lines: Vec<(&str, String)> = Vec::new();
     let mut add = |k, v: Option<String>| {
@@ -215,7 +216,8 @@ fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     add(
         "Beat Rate",
         readings
-            .first()
+            .iter()
+            .find(|r| r.measurement.watch_heard)
             .and_then(crate::set_rate::off_standard_text)
             .or_else(|| h.bph.map(|b| format!("{} bph", grouped(u64::from(b))))),
     );

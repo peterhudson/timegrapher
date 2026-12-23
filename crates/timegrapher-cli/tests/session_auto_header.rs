@@ -170,3 +170,26 @@ fn the_text_reports_give_the_rate_heard_off_every_standard() {
         }
     }
 }
+
+/// The first stop can be empty, started before the watch was on the
+/// microphone: the reports give the rate heard at the next one.
+#[test]
+fn the_text_reports_give_the_rate_heard_after_an_empty_first_stop() {
+    let dir = Dir::new("report-empty-first");
+    let take = take(&dir.0, Some(17_570), "null");
+    std::fs::write(dir.0.join("empty.wav"), noise_wav(48_000, 40)).unwrap();
+    for (first, next) in [("DU", "DD"), ("1H30", "4H30")] {
+        let text = format!(
+            "[[recording]]\nfile = \"empty.wav\"\nposition = \"{first}\"\n\n\
+             [[recording]]\nfile = \"take.wav\"\nposition = \"{next}\"\n"
+        );
+        std::fs::write(dir.0.join("session.toml"), text).unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_str(&run(&["session", &take, "--json"])).unwrap();
+        let heard = |i: usize| doc["readings"][i]["measurement"]["watch_heard"].as_bool();
+        assert_eq!((heard(0), heard(1)), (Some(false), Some(true)), "{doc}");
+        let text = doc["text_reports"][0]["text"].as_str().unwrap();
+        let line = text.lines().find(|l| l.starts_with("Beat Rate"));
+        assert_eq!(line, Some("Beat Rate  Auto, 17570 bph heard"), "{text}");
+    }
+}
