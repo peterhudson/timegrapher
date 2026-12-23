@@ -4,6 +4,10 @@
 use super::{again_words, phase_words_at, theme, Kind, Phase, Test};
 use eframe::egui::{self, RichText, Vec2};
 
+/// Between one chip and the next, and between them and the line before.
+const CHIP_GAP: f32 = 4.0;
+const CHIPS_OFF: f32 = 8.0;
+
 /// Every line of what happens next the step panel can show in `test`,
 /// at each step settling, measuring, paused and waiting to be turned,
 /// and once finished with its last step to measure again (#3012).
@@ -27,9 +31,13 @@ fn details(test: &Test) -> Vec<String> {
 /// in the panel's own width `room`.
 pub(super) fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test, room: f32) {
     let pal = theme::pal(ui);
-    let chips_w = test.order().len() as f32 * (chip_w(test.kind) + 4.0) + 8.0;
-    let detail_w = if room >= chips_w + 60.0 {
-        room - chips_w
+    // The chips beside it where the panel's own width has room for them,
+    // all or none (#2820, #3058).
+    let n = test.order().len() as f32;
+    let chips_w = n * (chip_w(test.kind) + CHIP_GAP) - CHIP_GAP;
+    let beside = room >= CHIPS_OFF + chips_w + 60.0;
+    let detail_w = if beside {
+        room - CHIPS_OFF - chips_w
     } else {
         room
     };
@@ -47,6 +55,7 @@ pub(super) fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test, room: f3
         .fold(0.0_f32, f32::max);
     let two_lines = (2.0 * ui.text_style_height(&egui::TextStyle::Small) + 4.0).max(longest);
     ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = CHIPS_OFF;
         ui.allocate_ui_with_layout(
             Vec2::new(detail_w, two_lines),
             egui::Layout::top_down(egui::Align::Min),
@@ -59,22 +68,19 @@ pub(super) fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test, room: f3
                 );
             },
         );
-        step_chips(ui, test);
+        if beside {
+            step_chips(ui, test);
+        }
     });
 }
 
 /// The six positions as chips after what the step is doing: done, the one
-/// under way, and those to come, each its code. Left out where the panel
-/// has no room for them.
+/// under way, and those to come, each its code.
 fn step_chips(ui: &mut egui::Ui, test: &Test) {
     let pal = theme::pal(ui);
     let font = egui::FontId::proportional(11.0);
-    let (w, h, gap) = (chip_w(test.kind), 16.0, 4.0);
-    let all = test.order().len() as f32 * (w + gap);
-    if ui.available_width() < all + 8.0 {
-        return;
-    }
-    ui.add_space(ui.available_width() - all);
+    let (w, h) = (chip_w(test.kind), 16.0);
+    ui.spacing_mut().item_spacing.x = CHIP_GAP;
     let done = test.stretches().len();
     for i in 0..test.order().len() {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
@@ -111,7 +117,7 @@ fn step_chips(ui: &mut egui::Ui, test: &Test) {
 }
 
 /// A chip's width: room for "10H30" in the Dynamic Poise test.
-fn chip_w(kind: Kind) -> f32 {
+pub(super) fn chip_w(kind: Kind) -> f32 {
     match kind {
         Kind::Positions | Kind::Complication => 26.0,
         Kind::Poise => 38.0,

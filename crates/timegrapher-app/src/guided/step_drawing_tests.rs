@@ -309,6 +309,50 @@ fn the_step_panel_keeps_one_height_beside_the_drawing() {
     }
 }
 
+/// Every position has its chip in every phase, whole and inside the
+/// panel, or, in a panel too narrow for them, none has (#2820, #3058).
+#[test]
+fn the_step_panel_draws_every_chip_inside_it_or_none() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for test in [Test::new(), Test::poise()] {
+        let test = test.timed(20.0, 60.0);
+        for w in [300.0, 420.0, 600.0, 1000.0, 1900.0] {
+            for phase in [
+                Phase::Settling(12.0),
+                Phase::Measuring(30.0),
+                Phase::Paused,
+                Phase::Turn,
+            ] {
+                let mut edge = 0.0;
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 400.0))),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        edge = ui.max_rect().right();
+                        super::super::banner(ui, &test, phase, None);
+                    });
+                });
+                let width = super::super::step_line::chip_w(test.kind);
+                let chips: Vec<Rect> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        Shape::Rect(r) if r.rect.size() == Vec2::new(width, 16.0) => Some(r.rect),
+                        _ => None,
+                    })
+                    .collect();
+                let all = test.order().len();
+                let at = format!("{:?} at {w} {phase:?}: {chips:?}", test.kind);
+                assert!(chips.len() == all || w < 600.0 && chips.is_empty(), "{at}");
+                assert!(chips.iter().all(|r| r.right() <= edge), "{edge} {at}");
+            }
+        }
+    }
+}
+
 /// Over, up and flat each draw their arrow too, as the turns in the
 /// plane do (Trevor on #2819: an arrow for the turns alone survived).
 #[test]

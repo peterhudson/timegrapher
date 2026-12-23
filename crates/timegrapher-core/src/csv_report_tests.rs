@@ -277,18 +277,31 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
 }
 
 /// The Dynamic Poise table: the same columns, each stop named by the
-/// hour, an Average row and nothing after it but the fit's words.
+/// hour, no Average row before two are read (#2924) and nothing after it
+/// but the fit's words.
 #[test]
 fn a_dynamic_poise_table_has_the_same_columns() {
     let text = poise(&Head::default(), &[], &Position::UPRIGHT, ',');
     assert!(
         text.ends_with(
             "\nPosition,Rate (s/d),Rate Standard Error (s/d),From Average (s/d),Amplitude (°),\
-             Amplitude Standard Error (°),Beat Error (ms),Beat Error Standard Error (ms)\n\
-             Average,,,,,,,\n"
+             Amplitude Standard Error (°),Beat Error (ms),Beat Error Standard Error (ms)\n"
         ),
         "{text}"
     );
+}
+
+/// A mean of one position is that position: the Average row, with every
+/// figure in it, comes with the second read, as in the pane (#2924).
+#[test]
+fn an_average_row_comes_with_the_second_position() {
+    let of = |n: usize| {
+        let figures = &six()[..n];
+        positions(&test_head(), figures, &[], None, &order_of(figures), ',')
+    };
+    let row = |text: &str| text.lines().any(|l| l.starts_with("Average,"));
+    assert!(!row(&of(1)), "{}", of(1));
+    assert!(row(&of(2)), "{}", of(2));
 }
 
 /// A reading at `p`, for a table of readings.
