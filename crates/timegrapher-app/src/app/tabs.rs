@@ -805,6 +805,11 @@ impl TimegrapherApp {
         if self.bench_count() < 2 {
             return;
         }
+        // Refused since it was asked: the E-STOP pressed under its question
+        // (#3420).
+        if let (Some(_), Some(why)) = (removing, self.remove_refused()) {
+            return self.info_msg(why);
+        }
         let station = self.shown_station();
         let i = self.shown_at;
         let name = self.tab_name(i);

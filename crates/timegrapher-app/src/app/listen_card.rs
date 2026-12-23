@@ -49,8 +49,16 @@ impl TimegrapherApp {
     pub(super) fn position_editable(&self) -> bool {
         // A test not yet ended, running or stopped, sets it; one ended
         // (its readings in) leaves it to the card.
-        let testing = self.guided_running() || self.reserve_running();
+        // A plan sets it from its start to its end, between its steps too
+        // (#3486).
+        let testing = self.guided_running() || self.reserve_running() || self.plan_running();
         !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
+    }
+
+    /// Whether the position on the card is a running plan's: never a
+    /// recording's opened while the plan waits, which is its history.
+    fn plan_holds_position(&self) -> bool {
+        self.plan_running() && (self.bench.session.mic() || self.bench.recording.live.is_none())
     }
 
     /// Why the Position card's buttons can't be pressed now.
@@ -61,6 +69,8 @@ impl TimegrapherApp {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
         } else if self.guided_running() {
             "The test sets the position."
+        } else if self.plan_holds_position() {
+            "The test plan sets the position."
         } else {
             "Shown, not set here: an opened take's positions are kept as they were."
         }
@@ -77,7 +87,7 @@ impl TimegrapherApp {
         if let Some(p) = self.bench.take.next_position {
             return p;
         }
-        if self.position_editable() || self.running() {
+        if self.position_editable() || self.running() || self.plan_holds_position() {
             return self.bench.take.position;
         }
         // An ended cycled run: where the stand left the watch.
@@ -158,6 +168,7 @@ impl TimegrapherApp {
             };
         ListenIcons {
             save,
+            words: testing || self.plan_running(),
             headphones: mic,
         }
     }
@@ -1292,9 +1303,14 @@ impl TimegrapherApp {
         // Start Test is on the Listen card, in the readings: shown, so the
         // test set up can be started without the View menu (#2383).
         self.bench.panes_view.show_readings = true;
+        // Where the test begins: the watch is put there by hand now. A
+        // stand turns it there at Start Test, so until then the card and
+        // the Stand pane say where it is (#3446).
+        let by_hand = self.station().stand.is_none();
         if kind == NewTake::Positions {
-            // Where the test begins.
-            self.set_position(guided::ORDER[0]);
+            if by_hand {
+                self.set_position(guided::ORDER[0]);
+            }
             self.bench.test.guided_earlier_for = None;
             self.find_full_wind();
             self.reveal_pane(Pane::PositionsTest);
@@ -1302,7 +1318,9 @@ impl TimegrapherApp {
             // The card shows the eight with its buttons for them (Hugh's
             // spec): at 10 from here on, until switched back.
             self.bench.test.ten_positions = true;
-            self.set_position(guided::POISE_ORDER[0]);
+            if by_hand {
+                self.set_position(guided::POISE_ORDER[0]);
+            }
             self.reveal_pane(Pane::DynamicPoise);
         } else if kind == NewTake::Complication {
             // In the position the card shows: set it there first.
@@ -1322,8 +1340,12 @@ impl TimegrapherApp {
     /// picked or loaded for it goes too, so it isn't shown on the Bench
     /// after.
     pub(super) fn leave_ready_test(&mut self) {
-        // Set up only, never begun: the card goes back as it was.
+        // Set up only, never begun: the card goes back as it was. With a
+        // stand it was never moved for the test, only picked since.
         if self.ready_test().is_some() {
+            if self.station().stand.is_some() {
+                self.bench_before_at(self.bench.take.position);
+            }
             self.bench_back(false);
         }
         self.bench.test.test_ready = None;
@@ -1350,6 +1372,12 @@ impl TimegrapherApp {
 
     /// Why Start Test can't start the test set up, if it can't.
     pub(super) fn start_test_why_not(&self) -> Option<String> {
+        // Held by the E-STOP: nothing is measured or turned before All
+        // Clear, as for a position picked (#3458).
+        let held = (self.shown_station()).is_some_and(|i| self.e_stop_holds(i));
+        if held && self.ready_test().is_some() {
+            return Some(stand_row::HELD_FIRST.into());
+        }
         // A take still being read to compare with: Start waits for its
         // result, never taking the one it replaces (#2411).
         if let Some(r) = self
@@ -2189,13 +2217,17 @@ fn listen_length(ui_b: &mut egui::Ui, top: egui::Rect, length: &str, state: &str
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ListenIcons {
     pub(super) save: bool,
+    /// Listen or Stop is a button in words, a test's or a plan's ("Start
+    /// Test", "Stop Plan…"), about two icons wide.
+    pub(super) words: bool,
     pub(super) headphones: bool,
 }
 
 impl ListenIcons {
-    /// Three icons in all: the card is laid wider at its compact steps.
+    /// Three icons in all, or as much with a button in words (#3488): the
+    /// card is laid wider at its compact steps.
     pub(super) fn three(self) -> bool {
-        self.save && self.headphones
+        (self.save || self.words) && self.headphones
     }
 }
 

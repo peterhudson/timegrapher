@@ -250,31 +250,24 @@ pub fn from_snippets(
     if snips.len() < PROFILE_MIN_BEATS {
         return None;
     }
-    let mut col = vec![0.0f32; snips.len()];
-    let mut sorted_at = |k: usize| -> Vec<f32> {
-        for (c, w) in col.iter_mut().zip(&snips) {
-            *c = w[k];
+    let stride = ((STEP_MS / 1000.0 * fs).round() as usize).max(1);
+    // The same trimmed-mean template the amplitude measurement builds, and
+    // each step's spread.
+    let mut tmpl = Vec::with_capacity(len);
+    let (mut median, mut p10, mut p90) = (Vec::new(), Vec::new(), Vec::new());
+    crate::dsp::sorted_columns(&snips, len, |c| {
+        let mean = crate::dsp::trimmed_mean_f32(c, TEMPLATE_TRIM);
+        if tmpl.len() % stride == 0 {
+            median.push(mean);
+            p10.push(crate::dsp::quantile_f32(c, 0.1));
+            p90.push(crate::dsp::quantile_f32(c, 0.9));
         }
-        col.sort_unstable_by(|a, b| a.total_cmp(b));
-        col.clone()
-    };
-    let q = crate::dsp::quantile_f32;
-    // The same trimmed-mean template the amplitude measurement builds.
-    let tmpl: Vec<f32> = (0..len)
-        .map(|k| crate::dsp::trimmed_mean_f32(&mut sorted_at(k), TEMPLATE_TRIM))
-        .collect();
+        tmpl.push(mean);
+    });
     let origin = w.origin(fs);
     let to_ms = |s: f64| (s - origin as f64) / fs * 1000.0;
     let guide = guide_unlock_ms.map(|ms| origin as f64 + ms / 1000.0 * fs);
 
-    let stride = ((STEP_MS / 1000.0 * fs).round() as usize).max(1);
-    let (mut median, mut p10, mut p90) = (Vec::new(), Vec::new(), Vec::new());
-    for k in (0..len).step_by(stride) {
-        let c = sorted_at(k);
-        median.push(tmpl[k]);
-        p10.push(q(&c, 0.1));
-        p90.push(q(&c, 0.9));
-    }
     let mut p = TickProfile {
         side,
         beats: snips.len(),
@@ -303,7 +296,8 @@ pub fn from_snippets(
 /// amplitude when it is plausible, sounds 1 to 3 ([`shape::measure`] on
 /// those same edges), and the noise floor (the median of the first 3 ms).
 /// A sound 1 later than the guide by the amplitude windows' margin is a
-/// later sound ([`later_sound`]): no unlock, so no amplitude, as a window
+/// later sound ([`later_sound`]), and one whose rise was not seen
+/// ([`crate::amplitude::Edges::unlock_seen`], #1704) has no edge: no unlock, so no amplitude, as a window
 /// withholds that side (#3376), and no sounds 1 and 2, which are found
 /// from it (#3379); the drop's sound 3 stays. The one way every profile
 /// is marked.
@@ -321,7 +315,9 @@ fn mark(
     let sh = e.and_then(|e| shape::measure(curve, fs, origin, &ShapeConfig::default(), e));
     let from_unlock = |t: Option<f64>| -> Option<f64> { Some(sh.as_ref()?.unlock_at_ms + t?) };
     let late = |u: f64| guide.is_some_and(|g| later_sound(u / fs, g / fs));
-    p.unlock_ms = e.map(|e| e.unlock).filter(|&u| !late(u)).map(to_ms);
+    p.unlock_ms = e
+        .filter(|e| e.unlock_seen && !late(e.unlock))
+        .map(|e| to_ms(e.unlock));
     p.drop_ms = e.map(|e| to_ms(e.drop));
     p.peak_ms = e.map(|e| to_ms(e.peak as f64));
     p.drop_not_apart = e.is_some_and(|e| e.not_apart);

@@ -407,3 +407,69 @@ fn an_e_stop_during_a_turn_measures_nothing_of_the_turn() {
     c.turned(70.0, 95.0);
     assert_eq!(measured(c.visits(), 200.0), [(10.0, 70.0), (105.0, 200.0)]);
 }
+
+/// [`measured_in`] gives [`measured`]'s own stretches, each under its
+/// visit's position: a position come round to twice has both, one held by
+/// the E-STOP its two parts, and the visit under way runs to the end asked.
+#[test]
+fn each_measured_stretch_is_in_its_visits_position() {
+    let (du, dd) = (Position::CH, Position::CB);
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    c.turned(70.0, 73.0);
+    c.hold(100.0);
+    c.unhold(120.0);
+    c.turned(163.0, 166.0);
+    let read = measured_in(c.visits(), 200.0);
+    assert_eq!(
+        read,
+        [
+            (du, 10.0, 70.0),
+            (dd, 83.0, 100.0),
+            (dd, 120.0, 163.0),
+            (du, 176.0, 200.0)
+        ]
+    );
+    let spans: Vec<(f64, f64)> = read.iter().map(|&(_, a, b)| (a, b)).collect();
+    assert_eq!(spans, measured(c.visits(), 200.0));
+}
+
+/// A visit ended in its Settle when nothing of it was measured: left, or
+/// stopped in, before the Settle ran out, its Settle after an E-STOP
+/// counted too. One under way hasn't ended.
+#[test]
+fn a_visit_with_nothing_measured_ended_in_its_settle() {
+    let (du, dd) = (Position::CH, Position::CB);
+    let mut c = Cycle::start(&[du, dd], 10.0, 60.0, 0.0).unwrap();
+    c.turned(6.0, 9.0);
+    assert_eq!(ended_in_settle(c.visits(), None), [(du, 0.0, 6.0)]);
+    let stopped = |c: &Cycle, at: f64| ended_in_settle(c.visits(), Some(at));
+    assert_eq!(stopped(&c, 19.0), [(du, 0.0, 6.0), (dd, 9.0, 19.0)]);
+    assert_eq!(stopped(&c, 19.5), [(du, 0.0, 6.0)]);
+    // Held at 12 s, All Clear at 20 s, settled at 30 s.
+    c.hold(12.0);
+    c.unhold(30.0);
+    assert_eq!(stopped(&c, 25.0), [(du, 0.0, 6.0), (dd, 9.0, 25.0)]);
+    assert_eq!(stopped(&c, 31.0), [(du, 0.0, 6.0)]);
+}
+
+/// A run that ends while the E-STOP holds it keeps its visit to where the
+/// hold began: nothing held is measured, and a pause or a stop in it is in
+/// no position. One ended mid-turn keeps the turn's start.
+#[test]
+fn a_run_ended_while_held_keeps_its_visit_to_the_hold() {
+    let mut c = Cycle::start(&[Position::CH, Position::CB], 10.0, 60.0, 0.0).unwrap();
+    c.hold(30.0);
+    let kept = |c: &Cycle, last_beat_s: f64| {
+        let pauses = [(20.0, 24.0), (35.0, 45.0)];
+        let mut r = results(last_beat_s, Ending::Stopped, &pauses);
+        c.keep(&mut r);
+        r.cycle.unwrap()
+    };
+    let k = kept(&c, 50.0);
+    assert_eq!(k.pause_positions, [Some("DU".to_string()), None]);
+    assert_eq!(measured(&k.visits, 60.0), [(10.0, 30.0)]);
+    assert_eq!(k.stopped_in, None);
+    assert_eq!(kept(&c, 25.0).stopped_in.as_deref(), Some("DU"));
+    c.lost(28.0);
+    assert_eq!(measured(&kept(&c, 25.0).visits, 60.0), [(10.0, 28.0)]);
+}

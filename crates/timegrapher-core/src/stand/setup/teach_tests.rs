@@ -533,3 +533,32 @@ fn a_taught_stand_is_set_up_once_its_seams_sit_in_its_gaps() {
     s.taught.clear();
     assert!(s.set_up(), "the reference design, matched and limited");
 }
+
+/// The E-STOP as Finish centres the rotation's seam: nothing turns,
+/// every position taught stays taught, and Finish asked again goes on.
+#[test]
+fn finish_stopped_keeps_what_was_taught() {
+    let p = scratch("finish-stop");
+    let (bus, mut s) = teaching([2048, 2048], &p);
+    jog_by(&mut s, Role::Rotation, -120.0);
+    s.teach(Position::H3).unwrap();
+    jog_by(&mut s, Role::Rotation, 240.0);
+    s.teach(Position::H9).unwrap();
+    // A servo recentred here has its seam at -60°, between the two: only
+    // then does Finish turn it, as teaching starts with the seam half a
+    // turn away and no jog passes it.
+    s.bench.recentre(HIGH).unwrap();
+    let before = rows(&s);
+    let at = position(&bus, HIGH);
+    let e_stop = Arc::new(AtomicBool::new(true));
+    s.stop_on(Arc::clone(&e_stop));
+    let e = s.finish_taught(HOUR_UP).unwrap_err();
+    assert!(e.contains("was stopped before it arrived"), "{e}");
+    assert_eq!(position(&bus, HIGH), at, "not turned");
+    assert_eq!(rows(&s), before, "still taught");
+    assert!(kept(&p).teaching && !kept(&p).set_up());
+    e_stop.store(false, Ordering::Relaxed);
+    s.finish_taught(HOUR_UP).unwrap();
+    assert!(kept(&p).set_up());
+    assert_eq!(rows(&s), before);
+}

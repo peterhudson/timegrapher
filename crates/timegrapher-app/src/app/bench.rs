@@ -67,6 +67,12 @@ impl Bench {
         self.recording.capture.is_some()
     }
 
+    /// Whether a plan runs on this bench at `now`: started, not stopped,
+    /// with a step to come or under way.
+    pub(super) fn plan_running_at(&self, now: f64) -> bool {
+        (self.test.plan_run.as_ref()).is_some_and(|r| r.runs_at(now))
+    }
+
     /// The take this bench shows, opened from disk and read whole
     /// ([`TimegrapherApp::take_on_show`]).
     pub(super) fn take_on_show(&self) -> Option<PathBuf> {
@@ -379,7 +385,8 @@ impl TimegrapherApp {
     /// too (`take_sound`, [`Self::poll`]); the others are tended by
     /// [`Self::tend_hidden_benches`]. Its saves, reads of a take whole,
     /// asks waiting on a save, a test's take written and a take kept or
-    /// added go ahead whichever bench shows (#1862).
+    /// added go ahead whichever bench shows (#1862). The listening thread
+    /// runs it too while a test plan goes on ([`Self::pump`]).
     pub(super) fn bench_frame(&mut self, take_sound: bool) {
         self.take_opened();
         if take_sound {
@@ -388,8 +395,8 @@ impl TimegrapherApp {
         self.follow_live_usb();
         self.poll_test_read();
         self.poll_stop_read();
-        // Asks waiting on a save go ahead on the window's frame, never on
-        // the listening thread, which takes the sound in too.
+        // Asks waiting on a save go ahead here, not while the sound is
+        // taken in.
         self.run_after_save();
         self.reserve_saved();
         self.poll_take_keep();
