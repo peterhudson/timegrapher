@@ -444,17 +444,21 @@ fn the_position_menu_shows_all_ten_after_six() {
             .map(|f| f.1)
             .max_by(|a, b| a.y.total_cmp(&b.y))
             .unwrap();
-        for pressed in [true, false] {
-            let click = egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            };
-            frame(app, vec![egui::Event::PointerMoved(at), click]);
-        }
-        frame(app, Vec::new());
-        let open = frame(app, Vec::new());
+        let click = |app: &mut TimegrapherApp| {
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                frame(app, vec![egui::Event::PointerMoved(at), click]);
+            }
+            frame(app, Vec::new());
+            frame(app, Vec::new())
+        };
+        let open = click(app);
+        click(app);
         let labels = Position::offered(true)
             .iter()
             .map(|p| p.label_in(app.position_names));

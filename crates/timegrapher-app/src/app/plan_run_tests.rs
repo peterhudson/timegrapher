@@ -3295,8 +3295,6 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     let there = |a: &TimegrapherApp| a.shown_position() == Position::CrownLeft;
     assert!(hear_until(&mut b, 20, T0 + 600.0, there), "never there");
     assert!(!b.app.position_editable(), "held in CL");
-    let wind = b.app.wind_field();
-    assert!(!wind.settable && wind.given, "the plan's wind (#3666)");
     assert_eq!(
         b.app.position_lock_words(),
         "The test plan sets the position."
@@ -3335,6 +3333,23 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     assert_eq!(b.app.new_take_why(), None);
     press_new_test(&mut b.app, |a, ui| a.positions_settings(ui));
     assert_eq!(b.app.ready_test(), Some(NewTake::Positions));
+}
+
+/// A running plan's steps all count from its one wind, so the Wind menu
+/// is greyed in a Dynamic Poise step too, though not in that test run on
+/// its own: Not Given there would leave the steps after it without one (#3666).
+#[test]
+fn a_running_plan_locks_the_wind_in_every_step() {
+    let steps = vec![Step::positions_test(Wind::FullWind), Step::dynamic_poise()];
+    let name = "Wind".into();
+    let mut b = bench("wind-locked", &[Plan { name, steps }]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.guided_running() && a.running());
+    assert!(!b.app.wind_field().settable, "the Positions Test");
+    b.end_test(0, T0 + 600.0);
+    b.until(T0 + 601.0, "poise", |a| a.guided_running() && a.running());
+    let wind = b.app.wind_field();
+    assert!(!wind.settable && wind.given, "the Dynamic Poise Test");
 }
 
 /// While a plan waits, the Position card shows where the plan has the
