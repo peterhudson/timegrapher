@@ -7,12 +7,16 @@ use super::*;
 const READ_FOR_LIST: &str =
     "This take is being read for the Watches list. Wait for its figures, then try again.";
 
+/// Why a take can't be deleted or kept now while it is being saved: the
+/// save would put it back (#3663).
+const SAVING_INTO: &str = "This take is still being saved. Wait for that, then try again.";
+
 /// Why a take can't be moved, deleted or kept now
 /// ([`TimegrapherApp::take_refusal`]).
 pub(super) struct Busy {
     /// The refusal, as the status bar gives it.
     pub(super) why: String,
-    /// It ends by itself (a read or an analysis), so a move asked for
+    /// It ends by itself (a save, a read or an analysis), so a move asked for
     /// meanwhile waits for it ([`TimegrapherApp::move_when_read`]);
     /// otherwise only the person ends it.
     pub(super) ends: bool,
@@ -594,14 +598,18 @@ impl TimegrapherApp {
 
     /// Move a take into another watch (by its id), or back to Unsorted
     /// Takes (an empty id, its entry's): one in Unsorted is filed under
-    /// the watch. One being read or analysed moves once that ends
+    /// the watch. One being saved, read or analysed moves once that ends
     /// ([`Self::move_when_read`], #3311).
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
         if let Some(busy) = self.take_refusal(take, false) {
             if busy.ends {
                 self.watches_view.move_waiting = Some((take.to_path_buf(), id.to_string()));
+                let ends = match busy.why == SAVING_INTO {
+                    true => "it is saved",
+                    false => "its figures are read",
+                };
                 return self.info_msg(format!(
-                    "\"{}\" moves to {} once its figures are read.",
+                    "\"{}\" moves to {} once {ends}.",
                     file_name(take),
                     self.watch_name(id)
                 ));
@@ -645,16 +653,10 @@ impl TimegrapherApp {
                         Some(Ok(changed)) => changed,
                         None => false,
                     };
-                // The take on show is read again with its new watch's
-                // settings: opened, or the session's own, stopped (#1978).
-                let shown = self.take_on_show().as_deref() == Some(to.as_path())
-                    || (!self.running() && self.bench.session.saved_to() == Some(to.as_path()));
-                if read_again && shown {
-                    // Opened as Open opens it, so the status line names it
-                    // (Walter on #1999).
-                    self.bench.recording.input = Input::File;
-                    self.bench.recording.file_path = to.display().to_string();
-                    self.open_recording(&to, false);
+                if read_again {
+                    for i in 0..self.bench_count() {
+                        self.with_bench(i, |a| a.read_moved_again(&to));
+                    }
                 }
                 if filed {
                     self.info_msg(format!("Filed \"{}\" under {name}.", file_name(&to)));
@@ -663,6 +665,21 @@ impl TimegrapherApp {
                 }
             }
             Err(err) => self.error(format!("The take couldn't be moved: {err}")),
+        }
+    }
+
+    /// The bench's take, moved to `to`, read again with its new watch's
+    /// settings where the bench shows it: opened, or the session's own,
+    /// stopped (#1978). On every bench, as each names the new watch (#3663).
+    fn read_moved_again(&mut self, to: &Path) {
+        let shown = self.take_on_show().as_deref() == Some(to)
+            || (!self.running() && self.bench.session.saved_to() == Some(to));
+        if shown {
+            // Opened as Open opens it, so the status line names it (Walter
+            // on #1999).
+            self.bench.recording.input = Input::File;
+            self.bench.recording.file_path = to.display().to_string();
+            self.open_recording(to, false);
         }
     }
 
@@ -831,9 +848,18 @@ impl TimegrapherApp {
         self.any_bench(|a| a.bench_take_busy(take, keep, shown))
     }
 
+    /// Whether the bench is saving into `take`: a save being written, or
+    /// one its Stop has waiting behind that.
+    fn saving_into(&self, take: &Path) -> bool {
+        let k = &self.bench.keeping;
+        let saved = self.bench.session.saved_to();
+        k.saving.as_ref().is_some_and(|s| s.dest.starts_with(take))
+            || !k.after_save.is_empty() && saved.is_some_and(|p| p.starts_with(take))
+    }
+
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
-    /// as its analysis) for the bench, if it can't: it is being recorded
-    /// or read, or its analysis is being kept. A stopped session saved
+    /// as its analysis) for the bench, if it can't: it is being recorded,
+    /// saved or read, or its analysis is being kept. A stopped session saved
     /// into it is let go of first, by [`Self::answer_take_ask`]. Recorded
     /// on a station other than the one `shown`, it names the station whose
     /// Stop ends it (Hugh 211 on #3441).
@@ -851,6 +877,9 @@ impl TimegrapherApp {
                     self.station_title(self.bench.station)
                 ),
             });
+        }
+        if self.saving_into(take) {
+            return ends(SAVING_INTO.into());
         }
         if self.playing_in(take) {
             return person("This take is being played. Press Stop first.".into());
@@ -1043,8 +1072,24 @@ impl TimegrapherApp {
 
     pub(super) fn answer_take_ask(&mut self, ask: watches::Ask) {
         self.bench.keeping.keep_back = None;
+        let busy = match &ask {
+            watches::Ask::Delete { take, .. } => self.take_busy(take, false),
+            watches::Ask::DeletePhoto { .. } => None,
+            watches::Ask::Keep { take, .. } => self.take_busy(take, true),
+            watches::Ask::Add {
+                from,
+                keep_original,
+                ..
+            } => (!keep_original)
+                .then(|| self.take_busy(from, false))
+                .flatten(),
+        };
+        if let Some(why) = busy {
+            return self.info_msg(why);
+        }
         // The session just saved into the take, stopped, lets go of it:
-        // nothing more is saved there, and what is on show goes.
+        // nothing more is saved there, and what is on show goes. Not before
+        // a refusal, which changes nothing (#3663).
         let changed = match &ask {
             watches::Ask::Delete { take, .. } | watches::Ask::Keep { take, .. } => Some(take),
             _ => None,
@@ -1062,21 +1107,6 @@ impl TimegrapherApp {
                     a.new_session();
                 }
             });
-        }
-        let busy = match &ask {
-            watches::Ask::Delete { take, .. } => self.take_busy(take, false),
-            watches::Ask::DeletePhoto { .. } => None,
-            watches::Ask::Keep { take, .. } => self.take_busy(take, true),
-            watches::Ask::Add {
-                from,
-                keep_original,
-                ..
-            } => (!keep_original)
-                .then(|| self.take_busy(from, false))
-                .flatten(),
-        };
-        if let Some(why) = busy {
-            return self.info_msg(why);
         }
         let Ok(Some(lib)) = &mut self.library else {
             return self.error("There is no Watches folder.".into());

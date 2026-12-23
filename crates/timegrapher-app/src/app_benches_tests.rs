@@ -928,3 +928,136 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
 }
+
+/// Bench `i`'s save under way held until the returned sender is dropped,
+/// as a long take's is.
+fn hold_save(app: &mut TimegrapherApp, i: usize) -> Sender<()> {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    app.with_bench(i, |a| {
+        let s = a.bench.keeping.saving.as_mut().expect("a save under way");
+        let ended = std::thread::spawn(|| Err(std::io::Error::other("held")));
+        let write = std::mem::replace(&mut s.thread, ended);
+        s.thread = std::thread::spawn(move || {
+            let _ = rx.recv();
+            write.join().unwrap()
+        });
+    });
+    tx
+}
+
+/// The takes kept in the watch `name` under `root`.
+fn takes_of(root: &Path, name: &str) -> Vec<PathBuf> {
+    let dir = std::fs::read_dir(root.join(name).join(library::TAKES));
+    (dir.into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+/// A take still being saved, on a station not on show, is neither moved
+/// nor deleted under the save, which would put it back: a move waits for
+/// it, and a Delete is refused with nothing let go of. Moved, it is in the
+/// new watch alone and whole, and its station reads it with that watch's
+/// settings (#3663).
+#[test]
+fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
+    let b = base("saving");
+    let root = b.join("Watches");
+    let mut lib = library::Library::create(&root).unwrap();
+    for (name, lift) in [("Daytona", 52.0), ("Reverso", 44.0)] {
+        let mut w = library::Watch::new(name);
+        w.lift = Some(lift);
+        lib.add(&w).unwrap();
+    }
+    let reverso = lib.find("Reverso").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let tx = listening(&mut app, 1, &b);
+    send_watch(&tx, 28_800, 12.0);
+    let daytona = root.join("Daytona").join(library::TAKES);
+    app.with_bench(1, |a| {
+        while a.poll_for(Duration::from_secs(5)) > 0 {}
+        a.bench.recording.capture = None;
+        a.bench.take.watch = "Daytona".into();
+        a.stop();
+        a.save_into(&daytona);
+    });
+    let held = hold_save(&mut app, 1);
+    let take = app
+        .with_bench(1, |a| a.bench.keeping.saving.as_ref().unwrap().dest.clone())
+        .unwrap();
+    let name = file_name(&take);
+
+    let said = |app: &mut TimegrapherApp| app.message.take().map(|m| m.0);
+    app.move_take(&take, &reverso);
+    assert_eq!(
+        said(&mut app),
+        Some(format!("\"{name}\" moves to Reverso once it is saved."))
+    );
+    app.move_when_read();
+    assert!(app.watches_view.move_waiting.is_some(), "still waits");
+    assert_eq!(takes_of(&root, "Reverso"), [] as [PathBuf; 0]);
+    let delete = |take: &Path| watches::Ask::Delete {
+        take: take.to_path_buf(),
+        bytes: 0,
+    };
+    let refused = |app: &mut TimegrapherApp, why: &str| {
+        app.answer_take_ask(delete(&take));
+        assert!(said(app).is_some_and(|m| m.starts_with(why)));
+        app.with_bench(1, |a| {
+            assert!(a.bench.recording.live.is_some(), "the bench keeps its take");
+            assert!(a.bench.session.recorder.is_some());
+        });
+    };
+    refused(&mut app, "This take is still being saved.");
+
+    drop(held);
+    app.with_bench(1, TimegrapherApp::wait_for_save);
+    app.watches_view.take_readings.set_now(Some(take.clone()));
+    refused(&mut app, "This take is being read");
+    app.watches_view.take_readings.set_now(None);
+    // Its own figures are read next, and the move waits for those too.
+    let began = Instant::now();
+    while app.watches_view.move_waiting.is_some() && began.elapsed().as_secs() < 300 {
+        app.poll();
+        app.tend_hidden_benches();
+        app.move_when_read();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(takes_of(&root, "Daytona"), [] as [PathBuf; 0]);
+    let to = takes_of(&root, "Reverso");
+    assert_eq!(to.len(), 1, "{:?}", app.message);
+    assert!(to[0].join(MANIFEST).is_file());
+    app.with_bench(1, |a| {
+        let began = Instant::now();
+        while a.bench.recording.batch.is_some() && began.elapsed().as_secs() < 300 {
+            a.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(a.bench.take.watch, "Reverso");
+        assert_eq!(a.bench.take.lift_deg, 44.0);
+        assert!(!a.metadata_unsaved(), "nothing left to save over it");
+    });
+    app.answer_take_ask(delete(&to[0]));
+    app.with_bench(1, TimegrapherApp::wait_for_save);
+    assert_eq!(takes_of(&root, "Reverso"), [] as [PathBuf; 0]);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A Stop's save waiting behind the one being written counts too: the
+/// take isn't free between them (#3663).
+#[test]
+fn a_take_with_a_save_waiting_is_still_being_saved() {
+    let mut app = two_benches();
+    let take = std::env::temp_dir().join("Takes").join("2026-12-23 08.00");
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+        a.bench.keeping.after_save.push(Box::new(|_| {}));
+    });
+    let ends = |app: &mut TimegrapherApp| app.take_refusal(&take, false).map(|r| r.ends);
+    assert_eq!(ends(&mut app), Some(true));
+    app.tend_hidden_benches();
+    assert_eq!(ends(&mut app), None);
+}
