@@ -3778,7 +3778,8 @@ fn a_visit_that_ends_as_its_step_does_is_read() {
     b.app.start_plan_at(T0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
     let closed = |b: &Bench| {
-        let visits = b.app.reserve_visits().unwrap();
+        // None until the stand's first answer is taken in.
+        let visits = b.app.reserve_visits().unwrap_or_default();
         visits.iter().filter(|v| v.to_s.is_some()).count()
     };
     let heard = (0..90).any(|_| {
