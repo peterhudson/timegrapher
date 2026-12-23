@@ -538,6 +538,28 @@ pub fn details(id: &store::StandId) -> Result<Details, String> {
     Bench::open(Some(&info.port))?.details(id.bus_ids)
 }
 
+/// From now on the servos of simulated controller `n`, as `OTG_SIM_STAND`
+/// lists it, turn at most `counts` between two checks of a move: for the
+/// app's tests of what happens part way.
+#[cfg(feature = "sim")]
+pub fn sim_slow(n: usize, counts: u16) {
+    let sim = port::sim_stream(n);
+    for id in [port::SIM_TILT_ID, port::SIM_ROTATION_ID] {
+        sim.bus().set_crawl(id, counts);
+    }
+}
+
+/// Whether a servo of simulated controller `n` has its torque on, seen
+/// without a word on its bus.
+#[cfg(feature = "sim")]
+pub fn sim_torque_on(n: usize) -> bool {
+    let sim = port::sim_stream(n);
+    let bus = sim.bus();
+    [port::SIM_TILT_ID, port::SIM_ROTATION_ID]
+        .into_iter()
+        .any(|id| bus.torque_on(id) == Some(true))
+}
+
 /// [`Details`] of a stand on a simulated bus of its own, kept by no
 /// store: set up with rotation on bus ID 2 (limits −163.75° to
 /// +186.25°) at −90° and tilt on bus ID 1 (±90°) at 0°, both zeroed at

@@ -27,9 +27,12 @@
 
 use super::stand_turn::{HeldAt, TestStand};
 use super::*;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Weak;
 use timegrapher_core::plan;
 use timegrapher_core::stand::pairing::{self, StandId};
+pub(super) use timegrapher_core::stand::window::QUIT_WAIT;
 
 /// The held station's Current Position card, under its name, and the
 /// Stand pane's state line.
@@ -471,6 +474,33 @@ impl TimegrapherApp {
     pub(super) fn hold_bench(&mut self) {
         self.stop_bench();
         self.pause_bench();
+    }
+
+    /// Quitting: the stand Set Up or Find Pairs is moving stops where it
+    /// is, none moves after, and what is waited for
+    /// ([`Self::wait_for_stands`]) is each thread that may still be
+    /// stopping one, by a flag it lets go of once its stand's torque is
+    /// off (#3587). A Set Up closed just before quitting counts too.
+    pub(super) fn stop_stands_to_quit(&mut self) -> Vec<Weak<AtomicBool>> {
+        // Dropped, it stops ([`super::stand_setup::StandSetup`]).
+        (self.stands.setup, self.stands.hold) = (None, None);
+        let mut ending = std::mem::take(&mut self.stands.set_ups);
+        ending.extend(self.stands.find.stop_to_quit());
+        ending
+    }
+
+    /// Wait until each of `ending` has ended, its stand's torque off, for
+    /// at most `limit`, so a stand that doesn't answer can't keep the app
+    /// from closing.
+    pub(super) fn wait_for_stands(ending: &[Weak<AtomicBool>], limit: Duration) {
+        let asked = Instant::now();
+        while ending.iter().any(|f| f.strong_count() > 0) {
+            if asked.elapsed() > limit {
+                applog::warn("Quit: a stand didn't answer in time, so its torque may be on");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Each stand this bench holds open stops and is held: its station,
@@ -950,6 +980,10 @@ pub(crate) fn esc_frame(
 #[cfg(test)]
 #[path = "e_stop_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "e_stop_quit_tests.rs"]
+mod quit_tests;
 
 #[cfg(test)]
 #[path = "e_stop_reach_tests.rs"]

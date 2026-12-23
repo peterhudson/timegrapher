@@ -404,7 +404,7 @@ impl StandSetup {
     }
 
     /// Take in what the thread answered.
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         while let Ok(a) = self.answers.try_recv() {
             let was = self.busy.take();
             match a {
@@ -792,6 +792,8 @@ impl TimegrapherApp {
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
         s.mark = Some(self.station_mark(i));
         s.rematch = at_match;
+        self.stands.set_ups.retain(|f| f.strong_count() > 0);
+        self.stands.set_ups.push(Arc::downgrade(&s.changed));
         self.stands.setup = Some(s);
     }
 

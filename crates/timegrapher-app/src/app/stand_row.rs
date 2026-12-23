@@ -30,6 +30,9 @@ pub(crate) struct Stands {
     pub(super) finding: Option<Receiver<Found>>,
     /// The Set Up sheet open, if one is: it holds its stand's controller.
     pub(super) setup: Option<StandSetup>,
+    /// Each Set Up's flag its thread lets go of as it ends, its stand's
+    /// torque off and its controller closed ([`StandSetup::changed`]).
+    pub(super) set_ups: Vec<std::sync::Weak<std::sync::atomic::AtomicBool>>,
     /// Find, which wiggles each stand while the free microphones listen.
     pub(super) find: Finds,
     /// The pairing screen, and when it opens (#3220).
@@ -78,6 +81,7 @@ impl Default for Stands {
             connected: None,
             finding: None,
             setup: None,
+            set_ups: Vec::new(),
             find: Finds::default(),
             pairing: Pairing::default(),
             set_up_again: None,

@@ -28,6 +28,10 @@ use std::time::{Duration, Instant};
 /// Raspberry Pi, or turns would stop and start at every one.
 pub const UNANSWERED: Duration = Duration::from_millis(750);
 
+/// The longest the app waits, as it quits, for a stand on its way to stop
+/// and its torque to go off (#3587): past this it closes all the same.
+pub const QUIT_WAIT: Duration = Duration::from_secs(3);
+
 /// Whether the window is in a frame, and whether an Esc waits in it.
 #[derive(Debug, Default)]
 pub struct Window {
