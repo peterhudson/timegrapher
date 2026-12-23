@@ -9,6 +9,8 @@
 //! port. Nothing here writes the stands' settings: Set Up (S7) does.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::bench::{load_store, Bench, SCAN_UP_TO};
@@ -427,17 +429,19 @@ fn wiggle_servo(id: &StandId, kept: &[StandSettings]) -> u8 {
 /// ([`Bench::wiggle`]), ending where it started with its torque off. Takes
 /// about a second: call it off the screen's thread.
 pub fn wiggle(id: &StandId) -> Result<(), WiggleFault> {
-    wiggle_times(id, 1).map(|_| ())
+    wiggle_times(id, 1, None).map(|_| ())
 }
 
 /// Wiggle stand `id` `times` times, as [`wiggle`]: each move it made, there
 /// and back, from its command to its arrival, by the wall clock. Find
-/// (#3030) listens while it moves.
+/// (#3030) listens while it moves. Stopped part way, or before it starts,
+/// once `stop` is set ([`Controller::stop_on`]).
 pub(crate) fn wiggle_moves(
     id: &StandId,
     times: u32,
+    stop: &Arc<AtomicBool>,
 ) -> Result<Vec<Range<SystemTime>>, WiggleFault> {
-    let legs = wiggle_times(id, times)?;
+    let legs = wiggle_times(id, times, Some(Arc::clone(stop)))?;
     Ok(legs
         .iter()
         .map(|l| UNIX_EPOCH + l.start..UNIX_EPOCH + l.end)
@@ -445,8 +449,20 @@ pub(crate) fn wiggle_moves(
 }
 
 /// [`wiggle`] `times` times: each move by the wall clock since the Unix
-/// epoch ([`super::bench::Moved::legs`]).
-fn wiggle_times(id: &StandId, times: u32) -> Result<Vec<Range<Duration>>, WiggleFault> {
+/// epoch ([`super::bench::Moved::legs`]). One that fails or is stopped
+/// may leave the stand away from where it was, so the app asks whether it
+/// matches its drawing before it next turns the watch.
+fn wiggle_times(
+    id: &StandId,
+    times: u32,
+    stop: Option<Arc<AtomicBool>>,
+) -> Result<Vec<Range<Duration>>, WiggleFault> {
+    if (stop.as_ref()).is_some_and(|s| s.load(Ordering::SeqCst)) {
+        return Err(WiggleFault::new(
+            "it was stopped",
+            "stopped before it moved",
+        ));
+    }
     let not_connected =
         |detail: String| WiggleFault::new("the stand's controller isn't connected", detail);
     let infos = port::list().map_err(|e| not_connected(e.to_string()))?;
@@ -462,9 +478,13 @@ fn wiggle_times(id: &StandId, times: u32) -> Result<Vec<Range<Duration>>, Wiggle
     }
     let mut bench = Bench::open(Some(&info.port))
         .map_err(|e| WiggleFault::new("the stand's controller didn't open", e))?;
+    bench.controller().stop_on(stop);
     (bench.wiggle(Some(wiggle_servo(id, &kept)), times))
         .map(|m| m.legs().to_vec())
-        .map_err(|e| WiggleFault::new("the stand didn't move", e))
+        .map_err(|e| {
+            super::turn::forget(id);
+            WiggleFault::new("the stand didn't move", e)
+        })
 }
 
 #[cfg(test)]

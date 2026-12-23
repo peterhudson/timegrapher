@@ -450,7 +450,7 @@ fn each_microphone_feeds_its_own_meter_on_the_real_path() {
         InputMeter::default(),
         InputMeter::default(),
     ]));
-    let got = find_stand_with(&sim_stand(99), &mics, &peaks, |m| {
+    let got = find_stand_with(&sim_stand(99), &mics, &peaks, &Default::default(), |m| {
         let mut o = opened.lock().unwrap();
         let k = o.iter().position(|(id, _)| id == m).unwrap();
         Ok(o.remove(k).1)
