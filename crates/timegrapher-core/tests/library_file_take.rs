@@ -241,3 +241,42 @@ fn a_custom_calibre_renamed_or_deleted_is_followed_in_its_watches() {
     assert_eq!(read("Other"), other);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Following a calibre goes by each watch's file as it is now, not as last
+/// listed: what was changed in it since stays, and a watch no longer of the
+/// calibre is left alone. A library that can only be read is not written
+/// (Vernon 411 on PR #3607).
+#[test]
+fn a_calibre_is_followed_in_the_files_as_they_are_now() {
+    let root = scratch("follow-now").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    for name in ["Mine", "Changed"] {
+        let mut w = Watch::new(name);
+        (w.calibre, w.notes) = (Some("Rn A".into()), Some("before".into()));
+        lib.add(&w).unwrap();
+    }
+    let cal = serde_json::from_str(r#"{"name":"Rn A","bph":28800}"#).unwrap();
+    let file = |name: &str| root.join(name).join("watch.toml");
+    let edit = |name: &str, was: &str, now: &str| {
+        let text = std::fs::read_to_string(file(name)).unwrap();
+        assert!(text.contains(was), "{text}");
+        std::fs::write(file(name), text.replace(was, now)).unwrap();
+    };
+
+    let mut listed = Library::read(&root).unwrap();
+    let files = || ["Mine", "Changed"].map(|n| std::fs::read(file(n)).unwrap());
+    let before = files();
+    assert_eq!(listed.follow_calibre(&cal, Some("Rn B")).len(), 2);
+    assert_eq!(files(), before);
+
+    edit("Mine", "before", "since");
+    edit("Changed", "Rn A", "Rolex 3135");
+    assert_eq!(lib.follow_calibre(&cal, Some("Rn B")), []);
+    let of = |name: &str| {
+        let w = lib.find(name).unwrap().watch.clone();
+        (w.calibre.unwrap(), w.notes.unwrap())
+    };
+    assert_eq!(of("Mine"), ("Rn B".into(), "since".into()));
+    assert_eq!(of("Changed"), ("Rolex 3135".into(), "before".into()));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

@@ -945,6 +945,10 @@ fn loading_a_full_wind_take_with_no_watch_is_said_in_the_status_bar() {
     assert_eq!(said(&app).as_deref(), Some("Reading kept take…"));
     app.set_compare_with(None, false);
     assert_eq!(said(&app), None, "let go");
+    app.read_compare_take(dir.clone());
+    app.error("Something else".into());
+    app.set_compare_with(None, false);
+    assert_eq!(said(&app).as_deref(), Some("Something else"));
     let read = |app: &mut TimegrapherApp| {
         app.read_compare_take(dir.clone());
         // Stood in for by a read under the test's own hand.

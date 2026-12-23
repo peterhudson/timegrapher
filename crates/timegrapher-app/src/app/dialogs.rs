@@ -319,13 +319,15 @@ impl TimegrapherApp {
                 self.line_pick(id, true)
             }
             Confirm::Open { path, no_watch } => {
-                // Opened on its watch's page: picked now, not before.
+                // Opened on its watch's page, or in Unsorted Takes: picked
+                // now, not before.
                 let page = self.watches_view.shown();
-                let of = match &self.library {
-                    Ok(Some(l)) => l.watch_of(&path).map(|e| e.watch.id.clone()),
-                    _ => None,
+                let on_page = match (&self.library, &page.watch) {
+                    (Ok(Some(l)), Some(id)) => l.watch_of(&path).is_some_and(|e| e.watch.id == *id),
+                    (Ok(Some(l)), None) => page.unsorted && l.is_unsorted(&path),
+                    _ => false,
                 };
-                if of.is_some() && of == page.watch && !self.pick_shown(page) {
+                if on_page && !self.pick_shown(page) {
                     return;
                 }
                 self.open_recording_as(&path, false, no_watch)

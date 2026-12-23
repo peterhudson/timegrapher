@@ -574,6 +574,12 @@ fn a_take_on_show_moved_to_unsorted_takes_names_no_watch() {
     app.watches_view
         .pick_again(watches_view::Picked::watch(pepsi));
     assert_eq!(app.named_watch(), Some(("Pepsi".into(), true)));
+    // One that isn't on show goes alone.
+    let other = dir.join(library::TAKES).join("another");
+    std::fs::create_dir_all(&other).unwrap();
+    app.move_take(&other, "");
+    assert!(!other.exists() && !app.watches_view.quick_defaults);
+    assert_eq!(app.named_watch(), Some(("Pepsi".into(), true)));
     app.move_take(&take, "");
     let to = root
         .join(library::UNSORTED)
