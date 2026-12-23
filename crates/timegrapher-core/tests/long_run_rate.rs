@@ -93,6 +93,7 @@ fn log_of(beats: Vec<Beat>, duration_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s,
         bph: BPH,

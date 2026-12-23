@@ -45,7 +45,7 @@ pub(super) fn take_row(
         ui.painter_at(whole).galley(at, g, pal.text_secondary);
     }
     let reading = cx.readings.reading(&dir);
-    let (mut cells, dim) = row_cells(t, &dir, cx);
+    let (mut cells, dim) = row_cells(t, &dir, cx, crate::app::position::names(ui.ctx()));
     // Date and tags share Started's room, never the columns after it:
     // the date, which tells takes apart, comes first, cut short with "…"
     // only when it alone doesn't fit, or Stand Fault wouldn't; the tags

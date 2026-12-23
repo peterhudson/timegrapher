@@ -2400,7 +2400,8 @@ fn other_rate_rows(app: &TimegrapherApp, when: &str) {
     );
     assert!(
         m.caveats
-            .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+            .iter()
+            .any(|c| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. })),
         "{when}: {:?}",
         m.caveats
     );

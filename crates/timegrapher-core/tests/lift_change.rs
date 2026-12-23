@@ -55,6 +55,7 @@ fn a_lone_wrong_sound_stays_out_after_a_live_lift_change() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 40.0,
         bph: 28800,

@@ -267,6 +267,7 @@ fn whole_recording_viewer_keeps_known_jumps_with_or_without_position_cuts() {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s: 120.0,
             bph: 28800,
@@ -477,6 +478,7 @@ fn replay_readouts_and_rebuilt_trends_respect_imported_settling() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 90.0,
         bph: 28800,

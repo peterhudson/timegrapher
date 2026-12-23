@@ -28,6 +28,7 @@ fn whole_take_beat_error_keeps_its_size_across_a_turn() {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 120.0,
             bph: 28_800,
@@ -265,17 +266,21 @@ fn a_mask_between_two_stretches_counts_once_on_the_whole_take() {
 /// whole take once it is opened give one rate, amplitude and beat error,
 /// with the same caveats, to the last bit (#2121, Trevor): the row reads
 /// the whole position as the Bench does. Two files in Dial Up, and Dial
-/// Up, Dial Down, Dial Up, where the position's stretches are apart.
+/// Up, Dial Down, Dial Up, where the position's stretches are apart; and
+/// the same with the last visit under 10 s once settled, which both read
+/// with the first (Norm 263 on #3606).
 #[test]
 fn a_takes_row_reads_its_last_position_as_the_bench_does() {
     use timegrapher_core::synth::{generate, SynthConfig};
-    let cases: [&[(&str, f64)]; 2] = [
-        &[("DU", 40.0), ("DU", 0.0)],
-        &[("DU", 0.0), ("DD", 200.0), ("DU", 6.0)],
-    ];
     let part_s = 60.0;
+    // The last file's length; 12 s settles for 6 s, so holds 6 s.
+    let cases: [(&[(&str, f64)], f64); 3] = [
+        (&[("DU", 40.0), ("DU", 0.0)], part_s),
+        (&[("DU", 0.0), ("DD", 200.0), ("DU", 6.0)], part_s),
+        (&[("DU", 0.0), ("DD", 200.0), ("DU", 6.0)], 12.0),
+    ];
     let mut wrong = Vec::new();
-    for (k, parts) in cases.iter().enumerate() {
+    for (k, &(parts, last_s)) in cases.iter().enumerate() {
         let dir = std::env::temp_dir().join(format!("tg-row-bench-{k}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -283,7 +288,7 @@ fn a_takes_row_reads_its_last_position_as_the_bench_does() {
         let n = rates.len();
         let audio = generate(
             &SynthConfig {
-                duration_s: part_s * n as f64,
+                duration_s: part_s * (n - 1) as f64 + last_s,
                 rate_s_per_day: 0.0,
                 ..Default::default()
             },
@@ -883,6 +888,83 @@ pub(super) fn stopped_listened_locked(
         "the take stopped is read whole"
     );
     (app, locked)
+}
+
+/// Two watches at two beat rates heard in one take on Auto, 20 s of an
+/// empty stand between them, then stopped (Shane's run, Norm on #3450): the
+/// take is the watch's heard longest, first or last, and gives its figures
+/// with the other named, stopped as opened. Looked back anywhere in the
+/// other's part, the cards say the beat rate heard there, never "No Beats
+/// Heard"; where the other came last, the strip ends at the take's own
+/// last beat, and they give its last reading.
+#[test]
+fn a_stopped_take_of_two_watches_reads_one_and_names_the_other() {
+    use timegrapher_core::measure::Caveat;
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let watch = |bph: u32, duration_s: f64, rate_s_per_day: f64, gain: f64| {
+        let mut cfg = SynthConfig {
+            bph,
+            duration_s,
+            rate_s_per_day,
+            snr_db: 20.0,
+            ..Default::default()
+        };
+        cfg.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&cfg, |_| 270.0, |_| 0.0)
+    };
+    for ((a, a_s), (b, b_s)) in [
+        ((28_800, 30.0), (21_600, 60.0)),
+        ((21_600, 60.0), (28_800, 30.0)),
+    ] {
+        let mut audio = watch(a, a_s, 43.0, 1.0);
+        audio.samples.extend(watch(28_800, 20.0, 0.0, 0.0).samples);
+        audio.samples.extend(watch(b, b_s, 4.0, 1.0).samples);
+        let base = std::env::temp_dir().join(format!("tg-two-{a_s}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut stopped = stopped_listened(&base, &audio, |_| {});
+        let mut opened = opened_take(&base.join("live"));
+        let first = (a, 43.0, (0.0, a_s));
+        let second = (b, 4.0, (a_s + 20.0, a_s + 20.0 + b_s));
+        let (own, other) = match a_s > b_s {
+            true => (first, second),
+            false => (second, first),
+        };
+        for (app, what) in [(&mut stopped, "stopped"), (&mut opened, "opened")] {
+            let what = format!("{what}, {a_s} s then {b_s} s");
+            assert_eq!(app.bph_heard(), Some(own.0), "{what}");
+            let m = app.whole_take().expect("the whole take").m;
+            assert!((m.rate_s_per_day.unwrap() - own.1).abs() < 0.5, "{what}");
+            let named: Vec<_> = (m.caveats.iter())
+                .filter_map(|c| match *c {
+                    Caveat::OtherRateHeard {
+                        heard,
+                        from_s,
+                        to_s,
+                    } => Some((heard, from_s, to_s)),
+                    _ => None,
+                })
+                .collect();
+            let &[(heard, from, to)] = &named[..] else {
+                panic!("{what}: {:?}", m.caveats);
+            };
+            assert_eq!(heard, other.0, "{what}");
+            let (a, b) = other.2;
+            assert!((from - a).abs() < 2.0 && (to - b).abs() < 2.0, "{what}");
+            let mut end = from + 1.0;
+            while end < to {
+                app.bench.panes_view.strip_end = Some(end);
+                let r = app.card_reading();
+                let words = app.cards_state(r.clone()).2.map(|w| w.0);
+                let says = (a == 0.0).then(|| format!("{} bph Heard", other.0));
+                assert_eq!(words, says, "{what}, {end:.0} s: {r:?}");
+                let rate = r.and_then(|r| r.rate_s_per_day);
+                assert_eq!(rate.is_some(), says.is_none(), "{what}, {end:.0} s");
+                end += 5.0;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// A take stopped then saved leaves the beats its Stop read found in the
