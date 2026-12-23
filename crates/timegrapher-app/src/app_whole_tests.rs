@@ -1546,8 +1546,8 @@ fn opened(dir: &Path) -> TimegrapherApp {
 /// sound, every 0.5 s, its Tick Tock Profile is the one its file opened
 /// with the same mask works out, never Masked (each moment's nearest
 /// sound kept is culled there). With its Stop read let go, the profile at
-/// that sound is worked out from the sound kept and live's beats, and is
-/// never Masked either.
+/// that sound waits while the cards find the beat, and once they read it
+/// is worked out from the sound kept and live's beats, never Masked.
 #[test]
 fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
     use timegrapher_core::synth::{generate, SynthConfig};
@@ -1573,9 +1573,22 @@ fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
     // No Stop read (it failed): worked out from the sound kept, with the
     // live engine's beats, never Masked.
     app.bench.results.bg.stop_read = None;
-    app.bench.panes_view.strip_end = Some(k);
-    let line = profile_shown_at(&mut app, k);
-    assert!(line.is_ok(), "{line:?}");
+    // Over 10 s, that soon after the mask the cards are finding the beat,
+    // and the profile waits with them, as the file's do (#3434); over 2 s
+    // they read it.
+    for (average, wait) in [(10.0, Some("Finding the Beat")), (2.0, None)] {
+        for (what, a) in [("stopped", &mut app), ("file", &mut file)] {
+            a.set_average(average);
+            a.bench.panes_view.strip_end = Some(k);
+            let says = a.cards_unheard().map(|(line, _)| line);
+            assert_eq!(says.as_deref(), wait, "{what} over {average} s");
+            let shown = profile_shown_at(a, k);
+            match wait {
+                Some(_) => assert_eq!(shown, Err(format!("wait: {wait:?}")), "{what}"),
+                None => assert!(shown.is_ok(), "{what}: {shown:?}"),
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 
