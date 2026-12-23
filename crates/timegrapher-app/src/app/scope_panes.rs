@@ -435,8 +435,7 @@ impl TimegrapherApp {
             ui.label(RichText::new(words).color(pal.text_tertiary));
             return;
         };
-        // One Beat follows the watch's beat rate, 28,800 bph until known.
-        let beat_s = 3600.0 / f64::from(live.bph().unwrap_or(28_800).max(1));
+        let beat_s = scope_beat_s(live, end);
         let split = view.zoom.split();
         let specs: Vec<(&'static str, bool, Color32)> = if split {
             vec![("Tick", true, pal.tick), ("Tock", false, pal.tock)]
@@ -656,8 +655,9 @@ impl TimegrapherApp {
     }
 
     /// Start working out the sound at `shown_at` from its recording
-    /// ([`Self::sound_source`]), unless one is already under way. False
-    /// when there is none to read.
+    /// ([`Self::sound_source`]), unless one is already under way, from its
+    /// window's beats outside every mask (Norm 261 on #3373). False when
+    /// there is none to read.
     fn start_sound_job(&mut self, shown_at: f64) -> bool {
         // One at a time: while the strip is dragged, the next starts when
         // this one is done.
@@ -667,15 +667,26 @@ impl TimegrapherApp {
         let Some((live, end, kept)) = self.sound_source(shown_at) else {
             return false;
         };
-        let Some(bph) = live.bph() else { return false };
+        let Some(bph) = live.bph_at(end) else {
+            return false;
+        };
         let span = live.config().profile_s.max(0.5);
         let from = (end - span).max(0.0);
         // A little audio either side of the beats for the template windows.
         let (a0, a1) = (from - 0.05, end + 0.05);
+        // The masks are in the take's time; a Stop read's beats are in its
+        // sound's, which leaves the pauses out.
+        let masked = |t: f64| {
+            let at = match kept {
+                Some(_) => self.bench.session.elapsed_of(t).unwrap_or(t),
+                None => t,
+            };
+            timegrapher_core::session::in_mask(&self.bench.take.masked, at)
+        };
         let beats: Vec<timegrapher_core::beats::Beat> = live
             .beats()
             .iter()
-            .filter(|b| b.time >= from && b.time < end)
+            .filter(|b| b.time >= from && b.time < end && !masked(b.time))
             .map(|b| timegrapher_core::beats::Beat {
                 time: b.time - a0.max(0.0),
                 ..*b
@@ -785,6 +796,12 @@ fn read_shifted(
 /// Sound read for the Scope (samples, start s, rate) and the line to show
 /// over it.
 type ScopeSound = (Option<(Vec<f32>, f64, f64)>, Option<String>);
+
+/// One Beat on the Scope at `end`, seconds: it follows the beat rate of
+/// the watch heard then, 28,800 bph until known.
+pub(super) fn scope_beat_s(live: &LiveAnalyzer, end: f64) -> f64 {
+    3600.0 / f64::from(live.bph_at(end).unwrap_or(28_800).max(1))
+}
 
 /// Where a beat's trace is kept: the take, and the beat's index and time
 /// at this zoom and beat.

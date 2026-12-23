@@ -104,7 +104,7 @@ change them on its card.
    take it kept.
    In the Watches view, the run's takes sit under one row: when the
    plan started, how many steps are done and the plan's name. Click the
-   row to show or hide them.
+   row to pick it and show them; click it again to hide them.
    A Cycle's Power Reserve counts from the plan's wind, not from its own
    first beat: a Cycle that began 24 h after Start Plan and stopped 17 h
    later reads a power reserve of 41 h.
@@ -114,10 +114,8 @@ change them on its card.
   for the station, a 24 Hours After step with no Full Wind step before
   it, a Cycle until it has fallen with no visit to its position within
   2 h of the wind before it, a Cycle through My List with no
-  named position, a stand that isn't set up yet or
-  was taught position by position (a taught stand doesn't turn the
-  watch in a test yet, [chapter 3c](03c-motorised-stand.md)), or no
-  watch picked.
+  named position, a stand that isn't set up yet
+  ([chapter 3c](03c-motorised-stand.md)), or no watch picked.
 - **Stop Plan…** on the Listen card ends the plan after asking, with
   **Keep Measuring** the default (**Keep Waiting** while a step waits).
   The step under way ends and its take is kept, with every take before
@@ -155,20 +153,31 @@ change them on its card.
 ## Reading the Whole Run
 
 Once a plan has ended (the watch stopped, the plan finished, or Stop Plan
-was pressed) with two or more takes, **Open Run-Down** under its rows
-reads them as one run-down, from the wind to the stop:
+was pressed) with two or more Cycle steps that kept a take, those takes
+can be read as one run-down, from the wind to the stop. In the Watches
+view, click the plan's row, then **Open** at the right of the Takes title,
+or double-click the row. This works on any earlier run too. Right after
+the plan ends, **Open Run-Down** under its rows in the Test Plan pane does
+the same.
+
+Only the Cycle steps are joined. Positions Tests and Dynamic Poises stay
+tests of their own: open each one's take to read it.
 
 - The **Power Reserve** pane comes into view and says "Reading the
-  run-down of Morning Check…" until the takes are read, then "Run-down of
-  Morning Check: 6 takes, 41 h 12 min from the wind". Each Cycle's hours sit at their hours since the
-  wind, so the amplitude and rate from full wind to the stop are in one
-  chart and table. The time between takes (a Positions Test, a Dynamic
-  Poise, a turn) is left as a gap.
-- The **Isochronism** pane, under the same caption, reads the takes joined, each position on its
-  own, so a position's offset is never read as isochronism. A Dynamic
-  Poise's stops are left out. A take read at another beat rate is left
-  out, and the Isochronism pane says which. The Walk view is not shown
-  for the joined takes: the time between them is taken out.
+  run-down of Morning Check…" until the takes are read, then "Run-down
+  of Morning Check: 3 takes, 41 h 12 min from the wind". Each Cycle's
+  hours sit at their hours since the wind, so the amplitude and rate
+  from full wind to the stop are in one chart and table. The time
+  between takes (a Positions Test, a Dynamic Poise, a turn) is left as a
+  gap. A step whose take has been deleted or moved, or that a power cut
+  ended before its positions were kept, is left out, and the pane says
+  which.
+- The **Isochronism** pane, under the same caption, reads the takes
+  joined, each position on its own, so a position's offset is never read
+  as isochronism. It comes into view once the takes are read. It
+  names the same steps left out, and any whose beat rate differs. The
+  Walk view is not shown for the joined takes: the
+  time between them is taken out.
 
 Opening another take, or setting up a new test or plan, puts the panes
 back on the take.

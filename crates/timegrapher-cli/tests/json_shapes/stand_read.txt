@@ -9,6 +9,7 @@ servos[].bus_id number
 servos[].current_ma number
 servos[].faults array
 servos[].firmware string
+servos[].holding_torque_pct number
 servos[].limits_deg array
 servos[].load_pct number
 servos[].max_temperature_c number
@@ -17,6 +18,9 @@ servos[].moving bool
 servos[].outside object
 servos[].outside.past_high_deg number
 servos[].outside.short_of_low_deg number
+servos[].overload_protection bool
+servos[].overload_torque_pct number
+servos[].protection_time_s number
 servos[].raw number
 servos[].role string
 servos[].servo_version string

@@ -239,6 +239,7 @@ fn a_tests_facts_leave_out_its_last_window() {
         named_start: None,
         duration_s: Some(120.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: Some(AtEnd {
             rate_s_per_day: Some(3.5),
             amplitude_deg: Some(281.0),
@@ -1489,6 +1490,7 @@ fn a_takes_facts_read_show_its_own_reading() {
         named_start: None,
         duration_s: Some(3725.0),
         positions: vec!["DU".into(), "Crown Left at 45°".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,

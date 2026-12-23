@@ -91,7 +91,7 @@ impl Policy {
     ) -> Result<std::time::Duration, String> {
         let default = match tool {
             "record_position" => 120.0,
-            "check_microphone" => 5.0,
+            "check_microphone" => timegrapher_core::measure::SHORT_SPAN_S,
             _ => return Ok(self.processing),
         };
         let seconds = args
@@ -373,7 +373,7 @@ mod tests {
             21600
         );
         assert_eq!(p.budget("record_position", &args).unwrap().as_secs(), 240);
-        assert_eq!(p.budget("check_microphone", &args).unwrap().as_secs(), 125);
+        assert_eq!(p.budget("check_microphone", &args).unwrap().as_secs(), 130);
         assert_eq!(p.profile.as_secs(), 60);
         let args = serde_json::json!({"seconds": 3600})
             .as_object()

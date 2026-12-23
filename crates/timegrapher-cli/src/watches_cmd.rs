@@ -196,14 +196,15 @@ fn last_take(e: &WatchEntry) -> Option<&str> {
 }
 
 /// Each take's own reading ([`library::reading`]), in the order of the
-/// takes: none for an incomplete take or one that can't be read, which is
-/// said on stderr. A take not read before is read now, which takes about a
+/// takes: none for an incomplete take, one a stand turned through
+/// positions, which has a reading for each ([`Take::by_position`], #3593),
+/// or one that can't be read, which is said on stderr. A take not read before is read now, which takes about a
 /// minute for a 9 h take, and said first.
 fn readings(e: &WatchEntry) -> Vec<Option<Reading>> {
     e.takes
         .iter()
         .map(|t| {
-            if t.incomplete {
+            if t.incomplete || t.by_position {
                 return None;
             }
             let dir = e.take_dir(t);
@@ -323,6 +324,7 @@ mod tests {
             named_start: None,
             duration_s: Some(5400.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 5400.0,

@@ -368,7 +368,7 @@ fn sheet_field(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut
 }
 
 /// What a question before throwing away unsaved sound is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Confirm {
     NewSession,
     /// A new take of the watch picked, of the kind asked for.
@@ -393,6 +393,12 @@ enum Confirm {
         path: PathBuf,
         /// Just Open It's: no watch stays picked once it opens.
         no_watch: bool,
+    },
+    /// Open an ended plan run, kept in the watch folder `dir`, as one
+    /// run-down (#3437).
+    OpenRun {
+        dir: PathBuf,
+        run: Box<timegrapher_core::plan::Run>,
     },
     /// Start Test on the Power Reserve pane: a new take of the watch.
     ReserveStart,
@@ -2074,11 +2080,12 @@ impl TimegrapherApp {
     }
 
     /// The reading at `t` in the session, as the newest is read: none
-    /// while the watch settles. The reading cards show it at the strip's
+    /// while the watch settles, or where an opened test's take says the
+    /// test didn't use it. The reading cards show it at the strip's
     /// newest edge when the strip is moved off the newest beats.
     fn reading_at_time(&self, t: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
-        if self.settle_left_at(t).is_some() {
+        if self.settle_left_at(t).is_some() || self.not_used_at(t).is_some() {
             return None;
         }
         let average = self.bench.take.average_s;

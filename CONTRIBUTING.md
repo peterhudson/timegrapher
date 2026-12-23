@@ -8,7 +8,8 @@ Code and documentation go through pull requests.
 
 The [roadmap](ROADMAP.md) says what is being worked on and what comes next.
 Issues labelled [`agent-ready`](https://github.com/peterhudson/timegrapher/labels/agent-ready)
-are the ones open to outside contributors. You are welcome to do them
+are the ones open to outside contributors. There are none open just now:
+new ones come after version 1.3 is out. You are welcome to do them
 yourself or with an AI coding agent. Please work only on those: other issues
 often have work in progress, or a design that still needs deciding.
 

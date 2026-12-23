@@ -1,6 +1,7 @@
 //! The library folder: finding it, reading it, and moving it.
 
 use super::*;
+use crate::watches::Recording;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use timegrapher_core::recorder;
@@ -308,12 +309,12 @@ impl TimegrapherApp {
     /// corrected end rates, quickly. A take being recorded waits until it
     /// stops, as its reading does.
     fn read_clocks_later(&mut self, ctx: &egui::Context) {
-        self.read_clocks_but(self.take_writing(), ctx);
+        self.read_clocks_but(&self.takes_writing(), ctx);
     }
 
-    /// [`Self::read_clocks_later`], leaving out the take in `writing`.
+    /// [`Self::read_clocks_later`], leaving out the takes in `writing`.
     /// No scan while the folder is moved, as on focus (#2664).
-    fn read_clocks_but(&mut self, writing: Option<PathBuf>, ctx: &egui::Context) {
+    fn read_clocks_but(&mut self, writing: &[Recording], ctx: &egui::Context) {
         let moving = self.library_moving.is_some();
         let x = &mut self.watches_view.take_readings;
         x.poll();
@@ -326,7 +327,7 @@ impl TimegrapherApp {
         let unread: Vec<PathBuf> = l
             .clocks_unread()
             .iter()
-            .filter(|d| writing.as_ref() != Some(*d))
+            .filter(|d| !writing.iter().any(|r| r.take == **d))
             .cloned()
             .collect();
         x.want_clocks(&unread, ctx);
@@ -622,7 +623,7 @@ mod tests {
         let ctx = egui::Context::default();
         // Not while it is being recorded.
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(Some(dir.clone()), ctx)
+            app.read_clocks_but(&[Recording::on_show(&dir)], ctx)
         });
         assert_eq!(app.watches_view.take_readings.clocks_waiting(), 0);
         let mut frames = 0;
@@ -658,7 +659,7 @@ mod tests {
         let held = app.watches_view.take_readings.now();
         let now = held.lock().unwrap();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(None, ctx)
+            app.read_clocks_but(&[], ctx)
         });
         assert_eq!(app.watches_view.take_readings.clocks_waiting(), 1);
         app.read_library();
@@ -927,7 +928,7 @@ mod tests {
         let ctx = egui::Context::default();
         // Its clock asked for and read, not yet taken in.
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(None, ctx)
+            app.read_clocks_but(&[], ctx)
         });
         let x = &mut app.watches_view.take_readings;
         for _ in 0..1200 {
@@ -958,7 +959,7 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(None, ctx)
+            app.read_clocks_but(&[], ctx)
         });
         assert_eq!(listed(&app), (1, 1), "not scanned as the clock lands");
         let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));

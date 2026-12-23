@@ -1,7 +1,12 @@
-//! The Takes title row's Open and "…", acting on the take picked, and
-//! why Open is greyed out. Split from `watches.rs` by concern.
+//! The Takes title row's Open and "…", acting on the take picked (Open on
+//! a plan run picked too), and why Open is greyed out. Split from `watches.rs` by concern.
 
 use super::*;
+use timegrapher_core::plan::run_down::OPEN_RUN_DOWN_HINT;
+
+/// Open's hover on a take.
+const OPEN_HINT: &str =
+    "Analyse the whole picked take on the Bench; a long take takes a while to read";
 
 /// Why Open has nothing to act on in a watch, or Unsorted, with no takes.
 pub const NO_TAKES: &str = "There are no takes here yet";
@@ -24,7 +29,8 @@ pub(super) fn open_why<'a>(e: &WatchEntry, picked: bool, busy: Option<&'a str>) 
 
 /// The Takes title row's Open and "…", acting on the picked take: Open
 /// greyed out while `busy` says why (a take running on the Bench) or none
-/// is picked.
+/// is picked. On a plan run picked, Open opens it as one run-down
+/// ([`plans::run_why`] says why not) and "…" is greyed out (#3437).
 pub fn takes_buttons(
     ui: &mut egui::Ui,
     e: &WatchEntry,
@@ -46,18 +52,19 @@ pub fn takes_buttons(
                 }
             });
     }
-    let why = open_why(e, picked.is_some(), busy);
+    let run = plans::picked_run(e, cx);
+    let (why, hint) = match &run {
+        Some(g) => (plans::run_why(e, g, cx, busy), OPEN_RUN_DOWN_HINT),
+        None => (open_why(e, picked.is_some(), busy), OPEN_HINT),
+    };
     if ui
         .add_enabled(why.is_none(), theme::secondary(ui, "Open"))
-        .on_hover_text(
-            "Analyse the whole picked take on the Bench; a long take takes a while to read",
-        )
+        .on_hover_text(hint)
         .on_disabled_hover_text(why.unwrap_or_default())
         .clicked()
     {
-        if let Some(t) = picked {
-            act = Some(TakeAction::Open(e.take_dir(t)));
-        }
+        act = (run.map(|g| plans::open_run(e, &g)))
+            .or_else(|| picked.map(|t| TakeAction::Open(e.take_dir(t))));
     }
     act
 }

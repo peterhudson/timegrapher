@@ -1,6 +1,7 @@
 //! The Watches pane: the watch list, a watch's page and takes, keeping takes into a watch, and the watch form.
 
 use super::*;
+use crate::watches::Recording;
 
 /// Why a take can't be moved now while the Watches list reads it: its
 /// sound is open (Windows refuses to move it).
@@ -233,7 +234,7 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let shows = self.list_shows().map(str::to_string);
         let mut show_unsorted = false;
-        let writing = self.take_writing();
+        let writing = self.takes_writing();
         let picked = match &self.library {
             Ok(Some(l)) => {
                 let shown = watches::shown(
@@ -250,7 +251,7 @@ impl TimegrapherApp {
                     &l.unsorted,
                     tiled,
                     page == watches_view::Picked::UNSORTED,
-                    writing.as_deref(),
+                    &writing,
                 ) {
                     show_unsorted = true;
                 }
@@ -274,7 +275,7 @@ impl TimegrapherApp {
                     &mut self.watches_view.thumbs,
                     shows.as_deref(),
                     &self.watches_view.watch_search,
-                    writing.as_deref(),
+                    &writing,
                 );
                 // How many the search hid.
                 if !self.watches_view.watch_search.trim().is_empty() && !l.watches.is_empty() {
@@ -440,7 +441,7 @@ impl TimegrapherApp {
         }
         let on_show = self.take_on_show();
         let held = self.take_held();
-        let writing = self.take_writing();
+        let writing = self.takes_writing();
         let picked = self.bench.keeping.take_picked.clone();
         let now_unix = plan_run::plan_clock();
         let plans_running = self.plans_running(now_unix);
@@ -452,7 +453,7 @@ impl TimegrapherApp {
             picked: picked.as_deref(),
             on_show: on_show.as_deref(),
             held: held.as_deref(),
-            writing: writing.as_deref(),
+            writing: &writing,
             readings: &self.watches_view.take_readings,
             plans_open: &self.watches_view.plans_open,
             plans_running: &plans_running,
@@ -473,18 +474,24 @@ impl TimegrapherApp {
     pub(super) fn take_action(&mut self, act: Option<watches::TakeAction>) {
         match act {
             Some(watches::TakeAction::Pick(dir)) => self.bench.keeping.take_picked = Some(dir),
-            Some(watches::TakeAction::ShowPlan {
-                run,
-                open,
-                drop_pick,
-            }) => {
-                if drop_pick {
-                    self.bench.keeping.take_picked = None;
-                }
-                if open {
+            Some(watches::TakeAction::ShowPlan { run, pick }) => {
+                if pick.is_some() {
                     self.watches_view.plans_open.insert(run);
                 } else {
                     self.watches_view.plans_open.remove(&run);
+                }
+                self.bench.keeping.take_picked = pick;
+            }
+            Some(watches::TakeAction::OpenRun { run, pick }) => {
+                let found = self.shown_watch().and_then(|e| {
+                    let kept = e.plan_runs.iter().find(|r| r.id() == run)?;
+                    Some((e.dir.clone(), kept.clone()))
+                });
+                if let Some((dir, kept)) = found {
+                    self.watches_view.view = View::Bench;
+                    self.watches_view.plans_open.insert(run);
+                    self.bench.keeping.take_picked = pick;
+                    self.open_run(dir, kept, true);
                 }
             }
             // The take on show is not read again.
@@ -1728,12 +1735,22 @@ impl TimegrapherApp {
             .collect()
     }
 
-    /// The take the Bench is recording into now: the one it saved into,
-    /// while the microphone runs. Stopped (paused), or a recording opened,
-    /// it is none (Trevor on #2032).
-    pub(super) fn take_writing(&self) -> Option<PathBuf> {
-        self.take_held()
-            .filter(|_| self.running() && self.bench.session.mic())
+    /// The takes being recorded now, on any bench (#3479): the one each
+    /// saved into, while its microphone runs. Stopped (paused), or a
+    /// recording opened, it is none (Trevor on #2032). Each with its
+    /// station where that isn't the one on show.
+    pub(super) fn takes_writing(&self) -> Vec<Recording> {
+        let shown = self.shown_station();
+        self.benches()
+            .filter(|b| b.running() && b.session.mic())
+            .filter_map(|b| {
+                let elsewhere = self.stations.len() > 1 && shown != Some(b.station);
+                Some(Recording {
+                    take: b.take_held()?,
+                    station: elsewhere.then(|| self.station_title(b.station)),
+                })
+            })
+            .collect()
     }
 
     /// Ask for each of `e`'s takes' own reading, as `timegrapher watches`
@@ -1741,7 +1758,7 @@ impl TimegrapherApp {
     /// recorded is read once it stops (#2027).
     pub(super) fn want_take_readings(&mut self, e: &library::WatchEntry, ctx: &egui::Context) {
         self.watches_view.take_readings.poll();
-        let writing = self.take_writing();
+        let writing = self.takes_writing();
         // Each is asked again when the library is read again or a setting
         // its reading reads changes, so an edit that keeps a take's size
         // (lift 55 to 52) shows its new reading (#2410).
@@ -1751,7 +1768,7 @@ impl TimegrapherApp {
         };
         for t in &e.takes {
             let dir = e.take_dir(t);
-            if writing.as_ref() == Some(&dir) {
+            if writing.iter().any(|r| r.take == dir) {
                 continue;
             }
             if watches::TakeReadings::read_for(t, &dir) {

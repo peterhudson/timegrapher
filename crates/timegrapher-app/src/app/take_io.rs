@@ -54,8 +54,8 @@ impl TimegrapherApp {
     }
 
     /// A new averaging time, for the readings and every pane: the readings
-    /// over the whole session are worked out again (while listening, in the
-    /// background), and the tick and tock sound follows it.
+    /// over the whole session are worked out again in the background
+    /// ([`Self::refresh_trend_shown`]), and the tick and tock sound follows it.
     pub(super) fn set_average(&mut self, seconds: f64) {
         self.bench.take.average_s = seconds;
         let span = self.sound_span();
@@ -64,7 +64,6 @@ impl TimegrapherApp {
         }
         // The sound kept so far covered the old span.
         self.bench.results.sound_at = None;
-        self.refresh_trend();
     }
 
     /// Clear every run of readings, for a new session or a change that
@@ -2775,9 +2774,9 @@ pub(super) struct Opened {
     trend: Vec<TrendPoint>,
     pub(super) clock: Option<timegrapher_core::clock::ClockFit>,
     /// Where the clock came from, in core's words.
-    clock_source: Option<String>,
+    pub(super) clock_source: Option<String>,
     /// Its USB lines, when core keeps them out of its clock (#2298).
-    usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
+    pub(super) usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,

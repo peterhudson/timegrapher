@@ -391,6 +391,66 @@ fn the_empty_stands_profile_withholds_with_the_cards() {
     assert!(withheld > 0, "the cards withhold on the empty stand");
 }
 
+/// A watch that stops, heard live (#3375): the guide clip's first 30 s,
+/// then the empty stand, fed as listening feeds it, its figures read as a
+/// file. From 30 to 50 s at Average Over 10 s the cards give figures or
+/// words, never a bare unit; once the watch's beats stop early in the
+/// window they read No Regular Beat, with Hugh 211's sentence in the
+/// hover, where main read a watch heard with no figures at 36.6 and
+/// 37.6 s (Norm 261). Needs only `TIMEGRAPHER_CORPUS`.
+#[test]
+fn a_watch_that_stops_live_reads_no_regular_beat_on_the_cards() {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    use timegrapher_core::measure::NO_WATCH_TITLE;
+    let required = std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_some();
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(!required, "TIMEGRAPHER_CORPUS is needed");
+        eprintln!("SKIP: set TIMEGRAPHER_CORPUS to hear a watch stop");
+        return;
+    };
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let clip = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let fs = clip.sample_rate;
+    let stand = root
+        .join("takes")
+        .join("ym42_DU_65h_excerpt_emptystand")
+        .join("take_part01-001.flac");
+    let stand = timegrapher_core::audio::load(&stand).expect("the empty stand");
+    assert_eq!(stand.sample_rate, fs);
+    let n = 30 * fs as usize;
+    let sound = [&clip.samples[..n], &stand.samples[..n]].concat();
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut live = LiveAnalyzer::new(fs, LiveConfig::default()).with_figures_as_file();
+    let (mut said, mut stops) = (0, 0);
+    let mut next = 30.0;
+    let why = "The beats heard stop early in this window, as when a watch stops or is lifted \
+               off the stand.";
+    for c in sound.chunks(fs as usize / 10) {
+        live.push(c);
+        if live.settled_s() < next || next > 50.0 {
+            continue;
+        }
+        next += 0.5;
+        let r = live.reading(10.0);
+        let at = format!("{:.2} s: {r:?}", r.time_s);
+        let figures = r.rate_s_per_day.is_some();
+        let (_, heard, unheard) = app.cards_state(Some(r));
+        said += 1;
+        match unheard {
+            Some((title, hover)) => {
+                if hover.contains(why) {
+                    assert_eq!(title, NO_WATCH_TITLE, "{at}");
+                    stops += 1;
+                }
+            }
+            None => assert!(heard && figures, "a bare unit at {at}"),
+        }
+    }
+    assert!(said >= 30, "{said} readings");
+    assert!(stops >= 3, "{stops} readings said the beats stop early");
+}
+
 /// Each synthetic edge take (core's `edge_takes`: short, paused, slept,
 /// silent, unlisted breaks, a drifting card) reads the same on the app's
 /// cards as from `timegrapher session`. Needs only `TIMEGRAPHER_CLI`.
@@ -1320,6 +1380,79 @@ fn stop_read_in(app: &mut TimegrapherApp) {
         app.stopped_take().is_some(),
         "the take stopped is read whole"
     );
+}
+
+/// `sound` heard with 60 s lost at `at_s`, stopped with no Stop read (as a
+/// take carried on after its save has none, #3012) and opened from its
+/// file: each copy's beat error 5 s before the pause and at the take's
+/// end, over 10 s, the same sound in both, ms.
+fn beat_errors_across_a_pause(
+    name: &str,
+    sound: &timegrapher_core::audio::Audio,
+    at_s: f64,
+) -> [[f64; 2]; 2] {
+    let base = std::env::temp_dir().join(format!("otg-3391-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let wav = base.join("heard.wav");
+    timegrapher_core::audio::write_wav(&wav, sound).unwrap();
+    let secs = sound.samples.len() as f64 / f64::from(sound.sample_rate);
+    let stopped = listened(&base, &wav, (0.0, secs), 0.0, Some((at_s, 60.0)), 0.0);
+    let live = stopped.bench.recording.live.as_ref().unwrap();
+    let lost_s = live.duration_s() - secs;
+    assert!((lost_s - 60.0).abs() < 1.0, "{name}: {lost_s} s lost");
+    let file = opened(&base.join("live"));
+    let read = file.bench.recording.live.as_ref().unwrap();
+    let error = |l: &LiveAnalyzer, t: f64| {
+        let r = l.reading_at(t, 10.0);
+        r.beat_error_ms
+            .unwrap_or_else(|| panic!("{name} at {t}: {r:?}"))
+    };
+    let of = |l: &LiveAnalyzer, lost: f64| [error(l, at_s - 5.0), error(l, secs - 2.0 + lost)];
+    let got = [of(live, lost_s), of(read, 0.0)];
+    let _ = std::fs::remove_dir_all(&base);
+    got
+}
+
+/// A take paused part way names Tick and Tock the same way stopped and
+/// opened from its file (#3391, Norm 261's ruling). On a real take, with
+/// 30 s and one beat over of its sound left out at the pause, so the beats
+/// run on in step a side out, both keep the sides they had before it: the
+/// beat error keeps its sign. On the guide clip begun again part way
+/// through, as Walter 295 heard it, the two copies agree.
+#[test]
+fn a_paused_take_names_its_sides_alike_stopped_and_opened() {
+    use timegrapher_core::audio::{load, Audio};
+    let spliced = |flac: &Path, (from, to): (f64, f64), then: f64| {
+        let a = load(flac).unwrap();
+        let at = |t: f64| (t * f64::from(a.sample_rate)).round() as usize;
+        let samples = [
+            &a.samples[at(from)..at(to)],
+            &a.samples[at(then)..at(then + 30.0)],
+        ];
+        Audio {
+            samples: samples.concat(),
+            sample_rate: a.sample_rate,
+        }
+    };
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    for then in [7.0, 7.125] {
+        let sound = spliced(&clip, (0.0, 40.0), then);
+        let [stopped, file] = beat_errors_across_a_pause(&format!("clip-{then}"), &sound, 40.0);
+        assert!(stopped[1] * file[1] > 0.0, "{then}: {stopped:?}, {file:?}");
+    }
+    let required = std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_some();
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(!required, "TIMEGRAPHER_CORPUS is needed");
+        return eprintln!("skipped: TIMEGRAPHER_CORPUS isn't set");
+    };
+    let flac = root.join("takes/eta2824_holder_DU_30min/take_part01-001.flac");
+    let sound = spliced(&flac, (60.0, 140.0), 170.0 + 0.125);
+    let copies = beat_errors_across_a_pause("eta", &sound, 80.0);
+    for [before, after] in copies {
+        assert!(before * after > 0.0, "{copies:?}");
+    }
 }
 
 /// The figures a card shows from `r`, every one to the bit: Norm's

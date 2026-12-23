@@ -10,7 +10,9 @@ impl Test {
     /// Read each position measured since the last call, so the pane's
     /// table fills in as the test goes: one whose beats are final to its
     /// end, `settled_s` (core's `LiveAnalyzer::settled_s`), so it reads as
-    /// it does once the test ends (#2510).
+    /// it does once the test ends (#2510). Every position is read on one
+    /// clock: where `clock` is not the one those so far were read on, they
+    /// are read again on it (Norm 263's ruling on #3480).
     pub fn read_new(
         &mut self,
         log: &BeatLog,
@@ -18,6 +20,11 @@ impl Test {
         masked: &[(f64, f64)],
         settled_s: f64,
     ) {
+        let ppm = clock.map(|c| c.ppm);
+        if self.read_on_another_clock(ppm) {
+            self.done.clear();
+        }
+        self.read_ppm = ppm;
         while self.done.len() < self.spans.len() {
             let i = self.done.len();
             let (_, from, to) = self.spans[i];
@@ -36,6 +43,13 @@ impl Test {
     /// ([`Self::read_on`]).
     pub fn read_after(&self, switch: Option<f64>) -> bool {
         self.readings.is_none() && switch != self.read_after_switch
+    }
+
+    /// Whether the positions read so far were read on another clock than
+    /// one `ppm` fast (none for the card's own), and are to be read again
+    /// ([`Self::read_new`]).
+    pub fn read_on_another_clock(&self, ppm: Option<f64>) -> bool {
+        self.readings.is_none() && !self.done.is_empty() && ppm != self.read_ppm
     }
 
     /// [`Self::read_new`] as the test goes, on live's beats with its

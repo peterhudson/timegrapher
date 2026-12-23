@@ -349,6 +349,10 @@ pub enum Wait {
     /// The moment the cards show is masked: nothing in a masked stretch
     /// is read, as the Tick Tock Profile says it (#3300).
     Masked,
+    /// The moment the cards show is one a guided test's take, opened, marks
+    /// as not the test's: the strip's own words for it, "Not Used for
+    /// Positions Test" or "Before Test". A fact, not a settle (#3392).
+    NotUsed { mark: &'static str },
     /// The moment the cards show was heard before the station's stand had
     /// turned the watch to a position (Hugh 211 on #3449).
     PositionNotKnown,
@@ -393,10 +397,14 @@ pub const WAITING_FOR_MORE_BEATS: &str = "Waiting for More Beats";
 /// A wait's shorter words, where its title is too wide for the figure's
 /// place at its own size: "More Beats" for [`WAITING_FOR_MORE_BEATS`]
 /// (Hugh on #2036), "Under 10 s" for [`Wait::ShortHeard`] (Hugh on
-/// #2066). None for a title with no shorter form.
+/// #2066), "Not Used" for a test's time not used ([`Wait::NotUsed`]). None
+/// for a title with no shorter form.
 pub fn wait_short_title(title: &str) -> Option<String> {
     if title == WAITING_FOR_MORE_BEATS {
         return Some("More Beats".into());
+    }
+    if title.starts_with("Not Used for ") {
+        return Some("Not Used".into());
     }
     let under = format!("Under {SHORT_SPAN_S:.0} s");
     (title == format!("{under} Heard")).then_some(under)
@@ -423,6 +431,7 @@ impl Wait {
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
             Wait::Masked => "Masked".into(),
+            Wait::NotUsed { mark } => mark.into(),
             Wait::PositionNotKnown => "Position Not Known".into(),
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
@@ -465,6 +474,9 @@ impl Wait {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
+            Wait::NotUsed { .. } => {
+                "The test didn't use this stretch: nothing in it is read.".into()
+            }
             Wait::PositionNotKnown => "Figures start once the stand has turned the watch to a \
                                        position. Pick one on the Current Position card."
                 .into(),
@@ -504,6 +516,8 @@ pub fn no_watch_text(
              a reading needs)",
             crate::figure_text::duration_text(crate::timing::MIN_PIECE_S)
         ),
+        // Hugh 211's words (#3375): the hover's own sentence says why.
+        NoWatchReason::StopsEarly => crate::beats::no_regular_beat_text(None, None),
         // Hugh 120's words (#2904).
         NoWatchReason::SkipsPlaces => {
             "No regular beat found at this beat rate (the beats found come at only some of its \
@@ -565,6 +579,12 @@ pub enum NoWatchReason {
     /// places of the beat rate's grid, as a watch beating at another rate
     /// read at this one ([`skipped_places::skips_places`], #2656).
     SkipsPlaces,
+    /// A watch was heard, but its fitted beats stop early in the reading's
+    /// window, too few for its figures ([`fit_span::enough`]) and not
+    /// arriving ([`fit_span::arriving`]): a watch that stopped or was
+    /// lifted off the stand, with no regular beat over the window (Norm 261
+    /// on #3375). Live readings only.
+    StopsEarly,
 }
 
 impl NoWatchReason {
@@ -592,6 +612,10 @@ impl NoWatchReason {
                  or the Tock's. Here, as on an empty stand, neither shows."
                 .into(),
             NoWatchReason::TooShort => return None,
+            // Hugh 211's words (#3375).
+            NoWatchReason::StopsEarly => "The beats heard stop early in this window, as when a \
+                 watch stops or is lifted off the stand."
+                .into(),
             NoWatchReason::SkipsPlaces => {
                 return Some(
                     "A watch read at its own beat rate is heard at every beat that rate \
@@ -2086,6 +2110,22 @@ mod tests {
                 "The figures need sound: nothing is being listened to."
             )
         );
+    }
+
+    /// A test's time not used says the strip's words for it, short where
+    /// they don't fit (#3392).
+    #[test]
+    fn a_tests_time_not_used_says_so() {
+        use super::Wait;
+        let mark = "Not Used for Positions Test";
+        let w = Wait::NotUsed { mark };
+        assert_eq!(w.title(), mark);
+        assert_eq!(
+            w.text(),
+            "The test didn't use this stretch: nothing in it is read."
+        );
+        assert_eq!(wait_short_title(mark).as_deref(), Some("Not Used"));
+        assert_eq!(wait_short_title("Before Test"), None);
     }
 
     #[test]

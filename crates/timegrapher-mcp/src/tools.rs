@@ -540,7 +540,9 @@ pub const TOOLS: &[ToolSpec] = &[
             whether it kept its sound (`audio`), its own `reading` (its last position as \
             run_session reads it: rate, whether the rate is `calibrated` on the take's \
             clock, amplitude, signed beat error; the first show of a take reads its sound, which \
-            takes a while, about a minute per 9 h of sound, and later shows are immediate), and the readings the app showed when it saved the \
+            takes a while, about a minute per 9 h of sound, and later shows are immediate; null \
+            for a take a stand turned through positions, where run_session gives each one's \
+            reading), and the readings the app showed when it saved the \
             take (`at_end`, to be retired), and its hours from full wind to its start \
             (`wind_h`, null where the wind was not given: never take that as full wind), and \
             `notes`, the person's own note on the take, or null. \
@@ -790,7 +792,7 @@ pub fn notes(t: &ToolSpec) -> Vec<String> {
     let mut notes = Vec::new();
     if t.name == "check_microphone" {
         notes.push(
-            "The rate and beat error here come from a few seconds of sound (5 s unless \
+            "The rate and beat error here come from a few seconds of sound (10 s unless \
              set), not from a measurement of the watch: record_position or \
              analyze_recording measures the watch."
                 .to_string(),
@@ -896,6 +898,20 @@ fn average_arg(t: &ToolSpec, p: &Param, n: &serde_json::Number) -> Result<Vec<St
     Ok(vec![n.to_string()])
 }
 
+/// Why `v` is not a value of `p`: a position that is none of them, with
+/// the ones there are, or the wrong type.
+fn refused(t: &ToolSpec, p: &Param, v: &Value) -> String {
+    match (p.kind, v) {
+        (Kind::Position, Value::String(s)) => format!(
+            "{}: {}: unknown position '{s}' (use {})",
+            t.name,
+            p.name,
+            Position::names().join(", ")
+        ),
+        _ => format!("{}: {} has the wrong type", t.name, p.name),
+    }
+}
+
 /// The command line for a call, after the `timegrapher` program name.
 pub fn command_line(t: &ToolSpec, args: &Map<String, Value>) -> Result<Vec<String>, String> {
     if let Some(unknown) = args
@@ -965,7 +981,7 @@ pub fn command_line(t: &ToolSpec, args: &Map<String, Value>) -> Result<Vec<Strin
                 checked.map_err(|e| format!("{}: {} {e}", t.name, p.name))?;
                 vec![n.to_string()]
             }
-            _ => return Err(format!("{}: {} has the wrong type", t.name, p.name)),
+            _ => return Err(refused(t, p, v)),
         };
         match p.arg {
             Arg::Positional => positional.extend(values),
@@ -1134,6 +1150,20 @@ mod tests {
             "{}",
             p.description
         );
+        let note = notes(t).concat();
+        assert!(note.contains(&format!("({s} s unless set)")), "{note}");
+    }
+
+    /// A wrong position is told which there are, not that its type is
+    /// wrong (#3475).
+    #[test]
+    fn a_wrong_position_lists_the_positions() {
+        let t = find("record_position").unwrap();
+        let e = command_line(t, &args(json!({"folder": full("t"), "position": "XX"}))).unwrap_err();
+        assert!(e.contains("position: unknown position 'XX'"), "{e}");
+        assert!(e.contains(&Position::names().join(", ")), "{e}");
+        let e = command_line(t, &args(json!({"folder": full("t"), "position": 3}))).unwrap_err();
+        assert!(e.ends_with("position has the wrong type"), "{e}");
     }
 
     #[test]
