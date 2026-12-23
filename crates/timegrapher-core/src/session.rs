@@ -1841,7 +1841,6 @@ pub use session_aggregates::{
     FigureSes, LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable,
     SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
 };
-pub(crate) use session_aggregates::{every_stop, judge_readings_lock, read_row};
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.max_by(|a, b| a.abs().total_cmp(&b.abs()))

@@ -214,6 +214,9 @@ impl LiveAnalyzer {
         // the read's too, so its end, beats, span and caveats are the saved
         // take's (#2333, #2149); live's own until a read lands.
         Some(match read {
+            // The read's beats stop early in its window: no watch over it,
+            // as live's own reading says (Norm 261 on #3375).
+            Some(r) if r.bph == own.bph && stopped_early(&r) => no_watch_over(own, r.caveats),
             Some(r) if r.bph == own.bph && (r.beats_used > 0 || r.listening.is_some()) => {
                 with_read_figures(own, r)
             }
@@ -364,6 +367,7 @@ impl LiveAnalyzer {
     /// `log` as the figures' analyzer, set as live is: its clock, masks,
     /// known flags, profile span and the caller's breaks.
     fn set_view(&mut self, log: BeatLog) {
+        self.newest = Default::default();
         self.as_file.view = Some(Box::new(self.view_of(log)));
         self.as_file.fresh = std::sync::OnceLock::new();
     }
@@ -379,9 +383,7 @@ impl LiveAnalyzer {
         v.rate_clock = self.rate_clock.clone();
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
-        let caller: Vec<f64> = (self.breaks.iter().copied())
-            .filter(|b| !self.intrinsic_breaks.contains(b))
-            .collect();
+        let caller: Vec<f64> = self.given_breaks().collect();
         if !caller.is_empty() {
             v.set_breaks(caller);
         }
@@ -392,6 +394,7 @@ impl LiveAnalyzer {
     /// figures are the saved take's of all of it: for a stop, before the
     /// stopped figures show. Nothing once the figures are live's own.
     pub fn read_as_file_now(&mut self) {
+        self.newest = Default::default();
         if !self.as_file.on {
             return;
         }
@@ -523,6 +526,31 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
         finding_beat: true,
         ..own
     }
+}
+
+/// Whether `r` is a watch lost early in its window, by its no-watch
+/// reason ([`measure::NoWatchReason::StopsEarly`]).
+fn stopped_early(r: &LiveReading) -> bool {
+    measure::no_watch_reason_in(&r.caveats) == Some(measure::NoWatchReason::StopsEarly)
+}
+
+/// Live's listening state with no figures and no watch heard, where the
+/// read hears none over its window: its no-watch caveat, from `caveats`,
+/// beside live's own listening ones. Still withheld by the fit-span rule,
+/// so a trend counts it as heard (Walter 135 on #2831).
+fn no_watch_over(own: LiveReading, caveats: Vec<Caveat>) -> LiveReading {
+    let mut r = LiveReading {
+        finding_beat: false,
+        fit_waiting: true,
+        ..without_figures(own)
+    };
+    for c in caveats
+        .into_iter()
+        .filter(|c| matches!(c, Caveat::NoWatch { .. }))
+    {
+        measure::add(&mut r.caveats, c);
+    }
+    r
 }
 
 /// A caveat on what is heard, not on the figures: no watch, a set rate
@@ -1226,5 +1254,51 @@ mod tests {
         assert!(r.finding_beat && !r.watch_heard, "{r:?}");
         assert_eq!((r.rate_s_per_day, r.amplitude_deg), (None, None));
         assert!(r.beats_used > 0, "its beats are heard");
+    }
+
+    /// A synthetic watch at `bph`, 20 s, that stops: 6 s of digital
+    /// silence after it.
+    fn stopping(bph: u32) -> Vec<f32> {
+        let mut s = watch(bph);
+        s.resize(26 * 48_000, 0.0);
+        s
+    }
+
+    /// Vernon 406's mutants M5 to M7 on #3397 (Norm 261 on #3375): read as
+    /// a file, once the read has landed, a watch that stopped 6 s before
+    /// the reading's end is no watch over its 10 s window, with the reason
+    /// `stops_early`: not heard, not being found, still withheld by the
+    /// fit-span rule. A read at another beat rate than live's is not that
+    /// verdict: the beat is still being found.
+    #[test]
+    fn a_read_whose_watch_stopped_early_is_no_watch_over_the_window() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        for c in stopping(28_800).chunks(960) {
+            live.push(c);
+        }
+        live.read_as_file_now();
+        let r = live.reading(10.0);
+        assert_eq!(
+            (r.watch_heard, r.finding_beat, r.fit_waiting),
+            (false, false, true),
+            "{r:?}"
+        );
+        assert_eq!(
+            measure::no_watch_reason_in(&r.caveats),
+            Some(measure::NoWatchReason::StopsEarly),
+            "{r:?}"
+        );
+        assert_eq!((r.rate_s_per_day, r.amplitude_deg), (None, None));
+        let other =
+            crate::stream::analyze_samples(&stopping(21_600), 48_000, &live.stream_config());
+        assert_ne!(other.bph, 28_800);
+        live.set_view(other);
+        let r = live.reading(10.0);
+        assert!(r.finding_beat && !r.watch_heard, "{r:?}");
+        assert_ne!(
+            measure::no_watch_reason_in(&r.caveats),
+            Some(measure::NoWatchReason::StopsEarly),
+            "{r:?}"
+        );
     }
 }

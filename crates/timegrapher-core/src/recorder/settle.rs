@@ -33,6 +33,11 @@ pub fn sync_file(path: &Path) -> io::Result<()> {
     .sync_all()
 }
 
+/// `op` on a file, waiting the same way while another program has it open.
+pub(crate) fn once_let_go<T>(op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    settled(op, held_open)
+}
+
 /// Read `path` as text, waiting the same way: a save reads the file it
 /// rewrites first, and that read is refused too while another program
 /// has the file open with no sharing (Walter on #1259).

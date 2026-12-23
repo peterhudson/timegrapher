@@ -190,7 +190,7 @@ struct State {
     /// only where it is among them (Norm on #2548).
     locks: LockWatch,
     /// The typical beat's match with `template` at the end of the sound
-    /// read so far ([`beats::detect_after_at`]).
+    /// read so far ([`beats::detect_carried`]).
     level: Option<f32>,
     /// The watch's line the last read left, on the take's clock: the next
     /// read, of this chunk again or the next, starts with it in force
@@ -1743,7 +1743,7 @@ pub struct FirstBeats {
     pub beats: Vec<Beat>,
     /// The beat templates, kept only when the beats are a watch's.
     pub template: Option<Template>,
-    /// The level to carry on to the sound after ([`beats::detect_after_at`]).
+    /// The level to carry on to the sound after ([`beats::detect_carried`]).
     pub level: Option<f32>,
     /// The watch's line the read left, times from the start of `env`
     /// ([`beats::Carried`]).

@@ -241,14 +241,6 @@ impl LsSums {
     }
 }
 
-impl LsFit {
-    /// The size (half the peak to peak) of the sine fitted by least
-    /// squares.
-    pub fn amplitude(&self) -> f64 {
-        ((self.yc / self.cc.max(1e-300)).powi(2) + (self.ys / self.sn.max(1e-300)).powi(2)).sqrt()
-    }
-}
-
 /// Log-spaced trial periods.
 pub fn log_periods(min_s: f64, max_s: f64, count: usize) -> Vec<f64> {
     let (a, b) = (min_s.ln(), max_s.ln());
