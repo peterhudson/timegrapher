@@ -187,30 +187,34 @@ pub fn profiles_from_audio(
 }
 
 /// Both sides' profiles of one stretch of sound, with a side read on the
-/// wrong sound withheld (Norm's ruling on #3395). A Swiss lever's balance
-/// crosses the lift at one amplitude each way, so where the two sides'
-/// unlock-to-drop times lie further apart than
-/// [`SIDES_UNLOCK_AGREE_SHARE`] of their mean ([`sides_agree`]), one unlock is a bump. The side
-/// whose unlock lies farther from its guide (`guides`: Tick's and Tock's,
-/// ms from the beat time) then has none ([`TickProfile::without_unlock`]).
-/// Without a guide for each side it can't be told which, and both stay.
+/// wrong sound withheld (Norm 262's ruling on #3395). A Swiss lever's
+/// balance crosses the lift at one amplitude each way, so the two sides'
+/// unlock-to-drop times are much alike, but a healthy watch's can differ by
+/// more than [`SIDES_UNLOCK_AGREE_SHARE`] of their mean (up to 1.3 times,
+/// #2486). Its guides (`guides`: where Tick's and Tock's unlock sat, ms from
+/// the beat time) differ in the same way. So where the sides lie further
+/// apart than that share, the one farther from its guide has no unlock
+/// ([`TickProfile::without_unlock`]) only if it lies further than that from
+/// its own guide's time too. Without a guide for each side both stay.
 pub(crate) fn sides_alike(
     mut sides: [Option<TickProfile>; 2],
     guides: [Option<f64>; 2],
     cfg: &AmplitudeConfig,
 ) -> [Option<TickProfile>; 2] {
-    // The unlock-to-drop time, and how far the unlock lies from its guide.
+    // The unlock-to-drop time, as read and as the guide has it.
     let read = |k: usize| {
         let p = sides[k].as_ref()?;
-        let unlock = p.unlock_ms?;
-        Some((p.drop_ms? - unlock, (unlock - guides[k]?).abs()))
+        let drop = p.drop_ms?;
+        Some((drop - p.unlock_ms?, drop - guides[k]?))
     };
-    let (Some((e, e_off)), Some((o, o_off))) = (read(0), read(1)) else {
+    let (Some(e), Some(o)) = (read(0), read(1)) else {
         return sides;
     };
-    if cfg.escapement.is_swiss_lever() && !sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE) {
-        let wrong = &mut sides[usize::from(o_off > e_off)];
-        *wrong = wrong.take().map(TickProfile::without_unlock);
+    let agree = |a: f64, b: f64| sides_agree(a, b, 1.0, SIDES_UNLOCK_AGREE_SHARE);
+    let off = |(read, guide): (f64, f64)| (read - guide).abs();
+    let (k, far) = if off(o) > off(e) { (1, o) } else { (0, e) };
+    if cfg.escapement.is_swiss_lever() && !agree(e.0, o.0) && !agree(far.0, far.1) {
+        sides[k] = sides[k].take().map(TickProfile::without_unlock);
     }
     sides
 }
@@ -1101,13 +1105,34 @@ mod tests {
         }
     }
 
-    /// Norm 261's ruling on #3395: the balance crosses the lift at one
-    /// amplitude each way, so a profile never shows two sides whose Unlock
-    /// to Drop differ by more than the share the windows allow. The guide
-    /// clip, opened, cut as the app cuts it every 0.25 s from 45 to
+    /// Whether both sides of `ps` show an Unlock to Drop, and, where the
+    /// two lie further apart than the share, that the one farther from its
+    /// guide lies within the share of its guide's (Norm 262 on #3717).
+    fn both_show(ps: &[Option<TickProfile>; 2], guides: [Option<f64>; 2], at: &str) -> bool {
+        let read = |k: usize| {
+            let p = ps[k].as_ref()?;
+            let drop = p.drop_ms?;
+            Some((drop - p.unlock_ms?, drop - guides[k]?))
+        };
+        let (Some(e), Some(o)) = (read(0), read(1)) else {
+            return false;
+        };
+        let agree = |(a, b)| sides_agree(a, b, 1.0, SIDES_UNLOCK_AGREE_SHARE);
+        let far = [e, o]
+            .into_iter()
+            .max_by(|a, b| (a.0 - a.1).abs().total_cmp(&(b.0 - b.1).abs()));
+        let far = far.expect("two sides");
+        assert!(agree((e.0, o.0)) || agree(far), "{e:?} and {o:?} ms {at}");
+        true
+    }
+
+    /// Norm 262's ruling on #3395: a profile never shows a side whose
+    /// Unlock to Drop is off both the other side's and its own guide's. The
+    /// guide clip, opened, cut as the app cuts it every 0.25 s from 45 to
     /// 79.75 s. At 71.0 s the tick's edge lands on a bump 3.6 ms before its
     /// guide: it has no Unlock, and with it no sounds 1 and 2 and no
-    /// amplitude at any lift, but keeps its Drop; the tock keeps all.
+    /// amplitude at any lift, but keeps its Drop; the tock keeps all. At
+    /// 53.75 s it is the tock's guide that is off, and both stay.
     #[test]
     fn a_profiles_sides_unlock_alike_or_one_has_no_unlock() {
         use crate::live::{LiveAnalyzer, LiveConfig};
@@ -1142,13 +1167,9 @@ mod tests {
             let [Some(a), Some(b)] = &ps else {
                 panic!("a side with no profile at {end} s");
             };
-            let to_drop = |p: &TickProfile| Some(p.drop_ms? - p.unlock_ms?);
-            if let (Some(e), Some(o)) = (to_drop(a), to_drop(b)) {
-                both += 1;
-                assert!(
-                    sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE),
-                    "{e} and {o} ms at {end} s"
-                );
+            both += usize::from(both_show(&ps, guides, &format!("at {end} s")));
+            if end == 53.75 {
+                assert!(a.unlock_ms.is_some() && b.unlock_ms.is_some());
             }
             if end == 71.0 {
                 let marks = [a.unlock_ms, a.sound1_ms, a.sound2_ms, a.amplitude_deg];
@@ -1161,12 +1182,11 @@ mod tests {
             }
         }
         // Nor is it withheld far and wide: most ends keep both.
-        assert!(both >= 90, "{both} of 140 with both");
+        assert!(both >= 100, "{both} of 140 with both");
     }
 
     /// Nor does the profile heard live, the same clip fed as the app feeds
-    /// it: 60 of its reads had sides too far apart without this, the first
-    /// at 17.0 s (Vernon 412 on #3717).
+    /// it (Vernon 412 on #3717).
     #[test]
     fn a_live_profiles_sides_unlock_alike_too() {
         use crate::live::{LiveAnalyzer, LiveConfig};
@@ -1177,25 +1197,16 @@ mod tests {
         let mut both = 0;
         for (n, block) in (audio.samples.chunks(audio.sample_rate as usize / 10)).enumerate() {
             live.push(block);
-            let to_drop = |p: &Option<TickProfile>| {
-                let p = p.as_ref()?;
-                Some(p.drop_ms? - p.unlock_ms?)
-            };
-            let [Some(e), Some(o)] = live.tick_profiles().each_ref().map(to_drop) else {
-                continue;
-            };
-            both += 1;
-            assert!(
-                sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE),
-                "{e} and {o} ms after block {n}"
-            );
+            let guides = live.profile_guides_at(f64::INFINITY);
+            let at = format!("after block {n}");
+            both += usize::from(both_show(live.tick_profiles(), guides, &at));
         }
         assert!(both >= 400, "{both} reads with both");
     }
 
     /// Which side goes, and when neither does ([`sides_alike`]): the one
     /// farther from its own guide, whichever that is; none where the two
-    /// lie within the share, where a side has no guide to be judged by,
+    /// lie within the share, or that one within it of its guide's, where a side has no guide to be judged by,
     /// or on a co-axial, whose sides end on different events.
     #[test]
     fn the_side_farther_from_its_guide_has_no_unlock() {
@@ -1242,6 +1253,9 @@ mod tests {
         // The shorter one, when it is the one off its guide.
         assert_eq!(kept([-8.5, -6.5], guides, &lever), [true, false]);
         assert_eq!(kept([-8.5, -9.1], guides, &lever), [true, true]);
+        // A healthy watch whose sides differ, as its guides do.
+        let unequal = [Some(-9.9), Some(-8.1)];
+        assert_eq!(kept([-10.0, -8.0], unequal, &lever), [true, true]);
         for no in [[None, None], [Some(-8.4), None], [None, Some(-8.8)]] {
             assert_eq!(kept([-12.0, -9.1], no, &lever), [true, true]);
         }
