@@ -413,13 +413,16 @@ timegrapher long FILES... [--clock LOG] [--device NAME] [--card-ppm PPM]
 
 `FILES` are read as one continuous recording in the order given; a folder
 stands for its WAV and FLAC files in name order. `--clock` is the
-sound-card calibration log. Without one, `--card-ppm` corrects for a
+sound-card calibration log. The recording's USB lines come before all of
+these and set the rate where it has them. Without them, a log corrects
+where it has 10 entries or more and measures the card to 20 ppm. Without a
+log that can, `--card-ppm` corrects for a
 card that many ppm fast (negative if slow); else `--device` uses the
 clock error stored for that input, named by its name or its id from
 `clock list`, and is an error when none is stored or when several stored
 inputs share that name;
-else the error stored for the input the recording names, else the
-recording's USB lines; with none of these the rates are on the sound
+else the session file's `card_ppm_fast`, else the error stored for the
+input the recording names; the log then gives the pauses only. With none of these the rates are on the sound
 card's clock, uncorrected. `--wheel` names another wheel by its period
 (repeatable); `--calibre` names periodic changes after that movement's
 wheels. With no calibre, no wheel is named but `--escape-teeth`'s and
@@ -474,9 +477,10 @@ no calibre, only `--escape-teeth`'s and `--wheel`'s, as for `long`); a
 name not in the table is an error that points to `timegrapher calibres
 --search`, as it is for `analyze` and `record`. The lift angle is
 `--lift`, else the calibre's when `--calibre` is given, else 52°.
-`FILES` are read as for `long`. The clock is `--clock`, else the error
-stored for the input the recording names, else the recording's USB
-lines, else none (`series` has no `--card-ppm` or `--device`). The beat
+`FILES` are read as for `long`. The clock is the recording's USB
+lines, else `--clock` where it can correct (10 entries or more, to 20 ppm),
+else the session file's `card_ppm_fast`, else the error stored for the
+input the recording names, else none (`series` has no `--card-ppm` or `--device`). The beat
 error series is the unlock's; where the drop fit's sign turns over
 across a break, its readings, and so its median and the tests on them,
 are sizes, given as positive. `caveats[]` holds `sides_by_count`

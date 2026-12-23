@@ -562,10 +562,10 @@ take, where `--views` adds about 0.7 MB).
 
 The JSON's top-level `clock` describes the correction actually applied to
 these readings: `ppm`, `rate_error_s_per_day`, `from` (the source), and
-`tracks_drift`. It is `null` when no correction was applied. An explicit
-`--clock` log takes precedence; otherwise the stored correction for the
-input named by the first recording's provenance is used, then USB lines
-from that recording if available. A stored zero correction is still an
+`tracks_drift`. It is `null` when no correction was applied. The
+recording's USB lines come first; then a `--clock` log that can correct;
+then the session file's `card_ppm_fast`, or the stored correction for the
+input named by the first recording's provenance. A stored zero correction is still an
 applied correction. There is no `--card-ppm` or `--device` option for `series`.
 When the recording has USB lines, they set the rate even with a
 `--clock` log: they time the card against the computer's USB clock to

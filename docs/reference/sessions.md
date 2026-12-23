@@ -418,7 +418,8 @@ know.
 
 `timegrapher session` reads such a take's beats from `analysis/` instead
 of finding them in the sound, and everything after that is read as for
-the sound: the breaks from `session.json` (or the clock log), the masks,
+the sound: the breaks from `session.json` (or the clock log), the clock (the
+correction stored for the input `session.json` names included), the masks,
 the readings, the two states and the cycles. A lift angle other than the
 one kept (`--lift`, `--calibre`, or one edited into `session.toml`)
 rescales the kept amplitudes to it, as the sound would read at that

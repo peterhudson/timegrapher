@@ -328,13 +328,15 @@ enum Command {
         /// entry.
         #[arg(long)]
         clock: Option<PathBuf>,
-        /// Without a clock log: correct with the clock error stored for
+        /// Without a clock log, or with one too short or uneven to correct
+        /// by, and no USB lines: correct with the clock error stored for
         /// this input, by its name or its id (see `clock list`); a name
         /// several stored inputs share is refused.
         #[arg(long)]
         device: Option<String>,
-        /// Without a clock log: correct for a sound card this many ppm fast
-        /// (negative if slow).
+        /// Without a clock log, or with one too short or uneven to correct
+        /// by, and no USB lines: correct for a sound card this many ppm
+        /// fast (negative if slow).
         #[arg(long, allow_hyphen_values = true, value_parser = parse_card_ppm)]
         card_ppm: Option<f64>,
         /// Beat rate in beats per hour (guessed if omitted).
