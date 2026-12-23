@@ -561,6 +561,7 @@ fn the_e_stop_reaches_the_controller_set_up_opens() {
     s.e_stop();
     idle(&mut s);
     assert_eq!((s.servos, s.fault.clone()), (Some([1, 2]), None));
+    assert!(!s.moved.load(Ordering::Relaxed), "nothing sent yet");
     s.ask(Ask::Show(1), Busy::Showing(1));
     idle(&mut s);
     let why = s.fault.clone().unwrap_or_default();
@@ -568,6 +569,7 @@ fn the_e_stop_reaches_the_controller_set_up_opens() {
     s.move_again(0);
     idle(&mut s);
     assert_eq!(s.fault, None, "it moves again");
+    assert!(s.moved.load(Ordering::Relaxed), "the app is told it moved");
 }
 
 /// A click that starts a move, taken in the same frame as Esc (a slow
@@ -803,7 +805,7 @@ fn jog_hints_say_as_seen_from_the_front_and_name_positions_as_the_user_does() {
         "{}",
         crown[1].2[0].1
     );
-    for (_, _, ways) in down.iter().chain(crown.iter()).chain(teach_jogs().iter()) {
+    for (_, _, ways) in down.iter().chain(crown.iter()) {
         for (_, hint) in ways {
             for banned in ["as you look", "rest", "Dial Left", "Dial Right"] {
                 assert!(!hint.contains(banned), "{hint}");
@@ -895,7 +897,6 @@ fn each_step_says_what_to_do() {
             "Clamp went away from you",
             "Nothing Moved",
             "Move It Again",
-            "My stand is built differently",
         ],
     );
     has(
@@ -1097,19 +1098,6 @@ fn the_arrow_keys_jog_as_their_hints_say() {
     assert_eq!(key_jog(egui::Key::ArrowLeft), Some((Role::Rotation, -1.0)));
 }
 
-/// Vernon 329 on #3234: a stand taught position by position before is
-/// not copied from its twin: Which Motor runs.
-#[test]
-fn a_stand_taught_before_is_not_copied_from_its_twin() {
-    let (mut s, asked, answer) = StandSetup::new("t".into());
-    s.id = Some(sim_stand(1));
-    answer.send(Answer::WasTaught(true)).unwrap();
-    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
-    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
-    s.poll();
-    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
-}
-
 /// Vernon 329 on #3234: below 900 the four pictures sit in two rows of
 /// two; the second servo's two in one row; wide, one row.
 #[test]
@@ -1232,16 +1220,28 @@ fn each_which_motor_picture_asks_for_its_own_pose() {
     s.step = Step::WhichMotor(0);
     s.busy = None;
     s.ways = [Some(1), None];
-    let half = std::time::Duration::from_secs_f32(pictures::SWING_S / 2.0);
-    s.showing_since = Some(std::time::Instant::now() - half);
-    assert_eq!(pictures::swing(&s), 1.0);
     app.stands.setup = Some(s);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
-    let input = egui::RawInput {
+    let input = || egui::RawInput {
         screen_rect: Some(window),
         ..Default::default()
     };
-    let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+    // The swing follows the clock, right out for a moment: drawn again
+    // until it was right out both before and after the frame, so all
+    // through it, however busy the machine (#3387).
+    let half = std::time::Duration::from_secs_f32(pictures::SWING_S / 2.0);
+    let started = std::time::Instant::now();
+    loop {
+        let s = app.stands.setup.as_mut().expect("Set Up is open");
+        s.showing_since = Some(std::time::Instant::now() - half);
+        let before = pictures::swing(s);
+        let _ = ctx.run(input(), |ctx| app.stand_setup_dialog(ctx));
+        let s = app.stands.setup.as_ref().expect("Set Up is open");
+        if before == 1.0 && pictures::swing(s) == 1.0 {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < 60, "no frame drawn in time");
+    }
     let s = app.stands.setup.as_ref().expect("Set Up is open");
     assert_eq!(s.tiles.len(), Saw::ALL.len());
     let pose = |p: setup::Pose| Pose {
@@ -1301,4 +1301,148 @@ fn match_waits_for_the_turn_to_6_down() {
     let (shown, _) = drawn(s);
     assert!(!shown.contains(&words), "{shown:?}");
     assert!(shown.iter().any(|t| t == "It Looks Like This"), "{shown:?}");
+}
+
+/// Set Up at `s`, drawn and faded in, the mouse over the button `words`;
+/// and where that is.
+fn over(s: StandSetup, words: &str) -> (TimegrapherApp, egui::Context, egui::Pos2) {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.stands.setup = Some(s);
+    let out = (0..3)
+        .map(|k| at(&mut app, &ctx, -0.3 + 0.1 * f64::from(k), vec![]))
+        .last()
+        .unwrap();
+    let p = spot(&out, words);
+    esc_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(p)]);
+    (app, ctx, p)
+}
+
+/// Shane 11's #3649: a jog button still held down after Esc, or Space,
+/// moves nothing more, though the stand has stopped and could move again:
+/// only a new press does. The same with an arrow key held.
+#[test]
+fn a_jog_held_through_a_stop_moves_nothing_until_pressed_again() {
+    let hold = || Ask::Hold {
+        role: Role::Rotation,
+        step_deg: TAP_DEG,
+    };
+    for stop in [egui::Key::Escape, egui::Key::Space] {
+        for by_key in [false, true] {
+            let (s, asked, answer) = at_match();
+            let (mut app, ctx, p) = over(s, "Clockwise");
+            let jog = |down| match by_key {
+                true => key(egui::Key::ArrowRight, down),
+                false => button(p, down),
+            };
+            // A held key repeats; a held button says nothing.
+            let still = || Vec::from_iter(by_key.then(|| jog(true)));
+            esc_frame(&mut app, &ctx, vec![jog(true)]);
+            assert_eq!(asks(&asked), vec![hold()], "{stop:?}");
+            esc_frame(&mut app, &ctx, still());
+            esc_frame(&mut app, &ctx, vec![key(stop, true)]);
+            answer.send(Answer::Done(Ok(()))).unwrap();
+            for _ in 0..5 {
+                esc_frame(&mut app, &ctx, still());
+            }
+            assert_eq!(asks(&asked), vec![], "{stop:?}, key {by_key}");
+            // Another mouse button is no new press.
+            let other = |pressed| egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            esc_frame(&mut app, &ctx, vec![other(true)]);
+            esc_frame(&mut app, &ctx, vec![other(false)]);
+            assert_eq!(asks(&asked), vec![], "{stop:?}, the other button");
+            esc_frame(&mut app, &ctx, vec![jog(false)]);
+            esc_frame(&mut app, &ctx, vec![]);
+            assert_eq!(asks(&asked), vec![], "{stop:?}, let go");
+            esc_frame(&mut app, &ctx, vec![jog(true)]);
+            assert_eq!(asks(&asked), vec![hold()], "{stop:?}, a new press");
+        }
+    }
+}
+
+/// A button pressed before Esc and let go after it isn't clicked (#3649):
+/// Move It Again would turn a motor after the E-STOP. A click after it
+/// does.
+#[test]
+fn a_button_let_go_after_esc_is_not_clicked() {
+    let (mut s, asked, answer) = opened();
+    shown(&mut s, &answer, 1);
+    let (mut app, ctx, p) = over(s, "Move It Again");
+    asks(&asked);
+    let (press, esc) = (button(p, true), key(egui::Key::Escape, true));
+    // Esc a frame after the press, and in the same frame.
+    for frames in [
+        vec![vec![press.clone()], vec![esc.clone()]],
+        vec![vec![press, esc]],
+    ] {
+        for f in frames {
+            esc_frame(&mut app, &ctx, f);
+        }
+        esc_frame(&mut app, &ctx, vec![]);
+        esc_frame(&mut app, &ctx, vec![button(p, false)]);
+        esc_frame(&mut app, &ctx, vec![]);
+        assert_eq!(asks(&asked), vec![], "nothing moves");
+    }
+    esc_frame(&mut app, &ctx, vec![button(p, true)]);
+    esc_frame(&mut app, &ctx, vec![button(p, false)]);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)], "a new click moves it");
+}
+
+/// Return held on a button clicks it again and again, but not after Esc
+/// until it is let go and pressed again (#3649).
+#[test]
+fn return_held_through_esc_clicks_nothing_more() {
+    let (mut s, asked, answer) = opened();
+    shown(&mut s, &answer, 1);
+    let (mut app, ctx, p) = over(s, "Move It Again");
+    asks(&asked);
+    let focused = || {
+        let id = ctx.memory(|m| m.focused())?;
+        ctx.read_response(id).map(|r| r.rect.contains(p))
+    };
+    for _ in 0..30 {
+        if focused() == Some(true) {
+            break;
+        }
+        for down in [true, false] {
+            esc_frame(&mut app, &ctx, vec![key(egui::Key::Tab, down)]);
+        }
+    }
+    let enter = |down| key(egui::Key::Enter, down);
+    esc_frame(&mut app, &ctx, vec![enter(true)]);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)], "Return clicks it");
+    answer.send(Answer::Shown(Ok(1))).unwrap();
+    esc_frame(&mut app, &ctx, vec![key(egui::Key::Escape, true)]);
+    for _ in 0..5 {
+        esc_frame(&mut app, &ctx, vec![enter(true)]);
+    }
+    assert_eq!(asks(&asked), vec![], "held, it moves nothing");
+    esc_frame(&mut app, &ctx, vec![enter(false)]);
+    esc_frame(&mut app, &ctx, vec![enter(true)]);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)], "a new press moves it");
+}
+
+/// A key held at Esc and let go in another window, where this one can't
+/// hear it, jogs at its next press (Vernon 416 on #3649).
+#[test]
+fn a_key_let_go_in_another_window_jogs_at_its_next_press() {
+    let (s, asked, answer) = at_match();
+    let (mut app, ctx, _) = over(s, "Clockwise");
+    let jog = |down| key(egui::Key::ArrowRight, down);
+    esc_frame(&mut app, &ctx, vec![jog(true)]);
+    assert_eq!(asks(&asked).len(), 1);
+    esc_frame(&mut app, &ctx, vec![key(egui::Key::Escape, true)]);
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    esc_frame(&mut app, &ctx, vec![jog(true)]);
+    assert_eq!(asks(&asked), vec![]);
+    let focused = |f| vec![egui::Event::WindowFocused(f)];
+    esc_frame(&mut app, &ctx, focused(false));
+    esc_frame(&mut app, &ctx, focused(true));
+    esc_frame(&mut app, &ctx, vec![jog(true)]);
+    assert_eq!(asks(&asked).len(), 1, "a new press");
 }

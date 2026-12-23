@@ -394,8 +394,8 @@ fn free_row(
     ui.end_row();
 }
 
-/// A row's Rate, Amplitude and Beat Error cells, empty.
-fn empty_figures(ui: &mut egui::Ui) {
+/// A row's three figure cells, empty.
+pub(super) fn empty_figures(ui: &mut egui::Ui) {
     let figures = 3;
     for _ in 0..figures {
         ui.label("");

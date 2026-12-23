@@ -283,6 +283,14 @@ impl TimegrapherApp {
             .live
             .iter_mut()
             .for_each(|l| l.settle());
+        // Kept in the take's file with the pause, for every read of it
+        // (#3450): a position test's, the rate its positions were measured at.
+        let longest = (self.bench.recording.live.as_ref())
+            .and_then(|l| l.rate_heard_longest())
+            .map(|l| self.tested_bph().unwrap_or(l));
+        if let Some(r) = self.bench.session.recorder.as_mut() {
+            r.heard_longest(longest);
+        }
         self.keep_stopped_sound();
         self.read_run_again();
         if self.bench.session.mic() {
@@ -1221,13 +1229,12 @@ impl TimegrapherApp {
         // The stretches masked out, in the saved sound's own time. Every
         // entry lists them all, so each comes back when the take is
         // opened, even one in a settling gap; `timegrapher session`
-        // counts only the part inside an entry's stretch.
+        // counts only the part inside an entry's stretch. One still open
+        // (the stand turning, held or not known where) is masked so far.
         let masked: Vec<[f64; 2]> = self
-            .bench
-            .take
-            .masked
-            .iter()
-            .filter_map(|&(a, b)| {
+            .masked_drawn()
+            .into_iter()
+            .filter_map(|(a, b)| {
                 Some([
                     self.bench.session.audio_of(a)?,
                     self.bench.session.audio_of(b)?,
@@ -1734,11 +1741,10 @@ impl TimegrapherApp {
         self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();
         if let Some(r) = timegrapher_core::recorder::recorded_setup(path) {
-            // Cut off before its stand turned anywhere: masked whole, as it
+            // Cut off with its position not known: masked from there, as it
             // was when it was heard, a mask only a save writes (#3449).
-            let whole = timegrapher_core::take_length::of_files(files);
-            if let Some(end) = whole.filter(|_| r.unplaced()) {
-                self.put_masked(vec![(0.0, end)]);
+            if let Some(end) = timegrapher_core::take_length::of_files(files) {
+                self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
             return self.put_recorded(r, path);

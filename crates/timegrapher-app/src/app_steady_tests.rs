@@ -38,6 +38,7 @@ fn steadiness_stops_at_a_takes_breaks_with_their_gaps() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 600.0,
         bph: 28800,

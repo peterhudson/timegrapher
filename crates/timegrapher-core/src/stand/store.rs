@@ -1,7 +1,6 @@
 //! The stands set up on this computer: for each, which controller and
 //! which two servos it is, and what Set Up learnt about it (#3030): each
-//! servo's role, direction, zero and limits, and the positions taught by
-//! hand on a stand built differently.
+//! servo's role, direction, zero and limits.
 //!
 //! The store is one file, `stands.json` in the settings folder (beside
 //! `clocks.json`), read whole and replaced whole: a change is read,
@@ -20,11 +19,11 @@ use std::path::{Path, PathBuf};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::bench::role_name;
 use super::feetech::MAX_ID;
-use super::geometry::{counts_of, Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
+use super::geometry::{Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
 use super::port::ControllerKey;
-use super::setup::StandLimits;
-use crate::session::Position;
+use super::setup::{limits_words, StandLimits};
 
 /// The store's schema name.
 pub(crate) const SCHEMA: &str = "timegrapher.stands/1";
@@ -52,8 +51,7 @@ pub(crate) struct ServoSettings {
     pub(crate) bus_id: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) direction: Option<Direction>,
-    /// The raw count at angle 0: the rest pose (Match), or on a stand
-    /// built differently where teaching started.
+    /// The raw count at angle 0: the rest pose (Match).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) zero: Option<u16>,
     /// Low and high limits, degrees in the stand's frame.
@@ -134,46 +132,26 @@ impl ServoSettings {
         self.limits_deg = Some([axis.limits().low_deg(), axis.limits().high_deg()]);
     }
 
-    fn validate(&self, role: &str) -> Result<(), String> {
+    fn validate(&self, role: Role) -> Result<(), String> {
+        let name = role_name(role);
         if self.bus_id > MAX_ID {
             return Err(format!(
-                "{role} servo: bus ID {} is over {MAX_ID}",
+                "{name} servo: bus ID {} is over {MAX_ID}",
                 self.bus_id
             ));
         }
         if self.zero.is_some_and(|z| z >= COUNTS_PER_TURN) {
-            return Err(format!("{role} servo: zero is not a count of one turn"));
+            return Err(format!("{name} servo: zero is not a count of one turn"));
         }
         if let Some([low, high]) = self.limits_deg {
-            Limits::new(low, high).map_err(|e| format!("{role} servo: limits {e:?}"))?;
+            Limits::new(low, high).map_err(|e| {
+                format!(
+                    "the {name} servo's limits can't be used: {}",
+                    limits_words(role, e)
+                )
+            })?;
         }
         Ok(())
-    }
-}
-
-/// A position taught by hand (#3030 variant B): both servos' counts from
-/// their zeros (Norm 192 on #3099, section 4).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Taught {
-    /// Witschi's code for the position ([`Position::code`]).
-    pub(crate) position: String,
-    /// Counts from each zero, rotation then tilt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) counts: Option<[i32; 2]>,
-    /// A store written before #3099 kept raw counts of one turn here; each
-    /// is turned into counts from the zero once, as it is read
-    /// ([`StandSettings::convert_taught`]), and never written again.
-    #[serde(default, skip_serializing)]
-    pub(crate) tilt: Option<u16>,
-    #[serde(default, skip_serializing)]
-    pub(crate) rotation: Option<u16>,
-}
-
-impl Taught {
-    /// Counts from each zero, rotation then tilt.
-    pub(crate) fn at(&self) -> [i32; 2] {
-        self.counts.unwrap_or_default()
     }
 }
 
@@ -184,14 +162,14 @@ pub(crate) struct StandSettings {
     pub(crate) controller: ControllerKey,
     pub(crate) rotation: ServoSettings,
     pub(crate) tilt: ServoSettings,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) taught: Vec<Taught>,
-    /// Teaching is under way (#3030 variant B): My Stand Is Built
-    /// Differently was pressed and Finish hasn't kept the limits since, so
-    /// the stand is taught, not matched, and not set up, even before a
-    /// position is saved (Hugh 154, Felix 43). Finish and Match clear it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) teaching: bool,
+    /// The positions an older store kept of a stand taught position by
+    /// position, and whether teaching was under way: read so such a file
+    /// still opens ([`StandSettings::drop_taught`]), and never written
+    /// again.
+    #[serde(default, skip_serializing)]
+    taught: Vec<IgnoredAny>,
+    #[serde(default, skip_serializing)]
+    teaching: bool,
     /// The rotation's reach that a store written with the Reach step
     /// (#3099, taken out by plan #3198) kept: read so such a file still
     /// opens, and never written again.
@@ -238,36 +216,20 @@ impl StandSettings {
         )
     }
 
-    /// The stand's geometry (variant A), once both servos are set up. A
-    /// stand taught position by position (variant B) has none: its
-    /// positions are where it was taught, not the reference design's.
+    /// The stand's geometry, once both servos are set up.
     pub(crate) fn stand(&self) -> Option<Stand> {
-        if self.taught_way() {
-            return None;
-        }
         Stand::new(
             self.rotation.axis(Role::Rotation)?,
             self.tilt.axis(Role::Tilt)?,
         )
     }
 
-    /// Whether the stand is taught position by position rather than
-    /// matched to the reference design: being taught, or with a position
-    /// saved.
-    pub(crate) fn taught_way(&self) -> bool {
-        self.teaching || !self.taught.is_empty()
-    }
-
-    /// Whether the stand is set up either way: matched to the reference
-    /// design ([`StandSettings::stand`]), or taught position by position,
-    /// with Finish done since teaching last started; and both servos'
-    /// limits kept and each seam in its gap, as Finish leaves them. A
-    /// Match or Finish stopped part way can leave a seam inside the
-    /// limits, which refuses some turns (#3571).
+    /// Whether the stand is set up: matched, with both servos' limits
+    /// kept and each seam in its gap. A Match stopped part way can leave a
+    /// seam inside the limits, which refuses some turns (#3571).
     pub(crate) fn set_up(&self) -> bool {
         let ready = |servo: &ServoSettings, role| servo.axis(role).is_some_and(|a| a.seam_in_gap());
-        let taught = !self.teaching && !self.taught.is_empty();
-        (self.stand().is_some() || taught)
+        self.stand().is_some()
             && ready(&self.rotation, Role::Rotation)
             && ready(&self.tilt, Role::Tilt)
     }
@@ -278,82 +240,36 @@ impl StandSettings {
         self.tilt.limits_deg = Some(limits.tilt);
     }
 
-    /// The counts taught for `p`, if any.
-    pub(crate) fn taught(&self, p: Position) -> Option<&Taught> {
-        self.taught
-            .iter()
-            .find(|t| Position::parse(&t.position) == Some(p))
-    }
-
-    /// Keep `counts` (from each zero, rotation then tilt) as `p`, over
-    /// any taught before.
-    pub(crate) fn teach(&mut self, p: Position, counts: [i32; 2]) {
-        self.taught
-            .retain(|t| Position::parse(&t.position) != Some(p));
-        self.taught.push(Taught {
-            position: p.code().to_string(),
-            counts: Some(counts),
-            tilt: None,
-            rotation: None,
-        });
-    }
-
-    /// Turn positions taught in a store written before #3099 (raw counts of
-    /// one turn) into counts from each zero, once: each raw count is read
-    /// through its servo's kept axis, whose limits span less than a turn,
-    /// so it has one angle. A position either of whose counts reads
-    /// outside, or whose servo has no axis, is dropped: it shows as not
-    /// taught (Norm 192, section 4).
-    pub(crate) fn convert_taught(&mut self) {
-        let axes = [
-            self.rotation.axis(Role::Rotation),
-            self.tilt.axis(Role::Tilt),
-        ];
-        let from = |axis: &Option<Axis>, raw: u16| match axis.as_ref()?.reading(raw) {
-            super::geometry::Reading::Inside { deg } => {
-                Some(axis.as_ref()?.direction().sign() * counts_of(deg).round() as i32)
+    /// A stand an older store kept as built differently, taught position by
+    /// position (#3030 variant B, taken out by #3436), has its zeros where
+    /// teaching started, not at 6 Down: they and its limits are forgotten,
+    /// so nothing turns by them and Set Up matches the stand again.
+    fn drop_taught(&mut self) {
+        let taught = !std::mem::take(&mut self.taught).is_empty();
+        if std::mem::take(&mut self.teaching) || taught {
+            for servo in [&mut self.rotation, &mut self.tilt] {
+                servo.zero = None;
+                servo.limits_deg = None;
             }
-            super::geometry::Reading::Outside { .. } => None,
-        };
-        self.taught.retain_mut(|t| {
-            if t.counts.is_some() || (t.rotation.is_none() && t.tilt.is_none()) {
-                // Counted from the zero already, or nothing to turn: the
-                // check refuses one with no counts.
-                t.tilt = None;
-                t.rotation = None;
-                return true;
-            }
-            let counts = match (t.rotation, t.tilt) {
-                (Some(r), Some(tl)) => from(&axes[0], r).zip(from(&axes[1], tl)),
-                _ => None,
-            };
-            t.counts = counts.map(|(r, tl)| [r, tl]);
-            t.tilt = None;
-            t.rotation = None;
-            t.counts.is_some()
-        });
+        }
     }
 
     /// The servo on `bus_id` may have been recentred by a step whose
     /// answer never came, so its counts can't be trusted: its zero and
-    /// limits are forgotten, and every taught position with them, so the
-    /// stand counts as not set up until Set Up matches it again (Felix
-    /// 38). A servo not of this stand changes nothing.
+    /// limits are forgotten, so the stand counts as not set up until Set
+    /// Up matches it again (Felix 38). A servo not of this stand changes nothing.
     pub(crate) fn forget(&mut self, bus_id: u8) {
         for servo in [&mut self.tilt, &mut self.rotation] {
             if servo.bus_id == bus_id {
                 servo.zero = None;
                 servo.limits_deg = None;
-                self.taught.clear();
             }
         }
     }
 
     /// The servo on `bus_id` was recentred: every count it reads moved by
     /// `shift`. Its zero moves with them, so every angle stays where it
-    /// was (Norm 164 on #3034); the positions taught,
-    /// counted from the zero, don't move (Norm 192 on #3099). A servo not
-    /// of this stand changes nothing.
+    /// was (Norm 164 on #3034). A servo not of this stand changes nothing.
     pub(crate) fn shift(&mut self, bus_id: u8, shift: i32) {
         let turn = i32::from(COUNTS_PER_TURN);
         let moved = |c: u16| (i32::from(c) + shift).rem_euclid(turn) as u16;
@@ -365,25 +281,13 @@ impl StandSettings {
     }
 
     fn validate(&self) -> Result<(), String> {
-        self.rotation.validate("rotation")?;
-        self.tilt.validate("tilt")?;
+        self.rotation.validate(Role::Rotation)?;
+        self.tilt.validate(Role::Tilt)?;
         if self.rotation.bus_id == self.tilt.bus_id {
             return Err(format!(
                 "rotation and tilt servos share bus ID {}",
                 self.rotation.bus_id
             ));
-        }
-        let mut seen = Vec::new();
-        for t in &self.taught {
-            let p = Position::parse(&t.position)
-                .ok_or_else(|| format!("taught position \"{}\" is not a position", t.position))?;
-            if seen.contains(&p) {
-                return Err(format!("position {} taught twice", p.code()));
-            }
-            if t.counts.is_none() {
-                return Err(format!("position {}: no counts", p.code()));
-            }
-            seen.push(p);
         }
         Ok(())
     }
@@ -426,10 +330,7 @@ impl StandStore {
             Ok(text) => {
                 let mut store: StandStore =
                     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
-                store
-                    .stands
-                    .iter_mut()
-                    .for_each(StandSettings::convert_taught);
+                store.stands.iter_mut().for_each(StandSettings::drop_taught);
                 store
                     .validate()
                     .map_err(|e| format!("{}: {e}", p.display()))?;

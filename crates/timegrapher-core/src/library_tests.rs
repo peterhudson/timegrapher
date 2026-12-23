@@ -877,6 +877,7 @@ fn a_take_kept_as_analysis_only_reads_as_such() {
     let log = crate::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 3600.0,
         bph: 28_800,

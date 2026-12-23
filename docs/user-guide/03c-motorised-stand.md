@@ -231,9 +231,9 @@ Try It.
 | 2 | **Yes, the Same Way** | Keeps the stand's limits and closes Set Up. The stand is set up, and the Current Position card says 6 down, where it is. |
 | 3 | **No** | Goes back to Which Motor. |
 
-The stand turns to 4:30 down (10:30 at the top, as the app names it
-unless **Position Names** is Hour Down), tilts the clamp toward you, then
-comes back to 6 down, and the drawing moves with it. If your stand moved the
+The stand turns to 10:30 Up (4:30 Down where **Position Names** is Hour
+Down), tilts the clamp toward you, then comes back to 6 down, and the
+drawing moves with it. If your stand moved the
 same way, press **Yes, the Same Way**: Set Up closes, and the station
 card says "Set up." under its Stand row. **No** turns the motors' torque off and goes
 back to Which Motor.
@@ -270,11 +270,20 @@ Which Motor** sets the stand up again from the start.
 The app can't know where a stand is until it turns. After you open the
 app, after a turn that failed, or after you close Set Up before the end,
 the Current Position card says **Not known**. Pick a position there and
-the stand turns to it.
+the stand turns to it. A stand you plug in later is found by itself, and
+is not known either.
+
+If Set Up moved the stand and you closed it before the stand was set up,
+the stand can't turn yet: turn the watch by hand, and pick where it is.
+
+While you listen, the app checks every 5 seconds that the stand still
+holds the watch where the card says. If it was knocked, the position is
+**Not known** from the last good check on, until you pick one. A test
+that stays in one position isn't checked this way.
 
 You can listen before that, but no figure shows: the cards say **Position
-Not Known**, and the strip hatches the time. Figures start once the stand
-has turned the watch and the watch has settled. What was heard before
+Not Known**, and the strip hatches the time. Figures start once the
+position is known and the watch has settled. What was heard before
 stays out of every figure. A take saved before you pick names no
 position.
 

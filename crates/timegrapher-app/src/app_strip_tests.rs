@@ -42,6 +42,7 @@ fn paused_take() -> (BeatLog, Vec<Break>) {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 240.0,
         bph: 28800,

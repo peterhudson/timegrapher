@@ -687,7 +687,9 @@ impl TimegrapherApp {
             Wait::NoBeatsHeard
         };
         if let Some(r) = r {
-            return no_beat(r).then(|| wait_words(quiet));
+            // Another watch's beats, heard at another rate (#3450).
+            let other = r.other_rate().filter(|_| !self.cards_masked());
+            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
         // A masked moment on a stopped take or the strip moved back says
         // so, not a settle counted inside it; live, still held, the
