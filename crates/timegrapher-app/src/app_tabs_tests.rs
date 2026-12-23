@@ -227,7 +227,7 @@ fn remove_station_asks_about_a_stopped_quick_listen() {
     app.plus_picked(app.plus_pick("coreaudio:b"));
     listening(&mut app, &b);
     app.bench.recording.quick_listen = true;
-    hear(&mut app, 8);
+    hear(&mut app, 117);
     app.stop();
     assert!(!app.running() && app.quick_unsaved());
     app.tab_pressed(tabs::TabPress::Bench(0));
@@ -235,16 +235,12 @@ fn remove_station_asks_about_a_stopped_quick_listen() {
     assert_eq!(app.confirm, Some(Confirm::CloseBench));
     assert_eq!((app.bench_count(), app.stations.len()), (2, 2));
     let lines = question(&mut app);
-    for want in [
-        "Remove this station without saving?",
-        "Save…",
-        "Remove Without Saving",
-        "Cancel",
-    ] {
+    for want in ["Save…", "Remove Without Saving", "Cancel"] {
         assert!(lines.iter().any(|l| l == want), "{want}: {lines:?}");
     }
-    let lost = "of sound hasn't been saved and will be thrown away.";
-    assert!(lines.join(" ").contains(lost), "{lines:?}");
+    let asked = "Remove this station? Station 2's Quick Listen of 1:57 hasn't been saved and \
+                 will be thrown away.";
+    assert!(lines.join(" ").contains(asked), "{lines:?}");
     app.confirm = None;
     app.close_bench_now(true);
     assert_eq!((app.bench_count(), app.stations.len()), (1, 1));

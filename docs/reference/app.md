@@ -455,8 +455,8 @@ as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
 back at the next start after a crash. Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording, and is not kept for the next start to offer
-back. Starting a take of a watch ends Quick Listen.
+take or open a recording (once Unsorted Takes is clicked, opening one
+asks), and is not kept for the next start to offer back. Starting a take of a watch ends Quick Listen.
 
 **The Watches view** fills the window below the tabs' row, which
 holds only the menus, the tabs and the gear; the view's toolbar is its

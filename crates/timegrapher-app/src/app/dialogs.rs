@@ -41,17 +41,10 @@ impl TimegrapherApp {
             .map(|f| f.description());
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
-            // Remove Station's own words while it closes the station's
-            // tab (Hugh 198); a take tab's × keeps the close words. Only
-            // Remove Station closes a station's tab.
-            let removing = what == Confirm::CloseBench && !self.bench.take_only;
-            let title = match removing {
-                true => REMOVE_UNSAVED.0,
-                false => confirm_title(&what),
-            };
+            let (title, text) = self.confirm_says(&what, fault.as_deref(), masks, metadata);
             ui.label(RichText::new(title).font(theme::semibold(15.0)));
             ui.add_space(4.0);
-            ui.label(self.confirm_text(fault.as_deref(), masks, metadata));
+            ui.label(text);
             ui.add_space(8.0);
             {
                 let save = if masks { "Save" } else { "Save…" };
@@ -70,7 +63,7 @@ impl TimegrapherApp {
                         | Confirm::QuickListen
                         | Confirm::CloseToListen(_),
                     ) => "Don't Save",
-                    (None, Confirm::CloseBench) if removing => REMOVE_UNSAVED.1,
+                    (None, Confirm::CloseBench) if !self.bench.take_only => REMOVE_UNSAVED.1,
                     (None, Confirm::CloseBench) => "Close Without Saving",
                     (None, Confirm::Quit) => "Quit Without Saving",
                 };
@@ -135,6 +128,35 @@ impl TimegrapherApp {
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
             Confirm::CloseBench => self.close_asks(),
             _ => self.needs_save_confirmation(),
+        }
+    }
+
+    /// The question's title and words. Remove Station has its own title
+    /// while it closes the station's tab (Hugh 198), and names the station
+    /// for a stopped Quick Listen, which goes with it (Hugh 211 on #3624).
+    fn confirm_says(
+        &self,
+        what: &Confirm,
+        fault: Option<&str>,
+        masks: bool,
+        metadata: bool,
+    ) -> (&'static str, String) {
+        let text = || self.confirm_text(fault, masks, metadata);
+        // A take tab's × keeps the close words. Only Remove Station
+        // closes a station's tab.
+        if *what != Confirm::CloseBench || self.bench.take_only {
+            return (confirm_title(what), text());
+        }
+        match self.station_removing.and_then(|i| self.stations.get(i)) {
+            Some(s) if fault.is_none() && !masks && self.quick_unsaved() => (
+                REMOVE_QUICK_TITLE,
+                format!(
+                    "{}'s Quick Listen of {} hasn't been saved and will be thrown away.",
+                    s.name,
+                    length_text(self.unsaved_s())
+                ),
+            ),
+            _ => (REMOVE_UNSAVED.0, text()),
         }
     }
 
@@ -1195,6 +1217,10 @@ pub(super) const REMOVE_UNSAVED: (&str, &str) = (
     "Remove this station without saving?",
     "Remove Without Saving",
 );
+
+/// The title in place of [`REMOVE_UNSAVED`]'s for a stopped Quick Listen
+/// (Hugh 211 on #3624).
+const REMOVE_QUICK_TITLE: &str = "Remove this station?";
 
 /// The question before throwing away unsaved sound, for what was asked.
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
