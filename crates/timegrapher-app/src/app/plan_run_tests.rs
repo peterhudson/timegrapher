@@ -1354,6 +1354,12 @@ fn a_crash_after_a_cycled_run_ended_opens_it_as_it_ended() {
     assert!(said.unwrap().starts_with("Saving the recording failed"));
     let app = opened_after_a_crash(&kept, &b.base.join("save failed"));
     assert_eq!(ended(&app), results);
+    // One that fails only as it copies has taken them away by then.
+    std::fs::remove_file(kept.join(core_reserve::FILE)).unwrap();
+    let failed = "the disk is full".to_string();
+    b.app.save_failed(Streamed::No, &no_folder, failed);
+    let app = opened_after_a_crash(&kept, &b.base.join("copy failed"));
+    assert_eq!(ended(&app), results);
 }
 
 /// A crash long into a visit loses less than the last minute of the run:
