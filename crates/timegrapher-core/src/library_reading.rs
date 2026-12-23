@@ -273,9 +273,11 @@ pub(super) fn measure_take_with(
         position: e.position.clone(),
         rate_s_per_day: x.rate_s_per_day,
         calibrated: x.calibrated,
-        amplitude_deg: x.amplitude_deg,
-        beat_error_ms: x.beat_error_signed(),
-        beat_error_source: x.beat_error_source,
+        // No figure beside one missing for want of a run of beats, as the
+        // take's cards at its end show none (Norm 262 on #3698).
+        amplitude_deg: x.amplitude_deg.filter(|_| !x.no_run()),
+        beat_error_ms: x.beat_error_signed().filter(|_| !x.no_run()),
+        beat_error_source: x.beat_error_source.filter(|_| !x.no_run()),
         caveats: x.caveats.clone(),
         watch_heard: x.watch_heard,
     };

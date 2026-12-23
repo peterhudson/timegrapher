@@ -1464,6 +1464,22 @@ mod tests {
         m
     }
 
+    /// Too few beats in a row takes a watch heard, beats in the stretch and
+    /// none fitted (Norm 262 on #3698): with no beat there, none was heard.
+    #[test]
+    fn no_run_is_a_watch_heard_by_beats_none_of_them_fitted() {
+        let mut m = read_with((None, Some(270.0), None), None, None);
+        for (heard, beats, fitted, no_run) in [
+            (true, 42, 0, true),
+            (true, 0, 0, false),
+            (true, 42, 42, false),
+            (false, 42, 0, false),
+        ] {
+            (m.watch_heard, m.beats, m.beats_fitted) = (heard, beats, fitted);
+            assert_eq!(m.no_run(), no_run, "{heard} {beats} {fitted}");
+        }
+    }
+
     /// A reading's ±s are its confidence's, each only beside its own
     /// figure; the beat error's (of the unlock) only beside a figure from
     /// the unlock, never one from the drop; none where core gave none
