@@ -110,4 +110,10 @@ fn a_session_of_a_whole_take_reads_plainly() {
         text.contains("corrected in every reading not marked (card clock)."),
         "{text}"
     );
+    let report = text.lines().find_map(|l| l.strip_prefix("Report "));
+    let html = fs::read_to_string(report.expect(&text).trim()).unwrap();
+    assert!(
+        html.contains("corrected in every reading not marked card clock."),
+        "{html}"
+    );
 }
