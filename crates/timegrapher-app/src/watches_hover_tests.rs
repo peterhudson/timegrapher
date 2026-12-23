@@ -767,10 +767,7 @@ fn a_take_read_with_no_figure_shows_a_dash_and_why() {
     };
     for (r, why) in [
         (
-            silent(vec![
-                scatter.clone(),
-                Caveat::SetRateDisagrees { heard: 21_600 },
-            ]),
+            silent(vec![scatter, Caveat::SetRateDisagrees { heard: 21_600 }]),
             "none. Heard at 21600 bph, not at the beat rate set.",
         ),
         (silent(vec![scatter]), "none. No regular beat found."),
