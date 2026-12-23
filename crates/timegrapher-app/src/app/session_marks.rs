@@ -1,16 +1,16 @@
 //! Masks and positions saved into a take's session file.
 
-use super::take_io::folder_layout;
+use super::take_io::{folder_layout, listed_in, manifest_positions};
 use super::*;
-use timegrapher_core::take_context::{in_files, FilePart};
+use timegrapher_core::take_context::{in_files, EntryWindow, FilePart};
 
 /// Save `masked` to the entries for `path` in its take's session file,
 /// leaving the rest of the file as it was, comments and keys this app
 /// doesn't read too, and with `positions` (start, end and position
 /// code of each stretch, as [`App::opened_entries`] gives them) put one
 /// entry per stretch in place of those entries, each keeping what the
-/// first of them said besides. Positions are refused where the entries
-/// list more than one file.
+/// entry it came from said besides ([`Listed::stretches`]). Positions are
+/// refused where the entries list more than one file.
 pub(super) fn save_marks_to_take(
     path: &Path,
     masked: &[[f64; 2]],
@@ -42,17 +42,23 @@ pub(super) fn save_marks_to_take(
             Ok(())
         }
     };
-    let files = read_manifest(path)
-        .ok()
-        .flatten()
-        .and_then(|(m, entries)| folder_layout(path, &m, &entries))
-        .map(|l| l.0);
+    // The entries `listed` finds, read from the same text.
+    let m: Manifest =
+        toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    let entries: Vec<RecordingEntry> = (m.recordings.iter())
+        .filter(|e| lists(&dir, &e.file, path))
+        .cloned()
+        .collect();
+    let layout = folder_layout(path, &m, &entries);
+    let opened = Listed::of(&m, &entries, layout.as_ref().map(|l| l.1.as_slice()));
+    let files = layout.map(|l| l.0);
     let marks = Marks {
         listed: &listed,
         one_file: &one_file,
         masked,
         dir: &dir,
         files: files.as_deref(),
+        opened,
     };
     let changed = match doc.get_mut("recording") {
         Some(toml_edit::Item::ArrayOfTables(tables)) => marks.in_tables(tables, positions)?,
@@ -88,6 +94,8 @@ struct Marks<'a> {
     /// over it, in seconds into it (#1154).
     dir: &'a Path,
     files: Option<&'a [FilePart]>,
+    /// The entries for the take's file as they were.
+    opened: Listed,
 }
 
 impl Marks<'_> {
@@ -103,6 +111,17 @@ impl Marks<'_> {
             }
             t.insert("masked", toml_edit::value(spans));
         }
+    }
+
+    /// A stretch's position, times, stand's notes and masks put on `t`, a
+    /// copy of the entry it came from; only the masks where it is that
+    /// entry as it was.
+    fn place(&self, t: &mut dyn toml_edit::TableLike, s: &Stretch, flagged: &Flagged) {
+        if !s.as_it_was {
+            place_position(t, &s.at);
+            flagged.set(t, &s.at);
+        }
+        self.set(t);
     }
 
     /// The masks an entry naming `file` keeps: for one file of a folder
@@ -143,29 +162,26 @@ impl Marks<'_> {
             }
             return Ok(changed);
         };
-        (self.one_file)(
-            tables
-                .iter()
-                .filter(|t| (self.listed)(*t))
-                .map(|t| file_of(t))
-                .collect(),
-        )?;
-        let flagged = Flagged::of(tables.iter().filter(|t| (self.listed)(*t)).map(|t| t as _));
+        let from: Vec<&toml_edit::Table> = tables.iter().filter(|t| (self.listed)(*t)).collect();
+        (self.one_file)(from.iter().map(|t| file_of(*t)).collect())?;
+        let flagged = Flagged::of(from.iter().map(|t| *t as _));
         let mut out = toml_edit::ArrayOfTables::new();
-        let mut done = false;
         for t in tables.iter() {
             if !(self.listed)(t) {
                 out.push(t.clone());
                 continue;
             }
             changed += 1;
-            if std::mem::replace(&mut done, true) {
+            // All of them in the place of the first, in the order given.
+            if changed > 1 {
                 continue;
             }
-            for (i, p) in positions.iter().enumerate() {
-                let mut e = t.clone();
+            let place = t.position();
+            let mut used = vec![false; from.len()];
+            for s in self.opened.stretches(positions) {
+                let mut e = from[s.from].clone();
                 // A comment stays on the first copy alone.
-                if i > 0 {
+                if std::mem::replace(&mut used[s.from], true) {
                     e.decor_mut().set_prefix("\n");
                     for (_, item) in e.iter_mut() {
                         if let Some(v) = item.as_value_mut() {
@@ -173,9 +189,8 @@ impl Marks<'_> {
                         }
                     }
                 }
-                place_position(&mut e, p);
-                flagged.set(&mut e, p);
-                self.set(&mut e);
+                keep_together(&mut e, place);
+                self.place(&mut e, &s, &flagged);
                 out.push(e);
             }
         }
@@ -200,41 +215,185 @@ impl Marks<'_> {
             }
             return Ok(changed);
         };
-        (self.one_file)(
-            entries
-                .iter()
-                .filter_map(|v| v.as_inline_table())
-                .filter(|t| (self.listed)(*t))
-                .map(|t| file_of(t))
-                .collect(),
-        )?;
-        let flagged = Flagged::of(
-            (entries.iter())
-                .filter_map(|v| v.as_inline_table())
-                .filter(|t| (self.listed)(*t))
-                .map(|t| t as _),
-        );
+        let from: Vec<&toml_edit::InlineTable> = (entries.iter())
+            .filter_map(|v| v.as_inline_table())
+            .filter(|t| (self.listed)(*t))
+            .collect();
+        (self.one_file)(from.iter().map(|t| file_of(*t)).collect())?;
+        let flagged = Flagged::of(from.iter().map(|t| *t as _));
         let mut out = toml_edit::Array::new();
-        let mut done = false;
         for v in entries.iter() {
-            let Some(t) = v.as_inline_table().filter(|t| (self.listed)(*t)) else {
+            if !v.as_inline_table().is_some_and(|t| (self.listed)(t)) {
                 out.push_formatted(v.clone());
                 continue;
-            };
+            }
             changed += 1;
-            if std::mem::replace(&mut done, true) {
+            if changed > 1 {
                 continue;
             }
-            for p in positions {
-                let mut e = t.clone();
-                place_position(&mut e, p);
-                flagged.set(&mut e, p);
-                self.set(&mut e);
+            for s in self.opened.stretches(positions) {
+                let mut e = from[s.from].clone();
+                self.place(&mut e, &s, &flagged);
                 out.push(e);
             }
         }
         *entries = out;
         Ok(changed)
+    }
+}
+
+/// The entries for a take's file as its session file lists them, before
+/// its positions are put in place, in the order of the sound.
+struct Listed {
+    /// Which of the entries each is, as the file lists them.
+    order: Vec<usize>,
+    /// Where each begins, its settling with it: it runs to the next one.
+    began: Vec<f64>,
+    /// Each as [`entries_of`] gives a stretch, to tell one not painted.
+    /// Empty where an entry names no position.
+    was: Entries,
+    /// What each says besides, as the file lists them.
+    said: Vec<String>,
+}
+
+/// One entry to write.
+struct Stretch {
+    /// The entry it came from, as the file lists them.
+    from: usize,
+    at: (Option<f64>, Option<f64>, String),
+    /// It wasn't painted, nor its settling: the entry is written as it was.
+    as_it_was: bool,
+}
+
+impl Listed {
+    fn of(m: &Manifest, entries: &[RecordingEntry], layout: Option<&[EntryWindow]>) -> Listed {
+        let start = |i: &usize| entries[*i].start_s.unwrap_or(0.0);
+        let mut order: Vec<usize> = (0..entries.len()).collect();
+        order.sort_by(|a, b| start(a).total_cmp(&start(b)));
+        let said = entries.iter().map(said).collect();
+        let shown = manifest_positions(m, entries, None, layout);
+        let end = timegrapher_core::take::read_to(listed_in(m, entries, None, layout).into_iter());
+        if shown.0.len() == entries.len() {
+            Listed {
+                order,
+                began: shown.0.iter().map(|s| s.0).collect(),
+                was: entries_in(&shown, end),
+                said,
+            }
+        } else {
+            let began = order.iter().map(start).collect();
+            Listed {
+                order,
+                began,
+                was: Vec::new(),
+                said,
+            }
+        }
+    }
+
+    /// The entries to write for `positions` in place of those listed: each
+    /// stretch from the entry whose sound it is, cut where it runs on into
+    /// one that says something else, so each keeps its own wind, notes,
+    /// clock and reference (#3425).
+    fn stretches(&self, positions: &Entries) -> Vec<Stretch> {
+        let mut out: Vec<Stretch> = Vec::new();
+        // Where the stretch before ended, and so this one's settling began.
+        let mut ended = f64::NEG_INFINITY;
+        for (start, end, code) in positions {
+            let (a, b) = times(start, end);
+            let settling = std::mem::replace(&mut ended, b);
+            let first = out.len();
+            for (k, &from) in self.order.iter().enumerate() {
+                let began = match k {
+                    0 => f64::NEG_INFINITY,
+                    _ => self.began[k],
+                };
+                let ends = self.began.get(k + 1).copied().unwrap_or(f64::INFINITY);
+                let (x, y) = (a.max(began), b.min(ends));
+                // One that is all settling holds no sound: it is of the
+                // entry it ends in.
+                if x >= y && !(a == b && began < a && a <= ends) {
+                    continue;
+                }
+                let as_it_was = self.was.get(k).is_some_and(|(s, e, c)| {
+                    let (s, e) = times(s, e);
+                    c == code && y == e && x == s && settling == began
+                });
+                let at = (
+                    if x > a { Some(x) } else { *start },
+                    if y < b { Some(y) } else { *end },
+                    code.clone(),
+                );
+                match out[first..].last_mut() {
+                    Some(last) if self.said[last.from] == self.said[from] => {
+                        last.at.1 = at.1;
+                        last.as_it_was = false;
+                    }
+                    _ => out.push(Stretch {
+                        from,
+                        at,
+                        as_it_was,
+                    }),
+                }
+            }
+        }
+        out
+    }
+}
+
+/// An entry's start and end, one left out reaching past the sound.
+fn times(start: &Option<f64>, end: &Option<f64>) -> (f64, f64) {
+    (
+        start.unwrap_or(f64::NEG_INFINITY),
+        end.unwrap_or(f64::INFINITY),
+    )
+}
+
+/// Where the sound of a take's file runs from one of its `entries` into one
+/// that says something else: Save keeps a stretch from each there, so what
+/// is painted over it shows as two.
+pub(super) fn joins(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    layout: Option<&[EntryWindow]>,
+) -> Vec<f64> {
+    let l = Listed::of(m, entries, layout);
+    (1..l.order.len())
+        .filter(|&k| l.said[l.order[k - 1]] != l.said[l.order[k]])
+        .map(|k| l.began[k])
+        .collect()
+}
+
+/// What an entry says besides what Save places itself.
+fn said(e: &RecordingEntry) -> String {
+    let e = RecordingEntry {
+        position: None,
+        start_s: None,
+        end_s: None,
+        settle_s: None,
+        masked: Vec::new(),
+        stand_note: None,
+        ..e.clone()
+    };
+    format!("{e:?}")
+}
+
+/// Put an entry at `place` in the file, the tables under it, such as
+/// `[recording.reference]`, right after it: copied, they would all be
+/// written after its last copy, which no reader can read.
+fn keep_together(t: &mut toml_edit::Table, place: Option<usize>) {
+    fn put(t: &mut toml_edit::Table, at: usize) {
+        t.set_position(at);
+        for (_, item) in t.iter_mut() {
+            match item {
+                toml_edit::Item::Table(t) => put(t, at),
+                toml_edit::Item::ArrayOfTables(a) => a.iter_mut().for_each(|t| put(t, at)),
+                _ => {}
+            }
+        }
+    }
+    if let Some(at) = place {
+        put(t, at);
     }
 }
 
@@ -268,10 +427,7 @@ impl Flagged {
         t: &mut dyn toml_edit::TableLike,
         (start, end, _): &(Option<f64>, Option<f64>, String),
     ) {
-        let (a, b) = (
-            start.unwrap_or(f64::NEG_INFINITY),
-            end.unwrap_or(f64::INFINITY),
-        );
+        let (a, b) = times(start, end);
         let notes = timegrapher_core::session::distinct_notes(
             (self.0.iter())
                 .filter(|(s, e, _)| {
@@ -295,7 +451,7 @@ fn file_of(t: &dyn toml_edit::TableLike) -> String {
         .to_string()
 }
 
-/// One stretch's entry: the first entry listed, with its position and
+/// One stretch's entry: the one it came from, with its own position and
 /// times.
 fn place_position(
     t: &mut dyn toml_edit::TableLike,

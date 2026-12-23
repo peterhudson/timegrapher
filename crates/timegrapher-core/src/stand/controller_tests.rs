@@ -1212,6 +1212,238 @@ fn a_servo_that_goes_on_late_after_a_hold_is_not_taken_for_arrived() {
     assert_eq!(moves.join().unwrap().unwrap(), 2000);
 }
 
+/// Where a servo reads, and whether it says it moves, `s` seconds after
+/// it was sent to its goal.
+type Way = Box<dyn Fn(f64) -> (u16, bool) + Send>;
+/// One with nothing of its own.
+type AtTime = fn(f64) -> (u16, bool);
+
+/// A stream to a stand whose servo on `id` takes its time to a goal, on
+/// its `way` there, where the simulated one is there at once. Torque off,
+/// it stays where it is.
+pub(in crate::stand) struct OnItsWay {
+    pub(in crate::stand) inner: SharedSim,
+    pub(in crate::stand) id: u8,
+    pub(in crate::stand) way: Way,
+    pub(in crate::stand) sent: Option<Instant>,
+}
+
+impl ByteStream for OnItsWay {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let ours = bytes[2] == self.id;
+        let write = (ours && bytes[4] == 0x03).then(|| (bytes[5], &bytes[6..bytes.len() - 1]));
+        let was = self.inner.bus().position(self.id).unwrap();
+        if let (true, Some(sent)) = (ours, self.sent) {
+            let (at, moving) = (self.way)(sent.elapsed().as_secs_f64());
+            let mut b = self.inner.bus();
+            b.set_registers(self.id, register::PRESENT_POSITION, &at.to_le_bytes());
+            b.set_registers(self.id, register::MOVING, &[u8::from(moving)]);
+        }
+        match write {
+            Some((register::GOAL_POSITION, to)) if to != was.to_le_bytes() => {
+                self.sent = Some(Instant::now());
+            }
+            Some((register::TORQUE_ENABLE, [0])) => self.sent = None,
+            _ => {}
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}
+
+/// The rotation, reading 1000, sent to `goal` on its `way`: how the move
+/// ended, and how long it took, s.
+fn sent_on(goal: u16, way: Way) -> (Result<u16>, f64) {
+    moved_on(goal, way, Controller::run_arriving)
+}
+
+/// How [`Controller::run`] and [`Controller::run_arriving`] are called.
+type Run = fn(&mut Controller, u8, &Move, Pace) -> Result<u16>;
+
+/// [`sent_on`], moved by `run`.
+fn moved_on(goal: u16, way: Way, run: Run) -> (Result<u16>, f64) {
+    let bus = sim(1000);
+    let mut c = Controller::new(Box::new(OnItsWay {
+        inner: bus.clone(),
+        id: ROTATION,
+        way,
+        sent: None,
+    }));
+    let began = Instant::now();
+    let end = run(&mut c, ROTATION, &to(goal), Pace::Turn);
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    (end, began.elapsed().as_secs_f64())
+}
+
+/// `degrees` on from 1000 counts, up.
+fn on(degrees: f64) -> u16 {
+    1000 + geometry::counts_of(degrees).round() as u16
+}
+
+/// Norm 262's ruling on #3142, tests 1 to 3: a servo that gains less than
+/// 1° toward its goal in 1 s has stalled, though it says it moves: the
+/// move fails and its torque goes off then, not at 30 s.
+#[test]
+fn a_move_that_stalls_ends_within_a_second_and_a_half() {
+    let ways: [(&str, AtTime, u16); 5] = [
+        ("never starts", |_| (1000, true), 1000),
+        ("blocked", |s| (on((30.0 * s).min(10.0)), true), on(10.0)),
+        (
+            "pushed back",
+            |s| (on((30.0 * s).min(10.0) - (5.0 * s).min(8.0)), true),
+            0,
+        ),
+        ("creeps", |s| (on(0.5 * s), true), 0),
+        (
+            "back and forth",
+            |s| (1000 + 10 * ((s * 25.0) as u16 % 2), true),
+            0,
+        ),
+    ];
+    for (what, way, at_count) in ways {
+        let (end, took) = sent_on(2000, Box::new(way));
+        let Err(ControlError::Missed { at, goal, limp, .. }) = end else {
+            panic!("{what}: {end:?}");
+        };
+        assert_eq!((goal, limp), (2000, false), "{what}");
+        assert!(at_count == 0 || at == at_count, "{what}: {at}");
+        assert!((1.0..1.5 + 10.0 / 30.0).contains(&took), "{what}: {took} s");
+    }
+}
+
+/// A blocked servo fails a move not checked for arrival too (Set Up's, and
+/// the centring of a seam): it isn't taken as moved to where it stopped.
+#[test]
+fn a_stall_fails_a_move_not_checked_for_arrival() {
+    let way = |s: f64| (on((30.0 * s).min(10.0)), true);
+    let (end, took) = moved_on(2000, Box::new(way), Controller::run);
+    let blocked = matches!(end, Err(ControlError::Missed { at, goal: 2000, limp: false, .. }) if at == on(10.0));
+    assert!(blocked, "{end:?}");
+    assert!(took < 2.0, "{took} s");
+}
+
+/// The same ruling, tests 4 to 7: a move that is only slow, late to
+/// start, stopped just short, or read late has arrived. So has one of
+/// over half a turn, whose short way round grows at first.
+#[test]
+fn a_slow_or_late_move_arrives() {
+    let ways: [(&str, AtTime, u16, u16); 6] = [
+        (
+            "3° a second",
+            |s| (on((3.0 * s).min(20.0)), s < 20.0 / 3.0),
+            on(20.0),
+            on(20.0),
+        ),
+        (
+            "a start of 600 ms",
+            |s| (on((30.0 * (s - 0.6)).clamp(0.0, 20.0)), s < 1.3),
+            on(20.0),
+            on(20.0),
+        ),
+        (
+            "6 counts short, still said to move",
+            |s| (on((30.0 * s).min(20.0)).min(on(20.0) - 6), true),
+            on(20.0),
+            on(20.0) - 6,
+        ),
+        (
+            "over half a turn",
+            |s| (on((100.0 * s).min(250.0)), s < 2.5),
+            on(250.0),
+            on(250.0),
+        ),
+        (
+            "said to move once there",
+            |s| (on((100.0 * s).min(20.0)), true),
+            on(20.0),
+            on(20.0),
+        ),
+        (
+            "a reading over a second late",
+            |s| {
+                if (0.1..0.2).contains(&s) {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    return (on(20.0), true);
+                }
+                (on((30.0 * s).min(20.0)), s < 1.0)
+            },
+            on(20.0),
+            on(20.0),
+        ),
+    ];
+    for (what, way, goal, at) in ways {
+        let (end, took) = sent_on(goal, Box::new(way));
+        assert_eq!(end.ok(), Some(at), "{what} after {took} s");
+    }
+}
+
+/// [`OnItsWay`], the computer pausing 1.2 s between the servo's answer to
+/// the check numbered `pause_at` of its move and taking that answer in.
+struct PausedAfter {
+    inner: OnItsWay,
+    pause_at: usize,
+    checks: usize,
+    pause: bool,
+}
+
+impl ByteStream for PausedAfter {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write_all(bytes)?;
+        if self.inner.sent.is_some() && bytes[4..6] == [0x02, register::PRESENT_POSITION] {
+            self.checks += 1;
+            self.pause = self.checks == self.pause_at;
+        }
+        Ok(())
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if std::mem::take(&mut self.pause) {
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}
+
+/// A pause of the computer's after the servo answered: its count is from
+/// before the pause, so it isn't judged by a clock from after it, and the
+/// turn arrives. Pauses at checks in a row, as one of any two is under 1°
+/// on from where the clock last started (Norm 262 on #3627).
+#[test]
+fn a_pause_after_the_servo_answers_isnt_a_stall() {
+    std::thread::scope(|s| {
+        for pause_at in 1..=6 {
+            s.spawn(move || {
+                let mut c = Controller::new(Box::new(PausedAfter {
+                    inner: OnItsWay {
+                        inner: sim(1000),
+                        id: ROTATION,
+                        way: Box::new(|s| (on((30.0 * s).min(60.0)), s < 2.0)),
+                        sent: None,
+                    },
+                    pause_at,
+                    checks: 0,
+                    pause: false,
+                }));
+                let end = c.run_arriving(ROTATION, &to(on(60.0)), Pace::Turn);
+                assert_eq!(end.ok(), Some(on(60.0)), "paused at check {pause_at}");
+            });
+        }
+    });
+}
+
 /// The Stand pane reads a stand no one holds open on its own (#3510): a
 /// turn, or Set Up, that opens the controller meanwhile waits for the
 /// read's port to close, where a real one would be refused as in use.
@@ -1236,4 +1468,63 @@ fn opening_a_controller_waits_for_a_stand_being_read_alone() {
     open.recv_timeout(Duration::from_secs(10))
         .expect("then it opens");
     turn.join().unwrap();
+}
+
+/// A hold (#3536) isn't a stall: the stall clock stops while the servo
+/// waits for the window, here for 2 s, and then it goes on and arrives
+/// (Norm 262 on #3627).
+#[test]
+fn a_hold_is_not_a_stall() {
+    use crate::stand::window::UNANSWERED;
+    let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
+    let (bus, moves) = crawling(window, &stop);
+    let at = || bus.bus().position(ROTATION).unwrap();
+    // So slow that it stands under 1° on from where the clock last
+    // started, but for one check in ten.
+    bus.bus().set_crawl(ROTATION, 1);
+    window.frame_begins();
+    std::thread::sleep(UNANSWERED + Duration::from_millis(200));
+    let held = at();
+    assert!(held < 2000, "there before it was to hold: {held}");
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(at(), held, "it holds");
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
+    window.frame_ends();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(at() > held, "it goes on");
+    bus.bus().set_crawl(ROTATION, 10);
+    assert_eq!(moves.join().unwrap().unwrap(), 2000);
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
+
+/// The clock starts again as the servo goes on: one blocked before the
+/// hold fails a second after it, and not during it.
+#[test]
+fn a_servo_blocked_as_it_goes_on_after_a_hold_stalls() {
+    use crate::stand::window::UNANSWERED;
+    let window = a_window();
+    let began = Instant::now();
+    let way = move |_: f64| {
+        let deg = (30.0 * began.elapsed().as_secs_f64()).min(10.0);
+        (on(deg), true)
+    };
+    let mut c = Controller::new(Box::new(OnItsWay {
+        inner: sim(1000),
+        id: ROTATION,
+        way: Box::new(way),
+        sent: None,
+    }));
+    c.window = window;
+    let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
+    window.frame_begins();
+    std::thread::sleep(UNANSWERED + Duration::from_secs(2));
+    assert!(!moves.is_finished(), "a hold is no stall");
+    window.frame_ends();
+    let went_on = Instant::now();
+    let end = moves.join().unwrap();
+    let took = went_on.elapsed().as_secs_f64();
+    let stalled =
+        matches!(end, Err(ControlError::Missed { at, limp: false, .. }) if at == on(10.0));
+    assert!(stalled, "{end:?}");
+    assert!((1.0..1.5).contains(&took), "{took} s");
 }

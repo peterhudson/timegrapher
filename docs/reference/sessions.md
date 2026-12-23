@@ -384,10 +384,9 @@ Witschi's codes count round the dial with the crown at 3 o'clock, so crown
 up is 3H and crown right 12H. The report's tables and the text table
 name each position as the app does: in words with the common code, and
 Witschi's beside it for the crown positions: "Crown Up (CU, 3H)", "Dial
-Down (DD)". A finding's `evidence`, shown as it is in the JSON and in
-the findings of the summary and the report, keeps Witschi's code alone:
-"Crown Up (3H)", "Dial Down (CB)"; the charts, the facts line and the
-Im line ("excluding 12H") show Witschi's codes.
+Down (DD)". A finding's `evidence` names it the same way, in the JSON
+too. The charts, the facts line and the Im line ("excluding 12H") show
+Witschi's codes.
 
 `wind_h` is the hours since the watch was fully wound: 0 just after
 winding, 24 a day later. The report says it in words ("full wind", "24 h
@@ -397,6 +396,49 @@ as fully wound, and it takes no part in the isochronism, Im or Ie. In the
 JSON its state's `wind_h` is null. `session --init` leaves it commented
 out, so a take whose winding is unknown is not logged as freshly
 wound.
+
+## A take the stand turned through positions
+
+A take of a Power Reserve Test or a test plan's Cycle step whose stand
+turned the watch through several positions has one entry in its session
+file, for the whole take in the first position; the turns are the run's
+visits, `cycle` in its `power-reserve.json`. `session` reads each position
+over all its visits together, each from the end of its Settle to the next
+turn, as the app's This Take table does, and gives one reading for each.
+
+- Such a reading covers the whole run, so it is of no one state of wind:
+  its `wind_h` is null (empty in `readings.csv`), whatever the entry's is.
+  The Wind column gives the run instead: "over a 24 h run from full
+  wind", "over a 24 h run from 295.7 h after winding", or "over a 24 h run"
+  where the wind was not given. The readings are one state together, and
+  take no part in the isochronism, Im or Ie.
+- In the JSON its `run` gives `from_wind_h` (the entry's `wind_h`, or
+  null), `length_h` (true hours from the first beat to the last),
+  `visits` (how many were read), `middle_h` (the middle of the time
+  measured in the position, true hours from the first beat, each visit
+  weighted by its measured seconds) and `text`, the Wind column's words.
+- A note says, for such a take only, that the positions were read at
+  different stages of the run, so the differences between them can include
+  some of the watch running down (`run_note` in the JSON's `report`).
+- A position whose every visit ended in its Settle, or with under 10 s
+  measured, is left out, and said. A visit the stand slipped in is in no
+  reading; a position with no other visits is left out as "the stand moved
+  during it".
+- The beat shape is measured inside one of the position's own visits: the
+  longest stretch clear of masks, up to a minute. A take kept as its
+  analysis alone gives its one kept shape to the position whose visit it
+  was measured in, if any.
+- There is no search for repeating changes (`cycles` is empty): the gaps
+  between the visits repeat as the stand turned. `long` and `series` read
+  the take whole.
+- `--settle` changes nothing, as the visits say where measuring began.
+  Masks are left out as everywhere. The entry's `reference` is set beside
+  its own position alone.
+
+A session file that lists several entries for such a take, or gives its
+one entry a `start_s`, `end_s`, `measure_s` or a `settle_s` above 0, is
+read as it is written. A `measure_s` or `settle_s` at the top of the file
+counts as the entry's where the entry gives none.
 
 ## A take kept as its analysis alone
 

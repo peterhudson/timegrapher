@@ -571,7 +571,7 @@ fn every_opener_lets_the_cards_turn_go_first() {
     app.reserve_stand_begins();
     assert!(app.bench.test.card_turn.is_none(), "run");
     assert!(app.bench.test.reserve_stand.is_some());
-    // A plan's Hold a Position.
+    // A plan's Cycle, as its run begins.
     let hold = Plan {
         name: "Hold".into(),
         steps: vec![Step::hold("CL", Some(H))],
@@ -581,7 +581,7 @@ fn every_opener_lets_the_cards_turn_go_first() {
     b.app.pick_position(Position::CrownDown);
     assert!(b.app.bench.test.card_turn.is_some());
     b.app.start_plan_at(T0);
-    b.app.plan_tick_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
     assert!(b.app.bench.test.card_turn.is_none(), "plan");
 }
 

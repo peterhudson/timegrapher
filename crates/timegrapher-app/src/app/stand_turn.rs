@@ -1035,8 +1035,8 @@ impl TestStand {
         }
     }
 
-    /// Turn the watch to `stop`, outside a guided test (a plan's Hold a
-    /// Position, #3062): [`Self::answer`] says when it is there.
+    /// Turn the watch to `stop`, outside a guided test (the Current Position
+    /// card's, #3237): [`Self::answer`] says when it is there.
     pub(super) fn turn(&mut self, stop: Stop) {
         self.ask(Ask::Turn(stop));
     }
@@ -1362,8 +1362,8 @@ const CONFIRM_W: f32 = 420.0;
 
 impl TimegrapherApp {
     /// The stand on this bench that waits for the person to say it
-    /// matches its drawing: its guided test's, its Power Reserve run's,
-    /// its plan's or its Current Position card's (#3237).
+    /// matches its drawing: its guided test's, its Power Reserve run's
+    /// or its Current Position card's (#3237).
     pub(super) fn asking_stand(&mut self) -> Option<&mut TestStand> {
         if (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking) {
             return self.bench.test.stand.as_mut();
@@ -1371,10 +1371,7 @@ impl TimegrapherApp {
         if self.reserve_test_stand().is_some_and(|s| s.asking()) {
             return self.reserve_test_stand();
         }
-        if self.card_test_stand().is_some_and(|s| s.asking()) {
-            return self.card_test_stand();
-        }
-        self.plan_test_stand().filter(|s| s.asking())
+        self.card_test_stand().filter(|s| s.asking())
     }
 
     /// Before a stand turns the watch for the first time since the app

@@ -902,9 +902,10 @@ fn a_move_whose_leg_misses_leaves_both_torques_off() {
         rotation_deg: Some(0.0),
     };
     let e = b.move_to(to, None).unwrap_err();
-    assert!(
-        e.starts_with("the stand's tilt servo stopped at +88.5°, not at +90° where it was sent"),
-        "{e}"
+    assert_eq!(
+        e,
+        "the stand's tilt servo stopped at +88.5°, short of +90°: something may be in its way. \
+         The stand stopped with its torque off"
     );
     assert_eq!(
         bus.bus().position(ROTATION),

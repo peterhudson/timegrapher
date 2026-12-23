@@ -235,7 +235,11 @@ is one take in the watch's `takes/`, as the app files one: the
 recording itself, in a folder named by the date and time and "Power
 Reserve", holding its own `session.toml` and `power-reserve.json`. The `--json` document
 adds `power_reserve` with the same contents, and `session FOLDER --json`
-gives it too whenever the folder holds `power-reserve.json`.
+gives it too whenever the folder holds `power-reserve.json`. Where the
+run's `cycle` says the stand turned the watch through positions, `session`
+gives one reading for each position over all its visits: `wind_h` is null
+and `run` says the run it is over (`text`, `visits`, `middle_h`), so don't
+call it a reading at full wind, and pass on `report.run_note`.
 
 JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
 given), `session_file`, `position`, `wind_h`,

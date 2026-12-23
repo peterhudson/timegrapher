@@ -593,7 +593,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the
-  figures its table shows ("Mean of the six positions" in the row's hover),
+  figures its table shows ("Mean of the six positions" in the row's hover, or
+  "the mean of 5 of the 6 positions measured" where one gave no reading),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says). A Dynamic Poise Test's row shows its pane's Average row:
@@ -1047,8 +1048,8 @@ after winding, until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After
-Until It Stops no step starts. A Cycle of one named position until a time
-is held, torque off; any other runs as the Power Reserve Test does. Each
+Until It Stops no step starts. A Cycle, of one position too, runs as the
+Power Reserve Test does, its stand's servos read back in each position. Each
 step keeps its own Settle and Each Position and runs with them (core's
 `plan::Step`). A plan kept before #3272 loads its Hold a Position steps as
 a Cycle of that position and its Run Down steps as a Cycle until it stops,
@@ -1064,9 +1065,9 @@ stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
 `plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
-through the bench's guided test, its stand turning the watch; a hold by
-the stand turning the watch there, torque off, and a take listening until
-its time is up; a 24 Hours After step waiting for its time. Each step
+through the bench's guided test, its stand turning the watch; a Cycle, one
+held in a single position among them, as a Power Reserve Test
+(#3525); a 24 Hours After step waiting for its time. Each step
 keeps its own take in the watch, its session file naming the run. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a
@@ -1693,7 +1694,7 @@ doesn't move the stand.
 **Confirm once** (plan #3198 step 3, `app/stand_turn.rs`, core
 `stand::turn::Turner::confirmed`). Before a stand turns the watch for the
 first time since the app started or last lost track of it, for a test, a
-Run Down or a plan's Hold a Position, a sheet over the window asks "Does
+Run Down or a plan's step, a sheet over the window asks "Does
 {station}'s stand match its drawing?" over the rigid drawing of the stand
 where its two servos read (drag to turn the view), then "• The stand is
 where the drawing shows it.", "• The silver tube and the cradle are
@@ -1864,7 +1865,9 @@ so a take left by a crash or a power cut opens with each visit under its
 own position, its hours up to the last minute kept, and the run
 `recording_failed`, "at least" as long as heard (#3483). Until the run
 ends, the file says the same to anything else that reads it, such as
-`timegrapher watches`: what a crash at that moment would leave. The
+`timegrapher watches`: what a crash at that moment would leave. A slip in
+the visit a crash ended goes unnoticed: the stand is never read back after
+it. The
 Paper Strip's position band follows the
 visits, a band per visit and none over a turn or a visit left out. A plan's Run Down step runs the same way with the
 step's own choice.
@@ -2346,11 +2349,15 @@ runs, which keeps one position.
   readings, here and on the command line, take the positions shown.
 - On a recording opened from disk it is saved as masks are: a change
   marks it unsaved, and **Save** writes one entry per stretch in place of
-  the entries for what was opened, each keeping everything else the first
-  of them said (each later position starting after its settling, with
-  `settle_s = 0`, as a saved take's do), and the positions recorded
-  under any painting. It is refused where those entries list more than
-  one file.
+  the entries for what was opened, each keeping everything else the entry
+  it came from said, such as its wind and notes (each later position
+  starting after its settling, with `settle_s = 0`, as a saved take's
+  do), and the positions recorded under any painting. What
+  shows before Save shows when the take is opened again. An entry whose
+  stretch wasn't painted is written as it was, and paint over two entries
+  that say different things is a stretch from each, on the strip and in
+  the readings as soon as it is painted, then in the file. It is
+  refused where those entries list more than one file.
 
 **The track** runs along the top of the strip (down its right side when
 the strip runs down):

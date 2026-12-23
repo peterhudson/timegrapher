@@ -446,7 +446,6 @@ impl TimegrapherApp {
         v.extend(test.stand.as_mut());
         v.extend(test.card_turn.as_mut().map(|t| t.stand_mut()));
         v.extend((test.reserve_stand.as_mut()).and_then(|r| r.stand_mut()));
-        v.extend(test.plan_run.as_mut().and_then(|r| r.stand_mut()));
         v
     }
 

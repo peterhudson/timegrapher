@@ -133,6 +133,7 @@ mod test_plan_pane;
 use take_settings::WatchSetup;
 mod test_body;
 mod test_read;
+mod to_open;
 mod watches_pane;
 mod wind;
 
@@ -3314,7 +3315,8 @@ type Entries = Vec<(Option<f64>, Option<f64>, String)>;
 /// The session file's entries for `spans` (start, end, position) and the
 /// settling that begins them: one per stretch, from the end of its
 /// settling to the next change or where the take stops being read; one
-/// with no times while the watch stayed put and is read to the end.
+/// with no end while the watch stayed put and is read to the end, and no
+/// start unless it settled first.
 fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries {
     let one = matches!(spans, [s] if s.1.is_infinite());
     spans
@@ -3328,12 +3330,32 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
                 .map_or(a, |s| s.1.min(b));
             let end = b.is_finite().then_some(b);
             (
-                (!one).then_some(start),
+                (!one || start > 0.0).then_some(start),
                 end.filter(|_| !one),
                 p.code().to_string(),
             )
         })
         .collect()
+}
+
+/// [`entries_of`] a layer of positions and their settling, read to `end`;
+/// one stretch read to the sound's end has no times, settled first or not,
+/// as `[[recorded]]` lists it.
+fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
+    let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
+        .map(|i| {
+            let (a, p) = stretches[i];
+            let b = (stretches.get(i + 1).map(|s| s.0))
+                .or(end)
+                .unwrap_or(f64::INFINITY);
+            (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
+        })
+        .collect();
+    let mut out = entries_of(&spans, settles);
+    if let [(start, None, _)] = out.as_mut_slice() {
+        *start = None;
+    }
+    out
 }
 
 /// The breaks a whole take is read across, in the caveat's words: a
@@ -3384,6 +3406,10 @@ mod tests;
 #[cfg(test)]
 #[path = "app_layout_tests.rs"]
 mod layout_tests;
+
+#[cfg(test)]
+#[path = "app_long_take_tests.rs"]
+mod long_take_tests;
 
 #[cfg(test)]
 #[path = "app_corpus_tests.rs"]
@@ -3499,6 +3525,10 @@ mod poise_tests;
 #[cfg(test)]
 #[path = "app_masks_tests.rs"]
 mod masks_tests;
+
+#[cfg(test)]
+#[path = "app_failed_open_tests.rs"]
+mod failed_open_tests;
 
 #[cfg(test)]
 #[path = "app_open_tests.rs"]
