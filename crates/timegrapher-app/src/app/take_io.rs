@@ -54,8 +54,8 @@ impl TimegrapherApp {
     }
 
     /// A new averaging time, for the readings and every pane: the readings
-    /// over the whole session are worked out again (while listening, in the
-    /// background), and the tick and tock sound follows it.
+    /// over the whole session are worked out again in the background
+    /// ([`Self::refresh_trend_shown`]), and the tick and tock sound follows it.
     pub(super) fn set_average(&mut self, seconds: f64) {
         self.bench.take.average_s = seconds;
         let span = self.sound_span();
@@ -64,7 +64,6 @@ impl TimegrapherApp {
         }
         // The sound kept so far covered the old span.
         self.bench.results.sound_at = None;
-        self.refresh_trend();
     }
 
     /// Clear every run of readings, for a new session or a change that
@@ -284,6 +283,14 @@ impl TimegrapherApp {
             .live
             .iter_mut()
             .for_each(|l| l.settle());
+        // Kept in the take's file with the pause, for every read of it
+        // (#3450): a position test's, the rate its positions were measured at.
+        let longest = (self.bench.recording.live.as_ref())
+            .and_then(|l| l.rate_heard_longest())
+            .map(|l| self.tested_bph().unwrap_or(l));
+        if let Some(r) = self.bench.session.recorder.as_mut() {
+            r.heard_longest(longest);
+        }
         self.keep_stopped_sound();
         self.read_run_again();
         if self.bench.session.mic() {
@@ -459,15 +466,7 @@ impl TimegrapherApp {
         }
         // An input still opening counts: its session is the one cleared.
         let listening = (self.running() && self.bench.session.mic()) || self.opening_input();
-        self.message = None;
-        self.stop();
-        // A failed close leaves files behind: say so, and don't start
-        // listening again over it.
-        let close_error = self
-            .bench
-            .session
-            .recording_fault()
-            .and_then(|_| self.message.clone());
+        let close_error = self.stop_to_let_go();
         self.take_thrown_away();
         self.bench.session.discard_recording();
         self.bench.session.clear();
@@ -647,7 +646,8 @@ impl TimegrapherApp {
     /// its `masked` changes on the entries for what was opened. A lone file,
     /// or a folder with no session file, gets a new one, as a take
     /// recorded here with the same settings would have, which makes its
-    /// folder a take; refused where the folder holds other recordings.
+    /// folder a take; refused where the folder holds other recordings, and
+    /// in a Watches folder this copy of the app can only read (#3426).
     pub(super) fn save_marks(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.moving_refuses(&path) {
@@ -666,7 +666,10 @@ impl TimegrapherApp {
             (false, true) => "the positions",
             _ => "the masked stretches",
         };
-        let saved = match read_manifest(&path) {
+        let saved = match self
+            .only_reads(&path)
+            .map_or_else(|| read_manifest(&path), Err)
+        {
             Ok(Some(_)) => {
                 save_marks_to_take(&path, &masked, positions.as_ref(), &self.opened_recorded())
             }
@@ -1087,6 +1090,8 @@ impl TimegrapherApp {
             ));
         }
         self.bench.keeping.close_after_save = false;
+        // A move waiting for it is off, or its message would hide this one.
+        (self.watches_view.move_waiting).take_if(|(take, _)| dest.starts_with(take));
         if streamed == Streamed::Yes {
             // The promise holds only while the take records: once its
             // recording has failed, nothing is tried again (#1380).
@@ -1111,6 +1116,8 @@ impl TimegrapherApp {
     /// Open Report a Problem with the sound the app has: the live
     /// session's, or the recording open.
     pub(super) fn open_report(&mut self) {
+        // A take opened from outside Watches can name a watch of its own.
+        timegrapher_core::redact::know_watch(&self.bench.take.watch);
         let shown = report::Shown {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
@@ -1221,13 +1228,12 @@ impl TimegrapherApp {
         // The stretches masked out, in the saved sound's own time. Every
         // entry lists them all, so each comes back when the take is
         // opened, even one in a settling gap; `timegrapher session`
-        // counts only the part inside an entry's stretch.
+        // counts only the part inside an entry's stretch. One still open
+        // (the stand turning, held or not known where) is masked so far.
         let masked: Vec<[f64; 2]> = self
-            .bench
-            .take
-            .masked
-            .iter()
-            .filter_map(|&(a, b)| {
+            .masked_drawn()
+            .into_iter()
+            .filter_map(|(a, b)| {
                 Some([
                     self.bench.session.audio_of(a)?,
                     self.bench.session.audio_of(b)?,
@@ -1511,11 +1517,15 @@ impl TimegrapherApp {
         self.open_recording_as(path, ask, false);
     }
 
-    /// Open a recording as `open_recording` does; with `no_watch`, the
-    /// watch picked is let go once it opens, not before, so a take still
-    /// heard keeps its watch if the open is called off (Just Open It).
+    /// Open a recording as `open_recording` does; with `no_watch`, no
+    /// watch stays picked once it opens (Just Open It).
     pub(super) fn open_recording_as(&mut self, path: &Path, ask: bool, no_watch: bool) {
-        let p = path.to_path_buf();
+        let p = match &self.library {
+            Ok(Some(l)) => library::named_in(&l.root, path),
+            _ => path.to_path_buf(),
+        };
+        let path = p.clone();
+        let path = path.as_path();
         if self.behind_save(move |a| a.open_recording_as(&p, ask, no_watch)) {
             return;
         }
@@ -1532,13 +1542,47 @@ impl TimegrapherApp {
             });
             return;
         }
-        if self.start_batch(path) && no_watch {
-            // Not one of a watch's takes, so no watch stays picked: the
-            // bar, the cards and Watches say so alike, and the next
-            // Listen is a Quick Listen (Hugh).
-            self.watches_view.pick(watches_view::Picked::NOTHING);
-            self.bench.take.mic_setup = Some(WatchSetup::default());
+        if self.start_batch(path) {
+            self.pick_owner(no_watch);
         }
+    }
+
+    /// Pick the watch the take just opened is of, or Unsorted Takes,
+    /// whatever was picked: the bar, the cards and Watches name it alike,
+    /// and what is set on the cards goes to it, never to another (#3662).
+    /// Not before it opens, so a take still heard keeps its watch if the
+    /// open is called off. Sound found unsaved is of the watch it was
+    /// heard with, or of none. Any other recording from outside stays to
+    /// be kept in the watch picked (#1966), but with `no_watch` none stays
+    /// picked, and the next Listen is a Quick Listen (Hugh).
+    pub(super) fn pick_owner(&mut self, no_watch: bool) {
+        let (Some(take), Ok(Some(l))) = (self.take_on_show(), &self.library) else {
+            return;
+        };
+        let unsaved = timegrapher_core::recorder::recorded_setup(&take);
+        let heard_with = |name: &str| {
+            let mut named = (l.watches.iter()).filter(|e| e.watch.name == name);
+            named.next().filter(|_| named.next().is_none())
+        };
+        let own = match (l.owner_of(&take), &unsaved) {
+            (Some(e), _) if e.watch.id.is_empty() => watches_view::Picked::UNSORTED,
+            (Some(e), _) => watches_view::Picked::watch(e.watch.id.clone()),
+            (None, _) if no_watch => watches_view::Picked::NOTHING,
+            (None, Some(setup)) => heard_with(&setup.watch)
+                .map_or(watches_view::Picked::NOTHING, |e| {
+                    watches_view::Picked::watch(e.watch.id.clone())
+                }),
+            (None, None) => return,
+        };
+        if self.watches_view.is_picked(&own) {
+            return;
+        }
+        match own.watch {
+            // Its next take is one of the watch.
+            Some(_) => self.bench.recording.quick_listen = false,
+            None => self.bench.take.mic_setup = Some(WatchSetup::default()),
+        }
+        self.watches_view.pick(own);
     }
 
     /// Play a recording through as if live, at its own speed. The app
@@ -1696,11 +1740,10 @@ impl TimegrapherApp {
         self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();
         if let Some(r) = timegrapher_core::recorder::recorded_setup(path) {
-            // Cut off before its stand turned anywhere: masked whole, as it
+            // Cut off with its position not known: masked from there, as it
             // was when it was heard, a mask only a save writes (#3449).
-            let whole = timegrapher_core::take_length::of_files(files);
-            if let Some(end) = whole.filter(|_| r.unplaced()) {
-                self.put_masked(vec![(0.0, end)]);
+            if let Some(end) = timegrapher_core::take_length::of_files(files) {
+                self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
             return self.put_recorded(r, path);
@@ -1763,20 +1806,28 @@ impl TimegrapherApp {
     pub(super) fn analyse_whole(&mut self, path: &Path, carried: Option<WatchSetup>) -> bool {
         // The take still being recorded is closed first, to be read whole.
         let held = self.take_held().filter(|_| self.running());
+        let mut close_error = None;
         if held.is_some_and(|h| take_folder(path).is_ok_and(|p| p.starts_with(h))) {
-            self.stop();
+            close_error = self.stop_to_let_go();
         }
         // Refused before anything on show is stopped or changed (#3422).
         let take = match to_open(path) {
             Ok(t) => t,
             Err(e) => {
-                self.open_failed(e);
+                self.open_failed(match close_error {
+                    Some((closing, _)) => format!("{closing} {e}"),
+                    None => e,
+                });
                 return false;
             }
         };
+        let close_error = close_error.or_else(|| self.stop_to_let_go());
         let outer = std::mem::replace(&mut self.bench.recording.opening, true);
         self.open_whole(take, carried);
         self.bench.recording.opening = outer;
+        if close_error.is_some() {
+            self.message = close_error;
+        }
         true
     }
 
@@ -1861,11 +1912,10 @@ impl TimegrapherApp {
         });
     }
 
-    /// Stop what is on show and clear what the take before marked, before
-    /// opening another. Masks carried with the settings (`carried`) come
-    /// back once it opens; they are returned.
+    /// Clear what the take before marked, before opening another. Masks
+    /// carried with the settings (`carried`) come back once it opens; they
+    /// are returned.
     fn clear_for_open(&mut self, carried: bool) -> Option<Vec<(f64, f64)>> {
-        self.stop();
         if self.bench.take.reread_with.is_none() {
             self.bench.take.carried_positions = None;
             // Nor are its saved positions the next take's, should that
@@ -2003,6 +2053,17 @@ impl TimegrapherApp {
         self.drop_opening();
         self.release_capture();
         self.bench.recording.batch = None;
+    }
+
+    /// [`Self::stop`] what is about to be let go. A failed close leaves
+    /// files behind: what it says is given back, to be shown once what
+    /// comes next is in place (#3522); none where the recording had failed
+    /// before, and said so then.
+    pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
+        self.message = None;
+        self.stop();
+        let failed = self.bench.session.recording_fault().is_some();
+        self.message.clone().filter(|_| failed)
     }
 
     /// Cancel the opening under way: nothing is opened, and the window no
@@ -2618,12 +2679,20 @@ impl TimegrapherApp {
         } else {
             "Analysed the whole recording. Drag the strip to look back."
         };
+        let note = self.bench.keeping.open_note.take();
+        // An error said as it opened stays until it is read (#3522), and a
+        // note on the take goes with it.
+        if let Some((said, true)) = &self.message {
+            if let Some(n) = note {
+                self.error(format!("{said} {n}"));
+            }
+            return applog::info(done);
+        }
         // The note first: the status bar cuts a long message at its end.
-        let m = match self.bench.keeping.open_note.take() {
+        self.info_msg(match note {
             Some(n) => format!("{n} {done}"),
             None => done.to_string(),
-        };
-        self.info_msg(m);
+        });
     }
 }
 
@@ -2711,9 +2780,9 @@ pub(super) struct Opened {
     trend: Vec<TrendPoint>,
     pub(super) clock: Option<timegrapher_core::clock::ClockFit>,
     /// Where the clock came from, in core's words.
-    clock_source: Option<String>,
+    pub(super) clock_source: Option<String>,
     /// Its USB lines, when core keeps them out of its clock (#2298).
-    usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
+    pub(super) usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,

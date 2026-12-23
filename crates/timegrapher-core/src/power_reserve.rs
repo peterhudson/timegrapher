@@ -18,6 +18,7 @@ use crate::steadiness::SeriesKind;
 use serde::{Deserialize, Serialize};
 
 pub mod cycle;
+pub mod rounds;
 
 /// The results file's name, in the take's folder.
 pub const FILE: &str = "power-reserve.json";
@@ -35,6 +36,10 @@ pub const RUN_BEATS: usize = 8;
 /// [`Hearing`] joins beats with, and the age of the last beat a cycled
 /// run's turn may start after ([`cycle`]).
 pub const RUN_GAP_BEATS: f64 = 1.5;
+/// Seconds of the newest beats a [`Hearing`] reads again each time: more
+/// than the [`crate::live::LiveConfig::window_s`] of sound the analyzer
+/// times its beats again in.
+const RETIMED_S: f64 = 30.0;
 /// The beat rate a test reads its beats at before one is heard, bph.
 pub const UNHEARD_BPH: u32 = 18_000;
 /// The least run, seconds of true time from the first beat heard to the
@@ -420,18 +425,23 @@ pub fn heard(beats: &[Beat], beat_s: f64) -> Heard {
 }
 
 /// [`heard`] carried on as the beats come in: each update reads only the
-/// beats after the last one it read, so it costs no more ten hours into
-/// a run than ten seconds in (#1892). It checks three things only, and
-/// reads all the beats again when any has changed: the first beat's time
-/// (the oldest dropped, the take read again), the time of the last beat
-/// it read, and the beat rate. Beats changed between those two go unseen,
-/// as the analyzer only adds beats after its last one.
+/// beats after the last one it settled on, so it costs no more ten hours
+/// into a run than ten seconds in (#1892). It settles on no beat of the
+/// newest [`RETIMED_S`], which the analyzer may still put elsewhere: those
+/// are read each time. It checks three things only, and reads all the
+/// beats again when any has changed: the first beat's time (the oldest
+/// dropped, the take read again), the time of the last beat it settled
+/// on, still as many beats in (a lock let go drops beats, #3672), and the
+/// beat rate. Beats moved between those two, none added or dropped, go
+/// unseen.
 #[derive(Debug, Clone, Default)]
 pub struct Hearing {
     beat_s: f64,
-    /// The times of the first beat and the last beat read.
+    /// The times of the first beat and the last beat settled on.
     first: Option<f64>,
     last: Option<f64>,
+    /// How many beats are settled on.
+    settled: usize,
     /// The runs closed so far.
     closed: Heard,
     /// The run still open: its first and last good beats, and how many.
@@ -442,27 +452,32 @@ impl Hearing {
     /// What the beats heard in `beats` (in time order) at `beat_s` seconds
     /// a beat put the run at, as [`heard`] reads it.
     pub fn update(&mut self, beats: &[Beat], beat_s: f64) -> Heard {
-        let at = |t: f64| {
-            beats
-                .get(beats.partition_point(|b| b.time < t))
-                .map(|b| b.time)
-        };
+        let time = |b: &Beat| b.time;
+        let last = self.settled.checked_sub(1).and_then(|i| beats.get(i));
         let kept = self.beat_s == beat_s
-            && self
-                .first
-                .is_none_or(|t| beats.first().map(|b| b.time) == Some(t))
-            && self.last.is_none_or(|t| at(t) == Some(t));
+            && (self.settled == 0
+                || beats.first().map(time) == self.first && last.map(time) == self.last);
         if !kept {
             *self = Hearing {
                 beat_s,
                 ..Hearing::default()
             };
         }
-        let from = self
-            .last
-            .map_or(0, |t| beats.partition_point(|b| b.time <= t));
-        let gap = RUN_GAP_BEATS * beat_s;
-        for b in &beats[from..] {
+        let newest = beats.last().map_or(0.0, |b| b.time);
+        let to = beats.partition_point(|b| b.time < newest - RETIMED_S);
+        let to = to.max(self.settled);
+        self.read(&beats[self.settled..to]);
+        let mut out = self.clone();
+        out.read(&beats[to..]);
+        close(out.run, &mut out.closed);
+        out.closed
+    }
+
+    /// Carry the runs on through `beats`, the next ones in time order.
+    fn read(&mut self, beats: &[Beat]) {
+        let gap = RUN_GAP_BEATS * self.beat_s;
+        self.settled += beats.len();
+        for b in beats {
             self.first.get_or_insert(b.time);
             self.last = Some(b.time);
             if !b.is_good() {
@@ -476,9 +491,6 @@ impl Hearing {
                 }
             };
         }
-        let mut out = self.closed.clone();
-        close(self.run, &mut out);
-        out
     }
 }
 
@@ -749,6 +761,19 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     }
 }
 
+/// [`read_in`], its hours read again from the take's beats where the file
+/// keeps them from before #3430 ([`Results::hours_left_out`]), nothing
+/// written into the take. A take that can't be opened leaves them out.
+pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
+    let mut results = read_in(dir)?;
+    if let Some(r) = results.as_mut().filter(|r| r.hours_left_out()) {
+        if let Ok((_, ctx, log)) = crate::plan::run_down::whole_take(dir) {
+            r.read_hours_in(&ctx, &log);
+        }
+    }
+    Ok(results)
+}
+
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
@@ -791,6 +816,11 @@ pub struct Results {
     /// where each pause and the stop fell ([`cycle`]); left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle: Option<cycle::Cycled>,
+    /// How a run turned through several positions had its `hours` read
+    /// ([`rounds`]); left out for any other run, and absent in one kept
+    /// before #3430, whose hours are not used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours_read: Option<rounds::HoursRead>,
 }
 
 impl Results {
@@ -821,6 +851,7 @@ impl Results {
             hours: Vec::new(),
             source: Source::Test,
             cycle: None,
+            hours_read: None,
         })
     }
 
@@ -828,13 +859,73 @@ impl Results {
         serde_json::to_string_pretty(self).expect("results serialise") + "\n"
     }
 
+    /// The results `text` keeps. The hours of a run turned through several
+    /// positions kept before they were read over whole rounds are left
+    /// out ([`Results::hours_left_out`]).
     pub fn from_json(text: &str) -> Result<Results, String> {
-        let r: Results =
+        let mut r: Results =
             serde_json::from_str(text).map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
         if r.schema != SCHEMA {
             return Err(format!("{FILE} is {}, not {SCHEMA}", r.schema));
         }
+        if r.hours_left_out() {
+            r.hours.clear();
+        }
         Ok(r)
+    }
+
+    /// How many positions each of its hours is the mean of; none for a run
+    /// in one position.
+    pub fn mean_over(&self) -> Option<usize> {
+        self.cycle.as_ref()?.several()
+    }
+
+    /// Whether its kept hours mix its positions, so they are left out
+    /// until the take's beats are read again ([`Results::read_hours`]).
+    pub fn hours_left_out(&self) -> bool {
+        self.mean_over().is_some() && self.hours_read.is_none()
+    }
+
+    /// What its hours are, in words, for a run turned through several
+    /// positions: the mean of them, or why they are left out.
+    pub fn hours_words(&self) -> Option<String> {
+        let positions = self.mean_over()?;
+        Some(if self.hours_left_out() {
+            rounds::OLD_HOURS.to_string()
+        } else {
+            rounds::hours_words(positions)
+        })
+    }
+
+    /// Read its hours from the take's `sound` ([`hours_of_run`]).
+    pub fn read_hours(&mut self, sound: &Sound) {
+        let run = (self.first_beat_s, self.last_beat_s);
+        let rounds = self.cycle.as_ref().and_then(|c| c.rounds(&self.pauses));
+        let visits = self.cycle.as_ref().map_or(&[][..], |c| &c.visits);
+        let hours = hours_of_run(sound, run, 0, visits, rounds.as_ref());
+        self.keep_hours(hours);
+    }
+
+    /// Its hours, `hours` as [`hours_of_run`] read them, marked with how
+    /// ([`Self::hours_read`]).
+    pub fn keep_hours(&mut self, hours: Vec<Hour>) {
+        self.hours = hours;
+        self.hours_read = (self.mean_over()).map(|_| rounds::HoursRead::WholeRounds);
+    }
+
+    /// [`Self::read_hours`] from its take, opened whole: cut where the
+    /// app cuts it.
+    pub(crate) fn read_hours_in(
+        &mut self,
+        ctx: &crate::take_context::TakeContext,
+        log: &crate::stream::BeatLog,
+    ) {
+        self.read_hours(&Sound {
+            log,
+            clock: ctx.clock.as_ref(),
+            breaks: &crate::breaks::with_jumps(ctx.breaks.clone(), &log.jumps),
+            masked: &ctx.masked,
+        });
     }
 }
 
@@ -876,18 +967,9 @@ pub fn hours_from(
 ) -> Vec<Hour> {
     let cuts = crate::clean::Cuts::new(clock, breaks, masked);
     let on_true = cuts.beats(&log.beats);
-    let t0 = cuts.true_time(first_s);
     let t_end = cuts.true_time(last_s);
     let mut out = Vec::new();
-    let mut hour = from;
-    loop {
-        let ta = t0 + 3600.0 * f64::from(hour);
-        // A microsecond's slack, so the sums that make the grid don't
-        // leave an hour of nothing at the end.
-        if ta >= t_end - 1e-6 {
-            break;
-        }
-        let tb = (ta + 3600.0).min(t_end);
+    for (hour, ta, tb) in grid(&cuts, first_s, last_s, from) {
         let a = if hour == 0 {
             first_s
         } else {
@@ -920,9 +1002,53 @@ pub fn hours_from(
             read_s,
             bph: Some(log.bph),
         });
-        hour += 1;
     }
     out
+}
+
+/// The run's true hours from `from` on: each its number and its ends on
+/// true time, the last as long as is left.
+fn grid(cuts: &crate::clean::Cuts, first_s: f64, last_s: f64, from: u32) -> Vec<(u32, f64, f64)> {
+    let t0 = cuts.true_time(first_s);
+    let t_end = cuts.true_time(last_s);
+    (from..)
+        .map(|hour| (hour, t0 + 3600.0 * f64::from(hour)))
+        // A microsecond's slack, so the sums that make the grid don't
+        // leave an hour of nothing at the end.
+        .take_while(|&(_, ta)| ta < t_end - 1e-6)
+        .map(|(hour, ta)| (hour, ta, (ta + 3600.0).min(t_end)))
+        .collect()
+}
+
+/// What a run's hours are read from: its beats, its clock, its breaks and
+/// the stretches masked by hand.
+#[derive(Clone, Copy)]
+pub struct Sound<'a> {
+    pub log: &'a crate::stream::BeatLog,
+    pub clock: Option<&'a crate::clock::ClockFit>,
+    pub breaks: &'a [crate::breaks::Break],
+    pub masked: &'a [(f64, f64)],
+}
+
+/// A test's hours from hour `from` on, its first and last beats at `run`:
+/// a run turned through several positions over its whole `rounds`
+/// ([`rounds`]), any other as [`hours_from`] reads it, less those of its
+/// `visits` left out (Norm 262 on #3415). The one way a running chart, an
+/// ended run and an old run read again get their hours.
+pub fn hours_of_run(
+    sound: &Sound,
+    run: (f64, f64),
+    from: u32,
+    visits: &[Visit],
+    rounds: Option<&rounds::Rounds>,
+) -> Vec<Hour> {
+    if let Some(r) = rounds {
+        return rounds::hours(sound, run, from, r);
+    }
+    let (log, clock, breaks) = (sound.log, sound.clock, sound.breaks);
+    let unread = cycle::unread_visits(visits, log.duration_s);
+    let masked = crate::session::with_holes(sound.masked, &unread);
+    hours_from(log, clock, breaks, &masked, run.0, run.1, from)
 }
 
 /// One figure's ± from an hour's measurement, None where it has none.
@@ -1819,6 +1945,7 @@ mod tests {
         crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 5.0 + run_s + after_s,
             bph: 18_000,
@@ -2187,6 +2314,53 @@ mod tests {
         assert_eq!(h.update(&slow, 0.2), heard(&slow, 0.2), "a new beat rate");
     }
 
+    /// The analyzer puts its newest beats elsewhere at each pass. The run
+    /// is still read right, and the beats settled on are not read again:
+    /// a hole put among them goes unseen (#3494).
+    #[test]
+    fn the_newest_beats_timed_again_do_not_have_the_take_read_again() {
+        let step = 0.125;
+        let window_s = crate::live::LiveConfig::default().window_s;
+        assert!(RETIMED_S > window_s);
+        let all = beats(0.0, 200.0, step, 1.0);
+        let mut h = Hearing::default();
+        let mut now = 2.0;
+        while now < 200.0 {
+            let mut b = all[..all.partition_point(|b| b.time < now)].to_vec();
+            for x in b.iter_mut().filter(|x| x.time > now - window_s) {
+                x.time += 1e-3 * now.sin();
+            }
+            assert_eq!(h.update(&b, step), heard(&b, step), "at {now} s");
+            now += 2.0;
+        }
+        // Old beats turned poor matches where they are: a full read hears
+        // a pause there.
+        let mut poor = all;
+        for b in poor.iter_mut().filter(|b| (50.0..100.0).contains(&b.time)) {
+            b.quality = 0.0;
+        }
+        assert_eq!(heard(&poor, step).pauses.len(), 1);
+        assert!(h.update(&poor, step).pauses.is_empty(), "read again");
+    }
+
+    /// Beats settled on that are then dropped, as a lock let go drops
+    /// them, are seen, at the end or with the first and the last still
+    /// there (Vernon 412, Norm 262 on #3672).
+    #[test]
+    fn settled_beats_dropped_have_the_take_read_again() {
+        let step = 0.125;
+        let all = beats(0.0, 200.0, step, 1.0);
+        let ended = all[..800].to_vec();
+        let mut holed = all.clone();
+        holed.retain(|b| !(50.0..100.0).contains(&b.time));
+        for left in [ended, holed] {
+            let mut h = Hearing::default();
+            h.update(&all, step);
+            assert_ne!(heard(&left, step), heard(&all, step));
+            assert_eq!(h.update(&left, step), heard(&left, step));
+        }
+    }
+
     #[test]
     fn poor_matches_are_not_heard_and_short_gaps_are_no_stop() {
         let step = 0.2;
@@ -2225,6 +2399,7 @@ mod tests {
         let log = crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 5400.0,
             bph: 28_800,
@@ -2257,6 +2432,7 @@ mod tests {
         crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s,
             bph: 28_800,

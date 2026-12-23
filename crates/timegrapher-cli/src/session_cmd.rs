@@ -383,7 +383,7 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         o.settle.unwrap_or(take::SETTLE_S)
     ));
     t.push_str(
-        "# known sound-card error, ppm fast (negative: slow), for recordings without a clock log\n",
+        "# known sound-card error, ppm fast (negative: slow), used where no clock log or USB lines correct\n",
     );
     t.push_str("# card_ppm_fast = 0.0\n");
     for f in &files {
@@ -647,7 +647,8 @@ impl LeftOut {
     pub(crate) fn new(e: &RecordingEntry, why: &take::NoReading) -> Self {
         let start_s = e.start_s.unwrap_or(0.0);
         let end_s = e.end_s.or(match why {
-            take::NoReading::Unsettled { length_s, .. } => Some(start_s + length_s),
+            take::NoReading::Unsettled { length_s, .. }
+            | take::NoReading::Short { length_s, .. } => Some(start_s + length_s),
             _ => None,
         });
         // The file is named beside the reason, so not again inside it.
@@ -1065,9 +1066,12 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let ctx = Ctx::of(&m, &selection, &base, o, false);
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
+        // The first reason with it: the MCP server passes on this line alone.
+        let why = left_out.first().map(|l| format!(": {}", l.why));
         return Err(format!(
-            "{}: no recording listed with anything to read",
-            base.join(take::MANIFEST).display()
+            "{}: no recording listed with anything to read{}",
+            base.join(take::MANIFEST).display(),
+            why.unwrap_or_default()
         ));
     }
     if ctx.tty {
@@ -1155,15 +1159,17 @@ fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
 
 /// Every entry of the session file read, in its order, as `session`
 /// reads its take and the kept tests a trial correction rests on: an
-/// entry with nothing to read is left out and passed to `on_left`. The one
-/// entry of a run the stand turned through positions gives a reading for
-/// each ([`cycled::read`]). With them, the run of an entry read as a long take, and the seconds heard.
+/// entry with nothing to read is left out and passed to `on_left`. A run
+/// the stand turned through positions gives a reading for each, whatever
+/// the entries its file has for it ([`cycled::read`]). With them, the run
+/// of an entry read as a long take, and the seconds heard that could hold
+/// one: none of a run turned through positions, which is in no one of them.
 pub(crate) fn read_entries(
     m: &Manifest,
     ctx: &Ctx<'_>,
     mut on_left: impl FnMut(&LeftOut),
 ) -> Result<Entries, String> {
-    if let (Some(run), [e]) = (take::cycled_run(ctx.base, m)?, &m.recordings[..]) {
+    if let (Some(run), Some(e)) = (take::cycled_run(ctx.base, m)?, m.recordings.last()) {
         let read = cycled::read(e, &run, ctx)?;
         read.1.iter().for_each(on_left);
         return Ok(read);
@@ -1365,18 +1371,12 @@ fn take_folder(paths: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// The Power Reserve Test's results in the session folder `base`, if it
-/// holds them; an unreadable file is an error, not left out.
-fn power_reserve_of(
-    base: &Path,
-) -> Result<Option<timegrapher_core::power_reserve::Results>, String> {
-    use timegrapher_core::power_reserve::{Results, FILE};
-    match fs::read_to_string(base.join(FILE)) {
-        Ok(t) => Results::from_json(&t)
-            .map(Some)
-            .map_err(|e| format!("{}: {e}", base.join(FILE).display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", base.join(FILE).display())),
-    }
+/// holds them, hours kept before they were read over whole rounds read
+/// again from the take (core [`power_reserve::read_whole`]); an unreadable
+/// file is an error, not left out.
+fn power_reserve_of(base: &Path) -> Result<Option<power_reserve::Results>, String> {
+    power_reserve::read_whole(base)
+        .map_err(|e| format!("{}: {e}", base.join(power_reserve::FILE).display()))
 }
 
 /// The plain-text reports the session's readings make (core
@@ -1648,6 +1648,9 @@ fn print_watch(s: &Session) {
     );
     if let Some(p) = &s.power_reserve {
         println!("{}", p.sentence(&p.position));
+        if let Some(w) = p.hours_words() {
+            println!("{w}");
+        }
     }
 }
 
@@ -1719,10 +1722,28 @@ fn print_readings(s: &Session) {
     }
 }
 
+/// Each reading's other watch, left out of its figures: the position and
+/// recording, then core's sentence.
+pub(crate) fn other_watch_lines(s: &Session) -> Vec<String> {
+    use timegrapher_core::measure::Caveat;
+    let mut lines = Vec::new();
+    for r in s.readings.iter().filter(|r| r.measurement.watch_heard) {
+        let caveats = r.measurement.caveats.iter();
+        for c in caveats.filter(|c| matches!(c, Caveat::OtherRateHeard { .. })) {
+            let (at, said) = (r.position.label_in(s.names), c.long(None));
+            lines.push(format!("{at}, {}: {}", r.label, said.unwrap_or_default()));
+        }
+    }
+    lines
+}
+
 /// What was left out, and what the columns and readings mean.
 fn print_notes(s: &Session) {
     for l in &s.left_out {
         println!("Left out     {}", l.text());
+    }
+    for l in other_watch_lines(s) {
+        println!("Left out     {l}");
     }
     println!(
         "Unlock is the share of 2 s windows that found the unlock on both sides, on which amplitude and BE rest; Clip is the share of beats with a clipped sample."
@@ -2792,6 +2813,7 @@ mod tests {
         fs::write(base.join(MANIFEST), nothing).unwrap();
         let why = run(std::slice::from_ref(&base), &o).unwrap_err();
         assert!(why.contains("with anything to read"), "{why}");
+        assert!(why.ends_with("ended in Settle"), "{why}");
         let _ = fs::remove_dir_all(&base);
     }
 

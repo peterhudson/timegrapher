@@ -1180,6 +1180,7 @@ function reservePane(r, id) {
     }).join("")}<td>${esc(h.read || "–")}</td></tr>`;
   });
   table += `</tbody></table>`;
+  if (r.hours_words) table += `<div class="map-key">${esc(r.hours_words)}</div>`;
   if (r.grey_key) table += `<div class="map-key">${esc(r.grey_key)}</div>`;
   const charts = series.filter((s) => paneShown[s.series]).map((s) => stepChart(s, r.hours, `${id}-${s.series}`)).join("");
   const titles = Object.fromEntries(series.map((s) => [s.series, s.title]));

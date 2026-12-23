@@ -856,8 +856,8 @@ impl TimegrapherApp {
         if let Some(l) = self.bench.recording.live.as_mut() {
             l.set_lift(lift);
         }
-        // Changed by hand: the charts and the guided test follow at once.
-        self.refresh_trend();
+        // The guided test follows at once, the charts once they are read
+        // again in the background ([`Self::refresh_trend_shown`]).
         self.reread_guided();
         self.note_settings();
     }

@@ -38,6 +38,7 @@ fn steadiness_stops_at_a_takes_breaks_with_their_gaps() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 600.0,
         bph: 28800,
@@ -435,6 +436,7 @@ fn a_watch_not_yet_a_whole_average_over_is_not_none_heard() {
     let trend = app.bench.recording.live.as_ref().unwrap().trend(60.0);
     assert!(trend.iter().all(|p| !p.heard));
     app.bench.results.trend = trend;
+    app.bench.results.trend_key = app.trend_now();
     assert!(app.cards_unheard().is_none(), "the cards read the watch");
     assert_eq!(
         app.steady_wait(),

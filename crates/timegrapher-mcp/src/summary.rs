@@ -122,10 +122,7 @@ pub fn lead(doc: &Value) -> Option<String> {
     if schema.starts_with("timegrapher.analyze/") {
         lines.extend(take_lines(&doc["take"]));
         if doc["take"]["readings"].is_array() {
-            lines.push(
-                "The whole file read alone (no settling, at the take's beat rate and lift angle):"
-                    .to_string(),
-            );
+            lines.push("The whole file read alone (no settling):".to_string());
         }
         if doc["watch_heard"] == false {
             lines.push(crate::caveats::no_regular_beat(
@@ -148,6 +145,7 @@ pub fn lead(doc: &Value) -> Option<String> {
         }
         lines.push("Readings by position:".to_string());
         lines.extend(position_lines(&doc["readings"]));
+        lines.extend(left_out_lines(&doc["left_out"]));
         for s in doc["report"]["states"].as_array().into_iter().flatten() {
             lines.push(characteristic_values(s));
         }
@@ -233,14 +231,17 @@ fn take_lines(take: &Value) -> Vec<String> {
     let mut lines =
         vec!["The take's session file lists this file; `session` reads it:".to_string()];
     lines.extend(position_lines(&take["readings"]));
-    for l in take["left_out"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "- {}: left out, {}",
-            position_name(l["position"].as_str().unwrap_or("")),
-            l["why"].as_str().unwrap_or("")
-        ));
-    }
+    lines.extend(left_out_lines(&take["left_out"]));
     lines
+}
+
+/// A line for each position left out (`left_out[]`), with its reason.
+fn left_out_lines(list: &Value) -> Vec<String> {
+    let line = |l: &Value| {
+        let name = position_name(l["position"].as_str().unwrap_or(""));
+        format!("- {name}: left out, {}", l["why"].as_str().unwrap_or(""))
+    };
+    list.as_array().into_iter().flatten().map(line).collect()
 }
 
 /// The figures the lead gives for each reading of an `analyze`
@@ -281,7 +282,7 @@ fn power_reserve(p: &Value) -> Option<String> {
     // a plan Cycle's from the plan's full wind (#3272). As core words it,
     // a long take's run is never a power reserve, and a run no beat ended
     // names when its last beat was heard (#1895).
-    let r: timegrapher_core::power_reserve::Results = serde_json::from_value(p.clone()).ok()?;
+    let r = timegrapher_core::power_reserve::Results::from_json(&p.to_string()).ok()?;
     let mut s = r.sentence(&position_name(&r.position));
     let pauses = r.pauses.len() as u64;
     if pauses > 0 {
@@ -300,6 +301,9 @@ fn power_reserve(p: &Value) -> Option<String> {
             " Measured hour by hour: {} in `hours`.",
             count(hours, "hour", "hours")
         );
+    }
+    if let Some(w) = r.hours_words() {
+        s += &format!(" {w}");
     }
     Some(s)
 }
@@ -692,7 +696,7 @@ mod tests {
                 "The take's session file lists this file; `session` reads it:\n\
                  - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
                  - Crown Up (CU, 3H): left out, nothing after settling\n\
-                 The whole file read alone (no settling, at the take's beat rate and lift angle):\n\
+                 The whole file read alone (no settling):\n\
                  Readings: rate +6.0 s/d, amplitude 270°, beat error 0.39 ms."
             ),
             "{s}"
@@ -710,6 +714,29 @@ mod tests {
                 "The session file in this file's folder couldn't be read for it (bad toml); \
                  the readings below are the whole file's.\nReadings: rate +6.0 s/d"
             ),
+            "{s}"
+        );
+    }
+
+    /// A session leads with each stop left out and why, after those read
+    /// (Max 102 on #3606).
+    #[test]
+    fn a_session_leads_with_the_stops_left_out() {
+        let why = "5 s measured after settling, 10 s needed";
+        let doc = json!({
+            "schema": "timegrapher.session/1",
+            "readings": [{ "position": "DU", "measurement": {
+                "rate_s_per_day": 5.2, "amplitude_deg": 281.0,
+                "beat_error_unlock_ms": null, "beat_error_ms": -0.3 } }],
+            "left_out": [{ "position": "6H", "why": why }],
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.starts_with(&format!(
+                "Readings by position:\n\
+                 - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
+                 - Crown Left (CL, 6H): left out, {why}"
+            )),
             "{s}"
         );
     }
@@ -998,6 +1025,19 @@ mod tests {
         assert!(lead(&cycled)
             .unwrap()
             .starts_with("Power reserve 41 h 12 min in Dial Up (DU). Stopped by hand"));
+        // Through two positions, its hours are the mean of them; those
+        // kept before they were are left out, and that is said (#3430).
+        let mut turned = doc.clone();
+        turned["power_reserve"]["cycle"] = json!({
+            "positions": ["DU", "DD"], "settle_s": 20.0, "each_s": 60.0,
+            "visits": [], "pause_positions": [null], "stopped_in": null,
+        });
+        let s = lead(&turned).unwrap();
+        assert!(s.contains(timegrapher_core::power_reserve::rounds::OLD_HOURS));
+        assert!(!s.contains("Measured hour by hour"), "{s}");
+        turned["power_reserve"]["hours_read"] = json!("whole_rounds");
+        let s = lead(&turned).unwrap();
+        assert!(s.contains("3 hours in `hours`. Each hour is the mean of 2 positions"));
         let mut plain = doc.clone();
         plain.as_object_mut().unwrap().remove("power_reserve");
         assert!(lead(&plain).unwrap().starts_with("Readings by position:"));

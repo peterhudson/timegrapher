@@ -209,7 +209,9 @@ pub(crate) fn measure_from_lead_joined(
     read: &[(f64, f64)],
     counted_from: f64,
 ) -> Measurement {
-    let lead = lead_s(log, clock, breaks, masked, from_s, to_s);
+    // Another watch's part is no lead of noise: left out as masks are.
+    let cut = super::with_holes(masked, &crate::other_rate::spans(&log.other_rates));
+    let lead = lead_s(log, clock, breaks, &cut, from_s, to_s);
     let mut m = measure_reading_joined(
         log,
         clock,

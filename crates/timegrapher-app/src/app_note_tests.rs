@@ -85,7 +85,15 @@ fn a_note_is_refused_on_a_take_being_kept_and_a_failed_write_says_so() {
         .message
         .as_ref()
         .is_some_and(|(m, e)| *e && m.contains("being removed")));
+    // Refused, the window's text stays to be saved later.
+    app.watches_view.take_note = Some(crate::take_note::NoteForm::new(take.clone(), Some("Oiled")));
+    app.save_note_form();
+    let form = app.watches_view.take_note.as_ref();
+    assert_eq!(form.map(|f| f.text.as_str()), Some("Oiled"));
     app.bench.keeping.take_keep = None;
+    app.save_note_form();
+    assert!(app.watches_view.take_note.is_none());
+    assert_eq!(note_of(&take).as_deref(), Some("Oiled"));
     // No session file to write the note into.
     let gone = base.join("gone");
     std::fs::create_dir_all(&gone).unwrap();
@@ -133,6 +141,7 @@ fn take(name: &str, notes: Option<&str>) -> Take {
         named_start: None,
         duration_s: Some(60.0),
         positions: vec!["DU".into()],
+        by_position: false,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -153,7 +162,7 @@ fn painted(e: &WatchEntry, w: f32) -> Vec<(String, egui::Rect)> {
         picked: None,
         on_show: None,
         held: None,
-        writing: None,
+        writing: &[],
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],

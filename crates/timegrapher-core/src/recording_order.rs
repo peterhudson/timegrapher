@@ -50,8 +50,8 @@ pub fn order_warning(files: &[PathBuf]) -> Option<String> {
     None
 }
 
-/// One explicit path unchanged (a WAV kept as FLAC as its FLAC), or a
-/// folder's direct WAV/FLAC files.
+/// One explicit path unchanged (a WAV gone but kept as FLAC as its FLAC),
+/// or a folder's direct WAV/FLAC files.
 /// Existing files listed by the manifest come first, then unlisted files
 /// in natural name order. Missing, nested and whole-folder entries do not
 /// rank files; repeated entries rank a physical file only once.
@@ -116,8 +116,11 @@ fn twin_listed(p: &Path, seen: &[PathBuf]) -> bool {
 /// is left out ([`twin_listed`]), so each hour is read once.
 fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     if !path.is_dir() {
-        // A WAV named that is now kept as FLAC is read as its FLAC.
-        return Ok(vec![as_kept(path)]);
+        // A WAV named that is there is the one read, as every reader of
+        // one file reads it ([`crate::audio::kept`]): a FLAC of its name
+        // may be another recording (#3402). One gone is read as its FLAC.
+        let there = path.is_file();
+        return Ok(vec![if there { path.into() } else { as_kept(path) }]);
     }
     let mut files: Vec<PathBuf> = seen
         .iter()
@@ -323,6 +326,21 @@ mod tests {
             as_kept(&f.0.join("audio-002.wav")),
             f.0.join("audio-002.wav")
         );
+    }
+
+    /// A WAV named on its own is the one read, whatever a FLAC of its name
+    /// holds (#3402); once it is gone, that FLAC.
+    #[test]
+    fn a_named_wav_is_the_one_read() {
+        let f = Folder::new();
+        for n in ["DU.wav", "DU.flac"] {
+            f.file(n);
+        }
+        let read = |n: &str| recordings_in(&f.0.join(n), &[]).unwrap();
+        assert_eq!(read("DU.wav"), [f.0.join("DU.wav")]);
+        assert_eq!(read("DU.flac"), [f.0.join("DU.flac")]);
+        std::fs::remove_file(f.0.join("DU.wav")).unwrap();
+        assert_eq!(read("DU.wav"), [f.0.join("DU.flac")]);
     }
 
     /// A WAV beside its FLAC twin cased otherwise (`x.wav`, `x.FLAC`):

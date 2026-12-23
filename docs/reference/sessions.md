@@ -54,7 +54,7 @@ bph = 28800
 lift = 55             # 32xx: probably 55° (maybe 58°), project value
 settle_s = 20          # skipped at the start of each recording
 # measure_s = 60       # measure only this long after settling
-card_ppm_fast = -19.3  # sound card's known error, ppm fast (here 19.3 slow), for takes without a clock log
+card_ppm_fast = -19.3  # sound card's known error, ppm fast (here 19.3 slow), used where no clock log or USB lines correct
 
 [[recording]]
 file = "dandong_DU.flac"        # a file, or a folder of segments
@@ -343,8 +343,12 @@ in its Settle. Such an entry keeps only where it ended, so its left-out
 line reads `audio-001.flac, Dial Up (DU), to 13 s, left out: ended in
 Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
-also lists it, and any entry whose given `settle_s` leaves it nothing, under
-"Left out" in its summary and report and in `left_out` in its JSON), the Watches list reads
+also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
+take of two or more, any that holds under 10 s after its Settle, less masked
+time (#3006), under
+"Left out" in its summary and report and in `left_out` in its JSON).
+`regress` counts an entry left out for its given `settle_s` or for under
+10 s as a failed reading. The Watches list reads
 the last entry that has something to read, and a session file with
 nothing else to read is refused.
 
@@ -404,7 +408,9 @@ wound.
 A take of a Power Reserve Test or a test plan's Cycle step whose stand
 turned the watch through several positions has one entry in its session
 file, for the whole take in the first position; the turns are the run's
-visits, `cycle` in its `power-reserve.json`. `session` reads each position
+visits, `cycle` in its `power-reserve.json`. Where the stand had to turn
+the watch to the first position after the take had begun, there is an
+entry before it, for the position the watch was in. `session` reads each position
 over all its visits together, each from the end of its Settle to the next
 turn, as the app's This Take table does, and gives one reading for each.
 
@@ -425,7 +431,9 @@ turn, as the app's This Take table does, and gives one reading for each.
 - A position whose every visit ended in its Settle, or with under 10 s
   measured, is left out, and said. A visit the stand slipped in is in no
   reading; a position with no other visits is left out as "the stand moved
-  during it".
+  during it". The position the watch was in before the stand turned it to
+  the first is left out too, however long it was there: "before the run
+  began".
 - The beat shape is measured inside one of the position's own visits: the
   longest stretch clear of masks, up to a minute. A take kept as its
   analysis alone gives its one kept shape to the position whose visit it
@@ -434,13 +442,14 @@ turn, as the app's This Take table does, and gives one reading for each.
   between the visits repeat as the stand turned. `long` and `series` read
   the take whole.
 - `--settle` changes nothing, as the visits say where measuring began.
-  Masks are left out as everywhere. The entry's `reference` is set beside
-  its own position alone.
+  Masks are left out as everywhere, every entry's. The `reference` of the
+  first position's entry is set beside that position alone.
 
-A session file that lists several entries for such a take, or gives its
-one entry a `start_s`, `end_s`, `measure_s` or a `settle_s` above 0, is
-read as it is written. A `measure_s` or `settle_s` at the top of the file
-counts as the entry's where the entry gives none.
+A session file with any other times for such a take is read as it is
+written: one whose last entry has an `end_s`, or starts later than the
+first visit's Settle ends, or whose entries have a `measure_s` or a
+`settle_s` above 0. A `measure_s` or `settle_s` at the top of the file
+counts as an entry's where the entry gives none.
 
 ## A take kept as its analysis alone
 
@@ -462,7 +471,8 @@ know.
 
 `timegrapher session` reads such a take's beats from `analysis/` instead
 of finding them in the sound, and everything after that is read as for
-the sound: the breaks from `session.json` (or the clock log), the masks,
+the sound: the breaks from `session.json` (or the clock log), the clock (the
+correction stored for the input `session.json` names included), the masks,
 the readings, the two states and the cycles. A lift angle other than the
 one kept (`--lift`, `--calibre`, or one edited into `session.toml`)
 rescales the kept amplitudes to it, as the sound would read at that
@@ -492,8 +502,11 @@ without its sound: it can't be measured again, and the waveform (the
 Scope pane and Replay) can't come back."), `sample_rate`,
 `bytes_per_frame` (of the sound, for reading `clock.csv`), `duration_s`,
 `bph`, `lift_deg`, `clipped_samples`, `jumps` (audio seconds where the
-beats jumped), `sided` (the jumps and listed breaks whose sides the sound
-told apart; the other jumps' are named by the beat count alone), `settings` (the analysis settings that shaped the beats:
+beats jumped), `sided` (the jumps whose sides the sound told apart; the
+others are named by the beat count alone), `other_rates` (each part where
+another watch was heard at another beat rate, left out of the beats:
+`bph`, `from_s`, `to_s`, audio seconds; left out with none, #3450),
+`settings` (the analysis settings that shaped the beats:
 `bph` as given, `lift_deg`, `lift_known`, `onset_fraction`,
 `escape_teeth`, `rate_window_s`, `amplitude_window_s`, the `envelope`'s
 `highpass_hz`, `notch_hz`, `smooth_s` and `burst_gate`, the stream's
@@ -614,15 +627,17 @@ After `settle_s` (default 20 s: the "20 s stabilisation time" of Witschi's
 of the recording or for `measure_s`. A `settle_s` given (on the entry, the
 session file or `--settle`) is kept as it is: an entry it leaves nothing
 of is left out with a note naming it, and the rest are read. The 20 s
-default takes at most half a stretch, so a short one still has something
-to read.
+default takes at most half a stretch, so a short recording of its own
+still has something to read. In a take of two or more, a stretch holding
+under 10 s after its Settle is left out.
 Each reading is:
 
 - rate from one fit over every beat (Tick and Tock fitted together),
   corrected for the sound card's clock: by the clock log the session file
   names, with the recording's USB lines setting its rate when it has them;
   without a log, by the USB lines, else by `card_ppm_fast` or a correction
-  stored for the input, as `series` and `long` correct it; where the USB
+  stored for the input, which is also used where the log is too short or
+  too uneven to correct by and there are no USB lines, as `series` and `long` correct it; where the USB
   lines and a known correction are more than 5 ppm apart, the caveat
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is

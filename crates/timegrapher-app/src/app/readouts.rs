@@ -110,10 +110,11 @@ pub(super) fn signal_label(signal: Option<f32>) -> String {
     format!("signal {s}")
 }
 
-/// "Not saved"'s hover for a Quick Listen, which nothing asks about
-/// ([`TimegrapherApp::quick_unsaved`], Hugh 211 on #3457).
-const QUICK_GOES: &str = "Save keeps this Quick Listen. Quitting, New Session, listening again \
-     or opening a recording throw it away without a question.";
+/// "Not saved"'s hover for a Quick Listen: what throws it away unasked
+/// ([`TimegrapherApp::quick_unsaved`], Hugh 211 on #3457). Opening a
+/// recording isn't named: it asks once Unsorted Takes is clicked (#3624).
+const QUICK_GOES: &str = "Save keeps this Quick Listen. Quitting, New Session or listening again \
+     throw it away without a question.";
 
 /// The Listen card where the reading cards keep their full width beside
 /// it: wide enough for its Wind box's second form, "Wind: full 2.0 h
@@ -686,13 +687,20 @@ impl TimegrapherApp {
             Wait::NoBeatsHeard
         };
         if let Some(r) = r {
-            return no_beat(r).then(|| wait_words(quiet));
+            // Another watch's beats, heard at another rate (#3450).
+            let other = r.other_rate().filter(|_| !self.cards_masked());
+            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
         // A masked moment on a stopped take or the strip moved back says
         // so, not a settle counted inside it; live, still held, the
         // settle counts on (Walter 260 on #3302).
         if self.masked_looked_back() {
             return Some(wait_words(Wait::Masked));
+        }
+        // A stretch the test didn't use, on its take opened: the strip's
+        // words for it, not a settle (#3392).
+        if let Some(mark) = self.not_used_at(self.strip_end_s()) {
+            return Some(wait_words(Wait::NotUsed { mark }));
         }
         // At the moment the cards show: the strip's newest edge when it
         // is moved back, as `card_reading` reads it.
@@ -735,17 +743,23 @@ impl TimegrapherApp {
     /// That the Rate figure `rate` is on the sound card's clock until the
     /// recording's own is read (#1721): only with a figure it is about,
     /// as a wait has none (Walter on #2036, where a cleared take's clock
-    /// line followed New Session).
+    /// line followed New Session), and never once the take is stopped and
+    /// read, as its file's reading waits for nothing (#3640).
     pub(super) fn clock_not_yet(&self, rate: Option<f64>) -> Option<String> {
-        rate.and_then(|_| self.live_usb_not_yet())
+        rate.filter(|_| self.stopped_take().is_none())
+            .and_then(|_| self.live_usb_not_yet())
     }
 
     /// What the recording's own clock, once read live, did to the Rate
-    /// figure `rate` (#2283), or for a take opened, why its USB lines are
-    /// not used, in the words the live Rate says it with (core's
-    /// `UsbClock::not_used_text`, #2298): only with a figure it is about.
+    /// figure `rate` (#2283), or for a take opened, or stopped and read
+    /// (#3640), why its USB lines are not used, in the words the live Rate
+    /// says it with (core's `UsbClock::not_used_text`, #2298): only with a
+    /// figure it is about.
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
         rate.and_then(|_| {
+            if let Some(s) = self.stopped_take() {
+                return s.usb_not_used.as_ref()?.not_used_text();
+            }
             self.live_usb_read_note().or_else(|| {
                 let lines = self.bench.take.take_usb_not_used.as_ref()?;
                 lines.not_used_text()
@@ -764,8 +778,14 @@ impl TimegrapherApp {
 
     /// Seconds of settling still to come at `at`: after a move, as the
     /// session keeps them, or a guided test's opening settle in its first
-    /// position, which no move starts (Walter on #2036).
+    /// position, which no move starts (Walter on #2036). On a test's take
+    /// opened, to the end of the strip's own Settling band (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
+        if self.marks_opened() {
+            return (self.settlings_marked().iter())
+                .find(|s| at >= s.0 && at < s.1)
+                .map(|s| s.1 - at);
+        }
         self.bench
             .session
             .settling_left(at)
@@ -1470,11 +1490,11 @@ impl TimegrapherApp {
         steady::reading_breaks(self.bench.take.take_breaks.clone().unwrap_or_default(), log)
     }
 
-    /// The take's own clock error the readings are corrected by, ppm fast:
+    /// The take's own clock error the figures are corrected by, ppm fast:
     /// none where its clock log measures the clock too loosely to correct
     /// by (core's `ClockFit::corrects`).
     pub(super) fn take_rate_ppm(&self) -> Option<f64> {
-        self.take_rate_clock().map(|f| f.ppm)
+        Self::rate_clock(self.figures_clock().0).map(|f| f.ppm)
     }
 
     /// The take's own clock the readings are corrected on, where it
@@ -1492,6 +1512,19 @@ impl TimegrapherApp {
         clock.as_ref().filter(|f| f.corrects())
     }
 
+    /// The clock the figures are on and where it came from, in core's
+    /// words: just stopped, the take's as its saved take opens, which its
+    /// clock log is read for only then (#3640); else the take's on show.
+    fn figures_clock(&self) -> (&Option<timegrapher_core::clock::ClockFit>, Option<&str>) {
+        match self.stopped_take() {
+            Some(s) => (&s.clock, s.clock_source.as_deref()),
+            None => {
+                let t = &self.bench.take;
+                (&t.take_clock, t.take_clock_source.as_deref())
+            }
+        }
+    }
+
     /// The rate `rate` on the clock kept for the input, for the Rate
     /// figure's hover, while one is kept. Readings on a clock of their
     /// own (a take's, or while listening the clock it would be reopened
@@ -1500,7 +1533,8 @@ impl TimegrapherApp {
     /// before the first poll puts the readings on it (a take opened keeps
     /// no input clock, Walter).
     pub(super) fn true_clock_words(&self, rate: f64) -> Option<String> {
-        if let Some(f) = &self.bench.take.take_clock {
+        let (clock, source) = self.figures_clock();
+        if let Some(f) = clock {
             // What a log measured but doesn't apply, and why, in core's words.
             let note = f.withheld.map(|w| {
                 let note = w.note();
@@ -1517,12 +1551,7 @@ impl TimegrapherApp {
                 ));
             }
             let ppm = timegrapher_core::clock::ppm_words(f.ppm, Some(f.ppm_sd));
-            let from = self
-                .bench
-                .take
-                .take_clock_source
-                .as_deref()
-                .map_or(String::new(), |s| format!(", {s}"));
+            let from = source.map_or(String::new(), |s| format!(", {s}"));
             // The recording's USB lines set the rate over a log kept for its
             // breaks: what the log measured follows.
             let note = note.map_or(String::new(), |n| format!(" {n}."));
@@ -1973,6 +2002,13 @@ impl TimegrapherApp {
                 ui,
                 &format!("Listening to {}", self.bench.recording.source_label),
             );
+        }
+        // Not at once: a quick read says nothing (Hugh 211 on #3535).
+        if let Some(behind) = self.charts_behind() {
+            match Duration::from_millis(500).checked_sub(behind) {
+                Some(left) if !left.is_zero() => ui.ctx().request_repaint_after(left),
+                _ => passing(ui, "Redrawing the charts…"),
+            }
         }
         // Errors are a notice at the right instead.
         if let Some((m, false)) = &self.message {

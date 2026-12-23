@@ -89,6 +89,7 @@ fn made_at(bph: u32, visits: &[Visit], end_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: end_s,
         bph,
@@ -119,6 +120,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
         wind_s: 0.0,
         pauses: Vec::new(),
         hours: Vec::new(),
+        hours_read: None,
         source: Source::Test,
         cycle: Some(cycle::Cycled {
             positions: Vec::new(),
@@ -533,6 +535,117 @@ fn only_one_whole_entry_of_a_cycle_is_read_apart() {
     assert!(split(&top(Some(12.0), None, entry(None))));
     fs::write(dir.join(power_reserve::FILE), "bad").unwrap();
     assert!(cycled_run(&dir, &one).is_err(), "unreadable is said");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A take the stand turned to the cycle's first position after it had
+/// begun has an entry before it, for the position it left: read apart all
+/// the same, that entry in no reading (Norm 263 on #3440, tests 3 to 5).
+#[test]
+fn a_run_begun_after_its_take_is_read_apart() {
+    let dir = std::env::temp_dir().join(format!("tg-cycled-late-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // Dial Up reached at 5.9 s, settled at 25.9 s.
+    let mut late = six(200.0);
+    for v in &mut late {
+        v.from_s += 5.9;
+        v.measure_from_s += 5.9;
+        v.to_s = v.to_s.map(|t| t + 5.9);
+    }
+    let split = |m: &Manifest, visits: &[Visit]| {
+        let kept = run(visits.to_vec(), &made(&[], 200.0));
+        fs::write(dir.join(power_reserve::FILE), kept.to_json()).unwrap();
+        cycled_run(&dir, m).unwrap().is_some()
+    };
+    let with = |change: fn(&mut RecordingEntry, &mut RecordingEntry)| {
+        let mut before = RecordingEntry {
+            position: Some("CR".into()),
+            start_s: Some(0.0),
+            end_s: Some(5.9),
+            ..entry(None)
+        };
+        let mut first = RecordingEntry {
+            start_s: Some(25.9),
+            ..entry(None)
+        };
+        change(&mut before, &mut first);
+        Manifest {
+            recordings: vec![before, first],
+            ..Default::default()
+        }
+    };
+    let app = with(|_, _| {});
+    assert!(split(&app, &late));
+    // The Watches list names the run's positions, not the one left.
+    let results = run(late.clone(), &made(&[], 200.0));
+    let listed = positions_measured(&app, &results).unwrap();
+    assert_eq!(listed, ["DU", "DD", "CD"]);
+    // Turned on, though only one was measured by its end; held in one.
+    let two = run(late[..2].to_vec(), &made(&[], 85.0));
+    assert_eq!(positions_measured(&app, &two).unwrap(), ["DU"]);
+    let held = run(late[..1].to_vec(), &made(&[], 200.0));
+    assert_eq!(positions_measured(&app, &held), None);
+    let [left] = &before_run(&app).collect::<Vec<_>>()[..] else {
+        panic!("one position before the run");
+    };
+    assert_eq!(
+        (left.position, left.start_s, left.end_s),
+        (Position::H12, 0.0, 5.9)
+    );
+    assert_eq!(left.why.to_string(), "before the run began");
+    // Left at once, so it read nothing already.
+    let at_once = with(|b, _| b.start_s = Some(5.9));
+    assert!(split(&at_once, &late));
+    assert_eq!(before_run(&at_once).next().unwrap().start_s, 0.0);
+    // Moved by hand before the stand arrived: two positions before the run.
+    let mut twice = with(|b, _| b.end_s = Some(3.0));
+    let moved = RecordingEntry {
+        position: Some("CU".into()),
+        start_s: Some(5.9),
+        end_s: Some(5.9),
+        ..entry(None)
+    };
+    twice.recordings.insert(1, moved);
+    assert!(split(&twice, &late));
+    let left: Vec<_> = (before_run(&twice))
+        .map(|l| (l.position, l.start_s, l.end_s))
+        .collect();
+    assert_eq!(left, [(Position::H12, 0.0, 3.0), (Position::H3, 3.0, 5.9)]);
+    // The first visit held in its Settle, left out for a slip, or stopped
+    // in its Settle.
+    for change in [
+        (|v| v[0].held = vec![(10.0, 40.0)]) as fn(&mut Vec<Visit>),
+        |v| v[0].left_out = Some(power_reserve::LeftOut::Moved),
+        |v| v.truncate(1),
+    ] {
+        let mut visits = late.clone();
+        change(&mut visits);
+        assert!(split(&app, &visits), "{visits:?}");
+    }
+    assert!(split(&with(|_, e| e.start_s = Some(15.0)), &late));
+    // The file's times a few hundredths off the visits'.
+    let rounded = with(|b, e| {
+        b.end_s = Some(5.95);
+        e.start_s = Some(25.96);
+    });
+    assert!(split(&rounded, &late));
+    assert!(split(&with(|_, e| e.start_s = Some(5.84)), &late));
+    // Any other times are read as they are written.
+    for m in [
+        with(|_, e| e.start_s = Some(26.2)),
+        with(|_, e| e.start_s = Some(5.7)),
+        with(|_, e| e.start_s = None),
+        with(|_, e| e.end_s = Some(90.0)),
+        with(|_, e| e.measure_s = Some(60.0)),
+        with(|_, e| e.position = Some("DD".into())),
+        with(|b, _| b.end_s = Some(6.1)),
+        with(|b, _| b.end_s = None),
+        with(|b, _| b.settle_s = Some(2.0)),
+        with(|b, _| b.file = "part.flac".into()),
+    ] {
+        assert!(!split(&m, &late), "{:?}", m.recordings);
+    }
     fs::remove_dir_all(&dir).unwrap();
 }
 

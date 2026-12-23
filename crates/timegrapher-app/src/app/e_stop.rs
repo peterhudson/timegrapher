@@ -29,9 +29,10 @@ use super::stand_turn::{HeldAt, TestStand};
 use super::*;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 use timegrapher_core::plan;
 use timegrapher_core::stand::pairing::{self, StandId};
+use timegrapher_core::stand::turn::Turner;
 pub(super) use timegrapher_core::stand::window::QUIT_WAIT;
 
 /// The held station's Current Position card, under its name, and the
@@ -126,6 +127,70 @@ pub(crate) fn catch_esc(raw: &mut egui::RawInput) -> bool {
     pressed
 }
 
+/// Esc in `raw` lets go of what the mouse and the keys hold, so nothing
+/// pressed before it acts after it: a button held down isn't clicked as it
+/// comes up, and a held key's repeats, `let_go`, are dropped until the key
+/// comes up (#3649).
+fn let_go_at_esc(
+    let_go: &mut std::collections::HashSet<egui::Key>,
+    ctx: &egui::Context,
+    raw: &mut egui::RawInput,
+) {
+    use egui::{Event, PointerButton as Button};
+    // Far outside the window.
+    let away = egui::pos2(-1e5, -1e5);
+    let (mut down, mut keys, mut at) = ctx.input(|i| {
+        let mut down = vec![Button::Primary, Button::Secondary, Button::Middle];
+        down.retain(|b| i.pointer.button_down(*b));
+        (down, i.keys_down.clone(), i.pointer.latest_pos())
+    });
+    for e in std::mem::take(&mut raw.events) {
+        match &e {
+            Event::Key { pressed: true, .. } if is_esc(&e) => {
+                let_go.extend(keys.drain());
+                for button in down.drain(..) {
+                    // Moved far away first, its release is no click.
+                    raw.events.push(Event::PointerMoved(away));
+                    raw.events.push(Event::PointerButton {
+                        pos: at.unwrap_or(away),
+                        button,
+                        pressed: false,
+                        modifiers: raw.modifiers,
+                    });
+                }
+            }
+            // Let go where this window can't hear it; egui forgets its keys
+            // too.
+            Event::WindowFocused(false) => {
+                keys.clear();
+                let_go.clear();
+            }
+            Event::Key { key, pressed, .. } => {
+                match pressed {
+                    true if let_go.contains(key) => continue,
+                    true => keys.insert(*key),
+                    false => keys.remove(key) | let_go.remove(key),
+                };
+            }
+            Event::PointerMoved(pos) => at = Some(*pos),
+            Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                ..
+            } => {
+                at = Some(*pos);
+                down.retain(|b| b != button);
+                if *pressed {
+                    down.push(*button);
+                }
+            }
+            _ => {}
+        }
+        raw.events.push(e);
+    }
+}
+
 /// An E-STOP holding stands, until each is given the All Clear.
 pub(crate) struct EStop {
     /// When it stopped, local time ("14:32").
@@ -139,6 +204,9 @@ pub(crate) struct EStop {
     /// Set Up was open last frame: as it closes, each stand not known is
     /// read back again (Walter 253 on #3289).
     set_up_open: bool,
+    /// The sheet was open last frame: as it opens, too, so a stand turned
+    /// by hand meanwhile is read where it is (Walter 299 on #3687).
+    was_open: bool,
     /// When the ports were last listed for a stand that couldn't be read
     /// (#3444): every [`pairing::LIST_EVERY_S`].
     listed: Option<Instant>,
@@ -268,6 +336,27 @@ fn read_back(
     rx
 }
 
+/// Open each of `stands` once more, on a thread of its own, which takes its
+/// torque off: one unplugged part way through a turn goes on with nothing
+/// here driving it (#3655). One not plugged in, or held open by its own
+/// thread, is refused.
+fn let_go(stands: impl Iterator<Item = StandId>) -> Option<Weak<AtomicBool>> {
+    let stands: Vec<StandId> = stands.collect();
+    if stands.is_empty() {
+        return None;
+    }
+    let ends = Arc::new(AtomicBool::new(true));
+    let ending = Arc::downgrade(&ends);
+    let _ = std::thread::Builder::new()
+        .name("stands let go".into())
+        .spawn(move || {
+            for id in stands {
+                drop(Turner::open(&id, Arc::clone(&ends), Default::default()));
+            }
+        });
+    Some(ending)
+}
+
 /// Now, local time, as the sheet says when it stopped.
 fn local_now() -> String {
     chrono::Local::now().format("%H:%M").to_string()
@@ -279,6 +368,11 @@ pub(super) fn open_id() -> egui::Id {
 }
 
 impl TimegrapherApp {
+    /// Esc in `raw` lets go of what is held down ([`let_go_at_esc`]).
+    pub(super) fn let_go_at_esc(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let_go_at_esc(&mut self.esc_let_go, ctx, raw);
+    }
+
     /// Take Esc out of `raw` before egui reads it, noting it pressed.
     pub(super) fn catch_esc(&mut self, raw: &mut egui::RawInput) {
         self.esc_pressed |= catch_esc(raw);
@@ -403,6 +497,7 @@ impl TimegrapherApp {
             rows: Vec::new(),
             open: false,
             set_up_open: false,
+            was_open: false,
             listed: None,
         });
         // Read afresh: nothing read before this press says where a stand
@@ -417,6 +512,11 @@ impl TimegrapherApp {
             }
         }
         e.rows.sort_by_key(|r| r.station);
+        // The read-backs, which let each stand go, wait for Set Up to
+        // close, and its own port may have been unplugged under it.
+        if self.stands.setup.is_some() {
+            let_go((self.stations.iter()).filter_map(|s| s.stand.clone()));
+        }
         self.e_stop_follow();
     }
 
@@ -507,6 +607,9 @@ impl TimegrapherApp {
         self.stands.backs.clear();
         let mut ending = std::mem::take(&mut self.stands.set_ups);
         ending.extend(self.stands.find.stop_to_quit());
+        ending.extend(let_go(
+            (self.stations.iter()).filter_map(|s| s.stand.clone()),
+        ));
         ending
     }
 
@@ -679,6 +782,7 @@ impl TimegrapherApp {
             return;
         };
         let closed = std::mem::replace(&mut e.set_up_open, set_up) && !set_up;
+        let opened = !std::mem::replace(&mut e.was_open, e.open) && e.open;
         // Which stands are plugged in, now and then: one plugged in again
         // is read again, and one that isn't can be let go (#3444).
         let every = Duration::from_secs_f64(pairing::LIST_EVERY_S);
@@ -707,12 +811,16 @@ impl TimegrapherApp {
                 Some(at) => matches!(at, Some(Err(_))),
                 None => matches!(r.read, Some(Read::Done(Err(_)))),
             };
-            // Set Up closed: a stand not known is read back again
-            // (Walter 253 on #3289).
-            let mut again = closed && failed;
+            // Set Up closed, or the sheet opened: a stand not known is read
+            // back again (Walter 253 on #3289).
+            let mut again = (closed || opened && !busy) && failed;
             if let (true, true, Some(id)) = (list || r.unplugged.is_none(), failed, &id) {
                 let was = r.unplugged.replace(!plugged_in(id));
                 again |= was == Some(true) && r.unplugged == Some(false);
+                // Plugged in, it may not have heard: let go again.
+                if !again && r.unplugged == Some(false) {
+                    let_go([id.clone()].into_iter());
+                }
             }
             if again {
                 (r.read, r.tick, r.unplugged) = (None, true, None);
@@ -927,6 +1035,9 @@ impl TimegrapherApp {
             return;
         };
         e.open |= pressed == Some(true);
+        // With nobody at the window too, a stand plugged in again is let go
+        // (Walter 299 on #3687).
+        ctx.request_repaint_after(Duration::from_secs_f64(pairing::LIST_EVERY_S));
         if !e.open {
             return;
         }
@@ -1017,6 +1128,7 @@ pub(crate) fn esc_frame(
     mut raw: egui::RawInput,
     mut draw: impl FnMut(&mut TimegrapherApp, &egui::Context),
 ) -> egui::FullOutput {
+    app.let_go_at_esc(ctx, &mut raw);
     app.catch_esc(&mut raw);
     let esc = app.e_stop_if_pressed();
     let out = ctx.run(raw, |ctx| draw(app, ctx));

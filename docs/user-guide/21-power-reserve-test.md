@@ -119,7 +119,7 @@ own.
 | 9 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step for its figure. |
 | 10 | The amplitude | The amplitude against the same hours. |
 | 11 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |
-| 12 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. |
+| 12 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. In a run a stand turns through several positions, each hour is the mean of the positions, read over whole rounds; an hour with no whole round shows dashes and a Read of 0%. |
 
 **BE Angle** is the hour's beat error as an angle of the balance's
 swing: amplitude × π × beat rate / 7200 × beat error. The beat error in
@@ -220,8 +220,9 @@ movements built for it.
   it ran down, not why.
 - **The calibre's rated reserve.** Compare with the maker's figure; the
   app gives what this watch did.
-- **Other positions.** A test runs in one position. A Positions Test
-  (chapter 20) compares positions.
+- **Other positions**, from a run with Current Position Only. A Cycle on
+  a motorised stand visits several, and a Positions Test (chapter 20)
+  compares them.
 - **A wind it didn't see.** A run from a long take starts wherever the
   take started, not at full wind.
 

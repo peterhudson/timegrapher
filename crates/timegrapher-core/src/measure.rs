@@ -346,9 +346,17 @@ pub enum Wait {
     /// A stopped take or an opened recording with no beat in the stretch
     /// read: a fact, not a wait (Hugh on #2036).
     NoBeatsHeard,
+    /// The beats at the moment shown were heard at `heard`, another beat
+    /// rate than the `read_at` the take is read at, another watch's
+    /// ([`Caveat::OtherRateHeard`], #3450).
+    OtherRate { heard: u32, read_at: u32 },
     /// The moment the cards show is masked: nothing in a masked stretch
     /// is read, as the Tick Tock Profile says it (#3300).
     Masked,
+    /// The moment the cards show is one a guided test's take, opened, marks
+    /// as not the test's: the strip's own words for it, "Not Used for
+    /// Positions Test" or "Before Test". A fact, not a settle (#3392).
+    NotUsed { mark: &'static str },
     /// The moment the cards show was heard before the station's stand had
     /// turned the watch to a position (Hugh 211 on #3449).
     PositionNotKnown,
@@ -393,10 +401,14 @@ pub const WAITING_FOR_MORE_BEATS: &str = "Waiting for More Beats";
 /// A wait's shorter words, where its title is too wide for the figure's
 /// place at its own size: "More Beats" for [`WAITING_FOR_MORE_BEATS`]
 /// (Hugh on #2036), "Under 10 s" for [`Wait::ShortHeard`] (Hugh on
-/// #2066). None for a title with no shorter form.
+/// #2066), "Not Used" for a test's time not used ([`Wait::NotUsed`]). None
+/// for a title with no shorter form.
 pub fn wait_short_title(title: &str) -> Option<String> {
     if title == WAITING_FOR_MORE_BEATS {
         return Some("More Beats".into());
+    }
+    if title.starts_with("Not Used for ") {
+        return Some("Not Used".into());
     }
     let under = format!("Under {SHORT_SPAN_S:.0} s");
     (title == format!("{under} Heard")).then_some(under)
@@ -422,7 +434,9 @@ impl Wait {
             Wait::Analysing => "Analysing".into(),
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
+            Wait::OtherRate { heard, .. } => format!("{heard} bph Heard"),
             Wait::Masked => "Masked".into(),
+            Wait::NotUsed { mark } => mark.into(),
             Wait::PositionNotKnown => "Position Not Known".into(),
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
@@ -464,9 +478,17 @@ impl Wait {
             Wait::NoBeatsHeard => {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
+            Wait::OtherRate { heard, read_at } => format!(
+                "The figures are read at {read_at} bph, and the beats here were heard at \
+                 {heard} bph. To read them, set the beat rate to {heard} in the \
+                 opened take."
+            ),
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
-            Wait::PositionNotKnown => "Figures start once the stand has turned the watch to a \
-                                       position. Pick one on the Current Position card."
+            Wait::NotUsed { .. } => {
+                "The test didn't use this stretch: nothing in it is read.".into()
+            }
+            Wait::PositionNotKnown => "Figures start once the watch's position is known. Pick \
+                                       one on the Current Position card."
                 .into(),
             Wait::TickAndTock => "Beat error needs the Tick and the Tock told apart: reading \
                                   starts once they are."
@@ -521,15 +543,18 @@ pub fn no_watch_text(
 /// watch carries where its beats skip places, [`crate::set_rate::judged`],
 /// and a take read alone wherever its sound read at that rate hears a
 /// watch, [`crate::take::measure_opened`]), that rate (Hugh 120 on #2904): "Heard at
-/// 21600 bph, not at the beat rate set"; otherwise [`no_watch_text`] for
+/// 21600 bph, not at the beat rate set"; where its beats were heard at
+/// another rate than its take's ([`Caveat::OtherRateHeard`]), that one;
+/// otherwise [`no_watch_text`] for
 /// its reason ([`NoWatchReason::Scatter`] where it gives none).
 pub fn no_watch_said(caveats: &[Caveat], jitter_us: Option<f64>, bph_set: Option<u32>) -> String {
     let heard = caveats.iter().find_map(|c| match c {
-        Caveat::SetRateDisagrees { heard } => Some(*heard),
+        Caveat::SetRateDisagrees { heard } => Some((*heard, "the beat rate set")),
+        Caveat::OtherRateHeard { heard, .. } => Some((*heard, "the take's beat rate")),
         _ => None,
     });
     match heard {
-        Some(heard) => format!("Heard at {heard} bph, not at the beat rate set"),
+        Some((heard, at)) => format!("Heard at {heard} bph, not at {at}"),
         None => no_watch_text(
             no_watch_reason_in(caveats).unwrap_or_default(),
             jitter_us,
@@ -892,6 +917,18 @@ pub fn say_out_of_range(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
     }
 }
 
+/// The long words of [`Caveat::OtherRateHeard`]: where the beats at
+/// `heard` begin and end, and how to read them.
+fn other_rate_text(heard: u32, (from_s, to_s): (f64, f64)) -> String {
+    format!(
+        "From {} to {} beats were heard at {heard} bph, not at the beat rate the take \
+         is read at, so they are left out of the readings. To read them, set the \
+         beat rate to {heard} in the opened take.",
+        crate::figure_text::duration_text(from_s),
+        crate::figure_text::duration_text(to_s)
+    )
+}
+
 /// [`Caveat::OffStandardRate`] as a sentence: that no rate in s/d is
 /// given because the lock was judged off every standard rate, then this
 /// reading's beat rate heard and how far it is from the standard rate on
@@ -990,7 +1027,10 @@ pub enum Caveat {
     /// than the one its take is read at (Norm on #2448): a test reads one
     /// watch at one rate, so the stretch gives no readings
     /// ([`crate::session::Measurement::heard_at_another_rate`]).
-    OtherRateHeard { heard: u32 },
+    /// From `from_s` to `to_s`, seconds into the recording: another
+    /// watch's part of a take, left out of its readings as a mask is
+    /// ([`crate::other_rate`], Norm on #3450).
+    OtherRateHeard { heard: u32, from_s: f64, to_s: f64 },
     /// On Auto, the rate read against the standard rate guessed is
     /// further than [`crate::beats::STANDARD_REACH_S_PER_DAY`] from it:
     /// no rate in s/d is given, and this gives the beat rate heard and
@@ -1116,7 +1156,7 @@ pub enum Caveat {
     /// The template built from the first 47 s read both sides in fewer
     /// amplitude windows than the one a short window gave, as live locks
     /// on with, so that one was kept: by live
-    /// ([`crate::live::LiveAnalyzer::kept_lock_template`], #1500) and by a
+    /// (#1500) and by a
     /// file's reading ([`crate::stream::BeatLog::lock_template_kept`],
     /// #1503) alike.
     LockTemplateKept,
@@ -1287,7 +1327,7 @@ impl Caveat {
             }
             Caveat::AmplitudeOutOfRange(_) => out_of_range_short(lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
-            Caveat::OtherRateHeard { heard } => format!("{heard} bph heard"),
+            Caveat::OtherRateHeard { heard, .. } => format!("{heard} bph heard"),
             Caveat::OffStandardRate(_) => "not a standard rate".to_string(),
             Caveat::ShortSpan { span_s } => format!("{span_s:.0} s of beats"),
             Caveat::Clipped { fraction } => format!("{:.0}% clipped", fraction * 100.0),
@@ -1349,7 +1389,7 @@ impl Caveat {
             Caveat::DropNotApart { sides, windows } => side_caveats::not_apart_text(*sides, *windows),
             Caveat::AmplitudeOutOfRange(c) => out_of_range_text(*c, lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("The beat rate set differs from the {heard} bph heard."),
-            Caveat::OtherRateHeard { heard } => format!("The beats here were heard at {heard} bph, not at the beat rate the take is read at, so no readings are given."),
+            Caveat::OtherRateHeard { heard, from_s, to_s } => other_rate_text(*heard, (*from_s, *to_s)),
             Caveat::OffStandardRate(o) => off_standard_text(o),
             Caveat::ShortSpan { span_s } => format!(
                 "The beats span {span_s:.0} s, under the {SHORT_SPAN_S:.0} s needed to judge \
@@ -2087,8 +2127,8 @@ mod tests {
             says(Wait::PositionNotKnown),
             pair(
                 "Position Not Known",
-                "Figures start once the stand has turned the watch to a position. Pick one on \
-                 the Current Position card."
+                "Figures start once the watch's position is known. Pick one on the Current \
+                 Position card."
             )
         );
         assert_eq!(
@@ -2098,6 +2138,22 @@ mod tests {
                 "The figures need sound: nothing is being listened to."
             )
         );
+    }
+
+    /// A test's time not used says the strip's words for it, short where
+    /// they don't fit (#3392).
+    #[test]
+    fn a_tests_time_not_used_says_so() {
+        use super::Wait;
+        let mark = "Not Used for Positions Test";
+        let w = Wait::NotUsed { mark };
+        assert_eq!(w.title(), mark);
+        assert_eq!(
+            w.text(),
+            "The test didn't use this stretch: nothing in it is read."
+        );
+        assert_eq!(wait_short_title(mark).as_deref(), Some("Not Used"));
+        assert_eq!(wait_short_title("Before Test"), None);
     }
 
     #[test]

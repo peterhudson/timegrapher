@@ -1,7 +1,8 @@
 //! A take the stand turned through positions while it was read (a cycled
 //! Power Reserve run, a plan's Cycle step), read a position at a time: its
-//! session file has one entry, naming the first position, and the turns
-//! are the visits in its `power-reserve.json` (#3440, ruled by Norm 263).
+//! session file names the first position, after the one the stand turned
+//! the watch from if any, and the turns are the visits in its
+//! `power-reserve.json` (#3440, ruled by Norm 263).
 
 use super::*;
 use crate::power_reserve::{self, cycle, Results, Visit};
@@ -86,28 +87,109 @@ pub struct CycledRead {
 }
 
 /// The run of the take in `base` whose positions `session` reads apart:
-/// where its session file `m` has one entry that reads the whole take, and
-/// its `power-reserve.json` keeps the visits of a cycle. Several entries,
-/// or one with times of its own or the session file's ([`entry_times`]),
-/// are read as they are written. The app writes that one entry with
-/// `settle_s = 0`, which skips nothing.
+/// where its session file `m` is as the app writes such a take's
+/// ([`run_entry`]), and its `power-reserve.json` keeps the visits of a
+/// cycle. Entries with any other times are read as they are written.
 pub fn cycled_run(base: &Path, m: &Manifest) -> Result<Option<Results>, String> {
-    let [e] = &m.recordings[..] else {
-        return Ok(None);
-    };
-    let (settle_s, measure_s) = entry_times(e, m);
-    let whole = names_whole_folder(&e.file)
-        && (e.start_s, e.end_s, measure_s) == (None, None, None)
-        && settle_s.is_none_or(|s| s == 0.0);
-    if !whole {
+    if last_to_the_end(m).is_none() {
         return Ok(None);
     }
     let run = power_reserve::read_in(base)?;
-    Ok(run.filter(|r| r.cycle.as_ref().is_some_and(|c| !c.visits.is_empty())))
+    Ok(run.filter(|r| run_entry(m, r).is_some()))
 }
 
-/// The one entry `e` of the take `m` in `base`, a cycled `run`
-/// ([`cycled_run`]), opened once as [`measure_entry`] opens it and read a
+/// How far an entry's times may lie from the visits' and still be theirs,
+/// seconds: the session file rounds its own (Norm 263 on #3440).
+const SAME_TIME_S: f64 = 0.1;
+
+/// The entry of `m` the cycled `run` is read as, its last, where `m` is as
+/// the app writes it: one entry that reads the whole take, or, where the
+/// stand turned the watch to the first position after the take began, the
+/// position it left (or several, moved by hand while the stand turned),
+/// then the first visit's from its Settle on. The first visit is the one,
+/// left out or not, as the app names its position when the stand arrives.
+fn run_entry<'a>(m: &'a Manifest, run: &Results) -> Option<&'a RecordingEntry> {
+    let first = visits_of(run)?.first()?;
+    let (e, before) = last_to_the_end(m)?;
+    let Some(start_s) = e.start_s else {
+        return Some(e);
+    };
+    let position = e.position.as_deref().and_then(Position::parse)?;
+    let ended = |b: &RecordingEntry| b.end_s.is_some_and(|t| t <= first.from_s + SAME_TIME_S);
+    (Position::parse(&first.position) == Some(position)
+        && start_s >= first.from_s - SAME_TIME_S
+        && start_s <= first.measure_from_s + SAME_TIME_S
+        && before.iter().all(ended))
+    .then_some(e)
+}
+
+/// The last entry of `m` and those before it, where it could be a cycled
+/// run's: every entry names the whole folder and is given no measuring
+/// time and no Settle ([`entry_times`]; the app writes `settle_s = 0`,
+/// which skips nothing), and the last reads to the end, from the start
+/// where it is the only one.
+fn last_to_the_end(m: &Manifest) -> Option<(&RecordingEntry, &[RecordingEntry])> {
+    let plain = |e: &RecordingEntry| {
+        let (settle_s, measure_s) = entry_times(e, m);
+        names_whole_folder(&e.file) && measure_s.is_none() && settle_s.is_none_or(|s| s == 0.0)
+    };
+    let (e, before) = m.recordings.split_last()?;
+    (m.recordings.iter().all(plain)
+        && e.end_s.is_none()
+        && e.start_s.is_none() == before.is_empty())
+    .then_some((e, before))
+}
+
+/// The entries of `m` before the run's own: the positions the watch
+/// was in while the stand hadn't yet turned it to the first. They are not
+/// the run's, so none is read (Norm 263 on #3440).
+/// Each is given from where the one before it ended, the first from the
+/// take's start, and not from its own `start_s`: the app saves that as the
+/// end of its Settle, or as its end where nothing of it was settled.
+fn before_run(m: &Manifest) -> impl Iterator<Item = CycledLeft> + '_ {
+    let before = m.recordings.split_last().map_or(&[][..], |(_, b)| b);
+    let ends = |e: &RecordingEntry| e.end_s.unwrap_or(0.0);
+    before.iter().enumerate().filter_map(move |(i, e)| {
+        Some(CycledLeft {
+            position: Position::parse(e.position.as_deref()?)?,
+            start_s: i.checked_sub(1).map_or(0.0, |j| ends(&before[j])),
+            end_s: ends(e),
+            why: NoReading::BeforeRun,
+        })
+    })
+}
+
+/// The visits of a cycled `run`, `None` for a run in one position.
+fn visits_of(run: &Results) -> Option<&[Visit]> {
+    let visits = &run.cycle.as_ref()?.visits[..];
+    (!visits.is_empty()).then_some(visits)
+}
+
+/// The positions with anything measured of the take whose session file is
+/// `m` and whose Power Reserve results are `run`, in the order first
+/// visited, where its positions are read apart ([`cycled_run`]) and the
+/// stand turned it to more than one; `None` for any other take, such as
+/// a run held in one position (#3525), which keeps its one reading. A position that only ever got its Settle is not
+/// one of the take's (#1980). From the visits alone, up to the last beat:
+/// the sound isn't read (Norm 263 on #3593).
+pub(crate) fn positions_measured(m: &Manifest, run: &Results) -> Option<Vec<String>> {
+    run_entry(m, run)?;
+    let visits = visits_of(run)?;
+    if visits.iter().all(|v| v.position == visits[0].position) {
+        return None;
+    }
+    let mut over: Vec<String> = Vec::new();
+    for v in visits {
+        let measured = !cycle::measured(std::slice::from_ref(v), run.last_beat_s).is_empty();
+        if measured && !over.contains(&v.position) {
+            over.push(v.position.clone());
+        }
+    }
+    Some(over)
+}
+
+/// The take `m` in `base`, a cycled `run` ([`cycled_run`]) whose own entry,
+/// the last, is `e`, opened once as [`measure_entry`] opens it and read a
 /// position at a time ([`read_cycled`]). `usb` and `correction` are as
 /// [`measure_entry`] takes them.
 pub fn measure_cycled(
@@ -119,11 +201,20 @@ pub fn measure_cycled(
     usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
 ) -> Result<CycledRead, String> {
+    // Every entry's masks: the visits lie over the whole take.
+    let e = &RecordingEntry {
+        masked: (m.recordings.iter())
+            .flat_map(|e| e.masked.iter().copied())
+            .collect(),
+        ..e.clone()
+    };
     let opened = open_entry(base, m, e, s, usb, correction, |_, _| {})?;
-    Ok(read_cycled(opened, e, run, s))
+    let mut read = read_cycled(opened, e, run, s);
+    read.left_out.splice(0..0, before_run(m));
+    Ok(read)
 }
 
-/// The cycled `run` of `opened`, its take's one entry `e`, read a position
+/// The cycled `run` of `opened`, its take's entry `e`, read a position
 /// at a time: each over all its visits' measured stretches together
 /// ([`cycle::measured_in`]), by the call the app's This Take table reads
 /// it with ([`session::position_rows`]), and with the doubts and the clock
@@ -215,7 +306,10 @@ fn left(position: Position, measured_s: f64, own: &[&Visit], end_s: f64) -> Opti
         why: if let Some(why) = last.left_out {
             NoReading::Slipped(why)
         } else if measured_s > 0.0 {
-            NoReading::Short { measured_s }
+            NoReading::Short {
+                measured_s,
+                length_s: last.to_s.unwrap_or(end_s).min(end_s) - last.from_s,
+            }
         } else {
             NoReading::Nothing
         },

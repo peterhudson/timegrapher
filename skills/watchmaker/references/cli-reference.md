@@ -297,7 +297,7 @@ JSON body:
 | `bph` | Beat rate used; null where `watch_heard` is false and no rate was set (`analyze/3`) |
 | `beats_found` | Ticks found; compare with `duration_s × bph / 3600`. 0 where `watch_heard` is false (`analyze/3`): no beats of a watch were found, so `beats_found_fraction` is 0 and `beats_missing` is set |
 | `watch_heard` | False when no regular beat is found; show none of the other numbers. With the `no_watch` reason `scatter` or `no_beat_sound`, the beats are no steadier than noise (an empty stand, a stopped watch): say no watch was heard. With `too_short`, the beats were regular but no run lasted 10 s: say so, and ask for a longer recording. With `skips_places`, the watch beats at another rate than the one read at: check the beat rate set; where `set_rate_disagrees` is there too, its `heard` is the rate to read at |
-| `caveats[]` | What limits how far the readings can be trusted, each with a `code`: `no_watch` (`reason`: `scatter`, `no_beat_sound`, or `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs, or `skips_places`, the beats were regular but fall on only some places of the beat rate's grid, as a watch beating at another rate does), `set_rate_disagrees` (`heard`), `other_rate_heard` (`heard`: a stretch, such as a `session` position, heard at another beat rate than its take's; no readings), `short_span` (`span_s`), `clipped` (`fraction`), `beats_missing` (`fraction`), `lift_unknown`, `coaxial_estimate`, `coaxial_beat_error` (`why`, when there is no beat error), `faint_sides_withheld` (`sides`, `windows`: sides whose unlock was too faint to read, left out of the amplitude and beat error), `amplitude_out_of_range` (`sides`, `windows`, `two_sided`, `windows_in_span`: no amplitude, because too few windows read both sides inside 100° × lift / 70 to 380° at the lift angle used), `drop_not_apart` (`sides`, `windows`: sides left out of the amplitude because their drop was not distinct from the sound before it), `clock_unknown`, `breaks` (`count`), `sides_by_count` (`count`), `beat_error_as_size`; a `session` reading's measurement can also carry `masked` (`seconds`) and `clock_sources_disagree` (`usb_ppm`, `log_ppm`, `log_ppm_sd`), which `long` and `series` carry too. Empty when nothing does; what each means and what to do is in [findings.md](findings.md#what-limits-the-readings-caveats) |
+| `caveats[]` | What limits how far the readings can be trusted, each with a `code`: `no_watch` (`reason`: `scatter`, `no_beat_sound`, or `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs, or `skips_places`, the beats were regular but fall on only some places of the beat rate's grid, as a watch beating at another rate does), `set_rate_disagrees` (`heard`), `other_rate_heard` (`heard`, `from_s`, `to_s`: a stretch heard at another beat rate than its take's, left out of the readings; a `session` position that is all such a stretch has none), `short_span` (`span_s`), `clipped` (`fraction`), `beats_missing` (`fraction`), `lift_unknown`, `coaxial_estimate`, `coaxial_beat_error` (`why`, when there is no beat error), `faint_sides_withheld` (`sides`, `windows`: sides whose unlock was too faint to read, left out of the amplitude and beat error), `amplitude_out_of_range` (`sides`, `windows`, `two_sided`, `windows_in_span`: no amplitude, because too few windows read both sides inside 100° × lift / 70 to 380° at the lift angle used), `drop_not_apart` (`sides`, `windows`: sides left out of the amplitude because their drop was not distinct from the sound before it), `clock_unknown`, `breaks` (`count`), `sides_by_count` (`count`), `beat_error_as_size`; a `session` reading's measurement can also carry `masked` (`seconds`) and `clock_sources_disagree` (`usb_ppm`, `log_ppm`, `log_ppm_sd`), which `long` and `series` carry too. Empty when nothing does; what each means and what to do is in [findings.md](findings.md#what-limits-the-readings-caveats) |
 | `beats_found_fraction`, `timing_scatter_fraction` | Beats found over the beats the length holds; the median timing scatter as a share of the beat (0.02 or more: no regular beat) |
 | `confidence` | `rate`, `amplitude`, `beat_error`, each `se`: one standard error in the reading's unit. Null when no regular beat is found, and each also null until the recording holds 30 of its values: about 300 s of beats for the rate (every other 10 s window), so a recording of a minute or two has no rate ±, and about 60 s for the amplitude and beat error (2 s windows) |
 | `shape` | The Tick (`even`) and the Tock (`odd`), each `windows_measured`, `share_with_sound_1`, `share_with_sound_2`, `i12_ms`, `i13_ms`, `ratio13`, `tail_ratio`; and `beat_error_first_quarter_ms`, `beat_error_last_quarter_ms`, `beat_error_quarter_windows`. Read with [tick-shape.md](tick-shape.md#rules-for-possible-faults). Null when no regular beat is found |
@@ -307,7 +307,7 @@ JSON body:
 | `beat_error_source` | `unlock`, `drop` or null: which figure is the beat error to quote (report its absolute value), with the caveat `beat_error_from_drop` (and its `why`) when the drop; null, no beat error was read. See SKILL.md item 4 |
 | `overall.beat_error_ms` | Signed beat error from the fit, measured from the drop (positive: even beats late); differs from the unlock figure when Tick and Tock take different times from unlock to drop. Across a break (in a `session` reading, also across a masked stretch) where the sign turns over, both beat errors are given as positive sizes, and the caveat `beat_error_as_size` says so: name no side from the sign then. The beat error to quote when `beat_error_source` is `drop` |
 | `overall.period_s` | Beat period, from the same fit or time gained as the rate |
-| `overall.jitter_us`, `jitter_us` | Scatter of single beats, microseconds (overall, and the median within 10 s windows) |
+| `overall.jitter_us`, `jitter_us` | Scatter of single beats, microseconds: the median within 10 s windows, the same figure in both |
 | `overall.beats_used` | Beats in the fit |
 | `rate_p05`, `rate_p95` | 5th and 95th percentile of the rate in 10 s windows: how much the trace wanders. On the sound card's clock, like `rate_card_s_per_day`; correct them with the `clock` block's `ppm`, as `rate_s_per_day` is corrected, before setting them beside it |
 | `amplitude_deg` | Median amplitude, degrees |
@@ -419,13 +419,16 @@ timegrapher long FILES... [--clock LOG] [--device NAME] [--card-ppm PPM]
 
 `FILES` are read as one continuous recording in the order given; a folder
 stands for its WAV and FLAC files in name order. `--clock` is the
-sound-card calibration log. Without one, `--card-ppm` corrects for a
+sound-card calibration log. The recording's USB lines come before all of
+these and set the rate where it has them. Without them, a log corrects
+where it has 10 entries or more and measures the card to 20 ppm. Without a
+log that can, `--card-ppm` corrects for a
 card that many ppm fast (negative if slow); else `--device` uses the
 clock error stored for that input, named by its name or its id from
 `clock list`, and is an error when none is stored or when several stored
 inputs share that name;
-else the error stored for the input the recording names, else the
-recording's USB lines; with none of these the rates are on the sound
+else the session file's `card_ppm_fast`, else the error stored for the
+input the recording names; the log then gives the pauses only. With none of these the rates are on the sound
 card's clock, uncorrected. `--wheel` names another wheel by its period
 (repeatable); `--calibre` names periodic changes after that movement's
 wheels. With no calibre, no wheel is named but `--escape-teeth`'s and
@@ -448,7 +451,7 @@ JSON body:
 | `sample_rate`, `bph`, `lift_deg` | The recording and settings; `bph` is null where no regular beat is heard and no rate was set (`long/2`) |
 | `beats_found`, `clean_fraction` | Beats, and the fraction matched well; both 0 where no regular beat is heard, or while the verdict still waits (under 10 s of beats), and `beats.csv` then has no rows (`long/2`) |
 | `clock` | Null, or `{ points, rejected, span_s, ppm, rate_error_s_per_day, residual_ms, tracks_drift }`. `ppm` positive: sound card fast. `rate_error_s_per_day` is what the card adds to an uncorrected rate: negative for a fast card, whose rates read slow |
-| `overall` | As for `analyze` (rate corrected when `clock` is given), except that `rate_s_per_day` and `period_s` are the time gained over the time heard at every length, from the phase at each stretch's ends (#2093); `analyze` and `session` read it so from 35 min heard (#3490) |
+| `overall` | As for `analyze` (rate corrected when `clock` is given), except that `rate_s_per_day` and `period_s` are the time gained over the time heard at every length, from the phase at each stretch's ends (#2093); `analyze` and `session` read it so from 35 min heard (#3490). `jitter_us` is the median within its slices, about 1/400 of the run each (10 s to 10 min), so on a long run it takes in some of the rate's drift (#3643) |
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |
 | `amplitude_deg`, `amplitude_p05`, `amplitude_p95` | Median and spread |
 | `caveats[]` | `sides_by_count` (`count`) and `beat_error_as_size` (the take's beat errors and the slices' are sizes, positive, not signed) as for `analyze`, and `clock_sources_disagree` as for a `session` reading; empty when none. The printed summary's `Sides` and `Conditions` lines say the same |
@@ -480,9 +483,10 @@ no calibre, only `--escape-teeth`'s and `--wheel`'s, as for `long`); a
 name not in the table is an error that points to `timegrapher calibres
 --search`, as it is for `analyze` and `record`. The lift angle is
 `--lift`, else the calibre's when `--calibre` is given, else 52°.
-`FILES` are read as for `long`. The clock is `--clock`, else the error
-stored for the input the recording names, else the recording's USB
-lines, else none (`series` has no `--card-ppm` or `--device`). The beat
+`FILES` are read as for `long`. The clock is the recording's USB
+lines, else `--clock` where it can correct (10 entries or more, to 20 ppm),
+else the session file's `card_ppm_fast`, else the error stored for the
+input the recording names, else none (`series` has no `--card-ppm` or `--device`). The beat
 error series is the unlock's; where the drop fit's sign turns over
 across a break, its readings, and so its median and the tests on them,
 are sizes, given as positive. `caveats[]` holds `sides_by_count`
@@ -538,7 +542,10 @@ own files go to a scratch folder. The zip holds:
 - `logs/`.
 
 The home folder becomes `~`, and the user and host names become `<user>`
-and `<host>`. `--listened-back` and `--cc0` are the person's own consent:
+and `<host>`. The names of the watches in `~/Timegrapher Data`, or in the
+Watches folder the recording is in, become `<watch>`, and paths in the
+logs lose their folders and files. Other names stay, so ask the person to
+look through it. `--listened-back` and `--cc0` are the person's own consent:
 never pass them for them. `--kind` defaults to `reading` with a recording
 and `bug` without. `--json` prints the manifest.
 

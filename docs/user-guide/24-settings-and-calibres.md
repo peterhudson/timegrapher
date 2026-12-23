@@ -1,10 +1,8 @@
 # 24. Settings and Calibres
 
-![Settings at Watches Folder, marks 1 to 4](images/settings-watches-folder.png)
-
-**What it covers:** the Settings window's General and Watches Folder
-pages, and Manage Calibres, where you look up any calibre's beat rate,
-lift angle and wheels, add what you know, and keep a short list.
+**What it covers:** the Settings window's General and Calibres pages.
+Calibres is where you look up any calibre's beat rate, lift angle and
+wheels, add what you know, and keep a short list.
 
 **Why you'd use it:** the calibre decides the lift angle the amplitude
 is worked out from, and the wheels Steadiness names its cycles after. A
@@ -14,29 +12,40 @@ add, and every take of that calibre then uses it.
 Open Settings with the gear at the right of the top row, **Edit >
 Settings…** (**Open Timegrapher > Settings…** on a Mac) or **Ctrl+,**
 (**Cmd+,**). It opens at the page you left it on. **Done** or a
-click outside closes it. The Stations and Quartz Correction pages are in
-chapter 3.
+click outside closes it.
+
+Its pages are across the top. **Stations** is in
+[chapter 3](03-setting-up-the-microphone.md), and **Test Plans** in
+[chapter 20d](20d-test-plans.md#making-a-plan).
 
 ## General
+
+![Settings at General, marks 1 to 6](images/settings-general.png)
+
+The marks are the page's groups: 1 **Appearance**, 2 **Position Names**,
+3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below) and 6
+**More**. The picture has some switches off that are on in a new
+installation; the table says which start on.
 
 | Setting | What it does | Why you'd change it |
 | --- | --- | --- |
 | **Appearance** | **Auto** follows the computer's light or dark setting; **Light** and **Dark** override it. | To match the room's light at the bench. |
+| **Position Names** | How positions are named on the Current Position card, in the tables, charts and strip, and in the reports: **Crown** (Crown Up, CU, 3H, the default), **Hour Up** as Witschi names them by the hour at the top (3 Up, 3H), **Hour Down** by the hour at the bottom (9 Down; 7:30 Down) or **Pendant** (Pendant Up, PU). Saved takes keep the same codes whichever is chosen, and every name is understood where one is typed. A position's hover gives its other names. | To read positions the way you were taught, or the way your other timegrapher names them. Hour Down and Hour Up name the 45° stops of a Dynamic Poise Test the same way as the others. |
 | **Listen When the App Opens** | Starts Quick Listen at every launch once the microphone is set up. On unless switched off. | Off when another program records from the same microphone. |
 | **Keep Awake** | Asks the computer not to sleep while the app listens or a test plan runs; the screen can still lock. On unless switched off. If the system refuses, the caption says so. | Leave on: a computer that sleeps leaves a break in the take. A Power Reserve Test keeps it awake whatever this says. |
-| **Position Names** | How positions are named on the Current Position card, in the tables, charts and strip, and in the reports: **Crown** (Crown Up, CU, 3H, the default), **Hour Up** as Witschi names them by the hour at the top (3 Up, 3H), **Hour Down** by the hour at the bottom (9 Down; 7:30 Down) or **Pendant** (Pendant Up, PU). Saved takes keep the same codes whichever is chosen, and every name is understood where one is typed. A position's hover gives its other names. | To read positions the way you were taught, or the way your other timegrapher names them. Hour Down and Hour Up name the 45° stops of a Dynamic Poise Test the same way as the others. |
 | **Stop With No Beat** | Stops listening by itself, as **Stop** would, once no beat has been heard for the minutes in its box (10 to begin with, from 10 to 60), never before a first beat. The status bar says when the last beat was heard. A Positions Test and a Power Reserve Test keep their own rules. On unless switched off. | Leave on, so a take left running after the watch stops doesn't record hours of nothing. |
-| **Run After Saving a Take** | A command of your own, run each time a take is saved with listening stopped (a Stop, Save…, Save Again). The take's folder is added as the command's last argument and is in the variable `TIMEGRAPHER_TAKE`. The app doesn't wait for it; what it exits with, a failure such as a mistyped command included, goes only to the app's log, so try it once by hand first. Empty, the default, runs nothing. A take saving into its folder as it goes doesn't run it until it stops. | To hand each take to another program, such as a shop's records system or a backup. |
+| **Headphones** | **Output** picks where you hear the station on show (the system's own output unless you pick another), and **Volume** how loud, from 0 to 100%. | To send the watch's sound to your headphones while other sounds stay on the speakers ([chapter 3](03-setting-up-the-microphone.md#hearing-the-watch)). |
 | **Check for Updates at Start** | Asks GitHub once at start whether a newer release is out; if so, the status bar offers it. Nothing installs itself, and the request carries no account or identifier. | Off where the computer has no internet. **Help > Check for Updates…** checks at any time. |
+| **Run After Saving a Take** | A command of your own, run each time a take is saved with listening stopped (a Stop, Save, Save Again). The take's folder is added as the command's last argument and is in the variable `TIMEGRAPHER_TAKE`. The app doesn't wait for it; what it exits with, a failure such as a mistyped command included, goes only to the app's log, so try it once by hand first. Empty, the default, runs nothing. A take saving into its folder as it goes doesn't run it until it stops. | To hand each take to another program, such as a shop's records system or a backup. |
 
-## Watches Folder
+### Watches Folder
 
-| Mark | Part | What it does | Why you'd use it |
-| --- | --- | --- | --- |
-| 1 | **Location** | Where the Watches folder is (`Timegrapher Data` in your home folder unless you chose another), with **Show in File Manager** (**Show in Finder** on a Mac, **Show in Explorer** on Windows). | To back it up or look inside (chapter 23). |
-| 2 | What it holds | How many watches and takes, and their size: "—" while a take is being recorded into it, until it stops. | To see how much space the takes use. |
-| 3 | **Move Watches…** | Moves the whole folder into one you pick, after asking. Onto another disk it is copied, checked, and only then removed. It is refused while takes are still being kept as FLAC. | To move the takes to a larger disk. |
-| 4 | **Choose Another…** | Uses a Watches folder elsewhere, or starts a new one in an empty folder; nothing is moved. **Use the Default** then goes back. | A folder kept in sync with another computer, or a second bench. |
+| Part | What it does | Why you'd use it |
+| --- | --- | --- |
+| **Location** | Where the Watches folder is (`Timegrapher Data` in your home folder unless you chose another), with **Show in File Manager** (**Show in Finder** on a Mac, **Show in Explorer** on Windows). | To back it up or look inside (chapter 23). |
+| What it holds | How many watches and takes, and their size: "—" while a take is being recorded into it, until it stops. | To see how much space the takes use. |
+| **Move Watches…** | Moves the whole folder into one you pick, after asking. Onto another disk it is copied, checked, and only then removed. It is refused while takes are still being kept as FLAC. | To move the takes to a larger disk. |
+| **Choose Another…** | Uses a Watches folder elsewhere, or starts a new one in an empty folder; nothing is moved. **Use the Default** then goes back. | A folder kept in sync with another computer, or a second bench. |
 
 Only one copy of the app at a time can change the watches: a second
 copy opens them to read only and says so here. The folder can't be
@@ -53,7 +62,7 @@ the table starts filtered to that rate and says so, with **Show All**.
 
 | Mark | Part | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | Search | Finds calibres by maker, calibre or another name ("dd 3235", "sw200"), and counts them: "2 of 4,537 calibres". | To find one calibre. |
+| 1 | Search | Finds calibres by maker, calibre or another name ("dd 3235", "sw200"), and counts them: "2 of 5,181 calibres". | To find one calibre. |
 | 2 | **New Custom Calibre…** | Adds a calibre the list doesn't have, under the maker **Custom**, always at the top. | A vintage or obscure movement. |
 | 3 | The columns | **Maker**, **Calibre**, **Beat Rate (bph)** and **Lift Angle (°)**. Click a heading to sort; its ▾ opens a filter with a tickbox for each value, as a spreadsheet's does. A value not given is a dim "—". | To work through one maker, or every calibre at one beat rate. |
 | 4 | The star | Filled for a calibre on the short list. Click it to add or remove. | To keep the calibres you see often at the top of the Calibre menu. |
@@ -65,8 +74,21 @@ the table starts filtered to that rate and says so, with **Show All**.
 | 10 | **Add a Wheel…** | Adds another wheel by name and period. | A wheel the list leaves out. |
 | 11 | **Sources** | How the figures are known ("Derived From Tooth Counts", "Published List"), each source with what it says, then the list's notes. | To weigh a figure before you rely on it. |
 
-**Teeth and Leaves**, under Wheels and closed until you click its title
-(not yet in the picture), works the wheels' periods out from counts.
+Where the list has them, a calibre's details also show:
+
+- **Photos**, the maker's own. Each is fetched the first time you open
+  the calibre, and a copy kept. Click one to open the full picture in
+  your browser.
+- **Specs**: the beat rate, lift angle and escape wheel, then the jewels,
+  size, power reserve and when it was made. The hover gives each
+  figure's source.
+- **Documents**: the maker's spec sheets and drawings, opened in your
+  browser.
+
+In a wide window the table has a **Jewels** column too.
+
+**Teeth and Leaves**, under Wheels and closed until you click its title,
+as in the picture, works the wheels' periods out from counts.
 Counting teeth and leaves is how you get the periods of a movement on the
 bench or in photos, and anyone can check the arithmetic. Each of the
 escape, fourth, third and centre wheels and the barrel has a **Teeth**
@@ -97,7 +119,7 @@ Project…**. They also give the mesh lines on Periods, FFT and the maps
 At the foot of the details, **Share with the Project…** opens a GitHub
 issue in the browser, filled in with what you added, for you to look
 over and send; nothing is sent from the app. A custom calibre also has
-**Delete Calibre**.
+**Delete Calibre…**, which asks first.
 
 **A custom calibre** starts with no wheels, since nothing about an
 obscure movement is assumed. Its Name, Maker, Beat Rate, Lift Angle and

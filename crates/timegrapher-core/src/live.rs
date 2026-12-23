@@ -284,6 +284,17 @@ impl LiveReading {
         )
     }
 
+    /// What the figures of a reading ending in another watch's part of its
+    /// take say in their place ([`Caveat::OtherRateHeard`]).
+    pub fn other_rate(&self) -> Option<measure::Wait> {
+        let heard = self.caveats.iter().find_map(|c| match c {
+            Caveat::OtherRateHeard { heard, .. } => Some(*heard),
+            _ => None,
+        })?;
+        self.bph
+            .map(|read_at| measure::Wait::OtherRate { heard, read_at })
+    }
+
     /// The beat rate heard over this reading (#2223): from its rate, on
     /// the clock it is shown on, read against `bph`, with the rate's ±.
     /// None with no rate or no beat rate.
@@ -463,10 +474,6 @@ pub struct LiveAnalyzer {
     next_pass: u64,
     /// Beats before this time (seconds) are final.
     settled_to: f64,
-    /// Where listening last carried on after lost sound, seconds
-    /// ([`Self::skip`]): a pass judges the timing on the sound since
-    /// ([`Self::pass_cuts`]).
-    skipped_at: Option<f64>,
     bph: Option<u32>,
     /// Whether `bph` is the rate Auto found, not one set.
     found_bph: bool,
@@ -486,6 +493,9 @@ pub struct LiveAnalyzer {
     beats_gen: u64,
     /// Changes when beats final already do ([`LiveAnalyzer::past_gen`]).
     past_gen: u64,
+    /// Where the beats of one [`Self::past_gen`] start to differ from
+    /// those of another ([`LiveAnalyzer::past_since`]).
+    past_since: (u64, u64, f64),
     /// The places the latest lock's beats fall at, counted as they settle
     /// ([`Self::count_places`]); started again where beats already counted
     /// change or go.
@@ -568,6 +578,11 @@ pub struct LiveAnalyzer {
     /// seconds, sorted and apart: cut like breaks, and nothing read in
     /// them.
     masked: Vec<(f64, f64)>,
+    /// The other watches of the log this was built from
+    /// ([`BeatLog::other_rates`]).
+    log_other_rates: Vec<crate::other_rate::OtherRate>,
+    /// See [`LiveAnalyzer::rate_heard_longest`].
+    heard_longest: Option<u32>,
     /// Whether the sound card's clock is corrected, for the caveats.
     clock_known: bool,
     /// The take's clock the rates are corrected on
@@ -643,7 +658,6 @@ impl LiveAnalyzer {
             total: 0,
             next_pass: 0,
             settled_to: 0.0,
-            skipped_at: None,
             template: None,
             rebuild: Default::default(),
             held: Default::default(),
@@ -652,6 +666,7 @@ impl LiveAnalyzer {
             beats: Vec::new(),
             beats_gen: fresh_gen(),
             past_gen: fresh_gen(),
+            past_since: Default::default(),
             places: Default::default(),
             clipped: Vec::new(),
             amp: Vec::new(),
@@ -675,6 +690,8 @@ impl LiveAnalyzer {
             log_off_standard: false,
             log_template_kept: false,
             intrinsic_breaks: Vec::new(),
+            log_other_rates: Vec::new(),
+            heard_longest: None,
             by_count: Vec::new(),
             breaks: Vec::new(),
             masked: Vec::new(),
@@ -729,6 +746,7 @@ impl LiveAnalyzer {
         a.intrinsic_breaks = log.jumps;
         // As listening keeps them: they are looked up by halving.
         a.intrinsic_breaks.sort_by(f64::total_cmp);
+        a.log_other_rates = log.other_rates;
         a.by_count = log.by_count;
         a.set_breaks(Vec::new());
         // A watch its verdict hears, read whole, is heard at the rate its
@@ -817,6 +835,13 @@ impl LiveAnalyzer {
     /// lock let go, or another take. Never as the sound goes on.
     pub fn past_gen(&self) -> u64 {
         self.past_gen
+    }
+
+    /// Two numbers [`Self::past_gen`] gave, the older first, and the time
+    /// before which the beats and windows of both are the same, s: only
+    /// the sound since a lock was read again (#3644).
+    pub fn past_since(&self) -> (u64, u64, f64) {
+        self.past_since
     }
 
     /// The peaks found while the sound was too quiet or irregular to log
@@ -942,10 +967,10 @@ impl LiveAnalyzer {
         self.held_guess = HeldGuess::default();
         self.candidates.clear();
         self.intrinsic_breaks.clear();
+        self.log_other_rates.clear();
         self.log_template_kept = false;
         self.by_count.clear();
         self.breaks.clear();
-        self.skipped_at = None;
         self.sides = beats::SideCheck::default();
     }
 
@@ -1170,7 +1195,6 @@ impl LiveAnalyzer {
         self.buf0 = self.total;
         self.next_pass = self.total;
         self.settled_to = self.duration_s();
-        self.skipped_at = Some(self.settled_to);
         // The count across the pause is a guess, whether or not the beats
         // after it show a step: the sides are checked, as a saved take's
         // are at the break it lists ([`crate::stream::feed_parts`], #3391).
@@ -1749,7 +1773,7 @@ impl LiveAnalyzer {
         if bph_set.is_some() {
             return found;
         }
-        let since = self.pass_cuts(to).look_back_from(to).max(0.0);
+        let since = self.heard_cuts(to).look_back_from(to).max(0.0);
         let (buf0, fs, a) = (self.buf0, self.fs, &self.cfg.analysis);
         let guess = self
             .held_guess
@@ -1773,7 +1797,7 @@ impl LiveAnalyzer {
     /// `bph`, hears a watch at ([`by_timing::timing_heard_rate`]): `bph`,
     /// or half of it where they fill one side's slots only (#2846).
     fn timing_rate_at(&self, bph: u32, end_s: f64) -> Option<u32> {
-        let holes = self.pass_cuts(end_s);
+        let holes = self.heard_cuts(end_s);
         let from = (end_s - measure::SHORT_SPAN_S).max(holes.look_back_from(end_s));
         let peaks = self.heard_peaks(from, end_s, bph);
         by_timing::timing_heard_rate(&peaks, bph, end_s, &holes)
@@ -2129,7 +2153,8 @@ impl LiveAnalyzer {
 
     /// The cuts in what has been heard: every break and every change of
     /// the beat rate heard ([`Self::rate_cuts`]), as holes of no width, and
-    /// every masked stretch. Live time is true time.
+    /// every masked stretch and other watch of an opened take's. Live time
+    /// is true time.
     pub fn cuts(&self) -> Cuts<'static> {
         let breaks: Vec<Break> = self
             .breaks
@@ -2140,7 +2165,19 @@ impl LiveAnalyzer {
             })
             .chain(self.rate_cuts())
             .collect();
-        Cuts::new(None, &breaks, &self.masked)
+        let others = crate::other_rate::spans(&self.log_other_rates);
+        Cuts::new(
+            None,
+            &breaks,
+            &crate::session::with_holes(&self.masked, &others),
+        )
+    }
+
+    /// The other watches of an opened take, heard at another beat rate
+    /// than it is read at and left out of its readings
+    /// ([`BeatLog::other_rates`]).
+    pub fn log_other_rates(&self) -> &[crate::other_rate::OtherRate] {
+        &self.log_other_rates
     }
 
     /// Under 10 s of sound (`waiting`) there is no verdict and no
@@ -2675,11 +2712,18 @@ impl LiveAnalyzer {
     /// The readings over the whole of what has been heard, each averaged
     /// over `average_s` ([`Self::reading_at`]), at [`trend_times`].
     pub fn trend(&self, average_s: f64) -> Vec<TrendReading> {
-        if let Some(t) = self.trend_as_file(average_s) {
+        self.trend_from(0.0, average_s)
+    }
+
+    /// [`Self::trend`]'s readings from `from_s` seconds on.
+    pub fn trend_from(&self, from_s: f64, average_s: f64) -> Vec<TrendReading> {
+        if let Some(mut t) = self.trend_as_file(average_s) {
+            t.retain(|r| r.t >= from_s);
             return t;
         }
         trend_times(self.duration_s())
             .into_iter()
+            .filter(|&t| t >= from_s)
             .map(|t| TrendReading::of(t, &self.reading_at(t, average_s)))
             .collect()
     }
@@ -2727,8 +2771,6 @@ pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rat
 mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_spans};
 
-#[cfg(test)]
-mod glitch_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

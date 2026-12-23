@@ -378,7 +378,7 @@ impl TimegrapherApp {
     pub(super) fn heard(&self) -> timegrapher_core::heard_read::Heard<'_> {
         timegrapher_core::heard_read::Heard {
             trend: &self.bench.results.trend,
-            average_s: self.bench.take.average_s,
+            average_s: self.charted_average_s(),
             end_s: self
                 .bench
                 .recording
@@ -565,6 +565,9 @@ impl TimegrapherApp {
         for (i, l) in self.run_down_iso_lines().into_iter().flatten().enumerate() {
             let color = if i == 0 { pal.text } else { pal.text_secondary };
             ui.add(egui::Label::new(theme::caption(&l).color(color)).wrap());
+        }
+        if self.run_down_reading() {
+            return;
         }
         if let Some(read) = self.iso_positions_shown() {
             let rows: Vec<_> = read

@@ -510,6 +510,16 @@ fn a_move_to_a_position_names_it_as_it_was_typed() {
     let e = b.move_to(Target::Position("12D"), None).unwrap_err();
     assert!(e.contains("don't reach 12 Down:"), "{e}");
     assert!(!e.contains("6H"), "{e}");
+    // The angle is the one nearer the limits: 9 Down's −90° is 30° short
+    // of the low one, where +270° is 120° past the high one (#3111).
+    let mut short = stand();
+    short.rotation.limits_deg = Some([-60.0, 150.0]);
+    let mut b = bench(&bus, vec![short], None);
+    let e = b.move_to(Target::Position("9D"), None).unwrap_err();
+    assert!(
+        e.contains("needs -90.0°, outside its limits -60.0° to 150.0°"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -979,6 +989,10 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
             register::PRESENT_LOAD,
             &(0x0400u16 | 250).to_le_bytes(),
         );
+        // Its own protection: at 75 % for 1.5 s, down to 30 %.
+        sim.set_registers(ROTATION, register::HOLDING_TORQUE, &[30, 150, 75]);
+        // Protected from every other fault, not from an overload.
+        sim.set_registers(TILT, register::UNLOAD_CONDITION, &[0x0F]);
         sim.set_registers(ROTATION, register::PRESENT_VOLTAGE, &[79, 41]);
         sim.set_registers(ROTATION, register::MOVING, &[1]);
         sim.set_registers(
@@ -1014,6 +1028,7 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
             "Count",
             "Torque",
             "Faults",
+            "Heaviest load",
             "Speed",
             "Load",
             "Voltage",
@@ -1024,7 +1039,9 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
             "Servo version",
             "Fault above",
             "Fault outside",
-            "Torque limit"
+            "Torque limit",
+            "Overload protection",
+            "Then holds at"
         ]
     );
     let text = r.to_string();
@@ -1037,9 +1054,15 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
         "moving yes",
         "firmware 3.10",
         "fault outside 4.0 to 8.0 V",
+        "overload protection 75% for 1.5 s, then holds at 30%",
     ] {
         assert!(text.contains(want), "{want} in {text}");
     }
+    let tilt = b.read(&[TILT], false).unwrap().to_string();
+    assert!(
+        tilt.contains("overload protection off, then holds at —"),
+        "{tilt}"
+    );
     assert!(writes(&bus).is_empty(), "reading moves nothing");
 }
 

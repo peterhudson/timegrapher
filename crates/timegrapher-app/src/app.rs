@@ -121,6 +121,7 @@ pub(crate) mod stand_pane;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
+mod stand_watch;
 mod station_card;
 mod stations;
 mod steadiness_panes;
@@ -368,7 +369,7 @@ fn sheet_field(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut
 }
 
 /// What a question before throwing away unsaved sound is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Confirm {
     NewSession,
     /// A new take of the watch picked, of the kind asked for.
@@ -393,6 +394,12 @@ enum Confirm {
         path: PathBuf,
         /// Just Open It's: no watch stays picked once it opens.
         no_watch: bool,
+    },
+    /// Open an ended plan run, kept in the watch folder `dir`, as one
+    /// run-down (#3437).
+    OpenRun {
+        dir: PathBuf,
+        run: Box<timegrapher_core::plan::Run>,
     },
     /// Start Test on the Power Reserve pane: a new take of the watch.
     ReserveStart,
@@ -1463,6 +1470,11 @@ const MS: Format = Format {
     show: fields::plain,
     parse: fields::parse_number,
 };
+/// A Cycle's hours, typed as hours or as any length ("30 min").
+const HOURS: Format = Format {
+    show: fields::hours,
+    parse: fields::parse_hours,
+};
 /// An angle in whole or half degrees, with its °.
 const DEGREES: Format = Format {
     show: show_degrees,
@@ -1628,6 +1640,8 @@ pub struct TimegrapherApp {
     e_stop: Option<e_stop::EStop>,
     /// Esc pressed this frame, caught before egui read the input.
     esc_pressed: bool,
+    /// Keys held as Esc was pressed, until each is let go (#3649).
+    esc_let_go: std::collections::HashSet<egui::Key>,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
     /// My List: the Positions Test's own stops, and its sheet (#3062).
@@ -1704,6 +1718,10 @@ pub struct TimegrapherApp {
 impl TimegrapherApp {
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
+        // A take in Watches is opened by its name there, however it was given.
+        let library =
+            (saved.as_ref().and_then(|s| s.library.clone())).or_else(library::default_location);
+        let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
         let mut app = Self::with_devices(Vec::new(), file);
         app.bench.recording.devices_listed = false;
         app.cal = calibre_ui::Calibres::open(timegrapher_core::calibre_store::default_path());
@@ -1714,6 +1732,8 @@ impl TimegrapherApp {
         app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
+        // The take asked for at launch, once its watch is known.
+        app.pick_owner(false);
         app.plans =
             test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
         app.stop_cut_short_plans();
@@ -1907,6 +1927,7 @@ impl TimegrapherApp {
             stands: Default::default(),
             e_stop: None,
             esc_pressed: false,
+            esc_let_go: Default::default(),
             plans: Default::default(),
             my_list: Default::default(),
             setup_sheet: false,
@@ -1988,7 +2009,7 @@ impl TimegrapherApp {
     }
 
     /// Live's first chunk read again with the file's template took over (#1327): the charts'
-    /// points are read again and a run being read in the background on the old one dropped.
+    /// points from its sound on are read again and a run being read in the background on the old one dropped.
     /// The strip's anchor moves with every renumbering of the beats (that one, and the sides
     /// named), so the view stays (#2318). A given-up rebuild is logged.
     fn follow_rebuild(&mut self) {
@@ -2000,8 +2021,14 @@ impl TimegrapherApp {
         let now = recording::RebuildSeen::of(live);
         // A template only dropped (the beat lost) leaves the points as they were read.
         if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
-            self.bench.results.bg.trend = None;
-            self.bench.results.trend = live.trend(self.bench.take.average_s);
+            // The points before the sound read again stand, but where the whole run was being read.
+            let from_s = match self.bench.results.bg.trend.take() {
+                Some(_) => 0.0,
+                None => live.past_since().2,
+            };
+            let trend = &mut self.bench.results.trend;
+            trend.retain(|p| p.t < from_s);
+            trend.extend(live.trend_from(from_s, self.bench.take.average_s));
         }
         if let Some(why) = now
             .given_up
@@ -2068,11 +2095,12 @@ impl TimegrapherApp {
     }
 
     /// The reading at `t` in the session, as the newest is read: none
-    /// while the watch settles. The reading cards show it at the strip's
+    /// while the watch settles, or where an opened test's take says the
+    /// test didn't use it. The reading cards show it at the strip's
     /// newest edge when the strip is moved off the newest beats.
     fn reading_at_time(&self, t: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
-        if self.settle_left_at(t).is_some() {
+        if self.settle_left_at(t).is_some() || self.not_used_at(t).is_some() {
             return None;
         }
         let average = self.bench.take.average_s;
@@ -3149,7 +3177,8 @@ impl TimegrapherApp {
 impl eframe::App for TimegrapherApp {
     /// Esc is caught here, before egui or any widget reads the input: it
     /// is the E-STOP and nothing else (#3285).
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.let_go_at_esc(ctx, raw_input);
         self.catch_esc(raw_input);
     }
 
@@ -3552,6 +3581,10 @@ mod replay_tests;
 #[cfg(test)]
 #[path = "app_cards_tests.rs"]
 mod cards_tests;
+
+#[cfg(test)]
+#[path = "app_opened_test_tests.rs"]
+mod opened_test_tests;
 
 #[cfg(test)]
 #[path = "app_read_end_tests.rs"]
