@@ -88,12 +88,16 @@ GATE_LABEL_NAMES = {gate: gate for gate in GATE_NAMES if gate != "code"}
 
 # A pull request that touches one of these needs that gate, unless it has
 # the `no-gate:<gate>` label. Norm checks core's sources, where every figure
-# is computed; Walter walks what the app draws; Max checks what the CLI and
-# the MCP server say, and the docs agents read.
+# is computed; Walter reads and walks what the app shows; Felix checks what is
+# saved, moved or deleted, what the CLI and the MCP server say, and the docs
+# agents read.
 PATH_GATES = {
     "norm": ("crates/timegrapher-core/src/",),
     "walter": ("crates/timegrapher-app/src/",),
-    "max": (
+    "felix": (
+        "crates/timegrapher-core/src/library",
+        "crates/timegrapher-core/src/recorder",
+        "crates/timegrapher-app/src/settings.rs",
         "crates/timegrapher-cli/",
         "crates/timegrapher-mcp/",
         "skills/",

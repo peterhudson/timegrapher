@@ -207,8 +207,28 @@ class Needed(unittest.TestCase):
 
     def test_no_gate_label_drops_only_a_path_gate(self):
         files = ["crates/timegrapher-cli/src/main.rs"]
-        self.assertEqual(gates.required_gates({"no-gate:max"}, set(), files), {"code"})
-        self.assertEqual(gates.required_gates({"no-gate:max"}, {"max"}, files), {"code", "max"})
+        self.assertEqual(gates.required_gates({"no-gate:felix"}, set(), files), {"code"})
+        self.assertEqual(gates.required_gates({"no-gate:felix"}, {"felix"}, files), {"code", "felix"})
+
+    def test_saved_files_the_cli_and_agent_docs_need_felix(self):
+        for path in (
+            "crates/timegrapher-core/src/library_add.rs",
+            "crates/timegrapher-core/src/recorder/settle.rs",
+            "crates/timegrapher-app/src/settings.rs",
+            "crates/timegrapher-cli/src/main.rs",
+            "crates/timegrapher-mcp/src/views.rs",
+            "skills/watchmaker/SKILL.md",
+            "docs/reference/agent-interface.md",
+        ):
+            need = gates.required_gates(set(), set(), [path])
+            self.assertIn("felix", need, path)
+            self.assertNotIn("max", need, path)
+
+    def test_every_path_gate_names_files_that_exist(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        for prefixes in gates.PATH_GATES.values():
+            for prefix in prefixes:
+                self.assertTrue(list(root.glob(f"{prefix.rstrip('/')}*")), prefix)
 
     def test_state(self):
         self.assertEqual(gates.gate_state({"code"}, {"code": "CLEAR"})[0], "success")

@@ -24,9 +24,9 @@ A carry that names no old head carries nothing, and a carry never overrides a ga
 **Which gates a pull request needs:**
 
 - Code review (Trevor or Vernon), always.
-- Each gate named by a label: `gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`, `gate:harold`. Whoever asks a gate to review adds its label at the same time.
+- Each gate named by a label: `gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`, `gate:harold`. Since 23 December 2026 Walter and Felix do the reviews that Hugh and Max did, so a new pull request gets neither of those two labels. Whoever asks a gate to review adds its label at the same time.
 - Every gate whose role has posted a verdict on the pull request, at any head.
-- By path: Norm when the pull request touches `crates/timegrapher-core/src/`, Walter when it touches `crates/timegrapher-app/src/`, and Max when it touches the CLI, the MCP server, `skills/` or `docs/reference/agent-interface.md`. A `no-gate:norm`, `no-gate:walter` or `no-gate:max` label takes away only that path rule, for a change with nothing for that gate to check.
+- By path: Norm when the pull request touches `crates/timegrapher-core/src/`, Walter when it touches `crates/timegrapher-app/src/`, and Felix when it touches the code that saves, moves or deletes takes and settings (core's `library*` and `recorder*`, the app's `settings.rs`), the CLI, the MCP server, `skills/` or `docs/reference/agent-interface.md`. A `no-gate:norm`, `no-gate:walter` or `no-gate:felix` label takes away only that path rule, for a change with nothing for that gate to check.
 
 **A gate with no label, no verdict and no path rule is not waited for.** Asking a gate in a message is not enough: add its label.
 
