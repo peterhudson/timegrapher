@@ -196,12 +196,19 @@ mod tests {
             while app.results_reading() {
                 assert!(began.elapsed().as_secs() < 300, "never read");
                 std::thread::sleep(std::time::Duration::from_millis(10));
-                app.poll_results_again();
+                app.poll();
             }
             (app.positions_saved().cloned(), app.message.take())
         };
         let again = open(53.0, &["DU", "DD"]);
         let failed = open(53.0, &["DU"]);
+        // Read at another beat rate alone.
+        let faster = guided::FullWind {
+            bph: Some(28_800),
+            ..half.clone()
+        };
+        std::fs::write(dir.join(guided::RESULTS_FILE), faster.to_json()).unwrap();
+        let (slower, _) = open(46.0, &["DU", "DD"]);
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
         let (Some(again), None) = again else {
@@ -213,15 +220,75 @@ mod tests {
             let (now, was) = (now.amplitude_deg.unwrap(), was.amplitude_deg.unwrap());
             assert!(now > was + 20.0, "{was} {now}");
         }
+        assert_eq!(slower, Some(half));
         assert_eq!(failed.0, None);
         let why = failed.1.expect("said").0;
         assert!(why.contains("lists other stretches"), "{why}");
     }
 
+    /// While an opened test's results are read again, its pane says so and
+    /// gives no figures; another take opened, or a new session, lets the
+    /// read go, so it never lands there (#3696).
+    #[test]
+    fn a_pane_waits_for_its_own_results_only() {
+        let base = std::env::temp_dir().join(format!("otg-again-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let test = |watch: &str| guided::FullWind {
+            watch: watch.into(),
+            wind_h: Some(24.0),
+            against: Some(Box::new(plan_run::tests::full_wind(0.0))),
+            ..plan_run::tests::full_wind(0.0)
+        };
+        let other = test("Seiko");
+        std::fs::write(base.join(guided::RESULTS_FILE), other.to_json()).unwrap();
+        let mut app = crate::app::tests::synthetic(60.0, 0.0);
+        let ctx = crate::app::tests::themed();
+        let read = |app: &mut TimegrapherApp| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let dir = base.join("elsewhere");
+            app.bench.results.bg.results_again = Some(ResultsAgain { dir, rx });
+            tx
+        };
+        let drawn = |app: &mut TimegrapherApp| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.positions_pane(ui));
+            });
+            crate::app::tests::painted_text(&out)
+        };
+        let _ = app.free_table(&ctx);
+        let before = (app.positions_kept(&ctx).is_some(), drawn(&mut app));
+        let tx = read(&mut app);
+        let during = (app.positions_kept(&ctx).is_some(), drawn(&mut app));
+        tx.send(Ok(test("Kermit"))).unwrap();
+        app.poll();
+        let landed = app.positions_saved().cloned();
+        let tx = read(&mut app);
+        app.load_reserve(&base);
+        let gone = tx.send(Ok(test("Kermit"))).is_err();
+        app.poll();
+        let opened = (gone, app.positions_saved().cloned());
+        let tx = read(&mut app);
+        app.new_session();
+        let gone = tx.send(Ok(test("Kermit"))).is_err();
+        app.poll();
+        let new = (gone, app.positions_saved().cloned());
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(before.0 && before.1.contains("Dial Up"), "{before:?}");
+        assert!(!during.0 && during.1.contains("Reading the take…"));
+        assert!(!during.1.contains("Dial Up"), "{during:?}");
+        assert_eq!(landed, Some(test("Kermit")));
+        assert_eq!(opened, (true, Some(other)));
+        assert_eq!(new, (true, None));
+    }
+
     /// A finished Positions Test's take, moved to a watch with another
     /// lift angle, shows the amplitude its pane shows once opened, not the
     /// old watch's; before the move, and in a watch with the same lift, its
-    /// kept results stand and no sound is read (#3691).
+    /// kept results stand and no sound is read (#3691). Changed again, the
+    /// row keeps its figures until they are read once more; back at the
+    /// test's own lift, it shows what the test kept.
     #[test]
     fn a_moved_tests_row_reads_at_its_new_watchs_lift() {
         let base = std::env::temp_dir().join(format!("otg-again-{}", std::process::id()));
@@ -267,8 +334,24 @@ mod tests {
         let m = read_manifest(&last).unwrap().unwrap().0;
         let settings = library::own_settings(&m).unwrap();
         let pane = compare_take::table_of_take(&last, &m, settings).unwrap();
+        let mut at = |lift: f64| {
+            let file = last.join(timegrapher_core::take::MANIFEST);
+            std::fs::write(file, session(lift, &["DU", "DD"])).unwrap();
+            app.scan_library();
+            let e = match &app.library {
+                Ok(Some(l)) => l.watch_of(&last).unwrap().clone(),
+                _ => panic!("no library"),
+            };
+            app.want_take_readings(&e, &ctx);
+            let rows = &app.watches_view.take_readings;
+            (rows.poise().of(&last).cloned(), rows.asked_under(&last))
+        };
+        let again = at(50.0);
+        let back = at(46.0).0;
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(again, (now.clone(), true), "kept while read again");
+        assert_eq!(back, None, "the test's own lift");
         let Some(PoiseRow::Positions((2, now, _))) = now else {
             panic!("{now:?}");
         };
