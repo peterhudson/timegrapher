@@ -346,6 +346,10 @@ pub enum Wait {
     /// A stopped take or an opened recording with no beat in the stretch
     /// read: a fact, not a wait (Hugh on #2036).
     NoBeatsHeard,
+    /// A stopped take or an opened recording of a watch heard at `heard`
+    /// bph, read at another, `set` ([`Caveat::SetRateDisagrees`]): beats
+    /// were heard, but none it can read figures from (Hugh 211 on #3566).
+    OtherRate { set: u32, heard: u32 },
     /// The moment the cards show is masked: nothing in a masked stretch
     /// is read, as the Tick Tock Profile says it (#3300).
     Masked,
@@ -430,6 +434,7 @@ impl Wait {
             Wait::Analysing => "Analysing".into(),
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
+            Wait::OtherRate { set, .. } => format!("Set to {set} bph"),
             Wait::Masked => "Masked".into(),
             Wait::NotUsed { mark } => mark.into(),
             Wait::PositionNotKnown => "Position Not Known".into(),
@@ -473,6 +478,11 @@ impl Wait {
             Wait::NoBeatsHeard => {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
+            Wait::OtherRate { set, heard } => format!(
+                "The figures need the watch's own beat rate: this take was heard at {heard} \
+                 bph, not at the {set} bph set. Set the beat rate to {heard} bph, or to Auto, \
+                 to read it."
+            ),
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
             Wait::NotUsed { .. } => {
                 "The test didn't use this stretch: nothing in it is read.".into()
@@ -2126,6 +2136,21 @@ mod tests {
         );
         assert_eq!(wait_short_title(mark).as_deref(), Some("Not Used"));
         assert_eq!(wait_short_title("Before Test"), None);
+    }
+
+    /// A take heard at another rate than the one set says both (#3566).
+    #[test]
+    fn a_take_at_another_rate_says_the_rate_set_and_the_rate_heard() {
+        let w = super::Wait::OtherRate {
+            set: 18_000,
+            heard: 28_800,
+        };
+        assert_eq!(w.title(), "Set to 18000 bph");
+        assert_eq!(
+            w.text(),
+            "The figures need the watch's own beat rate: this take was heard at 28800 bph, not \
+             at the 18000 bph set. Set the beat rate to 28800 bph, or to Auto, to read it."
+        );
     }
 
     #[test]

@@ -1666,6 +1666,26 @@ fn other_rate_heard(
     read.watch_heard.then_some(other)
 }
 
+/// The beat rate a take read alone at a rate set, `stream`'s, names where
+/// its reading over `from_s` to `to_s` of `files` hears no watch: the rate
+/// heard in the first [`OTHER_RATE_S`] of it, where that disagrees with
+/// the one set and the same sound, read at it, hears a watch (#3472). For
+/// the command line's reading of a take and the app's of one stopped or
+/// opened (#3566).
+pub fn heard_at_other_rate(
+    files: &[PathBuf],
+    (from_s, to_s): (f64, f64),
+    masked: &[(f64, f64)],
+    stream: &StreamConfig,
+) -> Option<u32> {
+    let set = Some(stream.analysis.bph?);
+    let differs = |n| {
+        crate::set_rate::disagrees_with(set, (true, false), false, Some(n), None, None).is_some()
+    };
+    let span = (from_s, to_s.min(from_s + OTHER_RATE_S));
+    other_rate_heard(files, span, masked, stream, differs)
+}
+
 /// Entry `e` of the take described by `m`, already opened with
 /// [`open_entry`], measured as [`measure_entry`] measures it: for a
 /// reader that also reads the opened entry whole.
@@ -1741,13 +1761,9 @@ pub fn measure_opened(
     // Read alone at a rate set, with no watch heard, it names the rate
     // heard (#3472), also where `analyze`, which asks for skipped places
     // first, may not.
-    if entries < 2 && !heard && sound && bph_set.is_some() {
-        let span = (settle_s, end_s.min(settle_s + OTHER_RATE_S));
-        let differs = |n| {
-            crate::set_rate::disagrees_with(bph_set, (true, false), false, Some(n), None, None)
-                .is_some()
-        };
-        if let Some(heard) = other_rate_heard(&files, span, &masked, &s.stream, differs) {
+    if entries < 2 && !heard && sound {
+        let other = heard_at_other_rate(&files, (settle_s, end_s), &masked, &s.stream);
+        if let Some(heard) = other {
             crate::measure::add(
                 &mut measurement.caveats,
                 crate::measure::Caveat::SetRateDisagrees { heard },
