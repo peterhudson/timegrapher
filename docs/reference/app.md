@@ -3679,8 +3679,8 @@ seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
-Stopped during a settle, a cycled run's turn included (#3681), the cards read up to the move and the
-Rate card says "Before the Move".
+Stopped during a settle, a cycled run's turn included (#3681), the cards
+read up to the move and the Rate card says "Before the Move".
 With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
