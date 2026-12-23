@@ -1003,6 +1003,7 @@ fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
     );
     app.move_when_read();
     assert!(app.watches_view.move_waiting.is_some(), "still waits");
+    assert!(app.repaint_every().is_some(), "draws on, to move it");
     assert_eq!(takes_of(&root, "Reverso"), [] as [PathBuf; 0]);
     let delete = |take: &Path| watches::Ask::Delete {
         take: take.to_path_buf(),
@@ -1090,7 +1091,7 @@ fn a_failed_save_calls_off_the_move_waiting_for_it() {
 
 /// A take moved after its last save failed keeps the sound only its
 /// station holds, on show or not: Save Again adds it to the take where it
-/// is now (Felix 89 on #3663).
+/// is now (#3669).
 #[test]
 fn a_move_keeps_the_sound_a_failed_save_left_out() {
     for station in [0, 1] {
@@ -1118,13 +1119,26 @@ fn a_move_keeps_the_sound_a_failed_save_left_out() {
             a.unsaved_s()
         });
         assert!(left.unwrap() > 8.0, "{left:?}");
+        let sound = |take: &Path| -> u64 {
+            (std::fs::read_dir(take).unwrap().flatten())
+                .filter(|e| e.file_name().to_string_lossy().starts_with("audio-"))
+                .map(|e| e.metadata().unwrap().len())
+                .sum()
+        };
+        let was = sound(&take);
         app.move_take(&take, &reverso);
         let to = takes_of(&root, "Reverso");
         assert_eq!(to.len(), 1, "{:?}", app.message);
         app.with_bench(station, |a| {
             assert_eq!(Some(a.unsaved_s()), left);
             assert_eq!(a.bench.session.saved_to(), Some(to[0].as_path()));
+            a.save_again();
+            a.wait_for_save();
+            assert_eq!(a.unsaved_s(), 0.0, "{:?}", a.message);
         });
+        // 6 s of the 15 before.
+        assert!(sound(&to[0]) > 2 * was, "{} of {was}", sound(&to[0]));
+        assert_eq!(takes_of(&root, "Daytona"), [] as [PathBuf; 0]);
         let _ = std::fs::remove_dir_all(&b);
     }
 }
