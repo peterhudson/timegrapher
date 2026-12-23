@@ -116,13 +116,7 @@ pub(super) fn outside_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Positio
     match s.outside.clone() {
         Some(words) => {
             ui.add(egui::Label::new(words).wrap());
-            // A stand taught position by position names its jogs as
-            // Teach does, and the words above name those (Felix 43).
-            let jogs = match s.differently {
-                true => teach_jogs(),
-                false => jogs(names),
-            };
-            jog_controls(ui, s, &jogs);
+            jog_controls(ui, s, &jogs(names));
         }
         None => {
             ui.label(BACK_WORDS);

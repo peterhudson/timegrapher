@@ -703,6 +703,21 @@ impl Recorder {
         self.note(&format!("{MOVED_TO}{code}"))
     }
 
+    /// Nobody knows where the watch is from `audio_s` on, until the next
+    /// move: noted as one to no position (#3658). From its start, it never
+    /// began in the one it was started in.
+    pub fn not_known_from(&mut self, audio_s: f64) -> io::Result<()> {
+        if audio_s <= 0.0 {
+            return self.never_moved(0.0, "");
+        }
+        self.notes.push(Note {
+            audio_s,
+            utc: utc(SystemTime::now()),
+            text: MOVED_TO.to_string(),
+        });
+        self.write_session(None, None)
+    }
+
     /// The moves noted from `audio_s` on never came about: a stand that
     /// couldn't turn the watch (#3515). Their notes go, and a take that
     /// began with one begins at `was` instead.

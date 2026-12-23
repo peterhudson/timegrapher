@@ -162,7 +162,7 @@ no Quit and Edit has only Remove All Masks….
 | --- | --- | --- |
 | **Open Recording…** (Ctrl+O) | Opens a WAV or FLAC file and analyses all of it. From outside your watches, it asks first whether to add it to one. | To read a recording from another app, or a file someone sent you. |
 | **Open Folder…** | Opens a take this app saved, or a folder of WAV or FLAC segments of one long run, joined end to end. | To reopen a take saved outside your watches. |
-| **Save…** (Ctrl+S) / **Save Again** | Saves the take so far. | To keep a take now. Dimmed while a kept take records into its folder by itself. |
+| **Save…** (Ctrl+S) / **Save Again** | Saves the take so far. With no "…" it goes into the watch picked, or Unsorted, with no question. | To keep a take now. Dimmed while a kept take records into its folder by itself. |
 | **Save** (Ctrl+S, no "…") | For an opened recording whose masks or positions changed: saves those into its session file. | To keep masking or position marks made on an opened take. |
 | **Save As…** (Ctrl+Shift+S) | Saves the take as a new take in a folder you choose. Save Again then goes there. Dimmed until the take has been saved once. | To make a copy somewhere else. |
 | **Save Analysis Only…** | Keeps the take's readings without its sound, in a new folder. Stop listening first. | For a long take whose sound would fill the disk. |

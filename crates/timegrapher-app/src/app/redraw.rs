@@ -44,6 +44,7 @@ impl TimegrapherApp {
             // On whichever station: a frame makes the move, or says why not.
             || self.watches_view.move_waiting.is_some()
             || self.bench.results.bg.test_read.is_some()
+            || self.run_down_reading()
             || self.kept_writing()
             || self.opening_input()
             || self.reading_level()

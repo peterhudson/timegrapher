@@ -531,6 +531,9 @@ pub struct Test {
     /// read: the beats are timed again then, so a switch since reads them
     /// again ([`Self::read_on`], #2510).
     read_after_switch: Option<f64>,
+    /// How fast the clock the positions so far were read on runs, ppm;
+    /// none for the card's own ([`Self::read_on_another_clock`], #3480).
+    read_ppm: Option<f64>,
     /// The names its words give positions in (#1994), the app's choice.
     pub names: crate::app::position::Names,
     /// Whether the take it ran in can carry on listening, so that, ended
@@ -621,6 +624,7 @@ impl Test {
             full: None,
             saved_read: SavedRead::NotRead,
             read_after_switch: None,
+            read_ppm: None,
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
@@ -1069,7 +1073,7 @@ impl Test {
 
     /// Whether a position's stretch is measured but not yet read.
     pub fn needs_reading(&self) -> bool {
-        self.done.len() < self.spans.len()
+        self.readings.is_none() && self.done.len() < self.spans.len()
     }
 
     /// The readings so far: each position measured, in order.
@@ -1325,16 +1329,16 @@ impl Test {
         }
         match &self.saved_read {
             SavedRead::Reading => {
-                Some("Analysing the saved take: these figures may change slightly.".to_string())
+                Some("Analysing the saved take: these figures may change.".to_string())
             }
             SavedRead::Failed(why) => Some(format!(
                 "These are the figures heard while listening: the saved take couldn't be \
-                 analysed again ({why}). Opened again, the take may read slightly differently."
+                 analysed again ({why}). Opened again, the take may read differently."
             )),
             SavedRead::NoSound => Some(
                 "These are the figures heard while listening: the take was saved without its \
                  sound, so it couldn't be analysed again. Opened again, the take may read \
-                 slightly differently."
+                 differently."
                     .to_string(),
             ),
             SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,
@@ -1370,11 +1374,12 @@ impl Test {
         settled_s: f64,
     ) {
         self.done.clear();
-        self.read_new(log, clock, masked, settled_s);
         if self.readings.is_some() {
             self.finish(log, clock, masked);
             // Read again from its sound once the take is saved with them.
             self.saved_read = SavedRead::Pending;
+        } else {
+            self.read_new(log, clock, masked, settled_s);
         }
     }
 
@@ -2993,8 +2998,8 @@ fn about_text_for(
     text.into()
 }
 
-/// How long each position settles and is measured, and how to read and
-/// keep the results.
+/// How long each position settles and is measured, and how to read the
+/// results.
 fn test_footer(ui: &mut egui::Ui, t: &Test) {
     let pal = theme::pal(ui);
     ui.add(

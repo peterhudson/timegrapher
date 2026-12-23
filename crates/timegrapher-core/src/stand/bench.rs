@@ -27,7 +27,7 @@ use super::feetech::{Answer, Present, SpeedUnit, Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
 };
-use super::live::{Feed, Live};
+use super::live::{Feed, Heaviest, Live};
 use super::port::{self, ControllerInfo, ControllerKey, PortError};
 use super::setup::{angle_words, Pose};
 use super::store::{self, StandSettings, StandStore};
@@ -70,7 +70,7 @@ pub const MAX_READ_FOR_S: f64 = 3600.0;
 pub(crate) const MAX_UNSET_JOG_DEG: f64 = 15.0;
 
 /// The words for a servo's role.
-fn role_name(role: Role) -> &'static str {
+pub(crate) fn role_name(role: Role) -> &'static str {
     match role {
         Role::Rotation => "rotation",
         Role::Tilt => "tilt",
@@ -341,6 +341,18 @@ pub struct ServoRow {
     voltage_range_v: [f64; 2],
     /// The most torque it gives, % of its own top.
     max_torque_pct: f64,
+    /// Whether its own protection from an overload is on (#3537): a load
+    /// above `overload_torque_pct` for `protection_time_s` then drops it to
+    /// `holding_torque_pct`, each % of its top torque.
+    overload_protection: bool,
+    overload_torque_pct: u8,
+    protection_time_s: f64,
+    holding_torque_pct: u8,
+    /// The heaviest load of its finished turns, where the app turned it
+    /// ([`Live::with_loads`]): the servo doesn't keep it, so `stand read`
+    /// has none.
+    #[serde(skip)]
+    heaviest: Option<Heaviest>,
     /// What its speed register counts in.
     #[serde(skip)]
     unit: SpeedUnit,
@@ -384,6 +396,11 @@ impl ServoRow {
         self.moving = p.moving;
     }
 
+    /// Its turns' heaviest load is `h`.
+    pub(super) fn keep_heaviest(&mut self, h: Heaviest) {
+        self.heaviest = Some(h);
+    }
+
     /// `rotation` or `tilt` when a stand in the store has this servo.
     pub fn role(&self) -> Option<&'static str> {
         self.role
@@ -409,7 +426,7 @@ impl ServoRow {
 
     /// Everything read from it, named, in the order the Stand pane's
     /// Details and Copy Details list them: its bus ID, count, torque and
-    /// faults, then [`ServoRow::reported`].
+    /// faults, the heaviest load of its turns, then [`ServoRow::reported`].
     pub fn facts(&self) -> Vec<(&'static str, String)> {
         let faults = match self.faults.is_empty() {
             true => "none".to_string(),
@@ -420,6 +437,10 @@ impl ServoRow {
             ("Count", self.raw.to_string()),
             ("Torque", on_off(self.torque_on).into()),
             ("Faults", faults),
+            (
+                HEAVIEST,
+                self.heaviest.map_or("no turns yet".into(), heaviest_words),
+            ),
         ];
         v.extend(self.reported());
         v
@@ -429,6 +450,17 @@ impl ServoRow {
     /// faults, named, in the units of the ST table's registers.
     fn reported(&self) -> Vec<(&'static str, String)> {
         let [low_v, high_v] = self.voltage_range_v;
+        let (protection, holds) = match self.overload_protection {
+            true => (
+                format!(
+                    "{}% for {} s",
+                    self.overload_torque_pct, self.protection_time_s
+                ),
+                format!("{}%", self.holding_torque_pct),
+            ),
+            // Off, nothing makes it drop (Walter 297 on #3675).
+            false => ("off".into(), "—".into()),
+        };
         vec![
             ("Speed", format!("{:.1}°/s", self.speed_deg_per_s)),
             ("Load", format!("{:.1}%", self.load_pct)),
@@ -441,8 +473,20 @@ impl ServoRow {
             ("Fault above", format!("{} °C", self.max_temperature_c)),
             ("Fault outside", format!("{low_v:.1} to {high_v:.1} V")),
             ("Torque limit", format!("{:.1}%", self.max_torque_pct)),
+            // On two rows: a wider value would push Details under the drawing.
+            ("Overload protection", protection),
+            ("Then holds at", holds),
         ]
     }
+}
+
+/// [`ServoRow::facts`]' name for the heaviest load of a servo's turns.
+const HEAVIEST: &str = "Heaviest load";
+
+/// "8.6% in 12 turns".
+fn heaviest_words(h: Heaviest) -> String {
+    let turns = if h.turns == 1 { "turn" } else { "turns" };
+    format!("{:.1}% in {} {turns}", h.load_pct, h.turns)
 }
 
 /// How far a `role` servo reads outside its limits, in words.
@@ -495,6 +539,9 @@ impl fmt::Display for ServoRow {
         }
         for (name, value) in self.reported() {
             write!(f, ", {} {value}", name.to_lowercase())?;
+        }
+        if let Some(h) = self.heaviest {
+            write!(f, ", {} {}", HEAVIEST.to_lowercase(), heaviest_words(h))?;
         }
         Ok(())
     }
@@ -613,6 +660,27 @@ pub fn sim_slow(n: usize, counts: u16) {
     for id in [port::SIM_TILT_ID, port::SIM_ROTATION_ID] {
         sim.bus().set_crawl(id, counts);
     }
+}
+
+/// Simulated controller `n` as one unplugged part way through a move: its
+/// rotation servo under way, and nothing driving it.
+#[cfg(feature = "sim")]
+pub fn sim_left_turning(n: usize) {
+    use super::feetech::{Bus, Torque, MID_POSITION};
+    let mut bus = Bus::new(port::sim_stream(n, false));
+    let id = port::SIM_ROTATION_ID;
+    let sent = (bus.set_goal_speed(id, 1))
+        .and_then(|_| bus.set_torque(id, Torque::On))
+        .and_then(|_| bus.set_goal_position(id, MID_POSITION / 2));
+    sent.expect("a simulated bus answers");
+}
+
+/// Turn the rotation of simulated controller `n` by hand to raw count
+/// `count`.
+#[cfg(feature = "sim")]
+pub fn sim_turn_by_hand(n: usize, count: u16) {
+    let sim = port::sim_stream(n, false);
+    assert!(sim.bus().turn_by_hand(port::SIM_ROTATION_ID, count));
 }
 
 /// Whether a servo of simulated controller `n` has its torque on, seen
@@ -1177,6 +1245,11 @@ impl Bench {
                 max_temperature_c: report.max_temperature_c,
                 voltage_range_v: [report.voltage_range_v.0, report.voltage_range_v.1],
                 max_torque_pct: report.max_torque_pct,
+                overload_protection: report.overload.on,
+                overload_torque_pct: report.overload.above_pct,
+                protection_time_s: report.overload.for_s,
+                holding_torque_pct: report.overload.holds_pct,
+                heaviest: None,
                 unit: report.unit,
             };
             let now = Answer {
@@ -1379,28 +1452,7 @@ impl Bench {
         Ok((moved, out.travel_counts.signum()))
     }
 
-    /// Recentre the servo on `id` where it stands, and move what the
-    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
-    /// every angle stays where it was. Its seam goes half a turn from
-    /// where it stands. Moves nothing.
-    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
-        self.need_store()?;
-        match self.ctl.recentre_here(id) {
-            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
-            // The servo may have recentred without its answer coming back:
-            // its counts can't be trusted, so they are dropped (Felix 38).
-            Err(e) => {
-                self.update_kept(|s| s.forget(id))?;
-                Err(format!(
-                    "{}, so the stand no longer knows where 6 Down is, nor its limits: set it up \
-                     again from Match",
-                    control(e)
-                ))
-            }
-        }
-    }
-
-    /// Move the kept zero and taught counts of the servo on `id` by
+    /// Move the kept zero of the servo on `id` by
     /// `shift` counts, in the store and here.
     fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
         self.update_kept(|s| s.shift(id, shift))
@@ -1464,8 +1516,8 @@ impl Bench {
 
     /// Put the seam of the servo on `id`, now set up, in the middle of
     /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
-    /// limits. Its zero and taught counts move with each recentring, kept
-    /// even when a later step fails, so they stay true to the servo
+    /// limits. Its zero moves with each recentring, kept
+    /// even when a later step fails, so it stays true to the servo
     /// (Felix 38).
     pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
         let axis = match self.axis(id) {
@@ -1598,12 +1650,14 @@ impl Bench {
                     )
                 })?;
                 let unreached = |u: Unreached| {
+                    // The angle on the side of the limit nearer it (#3111).
+                    let (_, need_deg) = u.limits.nearer(u.need_deg);
                     format!(
                         "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
                          its limits {:.1}° to {:.1}°",
                         p.label_as_typed(name),
                         role_name(u.role),
-                        u.need_deg,
+                        need_deg,
                         u.limits.low_deg(),
                         u.limits.high_deg()
                     )

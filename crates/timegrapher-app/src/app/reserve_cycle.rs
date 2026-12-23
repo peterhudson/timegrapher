@@ -424,7 +424,6 @@ impl TimegrapherApp {
                 .join(" "),
             id.detail()
         ));
-        self.bench_before_at(self.card_has_watch_at());
         self.card_turn_stops();
         let motion = self.stand_motion(&id);
         let mut stand = self.open_test_stand(id, motion);

@@ -102,6 +102,9 @@ pub const SHEET_NARROW: f32 = 900.0;
 /// margin.
 pub const SHEET_WIDE: f32 = 1400.0;
 
+/// The width of Delete Plan…'s and Delete Calibre…'s question, points.
+pub const DELETE_W: f32 = 360.0;
+
 /// A sheet with id `id`, over [`SHEET_BACKDROP`].
 pub fn sheet(id: egui::Id) -> Sheet {
     Sheet(egui::Modal::new(id).backdrop_color(SHEET_BACKDROP))

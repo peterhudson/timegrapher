@@ -1533,6 +1533,29 @@ fn a_watchs_unsaved_take_is_never_filed_in_another() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Opening a recording over a stopped Quick Listen asks once Unsorted
+/// Takes is clicked, and not before, so the "Not saved" hover doesn't
+/// name it as unasked (#3624).
+#[test]
+fn opening_over_a_stopped_quick_listen_asks_once_unsorted_is_clicked() {
+    for clicked in [false, true] {
+        let (mut app, base) = two(&format!("open-over-{clicked}"));
+        app.stations.truncate(1);
+        assert!(app.quick_listen_ready(true));
+        heard_and_stopped(&mut app, &base, 6.0);
+        assert!(app.quick_unsaved() && app.unsaved_s() > 5.0);
+        if clicked {
+            app.unsorted_clicked();
+        }
+        let take = base.join("Timegrapher Data/Unsorted/earlier");
+        std::fs::create_dir_all(&take).unwrap();
+        app.take_action(Some(watches::TakeAction::Open(take)));
+        let asks = matches!(app.confirm, Some(Confirm::Open { .. }));
+        assert_eq!(asks, clicked);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// #3662: a take of one watch opened with another picked, by every way a
 /// take is opened, opens as its own watch, and a lift angle set then goes
 /// to that watch, or to none, and never to the one that was picked.
@@ -1738,13 +1761,13 @@ fn a_take_given_at_launch_opens_as_its_own_watch() {
         "take_part01-001.wav",
         10.0,
     ));
-    let mut given = vec![take.clone(), takes.join("../takes/old one")];
+    let given = vec![take.clone(), takes.join("../takes/old one")];
     #[cfg(unix)]
-    {
+    let given = {
         let link = base.join("link to it");
         std::os::unix::fs::symlink(&take, &link).unwrap();
-        given.push(link);
-    }
+        [given, vec![link]].concat()
+    };
     for path in given {
         let mut app = TimegrapherApp::new(Some(path.clone()), Some(settings.clone()));
         while app.bench.recording.batch.is_some() {

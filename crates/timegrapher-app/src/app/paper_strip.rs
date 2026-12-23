@@ -156,7 +156,7 @@ impl TimegrapherApp {
         match &self.bench.recording.live {
             Some(live) if !self.running() => unheard_spans(
                 &self.bench.results.trend,
-                self.bench.take.average_s,
+                self.charted_average_s(),
                 live.duration_s(),
             ),
             _ => Vec::new(),
@@ -276,25 +276,7 @@ impl TimegrapherApp {
     /// two overlap: what is shaded as settling is not read, and what is
     /// culled is shaded (Hugh).
     pub(super) fn strip_settles(&self) -> Vec<(f64, f64, &'static str)> {
-        let mut settling =
-            super::masks::settlings(&self.bench.session, &self.bench.test.guided_unused);
-        // A test's take opened: its marks say what each stretch was, so
-        // the gaps the session file leaves between its entries are
-        // settling only where the test settled (#1957).
-        if self.marks_opened() {
-            let marked: Vec<(f64, f64)> = self
-                .bench
-                .test
-                .guided_unused
-                .iter()
-                .filter(|s| s.2 != guided::SETTLING)
-                .map(|&(a, b, _)| (a, b))
-                .collect();
-            settling = settling
-                .iter()
-                .flat_map(|&(a, b)| crate::strip::showing(a, b, marked.iter().copied()))
-                .collect();
-        }
+        let mut settling = self.settlings_marked();
         // A stretch that ended within its Settle is one settle band, live
         // as opened (Hugh 102 on #2159): an opened take's session file
         // gives it as settling; live, the opening stretch the watch was

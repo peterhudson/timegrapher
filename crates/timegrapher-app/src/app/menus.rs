@@ -178,6 +178,8 @@ impl TimegrapherApp {
         match c {
             MenuCommand::Save if self.marks_unsaved() => Some("Save"),
             MenuCommand::Save if self.bench.session.saved_to().is_some() => Some("Save Again"),
+            // Into the watch picked, or Unsorted: nothing is asked (#3505).
+            MenuCommand::Save if self.watch_takes_dir().is_some() => Some("Save"),
             MenuCommand::Save => Some("Save…"),
             MenuCommand::CheckForUpdates => Some("Check for Updates…"),
             _ => None,
@@ -372,6 +374,8 @@ impl TimegrapherApp {
     pub(super) fn save_as_off_hint(&self) -> &'static str {
         if self.opened_recording() {
             self.nothing_to_save_hint()
+        } else if self.watch_takes_dir().is_some() {
+            "Save once first"
         } else {
             "Save once first; Save… asks where"
         }

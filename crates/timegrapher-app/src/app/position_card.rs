@@ -367,6 +367,15 @@ impl TimegrapherApp {
         }
     }
 
+    /// The picker's hover where the position can be set, `keys` stepping it.
+    pub(super) fn picker_hover(&self, keys: &str, settle: &str) -> String {
+        let turns = self.stand_turns_picks();
+        if turns && self.names_no_position() {
+            return position_not_known::PICKER_HOVER.to_string();
+        }
+        format!("{} {settle}", picker_hint(keys, turns))
+    }
+
     /// The picker in `row`: ‹, the name with its menu of the six or ten,
     /// and ›; on a compact card the menu alone. While the cursor is out,
     /// it names the cursor's pick in the accent, outlined, with a bar
@@ -390,11 +399,8 @@ impl TimegrapherApp {
             Some(c) => RichText::new(label).color(c),
             None => RichText::new(label),
         };
-        let hint = if editable && not_known {
-            position_not_known::PICKER_HOVER.to_string()
-        } else if editable {
-            let keys = cursor_keys(ui.ctx());
-            format!("{} {settle}", picker_hint(keys, self.stand_turns_picks()))
+        let hint = if editable {
+            self.picker_hover(cursor_keys(ui.ctx()), settle)
         } else {
             self.position_lock_words().to_string()
         };

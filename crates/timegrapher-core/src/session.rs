@@ -1851,7 +1851,6 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 /// values `session` gives, for any interface that shows them.
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
-pub(crate) use session_aggregates::and_list;
 pub use session_aggregates::{
     comparison, group_count, group_mean, has_mean, judge_rows_lock, largest_beat_error,
     mean_of_words, mean_se, position_rows, positions_table, sourced, sourced_indices,
@@ -2050,6 +2049,16 @@ pub fn no_regular_beat(jitter_us: Option<f64>, bph_set: Option<u32>) -> String {
 /// otherwise stand (#510): "No regular beat found (…). There are no rate,
 /// amplitude or beat error readings."
 pub const NO_READINGS: &str = "There are no rate, amplitude or beat error readings.";
+
+/// What a reading still waiting under 10 s says in its rate's place: how
+/// long its beats span, from its `caveats`, and [`NO_READINGS`].
+pub fn no_readings_yet(caveats: &[crate::measure::Caveat]) -> String {
+    let span = caveats
+        .iter()
+        .find(|c| matches!(c, crate::measure::Caveat::ShortSpan { .. }))
+        .and_then(|c| c.long(None));
+    span.map_or_else(|| NO_READINGS.into(), |s| format!("{s} {NO_READINGS}"))
+}
 
 /// [`crate::measure::no_watch_text`] for a measurement, by its no-watch
 /// reason ([`crate::measure::NoWatchReason::Scatter`] where it gives none).

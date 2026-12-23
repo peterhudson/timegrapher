@@ -27,7 +27,7 @@ the Save menu. Beyond it:
   Away**. A test's sound is always asked about; a Quick Listen take's
   is asked about only before a watch is picked or a New Test set up
   over it.
-- **Save…**, in the File menu, keeps the take: into the watch picked,
+- **Save**, in the File menu, keeps the take: into the watch picked,
   into Unsorted after Quick Listen, and otherwise into a folder you
   pick. **Save Again** (Ctrl+S) brings that copy up to date, and **Save
   As…** (Ctrl+Shift+S) copies it to a new folder.
@@ -55,7 +55,8 @@ Copy…** instead.
 
 With more than one, as after a crash with several stations listening,
 the status bar gives their number, and each answer, **Later** included,
-goes on to the next. The message says which station recorded it.
+goes on to the next. The message says which station recorded it, and
+**Open** and **Open Take** open it on that station's tab.
 
 ## The Take's Menu
 
@@ -178,7 +179,7 @@ up whole. Chapter 24 gives where it is and how to move it.
 
 Two things are kept in the app's settings folder, not the Watches
 folder: each sound input's stored clock correction (`clocks.json`, M3),
-used for a recording with no clock log of its own, and the calibres you
+used for a recording with no clock log of its own or too short a one, and the calibres you
 added (`calibres.json`, chapter 24). Back up that folder too, and copy
 it with the Watches folder to a new computer. Chapter 27 gives where it
 is on each system.

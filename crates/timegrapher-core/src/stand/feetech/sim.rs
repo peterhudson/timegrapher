@@ -116,6 +116,9 @@ pub(crate) struct SimServo {
     /// Counts it turns between two reads of its position at most, at any
     /// speed; 0 for [`Self::paced`]'s word ([`SimBus::set_crawl`]).
     crawl: u16,
+    /// The raw load it reads at each step of its next moves, in order;
+    /// [`MOVING_LOAD`] once they run out ([`SimBus::set_loads`]).
+    loads: VecDeque<u16>,
 }
 
 /// A simulated servo's firmware and servo versions, as it reports them.
@@ -158,6 +161,7 @@ impl SimServo {
             paced: false,
             to_go: 0,
             crawl: 0,
+            loads: VecDeque::new(),
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         // What it reports of itself (Stand pane Details, #3342): made-up
@@ -170,6 +174,10 @@ impl SimServo {
             (register::MAX_TEMPERATURE, 70),
             (register::MIN_VOLTAGE, 40),
             (register::MAX_VOLTAGE, 80),
+            (register::UNLOAD_CONDITION, register::UNLOAD_OVERLOAD),
+            (register::HOLDING_TORQUE, 20),
+            (register::PROTECTION_TIME, 200),
+            (register::OVERLOAD_TORQUE, 80),
             (register::PRESENT_VOLTAGE, SIM_VOLTAGE_DV),
             (register::PRESENT_TEMPERATURE, SIM_TEMPERATURE_C),
         ] {
@@ -294,9 +302,13 @@ impl SimServo {
         let moving = self.to_go != 0;
         let speed = self.word(register::GOAL_SPEED);
         self.registers[usize::from(register::MOVING)] = u8::from(moving);
+        let load = match moving {
+            true => self.loads.pop_front().unwrap_or(MOVING_LOAD),
+            false => 0,
+        };
         for (r, v) in [
             (register::PRESENT_SPEED, speed),
-            (register::PRESENT_LOAD, MOVING_LOAD),
+            (register::PRESENT_LOAD, load),
             (register::PRESENT_CURRENT, MOVING_CURRENT),
         ] {
             self.set_word(r, if moving { v } else { 0 });
@@ -431,6 +443,15 @@ impl SimBus {
     pub(crate) fn set_stuck(&mut self, id: u8, stuck: bool) {
         if let Some(s) = self.servo_mut(id) {
             s.stuck = stuck;
+        }
+    }
+
+    /// The raw loads the servo now on `id` reads at each step of its next
+    /// moves, its direction bit in them ([`register::PRESENT_LOAD`]).
+    #[cfg(test)]
+    pub(crate) fn set_loads(&mut self, id: u8, loads: &[u16]) {
+        if let Some(s) = self.servo_mut(id) {
+            s.loads = loads.iter().copied().collect();
         }
     }
 

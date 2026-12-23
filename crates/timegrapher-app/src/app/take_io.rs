@@ -54,8 +54,8 @@ impl TimegrapherApp {
     }
 
     /// A new averaging time, for the readings and every pane: the readings
-    /// over the whole session are worked out again (while listening, in the
-    /// background), and the tick and tock sound follows it.
+    /// over the whole session are worked out again in the background
+    /// ([`Self::refresh_trend_shown`]), and the tick and tock sound follows it.
     pub(super) fn set_average(&mut self, seconds: f64) {
         self.bench.take.average_s = seconds;
         let span = self.sound_span();
@@ -64,7 +64,6 @@ impl TimegrapherApp {
         }
         // The sound kept so far covered the old span.
         self.bench.results.sound_at = None;
-        self.refresh_trend();
     }
 
     /// Clear every run of readings, for a new session or a change that
@@ -1221,13 +1220,12 @@ impl TimegrapherApp {
         // The stretches masked out, in the saved sound's own time. Every
         // entry lists them all, so each comes back when the take is
         // opened, even one in a settling gap; `timegrapher session`
-        // counts only the part inside an entry's stretch.
+        // counts only the part inside an entry's stretch. One still open
+        // (the stand turning, held or not known where) is masked so far.
         let masked: Vec<[f64; 2]> = self
-            .bench
-            .take
-            .masked
-            .iter()
-            .filter_map(|&(a, b)| {
+            .masked_drawn()
+            .into_iter()
+            .filter_map(|(a, b)| {
                 Some([
                     self.bench.session.audio_of(a)?,
                     self.bench.session.audio_of(b)?,
@@ -1734,11 +1732,10 @@ impl TimegrapherApp {
         self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();
         if let Some(r) = timegrapher_core::recorder::recorded_setup(path) {
-            // Cut off before its stand turned anywhere: masked whole, as it
+            // Cut off with its position not known: masked from there, as it
             // was when it was heard, a mask only a save writes (#3449).
-            let whole = timegrapher_core::take_length::of_files(files);
-            if let Some(end) = whole.filter(|_| r.unplaced()) {
-                self.put_masked(vec![(0.0, end)]);
+            if let Some(end) = timegrapher_core::take_length::of_files(files) {
+                self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
             return self.put_recorded(r, path);
@@ -2775,9 +2772,9 @@ pub(super) struct Opened {
     trend: Vec<TrendPoint>,
     pub(super) clock: Option<timegrapher_core::clock::ClockFit>,
     /// Where the clock came from, in core's words.
-    clock_source: Option<String>,
+    pub(super) clock_source: Option<String>,
     /// Its USB lines, when core keeps them out of its clock (#2298).
-    usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
+    pub(super) usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,
