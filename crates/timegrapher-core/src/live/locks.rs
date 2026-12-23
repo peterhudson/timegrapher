@@ -141,6 +141,24 @@ impl LiveAnalyzer {
             crate::set_rate::judged(no_watch.is_none(), no_watch),
             awaiting,
         );
+        let heard = |every_place| {
+            crate::set_rate::disagrees_with(
+                Some(set),
+                verdict,
+                every_place,
+                lock.guessed,
+                rate,
+                measured,
+            )
+        };
+        // Whether the beats fall on every place is asked only where the
+        // answer turns on it: it goes through every beat since the lock,
+        // and each of a redraw's readings asked it, so a redraw took longer
+        // the longer the take ran (#3494).
+        let skips = heard(false);
+        if no_watch == Some(measure::NoWatchReason::SkipsPlaces) || heard(true) == skips {
+            return skips;
+        }
         // The lock's beats so far, where the reading's own stretch can be
         // too short to say whether they fall on every place.
         let lock_beats = {
@@ -148,16 +166,10 @@ impl LiveAnalyzer {
             let z = self.beats.partition_point(|b| b.time <= t);
             &self.beats[a..z.max(a)]
         };
-        let every_place = no_watch != Some(measure::NoWatchReason::SkipsPlaces)
-            && measure::skipped_places::holds_every_place(lock_beats, lock.from_s);
-        crate::set_rate::disagrees_with(
-            Some(set),
-            verdict,
-            every_place,
-            lock.guessed,
-            rate,
-            measured,
-        )
+        heard(measure::skipped_places::holds_every_place(
+            lock_beats,
+            lock.from_s,
+        ))
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is
@@ -541,5 +553,44 @@ mod tests {
         };
         assert_eq!(points(&l), points(&watch));
         assert!(points(&l)[0].is_some());
+    }
+
+    /// With the beat rate set, as a calibre sets it, a reading costs no more a
+    /// day into the take than an hour in: whether the beats fall on every place
+    /// of the rate, which goes through them all, is asked only where the answer
+    /// turns on it (#3494).
+    #[test]
+    fn a_reading_at_a_set_rate_costs_no_more_a_day_in() {
+        let sound = crate::synth::generate(
+            &crate::synth::SynthConfig {
+                duration_s: 30.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.bph = Some(28_800);
+        let mut live = LiveAnalyzer::new(sound.sample_rate, cfg);
+        live.push(&sound.samples);
+        assert!(live.reading(10.0).rate_s_per_day.is_some());
+        // The same beats going on for `hours`, as if heard all along.
+        let mut quickest_of = |hours: usize| {
+            let mut b = *live.beats.last().unwrap();
+            while live.beats.len() < hours * 28_800 {
+                b.index += 1;
+                b.time += 0.125;
+                live.beats.push(b);
+            }
+            live.beats_gen = fresh_gen();
+            let once = || {
+                let start = std::time::Instant::now();
+                assert!(live.reading_at(b.time, 10.0).rate_s_per_day.is_some());
+                start.elapsed()
+            };
+            (0..5).map(|_| once()).min().unwrap()
+        };
+        let (hour, day) = (quickest_of(1), quickest_of(24));
+        assert!(day < hour * 4, "an hour in {hour:?}, a day in {day:?}");
     }
 }

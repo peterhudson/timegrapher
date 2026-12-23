@@ -364,6 +364,7 @@ impl LiveAnalyzer {
     /// `log` as the figures' analyzer, set as live is: its clock, masks,
     /// known flags, profile span and the caller's breaks.
     fn set_view(&mut self, log: BeatLog) {
+        self.newest = Default::default();
         self.as_file.view = Some(Box::new(self.view_of(log)));
         self.as_file.fresh = std::sync::OnceLock::new();
     }
@@ -379,9 +380,7 @@ impl LiveAnalyzer {
         v.rate_clock = self.rate_clock.clone();
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
-        let caller: Vec<f64> = (self.breaks.iter().copied())
-            .filter(|b| !self.intrinsic_breaks.contains(b))
-            .collect();
+        let caller: Vec<f64> = self.given_breaks().collect();
         if !caller.is_empty() {
             v.set_breaks(caller);
         }
@@ -392,6 +391,7 @@ impl LiveAnalyzer {
     /// figures are the saved take's of all of it: for a stop, before the
     /// stopped figures show. Nothing once the figures are live's own.
     pub fn read_as_file_now(&mut self) {
+        self.newest = Default::default();
         if !self.as_file.on {
             return;
         }
