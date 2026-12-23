@@ -388,6 +388,8 @@ impl LiveAnalyzer {
         let earlier = locks.0.last().map_or(0, from);
         let from_s = match locks.0.last() {
             Some(lock) if earlier > 0 => {
+                // Its beats count from inside the sound gathered.
+                debug_assert!(since <= lock.from_s, "{since} {}", lock.from_s);
                 self.beats.truncate(earlier);
                 self.let_go_from(lock.from_s, &lock.before);
                 lock.from_s
