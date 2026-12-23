@@ -3378,9 +3378,7 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
         .collect()
 }
 
-/// [`entries_of`] a layer of positions and their settling, read to `end`;
-/// one stretch read to the sound's end has no times, settled first or not,
-/// as `[[recorded]]` lists it.
+/// [`entries_of`] a layer of positions and their settling, read to `end`.
 fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
     let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
         .map(|i| {
@@ -3391,11 +3389,7 @@ fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
             (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
         })
         .collect();
-    let mut out = entries_of(&spans, settles);
-    if let [(start, None, _)] = out.as_mut_slice() {
-        *start = None;
-    }
-    out
+    entries_of(&spans, settles)
 }
 
 /// The breaks a whole take is read across, in the caveat's words: a
