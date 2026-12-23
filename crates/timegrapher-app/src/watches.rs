@@ -956,7 +956,7 @@ pub fn started_words(t: &Take) -> String {
 /// on its saved results); `None` for any other take. Read once per change
 /// of the results file.
 pub fn positions_means(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3])> {
-    positions_summary(dir).map(|m| (m.0.measured, m.1))
+    positions_summary(dir).map(|m| (m.0, m.1))
 }
 
 /// Whether a take's row shows a dim dash for its figures: a Power
@@ -983,35 +983,11 @@ pub fn row_test(dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
     }
 }
 
-/// How many positions a Positions Test measured, and how many of them
-/// its mean rate and amplitude are over (core `session::group_count`): one
-/// measured can have no reading, so can count in neither (#2922).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Measured {
-    measured: usize,
-    rate: usize,
-    amplitude: usize,
-}
-
-impl Measured {
-    /// The counts behind the means of `t`, the table of `f`.
-    fn of(f: &crate::guided::FullWind, t: &crate::guided::Table) -> Self {
-        use timegrapher_core::session::{group_count, sourced_indices_over};
-        use timegrapher_core::steadiness::SeriesKind;
-        let over: Vec<_> = t.order.iter().map(|p| p.core()).collect();
-        let ix = sourced_indices_over(None, &crate::guided::kept_figures(f), &over);
-        Measured {
-            measured: ix.positions.len(),
-            rate: group_count(&ix.positions, SeriesKind::Rate, None),
-            amplitude: group_count(&ix.positions, SeriesKind::Amplitude, None),
-        }
-    }
-}
-
-/// A Positions Test take's counts, its Mean row, and its hover's lines
-/// under them: the Beat Error lines, then the stand's notes.
-fn positions_summary(dir: &std::path::Path) -> Option<(Measured, [Option<f64>; 3], String)> {
-    type Means = (Measured, [Option<f64>; 3], String);
+/// A Positions Test take's count of positions, its Mean row, and its
+/// hover's paragraphs under the row's figures: what the means are of,
+/// the Beat Error lines and the stand's notes.
+fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], String)> {
+    type Means = (usize, [Option<f64>; 3], String);
     type Cache = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, Means)>;
     thread_local! {
         static MEANS: std::cell::RefCell<Cache> = Default::default();
@@ -1030,18 +1006,20 @@ fn positions_summary(dir: &std::path::Path) -> Option<(Measured, [Option<f64>; 3
             .and_then(|t| crate::guided::FullWind::from_json(&t).ok())
             .map(|f| {
                 let t = crate::guided::kept_table(&f);
+                let means = [t.mean_rate, t.mean_amplitude, t.mean_beat_error];
+                let over = [0, 1].map(|i| (t.mean_over[i], means[i].is_some()));
+                let mut text = means_hover(t.rows.len(), over);
                 // The stand's notes on readings it flagged follow in a
                 // paragraph of their own, one to a line (#3053, #3202).
-                let lines = [
+                for p in [
                     t.beat_error_lines.join(" "),
                     crate::guided::kept_notes(&f).join("\n"),
-                ];
-                let lines = lines.into_iter().filter(|p| !p.is_empty());
-                (
-                    Measured::of(&f, &t),
-                    [t.mean_rate, t.mean_amplitude, t.mean_beat_error],
-                    lines.collect::<Vec<_>>().join("\n\n"),
-                )
+                ] {
+                    if !p.is_empty() {
+                        text.push_str(&format!("\n\n{p}"));
+                    }
+                }
+                (t.rows.len(), means, text)
             })
             .unwrap_or_default();
         m.insert(dir.to_path_buf(), (modified, means.clone()));
@@ -1136,30 +1114,20 @@ fn figures_hover(count: Option<usize>, reserve: bool) -> String {
     }
 }
 
-/// [`figures_hover`] for a Positions Test whose positions `n` counts: where
-/// one measured has no reading, how many the mean is over, a line each for
-/// Rate and Amplitude when they differ (#2922).
-fn means_hover(n: Measured) -> String {
-    let all = n.measured;
-    if n.rate == all && n.amplitude == all {
-        return figures_hover(Some(all), false);
+/// [`figures_hover`] for a Positions Test of `n` positions, its rate and
+/// its amplitude each `over` some of them, with a mean or none: where one
+/// measured has no reading or there is no mean, what each is of, a line
+/// each when they differ (#2922).
+fn means_hover(n: usize, over: [(usize, bool); 2]) -> String {
+    if n == 0 || over == [(n, true); 2] {
+        return figures_hover(Some(n), false);
     }
-    let line = |name: &str, over: usize| match (over, all) {
-        (0, 1) => format!("{name}: the one position measured doesn't give one."),
-        (0, _) => format!("{name}: none of the {all} positions measured gives one."),
-        (1, 1) => format!("{name}: the one position measured."),
-        (1, _) => format!("{name}: from 1 of the {all} positions measured."),
-        _ if over == all => format!("{name}: Mean of the {all} positions measured."),
-        _ => format!("{name}: Mean of {over} of the {all} positions measured."),
-    };
-    if n.rate == n.amplitude && n.rate > 0 {
-        return format!("\n\n{}", line("Rate and Amplitude", n.rate));
+    let [rate, amplitude] =
+        over.map(|(of, mean)| timegrapher_core::session::mean_of_words(of, n, mean));
+    if over[0] == over[1] && over[0].0 > 0 {
+        return format!("\n\nRate and Amplitude: {rate}.");
     }
-    format!(
-        "\n\n{}\n{}",
-        line("Rate", n.rate),
-        line("Amplitude", n.amplitude)
-    )
+    format!("\n\nRate: {rate}.\nAmplitude: {amplitude}.")
 }
 
 /// The hover's words for a test whose figures are part by part in its
@@ -1695,11 +1663,7 @@ fn take_hover(
     let test = count
         .map(|_| TakeTest::Positions)
         .or_else(|| timegrapher_core::library::take_test(dir));
-    let summary = positions_summary(dir);
-    let mut figures = match &summary {
-        Some(s) => means_hover(s.0),
-        None => figures_hover(count, reserve),
-    };
+    let mut figures = positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2);
     if test == Some(TakeTest::Poise) {
         figures.push_str(&poise_hover(cx.readings.poise().of(dir)));
         // The stand's notes its take kept, after its Beat Error lines, as
@@ -1707,9 +1671,6 @@ fn take_hover(
         if !t.stand_notes.is_empty() {
             figures.push_str(&format!("\n\n{}", t.stand_notes.join("\n")));
         }
-    }
-    if let Some((_, _, lines)) = summary.filter(|s| !s.2.is_empty()) {
-        figures.push_str(&format!("\n\n{lines}"));
     }
     match cx.readings.of(dir) {
         Some(TakeReading::Reading) => figures

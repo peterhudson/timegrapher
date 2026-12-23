@@ -3045,6 +3045,10 @@ pub struct Table {
     /// where they differ.
     pub largest_label: String,
     pub largest_counts: Option<String>,
+    /// How many of the rows gave a rate, and an amplitude: those the mean
+    /// is over, where there is one (core
+    /// [`stop::table::PositionsFigures::over`], #2922).
+    pub mean_over: [usize; 2],
     /// The positions the table is over, in order: its rows' slots
     /// ([`table_slots`]).
     pub order: Vec<Position>,
@@ -3160,7 +3164,7 @@ fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Po
 
 /// A saved test's figures, as core reads them, each with the ±s it was
 /// saved with (none in a save from before #2995).
-pub(crate) fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
+fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
     full.positions
         .iter()
         .filter_map(|k| {
@@ -3202,11 +3206,7 @@ fn table_of_over(
     // them (Norm 189); the other tests' over their own order.
     let pf = match kind {
         Kind::Positions => stop::table::positions_figures(figures, &over, &over),
-        _ => stop::table::PositionsFigures {
-            ix: session::sourced_indices_over(None, figures, &over),
-            largest_label: stop::table::LARGEST_DIFFERENCE.into(),
-            counts: None,
-        },
+        _ => stop::table::PositionsFigures::of(session::sourced_indices_over(None, figures, &over)),
     };
     let ix = pf.ix;
     // The note only when a position is left out of the average, or there
@@ -3250,6 +3250,7 @@ fn table_of_over(
         dvh_amplitude: ix.dvh_amplitude,
         largest_label: pf.largest_label,
         largest_counts: pf.counts,
+        mean_over: pf.over,
         order: order.to_vec(),
         notes,
         durations: Vec::new(),

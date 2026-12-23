@@ -330,6 +330,25 @@ pub fn group_count(
     group_values(positions, kind, group).map_or(0, |v| v.iter().filter(|x| x.is_finite()).count())
 }
 
+/// What a mean over `over` of the `measured` positions is of, to follow
+/// its figure's name: "the mean of 5 of the 6 positions measured"; `mean`,
+/// whether there is one, as a list of stops has none from one reading
+/// (#2922).
+pub fn mean_of_words(over: usize, measured: usize, mean: bool) -> String {
+    let words = match (over, measured) {
+        (0, 1) => return "the one position measured gives none".into(),
+        (0, n) => return format!("none of the {n} positions measured gives one"),
+        (1, 1) => "from the one position measured".into(),
+        (1, n) => format!("from 1 of the {n} positions measured"),
+        (o, n) if o == n => format!("the mean of the {n} positions measured"),
+        (o, n) => format!("the mean of {o} of the {n} positions measured"),
+    };
+    match mean {
+        true => words,
+        false => format!("no mean {words}"),
+    }
+}
+
 /// The values [`group_mean`] takes its mean of, or `None` where it gives
 /// none: a beat error's of the one source [`select_beat_errors`] picks
 /// over every position, and only from [`MEAN_LEAST_POSITIONS`] of them.
@@ -1533,6 +1552,23 @@ mod tests {
             .unwrap();
         assert_eq!(ch.ses.rate, Some(0.3));
         assert_eq!(ch.ses.amplitude, Some(1.5));
+    }
+
+    /// Each form of what a mean is of, whole (#2922, Hugh 211 on #3590).
+    #[test]
+    fn a_mean_says_how_many_positions_it_is_of() {
+        for (over, measured, mean, words) in [
+            (5, 6, true, "the mean of 5 of the 6 positions measured"),
+            (3, 3, true, "the mean of the 3 positions measured"),
+            (1, 3, true, "from 1 of the 3 positions measured"),
+            (1, 3, false, "no mean from 1 of the 3 positions measured"),
+            (1, 1, true, "from the one position measured"),
+            (1, 1, false, "no mean from the one position measured"),
+            (0, 2, false, "none of the 2 positions measured gives one"),
+            (0, 1, false, "the one position measured gives none"),
+        ] {
+            assert_eq!(mean_of_words(over, measured, mean), words);
+        }
     }
 
     /// The count behind each mean is the positions it is taken over: a
