@@ -1405,6 +1405,7 @@ fn a_crash_long_into_a_visit_keeps_the_run_to_the_last_minute() {
     let r = t.results.as_ref().expect("its results");
     assert!((60.0..101.0).contains(&r.run_s), "{}", r.run_s);
     assert_eq!(r.hours, hours);
+    assert!(!r.hours_left_out(), "read over whole rounds");
     assert_eq!(r.wind_s, wind_s);
 }
 
