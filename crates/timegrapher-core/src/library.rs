@@ -67,8 +67,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// note, `notes` (#2222). 8: a take gained its Test Plan run, `plan_run`
 /// (#3062). 9: a take gained its stand's notes, `stand_notes` (#3053).
 /// 10: a take a stand turned lists every position it measured, and gained
-/// `by_position` (#3593).
-const CACHE_FORMAT: u32 = 10;
+/// `by_position` (#3593). 11: a turned run is placed in its sound, and a
+/// stop that was lost sound isn't confirmed (#3735).
+const CACHE_FORMAT: u32 = 11;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
