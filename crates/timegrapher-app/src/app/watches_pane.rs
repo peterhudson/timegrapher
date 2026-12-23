@@ -621,7 +621,9 @@ impl TimegrapherApp {
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
         if let Some(busy) = self.take_refusal(take, false) {
             if busy.ends {
-                self.watches_view.move_waiting = Some((take.to_path_buf(), id.to_string()));
+                let waiting = &mut self.watches_view.moves_waiting;
+                waiting.retain(|(t, _)| t != take);
+                waiting.push((take.to_path_buf(), id.to_string()));
                 let ends = match busy.why == SAVING_INTO {
                     true => "it is saved",
                     false => "its figures are read",
@@ -834,29 +836,30 @@ impl TimegrapherApp {
         self.running() && Path::new(&self.bench.keeping.opened_path).starts_with(dir)
     }
 
-    /// The take asked to move while it was busy with something that ends
+    /// Each take asked to move while it was busy with something that ends
     /// by itself ([`Self::move_take`], #3311), moved once nothing holds
     /// it. Busy then with something only the person can end (recording,
-    /// playing, being copied or kept), the move is dropped, and a warning
-    /// names it (Hugh 205 on #3312).
+    /// playing, being copied or kept), its move is dropped, and a warning
+    /// names it (Hugh 205 on #3312), said after the moves made.
     pub(super) fn move_when_read(&mut self) {
-        let Some((take, id)) = self.watches_view.move_waiting.clone() else {
-            return;
-        };
-        match self.take_refusal(&take, false) {
-            Some(Busy { ends: true, .. }) => {}
-            Some(Busy { why, .. }) => {
-                self.watches_view.move_waiting = None;
-                self.error(format!(
-                    "\"{}\" didn't move to {}. {why}",
-                    file_name(&take),
-                    self.watch_name(&id)
-                ));
+        let mut refused = Vec::new();
+        for (take, id) in std::mem::take(&mut self.watches_view.moves_waiting) {
+            match self.take_refusal(&take, false) {
+                Some(Busy { ends: true, .. }) => {
+                    self.watches_view.moves_waiting.push((take, id));
+                }
+                Some(Busy { why, .. }) => {
+                    refused.push(format!(
+                        "\"{}\" didn't move to {}. {why}",
+                        file_name(&take),
+                        self.watch_name(&id)
+                    ));
+                }
+                None => self.move_take(&take, &id),
             }
-            None => {
-                self.watches_view.move_waiting = None;
-                self.move_take(&take, &id);
-            }
+        }
+        if !refused.is_empty() {
+            self.error(refused.join(" "));
         }
     }
 
@@ -1471,12 +1474,14 @@ impl TimegrapherApp {
     /// so far stand, being read at that rate already (such as a calibre's
     /// 28800 after Auto found 28800, or Auto where Auto found the rate, as
     /// core's `set_bph` says), so the strip and trends keep all heard so far.
+    /// Beats back from before a rate tried meanwhile are not those on show.
     fn set_live_bph(&mut self, bph: Option<u32>) -> bool {
         self.put_bph(bph);
         let Some(l) = self.bench.recording.live.as_mut() else {
             return false;
         };
-        l.set_bph(bph)
+        let was = l.bph();
+        l.set_bph(bph) && (was.is_none() || l.bph() == was)
     }
 
     /// Quick Listen's settings: no watch, no calibre, the default lift

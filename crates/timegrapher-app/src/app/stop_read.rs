@@ -8,6 +8,10 @@
 //! the paused take, drops it. Once the take is saved, the beats it read
 //! are kept in core's beat cache as the saved copy's, so opening the copy
 //! straight after finds them rather than reading its sound again (#2167).
+//! A beat rate set while stopped reads the sound again at that rate, and
+//! what it reads is put in the live engine too, whose beats at the old
+//! rate went (#3692): the strip shows them, and listening goes on from
+//! them.
 //! While it reads, the session keeps its own copy of every hour it reads,
 //! none let go to the take kept in a watch until it is done (#2779).
 
@@ -30,6 +34,8 @@ pub(in crate::app) struct StopRead {
     pub(in crate::app) started: Instant,
     /// What the wait calls the take.
     pub(in crate::app) label: String,
+    /// The beat rate set it is read at, or Auto.
+    bph: Option<u32>,
     /// The take read, once it is.
     read: Option<Box<StoppedTake>>,
 }
@@ -98,6 +104,7 @@ impl TimegrapherApp {
             Err(e) => return self.stop_read_failed(&e.to_string()),
         };
         let inputs = ready_engine_inputs(self.open_inputs(&[], &[]), &opening.1, duration_s);
+        let bph = inputs.bph;
         let settings = self.entry_settings(&opening.1);
         let (tx, rx) = std::sync::mpsc::channel();
         let (read_tx, read_rx) = std::sync::mpsc::channel();
@@ -133,6 +140,7 @@ impl TimegrapherApp {
             duration_s,
             started: Instant::now(),
             label,
+            bph,
             read: None,
         });
     }
@@ -171,11 +179,20 @@ impl TimegrapherApp {
         let Some(s) = self.bench.results.bg.stop_read.as_mut() else {
             return;
         };
+        if s.bph != now.bph {
+            // Another beat rate set while stopped: the sound is read again
+            // at it, unless its beats stand under it.
+            s.bph = now.bph;
+            if !(s.read.as_mut()).is_some_and(|t| t.live.set_bph(now.bph)) {
+                return self.start_stop_read();
+            }
+        }
         if let Some(t) = s.read.as_mut() {
             // A setting, a mask or a position changed while stopped, as an
             // opened take's engine takes it.
             t.retune(now);
             t.keep_for(self.bench.session.saved_copy(), length_s, beat_cache::dir());
+            self.put_stop_read_in_live();
             return;
         }
         let done = match s.rx.try_recv() {
@@ -191,6 +208,23 @@ impl TimegrapherApp {
                 self.stop_read_failed(&e);
             }
         }
+    }
+
+    /// The live engine lost its beats to a beat rate set while stopped:
+    /// those the take was read at it with, on the live engine's clock.
+    fn put_stop_read_in_live(&mut self) {
+        let read = (self.bench.results.bg.stop_read.as_ref()).and_then(|s| s.read.as_deref());
+        let (Some(read), Some(live)) = (read, self.bench.recording.live.as_mut()) else {
+            return;
+        };
+        if !live.beats().is_empty() || read.live.beats().is_empty() {
+            return;
+        }
+        let session = &self.bench.session;
+        live.put_read(&read.live, |t| session.elapsed_of(t).unwrap_or(t));
+        self.bench.recording.anchor = None;
+        self.clear_trends();
+        self.read_run_again();
     }
 
     /// The take just stopped, read as its saved take opens, once read.

@@ -711,7 +711,8 @@ and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870). On one still being
-saved, Move To waits, saying "… moves to … once it is saved.", and Delete…
+saved, Move To waits, saying "… moves to … once it is saved.", as does each
+other take asked for meanwhile (#3678), and Delete…
 changes nothing and says to wait (#3663).
 **Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
@@ -3837,7 +3838,8 @@ A sound file on its own is read at the rate Auto finds in it. A part of 10 s or 
 heard at another beat rate is left out of the readings, as a mask is, and
 named with its times. A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
-own in the opened take: then the first one's part is left out and named. A watch at twice or
+own, in the take just stopped or opened: its sound is read again at that rate
+(#3692), and the first one's part is left out and named. A watch at twice or
 half the take's beat rate can't be told apart. A take kept as its analysis
 only while it was recorded names none.
 

@@ -1092,7 +1092,7 @@ impl TimegrapherApp {
         }
         self.bench.keeping.close_after_save = false;
         // A move waiting for it is off, or its message would hide this one.
-        (self.watches_view.move_waiting).take_if(|(take, _)| dest.starts_with(take));
+        (self.watches_view.moves_waiting).retain(|(take, _)| !dest.starts_with(take));
         if streamed == Streamed::Yes {
             // The promise holds only while the take records: once its
             // recording has failed, nothing is tried again (#1380).

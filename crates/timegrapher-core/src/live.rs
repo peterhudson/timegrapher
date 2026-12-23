@@ -2765,6 +2765,7 @@ mod numbering;
 pub use numbering::NumberingSeen;
 mod by_timing;
 mod heard;
+mod read_again;
 mod rebuild;
 mod refused;
 pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rate, HeldGuess};

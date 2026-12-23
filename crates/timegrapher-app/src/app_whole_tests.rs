@@ -1112,6 +1112,99 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
     assert!(corrected.contains("for its breaks"), "{corrected}");
 }
 
+/// Another beat rate set once stopped, on a take two watches were heard
+/// in, reads its sound again at that rate: the cards and the strip show
+/// the watch that beats at it, listening on goes on from its beats, and
+/// Auto brings the first watch back (#3692).
+#[test]
+fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("otg-stop-rate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "rates".into());
+    app.bench.session.listen();
+    let info = app.info("rates", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let mut sent = 0;
+    let mut hear = |app: &mut TimegrapherApp, bph: u32, rate: f64, seconds: f64| {
+        let cfg = SynthConfig {
+            bph,
+            rate_s_per_day: rate,
+            duration_s: seconds,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+        let tx = super::tests::queued_capture(app, &base);
+        for samples in audio.samples.chunks(960) {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(3000 + 20 * sent);
+            let samples = samples.to_vec();
+            tx.send(Event::Audio(Block { samples, at })).unwrap();
+            sent += 1;
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    let read = |app: &mut TimegrapherApp| {
+        app.poll_stop_read();
+        let t = std::time::Instant::now();
+        while app.stop_read_waits().is_some() {
+            assert!(t.elapsed().as_secs() < 120, "still being read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poll_stop_read();
+        }
+        app.poll_stop_read();
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let r = app.stopped_reading(live, 15.0);
+        let strip = live.beats();
+        let span = (strip.first().unwrap().time, strip.last().unwrap().time);
+        (live.bph(), r.rate_s_per_day.unwrap(), span)
+    };
+    hear(&mut app, 28_800, 40.0, 26.0);
+    hear(&mut app, 21_600, 4.0, 22.0);
+    app.stop();
+    let (bph, rate, first) = read(&mut app);
+    assert_eq!(bph, Some(28_800));
+    assert!((rate - 40.0).abs() < 1.0, "{rate}");
+
+    app.change_bph(Some(21_600));
+    let (bph, rate, span) = read(&mut app);
+    assert_eq!(bph, Some(21_600));
+    assert!((rate - 4.0).abs() < 1.0, "{rate}");
+    assert!(span.1 > 45.0, "the strip shows the second watch: {span:?}");
+    assert!(app.bench.session.paused(), "Start goes on with it");
+    assert!((app.unsaved_s() - 48.0).abs() < 0.1, "nothing lost");
+
+    app.change_bph(None);
+    let (bph, rate, again) = read(&mut app);
+    assert_eq!((bph, again), (Some(28_800), first));
+    assert!((rate - 40.0).abs() < 1.0, "{rate}");
+
+    app.change_bph(Some(21_600));
+    let (_, _, span) = read(&mut app);
+    let had = app.bench.recording.live.as_ref().unwrap().beats().len();
+    app.bench.session.resume("rates").unwrap();
+    app.bench.recording.live.as_mut().unwrap().skip(5.0);
+    app.bench.session.resumed_at(53.0);
+    hear(&mut app, 21_600, 4.0, 22.0);
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert!(
+        live.beats().len() > had + 100,
+        "{had} {}",
+        live.beats().len()
+    );
+    assert_eq!(live.beats()[0].time, span.0, "those before the Start stay");
+    let r = live.reading(15.0);
+    assert!((r.rate_s_per_day.unwrap() - 4.0).abs() < 1.0, "{r:?}");
+    app.stop();
+    let (bph, rate, _) = read(&mut app);
+    assert_eq!(bph, Some(21_600));
+    assert!((rate - 4.0).abs() < 1.0, "{rate}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take saved part way while listening, listened on, then stopped:
 /// that save holds less than the Stop read read, so nothing is kept for
 /// it, and the Save Again that follows into the same place is kept
