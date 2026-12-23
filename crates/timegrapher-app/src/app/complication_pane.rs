@@ -139,7 +139,7 @@ impl TimegrapherApp {
 
     /// The pane's toolbar: New Test or Cancel Test while none runs, the
     /// Settle and Each Stretch every guided test shares, and Copy.
-    fn complication_settings(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn complication_settings(&mut self, ui: &mut egui::Ui) {
         let running = self.guided_running();
         // The quantities first, at the left, always there, as on every
         // pane that plots them; all off leaves the table and words
@@ -166,7 +166,7 @@ impl TimegrapherApp {
                  then press Start Test on the Listen card. It measures the watch with the \
                  complication off, on, then off again.",
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::Complication, false);
             }
