@@ -324,8 +324,8 @@ pub use lift::{file_lift_known, kept_at_lift, lift_setting, LiftSetting};
 mod cycled;
 pub(crate) use cycled::positions_measured;
 pub use cycled::{
-    cycled_run, measure_cycled, read_cycled, run_note, run_note_over, CycledLeft, CycledPosition,
-    CycledRead, RunRead, RUN_NOTE,
+    cycled_run, measure_cycled, read_cycled, run_note, run_note_over, test_positions, CycledLeft,
+    CycledPosition, CycledRead, RunRead, RUN_NOTE,
 };
 #[path = "take_settle.rs"]
 mod settle;
@@ -1679,9 +1679,29 @@ fn other_rate_heard(
     read.watch_heard.then_some(other)
 }
 
+/// The beat rate a take read alone at a rate set, `stream`'s, names where
+/// its reading over `from_s` to `to_s` of `files` hears no watch: the rate
+/// heard in the first [`OTHER_RATE_S`] of it, where that disagrees with
+/// the one set and the same sound, read at it, hears a watch (#3472). For
+/// the command line's reading of a take and the app's of one stopped or
+/// opened (#3566).
+pub fn heard_at_other_rate(
+    files: &[PathBuf],
+    (from_s, to_s): (f64, f64),
+    masked: &[(f64, f64)],
+    stream: &StreamConfig,
+) -> Option<u32> {
+    let set = Some(stream.analysis.bph?);
+    let differs = |n| {
+        crate::set_rate::disagrees_with(set, (true, false), false, Some(n), None, None).is_some()
+    };
+    let span = (from_s, to_s.min(from_s + OTHER_RATE_S));
+    other_rate_heard(files, span, masked, stream, differs)
+}
+
 /// Whether the read of the whole take named in `m` a watch heard at another
 /// rate ([`crate::other_rate`]): it isn't looked for again.
-fn names_other_rate(m: &session::Measurement) -> bool {
+pub fn names_other_rate(m: &session::Measurement) -> bool {
     let other =
         |c: &crate::measure::Caveat| matches!(c, crate::measure::Caveat::OtherRateHeard { .. });
     m.caveats.iter().any(other)
@@ -1793,13 +1813,9 @@ pub fn measure_opened(
     // Read alone at a rate set, with no watch heard, it names the rate
     // heard (#3472), also where `analyze`, which asks for skipped places
     // first, may not.
-    if entries < 2 && !heard && sound && bph_set.is_some() {
-        let span = (settle_s, end_s.min(settle_s + OTHER_RATE_S));
-        let differs = |n| {
-            crate::set_rate::disagrees_with(bph_set, (true, false), false, Some(n), None, None)
-                .is_some()
-        };
-        if let Some(heard) = other_rate_heard(&files, span, &masked, &s.stream, differs) {
+    if entries < 2 && !heard && sound {
+        let other = heard_at_other_rate(&files, (settle_s, end_s), &masked, &s.stream);
+        if let Some(heard) = other {
             crate::measure::add(
                 &mut measurement.caveats,
                 crate::measure::Caveat::SetRateDisagrees { heard },

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::breaks::Break;
 use crate::escapement::Escapement;
-use crate::power_reserve::{Pause, Visit};
+use crate::power_reserve::{Heard, Pause, Visit};
 use crate::session::Position;
 use crate::stream::BeatLog;
 
@@ -231,6 +231,22 @@ pub fn spans(
         }
     }
     out
+}
+
+impl Heard {
+    /// [`spans`] of a run whose beats these are, still being heard. With one
+    /// position, a stretch that lost sound ([`Heard::lost`]) isn't whole: it
+    /// ran its `each_s` with less measured. A visit the stand turns from
+    /// is kept that much longer instead (Norm 262 on #3729).
+    pub fn spans(&self, visits: &[Visit], positions: usize, each_s: f64, end_s: f64) -> Vec<Span> {
+        let mut out = spans(visits, positions, each_s, &self.pauses, end_s);
+        if positions == 1 {
+            for s in &mut out {
+                s.whole &= self.listened_s(s.from_s, s.to_s) >= s.to_s - s.from_s;
+            }
+        }
+        out
+    }
 }
 
 /// A visit's amplitude and rate, none where it can't be read.

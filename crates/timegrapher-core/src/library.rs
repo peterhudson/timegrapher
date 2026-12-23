@@ -67,8 +67,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// note, `notes` (#2222). 8: a take gained its Test Plan run, `plan_run`
 /// (#3062). 9: a take gained its stand's notes, `stand_notes` (#3053).
 /// 10: a take a stand turned lists every position it measured, and gained
-/// `by_position` (#3593).
-const CACHE_FORMAT: u32 = 10;
+/// `by_position` (#3593). 11: a turned run is placed in its sound, and a
+/// stop that was lost sound isn't confirmed (#3735).
+const CACHE_FORMAT: u32 = 11;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -700,7 +701,9 @@ pub struct Take {
     pub positions: Vec<String>,
     /// Whether a stand turned the watch through positions during the take,
     /// so that it has no one reading: `session` gives each position's
-    /// ([`crate::take::cycled_run`], #3593).
+    /// ([`crate::take::cycled_run`], #3593), or, with no `power_reserve`,
+    /// the take says why its run can't be read
+    /// ([`crate::power_reserve::read_in`]).
     #[serde(default)]
     pub by_position: bool,
     pub at_end: Option<AtEnd>,
@@ -728,6 +731,12 @@ pub struct Take {
 }
 
 impl Take {
+    /// Whether it is a Power Reserve Test's, its run read or not: it has no
+    /// one reading of its own.
+    pub fn is_power_reserve(&self) -> bool {
+        self.power_reserve.is_some() || self.by_position
+    }
+
     /// What the take measured and is, as the facts the app and
     /// `timegrapher watches` list for it: its kind when it is a Positions
     /// Test's or a Dynamic Poise Test's (`test`, from [`take_test`]), a Power
@@ -776,6 +785,9 @@ impl Take {
             if r.ending != crate::power_reserve::Ending::Stopped {
                 parts.push(r.ending.text());
             }
+        } else if self.is_power_reserve() {
+            parts.push("Power Reserve".into());
+            parts.push("Its results can't be read".into());
         }
         let names: Vec<String> = self
             .positions
@@ -794,7 +806,7 @@ impl Take {
         if let Some(d) = self.duration_s.filter(|_| self.power_reserve.is_none()) {
             parts.push(crate::take_length::length_text(d));
         }
-        let test = test.is_some() || self.power_reserve.is_some();
+        let test = test.is_some() || self.is_power_reserve();
         if let Some((rate, amplitude, beat_error)) = figures.filter(|_| !test) {
             parts.extend(figure_words(rate, amplitude, beat_error));
         }
@@ -846,6 +858,37 @@ pub fn figure_texts(
 /// keeps the test's results ([`POSITIONS_TEST_FILE`]) beside its sound.
 pub fn is_positions_test(take_dir: &Path) -> bool {
     take_dir.join(POSITIONS_TEST_FILE).is_file()
+}
+
+/// The positions the Positions Test kept in `take_dir` was of
+/// ([`crate::stop::table::kept_list`]); `None` for a take that isn't one.
+/// A results file that can't be read is an error, as a Power Reserve
+/// Test's is: which positions the test was of isn't known.
+pub fn positions_test_list(take_dir: &Path) -> Result<Option<Vec<Position>>, String> {
+    #[derive(serde::Deserialize)]
+    struct Kept {
+        #[serde(default)]
+        positions: Vec<Row>,
+        // Absent for the six or ten; a later build's stop reads as absent.
+        #[serde(default)]
+        stops: serde_json::Value,
+    }
+    #[derive(serde::Deserialize)]
+    struct Row {
+        position: String,
+    }
+    if !is_positions_test(take_dir) {
+        return Ok(None);
+    }
+    let path = take_dir.join(POSITIONS_TEST_FILE);
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let text = fs::read_to_string(&path).map_err(|e| failed(&e))?;
+    let kept: Kept = serde_json::from_str(&text).map_err(|e| failed(&e))?;
+    let stops: Vec<crate::stop::Stop> = serde_json::from_value(kept.stops).unwrap_or_default();
+    let read = kept.positions.iter().map(|r| Position::parse(&r.position));
+    let read: Vec<Position> = read.flatten().collect();
+    Ok((!stops.is_empty() || !read.is_empty())
+        .then(|| crate::stop::table::kept_list(&stops, &read)))
 }
 
 /// The guided test a take was made by, known by the file it keeps beside
@@ -2349,12 +2392,19 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
 
 /// The positions of the take whose session file is `m` and whose Power
 /// Reserve results are `run`, each once, and whether it is read a position
-/// at a time ([`Take::by_position`]).
+/// at a time ([`Take::by_position`]). None is named where the results can't
+/// be read: the session file names only the first of a turned run's.
 fn positions_of(
     m: Option<&Manifest>,
-    run: Option<&crate::power_reserve::Results>,
+    run: &Result<Option<crate::power_reserve::Results>, String>,
 ) -> (Vec<String>, bool) {
-    if let Some(over) = m.zip(run).and_then(|(m, r)| take::positions_measured(m, r)) {
+    let Ok(run) = run else {
+        return (Vec::new(), true);
+    };
+    if let Some(over) = m
+        .zip(run.as_ref())
+        .and_then(|(m, r)| take::positions_measured(m, r))
+    {
         return (over, true);
     }
     let mut positions: Vec<String> = Vec::new();
@@ -2398,10 +2448,8 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         }),
         None => false,
     };
-    let run = fs::read_to_string(dir.join(crate::power_reserve::FILE))
-        .ok()
-        .and_then(|t| crate::power_reserve::Results::from_json(&t).ok());
-    let (positions, by_position) = positions_of(manifest.as_ref(), run.as_ref());
+    let run = crate::power_reserve::read_in(dir);
+    let (positions, by_position) = positions_of(manifest.as_ref(), &run);
     let at = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_f64);
     // The rate kept is as heard, on the sound card's clock; the take's
     // clock reads it again as reading the take does
@@ -2466,7 +2514,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         positions,
         by_position,
         at_end,
-        power_reserve: run.map(|r| r.summary()),
+        power_reserve: run.ok().flatten().map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),

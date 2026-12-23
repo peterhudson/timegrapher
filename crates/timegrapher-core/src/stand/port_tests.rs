@@ -63,9 +63,15 @@ fn one_board_listed_twice_is_one_controller_on_its_cu_port() {
         ["/dev/tty.usbmodem5A7B", "/dev/cu.usbmodem5A7B"],
         ["/dev/cu.usbmodem5A7B", "/dev/tty.usbmodem5A7B"],
     ] {
-        let found = usb_controllers(order.iter().map(|p| usb(p, Some("5A7B"))).collect());
-        assert_eq!(found.len(), 1, "{order:?}");
-        assert_eq!(found[0].port, "/dev/cu.usbmodem5A7B", "{order:?}");
+        // With a serial number and with none (#3631).
+        for serial in [Some("5A7B"), None] {
+            let found = usb_controllers(order.iter().map(|p| usb(p, serial)).collect());
+            assert_eq!(found.len(), 1, "{order:?} {serial:?}");
+            assert_eq!(
+                found[0].port, "/dev/cu.usbmodem5A7B",
+                "{order:?} {serial:?}"
+            );
+        }
     }
     // Two boards with no serial number are two controllers.
     let two = usb_controllers(vec![usb("/dev/ttyUSB0", None), usb("/dev/ttyUSB1", None)]);

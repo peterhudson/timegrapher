@@ -244,3 +244,85 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
     assert!(t.six.0.len() == 2, "{said}");
     assert!(!said.contains("14400"), "{said}");
 }
+
+/// An opened test's Settle is its own, as words with no field to change
+/// it: a new one would cut into what the test measured, and Save would
+/// keep that. A test's take that kept no marks has a dash; the same sound
+/// marked by hand keeps the field, at the settling it was read with, not
+/// the app's 20 s, until another is set (#2263).
+#[test]
+fn an_opened_tests_settle_is_its_own_and_not_changed() {
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 28_800)];
+    let settle_shown = |app: &mut TimegrapherApp| {
+        let drawn = draw(app, Pane::PositionsTest);
+        let mut lines = drawn.lines().skip_while(|l| *l != "Settle");
+        lines.nth(1).expect("the Settle").to_string()
+    };
+    for (name, test, marked, shown) in [
+        ("own", true, true, "8 to 10 s"),
+        ("unmarked", true, false, "—"),
+        ("plain", false, false, "10 s"),
+    ] {
+        let dir = take(name, &stops, test);
+        settle(&dir, &[10.0, 10.0, 8.0]);
+        if marked {
+            let mark = |start_s, end_s, mark| Marked {
+                start_s,
+                end_s,
+                mark,
+            };
+            let marks = vec![
+                mark(0.0, 10.0, Mark::Settling),
+                mark(25.0, 35.0, Mark::Settling),
+                mark(50.0, 58.0, Mark::Settling),
+            ];
+            let measured = vec![(10.0, 25.0), (35.0, 50.0), (58.0, 75.0)];
+            let m = TestMarks::new(Test::Positions, marks, measured);
+            std::fs::write(dir.join(FILE), m.to_json()).unwrap();
+        }
+        let mut app = reopened(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(app.recorded_settle().is_some(), test, "{name}");
+        assert_eq!(settle_shown(&mut app), shown, "{name}");
+        assert!(!app.marks_unsaved(), "{name}: opened, not changed");
+        assert_eq!(app.bench.session.settle_len(), guided::SETTLE_S, "{name}");
+        if !test {
+            app.bench.session.resettle(12.0);
+            assert_eq!(settle_shown(&mut app), "12 s", "set again");
+        }
+    }
+}
+
+/// On a plain take whose stand turned the watch, Settle is the time after
+/// each arrival, the turn not counted in, and one set anew runs from the
+/// arrival too, saved and opened again (#3750).
+#[test]
+fn an_opened_takes_settle_is_counted_from_the_stands_arrival() {
+    let stops = [("DU", 28_800), ("DD", 28_800), ("DU", 28_800)];
+    let dir = take("turned", &stops, false);
+    // The turns took 6 s and 7 s, then the watch settled for 10 s.
+    settle(&dir, &[0.0, 16.0, 17.0]);
+    let path = dir.join(MANIFEST);
+    let toml = std::fs::read_to_string(&path).unwrap();
+    let masks = "masked = [[25.0, 31.0], [50.0, 57.0]]\nfile =";
+    std::fs::write(&path, toml.replace("file =", masks)).unwrap();
+    let mut app = reopened(&dir);
+    assert_eq!(app.bench.take.masked, [(25.0, 31.0), (50.0, 57.0)]);
+    let ends = |app: &TimegrapherApp| -> Vec<f64> {
+        (app.bench.session.settles().iter().map(|s| s.1)).collect()
+    };
+    assert_eq!(ends(&app), [41.0, 67.0], "as listed");
+    assert_eq!(app.bench.session.settle_read(), 10.0);
+    assert!(!app.marks_unsaved(), "opened, not changed");
+    // None at all, then some again: still from the arrival.
+    for s in [12.0, 0.0, 11.0] {
+        app.bench.session.resettle(s);
+        assert_eq!(ends(&app), [31.0 + s, 57.0 + s], "set to {s}");
+    }
+    app.save_marks();
+    let again = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(ends(&again), [42.0, 68.0], "saved");
+    assert_eq!(again.bench.session.settle_read(), 11.0);
+}

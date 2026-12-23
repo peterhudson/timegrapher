@@ -1655,6 +1655,33 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     let _ = fs::remove_dir_all(&elsewhere);
 }
 
+/// Which positions a take's Positions Test was of, from its results file:
+/// its `stops`, or the six or ten by the positions read; a stop only a
+/// later build knows reads as none, and a file that can't be read is
+/// refused, not taken for the six (#3727).
+#[test]
+fn a_takes_test_says_which_positions_it_was_of() {
+    use crate::session::Position::{H1h30, CB};
+    let dir = std::env::temp_dir().join(format!("otg-lib-test-list-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(positions_test_list(&dir), Ok(None));
+    let list = |text: &str| {
+        fs::write(dir.join(POSITIONS_TEST_FILE), text).unwrap();
+        positions_test_list(&dir)
+    };
+    let picked = r#"{"positions": [{"position": "DD"}], "stops": ["CB", "1H30"]}"#;
+    assert_eq!(list(picked), Ok(Some(vec![CB, H1h30])));
+    let six = r#"{"positions": [{"position": "DD"}, {"position": "CR"}]}"#;
+    assert_eq!(list(six), Ok(Some(Position::ALL.to_vec())));
+    let later = r#"{"positions": [{"position": "DD"}], "stops": [{"spiral": 1}]}"#;
+    assert_eq!(list(later), Ok(Some(Position::ALL.to_vec())));
+    assert_eq!(list("{}"), Ok(None));
+    let refused = list("{").unwrap_err();
+    assert!(refused.contains(POSITIONS_TEST_FILE), "{refused}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Two programs adding a take of one name to one watch at once (the app,
 /// and the command line adding while the app is open) each put theirs
 /// together in a folder of its own, and the second in gets the next free
@@ -2827,4 +2854,44 @@ fn a_take_keeps_the_stand_notes_its_entries_give() {
     fs::write(dir.join("session.toml"), clean).unwrap();
     assert!(read_take(&dir, 0).unwrap().stand_notes.is_empty());
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A take whose Power Reserve results can't be read is listed as Power
+/// Reserve with no position and no figures, never as a take of the first
+/// position its session file names (Walter 299 on #3752): a turned run
+/// whose visits can't be placed, and a damaged file.
+#[test]
+fn a_run_that_cant_be_read_is_listed_with_no_position_or_figures() {
+    use crate::power_reserve::{cycle::Cycle, write, Ending, Heard, Results, FILE};
+    let dir = scratch("refused").join("2026-12-23 10.00 Power Reserve");
+    take(&dir, &[("a.flac", "DU")], 1, "2026-12-23T18:00:00Z");
+    let mut c = Cycle::start(&[Position::CH, Position::CB], 6.0, 20.0, 0.0).unwrap();
+    c.turned(26.0, 27.0);
+    let heard = Heard {
+        first_s: Some(0.0),
+        last_s: Some(90.0),
+        ..Heard::default()
+    };
+    let mut r = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    c.keep(&mut r);
+    write(&dir, &r).unwrap();
+    let mut about: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join(take::RECORD)).unwrap()).unwrap();
+    let mut lists = |gap: serde_json::Value| {
+        about["breaks"] = serde_json::json!([{ "frame": 10, "audio_s": 1.0, "gap_s": gap }]);
+        fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
+        read_take(&dir, 0).unwrap()
+    };
+    let t = lists(serde_json::json!(40.0));
+    assert!(t.power_reserve.is_some() && t.is_power_reserve(), "{t:?}");
+    let refused = lists(serde_json::Value::Null);
+    fs::write(dir.join(FILE), "{").unwrap();
+    for t in [refused, lists(serde_json::json!(40.0))] {
+        assert!(t.power_reserve.is_none() && t.is_power_reserve(), "{t:?}");
+        assert!(t.positions.is_empty() && t.at_end.is_some(), "{t:?}");
+        let facts = t.facts(None);
+        assert_eq!(facts[..2], ["Power Reserve", "Its results can't be read"]);
+        assert!(!facts.join(" ").contains("s/d"), "{facts:?}");
+    }
+    let _ = fs::remove_dir_all(dir.parent().unwrap());
 }

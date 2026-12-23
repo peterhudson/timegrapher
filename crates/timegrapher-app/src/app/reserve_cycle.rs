@@ -49,8 +49,19 @@ const CHOOSE_W: f32 = 360.0;
 pub(super) fn couldnt_turn(why: &str) -> String {
     // One full stop, whether or not the reason ends in one (Hugh 183).
     let why = why.trim_end_matches('.');
-    format!("The stand couldn't turn the watch: {why}.")
+    format!("{COULDNT_TURN}: {why}.")
 }
+
+/// The same alone in a message, no test's or plan's stop above it: the
+/// outcome is the first line, all the status bar shows.
+pub(super) fn turn_failed(why: &str) -> String {
+    let why = why.trim_end_matches('.');
+    let mut c = why.chars();
+    let first: String = c.next().into_iter().flat_map(char::to_uppercase).collect();
+    format!("{COULDNT_TURN}\n{first}{}.", c.as_str())
+}
+
+const COULDNT_TURN: &str = "The stand couldn't turn the watch";
 
 /// Why the test `name` stopped with nothing kept: its stand failed
 /// before a position was measured whole. "Before it began" only where
@@ -752,6 +763,7 @@ impl TimegrapherApp {
             return;
         };
         let file = rec.dir().join(power_reserve::FILE);
+        let r = r.on_sound(|s| self.bench.session.sound_of(s));
         let write = move || {
             if let Err(e) = library::write_atomic(&file, r.to_json().as_bytes()) {
                 applog::warn(&format!("couldn't write the run so far: {e}"));
@@ -785,11 +797,12 @@ impl TimegrapherApp {
     pub(super) fn keep_cycle_results(&self) {
         let t = self.bench.test.reserve.as_ref();
         let ended = t.filter(|t| t.cycle.is_some() && !t.running());
-        let results = ended.and_then(|t| t.results.as_ref());
+        let results = ended.and_then(|t| t.results.clone());
         let (Some(r), Some(rec)) = (results, self.bench.session.recorder.as_ref()) else {
             return;
         };
         let file = rec.dir().join(power_reserve::FILE);
+        let r = r.on_sound(|s| self.bench.session.sound_of(s));
         if let Err(e) = library::write_atomic(&file, r.to_json().as_bytes()) {
             applog::warn(&format!("couldn't write the ended run: {e}"));
         }
