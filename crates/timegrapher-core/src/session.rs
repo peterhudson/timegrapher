@@ -930,8 +930,9 @@ impl WindowFigures {
 /// (#512, one engine reads a stretch).
 #[derive(Debug, Clone)]
 pub struct StretchFits {
-    /// Rate and beat error, fitted piece by piece between the cuts
-    /// ([`timing::fit_pieces`]); none with no beat rate.
+    /// Rate and beat error, fitted piece by piece between the cuts, a long
+    /// stretch's rate the time gained over the time heard
+    /// ([`timing::fit_run`]); none with no beat rate.
     pub fit: Option<timing::TimingFit>,
     /// Whether the beat error's sign turns between pieces
     /// ([`timing::sign_turns`]).
@@ -952,7 +953,7 @@ pub fn stretch_fits(
 ) -> StretchFits {
     let turned = bph.is_some_and(|bph| timing::sign_turns(beats, bph, cuts));
     StretchFits {
-        fit: bph.and_then(|bph| timing::fit_pieces(beats, bph, cuts)),
+        fit: bph.and_then(|bph| timing::fit_run(beats, bph, cuts)),
         turned,
         figures: window_figures(wins, turned),
     }

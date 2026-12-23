@@ -471,6 +471,35 @@ pub fn rate_over_run(beats: &[Beat], bph: u32, cuts: &[f64], end_s: f64) -> Opti
     (heard > 0.0).then(|| gained / heard * 86_400.0)
 }
 
+/// Seconds of beats heard from which a reading's rate is the time gained
+/// over the time heard ([`rate_over_run`]). A shorter one keeps its fit:
+/// what the ends hear of a wheel's timing cycle counts for too much in it.
+/// 35 min, not the 30 min people choose, where the sound card's clock
+/// would decide which rule a reading gets (Norm on #3490).
+pub const GAINED_FROM_S: f64 = 2100.0;
+
+/// The length of a run's slices, and of the ends [`rate_over_run`] reads
+/// it from, for a run of `duration_s`.
+pub fn slice_s(duration_s: f64) -> f64 {
+    (duration_s / 400.0).clamp(10.0, 600.0).round()
+}
+
+/// [`fit_pieces`] with, from [`GAINED_FROM_S`] heard, its rate the time
+/// gained over the time heard: one line counts a run's middle most and its
+/// ends least, so a rate that starts high and soon settles reads low on it
+/// (#2093, #3490).
+pub fn fit_run(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
+    let mut f = fit_pieces(beats, bph, cuts)?;
+    let heard = pieces(beats, cuts).into_iter().filter(|p| whole(p));
+    if heard.map(span).sum::<f64>() >= GAINED_FROM_S {
+        if let Some(rate) = rate_over_run(beats, bph, cuts, slice_s(span(beats))) {
+            f.rate_s_per_day = rate;
+            f.period_s = period_s(3600.0 / bph as f64, rate);
+        }
+    }
+    Some(f)
+}
+
 /// A signed figure (a beat error) over stretches, each `(value, weight)`:
 /// their weighted mean when the stretches agree in sign, else the weighted
 /// mean of their sizes, given as positive, so a sign that turns over across
