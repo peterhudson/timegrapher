@@ -677,6 +677,13 @@ impl TimegrapherApp {
         self.end_reserve();
     }
 
+    /// The stand couldn't turn the watch back, so the run under way ends:
+    /// not said to be stopped by hand (#3738).
+    pub(super) fn stand_ends_reserve(&mut self) {
+        self.reserve_ended_by(power_reserve::Ending::TurnBackFailed);
+        self.end_reserve();
+    }
+
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
     fn finish_reserve(&mut self) {
@@ -729,8 +736,8 @@ impl TimegrapherApp {
     /// A failure ends the running test at its last beat heard: the beats
     /// heard up to it read as a tick reads them, so a stop found there is
     /// the watch's own, else `ending`, at least that long and never a stop
-    /// of the watch. The one rule for a failed recording and a failed
-    /// input (#1380, #1882).
+    /// of the watch. The one rule for a failed recording, a failed input
+    /// (#1380, #1882) and a stand that can't turn the watch back (#3738).
     fn reserve_ended_by(&mut self, ending: power_reserve::Ending) {
         let beat_s = power_reserve::beat_s(self.reserve_bph());
         let Some(t) = self.bench.test.reserve.as_mut() else {

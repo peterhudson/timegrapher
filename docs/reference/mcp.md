@@ -455,8 +455,9 @@ document, about what the numbers alone do not say:
   about every one. A Power Reserve take's folder leads with its run: how
   long the watch ran, in which position, how the run ended (the watch
   stopping, stopped by hand, the 80 h limit, a stop the saved sound
-  doesn't show, the recording failing, or the sound input failing; after
-  any of the last three the run is "at least" as long as heard), how many
+  doesn't show, the recording failing, the sound input failing, or the
+  stand unable to turn the watch back after Set Up; after
+  any of the last four the run is "at least" as long as heard), how many
   times the beats stopped for 30 s or more and came back, and how many
   hours `hours` measures.
 - `record_position`: what was recorded, what the take's check measured,

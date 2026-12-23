@@ -2030,8 +2030,9 @@ gives the same run in `power_reserve`, with `source` `long_take`.
 `position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `plan_ended`
 (its test plan ended the step, or stopped on its own), `limit`,
 `stop_not_confirmed` (a stop the live check found that the saved reading
-doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
-`input_failed`, each of the last three "at least" as long as heard),
+doesn't show, core `power_reserve::confirmed`), or `recording_failed`,
+`input_failed` or `turn_back_failed` (the stand couldn't turn the watch back
+after Set Up), each of the last four "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
 the silences of 30 s or more inside the run), `times` (below) and

@@ -171,14 +171,14 @@ impl TimegrapherApp {
             self.bench.test.reserve_fault = Some(said);
             return self.plan_ends_reserve();
         }
-        let said = match self.reserve_running() {
-            true => format!("The Power Reserve Test stopped\n{said}"),
-            false => reserve_cycle::turn_failed(&why),
-        };
+        if self.reserve_running() {
+            self.stand_ends_reserve();
+            return self.error(format!("The Power Reserve Test stopped\n{said}"));
+        }
         if self.running() {
             self.stop_listening();
         }
-        self.error(said);
+        self.error(reserve_cycle::turn_failed(&why));
     }
 
     /// Set Up finished on stand `id`, which it leaves at 6 down: the card
