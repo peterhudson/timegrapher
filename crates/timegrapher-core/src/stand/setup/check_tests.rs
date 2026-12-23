@@ -1367,3 +1367,24 @@ fn match_after_a_stop_that_lost_an_answer_works() {
     }
     assert!(forgotten > 0, "some runs forget a zero");
 }
+
+/// A stand found past its seam stays so through a jog, the long way round
+/// among them, until Match, where the person sees its lead (Norm 262 on
+/// #3659).
+#[test]
+fn only_match_makes_a_stand_past_its_seam_known_again() {
+    let p = scratch("past-seam");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    let zero = i32::from(kept(&p).rotation.zero.unwrap());
+    let at = |deg: f64| (zero + counts_of(deg).round() as i32).rem_euclid(4096) as u16;
+    assert!(bus.bus().turn_by_hand(HIGH, at(180.0)));
+    assert!(s.bench.controller().read_known(HIGH).is_ok());
+    assert!(bus.bus().turn_by_hand(HIGH, at(-162.0)));
+    assert!(s.bench.controller().read_known(HIGH).is_err());
+    for _ in 0..11 {
+        assert_eq!(s.jog(Role::Rotation, 15.0), Ok(true));
+        assert!(s.bench.controller().past(&[LOW, HIGH]));
+    }
+    s.matched().unwrap();
+    assert!(!s.bench.controller().past(&[LOW, HIGH]));
+}

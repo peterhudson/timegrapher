@@ -638,6 +638,8 @@ impl SetUp {
         // Match moves both servos to new zeros: no tap's carry goes on
         // (Norm 253 on #3319).
         self.tap_owed = None;
+        // The person looked at the stand and its lead (#3659).
+        self.bench.controller().forget_known(&self.id.bus_ids);
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;

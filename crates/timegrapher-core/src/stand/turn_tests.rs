@@ -1626,16 +1626,21 @@ fn a_run_carries_on_after_one_stalled_turn() {
 
 /// Shane 11's #3659: a stand near the end of its range, knocked on past
 /// its encoder's seam while limp, reads as if it had gone the other way
-/// round. The next turn would wind its lead a whole turn more: it turns
-/// nothing until the person has said again that the stand matches its
-/// drawing, its lead running free. Either way its servo runs.
+/// round, the drawing the same and its lead free. The next turn would
+/// wind it a whole turn more: it turns nothing until the person has
+/// turned it to 6 Down by hand and said there that it matches (Norm 262).
+/// Either way its servo runs.
 #[test]
 fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
-    for (sim, (mut t, w, _), left) in [
-        (9040, wide(), 295.0),
-        (9041, wide(), -45.0),
-        (9042, one_sided(), 335.0),
+    for (sim, way, left) in [
+        (9040, Direction::Forward, 180.0),
+        (9041, Direction::Forward, -155.0),
+        (9042, Direction::Reversed, 180.0),
     ] {
+        let (mut t, w, _) = station(
+            axis(Role::Rotation, way, -163.75, 186.25),
+            axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+        );
         t.id = Some(StandId::new(ControllerKey::Sim(sim), TILT, ROTATION));
         t.confirm();
         let near_the_end = Stop::typed("End", 0.0, left).unwrap();
@@ -1650,16 +1655,63 @@ fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
         let to = to.rem_euclid(turn) as u16;
         assert!((w.bus.bus()).turn_by_hand_across(ROTATION, to, across));
         w.turned();
-        assert_eq!(t.pose().map(|_| ()), Ok(()), "drawn to be asked about");
-        assert!(!t.confirmed());
-        // Not asked first, the turn is refused itself.
+        let why = "the stand may have been turned past the end of its range. Turn it to 6 Down by \
+                   hand, its lead not wound round it";
+        assert_eq!(t.pose().map(|_| ()), Err(why.into()), "not asked here");
+        t.confirm();
+        assert!(!t.confirmed(), "nor does Yes count");
+        // Said to match all the same, the turn is refused itself.
         confirm(t.id.as_ref().unwrap());
-        let why = "the stand may have been turned past the end of its range by hand";
         assert_eq!(t.turn(Position::H6), Err(why.into()));
         assert!(!t.confirmed());
+        // Turned back to where it reads as known, it is still not known.
+        assert!((w.bus.bus()).turn_by_hand_across(ROTATION, at, -across));
+        assert!(t.pose().is_err());
+        // By hand to 6 Down, its lead free.
+        let raw = |d| {
+            let mv = t.stand.axis(Role::Rotation).plan(MID_POSITION, d);
+            mv.unwrap().goal
+        };
+        let down = raw(10.0);
+        assert!((w.bus.bus()).turn_by_hand(ROTATION, down));
         assert!(w.turned().is_empty(), "nothing moved");
+        t.pose().unwrap();
+        assert!(!t.confirmed(), "asked about");
         t.confirm();
-        t.turn(Position::H6).unwrap();
+        t.turn(near_the_end).unwrap();
+        assert_eq!(w.bus.bus().position(ROTATION), Some(at));
+    }
+}
+
+/// The two edges of that (Norm 262 on #3659), known at +180°: knocked over
+/// the seam while the person looks at its drawing, the Yes doesn't count;
+/// left between the seam and its limits, it isn't sent to be jogged back.
+#[test]
+fn past_the_seam_a_late_knock_and_the_gap_are_not_asked_about() {
+    for (sim, deg) in [(9045, 200.0), (9046, 194.0)] {
+        let (mut t, w, stand) = station(
+            axis(Role::Rotation, Direction::Forward, -163.75, 186.25),
+            axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+        );
+        t.id = Some(StandId::new(ControllerKey::Sim(sim), TILT, ROTATION));
+        t.confirm();
+        t.turn(Stop::typed("End", 0.0, 180.0).unwrap()).unwrap();
+        forget(t.id.as_ref().unwrap());
+        t.pose().unwrap();
+        let zero = f64::from(
+            stand
+                .axis(Role::Rotation)
+                .plan(MID_POSITION, 0.0)
+                .unwrap()
+                .goal,
+        );
+        let to = (zero + deg / COUNT_DEG).round() as i32;
+        assert!(to > 4095, "over the seam");
+        assert!(w.bus.bus().turn_by_hand(ROTATION, (to - 4096) as u16));
+        t.confirm();
+        assert!(!t.confirmed(), "{deg}");
+        let why = t.pose().map(|_| ()).unwrap_err();
+        assert!(why.contains("Turn it to 6 Down by hand"), "{deg}: {why}");
     }
 }
 

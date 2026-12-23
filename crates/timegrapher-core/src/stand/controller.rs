@@ -77,8 +77,9 @@ pub(crate) fn untouched(present: u16, left: u16) -> bool {
 /// Where a servo could be with nobody touching it, from the lowest count
 /// to the highest (Norm 262 on #3659): both the count it rests on after a
 /// move that arrived; while one is under way, or where one failed, the
-/// count it left and the one it was sent to.
-type Known = (u8, [u16; 2]);
+/// count it left and the one it was sent to. None once it may have been
+/// turned past its seam ([`past_seam`]), until [`Controller::forget_known`].
+type Known = (u8, Option<[u16; 2]>);
 
 /// The servos of one controller, each as last [`Known`].
 type KnownServos = Arc<Mutex<Vec<Known>>>;
@@ -218,7 +219,8 @@ impl std::fmt::Display for ControlError {
             ),
             ControlError::PastSeam => write!(
                 f,
-                "the stand may have been turned past the end of its range by hand"
+                "the stand may have been turned past the end of its range. Turn it to 6 Down by hand, \
+                 its lead not wound round it"
             ),
             ControlError::SeamNotInGap { id } => write!(
                 f,
@@ -447,15 +449,28 @@ impl Controller {
     }
 
     /// The servo on `id`, reading `raw`, could be at `now` from here.
-    /// False where it may be past its seam: then what was known stays.
+    /// False where it may be past its seam, and from then on, whatever
+    /// moves it, until it is forgotten: the long way round leads back to
+    /// where it reads as known (Norm 262 on #3659).
     pub(crate) fn know(&mut self, id: u8, raw: u16, now: [u16; 2]) -> bool {
         let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
         match known.iter_mut().find(|k| k.0 == id) {
-            Some(k) if past_seam(k.1, raw) => return false,
-            Some(k) => k.1 = now,
-            None => known.push((id, now)),
+            Some(k) => {
+                k.1 = k.1.filter(|&at| !past_seam(at, raw)).map(|_| now);
+                k.1.is_some()
+            }
+            None => {
+                known.push((id, Some(now)));
+                true
+            }
         }
-        true
+    }
+
+    /// Whether a servo on `ids` was found past its seam and not forgotten
+    /// since.
+    pub(crate) fn past(&self, ids: &[u8]) -> bool {
+        let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        known.iter().any(|k| ids.contains(&k.0) && k.1.is_none())
     }
 
     /// Forget where the servos on `ids` were: the person says the stand is
@@ -851,8 +866,12 @@ impl Controller {
         let raw = self.read(id)?;
         let centred = self.bus.centre_here(id).map_err(ControlError::from);
         let mid = centred.and_then(|a| one_turn(id, a.value))?;
-        // Its counts start again from here.
-        self.forget_known(&[id]);
+        // Its counts start again from here, but it is as past as it was.
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        for k in known.iter_mut().filter(|k| k.0 == id) {
+            k.1 = k.1.map(|_| [mid; 2]);
+        }
+        drop(known);
         // A recentre clears the servo's turn count too (#3056).
         self.leave(id, mid);
         Ok((raw, mid))

@@ -3059,9 +3059,10 @@ to Which Motor**. A stand knocked by hand past the end of its range, over its
 encoder's seam, reads as if it had gone the other way round, and the next
 turn would wind its lead a turn further. Core keeps where each servo was
 until the app quits, unplugged meanwhile or not; one that now reads nearer
-over the seam than along its counts turns nothing until the person says
-again that the stand matches its drawing, its lead running free (#3659,
-core `controller::past_seam`). Close, or Settings closing, ends Set Up and keeps what
+over the seam than along its counts turns nothing until the person has
+turned the stand to 6 Down by hand, where a wound lead shows, and says
+there, as the next test starts, that it matches its drawing; Match in Set
+Up does as well (#3659, core `controller::past_seam`). Close, or Settings closing, ends Set Up and keeps what
 was done; the stands' settings file is written as each step is answered.
 
 **The Watches folder.** The watches and their takes are kept in one

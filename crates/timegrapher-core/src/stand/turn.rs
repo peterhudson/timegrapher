@@ -72,6 +72,12 @@ const NOT_SET_UP: &str =
 const NOT_CONFIRMED: &str = "nobody has said the stand matches its drawing since the app \
      started or last lost track of it";
 
+/// How near 6 Down, and level, a stand that may have been turned past its
+/// seam must stand to be asked about, degrees: there its lead is plainly
+/// free or wound a whole turn round it, and nowhere else (Norm 262 on
+/// #3659).
+const ASK_DEG: f64 = 45.0;
+
 /// The stands the person has said match their drawing, while the app
 /// keeps track of them (plan #3198 step 3, #3184): one confirmation
 /// carries across tests and plans until the app restarts, a stand's
@@ -532,19 +538,25 @@ impl Turner {
     /// The person has said the stand matches its drawing at
     /// [`Turner::pose`], its two manual joints locked and its lead
     /// running free: it turns from now until the app loses track of it.
+    /// Read first: one that can't be asked about there, turned past its
+    /// seam since it was drawn among them, isn't confirmed.
     pub fn confirm(&mut self) {
+        if self.asked_at().is_err() {
+            return;
+        }
+        let ids = [self.tilt_id, self.rotation_id];
         if let Some(id) = &self.id {
             confirm(id);
         }
-        let ids = [self.tilt_id, self.rotation_id];
         self.bench.controller().forget_known(&ids);
     }
 
     /// Where both servos read now, to draw the stand there and ask.
     /// The app loses track of the stand where one may have been turned by
-    /// hand past its encoder's seam, so it asks before it turns it (#3659).
+    /// hand past its encoder's seam, so it asks before it turns it, and
+    /// only once it stands at 6 Down ([`ASK_DEG`], #3659).
     pub fn pose(&mut self) -> Result<Pose, String> {
-        let read = (self.angle(Role::Tilt)).and_then(|t| Ok((t, self.angle(Role::Rotation)?)));
+        let read = self.asked_at();
         match read {
             Ok((tilt_deg, rotation_deg)) => Ok(Pose {
                 tilt_deg,
@@ -552,6 +564,19 @@ impl Turner {
             }),
             Err(e) => Err(self.lost(e).to_string()),
         }
+    }
+
+    /// [`Turner::pose`]'s two angles, tilt first.
+    fn asked_at(&mut self) -> Result<(f64, f64), TurnError> {
+        let read = [self.angle(Role::Tilt), self.angle(Role::Rotation)];
+        let past = (self.bench.controller()).past(&[self.tilt_id, self.rotation_id]);
+        // Whole turns apart, 6 Down is 6 Down.
+        let near = |d: &f64| (d - 360.0 * (d / 360.0).round()).abs() <= ASK_DEG;
+        if past && !read.iter().all(|r| r.as_ref().is_ok_and(near)) {
+            return Err(ControlError::PastSeam.into());
+        }
+        let [tilt, rotation] = read;
+        Ok((tilt?, rotation?))
     }
 
     /// `e`, the app's track of the stand lost with it if it loses it.
