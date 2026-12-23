@@ -3699,8 +3699,10 @@ fn a_visit_that_ends_as_its_step_does_is_read() {
     let mut b = bench("last-read", &[plan]);
     b.app.start_plan_at(T0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
+    // None before the stand answers its first turn, which on a busy
+    // machine can be after the first second heard.
     let closed = |b: &Bench| {
-        let visits = b.app.reserve_visits().unwrap();
+        let visits = b.app.reserve_visits().unwrap_or_default();
         visits.iter().filter(|v| v.to_s.is_some()).count()
     };
     let heard = (0..90).any(|_| {
