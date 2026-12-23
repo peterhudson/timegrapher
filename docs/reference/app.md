@@ -998,7 +998,9 @@ its settling) in that stretch, it combines the sizes either side, as
 differs either side of a cut". The whole take's hover also names the
 breaks it is read across and, on an opened take whose Tick and Tock
 were named by the beat count across them, says so, as `session` does.
-No reading is graded. That the input's clock hasn't been measured is
+Where the whole take has no amplitude because its sides read out of
+range, the Amplitude hover says so, with the lift angle and the range
+(#2875). No reading is graded. That the input's clock hasn't been measured is
 said in the Rate card's **?** rather than on the card, with how to
 measure it. When the beats found don't come at regular intervals (their
 timing scatter is 2% of a beat or more, `beats::watch_heard`, as
@@ -1012,7 +1014,9 @@ were regular, but no run of them lasted the 10 s a reading needs)**
 (core's `measure::too_short`, #2257). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
-beat found yet. The faint dots are sounds that might be beats.** Nothing
+beat found yet. The faint dots are sounds that might be beats.** Once
+stopped or opened, the line starts **No regular beat was found anywhere
+in this take** (#2777). Nothing
 is measured from them; the readings and charts appear once a regular
 beat is found. With nothing heard at all, one card says so in the
 strip's place. With beats heard but no faint dots to draw, that card
