@@ -148,13 +148,16 @@ fn listening_with_no_backlog_rests_and_leaves_the_app_free() {
         a.awake_fault = Some("no turn since".into());
         had
     };
+    let deadline = Instant::now() + Duration::from_secs(30);
     // The rest before the first turn holds nothing: counted from there.
     had_a_turn();
     while !had_a_turn() {
+        assert!(Instant::now() < deadline, "no turn in 30 s");
         std::thread::sleep(Duration::from_millis(5));
     }
     let (mut looks, mut turns) = (0, 0);
     while turns < 5 {
+        assert!(Instant::now() < deadline, "{turns} turns in 30 s");
         if had_a_turn() {
             turns += 1;
         }
