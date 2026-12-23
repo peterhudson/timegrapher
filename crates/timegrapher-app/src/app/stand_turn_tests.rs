@@ -20,10 +20,9 @@ pub(crate) type Opener = Arc<dyn Fn() -> Result<Box<dyn Drive>, String> + Send +
 thread_local! {
     pub(crate) static OPENER: std::cell::RefCell<Option<Opener>> =
         const { std::cell::RefCell::new(None) };
-    /// While [`OPENER`] is set, why the stand can't turn the watch, as
-    /// core's settings would say ([`super::unready`]): none, set up.
-    pub(crate) static UNREADY: std::cell::Cell<Option<Unready>> =
-        const { std::cell::Cell::new(None) };
+    /// While [`OPENER`] is set, whether the stand can't turn the watch, as
+    /// core's settings would say ([`super::unready`]).
+    pub(crate) static UNREADY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Stands opened on this thread are `fake`s noting to `log`.

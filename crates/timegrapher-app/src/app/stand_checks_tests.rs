@@ -149,35 +149,28 @@ fn yes_closes_set_up_and_the_card_says_set_up_and_what_its_limits_miss() {
 }
 
 /// #3449: Yes, the Same Way leaves the stand at 6 down, so the card says
-/// so; a taught stand ends in no named position, and Set Up closed
-/// before it finishes leaves the card alone.
+/// so; Set Up closed before it finishes leaves the card alone.
 #[test]
-fn finishing_set_up_puts_the_card_at_6_down_unless_taught() {
+fn finishing_set_up_puts_the_card_at_6_down() {
     let ctx = themed();
-    for (finished, taught, at) in [
-        (true, false, crate::app::Position::CrownRight),
-        (true, true, crate::app::Position::DialUp),
-        (false, false, crate::app::Position::DialUp),
+    for (finished, at) in [
+        (true, crate::app::Position::CrownRight),
+        (false, crate::app::Position::DialUp),
     ] {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.station_mut().stand = Some(sim_stand(1));
         let (mut s, _asked, answer) = at_match();
         s.id = Some(sim_stand(1));
         s.step = Step::TryIt(3);
-        s.differently = taught;
         if finished {
             answer.send(Answer::Finished(Ok(Vec::new()))).unwrap();
         }
         app.stands.setup = Some(s);
         let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
         assert_eq!(app.stands.setup.is_none(), finished);
-        assert_eq!(
-            app.shown_position(),
-            at,
-            "finished {finished}, taught {taught}"
-        );
+        assert_eq!(app.shown_position(), at, "finished {finished}");
         let known = !app.stand_motion(&sim_stand(1)).lost();
-        assert_eq!(known, finished && !taught);
+        assert_eq!(known, finished);
     }
 }
 

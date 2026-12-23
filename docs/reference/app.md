@@ -1077,9 +1077,9 @@ through My List with no named position, a Cycle until fallen with no step
 sure to visit its position within 2 h of the wind (core's
 `plan::needs_reference`, hover "Needs a visit in DU within 2 h of the
 wind: …"), a
-stand that isn't set up or was set up by Teach (core's
-`stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
-`plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
+stand that isn't set up (core's
+`stand::turn::Turner::unready`, the check `Turner::open` makes; hover
+`plan::words::STAND_NOT_SET_UP`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a Cycle, one
 held in a single position among them, as a Power Reserve Test
@@ -1698,7 +1698,7 @@ against it (24 Hours After, Compare With a file or a take) shows it under
 the Full Wind table; and saving the take's positions again keeps it on
 every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
 failure stops a move where the stand is, torque off. When the stand
-can't turn the watch (not set up, taught position by position, a stop
+can't turn the watch (not set up, a stop
 outside its limits, its controller gone, a reading refused because a
 servo isn't at the position), nothing more moves and the test stops (#3146):
 before a position is measured whole, its take is thrown away with no
@@ -2982,8 +2982,7 @@ direction, pose and angle in the words of
 [stand-vocabulary.md](stand-vocabulary.md)) opens Set Up over the whole
 window (#3219, Hugh 189's spec), inset 32 points, 14 at 1000 wide and 10
 at 800. Its header says **Set Up** and the station's name, the steps
-across the middle, **1 Which Motor · 2 Match · 3 Try It** (or **Which
-Motor · Teach**), those done and the one under way in the accent, those to
+across the middle, **1 Which Motor · 2 Match · 3 Try It**, those done and the one under way in the accent, those to
 come light grey ("Step 2 of 3" below 900 points wide), and **Close** at
 the top right. Its thread opens the stand's controller at once and holds
 it until Set Up closes, when the servos' torque goes off where the stand
@@ -2999,9 +2998,7 @@ anticlockwise**, **Clamp came toward you**, **Clamp went away from
 you**). A tap gives that servo its role and direction; the second servo
 then moves, with only its role's two pictures. Under them, **Nothing
 Moved** (says to check the controller cable, the tilt cable and the
-controller's power), **Move It Again**,
-and the link **My stand is built differently**, which leads to Teach
-after Which Motor. A stand with no answers of its own yet, on the same
+controller's power) and **Move It Again**. A stand with no answers of its own yet, on the same
 bus IDs as one already set up, starts at Match with its motors copied, naming the station whose stand
 it is ("Motors copied from Station 2.")
 and **Ask me instead** to go back to Which Motor. **Match** draws the
@@ -3023,10 +3020,9 @@ first turns it to 6 Down by the move a test's turn makes (core
 **It Looks Like This** is greyed until it arrives, so a stand a take left
 elsewhere isn't kept as its zeros there. During a take the turn is under
 Set Up's hold, masked. Any other stand is matched by eye as before. The jog pad (#3308), the
-same wherever Set Up jogs (Match, a stand outside its limits, Teach):
+same wherever Set Up jogs (Match, a stand outside its limits):
 "Turn on its dial" with **Anticlockwise** and **Clockwise**, "Tilt the
-clamp" with **Clamp Away From You** and **Clamp Toward You** (Teach names
-its rows Rotation and Tilt, with − and +), a **Step** picker `0.1° | 1° |
+clamp" with **Clamp Away From You** and **Clamp Toward You**, a **Step** picker `0.1° | 1° |
 10°` (1° until one is picked; kept while the app runs), and "Tap to move a
 step, hold to keep moving. Keys: ← → turn, ↑ ↓ tilt, Space stops." A tap moves the
 step; a hold keeps moving at 10°/s until let go (← and → the rotation, ↑
@@ -3060,14 +3056,8 @@ span less than a full turn, leaving a gap of at least 10°
 (`MIN_GAP_DEG`), because the app reads one turn of the encoder.
 Yes leaves the stand at 6 Down, so unless the station listens (then it
 turns back) the Current Position card takes 6 Down (#3449).
-**Teach**, for a stand built differently: jog rows (**−** and **+** by
-the angle the rows show, held to keep moving); a row per position (the
-ten, in the user's Position Names setting), each **Saved** with both
-servos' angles or **Not yet**, with **Save Here**; **Finish**, once one
-is saved, keeps them and closes Set Up; the station card's Stand row
-says "Set up." and a line for each position not taught (#3310). A stand taught this way doesn't turn the watch in a
-test yet: a test begun on it stops before it begins, saying the stand
-can't turn the watch. A stand set up before that now reads outside its limits
+A stand an earlier version taught position by position isn't set up
+(#3436): Set Up matches it like any other. A stand set up before that now reads outside its limits
 opens on that first: core's words naming the button that brings it
 back, the jog rows, then "It is back between its limits." and **Go On
 to Which Motor**. Close, or Settings closing, ends Set Up and keeps what

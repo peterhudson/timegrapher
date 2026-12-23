@@ -137,8 +137,7 @@ impl TimegrapherApp {
     /// #3530): no plan picked (#3170); the library only read, its reason as the hover (#3162); no stand; a
     /// 24 Hours After step with no Full Wind Positions Test before it to
     /// pair with; a Run Down cycling My List with no named position; the
-    /// stand not set up, or set up by Teach, as a test begun on it would
-    /// refuse it (#3107); no watch picked.
+    /// stand not set up, as a test begun on it would refuse it (#3107); no watch picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
         let Some(p) = self.plan_picked() else {
             return Some(plan::words::NEEDS_PLAN.into());
@@ -180,8 +179,8 @@ impl TimegrapherApp {
         if cycles_list(p) && self.cycle_list_unnamed() {
             return Some(reserve_cycle::NO_NAMED_STOP.into());
         }
-        if let Some(why) = stand_turn::unready(stand) {
-            return Some(plan::words::unready_hover(why).into());
+        if stand_turn::unready(stand) {
+            return Some(plan::words::STAND_NOT_SET_UP.into());
         }
         // A first step that stays where the card says (#3449).
         let first = self.plan_picked().and_then(|p| p.steps.first());

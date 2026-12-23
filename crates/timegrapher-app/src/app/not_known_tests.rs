@@ -5,7 +5,7 @@ use super::*;
 use crate::app::card_turn::tests::{follow_until_let_go, idle, paired, pane_texts};
 use crate::app::recording::opening::HOLD_OPEN;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding, Log, UNREADY,
+    open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding, Log,
 };
 use timegrapher_core::capture::{Block, Event};
 use timegrapher_core::session::Position as CorePosition;
@@ -346,8 +346,8 @@ fn a_take_all_masked_by_hand_keeps_its_position() {
     assert_eq!(again.shown_position(), Position::CrownDown);
 }
 
-/// Condition 1: a station with no servo stand, one unplugged, one not
-/// set up or one taught keeps the person's picker, and figures at once.
+/// Condition 1: a station with no servo stand, one unplugged or one
+/// not set up keeps the person's picker, and figures at once.
 #[test]
 fn only_a_stand_set_up_and_connected_is_not_known() {
     let log = Log::default();
@@ -380,12 +380,6 @@ fn only_a_stand_set_up_and_connected_is_not_known() {
         let texts = card_texts(&mut b.app);
         assert!(names_any(&texts), "{what}: {texts:?}");
     }
-    UNREADY.with(|u| u.set(Some(timegrapher_core::stand::turn::Unready::Taught)));
-    let mut b = Heard::from(idle(), "taught");
-    b.hears(5.0);
-    UNREADY.with(|u| u.set(None));
-    assert!(!b.app.position_not_known(), "a taught stand");
-    assert!(b.app.masked_drawn().is_empty());
 }
 
 /// The first pick's turn fails: listening stops, all of the take is

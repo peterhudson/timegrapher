@@ -222,8 +222,8 @@ impl TimegrapherApp {
         self.stand_listed(id, &listed);
         let why = match stand_turn::unready(id) {
             _ if !listed.iter().any(|s| s.id == *id) => words::CARD_NOT_CONNECTED,
-            Some(why) => words::card_unready(why),
-            None => return true,
+            true => words::CARD_NOT_SET_UP,
+            false => return true,
         };
         self.stand_motion(id).set_lost(true);
         self.said_by_hand();

@@ -36,12 +36,10 @@ impl TimegrapherApp {
     }
 
     /// Whether the station's stand is set up, so it turns to a position
-    /// picked on the card (Hugh 211 on #3504). A taught one turns to none
-    /// yet: there the person says where the watch is.
+    /// picked on the card (Hugh 211 on #3504).
     pub(super) fn stand_turns_picks(&self) -> bool {
-        (self.station().stand.as_ref()).is_some_and(|id| {
-            self.found_stand(id).is_some_and(|s| s.set_up) && stand_turn::unready(id).is_none()
-        })
+        let id = self.station().stand.as_ref();
+        id.is_some_and(|id| self.found_stand(id).is_some_and(|s| s.set_up))
     }
 
     /// Whether the card names no position: its stand's isn't known. As

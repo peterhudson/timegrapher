@@ -3,8 +3,8 @@
 The app's Set Up sheet draws one stand: the **reference stand**. It is an
 ordinary USB timegrapher microphone stand with two serial bus servos
 fitted between its base and its microphone. Build one like it and Set Up
-takes it step by step ([chapter 3c](03c-motorised-stand.md)); a stand
-built another way is taught each position instead.
+takes it step by step ([chapter 3c](03c-motorised-stand.md)). Set Up
+works only with a stand built this way.
 
 This page lists what the reference stand is made of and how it goes
 together. **Not yet in this guide:** photographs, a step-by-step build,

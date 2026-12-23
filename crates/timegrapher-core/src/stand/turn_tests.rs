@@ -599,43 +599,28 @@ fn only_a_stand_set_up_can_turn_the_watch() {
 }
 
 /// Why a stand can't turn the watch, as Start Plan is greyed by it
-/// (#3107): not kept or kept part way, not set up; matched, none; set up
-/// by Teach, taught, refused with words that say so, not "isn't set up"
-/// (Walter 199); settings that can't be read are left to the test's own
-/// refusal.
+/// (#3107): not kept or kept part way, it isn't set up; matched, it can;
+/// settings that can't be read are left to the test's own refusal.
 #[test]
 fn a_stand_says_why_it_cant_turn_the_watch() {
     let key = ControllerKey::Sim(1);
     let id = StandId::new(key.clone(), TILT, ROTATION);
     let mut store = StandStore::default();
-    assert_eq!(unready_in(&store, false, &id), Some(Unready::NotSetUp));
+    assert!(unready_in(&store, false, &id));
     // Unreadable, an empty store as `load_store` gives (Vernon 281).
-    assert_eq!(unready_in(&store, true, &id), None);
+    assert!(!unready_in(&store, true, &id));
     let mut kept = StandSettings::new(key, ROTATION, TILT);
     for servo in [&mut kept.rotation, &mut kept.tilt] {
         servo.direction = Some(Direction::Forward);
         servo.zero = Some(MID_POSITION);
     }
     store.set(kept.clone());
-    assert_eq!(unready_in(&store, false, &id), Some(Unready::NotSetUp));
+    assert!(unready_in(&store, false, &id));
     kept.rotation.limits_deg = Some([-90.0, 90.0]);
     kept.tilt.limits_deg = Some([-95.0, 95.0]);
     store.set(kept.clone());
-    assert_eq!(unready_in(&store, false, &id), None);
-    assert_eq!(unready_in(&store, true, &id), None);
-    // Taught: a position saved, Finish done.
-    kept.teach(Position::CH, [i32::from(MID_POSITION); 2]);
-    store.set(kept.clone());
-    assert_eq!(unready_in(&store, false, &id), Some(Unready::Taught));
-    assert_eq!(
-        set_up(&store, &id).err(),
-        Some("a taught stand doesn't turn the watch in a test yet")
-    );
-    // Still being taught: not set up yet.
-    kept.teaching = true;
-    store.set(kept);
-    assert_eq!(unready_in(&store, false, &id), Some(Unready::NotSetUp));
-    assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
+    assert!(!unready_in(&store, false, &id));
+    assert!(!unready_in(&store, true, &id));
 }
 
 /// Every move since last asked turned the rotation only with the tilt

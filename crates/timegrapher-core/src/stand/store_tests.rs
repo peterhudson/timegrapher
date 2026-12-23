@@ -75,20 +75,6 @@ fn set_axis_keeps_a_centred_zero() {
 }
 
 #[test]
-fn a_taught_position_is_kept_once() {
-    use crate::session::Position;
-    let mut s = set_up();
-    s.teach(Position::CH, [0, 952]);
-    s.teach(Position::H3, [1024, 0]);
-    s.teach(Position::CH, [2, 962]);
-    assert_eq!(s.taught.len(), 2);
-    let du = s.taught(Position::CH).unwrap();
-    assert_eq!(du.at(), [2, 962]);
-    assert_eq!(du.position, "CH");
-    assert!(s.taught(Position::CB).is_none());
-}
-
-#[test]
 fn a_store_is_written_whole_and_read_back() {
     let d = scratch("round");
     let p = d.join(STORE_FILE);
@@ -168,46 +154,6 @@ fn a_store_that_breaks_a_rule_is_refused_on_load() {
         (
             "limits",
             Box::new(|s| s.stands[0].rotation.limits_deg = Some([10.0, 10.0])),
-        ),
-        (
-            "not a position",
-            Box::new(|s| {
-                s.stands[0].taught.push(Taught {
-                    position: "sideways".into(),
-                    counts: Some([0, 0]),
-                    tilt: None,
-                    rotation: None,
-                })
-            }),
-        ),
-        (
-            "taught twice",
-            Box::new(|s| {
-                let t = Taught {
-                    position: "CH".into(),
-                    counts: Some([0, 0]),
-                    tilt: None,
-                    rotation: None,
-                };
-                s.stands[0].taught = vec![
-                    t.clone(),
-                    Taught {
-                        position: "du".into(),
-                        ..t
-                    },
-                ];
-            }),
-        ),
-        (
-            "no counts",
-            Box::new(|s| {
-                s.stands[0].taught.push(Taught {
-                    position: "CB".into(),
-                    counts: None,
-                    tilt: None,
-                    rotation: None,
-                })
-            }),
         ),
         (
             "two stands",
@@ -313,54 +259,60 @@ fn a_servo_belongs_to_one_stand() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// Acceptance 9 (Norm 192 on #3099): a `stands/1` file written before
-/// #3099, with taught raw counts of one turn, reads them as counts from
-/// each zero at the same angles; one that reads outside its servo's limits
-/// becomes not taught. Written back, only the counts are kept.
+/// A stand kept as built differently, taught position by position (taken
+/// out by #3436), still opens, whether its positions are in raw counts
+/// (before #3099), counts from its zeros, or teaching was under way with
+/// none saved. Its zeros are where teaching started, not 6 Down, so it is
+/// not set up: only its roles and directions stay, for Set Up to match it
+/// again. A stand beside it keeps everything, and nothing taught is
+/// written back.
 #[test]
-fn taught_raw_counts_from_an_older_store_turn_into_counts_from_the_zero() {
+fn a_stand_taught_by_an_older_version_opens_and_is_not_set_up() {
     let d = scratch("old-taught");
     let p = d.join(STORE_FILE);
-    fs::create_dir_all(&d).unwrap();
-    // Rotation zero 2048 Forward, limits -45..300; tilt zero 1024
-    // Reversed, limits -95..95. H3 at rotation +270 (count 2048 + 3072,
-    // round the turn: 1024) and tilt 0; CH at rotation +90 (3072) and tilt
-    // +90 (reversed: 1024 - 1024 = 0); CB with the rotation in its gap
-    // (310°: count 1479, between 300° and −45°).
-    let text = r#"{
-  "schema": "timegrapher.stands/1",
-  "stands": [
-    {
-      "controller": { "serial": "5A7B012345" },
-      "rotation": { "bus_id": 2, "direction": "forward", "zero": 2048, "limits_deg": [-45.0, 300.0] },
-      "tilt": { "bus_id": 1, "direction": "reversed", "zero": 1024, "limits_deg": [-95.0, 95.0] },
-      "taught": [
-        { "position": "@H3", "tilt": 1024, "rotation": 1024 },
-        { "position": "CH", "tilt": 0, "rotation": 3072 },
-        { "position": "CB", "tilt": 2048, "rotation": 1479 }
-      ]
+    let beside = set_up();
+    let mut old = StandSettings::new(ControllerKey::Sim(1), 2, 1);
+    old.rotation = beside.rotation.clone();
+    old.tilt = beside.tilt.clone();
+    assert!(old.stand().is_some(), "set up, but for what was taught");
+    let raw = serde_json::json!([{ "position": "CH", "tilt": 0, "rotation": 3072 }]);
+    let counts = serde_json::json!([{ "position": "CH", "counts": [1024, -1024] }]);
+    for (taught, teaching) in [
+        (Some(raw), None),
+        (Some(counts.clone()), None),
+        (Some(counts), Some(true)),
+        (None, Some(true)),
+    ] {
+        let mut store = StandStore::default();
+        store.set(beside.clone());
+        store.set(old.clone());
+        let mut file = serde_json::to_value(&store).unwrap();
+        let stand = &mut file["stands"][1];
+        if let Some(t) = taught {
+            stand["taught"] = t;
+        }
+        if let Some(t) = teaching {
+            stand["teaching"] = t.into();
+        }
+        fs::create_dir_all(&d).unwrap();
+        fs::write(&p, file.to_string()).unwrap();
+        let read = StandStore::load_from(&p).unwrap();
+        assert_eq!(read.stands[0], beside, "the stand beside it");
+        let mut want = StandSettings::new(ControllerKey::Sim(1), 2, 1);
+        want.rotation.direction = old.rotation.direction;
+        want.tilt.direction = old.tilt.direction;
+        assert_eq!(read.stands[1], want, "{file}");
+        assert!(read.stands[1].stand().is_none(), "{file}");
+        let (_, written) = StandStore::update_at(&p, |_| Ok(())).unwrap();
+        assert_eq!(written, read);
+        let text = fs::read_to_string(&p).unwrap();
+        assert!(
+            !text.contains("taught") && !text.contains("teaching"),
+            "{text}"
+        );
+        assert_eq!(StandStore::load_from(&p).unwrap(), read);
     }
-  ]
-}
-"#
-    .replace("@H3", Position::H3.code());
-    fs::write(&p, text).unwrap();
-    let st = StandStore::load_from(&p).unwrap();
-    let s = &st.stands[0];
-    assert_eq!(s.taught.len(), 2, "CB reads outside: not taught");
-    let h3 = s.taught(Position::H3).unwrap();
-    assert_eq!(h3.at(), [3072, 0], "+270° kept as +270°, not −90°");
-    assert_eq!(s.rotation.angle_of(h3.at()[0]), Some(270.0));
-    let ch = s.taught(Position::CH).unwrap();
-    assert_eq!(ch.at(), [1024, -1024]);
-    assert_eq!(s.tilt.angle_of(ch.at()[1]), Some(90.0));
-    assert!(s.taught(Position::CB).is_none());
-    // Kept once: written back with counts only, and read the same.
-    StandStore::update_at(&p, |_| Ok(())).unwrap();
-    let written = fs::read_to_string(&p).unwrap();
-    assert!(written.contains("\"counts\""), "{written}");
-    assert!(!written.contains("\"rotation\": 1024"), "{written}");
-    assert_eq!(StandStore::load_from(&p).unwrap(), st);
+    let _ = fs::remove_dir_all(&d);
 }
 
 /// A store written while turns were counted (before plan #3198) still
@@ -390,4 +342,22 @@ fn a_store_with_cable_winds_still_opens_and_drops_them() {
     for gone in ["reach_deg", "wind_counts", "moving", "not_known_why"] {
         assert!(!written.contains(gone), "{gone}: {written}");
     }
+}
+
+/// #3571: a Match stopped part way can leave a seam inside the limits,
+/// where a turn past it would be refused: not set up until it is matched.
+#[test]
+fn a_stand_is_set_up_once_its_seams_sit_in_its_gaps() {
+    let mut s = set_up();
+    s.rotation.limits_deg = Some([-20.0, 91.0]);
+    s.tilt.zero = Some(2048);
+    assert!(s.set_up());
+    // Zero near the seam: the limits hold count 0.
+    s.rotation.zero = Some(100);
+    assert!(
+        s.stand().is_some() && !s.set_up(),
+        "a Match stopped part way"
+    );
+    s.rotation.zero = Some(2048);
+    assert!(s.set_up(), "matched and limited");
 }

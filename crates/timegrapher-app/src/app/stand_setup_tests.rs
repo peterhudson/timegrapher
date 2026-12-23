@@ -803,7 +803,7 @@ fn jog_hints_say_as_seen_from_the_front_and_name_positions_as_the_user_does() {
         "{}",
         crown[1].2[0].1
     );
-    for (_, _, ways) in down.iter().chain(crown.iter()).chain(teach_jogs().iter()) {
+    for (_, _, ways) in down.iter().chain(crown.iter()) {
         for (_, hint) in ways {
             for banned in ["as you look", "rest", "Dial Left", "Dial Right"] {
                 assert!(!hint.contains(banned), "{hint}");
@@ -895,7 +895,6 @@ fn each_step_says_what_to_do() {
             "Clamp went away from you",
             "Nothing Moved",
             "Move It Again",
-            "My stand is built differently",
         ],
     );
     has(
@@ -1097,19 +1096,6 @@ fn the_arrow_keys_jog_as_their_hints_say() {
     assert_eq!(key_jog(egui::Key::ArrowLeft), Some((Role::Rotation, -1.0)));
 }
 
-/// Vernon 329 on #3234: a stand taught position by position before is
-/// not copied from its twin: Which Motor runs.
-#[test]
-fn a_stand_taught_before_is_not_copied_from_its_twin() {
-    let (mut s, asked, answer) = StandSetup::new("t".into());
-    s.id = Some(sim_stand(1));
-    answer.send(Answer::WasTaught(true)).unwrap();
-    answer.send(Answer::Twin(Some(sim_stand(2)))).unwrap();
-    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
-    s.poll();
-    assert_eq!(asks(&asked), vec![Ask::Show(1)]);
-}
-
 /// Vernon 329 on #3234: below 900 the four pictures sit in two rows of
 /// two; the second servo's two in one row; wide, one row.
 #[test]
@@ -1233,15 +1219,21 @@ fn each_which_motor_picture_asks_for_its_own_pose() {
     s.busy = None;
     s.ways = [Some(1), None];
     let half = std::time::Duration::from_secs_f32(pictures::SWING_S / 2.0);
-    s.showing_since = Some(std::time::Instant::now() - half);
-    assert_eq!(pictures::swing(&s), 1.0);
     app.stands.setup = Some(s);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
     let input = egui::RawInput {
         screen_rect: Some(window),
         ..Default::default()
     };
-    let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+    // The swing is by the clock: again until a frame drew it full out,
+    // however slow the computer.
+    let full = (0..200).any(|_| {
+        let s = app.stands.setup.as_mut().expect("Set Up is open");
+        s.showing_since = Some(std::time::Instant::now() - half);
+        let _ = ctx.run(input.clone(), |ctx| app.stand_setup_dialog(ctx));
+        pictures::swing(app.stands.setup.as_ref().expect("Set Up is open")) == 1.0
+    });
+    assert!(full, "no frame drew it full out");
     let s = app.stands.setup.as_ref().expect("Set Up is open");
     assert_eq!(s.tiles.len(), Saw::ALL.len());
     let pose = |p: setup::Pose| Pose {

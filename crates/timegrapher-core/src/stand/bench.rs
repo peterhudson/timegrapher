@@ -1379,28 +1379,7 @@ impl Bench {
         Ok((moved, out.travel_counts.signum()))
     }
 
-    /// Recentre the servo on `id` where it stands, and move what the
-    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
-    /// every angle stays where it was. Its seam goes half a turn from
-    /// where it stands. Moves nothing.
-    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
-        self.need_store()?;
-        match self.ctl.recentre_here(id) {
-            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
-            // The servo may have recentred without its answer coming back:
-            // its counts can't be trusted, so they are dropped (Felix 38).
-            Err(e) => {
-                self.update_kept(|s| s.forget(id))?;
-                Err(format!(
-                    "{}, so the stand no longer knows where 6 Down is, nor its limits: set it up \
-                     again from Match",
-                    control(e)
-                ))
-            }
-        }
-    }
-
-    /// Move the kept zero and taught counts of the servo on `id` by
+    /// Move the kept zero of the servo on `id` by
     /// `shift` counts, in the store and here.
     fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
         self.update_kept(|s| s.shift(id, shift))
@@ -1464,8 +1443,8 @@ impl Bench {
 
     /// Put the seam of the servo on `id`, now set up, in the middle of
     /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
-    /// limits. Its zero and taught counts move with each recentring, kept
-    /// even when a later step fails, so they stay true to the servo
+    /// limits. Its zero moves with each recentring, kept
+    /// even when a later step fails, so it stays true to the servo
     /// (Felix 38).
     pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
         let axis = match self.axis(id) {

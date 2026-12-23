@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use timegrapher_core::recorder::Recorder;
 use timegrapher_core::session::Position as CorePosition;
 use timegrapher_core::stand::pairing::{self, StandId};
-use timegrapher_core::stand::turn::Unready;
 
 /// `app` with a stand paired to its station.
 pub(in crate::app) fn paired(mut app: TimegrapherApp) -> TimegrapherApp {
@@ -282,32 +281,22 @@ fn with_no_stand_the_card_takes_the_position_at_once() {
     assert_eq!(app.message, None);
 }
 
-/// A stand not set up, or set up by Teach, turns nothing: the card takes
+/// A stand not set up turns nothing: the card takes
 /// the position at once, the watch turned by hand, and the status bar
 /// says why, as information (Hugh 195 on #3237).
 #[test]
 fn a_stand_not_set_up_leaves_the_turn_to_the_hand() {
-    for (why, said) in [
-        (
-            Unready::NotSetUp,
-            "The stand didn't turn the watch: set it up first, in Settings > Stations",
-        ),
-        (
-            Unready::Taught,
-            "The stand didn't turn the watch: a taught stand doesn't turn to positions yet",
-        ),
-    ] {
-        let log = Log::default();
-        open_fakes(&log);
-        stand_turn::tests::UNREADY.with(|u| u.set(Some(why)));
-        let mut app = idle();
-        app.pick_position(Position::CrownDown);
-        stand_turn::tests::UNREADY.with(|u| u.set(None));
-        assert_eq!(app.bench.take.position, Position::CrownDown);
-        assert!(app.bench.test.card_turn.is_none());
-        assert!(log.lock().unwrap().is_empty());
-        assert_eq!(app.message, Some((said.to_string(), false)), "{why:?}");
-    }
+    let said = "The stand didn't turn the watch: set it up first, in Settings > Stations";
+    let log = Log::default();
+    open_fakes(&log);
+    stand_turn::tests::UNREADY.with(|u| u.set(true));
+    let mut app = idle();
+    app.pick_position(Position::CrownDown);
+    stand_turn::tests::UNREADY.with(|u| u.set(false));
+    assert_eq!(app.bench.take.position, Position::CrownDown);
+    assert!(app.bench.test.card_turn.is_none());
+    assert!(log.lock().unwrap().is_empty());
+    assert_eq!(app.message, Some((said.to_string(), false)));
 }
 
 /// A test begun on the bench stops the card's turn under way at the

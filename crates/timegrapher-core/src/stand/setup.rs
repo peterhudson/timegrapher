@@ -245,11 +245,9 @@ pub struct SetUp {
     bench: Bench,
     id: StandId,
     store: PathBuf,
-    /// Matched (or teaching started) in this sheet: the jogs are free,
+    /// Matched in this sheet: the jogs are free,
     /// inside the seam.
     matched: bool,
-    /// My Stand Is Built Differently pressed: positions are taught.
-    teaching: bool,
     /// The servo Which Motor last turned and the count its wiggles aim
     /// back at ([`Bench::nudge`], #3256).
     shown_home: Option<(u8, u16)>,
@@ -260,7 +258,7 @@ pub struct SetUp {
     /// clear it (Norm 253 on #3308 and #3319, Vernon 373 on #3319).
     tap_owed: Option<TapOwed>,
     /// This Set Up kept something: Which Motor's roles or directions,
-    /// Match's zeros, a taught position or limits ([`SetUp::changed`]).
+    /// Match's zeros or limits ([`SetUp::changed`]).
     changed: bool,
     /// [`SetUp::turn_to_drawing`] turned the stand to 6 Down by its kept
     /// zeros, and nothing has moved it since: Match then keeps those
@@ -310,7 +308,6 @@ impl SetUp {
             id,
             store,
             matched: false,
-            teaching: false,
             shown_home: None,
             tap_owed: None,
             changed: false,
@@ -332,8 +329,8 @@ impl SetUp {
     }
 
     /// Whether this Set Up changed the stand's set-up: Which Motor's
-    /// roles or directions (or a twin's), Match's zeros, a taught position
-    /// or limits kept differ from what was kept before, by plain equality
+    /// roles or directions (or a twin's), Match's zeros or
+    /// limits kept differ from what was kept before, by plain equality
     /// under the store's lock; Match's zero is compared as the raw count
     /// it keeps, before the seam is centred. One that only looked or
     /// jogged, or kept the same again, changed nothing; nor does a
@@ -418,8 +415,7 @@ impl SetUp {
     }
 
     /// Keep `roles`. Each servo keeps what Set Up learnt of it before
-    /// under its bus ID; positions taught by hand swap their counts with
-    /// the roles, so each stays with its servo.
+    /// under its bus ID.
     pub fn keep_roles(&mut self, roles: Roles) -> Result<(), String> {
         // The roles are given again: no tap's carry goes on (Norm 253).
         self.tap_owed = None;
@@ -445,18 +441,10 @@ impl SetUp {
             new.tilt = servo(roles.tilt);
             if let Some(o) = old {
                 let swapped = o.rotation.bus_id != roles.rotation;
-                new.taught = o.taught;
-                new.teaching = o.teaching;
                 if swapped {
-                    for t in &mut new.taught {
-                        if let Some(c) = &mut t.counts {
-                            c.swap(0, 1);
-                        }
-                    }
                     // A direction and limits are in the role's frame, so
-                    // they don't carry to the other role; the zero and the
-                    // taught counts are where the servo is, and do
-                    // (Vernon 241 on #3047).
+                    // they don't carry to the other role; the zero is
+                    // where the servo is, and does (Vernon 241 on #3047).
                     for servo in [&mut new.rotation, &mut new.tilt] {
                         servo.direction = None;
                         servo.limits_deg = None;
@@ -468,10 +456,8 @@ impl SetUp {
             Ok(changed)
         })?;
         self.changed |= changed;
-        // The stand matches again before Try It, or is taught
-        // again.
+        // The stand matches again before Try It.
         self.matched = false;
-        self.teaching = false;
         Ok(())
     }
 
@@ -503,9 +489,6 @@ impl SetUp {
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
         self.at_drawing = false;
         if self.matched {
-            if self.teaching {
-                self.widen(role, step_deg)?;
-            }
             return self.free_jog(role, step_deg);
         }
         let s = self.roles_kept()?;
@@ -519,8 +502,7 @@ impl SetUp {
         let step = match servo.axis(role) {
             Some(axis) => {
                 let raw = self.bench.raw(servo.bus_id)?;
-                let names = check::jog_names(s.taught_way());
-                check::jog_from_gap(&axis, raw, step_deg, names)?;
+                check::jog_from_gap(&axis, raw, step_deg)?;
                 step_deg
             }
             None => {
@@ -529,7 +511,7 @@ impl SetUp {
                 let present = self.bench.raw(servo.bus_id)?;
                 let counts = super::geometry::counts_of(step).round() as i32;
                 if super::geometry::raw_move(present, counts).crosses_seam {
-                    return Err(check::seam_stop_words(role, step_deg, s.taught_way()));
+                    return Err(check::seam_stop_words(role, step_deg));
                 }
                 step
             }
@@ -658,13 +640,8 @@ impl SetUp {
                 }
                 servo.direction.get_or_insert(Direction::Forward);
             }
-            // Matched to the drawing, it is the reference design: positions
-            // taught for a stand built differently no longer hold.
-            kept.taught.clear();
-            kept.teaching = false;
         })?;
         self.matched = true;
-        self.teaching = false;
         for role in ROLES {
             let id = self.bus_id(role)?;
             let centred = (self.bench).centre_within(id, StandLimits::REFERENCE.of(role));
@@ -716,24 +693,10 @@ impl SetUp {
         self.at_drawing = true;
         Ok(true)
     }
-
-    /// Recentre both servos of stand `s` where they stand: each seam goes
-    /// half a turn from here, and each kept zero moves with it. A recentre
-    /// whose answer went missing forgets the zero (Felix 38), so the stand
-    /// is matched again.
-    fn recentre_both(&mut self, s: &StandSettings) -> Result<(), String> {
-        self.at_drawing = false;
-        for id in [s.rotation.bus_id, s.tilt.bus_id] {
-            self.bench.recentre(id)?;
-        }
-        Ok(())
-    }
 }
 
 mod check;
 pub use check::*;
-mod teach;
-pub use teach::*;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]

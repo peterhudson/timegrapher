@@ -117,7 +117,7 @@ hand.
 
 ### 1. Which Motor
 
-![Set Up at Which Motor: four pictures of the stand, each moving one way, marks 1 to 6](images/stand-setup-which-motor.png)
+![Set Up at Which Motor: four pictures of the stand, each moving one way, marks 1 to 5](images/stand-setup-which-motor.png)
 
 | Mark | Part | What it does |
 | --- | --- | --- |
@@ -126,7 +126,6 @@ hand.
 | 3 | The pictures | Each moves the drawing one way. Tap the one that moved like your stand. |
 | 4 | **Nothing Moved** | Says to check the controller cable, the tilt cable and the controller's power. |
 | 5 | **Move It Again** | Moves the same motor out and back again now. |
-| 6 | **My stand is built differently** | For a stand not built like the drawing (below). |
 
 The stand moves one motor a little way out and back, and again every
 few seconds until you pick. Watch the real stand from the front, then tap the picture
@@ -193,25 +192,6 @@ That reaches every position and the 16 Dynamic Poise stops, with 5° to
 spare past dial up and dial down. Each servo's two limits span less than
 a full turn, with a gap of at least 10° between them that the stand
 never enters.
-
-### A Stand Built Differently
-
-With **My stand is built differently** chosen, Which Motor leads to
-**Teach**, instead of Match and Try It. The angles are from where
-teaching started, and each servo jogs up to about half a turn each way
-from there.
-
-- Jog the stand to each position in the list and press its **Save
-  Here**. The jog buttons are **−** and **+**, by the angle the rows
-  show, since the app can't know which way your stand turns the watch.
-- Each row says **Saved** with both servos' angles, or **Not yet**.
-- **Finish** keeps the positions saved and closes Set Up. Under its
-  Stand row, the station card says "Set up." and names each position
-  not taught.
-- **Not yet:** a stand taught this way doesn't yet turn the watch in a
-  test. The test stops before it begins and says why. To test the watch
-  meanwhile, take it out of the clamp and test it on a station with no
-  stand.
 
 ### A Stand Outside Its Limits
 

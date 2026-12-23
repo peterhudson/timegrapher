@@ -24,26 +24,6 @@ pub const JOG_NAMES: [[&str; 2]; 2] = [
     [CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU],
 ];
 
-/// The jog buttons' names on a stand built differently (variant B, S8):
-/// each servo's − way then its + way, by the sign of the angle Teach's
-/// rows show, since no one has checked which way a servo turns the watch
-/// there (Hugh 154 on #3073).
-pub const TEACH_JOG_NAMES: [[&str; 2]; 2] = [[MINUS, PLUS], [MINUS, PLUS]];
-
-/// A − way's button on a stand built differently.
-pub const MINUS: &str = "−";
-/// A + way's button on a stand built differently.
-pub const PLUS: &str = "+";
-
-/// The jog buttons' names for a stand: [`TEACH_JOG_NAMES`] for one taught
-/// position by position, else [`JOG_NAMES`].
-pub fn jog_names(taught: bool) -> [[&'static str; 2]; 2] {
-    match taught {
-        true => TEACH_JOG_NAMES,
-        false => JOG_NAMES,
-    }
-}
-
 /// The rotation's − way's button.
 pub const ANTICLOCKWISE: &str = "Anticlockwise";
 /// The rotation's + way's button.
@@ -137,19 +117,19 @@ pub(super) fn role_words(role: Role) -> &'static str {
 
 /// The button that goes back from a jog of `step_deg` on the servo
 /// playing `role`: the other one of its pair.
-fn back_button(role: Role, step_deg: f64, taught: bool) -> &'static str {
-    let row = jog_names(taught)[usize::from(role == Role::Tilt)];
+fn back_button(role: Role, step_deg: f64) -> &'static str {
+    let row = JOG_NAMES[usize::from(role == Role::Tilt)];
     row[usize::from(step_deg < 0.0)]
 }
 
 /// Why a Set Up jog of `step_deg` on the servo playing `role` goes no
 /// further: its way passes the encoder's seam (Hugh 190 on #3221).
-pub(super) fn seam_stop_words(role: Role, step_deg: f64, taught: bool) -> String {
+pub(super) fn seam_stop_words(role: Role, step_deg: f64) -> String {
     format!(
         "The {} goes no further this way: past here the stand can't tell its angle. Press {} \
          to go back.",
         role_words(role).to_lowercase(),
-        back_button(role, step_deg, taught)
+        back_button(role, step_deg)
     )
 }
 
@@ -161,7 +141,7 @@ pub(super) fn tilt_stop_words(step_deg: f64) -> String {
     format!(
         "The tilt goes no further this way: {} is as far as it tilts. Press {} to go back.",
         angle_words(edge),
-        back_button(Role::Tilt, step_deg, false)
+        back_button(Role::Tilt, step_deg)
     )
 }
 
@@ -252,8 +232,8 @@ pub fn reach(limits: &StandLimits, names: PositionNames) -> Result<Vec<String>, 
 /// back between its limits, if it stands outside them: back toward the
 /// low limit is the + way, toward the high one the − way
 /// ([`back_toward_high`] picks which). Gives whether that is the + way,
-/// and its button's name in `names`.
-fn way_back(axis: &Axis, raw: u16, names: [[&'static str; 2]; 2]) -> Option<(bool, &'static str)> {
+/// and its button's name.
+fn way_back(axis: &Axis, raw: u16) -> Option<(bool, &'static str)> {
     let Reading::Outside {
         past_high_deg,
         short_of_low_deg,
@@ -263,20 +243,14 @@ fn way_back(axis: &Axis, raw: u16, names: [[&'static str; 2]; 2]) -> Option<(boo
     };
     let high = back_toward_high(axis, raw, past_high_deg, short_of_low_deg);
     let k = ROLES.iter().position(|r| *r == axis.role()).unwrap_or(0);
-    Some((!high, names[k][usize::from(!high)]))
+    Some((!high, JOG_NAMES[k][usize::from(!high)]))
 }
 
 /// Whether a jog of `step_deg` on a servo set up as `axis` and reading
 /// `raw` is refused, and why: from outside its limits only the way back
-/// [`way_back`] names is taken, never on into the gap (Walter 187). The
-/// buttons are named from `names`.
-pub(super) fn jog_from_gap(
-    axis: &Axis,
-    raw: u16,
-    step_deg: f64,
-    names: [[&'static str; 2]; 2],
-) -> Result<(), String> {
-    let Some((plus, button)) = way_back(axis, raw, names) else {
+/// [`way_back`] names is taken, never on into the gap (Walter 187).
+pub(super) fn jog_from_gap(axis: &Axis, raw: u16, step_deg: f64) -> Result<(), String> {
+    let Some((plus, button)) = way_back(axis, raw) else {
         return Ok(());
     };
     match (step_deg > 0.0) == plus {
@@ -310,13 +284,6 @@ impl SetUp {
         servo
             .direction
             .ok_or_else(|| "match the stand to the drawing first (Match)".into())
-    }
-
-    pub(super) fn slot(role: Role) -> usize {
-        match role {
-            Role::Rotation => 0,
-            Role::Tilt => 1,
-        }
     }
 
     /// Both servos' angles from 6 Down after Match, rotation then tilt,
@@ -400,8 +367,8 @@ impl SetUp {
     }
 
     /// A jog after Match (see the module's header): `step_deg` the way the
-    /// user sees it, refused where its way passes the seam. On the
-    /// reference design the tilt also stops at ±95°, its reference limits,
+    /// user sees it, refused where its way passes the seam. The
+    /// tilt also stops at ±95°, its reference limits,
     /// as [`Axis::jog`] does: never further out, and from outside them only
     /// back toward them (Norm 216 on #3198). Whether it moved.
     pub(super) fn free_jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
@@ -410,7 +377,7 @@ impl SetUp {
         }
         let sign = self.direction(role)?.sign();
         let mut counts = sign * counts_of(step_deg).round() as i32;
-        if role == Role::Tilt && !self.teaching {
+        if role == Role::Tilt {
             let [low, high] = StandLimits::REFERENCE
                 .tilt
                 .map(|d| counts_of(d).round() as i32);
@@ -426,7 +393,7 @@ impl SetUp {
         }
         let present = self.bench.raw(self.bus_id(role)?)?;
         if crate::stand::geometry::raw_move(present, counts).crosses_seam {
-            return Err(seam_stop_words(role, step_deg, self.teaching));
+            return Err(seam_stop_words(role, step_deg));
         }
         self.free_counts(role, counts)?;
         Ok(true)
@@ -587,19 +554,17 @@ impl SetUp {
     /// Whether the stand, set up before, now lies outside its limits:
     /// both servos are read, and a reading in the gap gives the words that
     /// ask the user to jog it back (#3030, After power-off or a hand move).
-    /// `name` is the stand's name. A stand taught position by position
-    /// names its buttons as Teach does ([`jog_names`]).
+    /// `name` is the stand's name.
     pub fn outside(&mut self, name: &str) -> Result<Option<String>, String> {
         let Some(s) = self.kept() else {
             return Ok(None);
         };
-        let names = jog_names(s.taught_way());
         for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
             let Some(axis) = servo.axis(role) else {
                 continue;
             };
             let raw = self.bench.raw(servo.bus_id)?;
-            if let Some((_, button)) = way_back(&axis, raw, names) {
+            if let Some((_, button)) = way_back(&axis, raw) {
                 return Ok(Some(format!(
                     "{name} is outside its limits. Press \
                      {button} to bring the {} back between them.",

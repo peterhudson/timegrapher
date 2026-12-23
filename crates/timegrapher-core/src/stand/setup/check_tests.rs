@@ -640,14 +640,11 @@ fn a_stand_outside_its_limits_is_asked_back() {
 }
 
 #[test]
-fn a_recentred_servo_keeps_its_taught_counts_where_they_were() {
+fn a_recentred_servo_keeps_its_zero_where_it_was() {
     let mut s = StandSettings::new(key(), HIGH, LOW);
     s.rotation.zero = Some(4000);
-    s.teach(Position::H3, [-1000, 90]);
     s.shift(HIGH, 200);
     assert_eq!(s.rotation.zero, Some(104));
-    // Counted from the zero, which moved with the counts (Norm 192).
-    assert_eq!(s.taught[0].at(), [-1000, 90]);
     s.shift(9, 50);
     assert_eq!(s.rotation.zero, Some(104), "another servo changes nothing");
 }

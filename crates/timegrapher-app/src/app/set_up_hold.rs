@@ -16,10 +16,9 @@
 //! first whether it matches its drawing where core lost track); then the
 //! watch settles and the test goes on. With no test's stand open, one is
 //! opened for the Current Position card and lent the same way, so it turns
-//! back first too (#3625). Where Set Up changed the
-//! stand's set-up, as core's Set Up says ([`SetUp::changed`]: it kept
-//! Which Motor's answers, Match's zeros, a taught position or limits),
-//! the measurement held part way measures its whole time again (Norm 258,
+//! back first too (#3625). Where Set Up changed the stand's set-up, as
+//! core's Set Up says ([`SetUp::changed`]: it kept Which Motor's answers,
+//! Match's zeros or limits), the measurement held part way measures its whole time again (Norm 258,
 //! section 2, on #3351). Esc in Set Up is the E-STOP for every
 //! stand, as anywhere: All Clear then resumes this one once Set Up has
 //! closed.
