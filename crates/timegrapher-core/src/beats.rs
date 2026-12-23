@@ -125,8 +125,32 @@ pub fn beats_on(dt_s: f64, beat_s: f64) -> i64 {
 /// placed holds no beat, and a rate with no beat energy behind it (a
 /// score of 0 or below) is never picked (#476). With none scoring above
 /// 0, as in digital silence, the guess is 28,800 bph.
+///
+/// The guess is then asked at twice it ([`beats_at_both_sides`]): a watch
+/// whose one side is much quieter sounds most like half its rate (#3538).
 pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
     let env = guess_stretch(env, fs);
+    let bph = sounds_like(env, fs);
+    if beats_at_both_sides(env, fs, 2 * bph) {
+        2 * bph
+    } else {
+        bph
+    }
+}
+
+/// Whether `env`, read at `bph`, a standard rate, holds a watch's beats at
+/// Tick and at Tock, each judged alone ([`crate::timing::both_sides_beat`]).
+/// Read at twice its rate, a watch leaves only noise at one of them.
+fn beats_at_both_sides(env: &[f32], fs: f64, bph: u32) -> bool {
+    if !STANDARD_BPH.contains(&bph) {
+        return false;
+    }
+    let read = crate::templates::detect_for_first_seconds(env, fs, bph, Default::default());
+    crate::timing::both_sides_beat(&read.beats, bph, env.len() as f64 / fs)
+}
+
+/// The standard rate the autocorrelation of `env` tells ([`guess_bph`]).
+fn sounds_like(env: &[f32], fs: f64) -> u32 {
     let n = env.len();
     if n == 0 {
         return 28800;

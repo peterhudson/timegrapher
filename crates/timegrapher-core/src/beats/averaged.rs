@@ -26,15 +26,16 @@ const CLEAR_SHARE: f64 = 0.02;
 /// their rate scores only noise there; a watch whose one side is much
 /// quieter scores there by its quieter side: 0.40 to 0.62 of its louder
 /// side's in a recorded run-down, which guessed 14,400 for 28,800
-/// (#2897). Twice the rate must be clear of noise itself
-/// ([`CLEAR_SHARE`]), or noise doubles a quiet watch's rate. Rates not one
-/// twice the other share up to a third of their beats, so those keep
+/// (#2897). Where that score is not clear of noise itself
+/// ([`CLEAR_SHARE`]), neither rate is told. Rates not one twice the other
+/// share up to a third of their beats, so those keep
 /// [`GUESS_SCORE_SHARE`].
 const DOUBLE_SHARE: f64 = 0.4;
 
 /// The rate the autocorrelation `ac` of `n` samples at `fs` tells, its
 /// evidence averaged over the oscillations in [`REACH_S`]; none where
-/// - the evidence is not clear of noise ([`CLEAR_SHARE`]);
+/// - the evidence is not clear of noise ([`CLEAR_SHARE`]), or that for
+///   twice the rate leaves it in doubt ([`DOUBLE_SHARE`]);
 /// - an oscillation at no standard rate has over twice the evidence, as
 ///   for a watch off every one of them; or
 /// - the rates supported are not all subharmonics of one, as for two
@@ -71,8 +72,10 @@ pub(super) fn guess(ac: &[f64], n: usize, fs: f64) -> Option<u32> {
     if !holds(guess) {
         return None;
     }
-    let doubles = |bph: u32| score(2 * bph) >= DOUBLE_SHARE * score(bph) && score(2 * bph) > clear;
-    while holds(2 * guess) && doubles(guess) {
+    while holds(2 * guess) && score(2 * guess) >= DOUBLE_SHARE * score(guess) {
+        if score(2 * guess) <= clear {
+            return None;
+        }
         guess *= 2;
     }
     Some(guess)
