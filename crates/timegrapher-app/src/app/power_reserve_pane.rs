@@ -832,10 +832,11 @@ impl TimegrapherApp {
             return;
         };
         t.unwritten = None;
-        let Some(r) = t.results.as_ref() else {
+        let Some(r) = t.results.clone() else {
             return;
         };
-        match power_reserve::write(&take, r) {
+        let r = r.on_sound(|s| self.bench.session.sound_of(s));
+        match power_reserve::write(&take, &r) {
             Ok(()) => {
                 t.saved = Some(take);
                 self.scan_library();

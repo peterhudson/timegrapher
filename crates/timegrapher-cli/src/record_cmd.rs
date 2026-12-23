@@ -2457,6 +2457,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.ending, power_reserve::Ending::Stopped);
+        assert_eq!(r.times, Some(power_reserve::Times::Sound));
         assert_eq!(r.position, "CL");
         assert!((r.run_s - 120.0).abs() < 1.0, "{}", r.run_s);
         assert_eq!(r.hours.len(), 1);

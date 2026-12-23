@@ -1399,13 +1399,18 @@ impl Session {
     /// the sound during a pause, independently of any position changes.
     /// Endpoints beyond the sound kept so far are bounded by its duration.
     pub fn audio_of(&self, t: f64) -> Option<f64> {
-        let r = self.recorder.as_ref()?;
-        let audio_s = match self.anchor_at(t).map(|i| &self.audio_timeline[i]) {
+        let end = self.recorder.as_ref()?.duration_s();
+        Some(self.sound_of(t).clamp(0.0, end))
+    }
+
+    /// [`Self::audio_of`] on past the sound kept so far, for a time still
+    /// to come, such as a Settle's end.
+    pub fn sound_of(&self, t: f64) -> f64 {
+        match self.anchor_at(t).map(|i| &self.audio_timeline[i]) {
             Some(a) if a.advancing => a.audio_s + (t - a.at_s),
             Some(a) => a.audio_s,
             None => t,
-        };
-        Some(audio_s.clamp(0.0, r.duration_s()))
+        }
     }
 
     /// `audio_s` seconds of kept sound as elapsed seconds, the other way

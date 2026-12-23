@@ -2001,12 +2001,28 @@ doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
 `input_failed`, each of the last three "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
-the silences of 30 s or more inside the run) and `hours[]`: `hour` (0,
+the silences of 30 s or more inside the run), `times` (below) and
+`hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
 when not read. A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
+Every time in it, a cycle's visits' too, is in seconds of the take's own
+sound, which leaves out sound the app lost, and `times`, `sound`, says so
+(#3735). Files kept before that have no `times`. A cycled run in one ran on
+through lost sound: opening the take, `session` and the Watches view move
+its times by the breaks `session.json` lists, drop a pause that was lost
+sound, and write nothing into the take (core `power_reserve::Times`). Where
+its visits can't be placed the results are refused, in words:
+`session.json` can't be read, lists a break with no place or no length, or
+lists breaks under 0.5 s that come to more than the Settle. With no
+`session.json`, which the app always writes, they are read as they stand.
+A run in one position with no `times` is read as it stands too: its first
+and last beat and its pauses may run on through lost sound, and none of its
+figures rests on them. In any file without `times`, a stop where sound was
+lost at or after the last beat, with under 10 minutes heard after it, reads
+as `stop_not_confirmed`.
 
 **Isochronism.** A tab beside the Steadiness panes, from the same run of tests: the
 rate by amplitude in 2° steps (the median rate as a dot, with bars over the

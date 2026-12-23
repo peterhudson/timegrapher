@@ -1,0 +1,213 @@
+use super::*;
+use crate::power_reserve::cycle::Cycle;
+use crate::power_reserve::{read_in, write, Heard, Pause};
+use crate::session::Position;
+
+/// A take's folder of its own, gone with it.
+struct Take(std::path::PathBuf);
+
+impl Take {
+    fn new(tag: &str) -> Take {
+        let dir = std::env::temp_dir().join(format!("tg-run-times-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Take(dir)
+    }
+
+    /// Its record, `breaks` (audio second, gap) in a take of `length_s`.
+    fn lists(&self, length_s: f64, breaks: &[(f64, f64)]) {
+        let breaks: Vec<_> = (breaks.iter())
+            .map(|(a, g)| serde_json::json!({ "frame": a * 1000.0, "audio_s": a, "gap_s": g }))
+            .map(|mut b| {
+                b["frame"] = (b["frame"].as_f64().unwrap() as u64).into();
+                b
+            })
+            .collect();
+        let json = serde_json::json!({
+            "sample_rate": 1000, "duration_s": length_s, "breaks": breaks });
+        self.says(&json.to_string());
+    }
+
+    fn says(&self, text: &str) {
+        std::fs::write(self.0.join(RECORD), text).unwrap();
+    }
+
+    /// `r` kept in it and read back, the file left as it was.
+    fn read(&self, r: &Results) -> Result<Results, String> {
+        write(&self.0, r).unwrap();
+        let read = read_in(&self.0).map(Option::unwrap);
+        let file = std::fs::read_to_string(self.0.join(super::super::FILE)).unwrap();
+        assert_eq!(file, r.to_json());
+        read
+    }
+}
+
+impl Drop for Take {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A run heard to `last_s` with `pauses`, turned as `c` was, as the app
+/// kept one before its file named its clock.
+fn old(c: Option<&Cycle>, last_s: f64, ending: Ending, pauses: &[(f64, f64)]) -> Results {
+    let heard = Heard {
+        first_s: Some(1.0),
+        last_s: Some(last_s),
+        pauses: (pauses.iter())
+            .map(|&(from_s, to_s)| Pause { from_s, to_s })
+            .collect(),
+        lost: Vec::new(),
+    };
+    let mut r = Results::of(&heard, ending, "", "DU", true, |s| s).unwrap();
+    if let Some(c) = c {
+        c.keep(&mut r);
+    }
+    r
+}
+
+/// Dial Up from 1 s, Dial Down from 69 s, Dial Up from 797 s: the run on
+/// #3735, 5 s of Settle and 20 s measured, its clock running on through
+/// the 40 s lost at 15 s and the 700 s at 43 s of its sound.
+fn turned() -> Cycle {
+    let mut c = Cycle::start(&[Position::CH, Position::CB], 5.0, 20.0, 1.0).unwrap();
+    c.turned(68.0, 69.0);
+    c.turned(796.0, 797.0);
+    c
+}
+
+/// Each visit's arrival, measured start and end.
+fn visits(r: &Results) -> Vec<(f64, f64, Option<f64>)> {
+    (r.cycle.as_ref().unwrap().visits.iter())
+        .map(|v| (v.from_s, v.measure_from_s, v.to_s))
+        .collect()
+}
+
+/// The known answer on #3735, the file left as it was; one that says its
+/// clock is never moved, so a run kept again isn't moved twice.
+#[test]
+fn a_turned_run_kept_before_is_placed_in_its_sound() {
+    let take = Take::new("placed");
+    let kept = old(Some(&turned()), 811.0, Ending::ByHand, &[]);
+    assert_eq!(take.read(&kept).unwrap(), kept, "no record of its breaks");
+    take.lists(71.0, &[]);
+    let same = take.read(&kept).unwrap();
+    assert_eq!(visits(&same), visits(&kept), "nothing lost");
+    take.lists(71.0, &[(15.0, 40.0), (43.0, 700.0)]);
+    let r = take.read(&kept).unwrap();
+    assert_eq!((r.first_beat_s, r.last_beat_s), (1.0, 71.0));
+    assert_eq!((r.run_s, r.times), (kept.run_s, Some(Times::Sound)));
+    assert_eq!(
+        visits(&r),
+        [
+            (1.0, 6.0, Some(28.0)),
+            (29.0, 34.0, Some(56.0)),
+            (57.0, 62.0, None)
+        ]
+    );
+    assert_eq!(take.read(&r).unwrap(), r);
+}
+
+/// Sound lost before the first visit, in a Settle, in a turn and in what
+/// the E-STOP held, each time inside a gap taken as the break's.
+#[test]
+fn a_loss_is_taken_out_wherever_it_fell() {
+    let take = Take::new("where");
+    // 10 s lost at 5 s, before the run; 20 s at 32 s, in a Settle.
+    let mut c = Cycle::start(&[Position::CH, Position::CB], 30.0, 60.0, 40.0).unwrap();
+    // 50 s lost at 102 s, in the turn.
+    c.turned(131.0, 184.0);
+    // 100 s lost at 140 s, held.
+    c.hold(218.0);
+    c.unhold(330.0);
+    let kept = old(Some(&c), 400.0, Ending::ByHand, &[]);
+    take.lists(
+        220.0,
+        &[(5.0, 10.0), (32.0, 20.0), (102.0, 50.0), (140.0, 100.0)],
+    );
+    let r = take.read(&kept).unwrap();
+    // The first Settle ran out 8 s after the sound came back.
+    assert_eq!(visits(&r)[0], (30.0, 40.0, Some(101.0)));
+    assert_eq!(visits(&r)[1], (104.0, 134.0, None));
+    let held = &r.cycle.as_ref().unwrap().visits[1].held;
+    assert_eq!(held[..], [(138.0, 150.0)]);
+}
+
+/// A pause that was under 30 s of sound was the loss: it goes, with its
+/// position; one of the watch stays.
+#[test]
+fn a_pause_that_was_lost_sound_is_no_stop() {
+    let take = Take::new("pauses");
+    let pauses = [(14.0, 56.0), (90.0, 120.0), (781.0, 825.0)];
+    let mut c = turned();
+    c.lost(900.0);
+    let kept = old(Some(&c), 890.0, Ending::ByHand, &pauses);
+    take.lists(200.0, &[(15.0, 40.0), (90.0, 700.0)]);
+    let r = take.read(&kept).unwrap();
+    let left: Vec<_> = r.pauses.iter().map(|p| (p.from_s, p.to_s)).collect();
+    assert_eq!(left, [(50.0, 80.0)]);
+    let positions = &r.cycle.as_ref().unwrap().pause_positions;
+    assert_eq!(positions[..], [Some("DD".to_string())]);
+}
+
+/// Where a turned run can't be placed it is refused in words: its record
+/// can't be read, or lists a break with no place or no length, or so many
+/// short ones that they come to more than its Settle.
+#[test]
+fn a_run_that_cant_be_placed_is_refused_in_words() {
+    let take = Take::new("refused");
+    let kept = old(Some(&turned()), 811.0, Ending::ByHand, &[]);
+    let one = old(None, 811.0, Ending::Stopped, &[(100.0, 200.0)]);
+    let no_place = r#"{"sample_rate": 1000, "breaks": [{"gap_s": 40.0}]}"#;
+    let no_length = r#"{"sample_rate": 1000, "breaks": [{"frame": 40, "gap_s": null}]}"#;
+    let said = "This take's Power Reserve results can't be read: \
+                session.json, which says where sound was lost, ";
+    for (text, why) in [
+        ("{", "can't be read"),
+        (no_place, "lists a break with no place or no length"),
+        (no_length, "lists a break with no place or no length"),
+    ] {
+        take.says(text);
+        assert_eq!(take.read(&kept).unwrap_err(), format!("{said}{why}"));
+        // In one position nothing rests on it.
+        assert_eq!(take.read(&one).unwrap(), one);
+    }
+    let glitches = |n: usize| -> Vec<(f64, f64)> { (0..n).map(|i| (i as f64, 0.25)).collect() };
+    take.lists(811.0, &glitches(20));
+    assert!(take.read(&kept).is_ok(), "5 s, its Settle");
+    take.lists(811.0, &glitches(21));
+    assert_eq!(
+        take.read(&kept).unwrap_err(),
+        format!("{said}lists too many short breaks to place its positions")
+    );
+}
+
+/// Ten minutes of sound lost ended a run as stopped: read again, it says
+/// the stop isn't confirmed, in one position too. Ten minutes heard with
+/// no beat stay a stop, whatever was lost before or in them.
+#[test]
+fn a_stop_that_was_lost_sound_is_not_confirmed() {
+    let take = Take::new("stop");
+    let runs = [
+        old(Some(&turned()), 811.0, Ending::Stopped, &[]),
+        old(None, 811.0, Ending::Stopped, &[]),
+    ];
+    assert!(runs[0].cycle.as_ref().unwrap().stopped_in.is_some());
+    for kept in &runs {
+        let ending = |length_s: f64, breaks: &[(f64, f64)]| {
+            take.lists(length_s, breaks);
+            let r = take.read(kept).unwrap();
+            let named = r.cycle.as_ref().is_some_and(|c| c.stopped_in.is_some());
+            assert_eq!(named, r.cycle.is_some() && r.ending == Ending::Stopped);
+            r.ending
+        };
+        let lost = (812.0, 605.0);
+        assert_eq!(ending(820.0, &[lost]), Ending::StopNotConfirmed);
+        assert_eq!(ending(1415.0, &[lost]), Ending::Stopped, "heard silent");
+        assert_eq!(ending(1411.0, &[(15.0, 40.0)]), Ending::Stopped);
+        assert_eq!(ending(820.0, &[]), Ending::Stopped, "nothing lost");
+    }
+    // By hand is by hand.
+    take.lists(820.0, &[(812.0, 605.0)]);
+    let by_hand = old(Some(&turned()), 811.0, Ending::ByHand, &[]);
+    assert_eq!(take.read(&by_hand).unwrap().ending, Ending::ByHand);
+}

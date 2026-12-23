@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod cycle;
 pub mod rounds;
+mod times;
+pub use times::Times;
 
 /// The results file's name, in the take's folder.
 pub const FILE: &str = "power-reserve.json";
@@ -378,6 +380,7 @@ pub fn of_test(
     let mut r = Results::of(&run, ending, started_utc, position, sound_kept, |s| {
         crate::clean::true_time(clock, breaks, s)
     })?;
+    r.times = Some(Times::Sound);
     r.hours = hours(at_rate, clock, breaks, &[], r.first_beat_s, r.last_beat_s);
     Some(r)
 }
@@ -775,12 +778,17 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
 
 /// The Power Reserve results kept in the take folder `dir`: none where
 /// it holds no [`FILE`]; a file there that can't be read or parsed is an
-/// error in words, as opening the take says it (Felix 66 on #3295).
+/// error in words, as opening the take says it (Felix 66 on #3295). The
+/// one reader of a take's file: a run kept before #3735 is moved onto the
+/// take's sound here ([`Results::times`]).
 pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let why =
         |e: &dyn std::fmt::Display| format!("This take's Power Reserve results can't be read: {e}");
     match std::fs::read_to_string(dir.join(FILE)) {
-        Ok(text) => Results::from_json(&text).map(Some).map_err(|e| why(&e)),
+        Ok(text) => Results::from_json(&text)
+            .and_then(|r| r.on_its_sound(dir))
+            .map(Some)
+            .map_err(|e| why(&e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(why(&e)),
     }
@@ -846,6 +854,10 @@ pub struct Results {
     /// before #3430, whose hours are not used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hours_read: Option<rounds::HoursRead>,
+    /// The clock its times are on, absent in a file kept before #3735
+    /// ([`Times`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<Times>,
 }
 
 impl Results {
@@ -877,6 +889,7 @@ impl Results {
             source: Source::Test,
             cycle: None,
             hours_read: None,
+            times: None,
         })
     }
 

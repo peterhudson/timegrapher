@@ -2398,9 +2398,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         }),
         None => false,
     };
-    let run = fs::read_to_string(dir.join(crate::power_reserve::FILE))
-        .ok()
-        .and_then(|t| crate::power_reserve::Results::from_json(&t).ok());
+    let run = crate::power_reserve::read_in(dir).ok().flatten();
     let (positions, by_position) = positions_of(manifest.as_ref(), run.as_ref());
     let at = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_f64);
     // The rate kept is as heard, on the sound card's clock; the take's
