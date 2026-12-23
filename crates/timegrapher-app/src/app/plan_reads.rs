@@ -1,6 +1,6 @@
 //! The visits a running plan's rules read (#3272): each whole visit of a
 //! Cycle under way, from its run's beats at the run's test rate
-//! ([`until::spans`], [`until::figures`]), and each position of a
+//! ([`until::spans`], [`until::Kept`]), and each position of a
 //! Positions Test once its step ends. Core decides on them
 //! ([`plan::next`]); nothing here compares a figure with a number.
 
@@ -9,11 +9,13 @@ use timegrapher_core::plan::{until, RunDownPositions, Step};
 use timegrapher_core::power_reserve::cycle::Cycle;
 use timegrapher_core::session::Position as CorePosition;
 
-/// What the Cycle under way's reads were made from: its step, how many
-/// spans it had closed, and the take's masks then. A mask added later
-/// changes a closed visit's figure, so the reads are made again (Vernon
-/// 357).
-pub(super) type LiveKey = (usize, usize, Vec<(f64, f64)>);
+/// The Cycle under way's reads: its step, the figures kept of its closed
+/// visits, each measured once (#3407), and the reads made of them.
+pub(super) struct LiveReads {
+    step: usize,
+    kept: until::Kept,
+    pub(super) reads: Vec<until::Read>,
+}
 
 /// The Cycle step under way, as its visits are read.
 struct CycleStep {
@@ -34,12 +36,13 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_ref() else {
             return Vec::new();
         };
-        let live = r.live_reads.as_ref().map(|(_, v)| v.as_slice());
+        let live = r.live_reads.as_ref().map(|l| l.reads.as_slice());
         r.reads.iter().chain(live.unwrap_or(&[])).copied().collect()
     }
 
-    /// The Cycle under way's reads made again where its run has closed a
-    /// span since they were last made.
+    /// The Cycle under way's reads with the visits its run has closed since
+    /// they were last made, and those a mask, a break or the watch's
+    /// settings changed since.
     fn refresh_live_reads(&mut self, now: f64) {
         let Some(CycleStep {
             i,
@@ -65,37 +68,58 @@ impl TimegrapherApp {
         // place (#3415); with no stand's visits, to now.
         let end = (t.cycle.as_ref()).map_or(t.now_s, |c| c.read_to(t.now_s));
         let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, end);
-        let key: LiveKey = (i, spans.len(), self.bench.take.masked.clone());
-        let made = (self.bench.test.plan_run.as_ref())
-            .and_then(|r| r.live_reads.as_ref())
-            .is_some_and(|(k, _)| *k == key);
-        if made {
-            return;
-        }
-        let at_unix = |x: f64| now - (t.now_s - x);
-        let Some((log, clock, breaks)) = self.reserve_inputs() else {
+        let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
-        let masked = &self.bench.take.masked;
-        let reads: Vec<until::Read> = (spans.iter())
-            .filter_map(|s| {
-                let (amplitude_deg, rate_s_per_day) =
-                    until::figures(&log, clock.as_ref(), &breaks, masked, s);
-                Some(until::Read {
-                    step: i,
-                    position: CorePosition::parse(&s.position)?,
-                    visit_unix: at_unix(s.visit_s),
-                    from_unix: at_unix(s.from_s),
-                    to_unix: at_unix(s.to_s),
-                    amplitude_deg,
-                    rate_s_per_day,
-                    whole: s.whole,
+        let Some(bph) = t.bph.or(live.bph()) else {
+            return;
+        };
+        let watch = &live.config().analysis.amplitude;
+        let listed = self.bench.take.take_breaks.clone().unwrap_or_default();
+        // With the input closed no pass is left to time a beat again.
+        let final_s = match self.running() {
+            true => live.final_s(),
+            false => live.settled_s(),
+        };
+        let from = until::ReadFrom {
+            past_gen: live.past_gen(),
+            bph,
+            lift_deg: watch.lift_deg,
+            escapement: watch.escapement,
+            breaks: steady::live_breaks(listed, live),
+            masked: self.bench.take.masked.clone(),
+        };
+        let at_unix = |x: f64| now - (t.now_s - x);
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        let of_step = r.live_reads.take().filter(|l| l.step == i);
+        let mut l = of_step.unwrap_or(LiveReads {
+            step: i,
+            kept: until::Kept::default(),
+            reads: Vec::new(),
+        });
+        let log = || steady::log_of_at(live, Some(bph));
+        let had = l.kept.visits().len();
+        // Read again too when a visit kept is one no more, as when Set Up
+        // changed the stand in it (Norm 263 on #3600).
+        if l.kept.read(&spans, final_s, from, log) > 0 || l.kept.visits().len() < had {
+            l.reads = (l.kept.visits().iter())
+                .filter_map(|(s, (amplitude_deg, rate_s_per_day))| {
+                    Some(until::Read {
+                        step: i,
+                        position: CorePosition::parse(&s.position)?,
+                        visit_unix: at_unix(s.visit_s),
+                        from_unix: at_unix(s.from_s),
+                        to_unix: at_unix(s.to_s),
+                        amplitude_deg: *amplitude_deg,
+                        rate_s_per_day: *rate_s_per_day,
+                        whole: s.whole,
+                    })
                 })
-            })
-            .collect();
-        if let Some(r) = self.bench.test.plan_run.as_mut() {
-            r.live_reads = Some((key, reads));
+                .collect();
         }
+        r.live_reads = Some(l);
     }
 
     /// The Cycle step run as the Power Reserve Test now, where its visits
@@ -151,8 +175,8 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
-        let live = r.live_reads.take().filter(|((s, _, _), _)| *s == i);
-        r.reads.extend(live.map(|(_, v)| v).unwrap_or_default());
+        let live = r.live_reads.take().filter(|l| l.step == i);
+        r.reads.extend(live.map(|l| l.reads).unwrap_or_default());
         r.reads.extend(tested);
     }
 

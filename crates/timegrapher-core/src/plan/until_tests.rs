@@ -1038,6 +1038,333 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
     );
 }
 
+/// The beats of a watch at 18,000 bph heard for `hours`, its rate
+/// drifting `drift` s/d an hour from 5 s/d, its timing swinging 0.1 ms
+/// every 47 s and its amplitude falling 2° an hour from 280°, read at a
+/// lift angle of `lift_deg`, with `masked` left out as the app does.
+fn heard(hours: f64, drift: f64, lift_deg: f64, masked: &[(f64, f64)]) -> BeatLog {
+    let long = hours * H;
+    let beats = (0..(long * 5.0) as i64)
+        .map(|i| {
+            let t = i as f64 * 0.2;
+            let gained = (5.0 * t + drift / H * t * t / 2.0) / 86_400.0;
+            crate::beats::Beat {
+                index: i,
+                time: t - gained + 1e-4 * (std::f64::consts::TAU * t / 47.0).sin(),
+                quality: 1.0,
+            }
+        })
+        .collect();
+    let amplitude_windows = (0..(long / 2.0) as usize)
+        .map(|k| {
+            let start_s = k as f64 * 2.0;
+            let deg = (280.0 - 2.0 * start_s / H) * lift_deg / 52.0;
+            crate::amplitude::AmplitudeWindow {
+                start_s,
+                end_s: start_s + 2.0,
+                even_deg: Some(deg),
+                odd_deg: Some(deg),
+                beat_error_ms: None,
+                beat_error_unlock_ms: None,
+                even_unlock_ms: None,
+                odd_unlock_ms: None,
+                even_drop_ms: None,
+                odd_drop_ms: None,
+                extra: None,
+                sound_1: [f32::NAN; 2],
+            }
+        })
+        .collect();
+    let mut log = BeatLog {
+        lock_template_kept: false,
+        rate_guessed: false,
+        sample_rate: 48_000,
+        duration_s: long,
+        bph: 18_000,
+        lift_deg,
+        escapement: Default::default(),
+        beats,
+        amplitude_windows,
+        clipped_beats: vec![],
+        clipped_samples: 0,
+        jumps: vec![],
+        sided: vec![],
+        by_count: vec![],
+        snippets: vec![],
+    };
+    crate::session::mask_log(&mut log, masked);
+    log
+}
+
+/// `n` visits in Dial Up, `each_s` seconds each, one after another.
+fn closed(n: usize, each_s: f64) -> Vec<Span> {
+    (0..n)
+        .map(|i| Span {
+            position: "CH".into(),
+            visit_s: i as f64 * each_s,
+            from_s: i as f64 * each_s,
+            to_s: (i + 1) as f64 * each_s,
+            whole: true,
+        })
+        .collect()
+}
+
+fn read_from(lift_deg: f64, breaks: &[f64], masked: &[(f64, f64)]) -> ReadFrom {
+    let at = |&audio_s: &f64| Break {
+        audio_s,
+        gap_s: 0.0,
+    };
+    ReadFrom {
+        bph: 18_000,
+        lift_deg,
+        breaks: breaks.iter().map(at).collect(),
+        masked: masked.to_vec(),
+        ..Default::default()
+    }
+}
+
+/// A visit that closes costs one measurement, the 10th or the 1,000th
+/// (#3407), and the figures kept are those of a full re-read, to the
+/// bit, after each change that reaches them; one that reaches none
+/// measures nothing, and doesn't read the log (Norm 263 on #3407).
+#[test]
+fn a_closed_visit_is_measured_once_and_reads_as_a_full_re_read() {
+    let spans = closed(1_000, 20.0);
+    let full = |from: &ReadFrom| -> Vec<Figures> {
+        let log = heard(5.6, 1.0, from.lift_deg, &from.masked);
+        spans.iter().map(|s| figures(&log, from, s)).collect()
+    };
+    let figs = |k: &Kept| k.visits().iter().map(|(_, f)| *f).collect::<Vec<_>>();
+
+    let from = read_from(52.0, &[], &[]);
+    let log = heard(5.6, 1.0, 52.0, &[]);
+    let mut kept = Kept::default();
+    let mut close = |n: usize| {
+        // Heard to a second past the visit's end, as while listening.
+        let to = spans[n - 1].to_s;
+        kept.read(&spans[..n], to, from.clone(), || {
+            let mut so_far = log.clone();
+            so_far.beats.retain(|b| b.time < to + 1.0);
+            so_far.amplitude_windows.retain(|w| w.end_s < to + 1.0);
+            so_far.duration_s = to + 1.0;
+            Some(so_far)
+        })
+    };
+    for n in 1..=12 {
+        assert_eq!(close(n), 1, "visit {n} closed");
+    }
+    assert_eq!(close(999), 987);
+    assert_eq!(close(1_000), 1, "the 1,000th closed");
+    let first = figs(&kept);
+    assert!(first.iter().all(|f| f.0.is_some() && f.1.is_some()));
+    assert_eq!(first, full(&from));
+
+    let mut change = |what: &str, from: ReadFrom, measured: usize| {
+        let before = figs(&kept);
+        let log = || {
+            assert!(measured > 0, "{what}: the log read for nothing");
+            Some(heard(5.6, 1.0, from.lift_deg, &from.masked))
+        };
+        let n = kept.read(&spans, 20_160.0, from.clone(), log);
+        assert_eq!(n, measured, "{what}");
+        assert_eq!(figs(&kept), full(&from), "{what}");
+        assert_eq!(figs(&kept) != before, measured > 0, "{what}");
+    };
+    let old = (205.0, 211.0);
+    let late = (20_050.0, 20_060.0);
+    change("nothing changed", from.clone(), 0);
+    change("a mask after every visit", read_from(52.0, &[], &[late]), 0);
+    let masks = [old, late];
+    change("a mask in visit 11", read_from(52.0, &[], &masks), 990);
+    change(
+        "a break in visit 501",
+        read_from(52.0, &[10_009.0], &masks),
+        500,
+    );
+    change(
+        "another lift angle",
+        read_from(50.0, &[10_009.0], &masks),
+        1_000,
+    );
+    change("the masks undone", read_from(50.0, &[10_009.0], &[]), 990);
+}
+
+/// A break or a mask that starts just as a visit ends is no part of it:
+/// that visit and those before it are kept, to the bit what a full
+/// re-read gives (Vernon 405 on #3600).
+#[test]
+fn a_cut_where_a_visit_ends_leaves_it_kept() {
+    // Of a length at which one cut more turns the last bit of some rates.
+    let spans = closed(12, 88.0);
+    for n in 1..12 {
+        let end = spans[n - 1].to_s;
+        for (what, breaks, masks) in [
+            ("break", vec![end], vec![]),
+            ("mask", vec![], vec![(end, end + 6.0)]),
+        ] {
+            let mut kept = Kept::default();
+            let whole = read_from(52.0, &[], &[]);
+            kept.read(&spans, 1056.0, whole, || Some(heard(0.3, 1.0, 52.0, &[])));
+            let from = read_from(52.0, &breaks, &masks);
+            let log = heard(0.3, 1.0, 52.0, &masks);
+            let again = kept.read(&spans, 1056.0, from.clone(), || Some(log.clone()));
+            assert_eq!(again, 12 - n, "a {what} at {end} s");
+            for (span, f) in kept.visits() {
+                assert_eq!(
+                    *f,
+                    figures(&log, &from, span),
+                    "a {what} at {end} s: {span:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A visit's amplitude can be judged again after it closes: listening
+/// withholds a side with a faint first sound only once its 47 s chunk
+/// closes, and the figures kept are then what a full read gives, at every
+/// close and at the end (Norm 263 on #3600). Few visits are measured
+/// again.
+#[test]
+fn a_visit_kept_follows_its_amplitude_judged_again() {
+    use crate::live::{LiveAnalyzer, LiveConfig};
+    use crate::synth::{generate, SynthConfig};
+    let seg = |duration_s: f64, unlock: f64, deg: f64| {
+        let mut c = SynthConfig {
+            duration_s,
+            ..Default::default()
+        };
+        c.sounds[0].gain *= unlock;
+        generate(&c, |_| deg, |_| 0.0).samples
+    };
+    // Four seconds in the middle of a chunk with the unlock faint, the
+    // amplitude heard there far off the rest.
+    let mut samples = seg(104.0, 1.0, 270.0);
+    samples.extend(seg(4.0, 0.3, 230.0));
+    samples.extend(seg(132.0, 1.0, 270.0));
+    let mut live = LiveAnalyzer::new(48_000, LiveConfig::default());
+    let log = |live: &LiveAnalyzer| BeatLog {
+        duration_s: live.duration_s(),
+        bph: 28_800,
+        beats: live.beats().to_vec(),
+        amplitude_windows: live.amplitude_windows().to_vec(),
+        ..heard(0.0, 0.0, 52.0, &[])
+    };
+    let from = |live: &LiveAnalyzer| ReadFrom {
+        past_gen: live.past_gen(),
+        bph: 28_800,
+        ..read_from(52.0, &[], &[])
+    };
+    let spans = closed(11, 20.0);
+    let mut kept = Kept::default();
+    let (mut early, mut again): (Vec<Figures>, usize) = (Vec::new(), 0);
+    for chunk in samples.chunks(48_000) {
+        live.push(chunk);
+        let n = spans.partition_point(|s| s.to_s <= live.duration_s());
+        let (had, was) = (kept.visits().len(), kept.from.past_gen);
+        let log = || Some(log(&live));
+        let read = kept.read(&spans[..n], live.final_s(), from(&live), log);
+        if read == 0 {
+            continue;
+        }
+        let whole = log().unwrap();
+        for (span, f) in kept.visits() {
+            assert_eq!(*f, figures(&whole, &from(&live), span), "{span:?}");
+        }
+        early.extend(kept.visits()[early.len()..].iter().map(|v| v.1));
+        if was == live.past_gen() {
+            again += read - (kept.visits().len() - had);
+        }
+    }
+    let whole = log(&live);
+    let end: Vec<Figures> = kept.visits().iter().map(|v| v.1).collect();
+    let full = |s: &Span| figures(&whole, &from(&live), s);
+    assert_eq!(end, spans.iter().map(full).collect::<Vec<_>>());
+    assert_ne!(end[5].0, early[5].0, "its faint window was withheld late");
+    assert!((1..=4).contains(&again), "{again} visits measured again");
+}
+
+/// A window long over can be left out too, as a co-axial's sides are
+/// judged against the take so far: its visit alone is measured again.
+#[test]
+fn a_window_left_out_hours_later_has_its_visit_measured_again() {
+    let spans = closed(100, 20.0);
+    let from = read_from(52.0, &[], &[]);
+    let mut log = heard(0.6, 1.0, 52.0, &[]);
+    let mut kept = Kept::default();
+    let first = kept.read(&spans[..99], 1980.0, from.clone(), || Some(log.clone()));
+    assert_eq!(first, 99);
+    let before = kept.visits()[2].1;
+    let w = &mut log.amplitude_windows[21];
+    (w.even_deg, w.odd_deg) = (None, None);
+    let then = kept.read(&spans, 2000.0, from.clone(), || Some(log.clone()));
+    assert_eq!(then, 2);
+    assert_ne!(kept.visits()[2].1, before);
+    for (span, f) in kept.visits() {
+        assert_eq!(*f, figures(&log, &from, span), "{span:?}");
+    }
+}
+
+/// A visit whose last beats are still to come waits for them.
+#[test]
+fn a_visit_not_settled_yet_is_not_measured() {
+    let spans = closed(3, 20.0);
+    let from = read_from(52.0, &[], &[]);
+    let mut kept = Kept::default();
+    let mut read = |settled_s: f64| {
+        let log = || Some(heard(0.1, 1.0, 52.0, &[]));
+        kept.read(&spans, settled_s, from.clone(), log)
+    };
+    assert_eq!(read(59.9), 2, "the third ends at 60 s");
+    assert_eq!(read(59.9), 0);
+    assert_eq!(read(60.0), 1);
+}
+
+/// Visits kept as they close read as Steady at a drift of 1 s/d an hour
+/// and not at 3, with the limit at [`STEADY_RATE_PER_H`].
+#[test]
+fn a_rate_drift_is_told_from_the_visits_kept() {
+    for (drift, steady) in [(1.0, true), (3.0, false)] {
+        let log = heard(1.5, drift, 52.0, &[]);
+        let spans = closed(90, 60.0);
+        let mut kept = Kept::default();
+        for n in 1..=spans.len() {
+            let from = read_from(52.0, &[], &[]);
+            kept.read(&spans[..n], spans[n - 1].to_s, from, || Some(log.clone()));
+        }
+        let reads: Vec<Read> = (kept.visits().iter())
+            .map(|(s, (amplitude_deg, rate_s_per_day))| Read {
+                amplitude_deg: *amplitude_deg,
+                rate_s_per_day: *rate_s_per_day,
+                ..read(0, "CH", s.from_s / H, 60.0, 0.0, 0.0)
+            })
+            .collect();
+        let s = steadiness(1, &reads);
+        assert!(
+            matches!(s, Steadiness::Drift { rate_per_h, .. } if (rate_per_h - drift).abs() < 0.1),
+            "{drift}: {s:?}"
+        );
+        assert_eq!(s.steady(), steady, "{drift}: {s:?}");
+    }
+}
+
+/// The beats heard so far read again (live's first chunk, about a minute
+/// in) have every visit measured again; the sound going on has none.
+#[test]
+fn beats_read_again_have_the_visits_measured_again() {
+    let spans = closed(3, 20.0);
+    let mut kept = Kept::default();
+    let mut read = |past_gen: u64| {
+        let from = ReadFrom {
+            past_gen,
+            ..read_from(52.0, &[], &[])
+        };
+        let log = || Some(heard(0.1, 1.0, 52.0, &[]));
+        kept.read(&spans, 60.0, from, log)
+    };
+    assert_eq!((read(1), read(1), read(2)), (3, 0, 3));
+}
+
 /// Norm 262 on #3415: a visit left out is never whole, so the means pass
 /// over it and Steady starts again; one position's closed visit still
 /// reads as its stretches.
@@ -1118,7 +1445,7 @@ fn a_visit_of_no_length_has_no_figures() {
             to_s,
             whole: false,
         };
-        until::figures(&log, None, &[], &[], &span)
+        until::figures(&log, &ReadFrom::default(), &span)
     };
     let (amplitude, rate) = read(30.0, 90.0);
     assert!(amplitude.is_some() && rate.is_some());

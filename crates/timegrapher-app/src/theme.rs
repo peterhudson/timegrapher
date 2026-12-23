@@ -429,6 +429,15 @@ pub fn caption(text: &str) -> RichText {
     RichText::new(text).font(semibold(12.5))
 }
 
+/// What a pane says in place of its empty state while its take is read.
+pub fn reading_line(ui: &mut Ui, words: &str) {
+    let color = pal(ui).text_secondary;
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(12.0).color(color));
+        ui.label(RichText::new(words).small().color(color));
+    });
+}
+
 /// A small round "?" whose explanation shows while the pointer is on it,
 /// and stays open once it's clicked, until a click anywhere else. The one way the app explains itself at length;
 /// short hints stay as tooltips on the controls.

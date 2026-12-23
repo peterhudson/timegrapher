@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log,
+    open_fakes, open_fakes_failing_at, open_fakes_failing_once, open_fakes_holding,
+    open_fakes_unconfirmed, Log,
 };
 use crate::app::tests::{queued_capture, synthetic};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -860,13 +861,15 @@ fn pane_texts(app: &mut TimegrapherApp, ctx: &egui::Context) -> Vec<String> {
 #[test]
 fn a_failed_turn_leaves_the_stand_not_known() {
     let log = Log::default();
-    open_fakes_failing_at(&log, CorePosition::H9);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_failing_once(&log, CorePosition::H9, &release);
     let (mut app, _gone) = listening("lost");
     let id = app.station().stand.clone().unwrap();
     app.stands.connected = Some(vec![found(&id)]);
     app.pick_position(Position::CrownDown);
     assert_eq!(app.stand_doing(), Some(position_card::StandDoing::Turning));
     assert_eq!(app.position_sub_line().as_deref(), Some("Turning"));
+    release.store(true, Ordering::Relaxed);
     let now = heard(&app) + 3.0;
     follow_until_let_go(&mut app, Some(now));
     assert_eq!(app.stand_doing(), Some(position_card::StandDoing::NotKnown));
