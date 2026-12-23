@@ -1146,10 +1146,20 @@ fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
         }
         while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
     };
-    let read = |app: &mut TimegrapherApp| {
+    let mut waited = 0;
+    let mut read = |app: &mut TimegrapherApp| {
         app.poll_stop_read();
         let t = std::time::Instant::now();
         while app.stop_read_waits().is_some() {
+            let live = app.bench.recording.live.as_ref().unwrap();
+            if live.beats().is_empty() {
+                let said = app.cards_unheard().map(|w| w.0);
+                assert_eq!(
+                    said,
+                    Some(timegrapher_core::measure::Wait::Analysing.title())
+                );
+                waited += 1;
+            }
             assert!(t.elapsed().as_secs() < 120, "still being read");
             std::thread::sleep(std::time::Duration::from_millis(5));
             app.poll_stop_read();
@@ -1201,6 +1211,7 @@ fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
     let (bph, rate, _) = read(&mut app);
     assert_eq!(bph, Some(21_600));
     assert!((rate - 4.0).abs() < 1.0, "{rate}");
+    assert!(waited > 0, "the panes waited while it was read again");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
