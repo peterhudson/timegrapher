@@ -35,6 +35,10 @@ pub const RUN_BEATS: usize = 8;
 /// [`Hearing`] joins beats with, and the age of the last beat a cycled
 /// run's turn may start after ([`cycle`]).
 pub const RUN_GAP_BEATS: f64 = 1.5;
+/// Seconds of the newest beats a [`Hearing`] reads again each time: more
+/// than the [`crate::live::LiveConfig::window_s`] of sound the analyzer
+/// times its beats again in.
+const RETIMED_S: f64 = 30.0;
 /// The beat rate a test reads its beats at before one is heard, bph.
 pub const UNHEARD_BPH: u32 = 18_000;
 /// The least run, seconds of true time from the first beat heard to the
@@ -420,16 +424,17 @@ pub fn heard(beats: &[Beat], beat_s: f64) -> Heard {
 }
 
 /// [`heard`] carried on as the beats come in: each update reads only the
-/// beats after the last one it read, so it costs no more ten hours into
-/// a run than ten seconds in (#1892). It checks three things only, and
-/// reads all the beats again when any has changed: the first beat's time
-/// (the oldest dropped, the take read again), the time of the last beat
-/// it read, and the beat rate. Beats changed between those two go unseen,
-/// as the analyzer only adds beats after its last one.
+/// beats after the last one it settled on, so it costs no more ten hours
+/// into a run than ten seconds in (#1892). It settles on no beat of the
+/// newest [`RETIMED_S`], which the analyzer may still put elsewhere: those
+/// are read each time. It checks three things only, and reads all the
+/// beats again when any has changed: the first beat's time (the oldest
+/// dropped, the take read again), the time of the last beat it settled
+/// on, and the beat rate. Beats changed between those two go unseen.
 #[derive(Debug, Clone, Default)]
 pub struct Hearing {
     beat_s: f64,
-    /// The times of the first beat and the last beat read.
+    /// The times of the first beat and the last beat settled on.
     first: Option<f64>,
     last: Option<f64>,
     /// The runs closed so far.
@@ -461,8 +466,19 @@ impl Hearing {
         let from = self
             .last
             .map_or(0, |t| beats.partition_point(|b| b.time <= t));
-        let gap = RUN_GAP_BEATS * beat_s;
-        for b in &beats[from..] {
+        let newest = beats.last().map_or(0.0, |b| b.time);
+        let to = beats.partition_point(|b| b.time < newest - RETIMED_S);
+        self.read(&beats[from..to.max(from)]);
+        let mut out = self.clone();
+        out.read(&beats[to.max(from)..]);
+        close(out.run, &mut out.closed);
+        out.closed
+    }
+
+    /// Carry the runs on through `beats`, the next ones in time order.
+    fn read(&mut self, beats: &[Beat]) {
+        let gap = RUN_GAP_BEATS * self.beat_s;
+        for b in beats {
             self.first.get_or_insert(b.time);
             self.last = Some(b.time);
             if !b.is_good() {
@@ -476,9 +492,6 @@ impl Hearing {
                 }
             };
         }
-        let mut out = self.closed.clone();
-        close(self.run, &mut out);
-        out
     }
 }
 
@@ -2185,6 +2198,32 @@ mod tests {
         assert_eq!(h.update(&slow, step), Heard::default());
         assert_ne!(heard(&slow, 0.2), Heard::default());
         assert_eq!(h.update(&slow, 0.2), heard(&slow, 0.2), "a new beat rate");
+    }
+
+    /// The analyzer puts its newest beats elsewhere at each pass. The run
+    /// is still read right, and the beats settled on are not read again:
+    /// a hole put among them goes unseen (#3494).
+    #[test]
+    fn the_newest_beats_timed_again_do_not_have_the_take_read_again() {
+        let step = 0.125;
+        let window_s = crate::live::LiveConfig::default().window_s;
+        assert!(RETIMED_S > window_s);
+        let all = beats(0.0, 200.0, step, 1.0);
+        let mut h = Hearing::default();
+        let mut now = 2.0;
+        while now < 200.0 {
+            let mut b = all[..all.partition_point(|b| b.time < now)].to_vec();
+            for x in b.iter_mut().filter(|x| x.time > now - window_s) {
+                x.time += 1e-3 * now.sin();
+            }
+            assert_eq!(h.update(&b, step), heard(&b, step), "at {now} s");
+            now += 2.0;
+        }
+        let mut holed = all;
+        holed.retain(|b| !(50.0..100.0).contains(&b.time));
+        holed.last_mut().unwrap().time += 1e-3;
+        assert_eq!(heard(&holed, step).pauses.len(), 1);
+        assert!(h.update(&holed, step).pauses.is_empty(), "read again");
     }
 
     #[test]
