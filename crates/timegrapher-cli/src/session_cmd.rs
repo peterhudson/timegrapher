@@ -748,15 +748,20 @@ fn cycles_of(c: &Ctx, read: &take::EntryRead) -> Vec<session::Cycle> {
     }
 }
 
-/// The beat's shape of an entry's reading: as measured when a take kept
-/// as its analysis was kept, else read from its sound; none for noise, or
-/// where `--no-shape` or the session file turns it off.
+/// Whether a reading `m` is given a beat's shape: not for noise, nor where
+/// `--no-shape` or the session file turns it off.
+fn shape_wanted(c: &Ctx, m: &session::Measurement) -> bool {
+    m.watch_heard && !c.o.no_shape && c.m.shape != Some(false)
+}
+
+/// The beat's shape of an entry's reading ([`shape_wanted`]): as measured
+/// when a take kept as its analysis was kept, else read from its sound.
 fn shape_of(
     e: &RecordingEntry,
     c: &Ctx,
     read: &take::EntryRead,
 ) -> Result<Option<session::ShapeSummary>, take::EntryError> {
-    let shape = if !read.measurement.watch_heard || c.o.no_shape || c.m.shape == Some(false) {
+    let shape = if !shape_wanted(c, &read.measurement) {
         None
     } else if let Some(k) = &read.kept {
         // Measured on the sound when the take was kept.
@@ -1644,7 +1649,7 @@ fn print_watch(s: &Session) {
 
 /// One line for each position's reading, under its heading.
 fn print_readings(s: &Session) {
-    // As wide as a cycled run's words where they are longer.
+    // As wide as the longest words: a cycled run's, or many hours after winding.
     let w = (s.readings.iter())
         .map(|r| wind(r).chars().count())
         .fold(18, usize::max);

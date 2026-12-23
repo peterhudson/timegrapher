@@ -42,6 +42,11 @@ fn visits(over: &[Position], end_s: f64) -> Vec<Visit> {
 /// A watch at each position's own rate and amplitude inside its visits'
 /// measured stretches, and at +300 s/d and 200° everywhere else.
 fn made(visits: &[Visit], end_s: f64) -> BeatLog {
+    made_at(BPH, visits, end_s)
+}
+
+/// [`made`], of a watch that beats at `bph`.
+fn made_at(bph: u32, visits: &[Visit], end_s: f64) -> BeatLog {
     let measured = cycle::measured_in(visits, end_s);
     let at = |t: f64| {
         (measured.iter())
@@ -56,7 +61,7 @@ fn made(visits: &[Visit], end_s: f64) -> BeatLog {
             time: t,
             quality: 1.0,
         });
-        t += 3600.0 / f64::from(BPH) * (1.0 - at(t).0 / 86_400.0);
+        t += 3600.0 / f64::from(bph) * (1.0 - at(t).0 / 86_400.0);
     }
     let amplitude_windows = (0..(end_s / 2.0) as usize)
         .map(|i| {
@@ -85,7 +90,7 @@ fn made(visits: &[Visit], end_s: f64) -> BeatLog {
         rate_guessed: false,
         sample_rate: 48_000,
         duration_s: end_s,
-        bph: BPH,
+        bph,
         lift_deg: 52.0,
         escapement: Default::default(),
         beats,
@@ -254,6 +259,82 @@ fn a_pause_counts_where_it_fell_in_the_middle() {
     }
 }
 
+/// A take on Auto with a gap in listening, a clock and its doubts: each
+/// position's reading is corrected for the gap and the clock, is read
+/// against the standard rate in reach of the one guessed, and names them
+/// all, as an entry's does (Vernon 411 on #3592).
+#[test]
+fn each_reading_takes_the_gap_the_clock_and_the_doubts() {
+    use crate::measure::Caveat;
+    let end_s = 240.0;
+    let v = visits(&[Position::CH, Position::CB], end_s);
+    let mut log = made_at(17_280, &v, end_s);
+    log.bph = 18_000;
+    // The watch's beats are 50 ms later after the gap, at 50 s in Dial Up.
+    for b in log.beats.iter_mut().filter(|b| b.time > 50.0) {
+        b.time += 0.05;
+    }
+    let run = run(v, &log);
+    let mut o = opened(log, vec![(10.0, 40.0)]);
+    o.bph_set = None;
+    o.breaks = vec![crate::breaks::Break {
+        audio_s: 50.0,
+        gap_s: 3600.0,
+    }];
+    let why = crate::breaks::Unlisted::Unreadable;
+    o.unlisted = Some(why);
+    o.clock = Some(crate::clock::ClockFit::fixed(10.0, end_s));
+    o.clock_ppm = Some(10.0);
+    o.clock_source = Some("a clock".into());
+    o.usb_not_used = Some(UsbClock {
+        ppm: 151.0,
+        lines: 3,
+        spread_ppm: 0.1,
+    });
+    let mut s = settings();
+    s.stream.analysis.lift_known = false;
+    let r = read_cycled(o, &entry(None), &run, &s);
+    assert_eq!(r.log.bph, 17_280);
+    assert_eq!(r.positions.len(), 2);
+    for (p, own) in r.positions.iter().zip([6.0, 4.0]) {
+        let m = &p.measurement;
+        // A card 10 ppm fast makes the watch look 0.86 s/d slow.
+        let (rate, want) = (m.rate_s_per_day.unwrap(), own + 0.864);
+        assert!((rate - want).abs() < 0.1, "{rate} for {want}: {m:?}");
+        assert_eq!(m.clock_ppm, Some(10.0));
+        assert_eq!(m.clock_source.as_deref(), Some("a clock"));
+        for c in [
+            Caveat::LiftUnknown,
+            Caveat::BreaksUnlisted { why },
+            Caveat::UsbLinesNotUsed { ppm: 151.0 },
+        ] {
+            assert!(m.caveats.contains(&c), "{c:?}: {:?}", m.caveats);
+        }
+    }
+    // Dial Up's first visit is masked to 40 s: its second is longer.
+    assert_eq!(r.positions[0].shape_at, Some((186.0, 54.0)));
+}
+
+/// On Auto, a lock out of reach of every standard rate gives no position a
+/// rate; at a set rate it does (Vernon 411 on #3592).
+#[test]
+fn a_lock_off_every_standard_rate_gives_no_position_a_rate() {
+    let v = visits(&[Position::CH, Position::CB], 240.0);
+    let rates = |bph_set: Option<u32>| {
+        let mut log = made_at(23_000, &v, 240.0);
+        log.bph = bph_set.unwrap_or(21_600);
+        let run = run(v.clone(), &log);
+        let mut o = opened(log, Vec::new());
+        o.bph_set = bph_set;
+        let r = read_cycled(o, &entry(None), &run, &settings());
+        assert_eq!(r.positions.len(), 2);
+        let rate = |p: &CycledPosition| p.measurement.rate_s_per_day;
+        r.positions.iter().map(rate).collect::<Vec<_>>()
+    };
+    assert_eq!(rates(None), [None, None]);
+    assert!(rates(Some(23_000)).iter().all(Option::is_some));
+}
+
 /// The seconds the E-STOP held and the settle after All Clear are in no
 /// reading (test 4).
 #[test]
@@ -417,14 +498,10 @@ fn only_one_whole_entry_of_a_cycle_is_read_apart() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A cycled run's readings have no state of wind: grouped with each other,
-/// never with full wind, and named by the run, with the note beside them
-/// (tests 3 and 8).
-#[test]
-fn a_cycled_runs_readings_are_of_no_state_of_wind() {
-    let r = read(six(1100.0), 1100.0, Vec::new());
+/// The readings `r` gives, as `session` puts them together.
+fn readings_of(r: CycledRead) -> Vec<session::Reading> {
     let bph = r.log.bph;
-    let readings: Vec<session::Reading> = (r.positions.into_iter())
+    (r.positions.into_iter())
         .map(|p| session::Reading {
             label: ".".into(),
             position: p.position,
@@ -441,7 +518,43 @@ fn a_cycled_runs_readings_are_of_no_state_of_wind() {
             shape: None,
             reference: None,
         })
-        .collect();
+        .collect()
+}
+
+/// A run through the upright positions gives one Dynamic Poise fit, named
+/// by the run, and its lists say the note (Vernon 411 on #3592).
+#[test]
+fn a_runs_dynamic_poise_is_named_by_the_run() {
+    let one = readings_of(read(six(1100.0), 1100.0, Vec::new())).remove(0);
+    let upright = Position::UPRIGHT.map(|position| {
+        let deg = position.top_deg().unwrap();
+        let mut r = session::Reading {
+            position,
+            ..one.clone()
+        };
+        r.measurement.rate_s_per_day = Some(4.0 + 6.0 * deg.to_radians().cos());
+        r.measurement.amplitude_deg = Some(180.0);
+        r
+    });
+    let fits = crate::poise::by_state(&upright);
+    let [fit] = &fits[..] else {
+        panic!("one fit: {fits:?}");
+    };
+    assert_eq!(fit.wind_h, None);
+    assert_eq!(fit.words(), "over an 18 min run from full wind");
+    let csv = crate::csv_report::poise(&Default::default(), &upright, &Position::UPRIGHT, ',');
+    assert!(csv.contains(RUN_NOTE), "{csv}");
+    let text = crate::text_report::poise(&Default::default(), &upright);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    assert!(words.join(" ").contains(RUN_NOTE), "{text}");
+}
+
+/// A cycled run's readings have no state of wind: grouped with each other,
+/// never with full wind, and named by the run, with the note beside them
+/// (tests 3 and 8).
+#[test]
+fn a_cycled_runs_readings_are_of_no_state_of_wind() {
+    let readings = readings_of(read(six(1100.0), 1100.0, Vec::new()));
     let report = session::evaluate(&readings);
     let [state] = &report.states[..] else {
         panic!("one state: {:?}", report.states);

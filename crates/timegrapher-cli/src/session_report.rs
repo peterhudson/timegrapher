@@ -1166,6 +1166,25 @@ mod tests {
         assert_eq!(later.poise[0].wind_h, later.report.states[0].wind_h);
         assert_eq!(later.poise[0].wind_h, Some(24.0));
         assert_eq!(later.poise[0].fit.positions, 8);
+        // Over a cycled run (#3440) the fit is headed by the run.
+        let mut run = s.readings.clone();
+        for r in &mut run {
+            r.wind_h = None;
+            r.run = Some(timegrapher_core::take::RunRead {
+                from_wind_h: Some(0.0),
+                length_h: 1.0,
+                visits: 7,
+                middle_h: Some(0.5),
+                text: "over a 1 h run from full wind".into(),
+            });
+        }
+        let run = session_of(run);
+        let page = html(&run);
+        let head = "<h3>Dynamic Poise, over a 1 h run from full wind</h3>";
+        assert!(page.contains(head), "{page}");
+        let lines = crate::session_cmd::poise_lines(&run);
+        let start = "Poise over a 1 h run from full wind: ";
+        assert!(lines[0].starts_with(start), "{lines:?}");
         let six = session_of(Position::ALL.iter().map(|&p| reading(None, p)).collect());
         assert!(six.poise.is_empty() && !html(&six).contains("Dynamic Poise"));
         assert!(serde_json::to_value(&six).unwrap().get("poise").is_none());

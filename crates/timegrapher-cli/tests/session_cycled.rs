@@ -14,17 +14,28 @@ impl Drop for Dir {
     }
 }
 
-fn session(dir: &Path, more: &[&str]) -> String {
+fn scratch(name: &str) -> Dir {
+    let name = format!("tg-session-{name}-{}", std::process::id());
+    let root = Dir(std::env::temp_dir().join(name));
+    let _ = std::fs::remove_dir_all(&root.0);
+    root
+}
+
+fn run(root: &Path, args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
-        .env("XDG_DATA_HOME", dir.join("data"))
-        .arg("session")
-        .arg(dir.join("take"))
-        .args(["--bph", "28800"])
-        .args(more)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("TIMEGRAPHER_CONFIG_DIR", root.join("config"))
+        .args(args)
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).unwrap()
+}
+
+fn session(root: &Path, more: &[&str]) -> String {
+    let take = root.join("take");
+    let args = ["session", take.to_str().unwrap(), "--bph", "28800"];
+    run(root, &[&args, more].concat())
 }
 
 /// The visits: Dial Up and Dial Down twice each, 5 s of Settle and 20 s
@@ -155,12 +166,32 @@ fn check_the_rest(doc: &Value) {
     assert_eq!(report["run_note"], NOTE);
 }
 
+/// The readings' table stays in line under its heading, with a Wind column
+/// as wide as the run's words.
+fn check_table(text: &str) {
+    let mut lines = text.lines().skip_while(|l| !l.starts_with("Position "));
+    let head = lines.next().unwrap();
+    let start = format!(
+        "{:<21} {:<31} {:>7} {:>5}",
+        "Position", "Wind", "Rate", "Amp"
+    );
+    assert!(head.starts_with(&start), "{text}");
+    let recording = head.find("Recording").unwrap();
+    assert!(lines.next().unwrap().trim_start().starts_with("s/d   deg"));
+    for name in ["Dial Up (DU)", "Dial Down (DD)"] {
+        let line = lines.next().unwrap();
+        assert!(line.starts_with(&format!("{name:<21} {RUN} ")), "{text}");
+        assert_eq!(line.find(". (card clock)"), Some(recording), "{text}");
+    }
+}
+
 /// The text, the web page and the lists all say the run.
 fn check_files(root: &Path) {
     let text = session(root, &[]);
     assert!(text.contains(NOTE), "{text}");
     assert_eq!(text.matches(RUN).count(), 2, "{text}");
     assert!(text.contains("Over a 2 min run from full wind"), "{text}");
+    check_table(&text);
     assert!(!text.contains("not given"), "{text}");
     assert!(text
         .contains("Left out     Crown Up (CU, 3H), 108\u{2013}111 s, left out: ended in Settle"));
@@ -200,8 +231,7 @@ fn check_read_as_written(root: &Path) {
 
 #[test]
 fn a_cycle_step_gives_each_position_its_own_reading() {
-    let root = Dir(std::env::temp_dir().join(format!("tg-session-cycled-{}", std::process::id())));
-    let _ = std::fs::remove_dir_all(&root.0);
+    let root = scratch("cycled");
     take(&root.0);
     let doc = json_of(&root.0, &[]);
     check_readings(&doc);
@@ -211,4 +241,97 @@ fn a_cycle_step_gives_each_position_its_own_reading() {
     assert_eq!(settled["readings"], doc["readings"]);
     check_files(&root.0);
     check_read_as_written(&root.0);
+}
+
+fn shapes(doc: &Value) -> Vec<bool> {
+    let readings = doc["readings"].as_array().unwrap();
+    readings.iter().map(|r| r["shape"].is_object()).collect()
+}
+
+/// `--no-shape` and the session file's `shape = false` give no position a
+/// shape, and each reading names the clock it was corrected by.
+#[test]
+fn a_cycled_runs_shapes_are_turned_off_and_its_clock_named() {
+    let root = scratch("cycled-clock");
+    take(&root.0);
+    let off = json_of(&root.0, &["--no-shape"]);
+    assert_eq!(shapes(&off), [false, false]);
+    let path = root.0.join("take/session.toml");
+    let toml = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        format!("shape = false\ncard_ppm_fast = 100.0\n{toml}"),
+    )
+    .unwrap();
+    let doc = json_of(&root.0, &[]);
+    assert_eq!(shapes(&doc), [false, false]);
+    for i in 0..2 {
+        let (card, m) = (
+            &off["readings"][i]["measurement"],
+            &doc["readings"][i]["measurement"],
+        );
+        assert_eq!(m["clock_ppm"], 100.0, "{m:#}");
+        assert!(m["clock_source"].is_string(), "{m:#}");
+        let rate = |m: &Value| m["rate_s_per_day"].as_f64().unwrap();
+        assert!((rate(m) - rate(card) - 8.64).abs() < 0.01, "{m:#}");
+    }
+}
+
+/// A position with no beat in it has no shape, beside one that has.
+#[test]
+fn a_position_with_no_beat_has_no_shape() {
+    let root = scratch("cycled-noise");
+    take(&root.0);
+    let path = root.0.join("take/take.wav");
+    let mut audio = timegrapher_core::audio::load(&path).unwrap();
+    let fs = f64::from(audio.sample_rate);
+    let mut noise = 1u32;
+    for (i, x) in audio.samples.iter_mut().enumerate() {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let t = i as f64 / fs;
+        if VISITS
+            .iter()
+            .any(|v| v.0 == "DD" && v.1 <= t && Some(t) < v.2)
+        {
+            *x = (noise >> 16) as f32 / 65_536.0 * 0.01;
+        }
+    }
+    write_wav(&path, &audio).unwrap();
+    let doc = json_of(&root.0, &[]);
+    let heard = |i: usize| &doc["readings"][i]["measurement"]["watch_heard"];
+    assert_eq!((heard(0), heard(1)), (&json!(true), &json!(false)));
+    assert_eq!(shapes(&doc), [true, false]);
+}
+
+/// Kept as its analysis alone, the take still gives each position's reading.
+/// The one shape kept was measured across a turn, so it is no position's.
+#[test]
+fn a_cycled_run_kept_as_its_analysis_still_reads_each_position() {
+    let root = scratch("cycled-kept");
+    take(&root.0);
+    let lib = root.0.join("lib");
+    let from = root.0.join("take");
+    let lib = ["--library", lib.to_str().unwrap()];
+    let watches = |args: &[&str]| run(&root.0, &[&["watches"], args, &lib].concat());
+    watches(&["new", "X"]);
+    watches(&["add-take", "X", from.to_str().unwrap(), "--move"]);
+    let kept = root.0.join("lib/X/takes/take");
+    watches(&["keep-analysis-only", kept.to_str().unwrap()]);
+    assert!(!kept.join("take.wav").exists());
+    std::fs::rename(&kept, &from).unwrap();
+    let doc = json_of(&root.0, &[]);
+    check_readings(&doc);
+    assert_eq!(shapes(&doc), [false, false]);
+    // Were the first visit measured from the start for that whole minute,
+    // it would be Dial Up's.
+    let path = from.join("power-reserve.json");
+    let mut run: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    run["cycle"]["visits"] = json!([
+        { "position": "DU", "from_s": 0.0, "measure_from_s": 0.0, "to_s": 60.0 },
+        { "position": "DD", "from_s": 62.0, "measure_from_s": 67.0, "to_s": 106.0 },
+    ]);
+    std::fs::write(&path, run.to_string()).unwrap();
+    let doc = json_of(&root.0, &[]);
+    assert_eq!(shapes(&doc), [true, false]);
+    assert_eq!(doc["readings"][0]["shape"]["from_s"], 0.0);
 }

@@ -2,7 +2,9 @@
 //! reading for each position. Core splits the run and reads it
 //! ([`take::measure_cycled`]); here its readings are only put together.
 
-use super::{analysing, position_of, shape_read, stream_config, Ctx, Entries, LeftOut};
+use super::{
+    analysing, position_of, shape_read, shape_wanted, stream_config, Ctx, Entries, LeftOut,
+};
 use timegrapher_core::session::{Reading, RecordingEntry};
 use timegrapher_core::{power_reserve, take};
 
@@ -31,7 +33,7 @@ pub(super) fn read(
     })?;
     let mut readings = Vec::new();
     for p in read.positions {
-        let shape = if !p.measurement.watch_heard || c.o.no_shape || c.m.shape == Some(false) {
+        let shape = if !shape_wanted(c, &p.measurement) {
             None
         } else if read.kept {
             p.shape_kept
