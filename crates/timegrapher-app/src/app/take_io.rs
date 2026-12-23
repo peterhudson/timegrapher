@@ -1685,7 +1685,6 @@ impl TimegrapherApp {
                 self.reset_session(c.sample_rate, c.label.clone());
                 self.bench.session.replay();
                 self.bench.session.load(&stretches, &settles);
-                self.bench.session.load_turns(&self.bench.take.masked);
                 let ends = std::mem::take(&mut self.bench.take.pending_ends);
                 self.bench.session.load_ends(ends);
                 if let Some((s, t)) = self.bench.take.pending_recorded.take() {

@@ -261,6 +261,8 @@ fn an_opened_tests_settle_is_its_own_and_not_changed() {
     };
     for (name, test, marked, shown) in [
         ("own", true, true, "8 to 10 s"),
+        // Known for a test's by its marks alone.
+        ("marks", false, true, "8 to 10 s"),
         ("unmarked", true, false, "—"),
         ("plain", false, false, "10 s"),
     ] {
@@ -275,19 +277,21 @@ fn an_opened_tests_settle_is_its_own_and_not_changed() {
             let marks = vec![
                 mark(0.0, 10.0, Mark::Settling),
                 mark(25.0, 35.0, Mark::Settling),
+                // Held a little before it was measured.
+                mark(35.0, 37.0, Mark::NotUsed),
                 mark(50.0, 58.0, Mark::Settling),
             ];
-            let measured = vec![(10.0, 25.0), (35.0, 50.0), (58.0, 75.0)];
+            let measured = vec![(10.0, 25.0), (37.0, 50.0), (58.0, 75.0)];
             let m = TestMarks::new(Test::Positions, marks, measured);
             std::fs::write(dir.join(FILE), m.to_json()).unwrap();
         }
         let mut app = reopened(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(app.recorded_settle().is_some(), test, "{name}");
+        assert_eq!(app.recorded_settle().is_some(), test || marked, "{name}");
         assert_eq!(settle_shown(&mut app), shown, "{name}");
         assert!(!app.marks_unsaved(), "{name}: opened, not changed");
         assert_eq!(app.bench.session.settle_len(), guided::SETTLE_S, "{name}");
-        if !test {
+        if name == "plain" {
             app.bench.session.resettle(12.0);
             assert_eq!(settle_shown(&mut app), "12 s", "set again");
         }
@@ -299,30 +303,34 @@ fn an_opened_tests_settle_is_its_own_and_not_changed() {
 /// arrival too, saved and opened again (#3750).
 #[test]
 fn an_opened_takes_settle_is_counted_from_the_stands_arrival() {
-    let stops = [("DU", 28_800), ("DD", 28_800), ("DU", 28_800)];
+    let stops = ["DU", "DD", "DU", "DD"].map(|p| (p, 28_800));
     let dir = take("turned", &stops, false);
-    // The turns took 6 s and 7 s, then the watch settled for 10 s.
-    settle(&dir, &[0.0, 16.0, 17.0]);
+    // The turns took 6, 7 and 5 s, then the watch settled for 8, 12 and
+    // 10 s: the middle one is shown.
+    settle(&dir, &[0.0, 14.0, 19.0, 15.0]);
     let path = dir.join(MANIFEST);
     let toml = std::fs::read_to_string(&path).unwrap();
-    let masks = "masked = [[25.0, 31.0], [50.0, 57.0]]\nfile =";
+    let masks = "masked = [[25.0, 31.0], [50.0, 57.0], [75.0, 80.0]]\nfile =";
     std::fs::write(&path, toml.replace("file =", masks)).unwrap();
     let mut app = reopened(&dir);
-    assert_eq!(app.bench.take.masked, [(25.0, 31.0), (50.0, 57.0)]);
+    assert_eq!(app.bench.take.masked.len(), 3);
     let ends = |app: &TimegrapherApp| -> Vec<f64> {
         (app.bench.session.settles().iter().map(|s| s.1)).collect()
     };
-    assert_eq!(ends(&app), [41.0, 67.0], "as listed");
+    assert_eq!(ends(&app), [39.0, 69.0, 90.0], "as listed");
     assert_eq!(app.bench.session.settle_read(), 10.0);
     assert!(!app.marks_unsaved(), "opened, not changed");
     // None at all, then some again: still from the arrival.
     for s in [12.0, 0.0, 11.0] {
         app.bench.session.resettle(s);
-        assert_eq!(ends(&app), [31.0 + s, 57.0 + s], "set to {s}");
+        assert_eq!(ends(&app), [31.0 + s, 57.0 + s, 80.0 + s], "set to {s}");
     }
     app.save_marks();
-    let again = reopened(&dir);
+    let mut again = reopened(&dir);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(ends(&again), [42.0, 68.0], "saved");
+    assert_eq!(ends(&again), [42.0, 68.0, 91.0], "saved");
     assert_eq!(again.bench.session.settle_read(), 11.0);
+    // What comes next settles for the app's own Settle.
+    again.bench.session.clear();
+    assert_eq!(again.bench.session.settle_read(), guided::SETTLE_S);
 }
