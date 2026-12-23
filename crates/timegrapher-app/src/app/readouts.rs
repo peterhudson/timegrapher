@@ -626,7 +626,7 @@ impl TimegrapherApp {
         // Looking back into a masked stretch, it says Masked (#3329).
         r.and_then(|r| r.listening)
             .filter(|_| !none && heard(r) && self.settling_left().is_none())
-            .filter(|_| !self.masked_looked_back())
+            .filter(|_| !self.masked_looked_back() && !self.cards_not_known())
             .map(|since| match self.sound_over() {
                 // The sound over, under 10 s heard is a fact, not a wait:
                 // no more will come (Hugh on #2066).
@@ -669,6 +669,10 @@ impl TimegrapherApp {
         use measure::Wait;
         // No beat in the stretch: a wait while listening, a fact once
         // stopped or opened (Hugh on #2036).
+        // Said before a settle: nothing is read however long it settles.
+        if self.cards_not_known() {
+            return Some(wait_words(Wait::PositionNotKnown));
+        }
         let quiet = if self.cards_masked() {
             Wait::Masked
         } else if self.running() {
@@ -837,6 +841,7 @@ impl TimegrapherApp {
         };
         let unheard = (!heard)
             .then(|| (unheard_line.clone(), unheard_hover.clone()))
+            .filter(|_| !self.cards_not_known())
             .or_else(|| self.listening(r.as_ref()))
             .or_else(|| self.waiting(r.as_ref()));
         (r, heard, unheard)

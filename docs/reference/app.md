@@ -182,40 +182,93 @@ takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
 position (#3265). A turn the stand can't make says why on the status bar and
-stops listening, and the card, and so the next take, goes back to where
-the watch last was, the status bar naming it (#3448). While a test or a plan uses the stand, or with no stand,
+stops listening, and the take keeps no visit to the position picked
+(#3515). While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
+A stand set up and connected whose position nobody knows (since the app
+started, after a turn that failed or was refused, or once Set Up closed
+unfinished) leaves the card with no name and no picture, its picker
+reading **Not known** (`app/not_known.rs`, #3449). Nothing turns it until
+a position is picked, on the card, in its menu or with the arrows, the
+one the card had before among them. What is heard until that turn arrives
+is masked, "Position not known" on the strip, and the reading cards say
+"Position Not Known". A take saved before any pick names no position; one
+saved after names those picked. The Stand pane says "Not known" too, and so do the card and All Clear
+while the E-STOP holds the stand part way through a first turn; part way
+through a later one, the card does until All Clear. A
+test or plan that turns the stand to its first position starts as usual;
+a Complication Test, a Power Reserve Test in the current position and a
+plan beginning with one can't start until a position is picked. Set Up
+finished puts the card at 6 Down, listening too.
 The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
 servo stand as the app believes it is, as large as the pane allows: its
-words (the station's stand, the position, its state, **Set Up…** and,
-with a drawing, "If the real stand doesn't look like this drawing, click
-Set Up.", and while the station listens, "The take keeps recording.") go in a
-300 pt column beside the drawing or under it, whichever gives the larger
+words (the station's stand, the position, its state and, with a drawing,
+"If the real stand doesn't look like this drawing, click Set Up.", and
+while the station listens, "The take keeps recording.") go in a 300 pt
+column beside the drawing or under it, whichever gives the larger
 drawing. The drawing is never less than 120 pt, the pane scrolling; a
 pane too short for that keeps the words beside it where it is wide
-enough (#3347). It has no stop button: Esc and the card's red button
-are the E-STOP.
-At the foot of the words, **Details** (#3342), closed by default and
-remembered (`stand_details_open`), shows both servos side by side: what
-the app believes each should read, what it reads, its limits, then every
-fact core's `stand::bench::ServoRow::facts` reads (the same values as
-`timegrapher stand read`), the controller's port and when it was read.
-It reads as it opens, after each turn ends, and on **Read Again**; never
-while closed or on a timer. A stand a test, a plan or the card holds open
-is read by that thread (`TestStand::ask_details`), so its port is never
-opened twice; one nobody holds is opened, read and closed on a thread of
-its own; while Set Up holds it, nothing reads it. **Copy Details**
-copies core's `Details::text` (the software line, the read as
-`stand read` prints it, the stand's Set Up settings) for a bug report,
-and reads **Copied** for 1.5 s. An open Details wider than the 300 pt
-column widens it, and the drawing beside it gives way.
+enough (#3347). Until a set-up stand's first turn this run arrives, and
+after one that didn't, the large name is "Not known". Where such a stand
+is still drawn, at the angles its servos last read, the line under the
+name is core's `position_not_known::PICK_TURNS_IT`: "Pick a position on
+the Current Position card to turn the stand there." Before that first
+turn, the drawing's square says `position_not_known::PANE` instead:
+"Pick a position on the Current Position card. The stand turns there and
+is drawn here." While it turns, that line is
+core's `stand::turning_to`, "Turning to Dial Down…"; under a position's
+name it is "Turning" alone. The pane has no stop button: Esc
+and the card's red button are the E-STOP.
+Its controls are all in its toolbar (#3510): **Set Up…**; **On Drawing**
+and **Read Every** (After Turns, 1 s, 5 s, 30 s or 1 min; 5 s at first);
+**Copy Details**; and at the right **Details**, the "i". Details,
+On Drawing and Read Every are remembered (`stand_details_open`,
+`stand_details_on_drawing`, `stand_read_every`).
+**While the stand turns**, each of the turn's checks of the servo that
+moves, about every 20 ms, reads all it reports in one 15-byte block
+(registers 56 to 70), and the resting servo's the same way after it
+(`Controller::arrive`). Core keeps them in the stand's
+`stand::live::Live`, and the drawing follows their angles, with Details
+on or off; a turn that doesn't arrive leaves it at the last ones. The
+resting servo's read is only for show: it waits for a reply no longer
+than a check, never asks again, and never fails a turn. `timegrapher
+stand` and Set Up don't make it.
+**Details** (#3342) shows both servos side by side: first what can
+change (what the app believes each should read, what it reads, then
+count, torque, moving, faults, speed, load, current, voltage and
+temperature), then its limits and the rest of core's
+`stand::bench::ServoRow::facts` (the same values as `timegrapher stand
+read`), the controller's port and when it was read. A value whose words
+change sits on blue, bold, until 1 s after they last changed; the first
+read lights nothing. An open Details wider than the 300 pt column widens
+it, and the drawing beside it gives way. **On Drawing** puts Details
+over the drawing instead: at its foot a column of values for each servo,
+Rotation at the left edge and Tilt at the right (the angle, speed, load,
+current, voltage and temperature, then faults when there are any), each
+named as the pointer rests on it, with the position and state at the top
+left, or beside the left column in a drawing too short for both.
+Details reads as it opens, after each turn ends, and while the stand is
+still as often as Read Every says; never while it is off or the pane
+hidden. A stand a test, a plan or the card holds open is read by that
+thread (`TestStand::ask_details`), so its port is never opened twice; one
+nobody holds is opened, read and closed on a thread of its own, and a
+turn that starts meanwhile waits for that read; while Set Up holds it,
+nothing reads it. A read that fails says why where the values would be.
+**Copy Details** copies core's `Details::text` (the software line, the
+read as `stand read` prints it, the stand's Set Up settings) for a bug
+report, and reads **Copied** for 1 s.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. It stops every
 stand the app has open, whatever its station's Stand menu says now, on
 every tab, before anything is logged or written (#3416), and Find Pairs,
-which pairs nothing it heard (#3417). While any stand is held, Find
+which pairs nothing it heard (#3417). A servo under way stops as Esc
+reaches the window, though the app is busy; while the window is over
+0.75 s in one frame and can't get an Esc, it holds where it is, torque
+on, then goes on (#3536, core's `stand::window`). Quitting stops every
+moving stand too, before anything is saved, and waits until its torque is
+off, at most 3 s for Set Up's and Find Pairs' (#3587). While any stand is held, Find
 Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458); a
 Stand menu is greyed too while a test, plan or turn has its stand. Each
@@ -1766,15 +1819,32 @@ the run begins there."; then it says where the run is and "The stand
 turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
 settle.", each position in the user's Position Names (Hour Down: "DU DD
 3 Down 12 Down 9 Down 6 Down"). Its record, `cycle` in `power-reserve.json`, keeps every
-visit and the position of each pause and of the stop; once ended, the
+visit and the position of each pause and of the stop, and in a visit left
+out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
+once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
 where the record names a stop position), and `position` lists every
 position visited. A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
 it began" over "The stand couldn't turn the watch: {why}.", and its 0 s
-take is thrown away with no question. One that
-fails part way leaves the run going, turned no more, and says on the
+take is thrown away with no question. Both servos are read as a visit's
+Settle ends and again as the visit ends, before anything moves the stand;
+one more than 2° from where the position holds it, or not read, leaves the
+visit out (core `Cycle::leave_out`, Norm 262 on #3415): no reading, hour,
+chart or Until takes it, a pause or stop in it has no position, and the
+run's time and sound stay. After one slip the stand turns on to the next
+position, and the status bar says "Left out a Dial Down visit: the stand
+moved during it. The run goes on."; a plan keeps it on the step's row. In
+a cycle of one position each Each Position is read so, and a slip leaves
+out the time since the last good read. A stand that fails twice in a row,
+can't be read or is outside its limits has failed part way (core
+`Turner::carries_on`); where no turn failed, "The stand moved during a
+visit: {why}." or "The stand couldn't be read: {why}." takes the place of
+"The stand couldn't turn the watch: {why}." below (core
+`cycle::visit_fault_text`). In a plan's Cycle whose Until isn't the watch
+stopping, that stops the plan. Any other run
+goes on, turned no more, and says on the
 status bar "The stand stopped turning the watch" over "The stand couldn't
 turn the watch: {why}. The run goes on with the watch where the stand
 left it, in no named position."; the card's hover becomes "The stand
@@ -1791,7 +1861,7 @@ own position, its hours up to the last minute kept, and the run
 ends, the file says the same to anything else that reads it, such as
 `timegrapher watches`: what a crash at that moment would leave. The
 Paper Strip's position band follows the
-visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
+visits, a band per visit and none over a turn or a visit left out. A plan's Run Down step runs the same way with the
 step's own choice.
 
 A take opened whole that isn't a Power Reserve Test, in one position, with
@@ -2292,7 +2362,9 @@ the strip runs down):
   table, except those in a guided test already run: a test's stretches
   stay as it read them, and the new Settle is for the next test. A change painted with the Position Brush starts at the fade. The plot behind the beats takes the same at a sixth of
   the strength.
-- Masked stretches are grey hatching over it, named "Masked".
+- Masked stretches are grey hatching over it, named "Masked", or
+  "Position not known" over what was heard before the stand's position
+  was known, for as long as the take is on the Bench it was heard on.
 - Each name sits on a small plate of the card's colour, in the text
   colour, so it reads over solid teal, faded teal or hatching.
 - During and after a Positions Test, the time before the test and the
@@ -2926,7 +2998,9 @@ perfect match, lay a phone level on the cradle." It Looks Like This keeps
 where both servos are as their 0°, recentres each so its encoder seam
 lies where the reference limits want it (the rotation's at +191.25°,
 11.25° past 12 down, the nearest poise stop; the tilt's at 180°), and moves back
-to 0°; jogs never
+to 0°. Stopped between its recentrings, a servo's seam can lie inside its
+limits: the stand then isn't set up until Match has finished, so no plan
+starts on it (#3571). Jogs never
 cross a seam (one that would is refused and moves nothing, plan #3198),
 so one reading of each servo gives its angle and no turn is counted.
 **Try It** turns the stand to 4:30 down, tilts the clamp 45° toward you,
@@ -3444,8 +3518,10 @@ Regular Beat", which is about beats that are there); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
 included, on a stopped take, an opened recording or with the strip moved
 back, as the Tick Tock Profile says it; while listening at the newest
-moment the settle's count shows instead (#3300). A card that says "No
-Beats", "No Beats Heard" or "Masked" draws no sparkline. The settle's
+moment the settle's count shows instead (#3300); and "Position Not
+Known" where it was heard before the station's stand had turned the watch
+to a position (#3449). A card that says "No
+Beats", "No Beats Heard", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in

@@ -1399,6 +1399,9 @@ impl TimegrapherApp {
         if self.ready_test() == Some(NewTake::PowerReserve) && self.reserve_positions_blocked() {
             return Some(reserve_cycle::NO_NAMED_STOP.into());
         }
+        if let Some(why) = self.not_known_start(self.ready_test()) {
+            return Some(why);
+        }
         let w = self.open_watch()?;
         if self.ready_test() != Some(NewTake::Positions)
             || !self.bench.test.guided_after
@@ -1823,6 +1826,9 @@ impl TimegrapherApp {
     pub(super) fn set_position(&mut self, pos: Position) {
         let old = self.bench.take.position;
         applog::info(&format!("position {} to {}", old.code(), pos.code()));
+        if self.first_placed(pos) {
+            return;
+        }
         self.bench.take.position = pos;
         let going = self.bench.session.allows(Action::Move);
         if let (Some(l), true) = (self.bench.recording.live.as_mut(), going) {

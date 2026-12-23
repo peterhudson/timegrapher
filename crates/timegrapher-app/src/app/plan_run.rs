@@ -75,9 +75,8 @@ pub(super) struct Running {
     /// The visits the run's rules read, from the steps ended
     /// ([`plan::next`]'s `reads`, #3272).
     pub(super) reads: Vec<plan::until::Read>,
-    /// The Cycle under way's: its step, how many spans they were read
-    /// from, and the reads, made again only when a span is added.
-    pub(super) live_reads: Option<(super::plan_reads::LiveKey, Vec<plan::until::Read>)>,
+    /// The Cycle under way's.
+    pub(super) live_reads: Option<super::plan_reads::LiveReads>,
     /// Continue pressed on the Cycle step until Continue under way.
     continued: Option<usize>,
 }
@@ -96,12 +95,6 @@ impl Running {
     pub(super) fn runs_at(&self, now: f64) -> bool {
         self.stopping.is_none()
             && (self.doing.is_some() || plan::next(&self.run, now, &[]) != Next::Done)
-    }
-
-    /// Whether the plan is still to be followed at `now`: it runs, or
-    /// was stopped and the take under way isn't kept yet.
-    pub(super) fn goes_on_at(&self, now: f64) -> bool {
-        self.stopping.is_some() || self.runs_at(now)
     }
 
     /// The watch's folder the run's takes are kept in.
@@ -138,15 +131,11 @@ pub(super) fn plan_clock() -> f64 {
 /// Why the plan stopped when its input went with no error of its own.
 pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 
-/// The plan stopping because its stand couldn't turn the watch, `why`
-/// as the stand gives it, for a hold and a test step alike: the outcome
-/// on the first line, which the status bar shows (Hugh 160 on #3095).
-pub(super) fn stand_stopped(why: &str) -> String {
-    format!(
-        "{}\n{}",
-        plan::words::PLAN_STOPPED,
-        reserve_cycle::couldnt_turn(why)
-    )
+/// The plan stopping because its stand couldn't turn the watch or hold
+/// it, `said` in a sentence, for every kind of step: the outcome on the
+/// first line, which the status bar shows (Hugh 160 on #3095).
+pub(super) fn stand_stopped(said: &str) -> String {
+    format!("{}\n{}", plan::words::PLAN_STOPPED, said)
 }
 
 /// `unix` seconds as a run file keeps a time, UTC.
@@ -208,6 +197,18 @@ impl TimegrapherApp {
         }
         if let Some(why) = stand_turn::unready(stand) {
             return Some(plan::words::unready_hover(why).into());
+        }
+        // A first step that stays where the card says (#3449).
+        let first = self.plan_picked().and_then(|p| p.steps.first());
+        let stays = matches!(
+            first,
+            Some(Step::Cycle {
+                positions: plan::RunDownPositions::Current,
+                ..
+            })
+        );
+        if stays && self.position_not_known() {
+            return Some(timegrapher_core::stand::position_not_known::PICKER_HOVER.into());
         }
         if self.open_watch().is_none() {
             return Some(plan::words::NEEDS_WATCH.into());
@@ -286,12 +287,6 @@ impl TimegrapherApp {
     pub(super) fn new_test_why_not(&self) -> Option<&'static str> {
         self.plan_running()
             .then_some("A test plan is running: Stop Plan… on the Listen card ends it.")
-    }
-
-    /// Whether the plan on this bench is still to be followed, so the
-    /// listening thread follows it too ([`Self::pump`]).
-    pub(super) fn plan_goes_on(&self) -> bool {
-        (self.bench.test.plan_run.as_ref()).is_some_and(|r| r.goes_on_at(plan_clock()))
     }
 
     /// The runs some bench runs at `now`, by id: the Takes table says
@@ -438,7 +433,7 @@ impl TimegrapherApp {
             .and_then(|g| g.stand_fault.clone());
         if let Some(why) = fault {
             self.plan_doing(Doing::Test { i });
-            return self.stop_plan_because(now, stand_stopped(&why));
+            return self.stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
         }
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
         if ended {
@@ -455,7 +450,8 @@ impl TimegrapherApp {
     /// failing, or the time limit reached with its Until not met, stops
     /// the plan saying why, its take kept (#3421). The stand failing to
     /// turn the watch to the first position stops the plan saying why, as
-    /// for any step; failing part way, the run goes on where it stopped.
+    /// for any step; failing part way, a Cycle until it stops goes on where
+    /// it stopped, and any other stops the plan (Hugh 211 on #3415).
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
         let reads = self.plan_reads(now);
         let met = (self.bench.test.plan_run.as_ref()).is_some_and(|r| {
@@ -466,9 +462,10 @@ impl TimegrapherApp {
         }
         let t = self.bench.test.reserve.as_ref();
         let never_turned = t.is_some_and(|t| t.cycle.is_none());
-        if let Some(why) = (self.bench.test.reserve_fault.clone()).filter(|_| never_turned) {
+        let stops = never_turned || self.plan_stops_with_its_stand();
+        if let Some(said) = (self.bench.test.reserve_fault.clone()).filter(|_| stops) {
             self.plan_doing(Doing::RunDown { i });
-            return self.stop_plan_because(now, stand_stopped(&why));
+            return self.stop_plan_because(now, stand_stopped(&said));
         }
         let begun = t.is_some();
         if !begun && self.plan_input_lost() {
@@ -496,6 +493,45 @@ impl TimegrapherApp {
             self.end_plan_step_as(i, now, last_beat);
         } else {
             self.plan_doing(Doing::RunDown { i });
+        }
+    }
+
+    /// The step this bench's plan has under way: begun, not ended.
+    fn plan_step_under_way(&self) -> Option<usize> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        if r.run.stopped.is_some() {
+            return None;
+        }
+        (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())
+    }
+
+    /// Whether the plan stops once its stand can turn its Cycle no more:
+    /// one that isn't until the watch stops measures named positions, so
+    /// it never listens in none (Hugh 211 on #3415). False with no plan.
+    pub(super) fn plan_stops_with_its_stand(&self) -> bool {
+        let step = self.plan_step_under_way().and_then(|i| {
+            let r = self.bench.test.plan_run.as_ref()?;
+            r.run.plan.steps.get(i)
+        });
+        step.is_some_and(|s| !s.ends_on_stop())
+    }
+
+    /// The Cycle step under way left out its visit in `position` for
+    /// `why`: noted in the run, for the step's row (#3415).
+    pub(super) fn plan_leaves_out(
+        &mut self,
+        position: &str,
+        why: timegrapher_core::power_reserve::LeftOut,
+    ) {
+        let Some(i) = self.plan_step_under_way() else {
+            return;
+        };
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        match store::update_run(&r.path, |run| run.leave_out(i, position, why)) {
+            Ok(run) => r.run = run,
+            Err(e) => self.error(format!("Couldn't note the plan's step {}: {e}", i + 1)),
         }
     }
 
@@ -571,7 +607,8 @@ impl TimegrapherApp {
                 }
                 Some(Err(why)) => {
                     drop(stand);
-                    return self.stop_plan_because(now, stand_stopped(&why));
+                    return self
+                        .stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
                 }
             }
         } else if !ending && self.plan_input_lost() {
@@ -1103,7 +1140,7 @@ impl TimegrapherApp {
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
         let r = self.bench.test.plan_run.as_ref()?;
         let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())?;
-        let live = r.live_reads.as_ref().map(|(_, v)| v.as_slice());
+        let live = r.live_reads.as_ref().map(|l| l.reads.as_slice());
         let reads: Vec<_> = r.reads.iter().chain(live.unwrap_or(&[])).copied().collect();
         let names = self.position_names;
         let words = plan::words::waiting(&r.run, i, &reads, plan_clock(), names)?;
