@@ -767,7 +767,7 @@ impl TimegrapherApp {
         match self.add_opened(&a, need) {
             Ok((take, id, fill_error)) => {
                 self.bench.keeping.keep_back = None;
-                self.watches_view.pick(watches_view::Picked::watch(id));
+                self.pick_answered(watches_view::Picked::watch(id));
                 match fill_error {
                     Some(e) => self.error(e),
                     None => self.info_msg(format!(
@@ -775,7 +775,11 @@ impl TimegrapherApp {
                         file_name(&take)
                     )),
                 }
-                self.open_recording(&take, true);
+                // Not opened over a plan's step begun since: that goes on
+                // (#3642).
+                if self.plan_step_under_way().is_none() {
+                    self.open_recording(&take, true);
+                }
             }
             Err(e) => {
                 a.error = Some(e);
