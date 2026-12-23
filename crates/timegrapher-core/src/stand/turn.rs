@@ -1168,7 +1168,7 @@ pub(crate) fn ordered_move(
         if role == Role::Rotation {
             // Read afresh: the tilt must still rest level as the rotation
             // starts, whether or not its leg was driven.
-            let at_deg = inside(tilt_axis, ctl.read_known(ids.tilt)?);
+            let at_deg = inside(tilt_axis, ctl.read(ids.tilt)?);
             if at_deg.is_none_or(|d| d.abs() > REST_DEG) {
                 return Err(Refused::Missed(Miss {
                     role: Role::Tilt,

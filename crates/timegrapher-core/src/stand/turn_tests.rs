@@ -1624,6 +1624,18 @@ fn a_run_carries_on_after_one_stalled_turn() {
     }
 }
 
+/// Whether the bench's own move to 6 Down is refused as past the seam.
+fn bench_says_past(t: &mut Turner) -> bool {
+    let (tilt, rotation) = (TILT, ROTATION);
+    let level = Angles {
+        tilt_deg: 0.0,
+        rotation_deg: 0.0,
+    };
+    let stand = t.stand;
+    let moved = (t.bench).ordered_move(&stand, Ids { tilt, rotation }, level);
+    matches!(moved, Err(Refused::Control(ControlError::PastSeam)))
+}
+
 /// Shane 11's #3659: a stand near the end of its range, knocked on past
 /// its encoder's seam while limp, reads as if it had gone the other way
 /// round, the drawing the same and its lead free. The next turn would
@@ -1666,22 +1678,12 @@ fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
         assert_eq!(t.turn(Position::H6), Err(why.into()));
         assert!(!t.confirmed());
         // So is the bench's own move, before the tilt goes level.
-        let stand = t.stand;
-        let (tilt, rotation) = (TILT, ROTATION);
-        let (tilt_deg, rotation_deg) = (0.0, 0.0);
-        let level = Angles {
-            tilt_deg,
-            rotation_deg,
-        };
-        let moved = (t.bench).ordered_move(&stand, Ids { tilt, rotation }, level);
-        assert!(matches!(
-            moved,
-            Err(Refused::Control(ControlError::PastSeam))
-        ));
+        assert!(bench_says_past(&mut t));
         // Turned back to where it reads as known, it is still not known.
         assert!((w.bus.bus()).turn_by_hand_across(ROTATION, at, -across));
         assert!(t.pose().is_err());
         // By hand to 6 Down, its lead free.
+        let stand = t.stand;
         let raw = |r, d| stand.axis(r).plan(MID_POSITION, d).unwrap().goal;
         // Not 6 Down yet, or not level.
         for (tilt, rotation) in [(0.0, 50.0), (0.0, -50.0), (50.0, 10.0), (0.0, 10.0)] {
@@ -1699,6 +1701,12 @@ fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
         // The tilt over its own seam: +90° on to where it reads -94°.
         assert!((w.bus.bus()).turn_by_hand_across(TILT, raw(Role::Tilt, -94.0), 1));
         assert_eq!(t.pose().map(|_| ()), Err(why.into()), "the tilt");
+        // Nor is one left in its gap, 160° the other way, to be jogged back.
+        let in_the_gap = raw(Role::Tilt, 0.0) - (160.0 / COUNT_DEG).round() as u16;
+        assert!((w.bus.bus()).turn_by_hand(TILT, in_the_gap));
+        confirm(t.id.as_ref().unwrap());
+        assert_eq!(t.turn(Position::H6), Err(why.into()));
+        assert!(bench_says_past(&mut t));
     }
 }
 
@@ -1731,6 +1739,8 @@ fn past_the_seam_a_late_knock_and_the_gap_are_not_asked_about() {
         assert!(!t.confirmed(), "{deg}");
         let why = t.pose().map(|_| ()).unwrap_err();
         assert!(why.contains("Turn it to 6 Down by hand"), "{deg}: {why}");
+        confirm(t.id.as_ref().unwrap());
+        assert_eq!(t.turn(Position::H6), Err(why), "{deg}");
     }
 }
 
