@@ -247,7 +247,10 @@ stand the app has open, whatever its station's Stand menu says now, on
 every tab, before anything is logged or written (#3416), and Find Pairs,
 which pairs nothing it heard (#3417). While any stand is held, Find
 Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
-greyed, saying why, and so is Start Test on a held station (#3458); a
+greyed, saying why, and so is Start Test on a held station (#3458), as
+it is for a Complication Test, or a Power Reserve Test in one position,
+until the station's stand has finished turning to the position picked
+(#3629); a
 Stand menu is greyed too while a test, plan or turn has its stand. Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
@@ -260,7 +263,9 @@ station, ticked, with where its stand is and what resumes. Until its
 stand is read back since the last press, a row says **Reading where it
 stopped…** and can't be ticked (#3419). A stand that couldn't be read
 back is **Not known**, can't be ticked, and offers **Set Up…**; one whose
-controller isn't plugged in is **Not connected**, and Resume lets it go;
+controller isn't plugged in is **Not connected**, and Resume lets it go
+(where Set Up moved the watch and it was to turn it back, Resume stops
+listening, and the row says so, #3625);
 the ports are listed every 2 s while one can't be read, and a stand
 plugged in again is read again (#3444). **Resume N Stands** (Return) finishes each ticked stand's
 interrupted turn, asking first whether it matches its drawing where the
@@ -2802,7 +2807,11 @@ first; nothing heard from the click to the end of the settle after the
 resume counts; as Set Up closes, the stand is opened afresh, turns back
 to where the take is held, settles, and its test goes on, measuring the
 position held part way again in full if Set Up changed the stand's
-kept set-up (Norm 258). The caption
+kept set-up (Norm 258). That holds for a Quick Listen, a plan's Hold a
+Position and a test in one position too, whose stand isn't open: it is
+opened to turn back to the card's position before anything counts, and
+if it can't get there, listening stops, with the test or plan, and the
+status bar says why (#3625). The caption
 says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps

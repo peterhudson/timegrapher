@@ -323,6 +323,56 @@ fn a_test_begun_stops_the_cards_turn() {
     assert!(app.bench.test.card_turn.is_none(), "the test's stand");
 }
 
+/// A test in one position opens no stand of its own, so its Start waits
+/// for the card's turn to end, else it would measure the watch part way
+/// (#3629). A test the stand turns itself doesn't wait.
+#[test]
+fn a_test_in_one_position_waits_for_the_cards_turn() {
+    let log = Log::default();
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, CorePosition::H9, &release);
+    let mut app = idle();
+    app.bench.test.reserve_positions = timegrapher_core::plan::RunDownPositions::Current;
+    app.pick_position(Position::CrownDown);
+    let waits = Some("Wait for Station 1's stand to stop turning the watch");
+    for kind in [NewTake::Complication, NewTake::PowerReserve] {
+        app.bench.test.test_ready = Some(kind);
+        assert_eq!(app.start_test_why_not().as_deref(), waits, "{kind:?}");
+        app.start_ready_test();
+        assert!(app.ready_test().is_some() && app.bench.test.card_turn.is_some());
+    }
+    app.bench.test.test_ready = Some(NewTake::Poise);
+    assert_eq!(app.start_test_why_not(), None, "it turns the stand itself");
+    app.bench.test.test_ready = Some(NewTake::PowerReserve);
+    app.bench.test.reserve_positions = timegrapher_core::plan::RunDownPositions::CycleSix;
+    assert_eq!(app.start_test_why_not(), None, "a cycle does too");
+    release.store(true, Ordering::Relaxed);
+    app.bench.test.reserve_positions = timegrapher_core::plan::RunDownPositions::Current;
+    let began = Instant::now();
+    while app.bench.test.card_turn.is_some() {
+        assert!(began.elapsed() < Duration::from_secs(5), "never arrived");
+        app.follow_card_turn();
+    }
+    for kind in [NewTake::Complication, NewTake::PowerReserve] {
+        app.bench.test.test_ready = Some(kind);
+        assert_eq!(app.start_test_why_not(), None, "{kind:?}");
+    }
+}
+
+/// From Start Test until its input has opened, the card can't be picked,
+/// as it can't once the test runs: a pick then would turn the stand under
+/// it (#3629).
+#[test]
+fn a_test_whose_input_opens_has_the_position() {
+    let mut app = idle();
+    app.bench.take.position = Position::DialDown;
+    assert!(app.position_editable());
+    app.bench.test.ready_while_opening = Some(NewTake::Complication);
+    assert!(!app.position_editable());
+    assert_eq!(app.position_lock_words(), "The test sets the position.");
+    assert_eq!(app.shown_position(), Position::DialDown);
+}
+
 /// A paired stand whose controller isn't connected turns nothing: the
 /// card takes the position at once, as by hand, and the status bar says
 /// why (Vernon 332 on #3237).

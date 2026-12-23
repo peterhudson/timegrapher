@@ -51,7 +51,11 @@ impl TimegrapherApp {
         // (its readings in) leaves it to the card.
         // A plan sets it from its start to its end, between its steps too
         // (#3486).
-        let testing = self.guided_running() || self.reserve_running() || self.plan_running();
+        // A test whose input still opens has it already (#3629).
+        let testing = self.guided_running()
+            || self.reserve_running()
+            || self.plan_running()
+            || self.bench.test.ready_while_opening.is_some();
         !testing && (self.bench.session.mic() || self.bench.recording.live.is_none())
     }
 
@@ -67,7 +71,7 @@ impl TimegrapherApp {
             self.reserve_cycle_lock_words()
         } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
-        } else if self.guided_running() {
+        } else if self.guided_running() || self.bench.test.ready_while_opening.is_some() {
             "The test sets the position."
         } else if self.plan_holds_position() {
             "The test plan sets the position."
@@ -87,7 +91,8 @@ impl TimegrapherApp {
         if let Some(p) = self.bench.take.next_position {
             return p;
         }
-        if self.position_editable() || self.running() || self.plan_holds_position() {
+        let opening = self.bench.test.ready_while_opening.is_some();
+        if self.position_editable() || opening || self.running() || self.plan_holds_position() {
             return self.bench.take.position;
         }
         // An ended cycled run: where the stand left the watch.
@@ -1377,6 +1382,19 @@ impl TimegrapherApp {
         let held = (self.shown_station()).is_some_and(|i| self.e_stop_holds(i));
         if held && self.ready_test().is_some() {
             return Some(stand_row::HELD_FIRST.into());
+        }
+        // A test in one position opens no stand: the card's turns the
+        // watch there first, else the test would measure it part way
+        // (#3629). The others stop it and turn the watch themselves.
+        let stays = match self.ready_test() {
+            Some(NewTake::Complication) => true,
+            Some(NewTake::PowerReserve) => {
+                self.bench.test.reserve_positions == RunDownPositions::Current
+            }
+            _ => false,
+        };
+        if stays && self.bench.test.card_turn.is_some() {
+            return Some(self.wait_for_turn(self.bench.station));
         }
         // A take still being read to compare with: Start waits for its
         // result, never taking the one it replaces (#2411).

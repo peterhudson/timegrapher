@@ -55,6 +55,10 @@ pub(crate) const READING: &str = "Reading where it stopped…";
 pub(crate) const NOT_CONNECTED: &str = "Not connected";
 pub(crate) const LET_GO: &str =
     "It can't turn. Plug it in, or click Resume to go on listening without it.";
+/// [`LET_GO`] where Set Up moved the watch and the stand was to turn it
+/// back: nothing heard then is in the position named (#3625).
+pub(crate) const LET_GO_BACK: &str =
+    "It can't turn the watch back. Plug it in, or click Resume to stop listening.";
 /// Set Up, on a row whose stand isn't known.
 pub(crate) const SET_UP: &str = "Set Up…";
 
@@ -424,6 +428,13 @@ impl TimegrapherApp {
         !self.bench.take_only && (self.e_stop_holds(i) || self.set_up_holds(i))
     }
 
+    /// Whether this bench's station's stand is held and stays still: not
+    /// one turning back after Set Up closed, which only the E-STOP holds.
+    pub(super) fn held_still(&self) -> bool {
+        let i = self.bench.station;
+        self.held_here() && (self.e_stop_holds(i) || !self.set_up_turns_back(i))
+    }
+
     /// Every stand this bench's tests, run, plan or card hold open.
     pub(super) fn bench_stands(&mut self) -> Vec<&mut TestStand> {
         let test = &mut self.bench.test;
@@ -529,6 +540,10 @@ impl TimegrapherApp {
     /// Let this bench's held stands go on: a turn stopped part way
     /// finishes; one lent to Set Up is opened afresh and turns back.
     pub(super) fn release_bench(&mut self) {
+        let card = (self.bench.test.card_turn.as_ref()).filter(|t| t.turns_back());
+        if let Some(p) = card.and_then(|t| t.going_to()) {
+            self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
+        }
         for s in self.bench_stands() {
             s.release();
         }
@@ -682,12 +697,14 @@ impl TimegrapherApp {
             .find_map(|s| s.held_at.as_deref().cloned())
     }
 
-    /// What resumes on this bench at All Clear.
-    fn resumes_words(&self, to: Option<&str>) -> String {
+    /// What resumes on this bench at All Clear: the turn it finishes `to`,
+    /// or, Set Up having had its stand, the one `back` (#3625).
+    fn resumes_words(&self, to: Option<&str>, back: Option<&str>) -> String {
         let names = self.position_names;
-        let finishes = |name: &str| match to {
-            Some(to) => format!("{name}: finishes the turn to {to}, then settles"),
-            None => format!(
+        let finishes = |name: &str| match (to, back) {
+            (Some(to), _) => format!("{name}: finishes the turn to {to}, then settles"),
+            (None, Some(back)) => format!("{name}: turns back to {back}, then settles"),
+            (None, None) => format!(
                 "{name}: settles at {}, then measures the time it had left",
                 self.shown_position().name_in(names)
             ),
@@ -716,9 +733,10 @@ impl TimegrapherApp {
         if self.reserve_running() {
             return finishes("Power Reserve Test");
         }
-        match to {
-            Some(to) => format!("Current Position: finishes the turn to {to}"),
-            None => FREE.to_string(),
+        match (to, back) {
+            (Some(to), _) => format!("Current Position: finishes the turn to {to}"),
+            (None, Some(back)) => format!("Current Position: turns back to {back}"),
+            (None, None) => FREE.to_string(),
         }
     }
 
@@ -738,7 +756,7 @@ impl TimegrapherApp {
         };
         let read = self.row_bench_reads(station).unwrap_or(own);
         let name = self.station_title(station);
-        let (at, resumes) = match self.bench_index_of(station) {
+        let (at, resumes, let_go) = match self.bench_index_of(station) {
             Some(b) => self.with_bench(b, |a| {
                 let held = a.bench_held_at();
                 // A card's turn opens its stand afresh, the card already at
@@ -749,23 +767,34 @@ impl TimegrapherApp {
                 let to = (held.as_ref().and_then(|h| h.to.as_ref())).map(|s| s.words_in(names));
                 let from = (held.as_ref().and_then(|h| h.from.as_ref())).map(|s| s.words_in(names));
                 let began = held.as_ref().is_some_and(|h| h.began);
+                // Lent to Set Up, which left it somewhere else: it turns
+                // back to the last stop it got to, or the card's.
+                let lent = a.bench_stands().iter().any(|s| s.lent());
+                let back = (lent && to.is_none()).then(|| from.clone().unwrap_or(here.clone()));
+                let card_back = (a.bench.test.card_turn.as_ref()).is_some_and(|t| t.turns_back());
+                let let_go = match back.is_some() || card_back {
+                    true => LET_GO_BACK,
+                    false => LET_GO,
+                };
                 let at = match (from, &to) {
+                    _ if back.is_some() => not_yet_at(back.as_deref().unwrap_or(&here)),
                     // A test begun while held, at the position the card
-                    // already shows (#3458).
-                    (None, Some(to)) if !began && *to == here => not_yet_at(to),
+                    // already shows (#3458), or the card's stand stopped
+                    // as it turned back after Set Up (#3625).
+                    (None, Some(to)) if (!began || card_back) && *to == here => not_yet_at(to),
                     // Stopped as it turned back after Set Up, to where it
                     // was before it.
                     (Some(from), Some(to)) if from == *to => not_yet_at(to),
                     (from, Some(to)) => between(from.as_deref().unwrap_or(&here), to),
                     (from, None) => from.unwrap_or(here),
                 };
-                (at, a.resumes_words(to.as_deref()))
+                (at, a.resumes_words(to.as_deref(), back.as_deref()), let_go)
             })?,
-            None => (String::new(), FREE.to_string()),
+            None => (String::new(), FREE.to_string(), LET_GO),
         };
         let (at, resumes) = match &read {
             None => (String::new(), READING.to_string()),
-            Some(Err(_)) if unplugged => (NOT_CONNECTED.to_string(), LET_GO.to_string()),
+            Some(Err(_)) if unplugged => (NOT_CONNECTED.to_string(), let_go.to_string()),
             Some(Err(why)) => (NOT_KNOWN.to_string(), unknown_line(why)),
             Some(Ok(())) => (at, resumes),
         };
