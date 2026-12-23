@@ -3113,3 +3113,6 @@ fn a_cycles_kept_visits_read_as_its_run_on_no_clock() {
     assert_eq!(relifted, afresh(&b));
     assert!(relifted.iter().zip(&later).all(|(a, b)| a.0 != b.0));
 }
+
+#[path = "plan_slip_tests.rs"]
+mod slip;
