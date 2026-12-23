@@ -187,6 +187,8 @@ struct Written {
     /// [`crate::set_rate::WATCH_RATE_KEY`]; only `true` marks it.
     #[serde(default)]
     bph_from_watch: serde_json::Value,
+    #[serde(default)]
+    bph_heard_longest: serde_json::Value,
     /// Kept loose, so a value that can't stand is left out on its own
     /// rather than refusing the rest of the file.
     #[serde(default)]
@@ -235,6 +237,15 @@ pub fn recorded_setup(dir: &Path) -> Option<RecordedSetup> {
             .filter(|(_, code)| code.is_empty() || session::Position::parse(code).is_some())
             .collect(),
     })
+}
+
+/// The beat rate heard the longest, as [`Recorder::heard_longest`] kept it
+/// in the `session.json` in `dir`; `None` for none, or one outside
+/// [`input_domain::BPH_RANGE`].
+pub(crate) fn heard_longest(dir: &Path) -> Option<u32> {
+    let text = read_settled(&dir.join(take::RECORD)).ok()?;
+    let w: Written = serde_json::from_str(&text).ok()?;
+    input_domain::bph(w.bph_heard_longest.as_u64()?).ok()
 }
 
 #[cfg(test)]

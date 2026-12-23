@@ -1168,6 +1168,11 @@ fn trimmed(log: &BeatLog, holes: &Cuts, from_s: f64, to_s: f64) -> BeatLog {
         w.start_s -= from_s;
         w.end_s -= from_s;
     }
+    l.other_rates.retain(|o| o.to_s > from_s && o.from_s < to_s);
+    for o in &mut l.other_rates {
+        o.from_s = (o.from_s - from_s).max(0.0);
+        o.to_s -= from_s;
+    }
     l.snippets.retain(|s| s.0 >= from_s && s.0 < to_s);
     for s in &mut l.snippets {
         s.0 -= from_s;
@@ -1674,6 +1679,14 @@ fn other_rate_heard(
     read.watch_heard.then_some(other)
 }
 
+/// Whether the read of the whole take named in `m` a watch heard at another
+/// rate ([`crate::other_rate`]): it isn't looked for again.
+fn names_other_rate(m: &session::Measurement) -> bool {
+    let other =
+        |c: &crate::measure::Caveat| matches!(c, crate::measure::Caveat::OtherRateHeard { .. });
+    m.caveats.iter().any(other)
+}
+
 /// Name in `measurement`, of a test's position read at `bph` over `spans`
 /// with no regular beat found, the rate its watch was heard at instead
 /// ([`crate::stream::rate_heard_instead`], Norm on #2448), from the first
@@ -1691,7 +1704,8 @@ pub fn name_rate_heard(
     let other = |&span: &(f64, f64)| other_rate_heard(files, span, masked, stream, |n| n != bph);
     let locked = || spans.iter().find_map(other);
     let heard = measurement.watch_heard;
-    if let Some(n) = crate::stream::rate_heard_instead(2, heard, true, bph, locked) {
+    let sound = !names_other_rate(measurement);
+    if let Some(n) = crate::stream::rate_heard_instead(2, heard, sound, bph, locked) {
         measurement.heard_at_another_rate(n);
     }
 }
@@ -1767,7 +1781,8 @@ pub fn measure_opened(
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
     let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
-    let sound = kept.is_none();
+    // Not where the whole take's read named the rate ([`crate::other_rate`]).
+    let sound = kept.is_none() && !names_other_rate(&measurement);
     // A position's is asked over its whole stretch: its watch may start
     // late, or be the second heard there (Norm 262 on #3518).
     if entries > 1 && sound {
@@ -1959,6 +1974,7 @@ mod tests {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -2077,6 +2093,7 @@ mod tests {
         BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s,
             bph: 28800,
@@ -2473,6 +2490,7 @@ mod tests {
         let kept = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -3158,6 +3176,7 @@ mod tests {
             let mut log = BeatLog {
                 lock_template_kept: false,
                 rate_guessed: false,
+                other_rates: Vec::new(),
                 sample_rate: 48_000,
                 duration_s: 120.0,
                 bph: 28_800,

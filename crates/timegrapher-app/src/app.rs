@@ -2009,7 +2009,7 @@ impl TimegrapherApp {
     }
 
     /// Live's first chunk read again with the file's template took over (#1327): the charts'
-    /// points are read again and a run being read in the background on the old one dropped.
+    /// points from its sound on are read again and a run being read in the background on the old one dropped.
     /// The strip's anchor moves with every renumbering of the beats (that one, and the sides
     /// named), so the view stays (#2318). A given-up rebuild is logged.
     fn follow_rebuild(&mut self) {
@@ -2021,8 +2021,14 @@ impl TimegrapherApp {
         let now = recording::RebuildSeen::of(live);
         // A template only dropped (the beat lost) leaves the points as they were read.
         if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
-            self.bench.results.bg.trend = None;
-            self.bench.results.trend = live.trend(self.bench.take.average_s);
+            // The points before the sound read again stand, but where the whole run was being read.
+            let from_s = match self.bench.results.bg.trend.take() {
+                Some(_) => 0.0,
+                None => live.past_since().2,
+            };
+            let trend = &mut self.bench.results.trend;
+            trend.retain(|p| p.t < from_s);
+            trend.extend(live.trend_from(from_s, self.bench.take.average_s));
         }
         if let Some(why) = now
             .given_up

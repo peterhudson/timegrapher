@@ -39,7 +39,7 @@ take's reading covers each position's measured stretch.
 | **Position change** | The watch turned to another position. |
 | **Mask** | A stretch you masked by hand on the Paper Strip. |
 | **Pause between beats** | More than 2 s with no beat. |
-| **New beat rate** | While listening on Auto, a second watch at another beat rate. Two watches at the same beat rate can't be told apart this way: press **New Session** between them. |
+| **New beat rate** | A second watch at another beat rate: while listening on Auto, and in a take you saved or opened. Two watches at the same beat rate can't be told apart this way: press **New Session** between them. |
 | **Clock step** | A step of 0.5 s or more in the clock log that no listed pause explains. |
 
 Two rules cover them all:

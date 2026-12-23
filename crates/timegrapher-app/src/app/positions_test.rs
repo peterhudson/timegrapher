@@ -365,11 +365,15 @@ impl TimegrapherApp {
     pub(super) fn guided_bph(&self) -> Option<u32> {
         let live = self.bench.recording.live.as_ref();
         live.and_then(|l| l.config().analysis.bph)
-            .or_else(|| {
-                let test = self.bench.test.guided.as_ref()?;
-                test.readings_so_far().first().map(|r| r.bph)
-            })
+            .or_else(|| self.tested_bph())
             .or_else(|| live.and_then(|l| l.bph()))
+    }
+
+    /// The beat rate the guided test's first position was read at; none
+    /// with no test, or before one is read.
+    pub(super) fn tested_bph(&self) -> Option<u32> {
+        let test = self.bench.test.guided.as_ref()?;
+        test.readings_so_far().first().map(|r| r.bph)
     }
 
     /// The take's beats as the guided test on the Bench reads them: at

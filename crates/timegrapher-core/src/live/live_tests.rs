@@ -444,6 +444,7 @@ fn one_silence_is_one_break() {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: a.sample_rate(),
             duration_s: a.duration_s(),
             bph: a.bph().unwrap(),
@@ -510,6 +511,7 @@ pub(super) fn viewer_phase_log(before_rate: f64, after_rate: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -1186,6 +1188,7 @@ fn a_short_tidy_run_after_noise_is_no_watch_live_or_saved() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -1570,6 +1573,7 @@ fn clipped_beats_are_counted_as_they_settle() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: a.duration_s(),
         bph: a.bph().unwrap(),
@@ -1786,6 +1790,7 @@ fn live_and_saved_read_one_stretch_alike() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: a.duration_s(),
         bph: a.bph().unwrap(),
@@ -1834,6 +1839,7 @@ fn a_reading_finds_its_windows_by_halving() {
     let mut log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: heard.duration_s(),
         bph: heard.bph().unwrap(),
