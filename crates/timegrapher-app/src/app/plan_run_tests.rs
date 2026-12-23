@@ -2888,39 +2888,6 @@ fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
     }
 }
 
-/// #3625: a Hold a Position lets its stand go once it is there, so after
-/// Set Up the card's stand turns the watch back to the step's position
-/// before its time goes on; one that can't stops the plan, saying why.
-#[test]
-fn a_hold_turns_back_after_set_up_or_stops_its_plan() {
-    for fails in [false, true] {
-        let mut b = bench(&format!("set-up-hold-back-{fails}"), &[an_hour_held()]);
-        b.app.start_plan_at(T0);
-        b.until(T0, "listening in CL", |a| a.running());
-        let turns = b.turns();
-        let ctx = set_up_at(&mut b, T0 + 60.0);
-        if fails {
-            let gone = || Err("the port is gone".into());
-            crate::app::stand_turn::tests::OPENER
-                .with(|o| *o.borrow_mut() = Some(std::sync::Arc::new(gone)));
-        }
-        set_up_closed_at(&mut b, &ctx, T0 + 120.0);
-        assert_eq!(b.app.running(), !fails);
-        if fails {
-            let why = reserve_cycle::couldnt_turn("the port is gone");
-            assert!(!b.app.plan_running());
-            b.until(T0 + 120.0, "said why", |a| {
-                (a.message.as_ref()).is_some_and(|(m, _)| m.contains(&why))
-            });
-        } else {
-            let after = b.turns();
-            assert_eq!(after[..turns.len()], turns[..]);
-            assert_eq!(after[turns.len()..], [turns.last().unwrap().clone()]);
-            assert!(b.app.plan_running() && !b.run().holding());
-        }
-    }
-}
-
 /// Vernon 388 on #3351: Set Up that changed the stand masks a timed Hold
 /// back to where its step began, in the take's seconds: `now` heard less
 /// the time since the step began, not where Set Up was clicked.

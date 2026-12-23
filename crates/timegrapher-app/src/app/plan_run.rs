@@ -939,7 +939,7 @@ impl TimegrapherApp {
 
     /// The plan stops on its own at `now`, `why` said once the stop is
     /// noted ([`Self::finish_stop`]).
-    pub(super) fn stop_plan_because(&mut self, now: f64, why: String) {
+    fn stop_plan_because(&mut self, now: f64, why: String) {
         if let Some(r) = self.bench.test.plan_run.as_mut() {
             r.stop_why.get_or_insert(why);
         }

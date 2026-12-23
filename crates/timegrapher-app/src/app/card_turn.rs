@@ -93,11 +93,11 @@ impl TimegrapherApp {
 
     /// Set Up closed on this bench's station while it listened, and holds
     /// its stand still (#3348). Where nothing has the stand open to turn it
-    /// back (a Quick Listen, a test in one position, a plan holding one),
-    /// the card's stand is opened for it, lent as a test's is: as the hold
-    /// is released it turns to where the card says the watch is, and the
-    /// take resumes only then (#3625). Not in a cycled run whose stand
-    /// failed: it goes on in no named position.
+    /// back (a Quick Listen or a test in one position), the card's stand is
+    /// opened for it, lent as a test's is: as the hold is released it turns
+    /// to where the card says the watch is, and the take resumes only then
+    /// (#3625). Not in a cycled run whose stand failed: it goes on in no
+    /// named position.
     pub(super) fn card_turns_back(&mut self) {
         // Nor to a position nobody knew it was in (#3449).
         let skip = !self.bench_stands().is_empty()
@@ -125,14 +125,11 @@ impl TimegrapherApp {
 
     /// The stand couldn't turn the watch back after Set Up: nothing heard
     /// from here is in the position named, so what listens stops, a test
-    /// or plan by its own rule for a stand that fails (#3625).
+    /// by its own rule for a stand that fails (#3625).
     fn not_turned_back(&mut self, why: String) {
         let said = reserve_cycle::couldnt_turn(&why);
         if self.guided_running() {
             return self.stand_failed(why);
-        }
-        if self.plan_running() {
-            return self.stop_plan_because(plan_run::plan_clock(), plan_run::stand_stopped(&said));
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),

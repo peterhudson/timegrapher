@@ -2844,10 +2844,10 @@ first; nothing heard from the click to the end of the settle after the
 resume counts; as Set Up closes, the stand is opened afresh, turns back
 to where the take is held, settles, and its test goes on, measuring the
 position held part way again in full if Set Up changed the stand's
-kept set-up (Norm 258). That holds for a Quick Listen, a plan's Hold a
-Position and a test in one position too, whose stand isn't open: it is
+kept set-up (Norm 258). That holds for a Quick Listen
+and a test in one position too, whose stand isn't open: it is
 opened to turn back to the card's position before anything counts, and
-if it can't get there, listening stops, with the test or plan, and the
+if it can't get there, listening stops, with the test, and the
 status bar says why (#3625). The caption
 says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
