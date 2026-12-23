@@ -701,8 +701,8 @@ moved or filed under a watch takes, in its `session.toml`, that watch's
 name and the calibre, lift angle and beat rate the watch has set (the
 calibre's own where the table gives them, as a new take of the watch
 starts with), and the take on show, on any station, is read again with
-them, once any sound or change not saved yet is in it, and not over
-marks painted on an opened take (#3669); what the watch leaves unset stays as recorded, and a take kept as its analysis
+them. Sound, marks and positions not saved yet stay, and the station takes
+the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset stays as recorded, and a take kept as its analysis
 alone keeps what it was measured with. Keep
 Analysis Only… asks
 first, saying the take's size and its sound's and what is lost: the take

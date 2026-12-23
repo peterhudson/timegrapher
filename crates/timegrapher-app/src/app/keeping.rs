@@ -56,9 +56,6 @@ pub(super) struct Keeping {
     pub(super) close_after_save: bool,
     /// What was asked while a take's save into its folder was written.
     pub(super) after_save: Vec<take_io::AfterSave>,
-    /// The session (its `take_no`) whose take was moved while it held
-    /// sound or changes not saved: its Save Again files the take under its new watch.
-    pub(super) refile: Option<u64>,
     /// Kept as its analysis alone: the 2 s profiles in its sound's place.
     pub(super) no_sound: Option<Vec<analysis_take::StretchProfiles>>,
     /// Where this session's analysis was last kept without its sound, and
@@ -94,7 +91,6 @@ impl Default for Keeping {
             stream_wait: None,
             close_after_save: false,
             after_save: Vec::new(),
-            refile: None,
             no_sound: None,
             analysis_kept_to: None,
         }

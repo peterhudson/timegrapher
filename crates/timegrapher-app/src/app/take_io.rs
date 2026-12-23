@@ -766,9 +766,6 @@ impl TimegrapherApp {
                 if let Some(s) = &mut self.bench.keeping.saving {
                     s.rescan = streamed == Streamed::No;
                 }
-                if self.bench.keeping.refile == Some(self.bench.recording.take_no) {
-                    self.behind_save(Self::refile);
-                }
             }
             None => match self.watch_takes_dir() {
                 Some(takes) => self.save_into_watch(&takes, streamed),
