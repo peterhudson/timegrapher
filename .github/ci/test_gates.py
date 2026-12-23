@@ -307,12 +307,21 @@ class Plan(unittest.TestCase):
     def test_a_ready_one_merges_only_when_everything_holds(self):
         good = (pr(False, ["slot"]), "success", True, [], [], "clean", "on")
         self.assertEqual(gates.plan(*good)[0], "merge")
-        for i, bad in ((1, "failure"), (2, False), (4, ["a.rs"]), (5, "blocked"), (6, "ready")):
+        for i, bad in ((1, "failure"), (2, False), (5, "blocked"), (6, "ready")):
             args = list(good)
             args[i] = bad
             self.assertIsNone(gates.plan(*args)[0], (i, bad))
         self.assertIsNone(gates.plan(pr(False, []), *good[1:])[0])
         self.assertIsNone(gates.plan(pr(False, ["slot"], fork=True), *good[1:])[0])
+
+    def test_main_goes_in_only_where_nothing_else_stops_the_merge(self):
+        behind = (pr(False, ["slot"]), "success", True, [], ["a.rs"], "unknown", "on")
+        self.assertEqual(gates.plan(*behind), ("update", "merging main in: a.rs"))
+        for i, bad in ((0, pr(False, [])), (0, pr(False, ["slot"], fork=True)), (1, "pending"), (2, False),
+                       (6, "ready"), (6, "off")):
+            args = list(behind)
+            args[i] = bad
+            self.assertIsNone(gates.plan(*args)[0], (i, bad))
 
     def test_merge_log(self):
         self.assertEqual(gates.merge_log("agents#65", "o"), ("o/agents", 65))
@@ -353,6 +362,115 @@ class RepositoryOfAnOrganization(unittest.TestCase):
     def test_the_organization_and_others_do_not(self):
         for login in ("some-org", "someone"):
             self.assertEqual(self.status(login), ["pending"], login)
+
+
+class MergeMainIn(unittest.TestCase):
+    """evaluate() on a ready pull request, all green, whose file main changed."""
+
+    MAIN, NEW = "a" * 40, "b" * 40
+
+    def run_at(self, head, comments, made=None, code=None, behind=1):
+        """What evaluate() posted: (path's last part, body) pairs."""
+        test, calls = self, []
+        live = dict(pr(labels=["slot"]), state="open", number=7, node_id="n")
+        live["head"] = dict(live["head"], sha=head, ref="topic")
+
+        class Api:
+            def get(self, path):
+                if path.endswith("/branches/main"):
+                    return {"commit": {"sha": test.MAIN}}
+                if path.endswith(f"/compare/{test.MAIN}...{head}"):
+                    return {"behind_by": behind, "merge_base_commit": {"sha": "c" * 40}}
+                if "/compare/" in path:
+                    return {"files": [{"filename": "README.md"}]}
+                return [] if "/statuses" in path else dict(live, mergeable=True, mergeable_state="clean")
+
+            def pages(self, path, **_):
+                if path.endswith("/files"):
+                    return [{"filename": "README.md"}]
+                if path.endswith("/check-runs"):
+                    return [{"name": "quick", "status": "completed", "conclusion": "success"}]
+                return comments
+
+            def call(self, method, path, body=None):
+                calls.append((path.rsplit("/", 1)[1], body))
+                if path.endswith("/merges"):
+                    if code:
+                        raise gates.urllib.error.HTTPError(path, code, "", {}, None)
+                    return made
+                return {}
+
+        gates.evaluate(Api(), "o/r", 7, ["quick"], "on", None, [])
+        return calls
+
+    def merged(self, *parents):
+        return {"sha": self.NEW, "parents": [{"sha": p} for p in parents]}
+
+    CLEAR = [comment("**Code review at 543c8b6: CLEAR** (Vernon 1)", "2026-12-22T00:00:00Z"),
+             comment("**Math review at 543c8b6: CLEAR** (Norm 1)", "2026-12-22T00:01:00Z")]
+
+    def test_it_merges_main_and_its_comment_carries_every_clear(self):
+        calls = self.run_at(HEAD, self.CLEAR, self.merged(HEAD, self.MAIN))
+        self.assertEqual([b for p, b in calls if p == "merges"],
+                         [{"base": "topic", "head": self.MAIN, "commit_message": "Merge main into #7"}])
+        self.assertNotIn("merge", [p for p, _ in calls])
+        said = [b["body"] for p, b in calls if p == "comments"]
+        self.assertEqual(len(said), 1)
+        for login, want in ((gates.GATES_ACCOUNT, {"code": "CLEAR", "norm": "CLEAR"}), ("someone", {}),
+                            ("peterhudson", {})):
+            v = gates.trusted_verdicts(self.CLEAR + [comment(said[0], "2026-12-22T01:00:00Z", login)], "peterhudson")
+            at, posted = gates.gates_at_head(v, self.NEW)
+            self.assertEqual((at, posted), (want, {"code", "norm"}), login)
+
+    def test_the_pull_request_merges_at_the_new_head_once_it_is_green(self):
+        calls = self.run_at(HEAD, self.CLEAR, self.merged(HEAD, self.MAIN))
+        said = [b["body"] for p, b in calls if p == "comments"]
+        comments = self.CLEAR + [comment(said[0], "2026-12-22T01:00:00Z", gates.GATES_ACCOUNT)]
+        after = self.run_at(self.NEW, comments, behind=0)
+        self.assertIn(("merge", {"sha": self.NEW, "merge_method": "merge"}), after)
+        self.assertNotIn("merges", [p for p, _ in after])
+
+    def test_a_conflict_or_a_new_push_carries_nothing(self):
+        for made, code, words in ((None, 409, "conflict: merge main by hand"), (None, 403, "refused (403)"),
+                                  (None, None, "a push landed"), (self.merged("d" * 40, self.MAIN), None, "a push landed")):
+            calls = self.run_at(HEAD, self.CLEAR, made, code)
+            self.assertEqual([p for p, _ in calls], ["merges", HEAD], words)  # one status, after the try
+            self.assertIn(words, calls[-1][1]["description"])
+
+    def test_a_later_verdict_at_the_head_merged_from_counts_at_the_new_head(self):
+        merge = comment(f"Gates: merged main in at {self.NEW}, from {HEAD}.", "2026-12-22T01:00:00Z", gates.GATES_ACCOUNT)
+        again = comment(f"Gates: merged main in at {'e' * 40}, from {self.NEW}.", "2026-12-22T01:30:00Z", gates.GATES_ACCOUNT)
+        OLD, NEW = HEAD[:7], self.NEW[:7]
+        for rows, want in (
+            ([(OLD, "HOLD")], "HOLD"),
+            ([(OLD, "HOLD"), (OLD, "CLEAR")], "CLEAR"),
+            ([(OLD, "HOLD"), (NEW, "CLEAR")], "CLEAR"),
+            ([(NEW, "CLEAR"), (OLD, "HOLD")], "HOLD"),
+            ([(NEW, "HOLD"), (OLD, "CLEAR")], "HOLD"),
+            ([(NEW, "CLEAR"), (OLD, "HOLD"), (OLD, "CLEAR")], "CLEAR"),
+        ):
+            later = [comment(f"**Math review at {sha}: {word}** (Norm 1)", f"2026-12-22T02:0{i}:00Z")
+                     for i, (sha, word) in enumerate(rows)]
+            v = gates.trusted_verdicts(self.CLEAR + [merge] + later, "peterhudson")
+            self.assertEqual(gates.gates_at_head(v, self.NEW)[0], {"code": "CLEAR", "norm": want}, rows)
+        # Through two merges, and for code review.
+        late = comment(f"**Code review at {OLD}: HOLD** (Vernon 1)", "2026-12-22T02:00:00Z")
+        v = gates.trusted_verdicts(self.CLEAR + [merge, again, late], "peterhudson")
+        self.assertEqual(gates.gates_at_head(v, "e" * 40)[0], {"code": "HOLD", "norm": "CLEAR"})
+
+    def test_only_what_was_clear_is_carried(self):
+        v = gates.trusted_verdicts(self.CLEAR + [
+            comment("**Math review at 543c8b6: HOLD** (Norm 1)", "2026-12-22T00:02:00Z"),
+            comment(f"Gates: merged main in at {self.NEW}, from {HEAD}.", "2026-12-22T01:00:00Z", gates.GATES_ACCOUNT),
+        ], "peterhudson")
+        self.assertEqual(gates.gates_at_head(v, self.NEW)[0], {"code": "CLEAR"})
+        # A fix on top names the merge, and its carry goes back through it.
+        v += gates.trusted_verdicts([comment(
+            "**Code review at ddddddd: CLEAR** (Vernon 1), as a CI-fix delta from bbbbbbb", "2026-12-22T02:00:00Z",
+        )], "peterhudson")
+        self.assertEqual(gates.gates_at_head(v, "d" * 40)[0], {"code": "CLEAR"})
+        v[1]["verdict"] = v[2]["verdict"] = "CLEAR"
+        self.assertEqual(gates.gates_at_head(v, "d" * 40)[0], {"code": "CLEAR", "norm": "CLEAR"})
 
 
 class AppJwt(unittest.TestCase):

@@ -403,6 +403,36 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
     assert!(slipped < held, "{slipped} s of {held} s");
 }
 
+/// A step held in one position for a time reads the servos back at the end
+/// of each Each Position too (#3525): after a slip it leaves out the time
+/// since the last good read and turns back, and the second in a row stops
+/// the plan (Hugh 211).
+#[test]
+fn a_step_held_for_a_time_notices_a_slip() {
+    let hold = || Plan {
+        name: "Hold".into(),
+        steps: vec![Step::hold("DD", Some(5.0 * H))],
+    };
+    let slip = |then: &[Fault]| [&[Fault::None("ends CB"), Fault::Slip("ends CB")], then].concat();
+    let mut b = run("held", hold(), &slip(&[]), 60);
+    assert_eq!(b.turns(), vec![turn(Position::DialDown); 2], "turned back");
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+    assert_eq!(message(&b), format!("{DD_MOVED}. The run goes on."));
+    let kept: Vec<bool> = (b.app.reserve_visits().unwrap().iter())
+        .map(|v| v.counts())
+        .collect();
+    assert_eq!(kept, [true, false, true]);
+    // Its time is still up by the clock, its take kept.
+    b.until(T0 + 5.0 * H, "the step ended", |a| {
+        let r = a.bench.test.plan_run.as_ref().unwrap();
+        r.run.steps[0].take.is_some()
+    });
+
+    let mut b = run("held-twice", hold(), &slip(&[Fault::Slip("turn CB")]), 60);
+    stopped(&mut b);
+    assert_eq!(row_lines(&b), [DD_MOVED]);
+}
+
 /// Distributions reads the run again once a visit is left out, before
 /// the next one begins: until then it would show the slipped visit's
 /// readings (Vernon 415 on #3523).
@@ -417,6 +447,34 @@ fn a_visit_left_out_is_read_again_for_distributions() {
     let visits = &mut results.unwrap().cycle.as_mut().unwrap().visits;
     visits[0].left_out = Some(LeftOut::Moved);
     assert!(b.app.dist_key() != held, "the visit was left out");
+}
+
+/// Held at one position while Set Up changes its stand, the visit starts
+/// again, so the plan reads none of what it read in it before (Norm 263
+/// on #3600): until the stand's next read in place there is nothing to
+/// read.
+#[test]
+fn a_visit_set_up_changed_leaves_no_reads_from_before() {
+    let one = Plan {
+        name: "One".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["DD".into()]),
+            HOURS,
+        )],
+    };
+    let mut b = run("set-up-reads", one, &[], 55);
+    let figures = |b: &mut Bench| -> Vec<bool> {
+        let reads = b.app.plan_reads(T0 + 55.0);
+        reads.iter().map(|r| r.amplitude_deg.is_some()).collect()
+    };
+    assert_eq!(figures(&mut b), [true, true]);
+    let ctx = set_up_at(&mut b, T0 + 55.0);
+    crate::app::set_up_hold::tests::set_up_kept(&b.app);
+    set_up_closed_at(&mut b, &ctx, T0 + 60.0);
+    assert!(figures(&mut b).is_empty(), "read from sound left out");
+    hear(&mut b, 62);
+    let again = figures(&mut b);
+    assert_eq!(again.last(), Some(&true), "read in place again: {again:?}");
 }
 
 /// Stopped while the stand, back from Set Up, still asks whether it
@@ -442,4 +500,22 @@ fn an_end_read_never_answered_leaves_the_visit_out() {
         row_lines(&b),
         ["Left out a Dial Up visit: the stand couldn't be read"]
     );
+}
+
+/// A step's Until reads one position only as far as the stand was last
+/// read in place: a stretch run but not yet read back isn't in its reads
+/// (Vernon 415 on #3523).
+#[test]
+fn a_stretch_not_yet_read_back_is_not_in_the_reads() {
+    let one = Plan {
+        name: "One".into(),
+        steps: vec![Step::cycle(
+            RunDownPositions::Chosen(vec!["DD".into()]),
+            plan::Until::Continue,
+        )],
+    };
+    let mut b = run("not-read-back", one, &[], 55);
+    assert_eq!(b.app.plan_reads(T0 + 55.0).len(), 2);
+    b.app.bench.test.reserve.as_mut().unwrap().now_s += 20.0;
+    assert_eq!(b.app.plan_reads(T0 + 75.0).len(), 2, "a third, unread");
 }

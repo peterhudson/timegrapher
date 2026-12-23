@@ -3,10 +3,10 @@
 # second station's microphone and its watch.
 output = "settings-stations.png"
 
-# 1 the pages, 2 the name, 3 the headphones button, 4 the colours,
+# 1 the pages, 2 the name, 3 the colours, 4 the headphones button,
 # 5 Microphone, 6 Level, 7 Input Level, 8 Reduce USB Whine, 9 the beat,
 # 10 Clock, 11 Remove Station, 12 Add Station and Find Stands.
-marks = [[1, 694, 141], [2, 278, 205], [3, 456, 205], [4, 568, 194],
+marks = [[1, 694, 141], [2, 278, 205], [3, 440, 218], [4, 621, 194],
          [5, 220, 273], [6, 174, 359], [7, 214, 463], [8, 273, 502], [9, 140, 566],
          [10, 290, 731], [11, 502, 786], [12, 1455, 286]]
 

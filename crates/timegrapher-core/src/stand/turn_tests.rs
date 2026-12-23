@@ -7,8 +7,10 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::*;
+use crate::stand::controller::tests::OnItsWay;
 use crate::stand::feetech::sim::{Fault, SimBus, SimServo};
 use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
@@ -82,6 +84,9 @@ impl ByteStream for Watched {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
     }
 }
 
@@ -466,6 +471,9 @@ impl ByteStream for StopOnTurn {
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
 }
 
 /// Stop while the stand turns the watch (#3030, "What never happens"):
@@ -580,6 +588,11 @@ fn only_a_stand_set_up_can_turn_the_watch() {
     assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
     kept.rotation.limits_deg = Some([-50.0, 300.0]);
     kept.tilt.limits_deg = Some([-95.0, 95.0]);
+    store.set(kept.clone());
+    // The seam still inside the limits, as a Match stopped part way leaves
+    // it: a turn to 180° would be refused (#3571).
+    assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
+    kept.rotation.zero = Some(626);
     store.set(kept);
     let (_, tilt, rotation) = set_up(&store, &id).unwrap();
     assert_eq!((tilt, rotation), (TILT, ROTATION));
@@ -1024,6 +1037,9 @@ impl ByteStream for NudgeTilt {
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
 }
 
 /// Norm 200 on #3182, check 3: the tilt levelled and rested, then pushed
@@ -1119,6 +1135,9 @@ impl ByteStream for SlipRotation {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
     }
 }
 
@@ -1558,4 +1577,49 @@ fn a_run_never_carries_on_past_an_unread_servo_or_a_limit() {
         w.bus.bus().queue_fault(Fault::Drop);
     }
     assert!(!t.carries_on() && !t.confirmed());
+}
+
+/// Norm 262's ruling on #3142, test 8: a turn that stalls, its servo still
+/// saying it moves, is a turn that missed. Its words say where it stopped
+/// (Hugh 211), the torque goes off on both servos and the stand's position
+/// is not known; a run carries on after one, and stops at the second in a
+/// row.
+#[test]
+fn a_run_carries_on_after_one_stalled_turn() {
+    let stuck: [(u8, Position, Position, &str); 2] = [
+        (
+            TILT,
+            Position::H9,
+            Position::CH,
+            "the stand's tilt servo stopped at 0°, short of −90°: something may be in its way. The stand stopped with its torque off",
+        ),
+        (
+            ROTATION,
+            Position::H9,
+            Position::H6,
+            "the stand's rotation servo stopped at +90°, short of +180°: something may be in \
+             its way. The stand stopped with its torque off",
+        ),
+    ];
+    for (k, (id, from, to, said)) in stuck.into_iter().enumerate() {
+        let (mut t, w, _) = opened(9055 + k);
+        t.confirm();
+        t.turn(from).unwrap();
+        let at = w.bus.bus().position(id).unwrap();
+        let stuck = OnItsWay {
+            inner: w.bus.clone(),
+            id,
+            way: Box::new(move |_| (at, true)),
+            sent: None,
+        };
+        t.bench = Bench::bare(Controller::new(Box::new(stuck)));
+        for carries_on in [true, false] {
+            assert_eq!(t.turn(to).unwrap_err(), said);
+            for id in [TILT, ROTATION] {
+                assert_eq!(w.bus.bus().torque_on(id), Some(false));
+            }
+            assert!(t.at.is_none() && !t.confirmed());
+            assert_eq!(t.carries_on(), carries_on);
+        }
+    }
 }

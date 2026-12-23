@@ -25,7 +25,7 @@ class FakeApi:
         self.head_tree = over.get("head_tree", TREE)
         self.runs = over.get("runs", [
             {"id": i, "name": n, "status": "completed", "conclusion": "success"}
-            for i, n in enumerate(REQUIRED_JOBS)])
+            for i, n in enumerate(REQUIRED_JOBS + MACOS_HALVES)])
 
     def get(self, path):
         if path == f"/commits/{MAIN}/pulls":
@@ -65,7 +65,8 @@ class Rule(unittest.TestCase):
         self.assertIsNone(ask(FakeApi(head_tree="u" * 40)))
 
     def test_every_required_check_must_have_passed_at_the_head(self):
-        for missing in REQUIRED_JOBS:
+        # macOS's halves too: test (macos-latest) also passes without them.
+        for missing in REQUIRED_JOBS + MACOS_HALVES:
             runs = [r for r in FakeApi().runs if r["name"] != missing]
             self.assertIsNone(ask(FakeApi(runs=runs)), missing)
         for conclusion in ("skipped", "failure", "cancelled", None):
@@ -171,6 +172,39 @@ def run_main(env, get):
             return handle.read()
 
 
+class PullRequest(unittest.TestCase):
+    """Gates merged main into a head that had passed in full."""
+
+    NEW = "n" * 40
+
+    def ask(self, runs=None, env=None, **over):
+        commit = {"parents": [{"sha": HEAD}, {"sha": MAIN}],
+                  "author": {"login": tested_at.GATES_ACCOUNT}, "committer": {"login": "web-flow"},
+                  "commit": {"verification": {"verified": True}}, **over}
+        base = {"EVENT": "pull_request", "FULL": "true", "HEAD": self.NEW, "SHA": "s" * 40, "REPO": "x/y", "GH_TOKEN": ""}
+
+        def get(api, path):
+            return commit if path == f"/commits/{self.NEW}" else FakeApi(**({"runs": runs} if runs else {})).get(path)
+        return run_main({**base, **(env or {})}, get)
+
+    def test_the_head_befores_macos_tests_stand(self):
+        self.assertEqual(self.ask(), f"macos_tested_at={HEAD}\n")
+
+    def test_anything_else_runs_them(self):
+        none = "macos_tested_at=\n"
+        self.assertEqual(self.ask(env={"FULL": "false"}), none)  # a draft
+        self.assertEqual(self.ask(parents=[{"sha": HEAD}]), none)
+        self.assertEqual(self.ask(author={"login": "peterhudson"}), none)
+        self.assertEqual(self.ask(author=None), none)
+        self.assertEqual(self.ask(committer={"login": tested_at.GATES_ACCOUNT}), none)
+        self.assertEqual(self.ask(commit={"verification": {"verified": False}}), none)
+        # After a second merge, the halves skipped at the head before.
+        for run in range(len(REQUIRED_JOBS + MACOS_HALVES)):
+            runs = FakeApi().runs
+            runs[run] = dict(runs[run], conclusion="skipped")
+            self.assertEqual(self.ask(runs), none, runs[run]["name"])
+
+
 class OnlyOnAPush(unittest.TestCase):
     def run_main(self, env):
         # An API that would name the head: only the event can say no.
@@ -202,7 +236,10 @@ class Wiring(unittest.TestCase):
     def test_the_mode_job_gives_the_script_its_inputs_and_files(self):
         mode = self.jobs()["mode"]
         for line in ("            .github/ci/tested_at.py\n",
+                     "            .github/ci/gates.py\n",
                      "            .github/scripts/release_ci_gate.py\n",
+                     "          HEAD: ${{ github.event.pull_request.head.sha }}\n",
+                     "          FULL: ${{ steps.mode.outputs.full }}\n",
                      "        run: python3 .github/ci/tested_at.py\n",
                      "          EVENT: ${{ github.event_name }}\n",
                      "          SHA: ${{ github.sha }}\n",

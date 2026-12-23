@@ -796,6 +796,8 @@ impl TimegrapherApp {
             .is_some_and(|c| c.here().is_none());
         if lost {
             CARD_LOST
+        } else if self.plan_running() {
+            super::listen_card::PLAN_SETS_POSITION
         } else {
             CARD_CYCLING
         }

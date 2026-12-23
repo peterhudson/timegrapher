@@ -1,8 +1,10 @@
-"""Whether a push to main can skip macOS's test jobs: the `mode` job of ci.yml
-asks this on each push to main, and they skip when the answer is a commit.
-The answer is the merged pull request's head when it was tested in full
-(below), or else main's commit where both of macOS's test halves last ran,
-when they started under MACOS_HOURS ago and passed. GitHub gives this account
+"""Whether a run can skip macOS's test jobs: the `mode` job of ci.yml asks
+this on each push to main and each full run of a pull request, and they skip
+when the answer is a commit.
+
+On a push to main the answer is the merged pull request's head when it was
+tested in full (below), or else main's commit where both of macOS's test
+halves last ran, when they started under MACOS_HOURS ago and passed. GitHub gives this account
 five Macs at once, and every pull request runs its own macOS tests before it
 merges. A half that failed or was cancelled on main is run again at the next
 push.
@@ -13,14 +15,25 @@ A push to main from merging a pull request was tested in full when:
     every base the pull request's runs merged the head with was already in
     the head, and what they tested is the head's own tree;
   - this commit's tree is the head's tree; and
-  - every one of the eight required checks (release_ci_gate.REQUIRED_JOBS)
-    has a completed run with conclusion success on the head, as its newest
-    run of that name. "skipped" is not success.
+  - the head passed in full: every one of the eight required checks
+    (release_ci_gate.REQUIRED_JOBS) and both of macOS's test halves has a
+    completed run with conclusion success on it, as its newest run of that
+    name. "skipped" is not success.
+
+On a pull request the answer is the head before, when the head is a merge of
+main that Gates made (gates.py) and the head before passed in full. Git merged
+the two without a conflict, and every other job runs again on the result.
+From 1 to 23 Dec, 199 full runs followed such merges made by hand: four
+failed on macOS alone, and none of those was fixed by fitting the pull
+request to what main had brought.
+A second merge on top runs macOS's tests again, as their halves skipped at
+the head before.
 
 Prints `macos_tested_at=<sha>`, or `macos_tested_at=` when neither pass
-stands or the API can't be read: then everything runs. Off a push
-(a pull request, a run started by hand) it always prints an empty answer, so
-a run by hand on main tests everything. Inputs: EVENT, SHA, REPO, GH_TOKEN.
+stands or the API can't be read: then everything runs. A draft's run and a
+run started by hand always get an empty answer, so a run by hand on main
+tests everything. Inputs: EVENT, SHA, HEAD and FULL (a pull request's), REPO,
+GH_TOKEN.
 Offline tests: test_tested_at.py.
 """
 
@@ -32,6 +45,7 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+from gates import GATES_ACCOUNT  # noqa: E402
 from release_ci_gate import MACOS_HALVES, REQUIRED_JOBS  # noqa: E402
 
 # How long a pass of macOS's test halves on main stands for later pushes.
@@ -65,6 +79,40 @@ def check_runs(api, sha):
     raise ValueError("more than 1,000 check runs")
 
 
+def passed_in_full(api, head, log=print):
+    """Whether every required check, and both macOS halves, passed at head."""
+    names = REQUIRED_JOBS + MACOS_HALVES
+    newest = {}
+    for run in check_runs(api, head):
+        name = run.get("name")
+        if name in names and (name not in newest or run["id"] > newest[name]["id"]):
+            newest[name] = run
+    for name in names:
+        run = newest.get(name)
+        if not run or run.get("status") != "completed" or run.get("conclusion") != "success":
+            got = run and f"{run.get('status')}/{run.get('conclusion')}"
+            log(f"{name} at {head}: {got}")
+            return False
+    log(f"all {len(REQUIRED_JOBS)} required checks passed at {head}, macOS's tests among them")
+    return True
+
+
+def tested_before_main(api, head, log=print):
+    """The head before, when `head` is Gates's merge of main into it and it
+    passed in full; else None, with the reason logged. GitHub signs a commit
+    it makes for an app and names the app as its author, so no push can pass
+    for one."""
+    commit = api.get(f"/commits/{head}")
+    if not (len(commit["parents"]) == 2
+            and (commit.get("author") or {}).get("login") == GATES_ACCOUNT
+            and (commit.get("committer") or {}).get("login") == "web-flow"
+            and commit["commit"]["verification"]["verified"]):
+        log(f"{head} is not a merge of main that Gates made")
+        return None
+    before = commit["parents"][0]["sha"]
+    return before if passed_in_full(api, before, log) else None
+
+
 def tested_at(api, sha, log=print):
     """The head of the merged pull request whose full run tested sha's tree,
     or None, with the reason logged."""
@@ -90,19 +138,7 @@ def tested_at(api, sha, log=print):
     if tree != head_tree:
         log(f"tree {tree} is not the head's {head_tree}")
         return None
-    newest = {}
-    for run in check_runs(api, head):
-        name = run.get("name")
-        if name in REQUIRED_JOBS and (name not in newest or run["id"] > newest[name]["id"]):
-            newest[name] = run
-    for name in REQUIRED_JOBS:
-        run = newest.get(name)
-        if not run or run.get("status") != "completed" or run.get("conclusion") != "success":
-            got = run and f"{run.get('status')}/{run.get('conclusion')}"
-            log(f"{name} at the head: {got}")
-            return None
-    log(f"all {len(REQUIRED_JOBS)} required checks passed at the head, whose tree this is")
-    return head
+    return head if passed_in_full(api, head, log) else None
 
 
 def macos_passed_at(api, now, log=print):
@@ -138,14 +174,17 @@ def macos_passed_at(api, now, log=print):
 
 def main():
     answer = None
-    if os.environ.get("EVENT") == "push":
-        try:
+    event = os.environ.get("EVENT")
+    try:
+        if event == "push":
             api = Api(os.environ["REPO"], os.environ["GH_TOKEN"])
             answer = (tested_at(api, os.environ["SHA"])
                       or macos_passed_at(api, datetime.datetime.now(datetime.timezone.utc)))
-        except Exception as error:  # a question about history never fails CI
-            print(f"Could not tell ({error!r}); everything runs.")
-            answer = None
+        elif event == "pull_request" and os.environ.get("FULL") == "true":
+            api = Api(os.environ["REPO"], os.environ["GH_TOKEN"])
+            answer = tested_before_main(api, os.environ["HEAD"])
+    except Exception as error:  # a question about history never fails CI
+        print(f"Could not tell ({error!r}); everything runs.")
     line = f"macos_tested_at={answer or ''}"
     print(line)
     out = os.environ.get("GITHUB_OUTPUT")

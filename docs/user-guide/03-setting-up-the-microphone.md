@@ -105,8 +105,8 @@ is room, so you can set up any station whichever tab is on show.
 | --- | --- | --- | --- |
 | 1 | The pages | General, Stations, Calibres and Test Plans ([chapter 24](24-settings-and-calibres.md)). | To move between the settings pages. |
 | 2 | The name | The station's name, shown on its tab. Click it, or the pencil after it, to type another. Empty, the station is called by its number. | To tell your benches apart, such as by the stand on each. |
-| 3 | The headphones button | Plays this station's microphone in the headphones ([Hearing the Watch](#hearing-the-watch)). | To hear which watch a microphone is on. |
-| 4 | The colours | The station's colour, on its card and its tab. | Put tape of the same colour on the stand. |
+| 3 | The colours | The station's colour, on its card and its tab. | Put tape of the same colour on the stand. |
+| 4 | The headphones button | Plays this station's microphone in the headphones ([Hearing the Watch](#hearing-the-watch)). | To hear which watch a microphone is on. |
 | 5 | **Microphone** | Picks the station's input. A microphone another station has is greyed: one microphone serves one station. At the foot of the menu, **Show Every Input** lists every device the system offers, with its id, and **Rescan** looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in; Show Every Input when yours is missing. |
 | 6 | **Level** | This microphone's peak, with its figure at the right. | To see the level while a watch ticks ([Setting the Level](#setting-the-level)). |
 | 7 | **Input Level** | The microphone's gain, where the app can set it. | To bring the peaks into the shaded band. |
@@ -137,7 +137,8 @@ is room, so you can set up any station whichever tab is on show.
   reduced." and shows the beat without it, or "No whine found on this
   input." On headphones you hear the reduction once
   **Listen** finds the whine; the readings use it from the next
-  **Listen**, and the take is saved with it. Turn it on when the Tick
+  **Listen**, and the take is saved with it. If you change it while the
+  station listens, its card says how the take is read. Turn it on when the Tick
   Tock Profile shows a bumpy floor before the unlock, or you hear a
   whine.
 - **Automatic Gain** appears under Input Level for an input whose

@@ -78,10 +78,10 @@ pub fn wind_state_words(wind_h: Option<f64>) -> String {
     wind_h.map_or_else(|| WIND_NOT_GIVEN.to_string(), wind_words)
 }
 
-/// [`wind_state_words`] as a heading: "Full wind", "24 h after winding",
-/// "Wind not given".
-pub fn wind_state_title(wind_h: Option<f64>) -> String {
-    capitalised(&wind_state_words(wind_h))
+/// [`wind_state_words`], or for a state read over a cycled run what it
+/// says of that `run` ([`run_words`]).
+pub fn state_words(wind_h: Option<f64>, run: Option<&str>) -> String {
+    run.map_or_else(|| wind_state_words(wind_h), String::from)
 }
 
 /// The words for a state of wind that was not given.
@@ -174,6 +174,31 @@ pub fn wind_words(wind_h: f64) -> String {
     WindHours::given(0.0, wind_h).words()
 }
 
+/// What a reading over all a cycled run's visits to a position says in
+/// place of a state of wind, the run `run_s` long and begun `from_wind_h`
+/// hours after winding: "over a 24 h run from full wind", "over a 24 h run
+/// from 295.7 h after winding", "over a 24 h run" where that was not given
+/// (Norm 263 on #3440). Hours to a tenth; under an hour, whole minutes.
+pub fn run_words(run_s: f64, from_wind_h: Option<f64>) -> String {
+    let minutes = (run_s / 60.0).round();
+    let long = if minutes >= 60.0 {
+        format!("{} h", crate::figure_text::plain_text(run_s / 3600.0))
+    } else if run_s >= 60.0 {
+        format!("{minutes:.0} min")
+    } else {
+        format!("{run_s:.0} s")
+    };
+    // "an 8 h run", "an 11.5 h run", "an 18 h run".
+    let whole = long.split(['.', ' ']).next().unwrap_or_default();
+    let a = if whole.starts_with('8') || whole == "11" || whole == "18" {
+        "an"
+    } else {
+        "a"
+    };
+    let from = from_wind_h.map_or_else(String::new, |h| format!(" from {}", wind_words(h)));
+    format!("over {a} {long} run{from}")
+}
+
 /// [`wind_words`] with the hours to `digits` decimals: see [`WindHours`].
 fn wind_words_to(wind_h: f64, digits: usize) -> String {
     if wind_h <= 0.0 {
@@ -260,6 +285,33 @@ fn given_digits(x: f64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cycled run's words name its length and the wind it began at, never
+    /// a state of wind it isn't (Norm 263 on #3440).
+    #[test]
+    fn a_run_is_said_by_its_length_and_where_it_began() {
+        let h = 3600.0;
+        let said = [
+            (24.0 * h + 40.0, Some(0.0), "over a 24 h run from full wind"),
+            (
+                24.0 * h,
+                Some(295.7),
+                "over a 24 h run from 295.7 h after winding",
+            ),
+            (24.0 * h, None, "over a 24 h run"),
+            (8.0 * h, None, "over an 8 h run"),
+            (11.5 * h, None, "over an 11.5 h run"),
+            (18.0 * h, None, "over an 18 h run"),
+            (81.0 * h, None, "over an 81 h run"),
+            (1.8 * h, None, "over a 1.8 h run"),
+            (3599.0, None, "over a 1 h run"),
+            (3500.0, None, "over a 58 min run"),
+            (42.0, None, "over a 42 s run"),
+        ];
+        for (run_s, from, words) in said {
+            assert_eq!(run_words(run_s, from), words);
+        }
+    }
 
     /// Hours are written at the precision of their source (Norm on
     /// #1713): a given whole hour stays whole, measured hours keep their

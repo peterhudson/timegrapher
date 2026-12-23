@@ -292,6 +292,7 @@ impl TimegrapherApp {
     /// The test itself, once its session is listening: in the position the
     /// card has now, which it then holds.
     pub(super) fn begin_reserve(&mut self) {
+        self.test_places();
         // A Power Reserve Test begins at full wind.
         self.started_from_full_wind(true);
         let wind_h = self.take_wind_h();
@@ -335,24 +336,15 @@ impl TimegrapherApp {
         self.reveal_pane(Pane::PowerReserve);
     }
 
-    /// Keep listening while the window isn't drawing: save and read the
-    /// sound that has come in, follow a Power Reserve Test to its end,
-    /// and stop a take with no beat heard (Stop With No Beat). A test
-    /// plan is followed too, listening or waiting for a step's time, so
-    /// each step starts and ends when due (#3424). Called from
-    /// [`crate::pump`]'s thread.
+    /// The bench's work whether it is drawn or not, behind another tab or
+    /// with the window minimised (#3512): save and read the sound that has
+    /// come in, see its saves end, move its test and its test plan on, and
+    /// stop a take with no beat heard (Stop With No Beat). No part of it
+    /// may wait for a frame. Called from [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
-        let plan = self.plan_goes_on();
-        if self.bench.recording.capture.is_none() && !plan {
-            return 0;
-        }
-        // With no input too: a step's save is seen to end there, which the
-        // plan waits for (#3481).
         let taken = self.poll_for(super::PUMP_BUDGET);
-        if plan {
-            self.guided_follow();
-            self.bench_frame(false);
-        }
+        self.guided_follow();
+        self.bench_frame(false);
         self.reserve_follow();
         self.no_beat_follow();
         taken
