@@ -698,7 +698,7 @@ hour, and those with none as one state of their own), following Witschi:
 
 | Value | Meaning |
 | --- | --- |
-| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each over its own settled stretch, not from the time gained over the time heard (`long`'s rate over the run gives that) |
+| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is made from its readings' rates, each over its own settled stretch (from 35 min heard, the time gained in it), not from the time gained over the whole take (`long`'s rate over the run gives that) |
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |

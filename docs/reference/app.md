@@ -871,7 +871,8 @@ named by count", with the number of breaks in the hover). A masked
 stretch in the averaging time reads "6.8 s masked". Once stopped, each figure's hover also gives the whole take in the
 position the watch is in, settling left out, as `timegrapher session`
 reads it (core `session::measure_masked`, the time in other positions
-masked): the rate fitted over every beat, the amplitude and beat error
+masked): the rate fitted over every beat (from 35 min heard, the time
+the watch gained over the time heard), the amplitude and beat error
 the median of the 2 s windows, each with its ±, and the 5th to 95th
 percentile of the 10 s rates and of the 2 s amplitudes. Where the beat
 error's sign differs either side of a cut (a break, a jump, a move or
