@@ -14,8 +14,9 @@
 //! Clear's Resume does for one row: each thread opens it afresh through
 //! core's one opener, and turns it back to where the take is held (asking
 //! first whether it matches its drawing where core lost track); then the
-//! watch settles and the test goes on. With no test's stand open, the
-//! Current Position card's turn takes it back. Where Set Up changed the
+//! watch settles and the test goes on. With no test's stand open, one is
+//! opened for the Current Position card and lent the same way, so it turns
+//! back first too (#3625). Where Set Up changed the
 //! stand's set-up, as core's Set Up says ([`SetUp::changed`]: it kept
 //! Which Motor's answers, Match's zeros, a taught position or limits),
 //! the measurement held part way measures its whole time again (Norm 258,
@@ -39,6 +40,9 @@ pub(crate) struct SetUpHold {
     /// Set Up's word on whether it changed the stand
     /// ([`super::stand_setup::StandSetup::changed`]), once it opened.
     changed: Option<Arc<AtomicBool>>,
+    /// Its word on whether it sent a servo a move
+    /// ([`super::stand_setup::StandSetup::moved`]).
+    moved: Option<Arc<AtomicBool>>,
     /// Set Up has closed: the stand turns back. Whether a turn of its
     /// was held part way, which it finishes instead.
     back: Option<bool>,
@@ -111,6 +115,7 @@ impl TimegrapherApp {
             station: i,
             opening: Some(at_match),
             changed: None,
+            moved: None,
             back: None,
         });
         applog::info(&format!(
@@ -147,9 +152,11 @@ impl TimegrapherApp {
                 soon = true;
             } else {
                 self.open_set_up(ctx, i, at_match);
-                let changed = (self.stands.setup.as_ref()).map(|s| Arc::clone(&s.changed));
                 if let Some(h) = self.stands.hold.as_mut() {
-                    (h.opening, h.changed) = (None, changed);
+                    let s = self.stands.setup.as_ref();
+                    h.opening = None;
+                    h.changed = s.map(|s| Arc::clone(&s.changed));
+                    h.moved = s.map(|s| Arc::clone(&s.moved));
                 }
             }
         }
@@ -183,13 +190,16 @@ impl TimegrapherApp {
             if (h.changed.as_ref()).is_some_and(|f| Arc::strong_count(f) > 1) {
                 return true;
             }
-            let changed = (h.changed.as_ref()).is_some_and(|f| f.load(Ordering::Relaxed));
+            let did =
+                |f: &Option<Arc<AtomicBool>>| f.as_ref().is_some_and(|f| f.load(Ordering::Relaxed));
+            let (changed, moved) = (did(&h.changed), did(&h.moved));
             let bench = self.bench_index_of(i);
             // The E-STOP holds it still: All Clear resumes it.
             let stopped = self.e_stop_holds(i);
             let turning = bench.and_then(|b| {
                 self.with_bench(b, |a| {
                     a.bench.test.set_up_changed |= changed;
+                    a.card_after_set_up(moved, changed);
                     let t = !stopped && a.bench_turning();
                     if !stopped {
                         a.release_bench();
@@ -221,15 +231,18 @@ impl TimegrapherApp {
             return Some(h);
         }
         let bench = self.bench_index_of(h.station);
-        let returning = |a: &mut Self| a.bench_stands().iter().any(|s| s.returning());
+        // The card's is back once its answer is taken in, so one that
+        // failed has stopped what listens before anything resumes.
+        let returning = |a: &mut Self| {
+            a.follow_card_turn();
+            let card = (a.bench.test.card_turn.as_ref()).is_some_and(|t| t.turns_back());
+            card || a.bench_stands().iter().any(|s| s.returning())
+        };
         if bench.and_then(|b| self.with_bench(b, returning)) == Some(true) {
             return Some(h);
         }
         if let Some(b) = bench {
-            self.with_bench(b, |a| {
-                a.resume_bench(h.back == Some(true));
-                a.card_turns_back();
-            });
+            self.with_bench(b, |a| a.resume_bench(h.back == Some(true)));
         }
         None
     }
@@ -263,6 +276,7 @@ impl TimegrapherApp {
             station: i,
             opening: None,
             changed: None,
+            moved: None,
             back: turning,
         };
         match self.stands.hold {
