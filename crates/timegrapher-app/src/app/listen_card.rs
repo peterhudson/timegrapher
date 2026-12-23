@@ -1968,7 +1968,7 @@ impl TimegrapherApp {
         if let Some(e) = &self.pump_fault {
             return Some((
                 "Not kept awake, and sound is taken only while the window shows.".into(),
-                format!("The thread that does both didn't start: {e}"),
+                format!("The thread that does both {e}"),
             ));
         }
         // Said whenever the app asks, a Power Reserve Test with the

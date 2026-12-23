@@ -1422,3 +1422,95 @@ fn a_move_keeps_the_masks_painted_on_an_opened_take() {
     assert_eq!(app.bench.take.lift_deg, 44.0);
     let _ = std::fs::remove_dir_all(&b);
 }
+
+/// Two stations listening, a watch on each, and `crashes` blocks in a row
+/// that crash the reading of the one not on show; the app after, with each
+/// one's seconds recorded.
+fn heard_through(name: &str, crashes: u32) -> (TimegrapherApp, Vec<f64>, PathBuf) {
+    let b = base(name);
+    let mut app = two_benches();
+    let tx = [0, 1].map(|i| listening(&mut app, i, &b.join(i.to_string())));
+    let pump = |app: &mut TimegrapherApp, i| {
+        for _ in 0..200 {
+            app.pump_bench(i).unwrap();
+        }
+    };
+    for (i, bph) in [21600, 28800].into_iter().enumerate() {
+        send_watch(&tx[i], bph, 40.0);
+    }
+    pump(&mut app, 0);
+    crash::CRASHES.set(crashes);
+    pump(&mut app, 1);
+    crash::CRASHES.set(0);
+    let saved = recorded(&mut app);
+    (app, saved, b)
+}
+
+/// A crash in reading a station's sound (#3755): its take goes on with a
+/// break there and it locks on again, the other station's is untouched,
+/// each stays on its own tab, and the app says so.
+#[test]
+fn a_crash_in_the_reading_leaves_every_take_recording() {
+    let (mut app, saved, b) = heard_through("crash", 1);
+    let at = [0, 1].map(|i| {
+        app.with_bench(i, |a| {
+            let breaks = a.bench.session.recorder.as_ref().unwrap().breaks().len();
+            (
+                a.bench.station,
+                a.running(),
+                a.bench.take.locked_bph,
+                breaks,
+            )
+        })
+        .unwrap()
+    });
+    let said = app.message.clone();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(at, [(0, true, Some(21600), 0), (1, true, Some(28800), 1)]);
+    assert!(saved.iter().all(|s| (s - 40.0).abs() < 1e-6), "{saved:?}");
+    let (said, error) = said.unwrap();
+    assert!(
+        error && said.contains("still records after a crash"),
+        "{said}"
+    );
+}
+
+/// A station that crashes again and again stops recording, its sound so
+/// far kept, and says so; the other goes on.
+#[test]
+fn a_station_that_keeps_crashing_stops_and_says_so() {
+    let (mut app, saved, b) = heard_through("crashes", 9);
+    let runs = [0, 1].map(|i| app.with_bench(i, |a| a.running()).unwrap());
+    let said = app.message.clone();
+    let kept = b.join("1").join("live").exists();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(runs, [true, false]);
+    assert!((saved[0] - 40.0).abs() < 1e-6 && kept, "{saved:?}");
+    let (said, error) = said.unwrap();
+    assert!(error && said.starts_with("Recording stopped"), "{said}");
+}
+
+/// A crash in the rest of a station's turn, after its sound is taken in,
+/// costs it no sound either.
+#[test]
+fn a_crash_beside_the_sound_leaves_the_take_recording() {
+    let b = base("crash-beside");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 1, &b);
+    app.with_bench(1, |a| {
+        a.bench
+            .keeping
+            .after_save
+            .push(Box::new(|_| panic!("a test's crash")));
+    });
+    send_watch(&tx, 28800, 5.0);
+    for _ in 0..100 {
+        app.pump_bench(1).unwrap();
+    }
+    let saved = recorded(&mut app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!((saved[1] - 5.0).abs() < 1e-6, "{saved:?}");
+}

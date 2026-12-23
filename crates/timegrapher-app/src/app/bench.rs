@@ -376,12 +376,13 @@ impl TimegrapherApp {
     /// its tests, as the listening thread does for each bench whether it
     /// shows or not ([`Self::pump`]). Returns the blocks taken; None when
     /// there is no bench `i`. The first bench's turn also follows a stand
-    /// turning back after Set Up, whichever bench it is on (#3555).
+    /// turning back after Set Up, whichever bench it is on (#3555). A crash
+    /// in it ends that bench's turn only ([`Self::through_crash`]).
     pub(crate) fn pump_bench(&mut self, i: usize) -> Option<usize> {
         if i == 0 {
             self.set_up_closed_follow();
         }
-        self.with_bench(i, Self::pump)
+        self.with_bench(i, |a| a.through_crash(Self::pump).unwrap_or(1))
     }
 
     /// A bench's part of a frame of the window, beside drawing it: the
@@ -394,7 +395,7 @@ impl TimegrapherApp {
     pub(super) fn bench_frame(&mut self, take_sound: bool) {
         self.take_opened();
         if take_sound {
-            self.poll_for(FRAME_BUDGET);
+            self.through_crash(|a| a.poll_for(FRAME_BUDGET));
         }
         self.follow_live_usb();
         self.poll_test_read();
@@ -417,7 +418,7 @@ impl TimegrapherApp {
 
     /// Each bench not on show's part of a frame ([`Self::bench_frame`]).
     /// Their sound comes in on the listening thread; with none (it didn't
-    /// start), here, as the thread would take it ([`Self::pump`]).
+    /// start, or crashed), here, as the thread would take it ([`Self::pump`]).
     pub(super) fn tend_hidden_benches(&mut self) {
         let shown = self.shown_at;
         let pumps = self.pump_fault.is_some();

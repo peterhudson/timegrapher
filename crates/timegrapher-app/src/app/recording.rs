@@ -86,6 +86,9 @@ pub(super) struct Recording {
     pub(super) polled_at: Instant,
     /// What the soak log counts of this input since its last note.
     pub(super) counts: crate::soak::InputCounts,
+    /// The crashes caught here in a row, and when the last was
+    /// ([`super::crash`]).
+    pub(super) crashes: Option<(u32, Instant)>,
 }
 
 impl Default for Recording {
@@ -125,6 +128,7 @@ impl Default for Recording {
             gaps: None,
             polled_at: Instant::now(),
             counts: Default::default(),
+            crashes: None,
         }
     }
 }

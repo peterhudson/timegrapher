@@ -222,7 +222,7 @@ impl TimegrapherApp {
     /// Let go of the input. Done on a thread of its own with a short
     /// wait: an input whose sound server died can hang as it closes, and
     /// the window must not hang with it.
-    fn release_capture(&mut self) {
+    pub(super) fn release_capture(&mut self) {
         if let Some(c) = self.bench.recording.capture.take() {
             if !drop_within(c, RELEASE_WAIT) {
                 applog::warn("the input didn't close in time; carrying on without it");
@@ -2131,7 +2131,7 @@ impl TimegrapherApp {
 
     /// One block of a capture, or a break core's gap rule found before the
     /// next: saved and read.
-    fn take_live(&mut self, l: Live) -> Result<(), CaptureFailure> {
+    pub(super) fn take_live(&mut self, l: Live) -> Result<(), CaptureFailure> {
         let counts = &mut self.bench.recording.counts;
         match &l {
             Live::Block(b) => counts.arrived(b.at),
@@ -2204,6 +2204,8 @@ impl TimegrapherApp {
         cap.set_usb_whine_ratio(live.whine_ratio());
         // Never stalled for the figures read as a file (#1987): a sped-up
         // replay's catch up when the template is built again, or on Stop.
+        #[cfg(test)]
+        super::crash::crash_if_asked();
         if live.push_without_waiting(&b.samples) {
             // A jump the beats' timing shows is found a second
             // or two after it: the points read since reached
