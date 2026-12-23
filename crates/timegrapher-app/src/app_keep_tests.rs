@@ -418,7 +418,7 @@ fn a_takes_row_shows_its_own_reading_from_core() {
     let want = library::reading(&take).unwrap();
     assert_eq!(app.watches_view.take_readings.reading(&take), Some(&want));
     let t = app.open_watch().unwrap().takes[0].clone();
-    let cells = watches::take_cells(&t, None, Some(&want));
+    let cells = watches::take_cells(&t, None, Some(&want), position::Names::Crown);
     for c in &cells[3..6] {
         assert!(!c.is_empty() && drawn.contains(c.as_str()), "{c}: {drawn}");
     }

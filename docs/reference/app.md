@@ -3057,7 +3057,7 @@ was done; the stands' settings file is written as each step is answered.
 folder, `Timegrapher Data` in the home folder unless another is chosen:
 `library.toml` at the top, then a folder for each watch holding its
 details (`watch.toml`), its `photos/` and its `takes/`, and `Unsorted/`,
-whose `takes/` holds the Quick Listen takes kept with Save… in the File
+whose `takes/` holds the Quick Listen takes kept with Save in the File
 menu until each is filed;
 each take a standard take folder named by when it started (`2026-10-20
 14.32`; a recording added as a take has its one position in words after
@@ -3106,7 +3106,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   default. **Show every input** lists everything the system offers, with
   ids, as `timegrapher devices` does (the switch is in Settings under
   Microphone). With more than one station a microphone menu that offers
-  the system default says it may be one of the others there. If the input can't be opened, stops,
+  the system default says it may be one of these microphones. If the input can't be opened, stops,
   or sends no sound for 3 s, the app stops and says why above the
   readings, rather than showing an empty strip. The status bar shows the
   sample rate and bit depth the input opened at. Where the desktop passes

@@ -27,7 +27,7 @@ pub const HELP: &[&str] = &[
     "- A take keeps running behind it. Open on a take, or starting one from a watch, goes to \
      the Bench.",
     "## Watches",
-    "- Pick a watch to see its takes and to start a new one. Save… then saves the take into \
+    "- Pick a watch to see its takes and to start a new one. Save then saves the take into \
      that watch, named by when it started.",
     "- New Watch… adds a watch: only its name is needed.",
     "- Its calibre, lift angle and beat rate set up each new take of it, and can be changed \
@@ -1044,7 +1044,7 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
 ///
 /// Its positions are named in `names`, as the strip and the tests name
 /// them (#3462).
-pub fn take_cells_in(
+pub fn take_cells(
     t: &Take,
     test: Option<(TakeTest, [Option<f64>; 3])>,
     reading: Option<&Reading>,
@@ -1101,16 +1101,6 @@ pub fn take_cells_in(
         figure(be),
         size_text(t.bytes),
     ]
-}
-
-/// [`take_cells_in`] in Crown's names.
-#[cfg(test)]
-pub fn take_cells(
-    t: &Take,
-    test: Option<(TakeTest, [Option<f64>; 3])>,
-    reading: Option<&Reading>,
-) -> [String; 7] {
-    take_cells_in(t, test, reading, Names::Crown)
 }
 
 /// The takes row's hover on a test's figures: what they stand for, from
@@ -1222,7 +1212,7 @@ pub const OPEN_IN_TAB: (&str, &str) = (
 /// A take as "+" › Open a Take lists it: its start, then its position,
 /// as the takes table words them ("2026-12-17 09:02 · DU").
 pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
-    let cells = take_cells_in(t, row_test(dir), None, names);
+    let cells = take_cells(t, row_test(dir), None, names);
     match cells[1].is_empty() {
         true => cells[0].clone(),
         false => format!("{} · {}", cells[0], cells[1]),
@@ -1360,7 +1350,7 @@ pub fn takes_table(
         panel(ui, |ui| {
             ui.label(
                 RichText::new(if cx.unsorted {
-                    "No takes here: a Quick Listen take saved with File > Save… waits here until it is filed."
+                    "No takes here: a Quick Listen take saved with File > Save waits here until it is filed."
                 } else {
                     "No takes yet: each button above keeps one here."
                 })
@@ -1755,12 +1745,12 @@ fn row_cells(t: &Take, dir: &Path, cx: &TakesContext, names: Names) -> ([String;
     if poise_unread(row, poise) && !cx.being_written(dir) {
         // Its figures blank, as any take's until they are worked out; the
         // hover says where its read is.
-        let mut cells = take_cells_in(t, None, None, names);
+        let mut cells = take_cells(t, None, None, names);
         cells[1] = TakeTest::Poise.name().to_string();
         return (cells, false);
     }
     let test = poise_figures(row, poise);
-    let mut cells = take_cells_in(t, test, cx.readings.reading(dir), names);
+    let mut cells = take_cells(t, test, cx.readings.reading(dir), names);
     if !cx.being_written(dir) {
         return (cells, dashed(t, test));
     }
@@ -2680,7 +2670,7 @@ mod tests {
         // No session.json says when it started: read from a folder named
         // as the app names a take, else a dash, never the name (#1272).
         assert_eq!(
-            take_cells(&t, None, r),
+            take_cells(&t, None, r, Names::Crown),
             [
                 "2026-10-22 09:10",
                 "DU",
@@ -2693,7 +2683,7 @@ mod tests {
             .map(String::from)
         );
         // In Hour Up its position is as the strip names it (#3462).
-        assert_eq!(take_cells_in(&t, None, r, Names::HourUp)[1], "CH");
+        assert_eq!(take_cells(&t, None, r, Names::HourUp)[1], "CH");
         let named = |name: &str| {
             started_words(&Take {
                 name: name.into(),
@@ -2706,7 +2696,7 @@ mod tests {
         // Until its reading is worked out the figures are blank, never
         // the ones the app showed when it saved the take.
         assert_eq!(
-            take_cells(&t, None, None)[3..6],
+            take_cells(&t, None, None, Names::Crown)[3..6],
             ["", "", ""].map(String::from)
         );
         let all = Take {
@@ -2715,7 +2705,7 @@ mod tests {
                 .to_vec(),
             ..t
         };
-        assert_eq!(take_cells(&all, None, r)[1], "All 6");
+        assert_eq!(take_cells(&all, None, r, Names::Crown)[1], "All 6");
         // A Power Reserve Test's run in the same format as the others.
         let pr = Take {
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
@@ -2726,7 +2716,7 @@ mod tests {
             }),
             ..all.clone()
         };
-        let cells = take_cells(&pr, None, r);
+        let cells = take_cells(&pr, None, r, Names::Crown);
         assert_eq!(cells[1], "Power Reserve");
         assert_eq!(cells[2], length_text(166_320.0));
         // Its figures are hour by hour in the take, not its last window.
@@ -2736,6 +2726,7 @@ mod tests {
             &all,
             Some((TakeTest::Positions, [Some(-2.25), Some(271.6), Some(-0.34)])),
             r,
+            Names::Crown,
         );
         assert_eq!(cells[1], "Positions Test");
         assert_eq!(cells[3..6], ["−2.2", "272", "0.34"].map(String::from));
@@ -2746,7 +2737,7 @@ mod tests {
                 bytes,
                 ..all.clone()
             };
-            assert_eq!(take_cells(&t, None, r)[6], words);
+            assert_eq!(take_cells(&t, None, r, Names::Crown)[6], words);
         }
         assert_eq!(TAKE_HEADS[6], ("Size", ""));
     }
@@ -2776,7 +2767,7 @@ mod tests {
             plan_run: None,
             stand_notes: Vec::new(),
         };
-        assert_eq!(take_cells(&t, None, None)[2], "1:53");
+        assert_eq!(take_cells(&t, None, None, Names::Crown)[2], "1:53");
         assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
     }
 
@@ -3036,9 +3027,14 @@ mod tests {
             plan_run: None,
             stand_notes: Vec::new(),
         };
-        assert_eq!(take_cells(&t, None, None)[1], "DU");
+        assert_eq!(take_cells(&t, None, None, Names::Crown)[1], "DU");
         assert_eq!(
-            take_cells(&t, Some((TakeTest::Positions, [None; 3])), None)[1],
+            take_cells(
+                &t,
+                Some((TakeTest::Positions, [None; 3])),
+                None,
+                Names::Crown
+            )[1],
             "Positions Test"
         );
         let line = take_line(&t, Some(TakeTest::Positions), None);
@@ -3089,7 +3085,7 @@ mod tests {
             beat_error_ms: Some(1.43),
             ..Default::default()
         };
-        let cells = take_cells(&t, test, Some(&r));
+        let cells = take_cells(&t, test, Some(&r), Names::Crown);
         assert_eq!(cells[1], "Dynamic Poise Test");
         assert_eq!(cells[3..6], ["—", "—", "—"]);
         let line = take_line(&t, test.map(|x| x.0), Some(&r));

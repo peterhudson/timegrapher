@@ -658,11 +658,11 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
     };
     let none = Some((TakeTest::Positions, [None; 3]));
     assert!(dashed(&take, none));
-    let cells = take_cells(&take, none, None);
+    let cells = take_cells(&take, none, None, Names::Crown);
     assert_eq!(&cells[3..6], ["—", "—", "—"], "{cells:?}");
     let one = Some((TakeTest::Positions, [Some(4.0), Some(280.0), Some(0.3)]));
     assert!(!dashed(&take, one));
-    assert!(!take_cells(&take, one, None)[3..6].contains(&"—".to_string()));
+    assert!(!take_cells(&take, one, None, Names::Crown)[3..6].contains(&"—".to_string()));
 }
 
 /// A Dynamic Poise Test's take, marked by its file, in a folder of its

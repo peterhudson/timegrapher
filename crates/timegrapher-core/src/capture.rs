@@ -584,10 +584,10 @@ pub struct InputChoice {
 /// Under a microphone menu that offers the system default as an entry of
 /// its own beside the microphones it stands for: which one it is, the app
 /// can't tell (#3462). None where the default is one of the microphones,
-/// marked so.
+/// marked so: only ALSA's list has a system default of its own.
 pub fn default_note(offered: &[InputChoice]) -> Option<&'static str> {
     (offered.len() > 1 && offered.iter().any(|c| c.id == "alsa:default"))
-        .then_some("System default may be one of the others here.")
+        .then_some("System default may be one of these microphones.")
 }
 
 /// The inputs worth offering a person, from a device list (see `list`).

@@ -378,6 +378,7 @@ fn the_tables_words_show_no_file_name_or_issue_number() {
         for s in &c.sources {
             let (name, url, says) = source_parts(s);
             assert!(!pointer(&name) && !pointer(&says), "{s}");
+            assert_ne!(name, "github.com", "{s}");
             let ours = url.as_deref().and_then(|u| u.split_once("/blob/main/"));
             if let Some((_, page)) = ours.filter(|_| s.starts_with("docs/")) {
                 linked += 1;

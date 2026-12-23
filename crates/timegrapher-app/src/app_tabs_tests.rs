@@ -722,7 +722,7 @@ fn plus_says_system_default_may_be_another_microphone() {
         });
         painted_text(&out)
     };
-    let note = "System default may be one of the others here.";
+    let note = "System default may be one of these microphones.";
     let text = menu(&mut app);
     assert!(text.contains("B Mic") && !text.contains(note), "{text}");
     let ids = ["alsa:hw:CARD=A,DEV=0", "alsa:default"];

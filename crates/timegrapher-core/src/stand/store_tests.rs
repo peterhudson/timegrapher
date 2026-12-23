@@ -170,7 +170,7 @@ fn a_store_that_breaks_a_rule_is_refused_on_load() {
             Box::new(|s| s.stands[0].rotation.limits_deg = Some([10.0, 10.0])),
         ),
         (
-            "the limits span 430°, more than a full turn",
+            "the rotation servo's limits can't be used: the limits span 430°, more than a full turn",
             Box::new(|s| s.stands[0].rotation.limits_deg = Some([-400.0, 30.0])),
         ),
         (

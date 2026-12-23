@@ -149,7 +149,7 @@ impl ServoSettings {
         if let Some([low, high]) = self.limits_deg {
             Limits::new(low, high).map_err(|e| {
                 format!(
-                    "{name} servo: limits that can't be used. {}",
+                    "the {name} servo's limits can't be used: {}",
                     limits_words(role, e)
                 )
             })?;

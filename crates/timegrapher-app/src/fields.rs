@@ -88,6 +88,7 @@ pub fn parse_hours(s: &str) -> Option<f64> {
     let a_unit = s.chars().any(char::is_alphabetic);
     match s.matches(':').count() {
         0 if !a_unit => parse_number(s),
+        // Read as minutes and seconds, so a sixtieth is hours and minutes.
         1 => Some(parse_duration(s)? / 60.0),
         _ => Some(parse_duration(s)? / 3600.0),
     }

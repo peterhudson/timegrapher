@@ -791,7 +791,7 @@ fn the_menu_says_system_default_may_be_another_microphone_here() {
         click(&mut app, &ctx, menu, (2560.0, 1440.0));
         let text = painted_text(&settled(&mut app, &ctx, 2560.0, 1440.0));
         assert!(text.contains(SHOW_EVERY_INPUT), "the menu is open: {text}");
-        let said = text.contains("System default may be one of the others here.");
+        let said = text.contains("System default may be one of these microphones.");
         assert_eq!(said, two, "{text}");
     }
 }

@@ -191,12 +191,11 @@ pub fn angle_words(deg: f64) -> String {
 /// can't be kept, in words. The gap is rounded down to a tenth, so one
 /// just short of the least never reads as enough (#3108).
 pub(crate) fn limits_words(role: Role, e: LimitsError) -> String {
-    let r = role_words(role);
     match e {
-        LimitsError::NotFinite => format!("{r}: a limit isn't a number."),
+        LimitsError::NotFinite => "a limit isn't a number.".into(),
         LimitsError::Empty => {
             let [low, high] = role.limit_names();
-            format!("{r}: the {low} limit must be a smaller angle than the {high} one.")
+            format!("the {low} limit must be a smaller angle than the {high} one.")
         }
         LimitsError::GapTooSmall { gap_deg } => {
             let tenths = |deg: f64| angle_words(deg).trim_start_matches('+').to_string();
@@ -210,7 +209,7 @@ pub(crate) fn limits_words(role: Role, e: LimitsError) -> String {
                     tenths((gap_deg * 10.0 + 1e-6).floor() / 10.0)
                 ),
             };
-            format!("{r}: {have}. Leave at least {MIN_GAP_DEG:.0}° the stand never enters.")
+            format!("{have}. Leave at least {MIN_GAP_DEG:.0}° the stand never enters.")
         }
     }
 }
@@ -220,7 +219,8 @@ pub(crate) fn limits_words(role: Role, e: LimitsError) -> String {
 fn limits_stand(limits: &StandLimits) -> Result<Stand, String> {
     let axis = |role: Role| {
         let [low, high] = limits.of(role);
-        let l = Limits::new(low, high).map_err(|e| limits_words(role, e))?;
+        let l = Limits::new(low, high)
+            .map_err(|e| format!("{}: {}", role_words(role), limits_words(role, e)))?;
         Axis::new(role, Direction::Forward, 0, l).ok_or_else(|| "no zero".to_string())
     };
     let stand = Stand::new(axis(Role::Rotation)?, axis(Role::Tilt)?);
