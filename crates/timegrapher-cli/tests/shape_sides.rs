@@ -265,6 +265,7 @@ fn shape_gives_no_beat_rate_where_no_watch_is_heard() {
     let doc = json(&config, &["shape", wav.to_str().unwrap(), "--json"]);
     assert_eq!(doc["schema"], "timegrapher.shape/2");
     assert!(doc["input"]["settings"]["bph"].is_null());
+    assert_eq!(doc["watch_heard"], true);
     let wav = dir.join("watch.wav");
     two_sided_wav(&wav, 1.0);
     let doc = json(&config, &["shape", wav.to_str().unwrap(), "--json"]);
