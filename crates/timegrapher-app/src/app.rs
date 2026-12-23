@@ -1710,6 +1710,8 @@ impl TimegrapherApp {
         app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
+        // The take asked for at launch, once its watch is known.
+        app.pick_owner(false);
         app.plans =
             test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
         app.stop_cut_short_plans();

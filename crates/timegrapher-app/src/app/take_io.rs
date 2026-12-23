@@ -1513,11 +1513,15 @@ impl TimegrapherApp {
         self.open_recording_as(path, ask, false);
     }
 
-    /// Open a recording as `open_recording` does; with `no_watch`, the
-    /// watch picked is let go once it opens, not before, so a take still
-    /// heard keeps its watch if the open is called off (Just Open It).
+    /// Open a recording as `open_recording` does; with `no_watch`, no
+    /// watch stays picked once it opens (Just Open It).
     pub(super) fn open_recording_as(&mut self, path: &Path, ask: bool, no_watch: bool) {
-        let p = path.to_path_buf();
+        let p = match &self.library {
+            Ok(Some(l)) => l.named_here(path),
+            _ => path.to_path_buf(),
+        };
+        let path = p.clone();
+        let path = path.as_path();
         if self.behind_save(move |a| a.open_recording_as(&p, ask, no_watch)) {
             return;
         }
@@ -1534,13 +1538,44 @@ impl TimegrapherApp {
             });
             return;
         }
-        if self.start_batch(path) && no_watch {
-            // Not one of a watch's takes, so no watch stays picked: the
-            // bar, the cards and Watches say so alike, and the next
-            // Listen is a Quick Listen (Hugh).
-            self.watches_view.pick(watches_view::Picked::NOTHING);
-            self.bench.take.mic_setup = Some(WatchSetup::default());
+        if self.start_batch(path) {
+            self.pick_owner(no_watch);
         }
+    }
+
+    /// Pick the watch the take just opened is of, or Unsorted Takes,
+    /// whatever was picked: the bar, the cards and Watches name it alike,
+    /// and what is set on the cards goes to it, never to another (#3662).
+    /// Not before it opens, so a take still heard keeps its watch if the
+    /// open is called off. Sound found unsaved is of the watch it was
+    /// heard with. No watch stays picked for any other recording, nor
+    /// Unsorted Takes with `no_watch`, and the next Listen is a Quick
+    /// Listen (Hugh).
+    pub(super) fn pick_owner(&mut self, no_watch: bool) {
+        let (Some(take), Ok(Some(l))) = (self.take_on_show(), &self.library) else {
+            return;
+        };
+        let heard_with = || {
+            let setup = timegrapher_core::recorder::recorded_setup(&take);
+            let name = setup.filter(|_| !no_watch)?.watch;
+            let mut named = l.watches.iter().filter(|e| e.watch.name == name);
+            named.next().filter(|_| named.next().is_none())
+        };
+        let own = match l.owner_of(&take).or_else(heard_with) {
+            Some(e) if e.watch.id.is_empty() => watches_view::Picked::UNSORTED,
+            Some(e) => watches_view::Picked::watch(e.watch.id.clone()),
+            None if !no_watch && self.watches_view.unsorted_open => return,
+            None => watches_view::Picked::NOTHING,
+        };
+        if self.watches_view.is_picked(&own) {
+            return;
+        }
+        match own.watch {
+            // Its next take is one of the watch.
+            Some(_) => self.bench.recording.quick_listen = false,
+            None => self.bench.take.mic_setup = Some(WatchSetup::default()),
+        }
+        self.watches_view.pick(own);
     }
 
     /// Play a recording through as if live, at its own speed. The app

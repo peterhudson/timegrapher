@@ -1244,7 +1244,7 @@ impl TimegrapherApp {
         let shown = self.take_on_show().or_else(|| self.take_held());
         let elsewhere = shown.is_some_and(|t| {
             let of = match &self.library {
-                Ok(Some(l)) => l.watch_of(&t).map(|e| e.watch.id.clone()),
+                Ok(Some(l)) => l.owner_of(&t).map(|e| e.watch.id.clone()),
                 _ => None,
             };
             of.as_deref() != Some(id) && !self.shown_outside_watches()
@@ -1283,7 +1283,7 @@ impl TimegrapherApp {
             return false;
         };
         match &self.library {
-            Ok(Some(l)) => l.watch_of(&t).is_none() && !l.is_unsorted(&t),
+            Ok(Some(l)) => l.owner_of(&t).is_none(),
             _ => true,
         }
     }

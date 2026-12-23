@@ -768,6 +768,12 @@ a take's **Open** in the Watches view, or the command line, analyses it whole,
 all at once, which is how a watchmaker looks back through a take.
 Dropping a file or folder on the window opens it too where the desktop
 passes drops to the app (Windows, macOS and X11; not Wayland).
+However it is opened, a watch's take opens as that watch's, whichever was
+picked in Watches: the bar, the cards and Watches change to it, and a
+calibre, lift angle or beat rate set then goes to it and to no other
+(#3662). One in Unsorted Takes opens there, and a recording that isn't in
+the watches as No Watch (Unsorted Takes stays picked if it was), saving
+nothing to any watch.
 
 The beats found in a take's sound are kept in the system's cache folder
 (`~/.cache/timegrapher/beats` on Linux, `~/Library/Caches/timegrapher/beats`
@@ -3480,7 +3486,7 @@ shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
 the sound stays there, and the next start says so in the status bar,
 **Unsaved Take Found…**, which opens the message with when it started (in this computer's time), its length and
-size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as No Watch; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
+size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
 with Open Folder…), **Delete…** (asking first) and **Later**. When the
 sound was from a take recording into its own folder as it went, that take

@@ -1408,6 +1408,29 @@ impl Library {
                 .is_ok_and(|d| take.parent() == Some(d.as_path()))
     }
 
+    /// The watch `path` is a take of, or a file in one (Unsorted, whose id
+    /// is empty, for one there); none for a recording outside.
+    pub fn owner_of(&self, path: &Path) -> Option<&WatchEntry> {
+        path.ancestors().take(2).find_map(|p| {
+            let unsorted = || self.is_unsorted(p).then_some(&self.unsorted);
+            self.watch_of(p).or_else(unsorted)
+        })
+    }
+
+    /// `path` as this library names it, when it is in it by another name
+    /// (through a link, or with `..`), so it is known for the take it is.
+    pub fn named_here(&self, path: &Path) -> PathBuf {
+        if self.owner_of(path).is_some() {
+            return path.to_path_buf();
+        }
+        let real = |p: &Path| fs::canonicalize(p).ok();
+        let inside = real(path).zip(real(&self.root)).and_then(|(p, root)| {
+            let inside = p.strip_prefix(&root).ok()?;
+            Some(self.root.join(inside))
+        });
+        inside.unwrap_or_else(|| path.to_path_buf())
+    }
+
     /// `take`'s watch (Unsorted for one there), where this copy of the app
     /// may change the library and nothing is recording into the take now
     /// ([`crate::recorder::in_use`]): every rename, move, delete and
