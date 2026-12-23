@@ -666,7 +666,7 @@ impl TimegrapherApp {
     /// Whether stand `id` is turning now, its thread's checks reading it:
     /// a turn the E-STOP holds part way isn't.
     fn stand_turning(&self, id: &StandId) -> bool {
-        !self.held_here() && (self.stands.motions.get(id)).is_some_and(|m| m.moving())
+        !self.held_still() && (self.stands.motions.get(id)).is_some_and(|m| m.moving())
     }
 
     /// Keep Details up to date, once a frame while the pane shows them:
