@@ -277,8 +277,13 @@ rates read slow by `ppm` × 0.0864 s/d), `ppm_sd`, `span_s`, `measured_utc` and
 `source` (`measure`, `log` or `set`). `measure` listens (nothing need be on
 the microphone) and fits the audio that arrives against the system clock,
 which must be kept by NTP; 20 minutes gives about ±0.3 ppm. `from-log`
-takes the error from a recording's clock log. Neither stores anything
-without `--save`.
+takes the error from a recording's clock log, fitted with the breaks the
+`session.json` beside the recording lists for the whole take, as `long`
+fits it, so sound the take lost is not read as a clock error (#3405). It
+refuses a recording whose `session.json` can't be read, lists a break with
+no place (or a gap that isn't a number), or doesn't list that recording; a
+break with no gap given is fitted as one of unknown length. Neither stores
+anything without `--save`.
 
 An input is told apart by its endpoint id (#2406): two inputs of one name
 (two of the same USB adapter) each keep their own entry, and an entry kept
@@ -801,9 +806,11 @@ limit, the gap or the seam stops, or a servo read in the gap) exits 1
 and moves nothing, and the message says what to do from where the servo
 reads (from the gap: jog back the other way, toward the limit it names).
 A move that starts but doesn't arrive is not a refusal: a servo that
-stops more than 1° from where it was sent (2° once limp), or is stopped
-part way, exits 1 with both servos' torque off where they stand, so a
-`move` can end part way, the tilt at 0 and the rotation short (#3187).
+stops more than 1° from where it was sent (2° once limp, both servos
+checked again after the last move), rests outside its limits, or is
+stopped part way, exits 1 with both servos' torque off where they stand,
+so a `move` can end part way, the tilt at 0 and the rotation short
+(#3187).
 `read` says where they are then. An interrupted command can leave a
 servo holding with its torque on: `release` switches it off.
 

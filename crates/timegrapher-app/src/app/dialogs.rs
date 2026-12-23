@@ -611,13 +611,14 @@ impl TimegrapherApp {
         match (kind, watch) {
             (TestKeep::Positions, Some(id)) => self.keep_in_watch(id),
             (TestKeep::Positions, None) => {
-                self.watches_view.watch_open = None;
-                self.watches_view.unsorted_open = true;
+                self.watches_view.pick(watches_view::Picked::UNSORTED);
                 self.save_again();
             }
             (TestKeep::PowerReserve, watch) => {
-                self.watches_view.watch_open = watch.map(str::to_string);
-                self.watches_view.unsorted_open = watch.is_none();
+                self.watches_view.pick(match watch {
+                    Some(id) => watches_view::Picked::watch(id.to_string()),
+                    None => watches_view::Picked::UNSORTED,
+                });
                 // The take is named for the watch it goes into.
                 if let Some(e) = self.open_watch() {
                     self.bench.take.watch = e.watch.name.clone();
@@ -739,8 +740,7 @@ impl TimegrapherApp {
         match self.add_opened(&a, need) {
             Ok((take, id, fill_error)) => {
                 self.bench.keeping.keep_back = None;
-                self.watches_view.watch_open = Some(id);
-                self.watches_view.unsorted_open = false;
+                self.watches_view.pick(watches_view::Picked::watch(id));
                 match fill_error {
                     Some(e) => self.error(e),
                     None => self.info_msg(format!(

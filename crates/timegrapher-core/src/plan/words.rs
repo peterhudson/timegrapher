@@ -335,15 +335,16 @@ pub fn run_down_item(
 
 /// The Edit Plan sheet's small line under a 24 Hours After step: with no
 /// Full Wind Positions Test before it, [`NEEDS_FULL_WIND`] alone (Hugh
-/// 160 on #3095); else where the holds before it push it past 24 h after
-/// winding (Hugh 155 on #3076), "Starts 36 h or more after winding: the
-/// holds before it last 36 h". None for every other step.
-pub fn holds_line(plan: &Plan, i: usize) -> Option<String> {
+/// 160 on #3095); else where the steps before it push it past 24 h after
+/// winding (Hugh 155 on #3076, #3429), "Starts 36 h or more after winding:
+/// the steps before it last 36 h". `list_n` is how many stops the
+/// Positions Test's list has. None for every other step.
+pub fn holds_line(plan: &Plan, i: usize, list_n: usize) -> Option<String> {
     if super::needs_full_wind_before(plan, i) {
         return Some(NEEDS_FULL_WIND.into());
     }
-    super::set_hold_before_h(plan, i)
-        .map(|h| format!("Starts {h} h or more after winding: the holds before it last {h} h"))
+    super::set_before_h(plan, i, list_n)
+        .map(|h| format!("Starts {h} h or more after winding: the steps before it last {h} h"))
 }
 
 /// The pane's title line before the start: "Morning Check · 5 steps".
@@ -460,7 +461,8 @@ pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
     let done = (0..n)
         .filter(|&i| {
             matches!(
-                super::row_state(run, i, now_unix),
+                // The list only places steps still to come.
+                super::row_state(run, i, now_unix, 0),
                 Some(RowState::Done { .. })
             )
         })
@@ -483,12 +485,19 @@ pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
 /// The Takes list's hover on a plan run's row: the plan, quoted, then
 /// one line per step in the pane's own words ([`settings_line`] in
 /// `names`, [`row_state`] at `now_unix`): "Step 1, Positions Test (Full
-/// Wind): Done 08:52 · 22:00".
-pub fn group_hover(run: &Run, now_unix: f64, names: PositionNames) -> String {
-    group_hover_in(run, now_unix, names, &Local)
+/// Wind): Done 08:52 · 22:00". `list_n` is how many stops the Positions
+/// Test's list has.
+pub fn group_hover(run: &Run, now_unix: f64, names: PositionNames, list_n: usize) -> String {
+    group_hover_in(run, now_unix, names, list_n, &Local)
 }
 
-fn group_hover_in<Tz: TimeZone>(run: &Run, now_unix: f64, names: PositionNames, tz: &Tz) -> String
+fn group_hover_in<Tz: TimeZone>(
+    run: &Run,
+    now_unix: f64,
+    names: PositionNames,
+    list_n: usize,
+    tz: &Tz,
+) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -497,7 +506,7 @@ where
         String::new(),
     ];
     for (i, step) in run.plan.steps.iter().enumerate() {
-        let state = super::row_state(run, i, now_unix).unwrap_or(RowState::NotRun);
+        let state = super::row_state(run, i, now_unix, list_n).unwrap_or(RowState::NotRun);
         lines.push(format!(
             "Step {}, {} ({}): {}",
             i + 1,
@@ -660,7 +669,7 @@ where
 
 #[cfg(test)]
 pub(super) fn group_hover_utc(run: &Run, now_unix: f64) -> String {
-    group_hover_in(run, now_unix, PositionNames::Crown, &chrono::Utc)
+    group_hover_in(run, now_unix, PositionNames::Crown, 6, &chrono::Utc)
 }
 
 #[cfg(test)]

@@ -569,7 +569,7 @@ fn the_cards_read_at_the_strips_newest_edge() {
     assert!((back.time_s - 40.0).abs() < 1.0, "{}", back.time_s);
     let back_amp = back.amplitude_deg.expect("an amplitude at 40 s");
     assert!((back_amp - 220.0).abs() < 15.0, "{back_amp}");
-    let spark = app.spark_trend(&ctx, &back);
+    let spark = app.spark_trend(&back);
     assert_eq!(spark.last().map(|p| p.t), Some(back.time_s));
     frames(&mut app, &ctx, 2);
     let text = painted_text(&ctx.run(screen(), |ctx| app.panels(ctx)));

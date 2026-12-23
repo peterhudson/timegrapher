@@ -47,7 +47,7 @@ impl TimegrapherApp {
         if !wide {
             // One at a time: the list, or the watch with ‹ All Watches.
             let one = !self.list_shown()
-                && (self.open_watch().is_some() || self.watches_view.unsorted_open);
+                && (self.shown_watch().is_some() || self.watches_view.shown().unsorted);
             scroll(ui, "watch pane", &mut |ui| {
                 if one {
                     self.watch_side(ui);
@@ -97,7 +97,7 @@ impl TimegrapherApp {
         let busy = self.watches_busy();
         let why = self.new_take_why();
         let on = self.new_take_on_words();
-        if let Some(e) = self.open_watch().cloned() {
+        if let Some(e) = self.shown_watch().cloned() {
             let writable = matches!(&self.library, Ok(Some(l)) if l.read_only.is_none());
             let locked = (!writable).then_some("This copy of the app can only read your watches");
             match watches::header(ui, &e, &self.cal, &mut self.watches_view.thumbs, locked) {
@@ -182,22 +182,29 @@ impl TimegrapherApp {
 
     /// The watch picked in the Watches view, as the library last read it.
     pub(super) fn open_watch(&self) -> Option<&library::WatchEntry> {
-        let id = self.watches_view.watch_open.as_ref()?;
+        self.watch_entry(self.watches_view.watch_open.as_deref()?)
+    }
+
+    /// The watch whose page the Watches view shows: the one picked, or one
+    /// only looked at while the Bench listens (#3489).
+    fn shown_watch(&self) -> Option<&library::WatchEntry> {
+        self.watch_entry(self.watches_view.shown().watch.as_deref()?)
+    }
+
+    fn watch_entry(&self, id: &str) -> Option<&library::WatchEntry> {
         match &self.library {
-            Ok(Some(l)) => l.watches.iter().find(|e| &e.watch.id == id),
+            Ok(Some(l)) => l.watches.iter().find(|e| e.watch.id == id),
             _ => None,
         }
     }
 
-    /// The watch picked, or Unsorted when the pane shows it.
+    /// The watch whose page shows, or Unsorted when the pane shows it.
     pub(super) fn open_group(&self) -> Option<library::WatchEntry> {
         match &self.library {
-            Ok(Some(l))
-                if self.watches_view.unsorted_open && self.watches_view.watch_open.is_none() =>
-            {
+            Ok(Some(l)) if self.watches_view.shown() == watches_view::Picked::UNSORTED => {
                 Some(l.unsorted.clone())
             }
-            _ => self.open_watch().cloned(),
+            _ => self.shown_watch().cloned(),
         }
     }
 
@@ -232,12 +239,13 @@ impl TimegrapherApp {
                 );
                 // Unsorted Takes first, any word about the list under it.
                 let tiled = shown.iter().any(|e| !e.photos.is_empty());
-                let marked = self.watches_view.watch_open.as_deref();
+                let page = self.watches_view.shown();
+                let marked = page.watch.as_deref();
                 if watches::unsorted_row(
                     ui,
                     &l.unsorted,
                     tiled,
-                    marked.is_none() && self.watches_view.unsorted_open,
+                    page == watches_view::Picked::UNSORTED,
                     writing.as_deref(),
                 ) {
                     show_unsorted = true;
@@ -319,21 +327,12 @@ impl TimegrapherApp {
     }
 
     /// A watch picked in the Watches view's list, or just added there.
-    /// Over a Quick Listen still listening it does what the Watch line
-    /// does: the Quick Listen is kept in the watch and listening goes on,
-    /// with no question, since no sound is lost (#2107). Over a watch's
-    /// take still listening, another is refused; its own shows its page.
+    /// While the Bench listens, its page shows and the Bench is left as it
+    /// is: looking at a watch never files the take in it (#3489).
     pub(super) fn list_pick(&mut self, id: String) {
-        if self.running() && self.bench.recording.quick_listen {
-            return self.line_pick(Some(id), false);
+        if self.running() {
+            return (self.watches_view).look_at(watches_view::Picked::watch(id));
         }
-        if self.running() && self.watches_view.watch_open.as_deref() == Some(id.as_str()) {
-            self.watches_view.list_for = None;
-            return;
-        }
-        // Another watch over a take listening: picked on a free station,
-        // where there is one (#1862, M9).
-        self.pick_on_free_station();
         let again = id.clone();
         if self.behind_save(move |a| a.list_pick(again)) {
             return;
@@ -365,7 +364,7 @@ impl TimegrapherApp {
 
     /// Add Photos…: copy the photos picked into the open watch's.
     pub(super) fn add_photos(&mut self) {
-        let Some(id) = self.open_watch().map(|e| e.watch.id.clone()) else {
+        let Some(id) = self.shown_watch().map(|e| e.watch.id.clone()) else {
             return;
         };
         let d = rfd::FileDialog::new()
@@ -449,6 +448,7 @@ impl TimegrapherApp {
             plans_open: &self.watches_view.plans_open,
             plans_running: &plans_running,
             now_unix,
+            list_n: self.positions_list_n(),
         };
         let mut act = None;
         watches::title_row(ui, "Takes", Some(e.takes.len()), |ui| {
@@ -490,6 +490,10 @@ impl TimegrapherApp {
                 self.watches_view.view = View::Bench;
             }
             Some(watches::TakeAction::Open(dir)) => {
+                // A page looked at while the Bench listened, since stopped.
+                if !self.pick_shown(self.watches_view.shown()) {
+                    return;
+                }
                 self.watches_view.view = View::Bench;
                 self.bench.keeping.take_picked = Some(dir.clone());
                 self.bench.recording.input = Input::File;
@@ -505,10 +509,16 @@ impl TimegrapherApp {
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
             Some(watches::TakeAction::Note(take)) => self.open_take_note(take),
             Some(watches::TakeAction::Delete(take)) => {
+                if self.refused_before_asking(&take, false) {
+                    return;
+                }
                 let bytes = folder_size(&take);
                 self.watches_view.take_ask = Some(watches::Ask::Delete { take, bytes });
             }
             Some(watches::TakeAction::KeepAnalysis(take)) => {
+                if self.refused_before_asking(&take, true) {
+                    return;
+                }
                 let sound = recordings_in(&take)
                     .unwrap_or_default()
                     .iter()
@@ -521,6 +531,20 @@ impl TimegrapherApp {
             Some(watches::TakeAction::MoveTo(take, id)) => self.move_take(&take, &id),
             Some(watches::TakeAction::CancelKeep) => self.bench.keeping.take_keep = None,
             None => {}
+        }
+    }
+
+    /// Whether a change to `take` (`keep`, as in [`Self::take_busy`]) is
+    /// refused before the question about it, saying why: it is being
+    /// recorded, on any bench, or busy with something else only the person
+    /// ends (#2870). What ends by itself may have ended by their answer.
+    fn refused_before_asking(&mut self, take: &Path, keep: bool) -> bool {
+        match self.take_refusal(take, keep) {
+            Some(Busy { why, ends: false }) => {
+                self.info_msg(why);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -673,8 +697,8 @@ impl TimegrapherApp {
         if let Some(from) = self.addable_take() {
             // The pane shows the watch it goes into, until a Cancel.
             self.bench.keeping.keep_back = Some(self.watches_view.picked());
-            self.watches_view.watch_open = Some(id.to_string());
-            self.watches_view.unsorted_open = false;
+            self.watches_view
+                .pick(watches_view::Picked::watch(id.to_string()));
             // A take folder with its session file goes in whole, copied
             // or moved.
             let dir = if from.is_dir() {
@@ -775,21 +799,30 @@ impl TimegrapherApp {
     /// for any bench ([`Self::bench_take_busy`]): a take recorded on a
     /// bench not on show is as busy (#1862).
     pub(super) fn take_refusal(&mut self, take: &Path, keep: bool) -> Option<Busy> {
-        self.any_bench(|a| a.bench_take_busy(take, keep))
+        let shown = self.shown_station();
+        self.any_bench(|a| a.bench_take_busy(take, keep, shown))
     }
 
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
     /// as its analysis) for the bench, if it can't: it is being recorded
     /// or read, or its analysis is being kept. A stopped session saved
-    /// into it is let go of first, by [`Self::answer_take_ask`].
-    fn bench_take_busy(&self, take: &Path, keep: bool) -> Option<Busy> {
+    /// into it is let go of first, by [`Self::answer_take_ask`]. Recorded
+    /// on a station other than the one `shown`, it names the station whose
+    /// Stop ends it (Hugh 211 on #3441).
+    fn bench_take_busy(&self, take: &Path, keep: bool, shown: Option<usize>) -> Option<Busy> {
         let inside = |p: &Path| p.starts_with(take);
         // Only the person ends these: a move waiting for them is dropped.
         let person = |why: String| Some(Busy { why, ends: false });
         // These end by themselves: a move waits for them.
         let ends = |why: String| Some(Busy { why, ends: true });
         if self.running() && self.bench.session.saved_to().is_some_and(inside) {
-            return person(crate::take_note::RECORDING.into());
+            return person(match self.shown_station() == shown {
+                true => crate::take_note::RECORDING.into(),
+                false => format!(
+                    "{} is still recording this take. Press Stop there first.",
+                    self.station_title(self.bench.station)
+                ),
+            });
         }
         if self.playing_in(take) {
             return person("This take is being played. Press Stop first.".into());
@@ -871,8 +904,7 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((id, name)) = went {
-                self.watches_view.watch_open = Some(id);
-                self.watches_view.unsorted_open = false;
+                self.watches_view.pick(watches_view::Picked::watch(id));
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);
@@ -958,7 +990,7 @@ impl TimegrapherApp {
     /// is picked again.
     pub(super) fn keep_cancelled(&mut self) {
         if let Some(p) = self.bench.keeping.keep_back.take() {
-            self.watches_view.pick_again(p);
+            self.watches_view.pick(p);
         }
     }
 
@@ -1101,17 +1133,22 @@ impl TimegrapherApp {
     /// The watch the take is of, as the Calibre card's title and the
     /// status bar name it: the one open in Watches, else the one the take
     /// names itself (its session file's), which isn't in Watches (false);
-    /// none for No Watch.
+    /// none for No Watch. A take opened from outside the Watches folder
+    /// keeps the name it gives over a watch picked since (#3049).
     pub(super) fn named_watch(&self) -> Option<(String, bool)> {
-        self.open_watch()
+        // As a session file wrote it, spaces at the ends dropped.
+        let own = Some(self.bench.take.watch.trim())
+            .filter(|n| !n.is_empty())
+            .map(|n| (n.to_string(), false));
+        let open = self
+            .open_watch()
             .map(|e| e.watch.name.clone())
             .filter(|n| !n.is_empty())
-            .map(|n| (n, true))
-            .or_else(|| {
-                // As a session file wrote it, spaces at the ends dropped.
-                let own = self.bench.take.watch.trim();
-                (!own.is_empty()).then(|| (own.to_string(), false))
-            })
+            .map(|n| (n, true));
+        match self.shown_outside_watches() {
+            true => own.or(open),
+            false => open.or(own),
+        }
     }
 
     /// The kept analysis, once written, put in its take's place.
@@ -1139,8 +1176,8 @@ impl TimegrapherApp {
         };
         match placed {
             Ok(None) => self.info_msg(format!(
-                "Removed the sound from \"{}\" and kept its analysis. It now uses {}, down \
-                 from {}.",
+                "Removed the sound from \"{}\" and kept its analysis. It now uses {} \
+                 (was {}).",
                 file_name(&take),
                 size_text(folder_size(&take)),
                 size_text(before)
@@ -1181,9 +1218,9 @@ impl TimegrapherApp {
             self.confirm = Some(Confirm::PickWatch(Some(id.to_string())));
             return;
         }
-        self.watches_view.watch_open = Some(id.to_string());
+        self.watches_view
+            .pick(watches_view::Picked::watch(id.to_string()));
         self.forget_quick_wind();
-        self.watches_view.unsorted_open = false;
         // The watch picked shows, not the list left over from before.
         self.watches_view.list_for = None;
         self.watches_view.quick_defaults = false;
@@ -1221,7 +1258,7 @@ impl TimegrapherApp {
         self.watches_view
             .list_for
             .as_ref()
-            .is_some_and(|p| self.watches_view.is_picked(p))
+            .is_some_and(|p| *p == self.watches_view.shown())
     }
 
     /// Whether picking `what` is refused, while listening: the readings
@@ -1238,6 +1275,7 @@ impl TimegrapherApp {
             .message
             .as_ref()
             .is_some_and(|(m, _)| stale.contains(m))
+            || self.says_taken()
         {
             self.message = None;
         }
@@ -1257,8 +1295,7 @@ impl TimegrapherApp {
             && self.bench.recording.live.is_some()
             && !self.needs_save_confirmation()
             && self.bench.session.unsaved_s() < 0.5;
-        self.watches_view.watch_open = None;
-        self.watches_view.unsorted_open = true;
+        self.watches_view.pick(watches_view::Picked::UNSORTED);
         // Its takes show, not the list left over from before.
         self.watches_view.list_for = None;
         self.bench.recording.quick_listen = false;
@@ -1363,7 +1400,8 @@ impl TimegrapherApp {
         if self.watches_view.watches_wide || self.list_shown() {
             return false;
         }
-        if self.watches_view.unsorted_open && self.watches_view.watch_open.is_none() {
+        let page = self.watches_view.shown();
+        if page == watches_view::Picked::UNSORTED {
             theme::keep_next(ui);
             if theme::tool_word_button(
                 ui,
@@ -1376,21 +1414,18 @@ impl TimegrapherApp {
                 self.watches_view.list_for = Some(watches_view::Picked::UNSORTED);
             }
             return true;
-        } else if self.open_watch().is_some() {
+        } else if self.shown_watch().is_some() {
+            // Only looked at, Listen doesn't take it (#3489).
+            let hint = match self.watches_view.is_picked(&page) {
+                true => {
+                    "Back to the list of watches, this one marked, the search kept: Listen \
+                     and the tests still take it until another row is picked"
+                }
+                false => "Back to the list of watches, this one marked, the search kept",
+            };
             theme::keep_next(ui);
-            if theme::tool_word_button(
-                ui,
-                Icon::Back,
-                "All Watches",
-                "Back to the list of watches, this one marked, the search kept: Listen \
-                 and the tests still take it until another row is picked",
-                false,
-                None,
-            ) {
-                self.watches_view.list_for = Some(watches_view::Picked {
-                    watch: self.watches_view.watch_open.clone(),
-                    unsorted: false,
-                });
+            if theme::tool_word_button(ui, Icon::Back, "All Watches", hint, false, None) {
+                self.watches_view.list_for = Some(page);
             }
             return true;
         }
@@ -1720,8 +1755,7 @@ impl TimegrapherApp {
         if self.watches_view.quick_defaults {
             self.quick_listen_defaults();
         }
-        self.watches_view.watch_open = None;
-        self.watches_view.unsorted_open = true;
+        self.watches_view.pick(watches_view::Picked::UNSORTED);
         // The Watches view shows the list, Unsorted Takes marked.
         self.watches_view.list_for = Some(watches_view::Picked::UNSORTED);
         self.bench.recording.quick_listen = true;
@@ -1769,8 +1803,8 @@ impl TimegrapherApp {
                 } else if f.new && std::mem::take(&mut self.watches_view.new_watch_on_mic) {
                     self.line_pick(Some(w.id.clone()), false);
                 } else if f.new {
-                    // As a click on it in the list picks it, while
-                    // listening too (#1981).
+                    // As a click on it in the list: picked, or only shown
+                    // while the Bench listens (#1981, #3489).
                     self.list_pick(w.id.clone());
                 } else if self.watches_view.watch_open.as_ref() == Some(&w.id)
                     && !self.running()

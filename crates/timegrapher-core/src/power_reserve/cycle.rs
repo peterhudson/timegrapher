@@ -279,30 +279,36 @@ impl Cycle {
     /// of each pause and of the stop, and in `position` the positions the
     /// watch was visited in, each once in the order first visited, joined
     /// by spaces, so a reader that knows only `position` names no position
-    /// the run never stood in. The whole cycle is `cycle.positions`.
+    /// the run never stood in. The whole cycle is `cycle.positions`. A run
+    /// that ended while the E-STOP held it ends its visit where the hold
+    /// began: what was held is measured as nothing and in no position.
     pub fn keep(&self, r: &mut Results) {
+        let mut run = self.clone();
+        if let (Some(from), Some(v)) = (run.holding, run.visits.last_mut()) {
+            v.to_s.get_or_insert(from);
+        }
         let codes: Vec<String> = self.positions.iter().map(|p| p.common().into()).collect();
         let mut visited: Vec<&str> = Vec::new();
-        for v in &self.visits {
+        for v in &run.visits {
             if !visited.contains(&v.position.as_str()) {
                 visited.push(&v.position);
             }
         }
         r.position = visited.join(" ");
         let stopped_in = (r.ending == Ending::Stopped)
-            .then(|| self.position_at(r.last_beat_s).map(String::from))
+            .then(|| run.position_at(r.last_beat_s).map(String::from))
             .flatten();
         r.cycle = Some(Cycled {
             positions: codes,
             settle_s: self.settle_s,
             each_s: self.each_s,
-            visits: self.visits.clone(),
             pause_positions: r
                 .pauses
                 .iter()
-                .map(|p| self.position_at(p.from_s).map(String::from))
+                .map(|p| run.position_at(p.from_s).map(String::from))
                 .collect(),
             stopped_in,
+            visits: run.visits,
         });
     }
 }
@@ -322,18 +328,51 @@ fn visit(p: Position, at_s: f64, settle_s: f64) -> Visit {
 /// `end_s`), less what the E-STOP held, in order. What [`left_out`]
 /// leaves is the rest.
 pub fn measured(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
+    (visits.iter())
+        .flat_map(|v| measured_visit(v, end_s))
+        .collect()
+}
+
+/// [`measured`], each stretch with the position its visit held the watch
+/// in: what a table of the take's positions reads of a cycled run.
+pub fn measured_in(visits: &[Visit], end_s: f64) -> Vec<(Position, f64, f64)> {
+    (visits.iter())
+        .filter_map(|v| Some((Position::parse(&v.position)?, v)))
+        .flat_map(|(p, v)| {
+            measured_visit(v, end_s)
+                .into_iter()
+                .map(move |(a, b)| (p, a, b))
+        })
+        .collect()
+}
+
+/// The visits that ended with nothing measured, their Settle not run out
+/// (position, arrival, end); of a run stopped at `stopped_s`, also the one
+/// it stopped in. A visit under way hasn't ended.
+pub fn ended_in_settle(visits: &[Visit], stopped_s: Option<f64>) -> Vec<(Position, f64, f64)> {
+    (visits.iter())
+        .filter_map(|v| {
+            let end = v.to_s.or(stopped_s)?;
+            let p = Position::parse(&v.position)?;
+            measured_visit(v, end)
+                .is_empty()
+                .then_some((p, v.from_s, end))
+        })
+        .collect()
+}
+
+/// One visit's part of [`measured`].
+fn measured_visit(v: &Visit, end_s: f64) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
-    for v in visits {
-        let mut at = v.measure_from_s;
-        let end = v.to_s.unwrap_or(end_s).min(end_s);
-        for &(a, b) in &v.held {
-            if a > at {
-                out.push((at, a.min(end)));
-            }
-            at = at.max(b);
+    let mut at = v.measure_from_s;
+    let end = v.to_s.unwrap_or(end_s).min(end_s);
+    for &(a, b) in &v.held {
+        if a > at {
+            out.push((at, a.min(end)));
         }
-        out.push((at, end));
+        at = at.max(b);
     }
+    out.push((at, end));
     out.retain(|(a, b)| b > a);
     out
 }

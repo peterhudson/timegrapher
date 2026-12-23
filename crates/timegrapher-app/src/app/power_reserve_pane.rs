@@ -337,12 +337,22 @@ impl TimegrapherApp {
 
     /// Keep listening while the window isn't drawing: save and read the
     /// sound that has come in, follow a Power Reserve Test to its end,
-    /// and stop a take with no beat heard (Stop With No Beat). Called from [`crate::pump`]'s thread.
+    /// and stop a take with no beat heard (Stop With No Beat). A test
+    /// plan is followed too, listening or waiting for a step's time, so
+    /// each step starts and ends when due (#3424). Called from
+    /// [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
-        if self.bench.recording.capture.is_none() {
+        let plan = self.plan_goes_on();
+        if self.bench.recording.capture.is_none() && !plan {
             return 0;
         }
+        // With no input too: a step's save is seen to end there, which the
+        // plan waits for (#3481).
         let taken = self.poll_for(super::PUMP_BUDGET);
+        if plan {
+            self.guided_follow();
+            self.bench_frame(false);
+        }
         self.reserve_follow();
         self.no_beat_follow();
         taken
@@ -403,6 +413,7 @@ impl TimegrapherApp {
             t.wind_s = wind_s;
         }
         self.reserve_cycle_turn(now, beat_s);
+        self.keep_cycle_so_far();
         // The hours so far, about once a minute: the whole hours kept,
         // the newest measured again.
         if now - self.bench.test.reserve_hours_s < power_reserve::READ_AGAIN_S {
@@ -638,6 +649,7 @@ impl TimegrapherApp {
                 .contains(&Some(power_reserve::Ending::Stopped));
             t.results = results;
         }
+        self.keep_cycle_results();
         if let Some(h) = h {
             grow_row(
                 &mut self.bench.panes_view.panes.tiles,

@@ -26,12 +26,13 @@ impl Drop for Mic {
     }
 }
 
-/// The microphone, unless another call has it.
+/// The microphone, unless another call has it. The guard is made only on a
+/// claim: one made and dropped on a refusal would free the holder's (#3403).
 pub fn claim_mic() -> Option<Mic> {
     MIC_BUSY
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_ok()
-        .then_some(Mic(()))
+        .then(|| Mic(()))
 }
 
 /// Where a take goes: a test folder, or a new one among a library
@@ -344,6 +345,8 @@ mod tests {
     #[test]
     fn one_call_at_a_time_has_the_mic() {
         let first = claim_mic().expect("free");
+        // Refused each time: a refusal leaves the holder's claim (#3403).
+        assert!(claim_mic().is_none());
         assert!(claim_mic().is_none());
         drop(first);
         assert!(claim_mic().is_some());
