@@ -1585,7 +1585,7 @@ fn a_first_minutes_lines_are_the_newest_reads_own() {
         }
         app.poll();
         // Nothing is added beside a read's run.
-        if app.bench.results.trend_read_to.is_some() {
+        if !shown.is_empty() {
             assert_eq!(app.bench.results.trend, shown);
         }
         let start = std::time::Instant::now();
@@ -1601,6 +1601,9 @@ fn a_first_minutes_lines_are_the_newest_reads_own() {
             std::thread::sleep(std::time::Duration::from_millis(2));
             app.refresh_trend_shown(&ctx);
         }
+        // It is read once for each read, not on every frame.
+        app.refresh_trend_shown(&ctx);
+        assert!(app.bench.results.bg.trend.is_none(), "read again");
         let live = app.bench.recording.live.as_ref().unwrap();
         assert!(live.reads_as_file(), "still in its first minute");
         shown = live.figures().unwrap().trend(app.bench.take.average_s);
