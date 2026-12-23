@@ -34,7 +34,7 @@ has, in this order:
   entries or more that agree to 20 ppm, about two minutes of recording. Until then
   the log gives the pauses only, and the rate goes on the USB lines or the
   known correction.
-- **Quartz Correction** (Settings > Quartz Correction, chapter 3) times the card
+- **Quartz Correction** (on each card in Settings > Stations, chapter 3) times the card
   against the computer's clock while you listen, and offers to keep the
   error once it is known to half a ppm, after 20 minutes or more.
 - **The correction:** a card `ppm` fast makes rates read slow by about

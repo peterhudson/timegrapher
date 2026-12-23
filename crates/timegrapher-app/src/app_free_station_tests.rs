@@ -1761,13 +1761,13 @@ fn a_take_given_at_launch_opens_as_its_own_watch() {
         "take_part01-001.wav",
         10.0,
     ));
-    let mut given = vec![take.clone(), takes.join("../takes/old one")];
+    let given = vec![take.clone(), takes.join("../takes/old one")];
     #[cfg(unix)]
-    {
+    let given = {
         let link = base.join("link to it");
         std::os::unix::fs::symlink(&take, &link).unwrap();
-        given.push(link);
-    }
+        [given, vec![link]].concat()
+    };
     for path in given {
         let mut app = TimegrapherApp::new(Some(path.clone()), Some(settings.clone()));
         while app.bench.recording.batch.is_some() {

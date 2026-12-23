@@ -3,15 +3,15 @@
 # kept in plans.json; Station 1 has a simulated stand (OTG_SIM_STAND).
 output = "test-plan.png"
 
-# 1 Plan, 2 Edit Steps…, 3 New Test's place (Cancel Test once set up),
-# 4 the pane's ?, 5 the title line, 6 a step's row and its state,
-# 7 Start Plan on the Listen card (greyed here: no watch is picked).
-marks = [[1, 160, 255, 160, 292], [2, 292, 255, 292, 292], [3, 410, 255, 410, 292],
-         [4, 1795, 300], [5, 268, 338], [6, 1662, 453], [7, 668, 137]]
+# 1 Plan, 2 New Test's place (Cancel Test once set up), 3 the pane's ?,
+# 4 the title line, 5 a step's row and its state, 6 Start Plan on the
+# Listen card (greyed here: no watch is picked).
+marks = [[1, 160, 255, 160, 292], [2, 302, 255, 302, 292], [3, 1795, 300],
+         [4, 260, 338], [5, 1672, 462], [6, 660, 137]]
 
-actions = [["sleep", 5], ["click", 354, 235], ["sleep", 3]]
+actions = [["sleep", 5], ["click", 247, 234], ["sleep", 3]]
 
-layout = ["column", [0.45, "TestPlan"], [0.55, "Strip"]]
+layout = ["column", [0.55, "TestPlan"], [0.45, "Strip"]]
 
 [config."plans.json"]
 schema = "timegrapher.plans/1"
@@ -21,6 +21,10 @@ plans = [{ name = "Morning Check", steps = [
     { kind = "hold-a-position", position = "DU", for_s = 7200.0 },
     { kind = "positions-test", wind = "24-hours-after" },
 ] }]
+
+[config."stands.json"]
+schema = "timegrapher.stands/1"
+stands = [{ controller = { sim = 1 }, rotation = { bus_id = 1, direction = "forward", zero = 2048, limits_deg = [-150.0, 150.0] }, tilt = { bus_id = 2, direction = "forward", zero = 2048, limits_deg = [-95.0, 95.0] } }]
 
 [env]
 OTG_SIM_STAND = "1"
