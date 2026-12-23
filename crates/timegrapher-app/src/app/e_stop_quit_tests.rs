@@ -221,3 +221,28 @@ fn set_up_opens_a_stand_nothing_drives_let_go() {
     app.open_set_up(&egui::Context::default(), 0, true);
     lets_go(&mut app, "Set Up opened");
 }
+
+/// Knocked past its encoder's seam between two tests (#3659), a stand is
+/// asked about as the next one opens it, before anything tries to turn it.
+#[test]
+fn a_stand_knocked_past_its_seam_is_asked_about_as_it_opens() {
+    if !in_its_own_process("a_stand_knocked_past_its_seam_is_asked_about_as_it_opens") {
+        return;
+    }
+    let servo = |id: u8| {
+        format!(r#"{{"bus_id":{id},"direction":"forward","zero":2048,"limits_deg":[-175,175]}}"#)
+    };
+    let kept = format!(
+        r#"{{"schema":"timegrapher.stands/1","stands":[{{"controller":{{"sim":1}},"rotation":{},"tilt":{}}}]}}"#,
+        servo(2),
+        servo(1)
+    );
+    let folder = std::env::var_os("TIMEGRAPHER_CONFIG_DIR").unwrap();
+    std::fs::write(std::path::Path::new(&folder).join("stands.json"), kept).unwrap();
+    let open = || Turner::open(&sim_stand(1), Arc::default(), Default::default()).unwrap();
+    bench::sim_turn_by_hand(1, 3900);
+    open().confirm();
+    assert!(open().confirmed());
+    bench::sim_turn_by_hand(1, 100);
+    assert!(!open().confirmed());
+}

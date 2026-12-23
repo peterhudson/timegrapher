@@ -75,7 +75,8 @@ const NOT_CONFIRMED: &str = "nobody has said the stand matches its drawing since
 /// The stands the person has said match their drawing, while the app
 /// keeps track of them (plan #3198 step 3, #3184): one confirmation
 /// carries across tests and plans until the app restarts, a stand's
-/// controller isn't found, a reply is lost or a move doesn't arrive.
+/// controller isn't found, a reply is lost, a move doesn't arrive or it may
+/// have been turned past its seam by hand.
 static CONFIRMED: Mutex<Vec<StandId>> = Mutex::new(Vec::new());
 
 fn confirmed_stands() -> MutexGuard<'static, Vec<StandId>> {
@@ -505,11 +506,13 @@ impl Turner {
         let (_, store, unreadable) = load_store();
         let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;
         bench.controller().stop_on(Some(stop));
-        Ok(Turner {
+        let mut t = Turner {
             names,
             id: Some(id.clone()),
             ..Turner::new(bench, stand, tilt, rotation)
-        })
+        };
+        let _ = t.pose();
+        Ok(t)
     }
 
     /// The Stand pane's Details of this stand ([`super::bench::Details`]),
@@ -533,9 +536,13 @@ impl Turner {
         if let Some(id) = &self.id {
             confirm(id);
         }
+        let ids = [self.tilt_id, self.rotation_id];
+        self.bench.controller().forget_known(&ids);
     }
 
     /// Where both servos read now, to draw the stand there and ask.
+    /// The app loses track of the stand where one may have been turned by
+    /// hand past its encoder's seam, so it asks before it turns it (#3659).
     pub fn pose(&mut self) -> Result<Pose, String> {
         let read = (self.angle(Role::Tilt)).and_then(|t| Ok((t, self.angle(Role::Rotation)?)));
         match read {
@@ -620,11 +627,12 @@ impl Turner {
             return false;
         }
         self.slips += 1;
-        let on = self.slips <= SLIPS_CARRIED && self.pose().is_ok();
-        if on {
-            self.confirm();
+        if self.slips > SLIPS_CARRIED {
+            return false;
         }
-        on
+        // The pose loses track of it again where it isn't to be turned.
+        self.id.iter().for_each(confirm);
+        self.pose().is_ok() && self.confirmed()
     }
 
     /// A reading starts ([`Turner::begin_reading`]). One that fails to
@@ -709,8 +717,8 @@ impl Turner {
     /// The moves to `stop`, made in order by [`ordered_move`]: the angles
     /// both servos read after, and the angles planned.
     fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
-        let tilt = self.bench.controller().read(self.tilt_id)?;
-        let rotation = self.bench.controller().read(self.rotation_id)?;
+        let tilt = self.bench.controller().read_known(self.tilt_id)?;
+        let rotation = self.bench.controller().read_known(self.rotation_id)?;
         // Both read inside, and the limits reach a named position, before
         // anything moves; [`ordered_move`] checks every stop the same way.
         if let Some(p) = stop.position() {
@@ -762,6 +770,9 @@ impl Turner {
     fn angle(&mut self, role: Role) -> Result<f64, TurnError> {
         let id = self.id(role);
         let raw = self.bench.controller().read(id)?;
+        if !self.bench.controller().know(id, raw, [raw; 2]) {
+            self.id.iter().for_each(forget);
+        }
         match self.stand.axis(role).reading(raw) {
             Reading::Inside { deg } => Ok(deg),
             Reading::Outside {
@@ -1088,8 +1099,8 @@ pub(crate) fn ordered_move(
 ) -> Result<Vec<Leg>, Refused> {
     let tilt_axis = stand.axis(Role::Tilt);
     let rot_axis = stand.axis(Role::Rotation);
-    let tilt_raw = ctl.read(ids.tilt)?;
-    let rot_raw = ctl.read(ids.rotation)?;
+    let tilt_raw = ctl.read_known(ids.tilt)?;
+    let rot_raw = ctl.read_known(ids.rotation)?;
     let plan = |axis: &Axis, raw: u16, deg: f64| {
         let mv = axis
             .plan(raw, deg)
@@ -1133,7 +1144,7 @@ pub(crate) fn ordered_move(
         if role == Role::Rotation {
             // Read afresh: the tilt must still rest level as the rotation
             // starts, whether or not its leg was driven.
-            let at_deg = inside(tilt_axis, ctl.read(ids.tilt)?);
+            let at_deg = inside(tilt_axis, ctl.read_known(ids.tilt)?);
             if at_deg.is_none_or(|d| d.abs() > REST_DEG) {
                 return Err(Refused::Missed(Miss {
                     role: Role::Tilt,
@@ -1143,7 +1154,7 @@ pub(crate) fn ordered_move(
                 }));
             }
         }
-        let from_raw = ctl.read(id)?;
+        let from_raw = ctl.read_known(id)?;
         let mv = plan(axis, from_raw, deg)?;
         let driven = !there(&mv);
         let to_raw = if driven {
@@ -1170,7 +1181,7 @@ pub(crate) fn ordered_move(
     // Every leg arrived, but the rotation is limp while the tilt moves
     // after it, and can slip then: both must rest at `to` (#3415).
     for (axis, deg) in [(tilt_axis, to.tilt_deg), (rot_axis, to.rotation_deg)] {
-        let at_deg = inside(axis, ctl.read(ids.of(axis.role()))?);
+        let at_deg = inside(axis, ctl.read_known(ids.of(axis.role()))?);
         let goal_deg = axis.limits().place(deg).unwrap_or(deg);
         if at_deg.is_none_or(|d| (d - goal_deg).abs() > REST_DEG) {
             return Err(Refused::Missed(Miss {

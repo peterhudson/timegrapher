@@ -1624,3 +1624,30 @@ fn letting_go_asks_again_and_asks_every_servo() {
     assert!(c.let_go(&[1, 2]).is_err());
     assert_eq!(bus.bus().torque_on(2), Some(false));
 }
+
+/// Norm 262's rule on #3659, in counts: over the seam only where that way
+/// is the shorter, from the nearer end of where the servo could be.
+#[test]
+fn past_the_seam_is_the_shorter_way_from_where_it_could_be() {
+    for (known, raw, past) in [
+        ([4000, 4000], 100, true),
+        ([100, 100], 4000, true),
+        ([4000, 4000], 1952, false),
+        ([4000, 4000], 1951, true),
+        ([1000, 4000], 100, true),
+        ([1000, 4000], 900, false),
+        ([1000, 4000], 2500, false),
+        ([100, 3000], 4000, true),
+    ] {
+        assert_eq!(past_seam(known, raw), past, "{known:?} {raw}");
+    }
+}
+
+/// What is known of a controller's servos is kept from one opening to the
+/// next, unplugged between them or not (Norm 262 on #3659).
+#[test]
+fn where_the_servos_were_is_kept_between_openings() {
+    let on = |n| known_on(&ControllerKey::Sim(n));
+    assert!(Arc::ptr_eq(&on(9050), &on(9050)));
+    assert!(!Arc::ptr_eq(&on(9050), &on(9051)));
+}

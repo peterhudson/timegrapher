@@ -3055,7 +3055,13 @@ test yet: a test begun on it stops before it begins, saying the stand
 can't turn the watch. A stand set up before that now reads outside its limits
 opens on that first: core's words naming the button that brings it
 back, the jog rows, then "It is back between its limits." and **Go On
-to Which Motor**. Close, or Settings closing, ends Set Up and keeps what
+to Which Motor**. A stand knocked by hand past the end of its range, over its
+encoder's seam, reads as if it had gone the other way round, and the next
+turn would wind its lead a turn further. Core keeps where each servo was
+until the app quits, unplugged meanwhile or not; one that now reads nearer
+over the seam than along its counts turns nothing until the person says
+again that the stand matches its drawing, its lead running free (#3659,
+core `controller::past_seam`). Close, or Settings closing, ends Set Up and keeps what
 was done; the stands' settings file is written as each step is answered.
 
 **The Watches folder.** The watches and their takes are kept in one

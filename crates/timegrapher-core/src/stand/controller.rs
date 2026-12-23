@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
 use super::geometry::{self, Axis, Move, PlanError, Reading};
 use super::live::Feed;
-use super::port::{self, ControllerInfo, PortError, Stream};
+use super::port::{self, ControllerInfo, ControllerKey, PortError, Stream};
 use super::window::{window, Window};
 
 /// How often a moving servo is asked whether it has arrived.
@@ -72,6 +72,41 @@ pub(crate) const LEFT_COUNTS: u16 = 3;
 /// left reading `left`: within [`LEFT_COUNTS`], in plain counts.
 pub(crate) fn untouched(present: u16, left: u16) -> bool {
     present.abs_diff(left) <= LEFT_COUNTS
+}
+
+/// Where a servo could be with nobody touching it, from the lowest count
+/// to the highest (Norm 262 on #3659): both the count it rests on after a
+/// move that arrived; while one is under way, or where one failed, the
+/// count it left and the one it was sent to.
+type Known = (u8, [u16; 2]);
+
+/// The servos of one controller, each as last [`Known`].
+type KnownServos = Arc<Mutex<Vec<Known>>>;
+
+/// What is known of the servos on the controller known by `key`, kept
+/// until the app quits however often it is opened or unplugged.
+fn known_on(key: &ControllerKey) -> KnownServos {
+    static KNOWN: Mutex<Vec<(ControllerKey, KnownServos)>> = Mutex::new(Vec::new());
+    let mut all = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = all.iter().find(|k| k.0 == *key) {
+        return Arc::clone(&k.1);
+    }
+    let new = KnownServos::default();
+    all.push((key.clone(), Arc::clone(&new)));
+    new
+}
+
+/// Whether a servo that could be at `lo` to `hi` and reads `raw` may have
+/// been turned by hand past its encoder's seam: the way there is shorter
+/// over the seam than along the counts, which no move of the app's leaves
+/// (Norm 262 on #3659).
+fn past_seam([lo, hi]: [u16; 2], raw: u16) -> bool {
+    let turn = geometry::COUNTS_PER_TURN;
+    match raw {
+        _ if raw < lo => turn - hi + raw < lo - raw,
+        _ if raw > hi => turn - raw + lo < raw - hi,
+        _ => false,
+    }
 }
 
 /// How many times one command to a servo is sent before a move gives up
@@ -140,6 +175,10 @@ pub(crate) enum ControlError {
         past_high_deg: f64,
         short_of_low_deg: f64,
     },
+    /// The servo reads as turned by hand past its encoder's seam since it
+    /// was last known ([`past_seam`]): its lead may be wound a turn
+    /// further than the count says.
+    PastSeam,
     /// After recentring, the seam still isn't in the gap.
     SeamNotInGap { id: u8 },
     /// The move was stopped part way ([`Controller::stop_on`]): the
@@ -176,6 +215,10 @@ impl std::fmt::Display for ControlError {
             ControlError::Outside { id, .. } => write!(
                 f,
                 "servo on bus ID {id} is outside its limits: jog it back between them"
+            ),
+            ControlError::PastSeam => write!(
+                f,
+                "the stand may have been turned past the end of its range by hand"
             ),
             ControlError::SeamNotInGap { id } => write!(
                 f,
@@ -237,6 +280,9 @@ pub(crate) struct Controller {
     /// didn't finish: written back, not read afresh, on the next try, as
     /// the one read then may be the recentre's (Norm 174 on #3052).
     kept: Vec<(u8, u16)>,
+    /// Where each servo could be, shared with every opening of this
+    /// controller ([`known_on`]).
+    known: KnownServos,
     /// Shown both servos at each check of a move ([`Controller::follow`]).
     feed: Option<Feed>,
 }
@@ -261,6 +307,7 @@ impl Controller {
             limit: MOVE_TIMEOUT,
             left: Vec::new(),
             kept: Vec::new(),
+            known: KnownServos::default(),
             feed: None,
         }
     }
@@ -351,7 +398,9 @@ impl Controller {
 
     /// [`Controller::open`] for the one that reads alone.
     pub(super) fn open_now(info: &ControllerInfo) -> std::result::Result<Self, PortError> {
-        port::open(info).map(Controller::new)
+        let mut opened = Controller::new(port::open(info)?);
+        opened.known = known_on(&info.key);
+        Ok(opened)
     }
 
     /// The bus IDs in `ids` a servo answers to. Moves nothing.
@@ -385,6 +434,35 @@ impl Controller {
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
         let value = self.again(|b| b.present_position(id))?.value;
         one_turn(id, value)
+    }
+
+    /// [`Controller::read`], refused where the servo may have been turned
+    /// by hand past its encoder's seam ([`past_seam`]).
+    pub(crate) fn read_known(&mut self, id: u8) -> Result<u16> {
+        let raw = self.read(id)?;
+        match self.know(id, raw, [raw; 2]) {
+            true => Ok(raw),
+            false => Err(ControlError::PastSeam),
+        }
+    }
+
+    /// The servo on `id`, reading `raw`, could be at `now` from here.
+    /// False where it may be past its seam: then what was known stays.
+    pub(crate) fn know(&mut self, id: u8, raw: u16, now: [u16; 2]) -> bool {
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        match known.iter_mut().find(|k| k.0 == id) {
+            Some(k) if past_seam(k.1, raw) => return false,
+            Some(k) => k.1 = now,
+            None => known.push((id, now)),
+        }
+        true
+    }
+
+    /// Forget where the servos on `ids` were: the person says the stand is
+    /// as they read, its lead running free.
+    pub(crate) fn forget_known(&mut self, ids: &[u8]) {
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        known.retain(|k| !ids.contains(&k.0));
     }
 
     /// Everything the servo on `id` reports of itself, and its count,
@@ -479,6 +557,7 @@ impl Controller {
         let moved = self.drive(id, mv.goal, pace);
         let off = self.again(|b| b.set_torque(id, Torque::Off));
         let held = moved?;
+        self.know(id, held, [held; 2]);
         off?;
         let end = self.limp_reading(id)?;
         self.leave(id, end);
@@ -534,6 +613,7 @@ impl Controller {
     fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
         self.may_start(id)?;
         let present = self.turns_known(id)?;
+        self.know(id, present, [present.min(goal), present.max(goal)]);
         let unit = self.again(|b| b.speed_unit(id))?.value;
         let speed = match pace {
             Pace::Turn => unit.speed(geometry::counts_of(TURN_DEG_PER_S)),
@@ -771,6 +851,8 @@ impl Controller {
         let raw = self.read(id)?;
         let centred = self.bus.centre_here(id).map_err(ControlError::from);
         let mid = centred.and_then(|a| one_turn(id, a.value))?;
+        // Its counts start again from here.
+        self.forget_known(&[id]);
         // A recentre clears the servo's turn count too (#3056).
         self.leave(id, mid);
         Ok((raw, mid))

@@ -628,6 +628,14 @@ pub fn sim_left_turning(n: usize) {
     sent.expect("a simulated bus answers");
 }
 
+/// Turn the rotation of simulated controller `n` by hand to raw count
+/// `count`.
+#[cfg(feature = "sim")]
+pub fn sim_turn_by_hand(n: usize, count: u16) {
+    let sim = port::sim_stream(n, false);
+    assert!(sim.bus().turn_by_hand(port::SIM_ROTATION_ID, count));
+}
+
 /// Whether a servo of simulated controller `n` has its torque on, seen
 /// without a word on its bus.
 #[cfg(feature = "sim")]
