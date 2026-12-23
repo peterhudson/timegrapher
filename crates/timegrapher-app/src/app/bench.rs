@@ -149,10 +149,13 @@ impl TimegrapherApp {
         if i == self.shown_at {
             return Some(f(self));
         }
+        // A pick made on that bench doesn't end the page looked at here.
+        let page = self.watches_view.looking_at.take();
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let r = f(self);
         self.swap_bench(h);
+        self.watches_view.looking_at = page;
         Some(r)
     }
 
