@@ -1044,3 +1044,39 @@ fn a_visit_left_out_is_read_by_no_until() {
     let s = until::spans(&one, 1, 300.0, &[], 2000.0);
     assert_eq!(whole(&s), [true, true, false]);
 }
+
+/// A turn that missed its position leaves a visit of no length, and that
+/// has no figures: a poise due under an amplitude never reads it.
+#[test]
+fn a_visit_of_no_length_has_no_figures() {
+    use crate::scenarios::{beat_log, Scenario};
+    let log = beat_log(
+        &Scenario {
+            name: "steady",
+            summary: "",
+            expect: "",
+            finds: &[],
+            duration_s: 120.0,
+            rate: Box::new(|_| 5.0),
+            amplitude: Box::new(|_| 270.0),
+            beat_error: Box::new(|_| 0.4),
+        },
+        7,
+    );
+    let read = |from_s: f64, to_s: f64| {
+        let span = until::Span {
+            position: "CL".into(),
+            visit_s: from_s,
+            from_s,
+            to_s,
+            whole: false,
+        };
+        until::figures(&log, None, &[], &[], &span)
+    };
+    let (amplitude, rate) = read(30.0, 90.0);
+    assert!(amplitude.is_some() && rate.is_some());
+    // On a window's edge, inside one, and settling past its end.
+    for (from, to) in [(60.0, 60.0), (61.0, 61.0), (80.0, 60.0)] {
+        assert_eq!(read(from, to), (None, None), "{from} to {to}");
+    }
+}

@@ -241,10 +241,6 @@ pub fn figures(
     masked: &[(f64, f64)],
     span: &Span,
 ) -> (Option<f64>, Option<f64>) {
-    // A turn that missed its position begins no visit to measure (#3415).
-    if span.to_s <= span.from_s {
-        return (None, None);
-    }
     let m = crate::session::measure_masked(log, clock, breaks, masked, span.from_s, span.to_s);
     (m.amplitude_deg, m.rate_s_per_day)
 }
