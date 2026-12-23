@@ -668,7 +668,7 @@ impl TimegrapherApp {
 
     /// The take now at `to`, moved back to Unsorted Takes (#3506): it
     /// names no watch any more, and the next Listen is a Quick Listen.
-    fn unfiled(&mut self, to: &Path) {
+    pub(super) fn unfiled(&mut self, to: &Path) {
         if self.take_on_show().or_else(|| self.take_held()).as_deref() == Some(to) {
             self.watches_view.quick_defaults = true;
         }
@@ -676,8 +676,7 @@ impl TimegrapherApp {
         match library::unname_take(to) {
             Ok(()) => self.info_msg(format!("Moved \"{name}\" to Unsorted Takes.")),
             Err(e) => self.error(format!(
-                "\"{name}\" is in Unsorted Takes now, but its session file still names its \
-                 watch: {e}"
+                "\"{name}\" is in Unsorted Takes, but still names its watch\n{e}"
             )),
         }
     }

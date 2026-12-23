@@ -592,6 +592,17 @@ fn a_take_on_show_moved_to_unsorted_takes_names_no_watch() {
         app.message.as_ref().map(|(m, _)| m.as_str()),
         Some("Moved \"a take\" to Unsorted Takes.")
     );
+    // Its session file can't be read: the reason is on a line of its own
+    // (Hugh 211 on PR #3607).
+    std::fs::write(to.join(MANIFEST), "watch = ").unwrap();
+    let why = library::unname_take(&to).unwrap_err();
+    app.unfiled(&to);
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.clone()),
+        Some(format!(
+            "\"a take\" is in Unsorted Takes, but still names its watch\n{why}"
+        ))
+    );
     let _ = std::fs::remove_dir_all(base);
 }
 
