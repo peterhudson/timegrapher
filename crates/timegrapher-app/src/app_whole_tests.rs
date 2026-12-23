@@ -908,17 +908,20 @@ fn a_stopped_take_of_two_watches_reads_one_and_names_the_other() {
         cfg.sounds.iter_mut().for_each(|s| s.gain *= gain);
         generate(&cfg, |_| 270.0, |_| 0.0)
     };
-    for (a_s, b_s) in [(45.0, 90.0), (60.0, 40.0)] {
-        let mut audio = watch(28_800, a_s, 43.0, 1.0);
+    for ((a, a_s), (b, b_s)) in [
+        ((28_800, 45.0), (21_600, 90.0)),
+        ((21_600, 90.0), (28_800, 45.0)),
+    ] {
+        let mut audio = watch(a, a_s, 43.0, 1.0);
         audio.samples.extend(watch(28_800, 20.0, 0.0, 0.0).samples);
-        audio.samples.extend(watch(21_600, b_s, 4.0, 1.0).samples);
+        audio.samples.extend(watch(b, b_s, 4.0, 1.0).samples);
         let base = std::env::temp_dir().join(format!("tg-two-{a_s}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let mut stopped = stopped_listened(&base, &audio, |_| {});
         let mut opened = opened_take(&base.join("live"));
-        let first = (28_800, 43.0, (0.0, a_s));
-        let second = (21_600, 4.0, (a_s + 20.0, a_s + 20.0 + b_s));
+        let first = (a, 43.0, (0.0, a_s));
+        let second = (b, 4.0, (a_s + 20.0, a_s + 20.0 + b_s));
         let (own, other) = match a_s > b_s {
             true => (first, second),
             false => (second, first),

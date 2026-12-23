@@ -344,3 +344,24 @@ fn analyze_names_the_other_watch_too() {
     let expected = s.beats_found as f64 / s.beats_found_fraction;
     assert!((expected / held - 1.0).abs() < 0.02, "{expected} of {held}");
 }
+
+/// The second watch's part starts at its own first beat, whatever the
+/// stand's noise before it: read from the window it was first locked on to
+/// in, these two started 26 s late, tracked off their place from the noise
+/// on, and 5.8 s late, a start in the noise that beat as steadily taken for
+/// the watch's (#2954).
+#[test]
+fn the_second_watchs_part_starts_at_its_first_beat() {
+    for (a, b, seed) in [(28_800, 21_600, 11), (21_600, 28_800, 12)] {
+        let mut x = watch(a, 60.0, A, seed);
+        x.extend(stand(20.0));
+        x.extend(watch(b, 45.0, B, seed + 50));
+        let log = stream::analyze_samples(&x, FS, &StreamConfig::default());
+        let [o] = log.other_rates[..] else {
+            panic!("{a} then {b}: {:?}", log.other_rates);
+        };
+        assert_eq!(o.bph, b);
+        assert!((80.0..80.5).contains(&o.from_s), "{a} then {b}: {o:?}");
+        assert!((124.5..125.0).contains(&o.to_s), "{a} then {b}: {o:?}");
+    }
+}
