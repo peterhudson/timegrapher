@@ -5,6 +5,7 @@
 use super::poise_tests::draw;
 use super::tests::reopened;
 use super::*;
+use timegrapher_core::measure::Caveat;
 use timegrapher_core::session::{BeatErrorSource, Position as P};
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -92,6 +93,13 @@ fn an_opened_positions_test_shows_its_own_table() {
         assert!(drawn.contains(words), "{words}: {drawn}");
     }
     assert!(!drawn.contains("This Take"), "{drawn}");
+    // Dial Down's watch is named once: the whole take's read names it, and
+    // the table doesn't look for it again (#3450).
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let dd = t.six.0.iter().find(|r| r.position == P::CB).expect("read");
+    let other = |c: &&Caveat| matches!(c, Caveat::OtherRateHeard { .. });
+    let named: Vec<_> = dd.measurement.caveats.iter().filter(other).collect();
+    assert_eq!(named.len(), 1, "{named:?}");
     let csv = app.positions_export(&egui::Context::default(), ',');
     in_order(&csv.expect("measured"), &steps);
     // Save as Text writes them in the table's order too.
@@ -204,15 +212,17 @@ fn a_rate_heard_instead_is_asked_of_each_visit_that_is_read() {
 }
 
 /// A cycled run's table, one entry to `session`, isn't asked for the rate
-/// heard instead (#3440; Vernon 415 on #3606).
+/// heard instead (#3440; Vernon 415 on #3606). The other watch beats at half
+/// the run's rate, which the whole take's read doesn't tell apart (#2905):
+/// one it does is named, as in every reading (#3450).
 #[test]
 fn a_cycled_run_is_not_asked_for_the_rate_heard() {
     use timegrapher_core::power_reserve::cycle::Cycle;
     let stops = [
         ("DU", 28_800),
         ("DU", 28_800),
-        ("DD", 21_600),
-        ("DD", 21_600),
+        ("DD", 14_400),
+        ("DD", 14_400),
     ];
     let dir = take("cycled", &stops, false);
     std::fs::write(
@@ -232,5 +242,5 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
     let _ = std::fs::remove_dir_all(&dir);
     let said = format!("{t:?}");
     assert!(t.six.0.len() == 2, "{said}");
-    assert!(!said.contains("21600"), "{said}");
+    assert!(!said.contains("14400"), "{said}");
 }
