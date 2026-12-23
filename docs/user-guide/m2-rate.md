@@ -43,7 +43,7 @@ stretch whose beats span under 10 s gives no rate.
 **A long reading,** one that hears 35 min or more, gives the time the
 watch gained over the time it was heard, worked out from the beats at
 each stretch's two ends. One line counts the middle of a take most, so a
-rate that settles early would read low on it.
+rate that starts high and soon settles would read low on it.
 
 **The 10 s windows** behind the rate's ± and its spread are each read
 from their two halves: the line's period, corrected by how far the

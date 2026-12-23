@@ -486,7 +486,8 @@ pub fn slice_s(duration_s: f64) -> f64 {
 
 /// [`fit_pieces`] with, from [`GAINED_FROM_S`] heard, its rate the time
 /// gained over the time heard: one line counts a run's middle most and its
-/// ends least, so a rate that settles early reads low on it (#2093, #3490).
+/// ends least, so a rate that starts high and soon settles reads low on it
+/// (#2093, #3490).
 pub fn fit_run(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     let mut f = fit_pieces(beats, bph, cuts)?;
     let heard = pieces(beats, cuts).into_iter().filter(|p| whole(p));
