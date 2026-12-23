@@ -261,17 +261,6 @@ impl TimegrapherApp {
         path: &Path,
         length_s: Option<f64>,
     ) -> (Stretches, Vec<(f64, f64)>) {
-        let m = timegrapher_core::session::Manifest::default();
-        let entries = self.recorded_entries(path, length_s);
-        super::take_io::manifest_positions(&m, &entries, length_s, None)
-    }
-
-    /// The entries [`Self::recorded_positions`] reads.
-    pub(super) fn recorded_entries(
-        &self,
-        path: &Path,
-        length_s: Option<f64>,
-    ) -> Vec<RecordingEntry> {
         let Some(r) = timegrapher_core::recorder::recorded_setup(path) else {
             return Default::default();
         };
@@ -279,13 +268,15 @@ impl TimegrapherApp {
             .first_position
             .clone()
             .or_else(|| position_in_name(path).map(|p| p.code().to_string()));
-        first.map_or_else(Vec::new, |f| {
+        let entries = first.map_or_else(Vec::new, |f| {
             r.stretches(
                 &f,
                 self.bench.session.settle_len(),
                 length_s.unwrap_or(f64::INFINITY),
             )
-        })
+        });
+        let m = timegrapher_core::session::Manifest::default();
+        super::take_io::manifest_positions(&m, &entries, length_s, None)
     }
 }
 

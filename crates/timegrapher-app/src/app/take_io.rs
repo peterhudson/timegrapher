@@ -1695,11 +1695,10 @@ impl TimegrapherApp {
         self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();
         if let Some(r) = timegrapher_core::recorder::recorded_setup(path) {
-            // Cut off before its stand turned anywhere: masked whole, as it
+            // Cut off with its position not known: masked from there, as it
             // was when it was heard, a mask only a save writes (#3449).
-            let whole = timegrapher_core::take_length::of_files(files);
-            if let Some(end) = whole.filter(|_| r.unplaced()) {
-                self.put_masked(vec![(0.0, end)]);
+            if let Some(end) = timegrapher_core::take_length::of_files(files) {
+                self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
             return self.put_recorded(r, path);
@@ -1809,10 +1808,6 @@ impl TimegrapherApp {
             }
             None => {
                 let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
-                // Cut off with its position no longer known: read to there.
-                let m = Manifest::default();
-                let entries = self.recorded_entries(path, length);
-                self.bench.take.pending_ends = ends_of(listed_in(&m, &entries, length, None), &m);
                 self.recorded_positions(path, length)
             }
         };

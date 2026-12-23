@@ -190,9 +190,11 @@ fn a_take_cut_off_or_saved_after_a_knock_ends_its_position_there() {
     b.hears(60.0);
     let end = b.now();
     let left = opened(&b.cut_off("left"));
-    let read_to = left.bench.session.ends().0.expect("read to the knock");
-    assert!((read_to - good).abs() < 0.1, "{read_to}, {good}");
-    assert_eq!(left.shown_position(), Position::DialDown);
+    let masked = left.bench.take.masked.clone();
+    assert!(masked.len() == 1, "{masked:?}");
+    let near = |a: f64, b: f64| (a - b).abs() < 0.1;
+    assert!(near(masked[0].0, good) && near(masked[0].1, left.heard_now().unwrap()));
+    assert_eq!(waits(&left).as_deref(), Some("Masked"));
 
     let (_, m) = b.saved("kept");
     assert_eq!(m.recordings[0].position.as_deref(), Some("DD"));
@@ -200,11 +202,11 @@ fn a_take_cut_off_or_saved_after_a_knock_ends_its_position_there() {
     assert!(b.app.not_known_open().is_some(), "listening goes on");
 }
 
-/// Vernon 416 on #3658: knocked before Listen, or while stopped, a stand is
-/// not known from where the sound starts or carries on, however much was
-/// heard before the first frame.
+/// Vernon 416 on #3658: knocked before Listen, a stand is not known from
+/// the take's start, however much was heard before the first frame; knocked
+/// while paused, or just before, from the last good read.
 #[test]
-fn a_stand_knocked_while_nothing_listens_is_not_known_from_the_start() {
+fn a_stand_knocked_while_nothing_listens_is_not_known_from_before() {
     let (mut b, _log) = held(Position::DialDown, "before");
     b.hears(0.2);
     reads(Ok(false));
@@ -214,13 +216,13 @@ fn a_stand_knocked_while_nothing_listens_is_not_known_from_the_start() {
     assert!(b.app.never_placed(), "in no position");
 
     reads(Ok(true));
-    let (mut b, _log) = held(Position::DialDown, "stopped");
+    let (mut b, _log) = held(Position::DialDown, "paused");
     b.hears(30.0);
     later(&mut b.app);
-    let stopped = b.now();
-    b.app.bench.test.stand_watch.good = None;
+    let good = b.now();
+    b.hears(4.0);
     b.app.pause();
     b.app.follow_stand_watch();
     let known = b.app.bench.test.stand_watch.good.as_ref();
-    assert_eq!(known.map(|g| g.1), Some(stopped));
+    assert_eq!(known.map(|g| g.1), Some(good));
 }

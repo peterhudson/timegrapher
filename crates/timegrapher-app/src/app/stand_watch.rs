@@ -113,7 +113,7 @@ impl TimegrapherApp {
         }
     }
 
-    /// A take starts, its stand held where the card says until a read says
+    /// A new take starts, its stand held where the card says until a read says
     /// otherwise, which masks it from its start.
     pub(super) fn stand_watch_starts(&mut self) {
         let of = (self.station().stand.clone(), self.shown_position());
@@ -137,8 +137,7 @@ impl TimegrapherApp {
         if !held {
             return watch.afresh(None);
         }
-        // Stopped, it is read from where the sound carries on.
-        if !running || watch.good.as_ref().is_some_and(|g| g.0 != of) {
+        if watch.good.as_ref().is_some_and(|g| g.0 != of) {
             watch.afresh(Some((of.clone(), now)));
         }
         if !running {

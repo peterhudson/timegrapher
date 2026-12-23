@@ -119,6 +119,20 @@ impl RecordedSetup {
         self.moves.is_empty() && self.first_position.as_deref() == Some("")
     }
 
+    /// Where nobody knew its position, in a sound `length_s` long: all of
+    /// it, or from each move to none until the next one (#3658).
+    pub fn not_known(&self, length_s: f64) -> Vec<(f64, f64)> {
+        if self.unplaced() {
+            return vec![(0.0, length_s)];
+        }
+        let until = |i: usize| self.moves.get(i + 1).map_or(length_s, |m| m.0);
+        (self.moves.iter().enumerate())
+            .filter(|(_, (_, code))| code.is_empty())
+            .map(|(i, &(from, _))| (from, until(i)))
+            .filter(|(from, to)| to > from)
+            .collect()
+    }
+
     /// The take's positions as the entries the app's saved session file
     /// would have listed (#2397): [`saved_ranges`], started in `first`,
     /// settling `settle_s` after each noted move, in a sound `length_s`
@@ -433,15 +447,16 @@ mod tests {
                 moves: moves.iter().map(|&(s, c)| (s, c.to_string())).collect(),
                 ..got.clone()
             };
-            let read = r.stretches("DU", 20.0, 200.0);
-            (read.into_iter())
-                .map(|e| (e.position.unwrap(), e.start_s, e.end_s))
-                .collect::<Vec<_>>()
+            let read = r.stretches("DU", 20.0, 200.0).into_iter();
+            let read = read.map(|e| (e.position.unwrap(), e.start_s, e.end_s));
+            (read.collect::<Vec<_>>(), r.not_known(200.0))
         };
         let du = ("DU".to_string(), Some(0.0), Some(60.0));
-        assert_eq!(lost(&[(60.0, "")]), std::slice::from_ref(&du));
+        let to_end = (vec![du.clone()], vec![(60.0, 200.0)]);
+        assert_eq!(lost(&[(60.0, "")]), to_end);
         let back = ("DU".to_string(), Some(120.0), None);
-        assert_eq!(lost(&[(60.0, ""), (100.0, "DU")]), [du, back]);
+        let known = (vec![du, back], vec![(60.0, 100.0)]);
+        assert_eq!(lost(&[(60.0, ""), (100.0, "DU")]), known);
         let _ = fs::remove_dir_all(&d);
     }
 
