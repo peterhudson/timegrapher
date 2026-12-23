@@ -7,7 +7,7 @@ what to do if the window won't open.
 **Why you'd use it:** a reading that looks wrong is far easier to put
 right with the sound that gave it. A report holds that sound, the
 figures the app showed, the settings and the log in one zip, with your
-name and computer's name taken out, so the problem can be heard and
+name, your computer's name and your watches' names taken out, so the problem can be heard and
 measured again on another computer.
 
 ## Report a Problem
@@ -93,8 +93,10 @@ bar, which offers:
 | **Dismiss** | Closes the message. The crash isn't offered again; its record stays in the settings folder. |
 
 The record shown and copied has your home folder, user name and
-computer's name taken out, as the zip's logs do. Other names in it, such
-as a take's, stay, so read it before you submit it: an issue is public.
+computer's name taken out, and the names of your watches and of the
+folders and files in it, as the zip's logs do. A name you gave a station,
+a test plan or a take can stay, so read it before you submit it: an issue
+is public.
 
 A test's sound not yet saved when it closed is offered too (chapter 23).
 

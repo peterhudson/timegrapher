@@ -456,7 +456,7 @@ fn a_crash_record_is_shown_and_copied_without_the_home_folder() {
             .collect();
         if frame == 2 {
             let shown = |w: &str| texts.iter().find(|t| t.0.contains(w));
-            assert!(shown("~/Takes/a.flac").is_some(), "{texts:?}");
+            assert!(shown("~/…/….flac").is_some(), "{texts:?}");
             assert!(shown(&home).is_none(), "{texts:?}");
             at = shown("Make a Report…").expect("the button").1;
         }
@@ -473,7 +473,7 @@ fn a_crash_record_is_shown_and_copied_without_the_home_folder() {
         });
     }
     assert!(hint, "Make a Report…'s hover");
-    assert_eq!(copied.as_deref(), Some("couldn't read ~/Takes/a.flac"));
+    assert_eq!(copied.as_deref(), Some("couldn't read ~/…/….flac"));
     assert!(app.bench.keeping.crash.is_none(), "not offered again");
     let _ = std::fs::remove_file(crash.with_extension("seen.txt"));
 }

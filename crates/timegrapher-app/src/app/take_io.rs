@@ -1111,6 +1111,8 @@ impl TimegrapherApp {
     /// Open Report a Problem with the sound the app has: the live
     /// session's, or the recording open.
     pub(super) fn open_report(&mut self) {
+        // A take opened from outside Watches can name a watch of its own.
+        timegrapher_core::redact::know_watch(&self.bench.take.watch);
         let shown = report::Shown {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,

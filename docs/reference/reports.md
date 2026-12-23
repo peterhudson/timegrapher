@@ -77,6 +77,18 @@ analyses run beside the recording, so their paths are relative.
 Environment variables are never included. `redacted` counts what was
 removed, so a maintainer knows something was there.
 
+Many workshops name a watch, and the folder its files are in, after its
+owner. So the names of the watches in Watches become `<watch>` in the logs,
+the note, the recording's name and, in the app's report, what the app shows
+and what the take's own file says. In the logs and crash files, a path
+keeps only where it starts and the kind of file: `~/Client/x.wav` becomes
+`~/…/….wav`, and a file named in quotes `"….wav"`. The app writes no watch's
+name in its log, so one renamed or deleted since isn't there either; an
+older version did, and such a name can be left in a log from before the
+update. The names you gave a station, a test plan or a take, the
+recording's own name and a take's note are not taken out: open the zip and
+look before you attach it.
+
 **Consent.** `--listened-back` records that you played the excerpt and it
 holds nothing private, such as voices. `--cc0` offers the excerpt to the
 public test corpus under CC0 (see

@@ -682,3 +682,51 @@ fn play_says_why_when_the_output_does_not_open() {
     assert!(d.player.is_none());
     assert_eq!(d.player_error.as_deref(), Some("no sound output found"));
 }
+
+/// Workshops name a watch after its owner, and the zip goes on a public
+/// issue: the watches' names are in none of its files, whichever holds
+/// them, and the figures beside them stay (#3645).
+#[test]
+fn a_report_names_no_watch() {
+    let dir = scratch("names");
+    timegrapher_core::redact::know_watch("Qw Huber Chrono");
+    let mut source = take(&dir, 12.0);
+    source.name = "Qw Huber Chrono.wav".into();
+    source.about = json!("watch = \"Qw Huber Chrono\"\nbph = 28800\n");
+    let job = Job {
+        zip: dir.join("r.zip"),
+        created: "2026-12-23T19:00:00.000Z".into(),
+        kind: Kind::Reading,
+        note: "Qw Huber Chrono reads high".into(),
+        source: Some(source),
+        sound: Some(Excerpt {
+            from_s: 0.0,
+            span_s: 10.0,
+        }),
+        listened: true,
+        cc0: false,
+        shown: Shown {
+            bph: Some(28800),
+            lift_deg: 52.0,
+            app: json!({"watch": "Qw Huber Chrono", "showing": "Qw Huber Chrono.wav", "lift_deg": 52.0}),
+        },
+    };
+    job.write().unwrap();
+    let files = archive::read_zip(&job.zip).unwrap();
+    for (name, bytes) in &files {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains("Huber"), "{name}");
+    }
+    let doc = |n: &str| -> Value {
+        serde_json::from_slice(&files.iter().find(|(p, _)| p == n).unwrap().1).unwrap()
+    };
+    let app = json!({"watch": "<watch>", "showing": "<watch>.wav", "lift_deg": 52.0});
+    assert_eq!(doc("results/app.json"), app);
+    let manifest = doc("manifest.json");
+    assert_eq!(manifest["note"], "<watch> reads high");
+    assert_eq!(manifest["recording"]["name"], "<watch>.wav");
+    let side = doc("audio/excerpt.flac.json");
+    assert_eq!(side["source"], "watch = \"<watch>\"\nbph = 28800\n");
+    assert_eq!(side["excerpt"]["of"], "<watch>.wav");
+    let _ = std::fs::remove_dir_all(&dir);
+}

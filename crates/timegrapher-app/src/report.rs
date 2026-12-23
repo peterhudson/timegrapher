@@ -20,7 +20,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use timegrapher_core::analysis::{analyze, AnalysisConfig, Summary};
 use timegrapher_core::library::length_text;
-use timegrapher_core::redact::{os_version, recent_files, Redactor};
+use timegrapher_core::redact::{
+    os_version, recent_files, without_watches, without_watches_in, Redactor,
+};
 use timegrapher_core::stream::StreamConfig;
 use timegrapher_core::{
     analysis_take, archive, audio, capture, clockstore, excerpt, recorder, take,
@@ -931,14 +933,14 @@ impl Job {
                 }
             }
             recording = json!({
-                "name": red.apply(&src.name),
+                "name": without_watches(&red.apply(&src.name)),
                 "files": src.files.len(),
                 "excerpt": excerpt_info,
             });
         }
         entries.push((
             "results/app.json".into(),
-            red.apply(&pretty(&self.shown.app)).into_bytes(),
+            private(&self.shown.app, &mut red),
         ));
         app_files(&mut red, &mut entries);
         // Last, so it knows how much room the rest leaves under GitHub's
@@ -1041,10 +1043,7 @@ impl Job {
         args.extend(["--lift".into(), self.shown.lift_deg.to_string()]);
         let doc = analyze_like_the_cli(&flac, self.shown.bph, self.shown.lift_deg)?;
         entries.push(("audio/excerpt.flac".into(), flac));
-        entries.push((
-            "audio/excerpt.flac.json".into(),
-            red.apply(&pretty(&side)).into_bytes(),
-        ));
+        entries.push(("audio/excerpt.flac.json".into(), private(&side, red)));
         entries.push((
             "results/analyze-excerpt.json".into(),
             red.apply(&pretty(&doc)).into_bytes(),
@@ -1068,7 +1067,7 @@ impl Job {
         entries: &[(String, Vec<u8>)],
         left_out: Vec<String>,
     ) -> Value {
-        let note = (!self.note.is_empty()).then(|| red.apply(&self.note));
+        let note = (!self.note.is_empty()).then(|| without_watches(&red.apply(&self.note)));
         let files: Vec<Value> = entries
             .iter()
             .map(|(p, d)| json!({ "path": p, "bytes": d.len(), "sha256": archive::sha256_hex(d) }))
@@ -1117,7 +1116,7 @@ fn app_files(red: &mut Redactor, entries: &mut Vec<(String, Vec<u8>)>) {
                     .unwrap_or_default();
                 entries.push((
                     format!("logs/{}", red.apply(&name)),
-                    red.apply(&t).into_bytes(),
+                    red.apply_log(&t).into_bytes(),
                 ));
             }
         }
@@ -1126,6 +1125,14 @@ fn app_files(red: &mut Redactor, entries: &mut Vec<(String, Vec<u8>)>) {
 
 fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
+}
+
+/// `v` as the report holds it, the watches' names taken out of its words
+/// (#3645).
+fn private(v: &Value, red: &mut Redactor) -> Vec<u8> {
+    let mut v = v.clone();
+    without_watches_in(&mut v);
+    red.apply(&pretty(&v)).into_bytes()
 }
 
 /// The configuration of the explicit excerpt replay command: core's

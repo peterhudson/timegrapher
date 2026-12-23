@@ -2639,7 +2639,9 @@ start shows **Closed Unexpectedly…** in the status bar, which opens
 **The timegrapher closed unexpectedly last time. Make a report?** with **Make a Report…** (copies the record and opens a new GitHub
 issue to paste it into), **Show the Record** and **Dismiss**. The record
 shown and copied has the home folder, user name and computer's name taken
-out, as a report's logs do (#3411); the file keeps them. Nothing is sent
+out (#3411), and the watches, folders and files it names (#3645,
+[reports.md](reports.md)), as a report's logs do; the file keeps them, but
+for the watches' names, which the app never writes. Nothing is sent
 anywhere by the app itself.
 
 **If the window can't open.** The window draws with OpenGL 2.0 or newer.
@@ -2673,8 +2675,8 @@ holds nothing private, such as voices; ticking the CC0 box offers it to the
 public test corpus. The zip holds the excerpt and `analyze --json` of it
 (which `report --replay` runs again), the app's readings and settings in
 `results/app.json`, the log and crash records from the last week and the
-stored clock corrections, with the home folder, user name and host name
-removed. Saving opens the zip's folder and the matching GitHub form; the app
+stored clock corrections, with the home folder, user name, host name and
+the watches' names removed. Saving opens the zip's folder and the matching GitHub form; the app
 sends nothing itself. While **Move Watches…** moves the folder a take is in,
 the window reads none of its sound and says so where the waveform goes (a
 waveform already shown stays); once the move ends, the window reads and saves

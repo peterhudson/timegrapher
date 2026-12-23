@@ -110,6 +110,15 @@ pub fn default_location() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(DEFAULT_NAME))
 }
 
+/// Have a report made without the app know the names of the watches in the
+/// library at `root`, to take them out ([`crate::redact::know_watch`],
+/// which [`Watch::read`] tells): only their own files are read.
+pub fn know_watches(root: &Path) {
+    for dir in folders(root, true) {
+        let _ = Watch::read(&dir);
+    }
+}
+
 /// `library.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LibraryFile {
@@ -367,10 +376,12 @@ impl Watch {
         if w.name.trim().is_empty() {
             return Err(format!("{}: the watch has no name", p.display()));
         }
+        crate::redact::know_watch(&w.name);
         Ok(w)
     }
 
     fn write(&self, dir: &Path) -> Result<(), String> {
+        crate::redact::know_watch(&self.name);
         let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         write_atomic(&dir.join(WATCH_FILE), text.as_bytes())
     }
