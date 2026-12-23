@@ -423,7 +423,7 @@ fn the_second_watchs_part_starts_at_its_first_beat() {
 #[test]
 fn the_first_look_misses_no_part_long_enough_to_name() {
     let fs = f64::from(FS);
-    let look = |sound: &[f32]| may_lock_in(sound, fs, &AnalysisConfig::default());
+    let look = |sound: &[f32]| may_lock_in(sound, fs, &AnalysisConfig::default(), &|_| true);
     let part = |bph: u32, snr_db: f64, gain: f64, seconds: f64| {
         let mut cfg = SynthConfig {
             sample_rate: FS,
@@ -454,4 +454,85 @@ fn the_first_look_misses_no_part_long_enough_to_name() {
         .collect();
     let looked = empty.iter().filter(|x| look(x).is_some()).count();
     assert!(looked <= 1, "{looked} of 10 minutes of the stand alone");
+}
+
+/// `sound` read as [`heard`] does: the other watches found in it, with how
+/// many times over the sound with no beat at the take's rate was given.
+fn heard_and_given(sound: &[f32], silent_s: f64) -> (Vec<OtherRate>, f64) {
+    let cfg = StreamConfig::default();
+    let mut log = stream::analyze_samples(sound, FS, &cfg);
+    let given = std::sync::atomic::AtomicUsize::new(0);
+    let feed = |spans: &[(usize, usize)], take: &mut dyn FnMut(usize, &[f32])| {
+        feed_held(sound, spans, &mut |i, block| {
+            given.fetch_add(block.len(), std::sync::atomic::Ordering::Relaxed);
+            take(i, block);
+        })
+    };
+    find_and_leave_out(&mut log, &cfg, &feed).unwrap();
+    let given = given.into_inner() as f64 / f64::from(FS);
+    (log.other_rates, given / silent_s)
+}
+
+/// The rates of `found` in time order, each from and to within 2 s of
+/// `expected`.
+#[track_caller]
+fn finds(found: &[OtherRate], expected: &[(u32, f64, f64)]) {
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for (o, &(bph, from, to)) in found.iter().zip(expected) {
+        assert_eq!(o.bph, bph, "{found:?}");
+        assert!((o.from_s - from).abs() < 2.0, "{found:?}");
+        assert!((o.to_s - to).abs() < 2.0, "{found:?}");
+    }
+}
+
+/// Once the other watch is found, no more of its minutes are listened to for
+/// a rate: its sound is given for the first look, and to be read, and little
+/// more (#3766).
+#[test]
+fn minutes_of_a_watch_already_found_are_not_listened_to_again() {
+    let mut x = watch(28_800, 420.0, A, 1);
+    x.extend(watch(21_600, 400.0, B, 2));
+    let (found, given) = heard_and_given(&x, 400.0);
+    finds(&found, &[(21_600, 420.0, 820.0)]);
+    assert!(given < 2.8, "given {given} times");
+}
+
+/// The take's own watch, too weak to read and clipping, is no other: past
+/// the first look none of it is listened to (#3766).
+#[test]
+fn minutes_of_a_watch_too_weak_to_read_are_not_listened_to_twice() {
+    let mut x = watch(28_800, 260.0, A, 1);
+    let weak = SynthConfig {
+        sample_rate: FS,
+        bph: 28_800,
+        duration_s: 240.0,
+        snr_db: 0.0,
+        seed: 3,
+        ..Default::default()
+    };
+    x.extend(generate(&weak, |_| 200.0, |_| 0.0).samples);
+    let clips = x.iter().filter(|v| v.abs() >= crate::analysis::CLIP_LEVEL);
+    assert!(clips.count() > 100);
+    let (found, given) = heard_and_given(&x, 240.0);
+    finds(&found, &[]);
+    assert!(given < 1.6, "given {given} times");
+}
+
+/// Stopping at a watch found misses none heard later: a third put on
+/// straight after the second, the second again after minutes of the empty
+/// stand, and one heard only in the recording's last 25 s (#3766).
+#[test]
+fn a_watch_heard_after_the_one_found_is_named_too() {
+    let mut x = watch(28_800, 300.0, A, 1);
+    x.extend(watch(21_600, 130.0, B, 2));
+    x.extend(watch(18_000, 100.0, B, 3));
+    x.extend(stand(200.0));
+    x.extend(watch(21_600, 25.0, B, 4));
+    let (found, _) = heard_and_given(&x, 455.0);
+    let expected = [
+        (21_600, 300.0, 430.0),
+        (18_000, 430.0, 530.0),
+        (21_600, 730.0, 755.0),
+    ];
+    finds(&found, &expected);
 }

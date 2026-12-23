@@ -116,6 +116,10 @@ fn told_apart(n: u32, bph: u32) -> bool {
 /// The stretches of a recording, `feed`'s sound read with `cfg` as `read`,
 /// where a watch is heard at another beat rate than the read's, in time
 /// order. Its sound is read again only where no watch beats at that rate.
+///
+/// Live's passes, which find the other rate, cost far more than reading at
+/// it. So they listen to a piece at a time until a watch is found, and on
+/// only where it isn't heard (#3766).
 pub(crate) fn find(
     read: &Read,
     cfg: &StreamConfig,
@@ -127,15 +131,38 @@ pub(crate) fn find(
         .then_some(read.lock_rate)
         .flatten()
         .and_then(|r| crate::timing::OffStandard::nearest_in_reach(read.bph, r));
-    let locked = locked_on(feed, &silent(read), read.sample_rate, &cfg.analysis)?;
+    let apart = |n| told_apart(n, read.bph) && own.is_none_or(|o| told_apart(n, o));
+    let fs = f64::from(read.sample_rate);
+    let mut left = may_lock(feed, pieces(&silent(read), fs), fs, &cfg.analysis, &apart)?;
     let mut out: Vec<OtherRate> = Vec::new();
-    for (bph, sound) in locked {
-        if !told_apart(bph, read.bph) || own.is_some_and(|o| !told_apart(bph, o)) {
-            continue;
-        }
-        if let Some(o) = watch_in(feed, sound, (bph, read.sample_rate), cfg)? {
+    // Each run of pieces and rate a watch was looked for at.
+    let mut tried: Vec<(usize, u32)> = Vec::new();
+    // Twice as many pieces at once each time none names a watch, as each
+    // time decodes the sound again.
+    let mut at_once = 1;
+    while !left.is_empty() {
+        let some: Vec<Piece> = left.drain(..at_once.min(left.len())).collect();
+        at_once *= 2;
+        let sounds: Vec<(usize, usize)> = some.iter().map(|p| p.listen).collect();
+        let locks = on_each(feed, &sounds, |i, sound| {
+            stream::locked_in_sound((&sound, sounds[i].0), fs, &[], &cfg.analysis)
+        })?;
+        for (p, lock) in some.iter().zip(locks) {
+            let Some((bph, since)) = lock.flatten().filter(|l| apart(l.0)) else {
+                continue;
+            };
+            if tried.contains(&(p.run_to, bph)) || out.iter().any(|o| p.within(o, fs)) {
+                continue;
+            }
+            tried.push((p.run_to, bph));
+            let sound = (p.stretch, since, p.run_to);
+            let Some(o) = watch_in(feed, sound, (bph, read.sample_rate), cfg)? else {
+                continue;
+            };
             if out.iter().all(|x| o.to_s <= x.from_s || x.to_s <= o.from_s) {
+                left.retain(|p| !p.within(&o, fs));
                 out.push(o);
+                at_once = 1;
             }
         }
     }
@@ -144,76 +171,128 @@ pub(crate) fn find(
 }
 
 /// The samples a stretch starts at, the first sound locked on to in it
-/// starts at, and the last ends at.
+/// starts at, and the sound to read ends at.
 type Sound = (usize, usize, usize);
 
-/// A beat rate, and the sound it was locked on to in.
-type Locked = (u32, Sound);
+/// A piece of a stretch with no watch at the take's rate, samples.
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    /// Where its stretch starts.
+    stretch: usize,
+    from: usize,
+    to: usize,
+    /// Where in it Auto may lock on ([`may_lock_in`]).
+    listen: (usize, usize),
+    /// Where the last piece Auto may lock on in ends, of those one after
+    /// another from this.
+    run_to: usize,
+}
 
-/// The beat rates Auto locks on to in each of the stretches `spans`
-/// (seconds), a piece at a time.
-fn locked_on(
-    feed: Feed,
-    spans: &[(f64, f64)],
-    sample_rate: u32,
-    a: &AnalysisConfig,
-) -> Result<Vec<Locked>, AudioError> {
-    let fs = f64::from(sample_rate);
+impl Piece {
+    /// Whether `o` leaves no part of it long enough to name.
+    fn within(&self, o: &OtherRate, fs: f64) -> bool {
+        let (from, to) = (self.from as f64 / fs, self.to as f64 / fs);
+        o.from_s - from < SHORT_SPAN_S && to - o.to_s < SHORT_SPAN_S
+    }
+}
+
+/// The stretches `spans` (seconds) in pieces of [`PIECE_S`], each with the
+/// end of the one before, so a watch heard over the seam is heard whole in
+/// one of them.
+fn pieces(spans: &[(f64, f64)], fs: f64) -> Vec<Piece> {
     let at = |t: f64| (t * fs).round() as usize;
-    // Each piece takes in the end of the one before, so a watch heard
-    // over the seam is heard whole in one of them.
-    let pieces: Vec<(usize, (usize, usize))> = (spans.iter().enumerate())
-        .flat_map(|(i, &(from, to))| {
-            let n = ((to - from) / PIECE_S).ceil() as usize;
-            (0..n).map(move |k| {
-                let start = from + k as f64 * PIECE_S;
-                let from = (start - SHORT_SPAN_S).max(from);
-                (i, (at(from), at((start + PIECE_S).min(to))))
-            })
+    let of = |&(from_s, to_s): &(f64, f64)| {
+        let n = ((to_s - from_s) / PIECE_S).ceil() as usize;
+        (0..n).map(move |k| {
+            let start = from_s + k as f64 * PIECE_S;
+            let from = at((start - SHORT_SPAN_S).max(from_s));
+            let to = at((start + PIECE_S).min(to_s));
+            Piece {
+                stretch: at(from_s),
+                from,
+                to,
+                listen: (from, to),
+                run_to: to,
+            }
         })
-        .collect();
-    let stretches: Vec<(usize, usize)> = pieces.iter().map(|p| p.1).collect();
-    let listen = |(p, sound): (usize, Vec<f32>)| {
-        let (span, (from, to)) = pieces[p];
-        let (lo, hi) = may_lock_in(&sound, fs, a)?;
-        let (bph, since) = stream::locked_in_sound((&sound[lo..hi], from + lo), fs, &[], a)?;
-        Some((span, bph, since, to))
     };
+    spans.iter().flat_map(of).collect()
+}
+
+/// Those of `pieces` Auto may lock on in at a rate `apart` from the
+/// take's, on a first look.
+fn may_lock(
+    feed: Feed,
+    pieces: Vec<Piece>,
+    fs: f64,
+    a: &AnalysisConfig,
+    apart: &(dyn Fn(u32) -> bool + Sync),
+) -> Result<Vec<Piece>, AudioError> {
+    let whole: Vec<(usize, usize)> = pieces.iter().map(|p| p.listen).collect();
+    let looked = on_each(feed, &whole, |_, sound| may_lock_in(&sound, fs, a, apart))?;
+    let mut out: Vec<Piece> = Vec::new();
+    // From the last, each knows where the run of those after it ends.
+    for (mut p, at) in pieces.into_iter().zip(looked).rev() {
+        let Some((lo, hi)) = at.flatten() else {
+            continue;
+        };
+        p.listen = (p.from + lo, p.from + hi);
+        if let Some(next) = out
+            .last()
+            .filter(|n| n.stretch == p.stretch && n.from < p.to)
+        {
+            p.run_to = next.run_to;
+        }
+        out.push(p);
+    }
+    out.reverse();
+    Ok(out)
+}
+
+/// `listen` to the sound of each of `spans` (samples, in time order), with
+/// its number: on each core while the next is read. In the spans' order,
+/// none for a span with no sound.
+fn on_each<T: Send>(
+    feed: Feed,
+    spans: &[(usize, usize)],
+    listen: impl Fn(usize, Vec<f32>) -> T + Sync,
+) -> Result<Vec<Option<T>>, AudioError> {
     let mut held: Vec<(usize, Vec<f32>)> = Vec::new();
-    // A piece is listened to on each core while the next is read.
-    let mut heard: Vec<_> = std::thread::scope(|s| {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let (pieces, listen) = (&pieces, &listen);
+    let heard: Vec<(usize, T)> = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(usize, Vec<f32>)>(1);
+        let listen = &listen;
         let listener = s.spawn(move || {
             let rx = std::sync::Mutex::new(rx);
             let next = || rx.lock().expect("a listener panicked").recv().ok();
-            let heard = crate::cores::on_every_core(pieces, |_| next().and_then(listen));
+            let heard = crate::cores::on_every_core(spans, |_| {
+                next().map(|(i, sound)| (i, listen(i, sound)))
+            });
             heard.into_iter().flatten().collect()
         });
-        let read = feed(&stretches, &mut |p, block| {
-            match held.iter_mut().find(|h| h.0 == p) {
+        let read = feed(spans, &mut |i, block| {
+            match held.iter_mut().find(|h| h.0 == i) {
                 Some(h) => h.1.extend_from_slice(block),
-                None => held.push((p, block.to_vec())),
+                None => held.push((i, block.to_vec())),
             }
-            let (from, to) = pieces[p].1;
-            if let Some(full) = (held.iter()).position(|h| h.0 == p && h.1.len() >= to - from) {
+            let (from, to) = spans[i];
+            if let Some(full) = (held.iter()).position(|h| h.0 == i && h.1.len() >= to - from) {
                 // Refused only where the listener panicked, which its join says.
                 let _ = tx.send(held.swap_remove(full));
             }
         });
+        // The recording ended first.
+        for part in held.drain(..) {
+            let _ = tx.send(part);
+        }
         drop(tx);
         let heard = (listener.join()).unwrap_or_else(|e| std::panic::resume_unwind(e));
         read.map(|()| heard)
     })?;
-    heard.sort_by_key(|h: &(usize, u32, usize, usize)| h.2);
-    let mut out: Vec<(usize, Locked)> = Vec::new();
-    for (span, bph, since, to) in heard {
-        match out.iter_mut().find(|o| o.0 == span && o.1 .0 == bph) {
-            Some(o) => o.1 .1 .2 = to,
-            None => out.push((span, (bph, (at(spans[span].0), since, to)))),
-        }
+    let mut out: Vec<Option<T>> = spans.iter().map(|_| None).collect();
+    for (i, t) in heard {
+        out[i] = Some(t);
     }
-    Ok(out.into_iter().map(|o| o.1).collect())
+    Ok(out)
 }
 
 /// Where in `sound` Auto may lock on, samples, on a first look at half a
@@ -222,10 +301,16 @@ fn locked_on(
 /// scatter as little as one by the timing
 /// ([`crate::beats::NOISE_DOUBT_FRACTION`]), to that long after the last. The
 /// same must show a quarter of a span earlier or later at the same rate:
-/// any part long enough to name holds both, noise seldom does. Live's
-/// passes cost ten times as much, and a stopped watch's sound can go on for
-/// hours.
-fn may_lock_in(sound: &[f32], fs: f64, a: &AnalysisConfig) -> Option<(usize, usize)> {
+/// any part long enough to name holds both, noise seldom does. And only at a
+/// rate `apart` from the take's: the take's own watch, too weak to read, is
+/// no other (#3766). Live's passes cost ten times as much, and a stopped or
+/// a weak watch's sound can go on for hours.
+fn may_lock_in(
+    sound: &[f32],
+    fs: f64,
+    a: &AnalysisConfig,
+    apart: &dyn Fn(u32) -> bool,
+) -> Option<(usize, usize)> {
     let min_snr = crate::live::LiveConfig::default().min_snr;
     let env = crate::dsp::envelope(sound, fs, &a.envelope);
     // One sample for each width the envelope is smoothed over, and the
@@ -240,12 +325,13 @@ fn may_lock_in(sound: &[f32], fs: f64, a: &AnalysisConfig) -> Option<(usize, usi
     let rate_in = |from: usize| {
         let to = x.len().min(from + span / 2);
         let (x, env) = (&x[from..to], &env[from..to]);
-        let bph = crate::beats::guess_bph(env, fs);
+        let bph = Some(crate::beats::guess_bph(env, fs)).filter(|&n| apart(n))?;
         let (beats, _) = crate::beats::detect(env, fs, bph);
         let jitter_us = crate::timing::fit(&beats, bph).map(|f| f.jitter_us);
-        let scatter = crate::beats::timing_scatter_fraction(jitter_us, bph);
-        (crate::live::locks_on(x, env, fs, &beats, min_snr)
-            || scatter.is_some_and(|f| f < crate::beats::NOISE_DOUBT_FRACTION))
+        let scatter = crate::beats::timing_scatter_fraction(jitter_us, bph)?;
+        (scatter < crate::beats::NOISE_DOUBT_FRACTION
+            || scatter < crate::beats::NO_WATCH_JITTER_FRACTION
+                && crate::live::locks_on(x, env, fs, &beats, min_snr))
         .then_some(bph)
     };
     let starts: Vec<usize> = (0..x.len()).step_by((span / 2).max(1)).collect();
