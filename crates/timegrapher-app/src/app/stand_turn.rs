@@ -204,6 +204,8 @@ pub(crate) struct HeldAt {
     pub(crate) to: Option<Stop>,
     /// The last stop it got to since it opened.
     pub(crate) from: Option<Stop>,
+    /// Whether the turn to `to` had begun to move.
+    pub(crate) began: bool,
 }
 
 /// A stand thread's flags (#3285): `stop` stops a move part way, torque
@@ -360,6 +362,8 @@ impl Drive for Port {
 struct Course {
     to: Option<Stop>,
     from: Option<Stop>,
+    /// Whether the turn to `to` has begun to move.
+    began: bool,
 }
 
 impl Flags {
@@ -436,6 +440,7 @@ fn held_at(stand: &mut Port, course: &Course) -> HeldAt {
         },
         to: course.to.clone(),
         from: course.from.clone(),
+        began: course.began,
     }
 }
 
@@ -495,7 +500,11 @@ fn turn_held(
     waiting: &mut VecDeque<Ask>,
 ) -> Option<Answer> {
     let (asks, answers) = io;
-    course.to = Some(stop.clone());
+    (course.to, course.began) = (Some(stop.clone()), false);
+    // Asked while held: All Clear says the turn it will make (#3458).
+    if flags.held.load(Ordering::SeqCst) {
+        let _ = answers.send(Answer::Held(held_at(stand, course)));
+    }
     loop {
         if !flags.wait_release(stand, course, asks, answers, waiting) {
             return None;
@@ -503,6 +512,7 @@ fn turn_held(
         if !confirm_first(stand, flags, asks, answers, waiting) {
             return None;
         }
+        course.began = true;
         match stand.turn(stop.clone()) {
             Ok(()) => {
                 course.from = course.to.take();
@@ -621,6 +631,7 @@ fn run_port(
     let mut course = Course {
         to: None,
         from: None,
+        began: false,
     };
     // Asked before the person answered, kept for after.
     let mut waiting = VecDeque::new();
@@ -786,6 +797,9 @@ pub(crate) struct TestStand {
     asking: Option<Box<(setup::Pose, Option<StandDrawing>)>>,
     /// Where the E-STOP left it, once its thread has read it back.
     pub(super) held_at: Option<Box<HeldAt>>,
+    /// Read-backs asked for and not yet come: only the last E-STOP's
+    /// answer says where the stand is (#3419).
+    held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
     motion: Arc<Motion>,
 }
@@ -885,6 +899,7 @@ impl TestStand {
             reading: None,
             asking: None,
             held_at: None,
+            held_asked: 0,
             motion,
         }
     }
@@ -896,6 +911,7 @@ impl TestStand {
         self.flags.held.store(true, Ordering::SeqCst);
         self.flags.stop.store(true, Ordering::SeqCst);
         self.held_at = None;
+        self.held_asked += 1;
         self.ask(Ask::Held);
     }
 
@@ -940,7 +956,8 @@ impl TestStand {
     /// was, so the caller passes it over.
     fn kept_held(&mut self, a: &Answer) -> bool {
         if let Answer::Held(at) = a {
-            self.held_at = Some(Box::new(at.clone()));
+            self.held_asked = self.held_asked.saturating_sub(1);
+            self.held_at = (self.held_asked == 0).then(|| Box::new(at.clone()));
         }
         matches!(a, Answer::Held(_))
     }
@@ -996,7 +1013,7 @@ impl TestStand {
         loop {
             match self.answers.try_recv() {
                 Ok(Answer::Confirm(pose)) => self.asking = Some(Box::new((pose, None))),
-                Ok(Answer::Held(at)) => self.held_at = Some(Box::new(at)),
+                Ok(a) if self.kept_held(&a) => {}
                 Ok(Answer::Arrived) => return Some(Cycled::Arrived),
                 Ok(Answer::Missed) => return Some(Cycled::Missed),
                 Ok(Answer::LeftOut(why, on)) => return Some(Cycled::LeftOut(why, on)),
@@ -1004,7 +1021,7 @@ impl TestStand {
                 Ok(Answer::Failed(why) | Answer::NotStarted(why)) => {
                     return Some(Cycled::Stopped(why))
                 }
-                Ok(Answer::Ended(..)) => {}
+                Ok(Answer::Ended(..) | Answer::Held(_)) => {}
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => {
                     return Some(Cycled::Stopped(STOPPED_ANSWERING.into()))
@@ -1197,7 +1214,10 @@ impl TimegrapherApp {
                 }
             }
             Answer::Ended(_, None) => {}
-            Answer::Arrived => self.stand_arrived(now),
+            Answer::Arrived => {
+                self.stand_arrived(now);
+                self.bench_before_at(self.bench.take.position);
+            }
             Answer::Failed(why) if held => self.stand_failed(why),
             Answer::NotStarted(why) if held => self.stand_not_at_position(why, now),
             Answer::Failed(_)

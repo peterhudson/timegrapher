@@ -389,6 +389,7 @@ impl TimegrapherApp {
                 .join(" "),
             id.detail()
         ));
+        self.bench_before_at(self.card_has_watch_at());
         self.card_turn_stops();
         let motion = self.stand_motion(&id);
         let mut stand = self.open_test_stand(id, motion);
@@ -433,7 +434,12 @@ impl TimegrapherApp {
     pub(super) fn reserve_stand_follow(&mut self, now: f64) -> bool {
         while let Some(a) = self.reserve_test_stand().and_then(|s| s.cycle_answer()) {
             match a {
-                Cycled::Arrived => self.reserve_turned(now),
+                Cycled::Arrived => {
+                    self.reserve_turned(now);
+                    if let Some(p) = self.reserve_cycle_here() {
+                        self.bench_before_at(p);
+                    }
+                }
                 Cycled::Missed => self.reserve_turn_missed(now),
                 Cycled::VisitHeld => self.reserve_visit_held(),
                 Cycled::LeftOut(why, on) => self.reserve_leaves_out(why, on),

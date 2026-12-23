@@ -1,6 +1,6 @@
 //! The kinds of take New Take starts, and the buttons that start them.
 
-use super::{guided, guided_test::BenchBefore, TestKeep, TimegrapherApp};
+use super::{guided, guided_test::BenchBefore, Position, TestKeep, TimegrapherApp};
 
 /// The kinds of take New Take starts for the watch picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,8 +111,18 @@ impl TimegrapherApp {
         }
     }
 
+    /// The station's stand has the watch at `p`: the test's take thrown
+    /// away leaves the card there, not where it was before New Test, as
+    /// throwing sound away moves no stand (#3447).
+    pub(super) fn bench_before_at(&mut self, p: Position) {
+        if let Some(b) = self.bench.test.bench_before.as_mut() {
+            b.position = p;
+        }
+    }
+
     /// The test set up is let go: the card goes back to where it was
-    /// before New Test, unless the test's take is `kept`.
+    /// before New Test, or where a stand has put the watch since
+    /// ([`Self::bench_before_at`]), unless the test's take is `kept`.
     pub(super) fn bench_back(&mut self, kept: bool) {
         let Some(b) = self.bench.test.bench_before.take() else {
             return;
