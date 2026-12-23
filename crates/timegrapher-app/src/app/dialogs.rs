@@ -1054,7 +1054,7 @@ impl TimegrapherApp {
         let mut private = timegrapher_core::redact::Redactor::from_env();
         let text = applog::crash_text(&path, &mut private);
         let (mut report, mut show, mut dismiss) = (false, false, false);
-        notice(
+        let notice = notice(
             ui,
             Some(theme::Alert::Warning),
             "The timegrapher closed unexpectedly last time. Make a report?",
@@ -1082,14 +1082,20 @@ impl TimegrapherApp {
             },
         );
         if self.bench.keeping.crash_shown {
-            crate::theme::scroll(egui::ScrollArea::vertical())
-                .id_salt("crash-record")
-                .max_height(200.0)
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&text).monospace().small()).selectable(true),
-                    );
-                });
+            // Placed under the notice by hand: the pop-over leaves no height
+            // there, and egui would start it halfway back up the notice, over
+            // its buttons (#3595).
+            let below = notice.rect.height() + ui.spacing().item_spacing.y;
+            let mut under = notice.rect.translate(Vec2::Y * below);
+            under.set_height(200.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(under), |ui| {
+                crate::theme::scroll(egui::ScrollArea::vertical())
+                    .id_salt("crash-record")
+                    .show(ui, |ui| {
+                        let text = RichText::new(&text).monospace().small();
+                        ui.add(egui::Label::new(text).selectable(true));
+                    });
+            });
         }
         if show {
             self.bench.keeping.crash_shown = !self.bench.keeping.crash_shown;
