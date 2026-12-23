@@ -159,20 +159,16 @@ pub fn positions_listed(
         sep,
     );
     out.push('\n');
-    out += &line(
-        &[
-            "Vertical less horizontal rate (s/d)".into(),
-            num(ix.dvh_rate, base_digits::RATE),
-        ],
-        sep,
-    );
-    out += &line(
-        &[
-            "Vertical less horizontal amplitude (°)".into(),
-            num(ix.dvh_amplitude, base_digits::AMPLITUDE),
-        ],
-        sep,
-    );
+    let dvh = [
+        ("rate (s/d)", ix.dvh_rate, base_digits::RATE),
+        ("amplitude (°)", ix.dvh_amplitude, base_digits::AMPLITUDE),
+    ];
+    for (of, v, digits) in dvh.into_iter().filter(|_| pf.six) {
+        out += &line(
+            &[format!("Vertical less horizontal {of}"), num(v, digits)],
+            sep,
+        );
+    }
     let notes = ix.beat_error_max_sentence(h.names).into_iter().chain(
         readings
             .iter()

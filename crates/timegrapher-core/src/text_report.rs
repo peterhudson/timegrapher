@@ -144,17 +144,19 @@ pub fn positions_listed(
     ]);
     out += &table(&rows, 2, 2);
     out.push('\n');
-    out += &facts(&[
-        (
+    let mut lines = Vec::new();
+    if pf.six {
+        lines.push((
             "Vertical less horizontal rate",
             unit(signed(ix.dvh_rate, base_digits::RATE), " s/d"),
-        ),
-        (
+        ));
+        lines.push((
             "Vertical less horizontal amplitude",
             unit(signed(ix.dvh_amplitude, base_digits::AMPLITUDE), "°"),
-        ),
-        ("Largest beat error", largest_beat_error(&ix, header.names)),
-    ]);
+        ));
+    }
+    lines.push(("Largest beat error", largest_beat_error(&ix, header.names)));
+    out += &facts(&lines);
     if let Some(e) = earlier {
         out += &comparison(e, figures, &name);
     }

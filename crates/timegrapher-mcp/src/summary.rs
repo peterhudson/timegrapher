@@ -147,7 +147,7 @@ pub fn lead(doc: &Value) -> Option<String> {
         lines.extend(position_lines(&doc["readings"]));
         lines.extend(left_out_lines(&doc["left_out"]));
         for s in doc["report"]["states"].as_array().into_iter().flatten() {
-            lines.push(characteristic_values(s));
+            lines.push(characteristic_values(s, &doc["report"]));
         }
         lines.extend(poise_lines(&doc["poise"]));
         // The two-amplitude comparison, whole, in core's words (#2672).
@@ -500,7 +500,7 @@ fn series(doc: &Value) -> Option<String> {
 
 /// Witschi's characteristic values for one state of wind, each named by
 /// what it compares, with its field in the JSON.
-fn characteristic_values(s: &Value) -> String {
+fn characteristic_values(s: &Value, report: &Value) -> String {
     let at = match s["wind_h"].as_f64() {
         Some(h) if h > 0.0 => format!(" after {h} h"),
         Some(_) => String::new(),
@@ -511,6 +511,14 @@ fn characteristic_values(s: &Value) -> String {
                 timegrapher_core::reading_text::state_words(None, run)
             )
         }
+    };
+    // A test not of the six names what its largest difference is over.
+    let read = s["positions"].as_array().into_iter().flatten();
+    let read = read.filter(|p| p["rate_s_per_day"].is_number()).count();
+    let difference = if report["test_positions"].is_array() {
+        format!("largest rate difference over {read} stops")
+    } else {
+        "largest rate difference between any two positions".into()
     };
     let mut parts = Vec::new();
     let mut say = |key: &str, what: &str, unit: &str, digits: usize, sign: bool| {
@@ -524,13 +532,7 @@ fn characteristic_values(s: &Value) -> String {
         }
     };
     say("x", "mean rate over the positions", " s/d", 1, true);
-    say(
-        "d_rate",
-        "largest rate difference between any two positions",
-        " s/d",
-        1,
-        false,
-    );
+    say("d_rate", &difference, " s/d", 1, false);
     say(
         "dvh_rate",
         "vertical minus horizontal rate (mean of the crown positions minus mean of dial up and dial down)",
@@ -826,6 +828,27 @@ mod tests {
         }
         assert!(s.contains("largest amplitude difference between any two positions (not vertical against horizontal): 28.4° (d_amplitude)"), "{s}");
         assert!(s.contains("vertical minus horizontal amplitude (mean of the crown positions minus mean of dial up and dial down): -15.6° (dvh_amplitude)"), "{s}");
+    }
+
+    /// A test not of the six names how many stops its largest rate
+    /// difference is over (#3727).
+    #[test]
+    fn a_chosen_sets_difference_names_its_stops() {
+        let row = |p: &str, rate: f64| json!({ "position": p, "rate_s_per_day": rate });
+        let state = json!({ "wind_h": 0.0, "x": 1.0, "d_rate": 4.0,
+            "positions": [row("CB", 3.0), row("10H30", -1.0)] });
+        let doc = |report: Value| json!({ "schema": "timegrapher.session/1", "readings": [], "report": report });
+        let of_two = json!({ "test_positions": ["CB", "10H30"], "states": [state.clone()] });
+        let s = lead(&doc(of_two)).unwrap();
+        assert!(
+            s.contains("- largest rate difference over 2 stops: 4.0 s/d (d_rate)"),
+            "{s}"
+        );
+        let s = lead(&doc(json!({ "states": [state] }))).unwrap();
+        assert!(
+            s.contains("- largest rate difference between any two positions: 4.0"),
+            "{s}"
+        );
     }
 
     #[test]

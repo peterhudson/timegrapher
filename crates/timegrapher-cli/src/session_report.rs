@@ -9,7 +9,9 @@ use timegrapher_core::chart_scale;
 use timegrapher_core::library::{fixed_text, length_text, signed_text};
 use timegrapher_core::position_line::{Lane, PositionLine, StateLines};
 use timegrapher_core::position_names::PositionNames;
-use timegrapher_core::session::{Position, PositionGroup, Reading, ReferenceClock, StateIndices};
+use timegrapher_core::session::{
+    Position, PositionGroup, Reading, ReferenceClock, SessionReport, StateIndices,
+};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::twostate;
 
@@ -339,7 +341,10 @@ fn charts(lines: &StateLines, readings: &[&Reading], n: usize) -> String {
     )
 }
 
-fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
+/// Each state's characteristic values, a row each: those over positions a
+/// test wasn't of are left out (core `SessionReport::groups_shown`).
+fn indices_table(report: &SessionReport, names: PositionNames) -> String {
+    let (states, shown) = (&report.states, report.groups_shown());
     let mut s = String::from(r#"<table class="data"><thead><tr><th>Value</th>"#);
     for st in states {
         let _ = write!(s, r#"<th class="num">{}</th>"#, st.words());
@@ -350,50 +355,59 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
         code_shown(Position::H6, names),
         code_shown(Position::CH, names)
     );
-    type Row<'a> = (&'a str, &'a dyn Fn(&StateIndices) -> String, &'a str);
-    let rows: [Row; 11] = [
+    type Row<'a> = (bool, &'a str, &'a dyn Fn(&StateIndices) -> String, &'a str);
+    let rows: [Row; 12] = [
         (
+            true,
             "X",
             &|st| signed(st.x, 1),
             "mean rate over the positions, seconds per day",
         ),
         (
+            shown.horizontal,
             "XH",
             &|st| signed(st.xh, 1),
             "mean rate, horizontal positions",
         ),
         (
+            shown.vertical,
             "XV",
             &|st| signed(st.xv, 1),
             "mean rate, vertical positions",
         ),
         (
+            true,
             "D",
-            &|st| opt(st.d_rate, 1),
+            &|st| opt(st.d_rate, 1) + &report.d_over(st),
             "largest rate difference between positions, seconds per day",
         ),
         (
+            shown.vertical,
             "DV",
             &|st| opt(st.dv_rate, 1),
             "the same over the vertical positions",
         ),
         (
+            shown.horizontal,
             "DH",
             &|st| opt(st.dh_rate, 1),
             "the same over the horizontal positions",
         ),
         (
+            shown.six,
             "DVH",
             &|st| signed(st.dvh_rate, 1),
             "vertical mean minus horizontal mean, seconds per day",
         ),
-        ("Di", &|st| signed(st.di, 1), &di),
+        (shown.di, "Di", &|st| signed(st.di, 1), &di),
         (
+            true,
             "Amplitude",
             &|st| opt(st.amplitude_mean, 0),
             "mean over the positions, deg",
         ),
         (
+            shown.six,
             "Amplitude D / DVH",
             &|st| {
                 format!(
@@ -405,6 +419,13 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
             "largest difference, and vertical minus horizontal, deg",
         ),
         (
+            !shown.six,
+            "Amplitude D",
+            &|st| opt(st.d_amplitude, 0),
+            "largest difference between positions, deg",
+        ),
+        (
+            true,
             "Largest beat error",
             &|st| {
                 st.beat_error_max_words(names)
@@ -413,7 +434,7 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
             "largest unsigned beat error over the positions, ms, with its ± where there is one, and the position it was read in",
         ),
     ];
-    for (name, f, what) in rows {
+    for (_, name, f, what) in rows.into_iter().filter(|r| r.0) {
         let _ = write!(s, "<tr><th>{name}</th>");
         for st in states {
             let _ = write!(s, r#"<td class="num">{}</td>"#, f(st));
@@ -695,7 +716,7 @@ pub fn html(sn: &Session) -> String {
     body.push_str(&findings_list(sn));
     body.push_str(&readings_section(sn));
     body.push_str("<h2>Characteristic values</h2>");
-    body.push_str(&indices_table(&sn.report.states, sn.names));
+    body.push_str(&indices_table(&sn.report, sn.names));
     body.push_str(&isochronism_section(sn));
     body.push_str(&poise_section(sn));
     body.push_str(&state_charts(sn));
@@ -971,8 +992,11 @@ mod tests {
         assert_eq!(code_shown(Position::H3, HourDown), "9 Down");
         assert_eq!(code_shown(Position::H1h30, HourDown), "7:30 Down");
         assert_eq!(code_shown(Position::H3, Crown), "3H");
-        assert!(indices_table(&[], HourDown).contains("12 Down minus DU, seconds per day"));
-        assert!(indices_table(&[], Crown).contains("6H minus CH, seconds per day"));
+        assert!(indices_table(&session::evaluate(&[]), HourDown)
+            .contains("12 Down minus DU, seconds per day"));
+        assert!(
+            indices_table(&session::evaluate(&[]), Crown).contains("6H minus CH, seconds per day")
+        );
     }
 
     /// A lane's ± is drawn as a bar at core's ends (`Lane::bar`: a beat
@@ -1029,7 +1053,8 @@ mod tests {
                     row(Position::H6, 0.7, se),
                 ],
             );
-            indices_table(&[st], PositionNames::Crown)
+            let report = session::evaluate_states(vec![st], Vec::new());
+            indices_table(&report, PositionNames::Crown)
         };
         let cell = |t: &str| {
             let at = t.find("<tr><th>Largest beat error</th>").unwrap();

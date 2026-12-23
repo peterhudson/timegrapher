@@ -16,7 +16,8 @@ session file: `report.html` (self-contained), `summary.json` (every number
 in the report) and `readings.csv` (one row per recording), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
-read or no 45° stop was, and `poise-report.txt` when a 45° stop was
+read, no 45° stop was, or the take is a test of
+[other positions](#a-test-of-other-positions), and `poise-report.txt` when a 45° stop was
 (core `Position::is_poise_only`; the eight upright stops' table, then
 the Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
@@ -761,6 +762,29 @@ hour, and those with none as one state of their own), following Witschi:
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |
+
+### A test of other positions
+
+Recordings you list yourself are averaged over the six positions. The
+take of a Positions Test of other positions (its `positions-test.json`
+says which), or of a Cycle through several, is over the positions the
+test was of, as the app's table is (core
+`stop::table::positions_figures`), and `report.test_positions` lists
+them:
+
+- X, D, the mean amplitude and the largest beat error need two of its
+  positions read. D names how many it is over: "D over 2 stops".
+- XH and DH are given only when Dial Up and Dial Down are both among
+  them, and XV and DV only when all four of 3, 6, 9 and 12 Down are; the
+  45° positions are never in XV. Di needs its own two positions.
+- DVH, Im, Im\* and Ie need all six.
+
+A value over positions the test wasn't of is left out of the text and of
+`report.html`, and is null in the JSON. One it was of, and which couldn't
+be read, is a dash. A position in the take that isn't one of the test's
+has its own reading and is in none of the values.
+
+### Between states of wind
 
 Across states of wind: isochronism per position (the change in rate,
 amplitude and beat error from the fullest to the least wound reading

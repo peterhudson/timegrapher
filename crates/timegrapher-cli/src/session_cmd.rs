@@ -1077,7 +1077,10 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if ctx.tty {
         eprintln!();
     }
-    let report = session::evaluate(&readings);
+    let report = match take::test_positions(&base, &m)? {
+        Some(list) => session::evaluate_test(&readings, &list),
+        None => session::evaluate(&readings),
+    };
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let read_with = stream_config(&ctx)?.0;
@@ -1428,13 +1431,14 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let (mut text, mut csv) = (Vec::new(), Vec::new());
     // A take holding typed angles (#3062, step A1d2) is reported as a
     // list of its stops in the order read, each its own row, as the app
-    // reports a test of My List; one of the named positions alone, over
-    // the six.
-    let listed = readings.iter().any(|r| r.position.is_typed());
+    // reports a test of My List; a test not of the six, over the
+    // positions it was of (#3727); any other, over the six.
+    let tested = s.report.test_positions.as_ref();
+    let listed = tested.is_some() || readings.iter().any(|r| r.position.is_typed());
     if flat || listed || !poise {
         let figures = text_report::figures(&readings);
-        let mut list: Vec<Position> = Vec::new();
-        for r in readings.iter().filter(|_| listed) {
+        let mut list: Vec<Position> = tested.cloned().unwrap_or_default();
+        for r in readings.iter().filter(|_| listed && tested.is_none()) {
             if !list.contains(&r.position) {
                 list.push(r.position);
             }
@@ -1773,23 +1777,48 @@ fn print_notes(s: &Session) {
 /// A state of wind's line in the text output: Witschi's characteristic
 /// values, then the largest beat error with its ± where its position's
 /// figure has one (core [`StateIndices::beat_error_max_words`], #2893).
-fn state_line(st: &timegrapher_core::session::StateIndices, names: PositionNames) -> String {
-    format!(
-        "{:<21} X {} s/d (H {}, V {}); D {} s/d, {} deg; DVH {} s/d, {} deg; Di {} s/d; largest beat error {}",
-        {
-            let w = wind_state(st.wind_h, st.run.as_deref());
-            w[..1].to_uppercase() + &w[1..]
-        },
-        signed(st.x, 1),
-        signed(st.xh, 1),
-        signed(st.xv, 1),
+/// What a test wasn't of is left out (core [`SessionReport::groups_shown`]).
+fn state_line(
+    report: &SessionReport,
+    st: &timegrapher_core::session::StateIndices,
+    names: PositionNames,
+) -> String {
+    let shown = report.groups_shown();
+    let w = wind_state(st.wind_h, st.run.as_deref());
+    let mut x = format!("X {} s/d", signed(st.x, 1));
+    let means = [(shown.horizontal, "H", st.xh), (shown.vertical, "V", st.xv)];
+    let means: Vec<String> = (means.into_iter().filter(|m| m.0))
+        .map(|(_, name, v)| format!("{name} {}", signed(v, 1)))
+        .collect();
+    if !means.is_empty() {
+        x += &format!(" ({})", means.join(", "));
+    }
+    let mut parts = vec![x];
+    parts.push(format!(
+        "D{} {} s/d, {} deg",
+        report.d_over(st),
         opt(st.d_rate, 1),
-        opt(st.d_amplitude, 0),
-        signed(st.dvh_rate, 1),
-        signed(st.dvh_amplitude, 0),
-        signed(st.di, 1),
-        st.beat_error_max_words(names)
-            .unwrap_or_else(|| "-".into())
+        opt(st.d_amplitude, 0)
+    ));
+    if shown.six {
+        parts.push(format!(
+            "DVH {} s/d, {} deg",
+            signed(st.dvh_rate, 1),
+            signed(st.dvh_amplitude, 0)
+        ));
+    }
+    if shown.di {
+        parts.push(format!("Di {} s/d", signed(st.di, 1)));
+    }
+    let largest = st.beat_error_max_words(names);
+    parts.push(format!(
+        "largest beat error {}",
+        largest.unwrap_or_else(|| "-".into())
+    ));
+    format!(
+        "{:<21} {}",
+        w[..1].to_uppercase() + &w[1..],
+        parts.join("; ")
     )
 }
 
@@ -1807,7 +1836,7 @@ fn print_states(s: &Session) {
     }
     println!();
     for st in &r.states {
-        println!("{}", state_line(st, s.names));
+        println!("{}", state_line(r, st, s.names));
     }
     for i in &r.isochronism {
         println!(
@@ -1870,7 +1899,7 @@ mod tests {
                     row(Position::H6, 0.7, se),
                 ],
             );
-            state_line(&st, PositionNames::Crown)
+            state_line(&session::evaluate(&[]), &st, PositionNames::Crown)
         };
         let with = line(Some(0.031));
         assert!(

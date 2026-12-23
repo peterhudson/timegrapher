@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use timegrapher_core::audio::write_wav;
 use timegrapher_core::longterm::Harmonic;
-use timegrapher_core::session::{self, evaluate, Cycle, Position, Reading};
+use timegrapher_core::session::{self, evaluate, evaluate_test, Cycle, Position, Reading};
 use timegrapher_core::stream::{analyze_file, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -1686,6 +1686,70 @@ fn the_largest_isochronism_leaves_crown_right_out() {
     let rep = evaluate(&readings);
     assert!(close(rep.im, 3.0, 1e-9), "{:?}", rep.im);
     assert!(close(rep.im_all, 10.0, 1e-9), "{:?}", rep.im_all);
+}
+
+/// A test of chosen positions is evaluated over them, at both states of
+/// wind: Norm 262's known answer on #3705, with no Im or Ie, though Dial
+/// Down was read in both. The six are as [`evaluate`] gives them (#3727).
+#[test]
+fn a_chosen_set_is_evaluated_over_its_own_positions() {
+    use Position::{H1h30, CB, CH, H12};
+    let at = |p: Position, wind_h: f64, rate: f64| {
+        let mut r = reading(p, wind_h, 2.0, 280.0, 0.1);
+        r.measurement.rate_s_per_day = Some(rate);
+        r
+    };
+    let readings = [
+        at(CB, 0.0, 3.0),
+        at(H1h30, 0.0, -1.0),
+        at(CB, 24.0, 1.0),
+        at(H1h30, 24.0, -4.0),
+        // Read, and not one of the test's.
+        at(H12, 24.0, 50.0),
+    ];
+    let rep = evaluate_test(&readings, &[CB, H1h30]);
+    let got: Vec<_> = rep
+        .states
+        .iter()
+        .map(|s| (s.wind_h, s.x, s.d_rate))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Some(0.0), Some(1.0), Some(4.0)),
+            (Some(24.0), Some(-1.5), Some(5.0))
+        ]
+    );
+    for s in &rep.states {
+        assert_eq!((s.xh, s.xv, s.dvh_rate, s.di), (None, None, None, None));
+        assert_eq!(rep.d_over(s), " over 2 stops");
+    }
+    assert_eq!((rep.im, rep.im_all, rep.ie), (None, None, None));
+    // The charts' Average is the values' own, and no other is drawn.
+    for (lines, x) in rep.position_lines.iter().zip([1.0, -1.5]) {
+        let averages: Vec<f64> = lines.rate.averages.iter().map(|a| a.value).collect();
+        assert_eq!(averages, [x]);
+    }
+    let shown = rep.groups_shown();
+    assert!(!shown.horizontal && !shown.vertical && !shown.six && !shown.di);
+    let json = serde_json::to_value(&rep).unwrap();
+    assert_eq!(json["test_positions"], serde_json::json!(["CB", "1H30"]));
+
+    let six = [at(CH, 0.0, 2.0), at(CB, 0.0, 4.0), at(H1h30, 0.0, 9.0)];
+    let plain = serde_json::to_value(evaluate(&six)).unwrap();
+    let test = evaluate_test(&six, &Position::ALL);
+    assert!(test.groups_shown().six);
+    assert_eq!(serde_json::to_value(test).unwrap(), plain);
+    assert!(plain.get("test_positions").is_none());
+    // All six and one more: Im and Ie are given.
+    let more: Vec<Position> = Position::ALL.into_iter().chain([H1h30]).collect();
+    let both = [
+        at(CH, 0.0, 2.0),
+        at(CB, 0.0, 2.0),
+        at(CH, 24.0, 5.0),
+        at(CB, 24.0, 5.0),
+    ];
+    assert_eq!(evaluate_test(&both, &more).im, Some(3.0));
 }
 
 /// Im compares only the changes from the fullest to the least wound
