@@ -179,7 +179,7 @@ up whole. Chapter 24 gives where it is and how to move it.
 
 Two things are kept in the app's settings folder, not the Watches
 folder: each sound input's stored clock correction (`clocks.json`, M3),
-used for a recording with no clock log of its own, and the calibres you
+used for a recording with no clock log of its own or too short a one, and the calibres you
 added (`calibres.json`, chapter 24). Back up that folder too, and copy
 it with the Watches folder to a new computer. Chapter 27 gives where it
 is on each system.

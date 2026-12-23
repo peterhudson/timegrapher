@@ -383,7 +383,7 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         o.settle.unwrap_or(take::SETTLE_S)
     ));
     t.push_str(
-        "# known sound-card error, ppm fast (negative: slow), for recordings without a clock log\n",
+        "# known sound-card error, ppm fast (negative: slow), used where no clock log or USB lines correct\n",
     );
     t.push_str("# card_ppm_fast = 0.0\n");
     for f in &files {
