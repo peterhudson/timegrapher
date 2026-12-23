@@ -570,30 +570,40 @@ impl TimegrapherApp {
             return;
         };
         match crate::take_note::note_dialog(ctx, f) {
-            Some(true) => {
-                if let Some(f) = self.watches_view.take_note.take() {
-                    self.save_take_note(&f.take, &f.text);
-                }
-            }
+            Some(true) => self.save_note_form(),
             Some(false) => self.watches_view.take_note = None,
             None => {}
         }
     }
 
+    /// Save in the Take Note window, which stays, its text with it, where
+    /// the note can't be written now (#3663).
+    fn save_note_form(&mut self) {
+        let Some(f) = self.watches_view.take_note.take() else {
+            return;
+        };
+        if !self.save_take_note(&f.take, &f.text) {
+            self.watches_view.take_note = Some(f);
+        }
+    }
+
     /// The note `text` written on the take `take` through core, and its
-    /// row read again; or why not, in the status bar. Not refused on the
-    /// take the Bench holds: its next save keeps the note.
-    pub(super) fn save_take_note(&mut self, take: &Path, text: &str) {
+    /// row read again; or false, and why in the status bar. Not refused on
+    /// the take the Bench holds: its next save keeps the note.
+    pub(super) fn save_take_note(&mut self, take: &Path, text: &str) -> bool {
         if let Some(why) = self.take_busy(take, true) {
-            return self.error(why);
+            self.error(why);
+            return false;
         }
         if self.moving_refuses(take) {
-            return;
+            return false;
         }
         if let Err(e) = timegrapher_core::take_note::set_take_notes(take, text) {
-            return self.error(crate::take_note::failed(&e));
+            self.error(crate::take_note::failed(&e));
+            return false;
         }
         self.scan_library();
+        true
     }
 
     /// Move a take into another watch (by its id), or back to Unsorted
@@ -671,7 +681,11 @@ impl TimegrapherApp {
     /// The bench's take, moved to `to`, read again with its new watch's
     /// settings where the bench shows it: opened, or the session's own,
     /// stopped (#1978). On every bench, as each names the new watch (#3663).
+    /// Not one holding sound or marks the take lacks, which that would lose.
     fn read_moved_again(&mut self, to: &Path) {
+        if self.unsaved_s() > 0.0 || self.marks_unsaved() {
+            return;
+        }
         let shown = self.take_on_show().as_deref() == Some(to)
             || (!self.running() && self.bench.session.saved_to() == Some(to));
         if shown {

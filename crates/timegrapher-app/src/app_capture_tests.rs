@@ -185,15 +185,35 @@ fn opening_a_recording_keeps_a_close_error() {
     assert!(!app.running() && app.bench.recording.batch.is_some());
     let m = shown(&app).expect("the close error is shown");
     assert!(m.contains("pause"), "{m}");
+    app.bench.keeping.open_note = Some("Read in the order of their names.".into());
     let t = Instant::now();
     while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
         app.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(shown(&app), Some(m), "still, once it is read");
+    let both = format!("{m} Read in the order of their names.");
+    assert_eq!(shown(&app), Some(both), "still, once it is read");
     // Said once: the next recording opened says nothing of it.
     assert!(app.start_batch(&to_open));
     assert_eq!(shown(&app), None);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The take being recorded opened itself, when it can't be closed nor
+/// then read: both are said (Felix 89 on #3663).
+#[test]
+fn a_take_that_neither_closes_nor_opens_says_both() {
+    let (mut app, base, tx) = unclosable("open-itself");
+    let held = base.join("deleted since");
+    let m = (app.bench.session).metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, held.clone(), m);
+    assert!(!app.start_batch(&held));
+    let (m, error) = app.message.clone().unwrap();
+    assert!(
+        error && m.contains("pause") && m.contains("deleted since"),
+        "{m}"
+    );
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }

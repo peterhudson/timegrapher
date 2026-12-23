@@ -954,6 +954,20 @@ fn takes_of(root: &Path, name: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// A Watches folder in `b` with a Daytona (lift 52) and a Reverso (44),
+/// and the Reverso's id.
+fn daytona_and_reverso(b: &Path) -> (PathBuf, String) {
+    let root = b.join("Watches");
+    let mut lib = library::Library::create(&root).unwrap();
+    for (name, lift) in [("Daytona", 52.0), ("Reverso", 44.0)] {
+        let mut w = library::Watch::new(name);
+        w.lift = Some(lift);
+        lib.add(&w).unwrap();
+    }
+    let id = lib.find("Reverso").unwrap().watch.id.clone();
+    (root, id)
+}
+
 /// A take still being saved, on a station not on show, is neither moved
 /// nor deleted under the save, which would put it back: a move waits for
 /// it, and a Delete is refused with nothing let go of. Moved, it is in the
@@ -962,15 +976,7 @@ fn takes_of(root: &Path, name: &str) -> Vec<PathBuf> {
 #[test]
 fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
     let b = base("saving");
-    let root = b.join("Watches");
-    let mut lib = library::Library::create(&root).unwrap();
-    for (name, lift) in [("Daytona", 52.0), ("Reverso", 44.0)] {
-        let mut w = library::Watch::new(name);
-        w.lift = Some(lift);
-        lib.add(&w).unwrap();
-    }
-    let reverso = lib.find("Reverso").unwrap().watch.id.clone();
-    drop(lib);
+    let (root, reverso) = daytona_and_reverso(&b);
     let mut app = two_benches();
     app.use_library(Some(root.clone()));
     let tx = listening(&mut app, 1, &b);
@@ -1079,5 +1085,46 @@ fn a_failed_save_calls_off_the_move_waiting_for_it() {
         });
         assert_eq!(app.watches_view.move_waiting.is_some(), waits);
         assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some(failed));
+    }
+}
+
+/// A take moved after its last save failed keeps the sound only its
+/// station holds, on show or not: Save Again adds it to the take where it
+/// is now (Felix 89 on #3663).
+#[test]
+fn a_move_keeps_the_sound_a_failed_save_left_out() {
+    for station in [0, 1] {
+        let b = base(&format!("left-out-{station}"));
+        let (root, reverso) = daytona_and_reverso(&b);
+        let mut app = two_benches();
+        app.use_library(Some(root.clone()));
+        let tx = listening(&mut app, station, &b);
+        let daytona = root.join("Daytona").join(library::TAKES);
+        send_watch(&tx, 28_800, 6.0);
+        let take = app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.bench.take.watch = "Daytona".into();
+            a.save_into(&daytona);
+            a.wait_for_save();
+            a.bench.session.saved_to().unwrap().to_path_buf()
+        });
+        let take = take.unwrap();
+        send_watch(&tx, 28_800, 9.0);
+        let left = app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.bench.recording.capture = None;
+            a.stop();
+            a.save_failed(Streamed::No, &take, "No space left".into());
+            a.unsaved_s()
+        });
+        assert!(left.unwrap() > 8.0, "{left:?}");
+        app.move_take(&take, &reverso);
+        let to = takes_of(&root, "Reverso");
+        assert_eq!(to.len(), 1, "{:?}", app.message);
+        app.with_bench(station, |a| {
+            assert_eq!(Some(a.unsaved_s()), left);
+            assert_eq!(a.bench.session.saved_to(), Some(to[0].as_path()));
+        });
+        let _ = std::fs::remove_dir_all(&b);
     }
 }

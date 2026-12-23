@@ -1809,7 +1809,10 @@ impl TimegrapherApp {
         let take = match to_open(path) {
             Ok(t) => t,
             Err(e) => {
-                self.open_failed(e);
+                self.open_failed(match close_error {
+                    Some((closing, _)) => format!("{closing} {e}"),
+                    None => e,
+                });
                 return false;
             }
         };
@@ -2672,16 +2675,20 @@ impl TimegrapherApp {
         } else {
             "Analysed the whole recording. Drag the strip to look back."
         };
+        let note = self.bench.keeping.open_note.take();
+        // An error said as it opened stays until it is read (#3522), and a
+        // note on the take goes with it.
+        if let Some((said, true)) = &self.message {
+            if let Some(n) = note {
+                self.error(format!("{said} {n}"));
+            }
+            return applog::info(done);
+        }
         // The note first: the status bar cuts a long message at its end.
-        let m = match self.bench.keeping.open_note.take() {
+        self.info_msg(match note {
             Some(n) => format!("{n} {done}"),
             None => done.to_string(),
-        };
-        // An error said as it opened stays until it is read (#3522).
-        match self.message {
-            Some((_, true)) => applog::info(&m),
-            _ => self.info_msg(m),
-        }
+        });
     }
 }
 
