@@ -613,6 +613,25 @@ mod tests {
         assert!(yes > 1_000 && no > 1_000 && open > 0, "{yes} {no} {open}");
     }
 
+    /// A median half way between two beats far apart is known only to lie
+    /// between them.
+    #[test]
+    fn a_median_between_two_beats_far_apart_is_left_open() {
+        // Half the places hold 4 beats in 9, half of them faint.
+        let beats: Vec<Beat> = (0..2_592)
+            .filter(|i: &i64| i.div_euclid(2) % 2 == 1 || i.div_euclid(4) % 9 < 4)
+            .map(|i| {
+                let faint = i.div_euclid(2) % 2 == 0 && i.div_euclid(36) % 2 == 0;
+                beat(i, if faint { 0.45 } else { 1.0 })
+            })
+            .collect();
+        let mut running = RunningPlaces::default();
+        running.count(&beats, 0..beats.len());
+        let is = holds_every_place(&beats, 0.0);
+        assert_eq!(running.holds(&beats, 0..beats.len()), is);
+        assert!(!is);
+    }
+
     /// A good beat of no finite quality is in no median, so the count kept
     /// leaves the answer to the beats themselves while it holds one.
     #[test]
