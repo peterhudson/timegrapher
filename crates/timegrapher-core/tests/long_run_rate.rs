@@ -3,12 +3,15 @@
 //! (Norm 116 on #2093): never one straight line through the run, which
 //! weights its middle most and its ends least and reads a rate that
 //! settles early low, nor a mean of short slice fits, which a wheel's
-//! timing cycle skews.
+//! timing cycle skews. Every other reading that hears 35 min or more gives its
+//! rate the same way (Norm 263 on #3490).
 
 use timegrapher_core::beats::Beat;
 use timegrapher_core::breaks::Break;
 use timegrapher_core::longrun::{self, LongReport};
 use timegrapher_core::longterm::LongConfig;
+use timegrapher_core::power_reserve;
+use timegrapher_core::session;
 use timegrapher_core::stream::BeatLog;
 use timegrapher_core::timing;
 
@@ -110,6 +113,13 @@ fn run_rate(r: &LongReport) -> f64 {
     r.rate_s_per_day().expect("a rate over the run")
 }
 
+/// The rate of the whole of `log` as every reading of a stretch gives it:
+/// the Rate hover's whole take, `analyze` and a `session` row.
+fn reading_rate(log: &BeatLog, breaks: &[Break]) -> f64 {
+    let m = session::measure_masked(log, None, breaks, &[], 0.0, log.duration_s);
+    m.rate_s_per_day.expect("a rate")
+}
+
 /// Acceptance A (Norm 116 on #2093): one line through the run read
 /// about +10.0 for a true +12.5.
 #[test]
@@ -130,6 +140,51 @@ fn a_rate_that_falls_early_reads_its_gain_over_the_run() {
     let f = r.overall.expect("a fit");
     let period = timegrapher_core::timing::period_s(3600.0 / BPH as f64, rate);
     assert_eq!(f.period_s, period, "the period follows the rate");
+    // One line read it about 2.5 s/d low (#3490).
+    let fit = timing::fit_run(&beats, BPH, &[]).expect("a fit");
+    assert_eq!(fit.period_s, period, "a reading's period follows it too");
+    let reading = reading_rate(&log_of(beats, RUN_S), &[]);
+    assert!((reading - truth).abs() < 0.05, "{reading} against {truth}");
+    assert_eq!(reading, rate, "a reading and `long` give one rate");
+}
+
+/// A reading under 35 min keeps its fit, to the bit.
+#[test]
+fn a_reading_under_35_min_keeps_its_fit() {
+    let mut run = falling_run(None);
+    // 30 min by a sound card 100 ppm slow and by one 100 ppm fast.
+    for (run_s, same) in [(1799.82, true), (1800.18, true), (2160.0, false)] {
+        run.run_s = run_s;
+        let (beats, _) = run.beats();
+        let one_line = timing::fit(&beats, BPH).expect("a fit").rate_s_per_day;
+        let reading = reading_rate(&log_of(beats, run.run_s), &[]);
+        assert_eq!(reading == one_line, same, "{run_s} s: {reading} {one_line}");
+    }
+    // 34 min 55 s, a cut, and 9 s more: too short to read, so not heard.
+    run.run_s = 2104.0;
+    let (beats, _) = run.beats();
+    let rate = |f: Option<timing::TimingFit>| f.expect("a fit").rate_s_per_day;
+    assert_eq!(
+        rate(timing::fit_run(&beats, BPH, &[2095.0])),
+        rate(timing::fit_pieces(&beats, BPH, &[2095.0]))
+    );
+}
+
+/// The gains of a Power Reserve run's hours add up to the run's
+/// (Norm 263 on #3490).
+#[test]
+fn the_hours_of_a_run_add_up_to_its_gain() {
+    let mut run = falling_run(None);
+    run.run_s = 4.0 * 3600.0;
+    let (beats, truth) = run.beats();
+    let log = log_of(beats, run.run_s);
+    let hours = power_reserve::hours(&log, None, &[], &[], 0.0, run.run_s);
+    assert_eq!(hours.len(), 4);
+    let rates = hours.iter().map(|h| h.rate_s_per_day.expect("a rate"));
+    let mean = rates.sum::<f64>() / 4.0;
+    let whole = reading_rate(&log, &[]);
+    assert!((mean - whole).abs() < 0.05, "{mean} against {whole}");
+    assert!((mean - truth).abs() < 0.05, "{mean} against {truth}");
 }
 
 /// Acceptance B: the 5 s with no sound is not counted, and no line or
@@ -169,6 +224,8 @@ fn a_listed_break_leaves_the_gain_over_the_time_heard() {
         (rate - truth).abs() < 0.05,
         "rate over the run {rate:.3} s/d, true gain over the time heard {truth:.3} s/d"
     );
+    let reading = reading_rate(&log, &breaks);
+    assert!((reading - truth).abs() < 0.05, "{reading} against {truth}");
     // Counted straight across the gap, the step in the count and the 5 s
     // missing from the audio would be read as rate.
     let across = timing::rate_over_run(&log.beats, BPH, &[], r.slice_s).expect("a rate");
@@ -185,17 +242,23 @@ fn wheel_cycles_do_not_move_the_rate_over_the_run() {
     use std::f64::consts::TAU;
     for phase in [0.0, 1.3, 2.6] {
         let run = Run {
-            run_s: 1800.0,
+            run_s: 2400.0,
             rate: move |t: f64| 6.0 + 6.25 * (TAU * t / 60.0 + phase).sin(),
             wobble: move |t: f64| 0.1675e-3 * (TAU * t / 5.0 + phase).sin(),
             jitter_s: 50e-6,
             hole: None,
         };
         let (beats, _) = run.beats();
-        let r = longrun::analyse(&log_of(beats, 1800.0), None, &LongConfig::default());
+        let log = log_of(beats, run.run_s);
+        let r = longrun::analyse(&log, None, &LongConfig::default());
         assert_eq!(r.slice_s, 10.0);
         let rate = run_rate(&r);
         assert!((rate - 6.0).abs() < 0.05, "phase {phase}: {rate:.3} s/d");
+        let reading = reading_rate(&log, &[]);
+        assert!(
+            (reading - 6.0).abs() < 0.1,
+            "phase {phase}: {reading:.3} s/d"
+        );
     }
 }
 

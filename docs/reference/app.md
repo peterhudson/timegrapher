@@ -495,7 +495,16 @@ with what it listens to (#3489). To keep a Quick Listen in a watch, pick
 it on the Calibre card's title, or **Keep in a Watch** in the Save menu.
 **New Take** on the page shown starts on the first free station, with
 that watch (below). While nothing listens, a click picks the watch for
-the bench. A take of another watch on the bench, opened or heard and
+the bench. A take stopped with no watch and not saved, as a Quick Listen
+is, stays on the bench under its own name: a click then only shows the
+watch's page too, and **New Take** there asks "Start a new take without
+saving? This Quick Listen's 0:17 of sound hasn't been saved. Save… keeps
+it in Unsorted Takes; otherwise it is thrown away." The page's watch is
+picked once that is answered (#3565). A watch's own take not
+saved, or a test or a plan set up for a watch and waiting for Start,
+keeps that watch in the same way: a click on
+another only shows its page, and **New Take** there sets up for the
+watch shown (#3577). A take of another watch on the bench, opened or heard and
 stopped, is put away when a watch is picked, so the card and the status
 bar never name one watch over another's take; marks not yet saved are
 asked about first (#1303, #3104). A recording opened from outside the
@@ -515,7 +524,7 @@ the beats (a watch's take on show is put away first; other readings on
 show keep the settings they were measured with, and these apply from
 the next Listen), and shows the
 takes Quick Listen kept. Those takes have the same menu as a watch's, with **File Under a Watch** (into
-the watch picked from it) in place of Move to Another Watch, so a take
+the watch picked from it) in place of Move To, so a take
 waits there until it is filed or deleted. No watch can be called
 Unsorted. **New Watch…** opens a form:
 only the **Name** is needed. Name, Calibre, Lift Angle, Beat Rate and
@@ -665,11 +674,13 @@ Right-clicking a take, or **…**, offers **Open**, **Open in a New Tab**
 its sound is being removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
+**Keep Analysis Only…**, **Move To** (the other watches, then
+**Unsorted Takes**, where the take names no watch and keeps the calibre,
+lift angle and beat rate it had, #3506), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). Keep Analysis Only…, Move to
-Another Watch and Delete… are greyed out on the take the Bench is
+leaves the window empty, as at the start). Keep Analysis Only…, Move To
+and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870).
@@ -937,7 +948,8 @@ named by count", with the number of breaks in the hover). A masked
 stretch in the averaging time reads "6.8 s masked". Once stopped, each figure's hover also gives the whole take in the
 position the watch is in, settling left out, as `timegrapher session`
 reads it (core `session::measure_masked`, the time in other positions
-masked): the rate fitted over every beat, the amplitude and beat error
+masked): the rate fitted over every beat (from 35 min heard, the time
+the watch gained over the time heard), the amplitude and beat error
 the median of the 2 s windows, each with its ±, and the 5th to 95th
 percentile of the 10 s rates and of the 2 s amplitudes. Where the beat
 error's sign differs either side of a cut (a break, a jump, a move or
@@ -3311,6 +3323,12 @@ folder can't be moved while another copy has it open. The Watches view adds watc
         source says, then the list's notes.
       - At the foot, **Share with the Project…** and, for a custom
         calibre, **Delete Calibre**.
+      - A custom calibre renamed stays the calibre of every watch of it:
+        each watch's file gets the new name, and its tooth and leaf counts
+        go with it. Deleted, its watches have no calibre, and keep as
+        their own the lift angle and beat rate it last gave (core
+        `Library::follow_calibre`, #3556). A watch that can't be written
+        is named in the status bar, with why.
     - **A narrow window.** When the table and the details don't both fit,
       the table takes the whole width, and choosing a calibre shows its
       details in its place with **‹ All Calibres** to go back.
@@ -3469,7 +3487,7 @@ without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
 without a question, unless a watch is picked or a New Test set up over
-it. Until it is
+it, and the hover on its "Not saved" says so. Until it is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -3478,10 +3496,14 @@ the Dock, which can't be held back; on any system, a logout or a
 shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
 the sound stays there, and the next start says so in the status bar,
-**Unsaved Take Found…**, which opens the message with when it started (in this computer's time), its length and
+**Unsaved Take Found…** (with more than one, their number, "3 Unsaved
+Takes Found…"), which opens the message with when it started (in this computer's time), its length and
 size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as No Watch; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
-with Open Folder…), **Delete…** (asking first) and **Later**. When the
+with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
+start. With more than one, the message says how many are left and goes on
+to the next once one is answered, Later included; with several stations
+it says which one recorded it, "This one was recorded on Station 2." (#3453). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
 copy, and not of all of it: each closed hour the take holds whole is deleted

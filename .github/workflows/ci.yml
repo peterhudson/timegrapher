@@ -74,8 +74,8 @@ jobs:
       # Whether the code is ours (TRUSTED below), for the test halves'
       # summary-runner step.
       trusted: ${{ steps.runner.outputs.trusted }}
-      # On a push to main: the commit whose macOS tests stand for this one,
-      # so macOS's test jobs skip (Already tested, below).
+      # The commit whose macOS tests stand for this one, if any, so macOS's
+      # test jobs skip (Already tested, below).
       macos_tested_at: ${{ steps.tested.outputs.macos_tested_at }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
@@ -86,6 +86,7 @@ jobs:
             .github/ci/pr_mode.sh
             .github/ci/linux_runner.sh
             .github/ci/tested_at.py
+            .github/ci/gates.py
             .github/scripts/release_ci_gate.py
           sparse-checkout-cone-mode: false
       - name: Draft or ready
@@ -126,14 +127,17 @@ jobs:
       # is not skipped runs them on macOS. They skip too when main's macOS
       # halves last passed less than MACOS_HOURS ago (tested_at.py): on
       # 22 Dec main took a quarter of the five Macs' time while pull requests
-      # waited for one. Never on a pull request or a run
-      # started by hand, which test everything. Any doubt runs everything.
+      # waited for one. On a pull request they skip only when Gates has just
+      # merged main into a head that passed everything (tested_at.py). Never on
+      # a run started by hand. Any doubt runs everything.
       - name: Already tested
         id: tested
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           SHA: ${{ github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          FULL: ${{ steps.mode.outputs.full }}
           REPO: ${{ github.repository }}
         run: python3 .github/ci/tested_at.py
 

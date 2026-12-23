@@ -26,7 +26,8 @@ For each open pull request to main it works out:
    carried for all gates from <old> at <new>" carries every other gate that
    was CLEAR at <old>; its "CI-fix delta from <old>" CLEAR does the same,
    except for the gates its first line names. A carry naming no old head carries
-   nothing.
+   nothing. When this script has merged main in (below), its own comment
+   carries every gate, code review included, that was CLEAR before.
 3. A commit status, `gates`, on the head: success when every needed gate is
    CLEAR there, failure when one is HOLD, pending otherwise. Its description
    names each gate and the next step.
@@ -40,7 +41,10 @@ Then, when AUTO_MERGE allows it and the pull request has the `slot` label
   not success), GitHub says it is mergeable and clean, and main has changed
   none of its files (PLAIN_DOCS aside) and no `.github/ci` baseline since
   its merge base (docs/developer/gates.md, "Behind main"). Each merge is logged on the pull
-  request and on the MERGE_LOG issue.
+  request and on the MERGE_LOG issue;
+- one that only main's changes hold up gets main merged in, when git merges
+  it without a conflict. CI then runs again at the new head, with macOS's
+  tests standing from the head before (tested_at.py).
 """
 
 import base64
@@ -59,6 +63,8 @@ SLOT = "slot"
 # The account the agents post verdicts from. Named, not read from the
 # repository's owner, which can be an organization.
 AGENT_ACCOUNT = "peterhudson"
+# This script's own account: the repository's GitHub App.
+GATES_ACCOUNT = "opentimegrapher-gates[bot]"
 
 # Role names, as gates sign their verdicts, and the gate each one is.
 ROLES = {
@@ -128,6 +134,7 @@ VERDICT_WORD = re.compile(r"\b(CLEAR|HOLD)\b")
 SHA_AT = re.compile(r"\bat\s+`?([0-9a-f]{7,40})\b")
 SHA_TO = re.compile(r"\bto\s+`?([0-9a-f]{7,40})\b")
 SHA_FROM = re.compile(r"\bfrom\s+`?([0-9a-f]{7,40})\b")
+MAIN_MERGED = re.compile(r"^Gates: merged main in at ([0-9a-f]{40}), from ([0-9a-f]{40})\.")
 LEAD_VERDICT = re.compile(r"^\s*[A-Z][a-z]+ \d+:\s*(CLEAR|HOLD)\b")
 
 
@@ -193,10 +200,17 @@ def named_gates(text):
 
 
 def trusted_verdicts(comments, account):
-    """Verdicts from the agents' account, oldest first."""
+    """Verdicts from the agents' account, and this script's own merges of
+    main (kind "main_merged", no gate), oldest first."""
     out = []
     for comment in sorted(comments, key=lambda c: (c["created_at"], c.get("id", 0))):
-        if (comment.get("user") or {}).get("login") != account:
+        login = (comment.get("user") or {}).get("login")
+        if login == GATES_ACCOUNT:
+            merged = MAIN_MERGED.match(comment.get("body") or "")
+            if merged:
+                out.append({"gate": None, "sha": merged[1], "kind": "main_merged", "from": merged[2]})
+            continue
+        if login != account:
             continue
         verdict = parse_verdict(comment.get("body"))
         if verdict:
@@ -221,10 +235,15 @@ def gates_at_head(verdicts, head):
     CI fix, and nothing else. So it carries a gate only when that gate's
     verdict at <old> (its own, or carried there) was CLEAR; a carry that
     names no old head carries nothing, and a carry never overrides a gate's
-    own verdict at the new head, whenever it was posted.
+    own verdict at the new head, whenever it was posted. This script's own
+    merge of main carries code review too, by the same rule. A verdict that a
+    gate posts afterwards at the head merged from counts at the new head as
+    well, as the gate may not know that the head moved; only a CLEAR there
+    leaves the gate's own HOLD at the new head standing.
     """
     history = {}  # gate -> [(sha as written, verdict)], oldest first
-    own = {}  # gate -> shas it posted its own verdict at
+    own = {}  # gate -> [(sha as written, verdict)] it posted itself
+    merged = []  # (head merged from, new head) of this script's merges of main
     posted = set()
 
     def verdict_at(gate, sha):
@@ -235,17 +254,28 @@ def gates_at_head(verdicts, head):
         return found
 
     for v in verdicts:
-        posted.add(v["gate"])
-        history.setdefault(v["gate"], []).append((v["sha"], v["verdict"]))
-        own.setdefault(v["gate"], []).append(v["sha"])
-        if v["kind"] in ("carry_all", "ci_delta") and v["from"]:
-            first_line = v["body"].strip().split("\n", 1)[0]
-            skip = named_gates(first_line) if v["kind"] == "ci_delta" else set()
+        if v["gate"]:
+            posted.add(v["gate"])
+            history.setdefault(v["gate"], []).append((v["sha"], v["verdict"]))
+            own.setdefault(v["gate"], []).append((v["sha"], v["verdict"]))
+            at = v["sha"]
+            for source, new in merged:
+                if same_commit(source, at):
+                    at = new
+                    there = [verdict for sha, verdict in own[v["gate"]] if same_commit(sha, new)]
+                    if there[-1:] != ["HOLD"]:
+                        history[v["gate"]].append((new, v["verdict"]))
+        else:
+            merged.append((v["from"], v["sha"]))
+        if v["kind"] in ("carry_all", "ci_delta", "main_merged") and v["from"]:
+            skip = {"code"} if v["gate"] else set()
+            if v["kind"] == "ci_delta":
+                skip |= named_gates(v["body"].strip().split("\n", 1)[0])
             for gate in list(history):
-                if gate == "code" or gate in skip:
+                if gate in skip:
                     continue
                 # A gate's own verdict at the new head is never overridden.
-                if any(same_commit(sha, v["sha"]) for sha in own.get(gate, [])):
+                if any(same_commit(sha, v["sha"]) for sha, _ in own.get(gate, [])):
                     continue
                 if verdict_at(gate, v["from"]) == "CLEAR":
                     history[gate].append((v["sha"], "CLEAR"))
@@ -336,7 +366,7 @@ def mode(value):
 def plan(pr, gates, checks_ok, checks_bad, behind, mergeable_state, auto):
     """What to do with one pull request: (action, words for the status).
 
-    action is "ready", "merge" or None.
+    action is "ready", "merge", "update" (merge main in) or None.
     """
     labels = {l["name"] for l in pr["labels"]}
     same_repo = pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == pr["base"]["repo"]["full_name"]
@@ -351,7 +381,10 @@ def plan(pr, gates, checks_ok, checks_bad, behind, mergeable_state, auto):
     if not checks_ok:
         return None, f"CI: {len(checks_bad)} of the required checks not green yet"
     if behind:
-        return None, "merge main first: " + ", ".join(behind)[:60]
+        files = ", ".join(behind)[:60]
+        if SLOT in labels and auto == "on" and same_repo:
+            return "update", "merging main in: " + files
+        return None, "merge main first: " + files
     if mergeable_state != "clean":
         return None, f"GitHub says {mergeable_state}"
     if SLOT not in labels:
@@ -434,6 +467,28 @@ def app_token(app_id, key_pem, repository):
     installation = jwt.get(f"/repos/{repository}/installation")
     token = jwt.call("POST", f"/app/installations/{installation['id']}/access_tokens", {})
     return token["token"]
+
+
+def merge_main_in(api, repo, pr, main_sha):
+    """Merge main into the pull request's branch, on GitHub's side: (new head,
+    words for the status). No new head when GitHub refuses, or when the branch
+    had moved on from the head looked at, whose checks and verdicts then say
+    nothing."""
+    head = pr["head"]["sha"]
+    try:
+        made = api.call(
+            "POST",
+            f"/repos/{repo}/merges",
+            {"base": pr["head"]["ref"], "head": main_sha, "commit_message": f"Merge main into #{pr['number']}"},
+        )
+    except urllib.error.HTTPError as err:
+        if err.code == 409:
+            return None, "conflict: merge main by hand"
+        print(f"#{pr['number']}: merging main in: {err.code} {err.read().decode(errors='replace')[:300]}")
+        return None, f"merging main in refused ({err.code}): merge it by hand"
+    if made is None or [p["sha"] for p in made["parents"]] != [head, main_sha]:
+        return None, "a push landed while main was merged in"
+    return made["sha"], f"merged main in as {made['sha'][:7]}"
 
 
 def required_checks(api, repo):
@@ -525,6 +580,9 @@ def evaluate(api, repo, number, required, auto, log, summary):
                 merge_state = live.get("mergeable_state") or "unknown"
 
     action, note = plan(pr, state, checks_ok, checks_bad, behind, merge_state, auto)
+    new = None
+    if action == "update":  # before the status, so each run posts one at most
+        new, note = merge_main_in(api, repo, pr, main_sha)
     set_status(api, repo, head, state, describe(parts, note))
     summary.append(f"#{number} at {head[:7]}: {state}; {describe(parts, note)}")
 
@@ -542,6 +600,16 @@ def evaluate(api, repo, number, required, auto, log, summary):
             "It merges on its own once the required checks are green there.",
         )
         summary.append(f"#{number}: marked ready")
+    elif new:
+        comment(
+            api,
+            repo,
+            number,
+            f"Gates: merged main in at {new}, from {head}.\n\n"
+            f"Main had changed since this branch's base: {', '.join(behind[:10])}. The CLEARs at {head[:7]} "
+            f"carry to {new[:7]}. CI runs again there; macOS's tests stand from {head[:7]}. "
+            "Fetch the branch before you push to it.",
+        )
     elif action == "merge":
         try:
             got = api.call(

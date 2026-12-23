@@ -622,6 +622,10 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
         assert_eq!(app.bench.test.guided_earlier_file, loaded);
     }
     assert_eq!(app.bench.test.guided_earlier, read);
+    // With no watch, no Compare With names it: the status bar does (#2911).
+    let loaded = format!("Loaded {} as the Full Wind table", guided::RESULTS_FILE);
+    let said = app.message.as_ref().map(|m| m.0.as_str());
+    assert!(said.is_some_and(|m| m.starts_with(&loaded)), "{said:?}");
     // Loaded, the next test runs against them.
     app.reset_session(48000, "test".into());
     app.bench.session.listen();

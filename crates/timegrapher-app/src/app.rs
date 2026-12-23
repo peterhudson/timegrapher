@@ -374,6 +374,9 @@ enum Confirm {
     NewSession,
     /// A new take of the watch picked, of the kind asked for.
     NewTake(NewTake),
+    /// A new take of the kind asked for on a watch's page (its id), over a
+    /// take not saved: the watch is picked once that is put away.
+    PageTake(NewTake, String),
     /// Another watch, or No Watch (`None`), picked on the Watch line
     /// while a take is on show: the take is put away.
     PickWatch(Option<String>),
@@ -792,7 +795,8 @@ const SAVE_HINT: &str = "Save the sound of this session so far, with its clock l
      that, Save Again adds the sound since into the same take without asking. Listening \
      carries on, and so does the window: the copy is written in the background, with \
      Saving… in the status bar until it is done, and the take saved before stays as it was \
-     until then. New Session and quitting ask before unsaved sound is thrown away; a quit \
+     until then. New Session and quitting ask before unsaved sound is thrown away, except a \
+     Quick Listen's, which goes without a question; a quit \
      that can't ask (on macOS, Cmd+Q, the app menu or the Dock) keeps it when there is \
      more than 5 s of it, to offer back at the next start.";
 

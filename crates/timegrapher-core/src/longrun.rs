@@ -371,7 +371,7 @@ fn analyse_figures(
     // Slices for the overview: about 400 over the run, 10 s to 10 min each.
     // A slice that is not whole (reaching into a gap, or with 2 s or more
     // without beats) holds part of its span only and reads nothing.
-    let slice_s = (duration / 400.0).clamp(10.0, 600.0).round();
+    let slice_s = timing::slice_s(duration);
     let mut slices = Vec::new();
     let mut jitters = Vec::new();
     let mut s = 0.0;
