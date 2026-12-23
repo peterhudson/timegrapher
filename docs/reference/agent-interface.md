@@ -277,8 +277,13 @@ rates read slow by `ppm` × 0.0864 s/d), `ppm_sd`, `span_s`, `measured_utc` and
 `source` (`measure`, `log` or `set`). `measure` listens (nothing need be on
 the microphone) and fits the audio that arrives against the system clock,
 which must be kept by NTP; 20 minutes gives about ±0.3 ppm. `from-log`
-takes the error from a recording's clock log. Neither stores anything
-without `--save`.
+takes the error from a recording's clock log, fitted with the breaks the
+`session.json` beside the recording lists for the whole take, as `long`
+fits it, so sound the take lost is not read as a clock error (#3405). It
+refuses a recording whose `session.json` can't be read, lists a break with
+no place (or a gap that isn't a number), or doesn't list that recording; a
+break with no gap given is fitted as one of unknown length. Neither stores
+anything without `--save`.
 
 An input is told apart by its endpoint id (#2406): two inputs of one name
 (two of the same USB adapter) each keep their own entry, and an entry kept
