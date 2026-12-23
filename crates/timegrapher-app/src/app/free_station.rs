@@ -1,10 +1,9 @@
 //! Starting a take on a free station from Watches (#1862, M9).
 //!
 //! The Watches view's pick is the bench on show's. While that bench
-//! listens, a watch picked in the list is picked on a free station
-//! instead, so its New Take can start there; New Take pressed with the
-//! bench on show busy, or on a take's own tab, starts on the first free
-//! station. With several stations, Power Reserve Test asks which free
+//! listens, a watch clicked in the list only shows its page (#3489); New
+//! Take pressed there, or on a take's own tab, picks the watch on the
+//! first free station and starts there. With several stations, Power Reserve Test asks which free
 //! station to use, then opens that station's tab.
 //!
 //! A station is free when its bench neither listens nor reads a take and
@@ -64,6 +63,10 @@ impl TimegrapherApp {
         match tab.map(|i| self.bench_at(i)) {
             Some(b) if b.running() => Some(format!("{title} is listening.")),
             Some(b) if b.recording.batch.is_some() => Some(format!("{title} is reading a take.")),
+            // Between its steps too, when it doesn't listen (#3487).
+            Some(b) if b.plan_running_at(plan_run::plan_clock()) => {
+                Some(format!("{title} is running a test plan."))
+            }
             _ if set_up.is_some() => {
                 let test = set_up.map_or("", test_name);
                 Some(format!("{title} has a {test} set up."))
@@ -99,21 +102,6 @@ impl TimegrapherApp {
         if let Some(i) = self.tab_of_station(s).or_else(|| self.add_bench(s)) {
             self.show_bench(i);
         }
-    }
-
-    /// A watch, or Unsorted Takes, picked in the Watches list while the
-    /// bench on show listens: the first free station's bench shows, to
-    /// pick it on. Returns whether one did; with none free the pick is
-    /// refused as before.
-    pub(super) fn pick_on_free_station(&mut self) -> bool {
-        if !self.running() {
-            return false;
-        }
-        let Some(&s) = self.free_stations().first() else {
-            return false;
-        };
-        self.show_station(s);
-        true
     }
 
     /// The station whose bench listens to the watch `id`, or, not on
@@ -169,38 +157,31 @@ impl TimegrapherApp {
         (l.watches.iter()).any(|e| self.taken_why(&e.watch.id).as_ref() == Some(m))
     }
 
-    /// The Unsorted Takes row clicked in the Watches list. Already picked
-    /// on the bench on show while it listens (a Quick Listen), its page
-    /// shows and nothing moves, as a watch's own row does in
-    /// [`Self::list_pick`] (Vernon 262); else it is picked, on a free
-    /// station while the bench on show listens.
+    /// The Unsorted Takes row clicked in the Watches list: picked, or,
+    /// while the bench on show listens, its page only shown, as a watch's
+    /// is in [`Self::list_pick`].
     pub(super) fn unsorted_clicked(&mut self) {
-        let mine = self.watches_view.unsorted_open && self.watches_view.watch_open.is_none();
-        if self.running() && mine {
-            self.watches_view.list_for = None;
-            return;
+        if self.running() {
+            return self.watches_view.look_at(watches_view::Picked::UNSORTED);
         }
-        self.pick_on_free_station();
         self.pick_unsorted();
     }
 
     /// Why New Take's buttons are greyed, said beside its title. With no
     /// station free: on a take's own tab, its refusal, which points to +;
-    /// with one station, the Bench's busy words; else that every station
-    /// is busy. Then a watch some station already listens to.
+    /// with one station, the Bench's busy words, or the station's own
+    /// between a plan's steps (#3487); else that every station is busy.
+    /// Then a watch some station already listens to.
     pub(super) fn new_take_why(&self) -> Option<String> {
         if self.free_stations().is_empty() {
-            let why = self
-                .mic_refused()
-                .or_else(|| {
-                    (self.stations.len() < 2)
-                        .then(|| self.watches_busy())
-                        .flatten()
-                })
-                .unwrap_or(EVERY_STATION_BUSY);
-            return Some(why.to_string());
+            let one = self.shown_station().filter(|_| self.stations.len() < 2);
+            let why = (self.mic_refused())
+                .or_else(|| one.and_then(|_| self.watches_busy()))
+                .map(str::to_string)
+                .or_else(|| one.and_then(|s| self.station_busy(s)));
+            return why.or_else(|| Some(EVERY_STATION_BUSY.to_string()));
         }
-        self.listening_words(self.watches_view.watch_open.as_deref()?, false)
+        self.listening_words(self.watches_view.shown().watch.as_deref()?, false)
     }
 
     /// With several stations, the station New Take starts on, said beside
@@ -251,24 +232,31 @@ impl TimegrapherApp {
         if self.station_busy(s).is_some() {
             return;
         }
+        // The page on show, picked before the bench on show or not.
+        let p = self.watches_view.shown();
         if self.shown_station() != Some(s) {
-            let p = self.watches_view.picked();
             self.show_station(s);
-            // Nothing picked (no watch, not Unsorted) leaves the
-            // station's own pick.
-            let any = p.watch.is_some() || p.unsorted;
-            if any && !self.watches_view.is_picked(&p) {
-                match &p.watch {
-                    Some(id) => self.pick_watch(id),
-                    None => self.pick_unsorted(),
-                }
-                if !self.watches_view.is_picked(&p) {
-                    return;
-                }
-            }
+        }
+        if !self.pick_shown(p) {
+            return;
         }
         self.watches_view.view = View::Bench;
         self.new_take(kind, false);
+    }
+
+    /// Pick `p`, the page the Watches view shows, on the bench on show,
+    /// unless it is already. Nothing shown (no watch, not Unsorted) leaves
+    /// the bench's own pick. Returns whether the bench may go on: not
+    /// while a question about the take on show waits.
+    pub(super) fn pick_shown(&mut self, p: watches_view::Picked) -> bool {
+        if self.watches_view.is_picked(&p) || (p.watch.is_none() && !p.unsorted) {
+            return true;
+        }
+        match &p.watch {
+            Some(id) => self.pick_watch(id),
+            None => self.pick_unsorted(),
+        }
+        self.watches_view.is_picked(&p)
     }
 }
 

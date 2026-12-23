@@ -1281,20 +1281,12 @@ fn batch_words(frac: f64, known: bool) -> String {
     }
 }
 
-/// Bring the row holding `pane` (its tabs, or the pane itself) down to
-/// `h` points where it is taller, the other rows sharing the rest as they
-/// did; from where the panes were last laid out.
-fn fit_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, false);
-}
-
-/// Bring the row holding `pane` up to `h` points where it is shorter, no
-/// more than half the rows' room, so the rows above keep the larger part.
+/// Bring the row holding `pane` (its tabs, or the pane itself) up to `h`
+/// points where it is shorter, no more than half the rows' room, so the
+/// rows above keep the larger part, the other rows sharing the rest as
+/// they did; from where the panes were last laid out. Never down: other
+/// panes share the row (#3501).
 fn grow_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, true);
-}
-
-fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let Some(id) = tiles.find_pane(&pane) else {
         return;
     };
@@ -1326,17 +1318,8 @@ fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let room = rect.height() - 8.0 * (shown.len() as f32 - 1.0);
     // Grown, never past half the room, nor into another row's least.
     let others_least = MIN_PANE_H * (shown.len() as f32 - 1.0);
-    let h = if grow {
-        h.min(room / 2.0).min(room - others_least)
-    } else {
-        h
-    };
-    let wrong_way = if grow {
-        now.height() >= h
-    } else {
-        now.height() <= h
-    };
-    if l.dir != LinearDir::Vertical || shown.len() < 2 || wrong_way || room <= h {
+    let h = h.min(room / 2.0).min(room - others_least);
+    if l.dir != LinearDir::Vertical || shown.len() < 2 || now.height() >= h {
         return;
     }
     let others: f32 = shown
@@ -1943,9 +1926,11 @@ impl TimegrapherApp {
     }
 
     /// Whether to hold the computer awake now: listening to the
-    /// microphone, while the app asks to stay awake (`asks_awake`).
+    /// microphone or a test plan running, waiting for a step's time
+    /// included (#3424), while the app asks to stay awake (`asks_awake`).
     pub(crate) fn wants_awake(&self) -> bool {
-        self.asks_awake() && self.running() && self.bench.session.mic()
+        let listens = self.running() && self.bench.session.mic();
+        self.asks_awake() && (listens || self.plan_running())
     }
 
     /// Seconds of sound heard so far in this session, for the log.
@@ -1997,7 +1982,8 @@ impl TimegrapherApp {
         };
         live.follow_numbering(&mut rec.anchor, &mut rec.numbering_seen);
         let now = recording::RebuildSeen::of(live);
-        if now.switch_s != rec.rebuild_seen.switch_s {
+        // A template only dropped (the beat lost) leaves the points as they were read.
+        if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
             self.bench.results.bg.trend = None;
             self.bench.results.trend = live.trend(self.bench.take.average_s);
         }
@@ -2385,9 +2371,9 @@ impl TimegrapherApp {
         }
         set_pane_visible(&mut self.bench.panes_view.panes.tiles, pane, true);
         self.drop_hid_note();
-        // A test's pane opens at its content's height, or its run's.
+        // With a run read before it showed, its charts get room.
         if pane == Pane::PowerReserve && !was {
-            self.fit_reserve_row();
+            self.grow_reserve_row();
         }
         let Some(id) = self.bench.panes_view.panes.tiles.find_pane(&pane) else {
             return;
@@ -3150,7 +3136,7 @@ impl eframe::App for TimegrapherApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::frame_built();
-        self.e_stop_if_pressed();
+        let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
         if std::mem::take(&mut self.bench.recording.listen_pending) && !self.running() {
             self.quick_listen(false);
@@ -3217,6 +3203,7 @@ impl eframe::App for TimegrapherApp {
         self.reread_library_on_focus(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);
     }
