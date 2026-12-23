@@ -29,6 +29,7 @@
 
 use crate::amplitude::AmplitudeWindow;
 use crate::beats::Beat;
+use crate::other_rate::OtherRate;
 use crate::stream::{BeatLog, StreamConfig};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -44,8 +45,9 @@ use std::time::{Duration, SystemTime};
 /// sides disagree and which sides' amplitudes that left out (#1788); 6,
 /// whether the rate was only guessed (`rate_guessed`, #2548); 7, each
 /// window's sides whose drop was not apart from the sound before it, with
-/// their edges (#2641).
-pub const FORMAT: &[u8; 16] = b"timegrapher.bc/7";
+/// their edges (#2641); 8, the stretches heard at another beat rate
+/// (`other_rates`, #3450).
+pub const FORMAT: &[u8; 16] = b"timegrapher.bc/8";
 /// Bytes in each span of a sound file read into the key.
 const HEAD_BYTES: usize = 1 << 16;
 /// Spans of each sound file read into the key: the first at its start,
@@ -527,6 +529,12 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
             o.extend_from_slice(&v.to_le_bytes());
         }
     }
+    len(&mut o, log.other_rates.len());
+    for r in &log.other_rates {
+        o.extend(r.bph.to_le_bytes());
+        o.extend(r.from_s.to_le_bytes());
+        o.extend(r.to_s.to_le_bytes());
+    }
     o
 }
 
@@ -644,12 +652,23 @@ pub fn decode(bytes: &[u8]) -> Option<(BeatLog, f32)> {
             Some((t, (0..m).map(|_| r.f32()).collect::<Option<Vec<_>>>()?))
         })
         .collect::<Option<Vec<_>>>()?;
+    let n = r.len(20)?;
+    let other_rates = (0..n)
+        .map(|_| {
+            Some(OtherRate {
+                bph: r.u32()?,
+                from_s: r.f64()?,
+                to_s: r.f64()?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
     if !r.0.is_empty() {
         return None;
     }
     let log = BeatLog {
         lock_template_kept,
         rate_guessed,
+        other_rates,
         sample_rate,
         duration_s,
         bph,

@@ -164,7 +164,7 @@ impl TimegrapherApp {
         if self.reserve_running() && self.plan_running() {
             // The plan stops on it, saying why.
             self.bench.test.reserve_fault = Some(said);
-            return self.stop_listening();
+            return self.plan_ends_reserve();
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),
@@ -222,10 +222,12 @@ impl TimegrapherApp {
         self.stand_listed(id, &listed);
         let why = match stand_turn::unready(id) {
             _ if !listed.iter().any(|s| s.id == *id) => words::CARD_NOT_CONNECTED,
-            Some(why) => words::card_unready(why),
-            None => return true,
+            true => words::CARD_NOT_SET_UP,
+            false => return true,
         };
-        self.stand_motion(id).set_lost(true);
+        let motion = self.stand_motion(id);
+        motion.set_lost(true);
+        motion.placed_by_hand();
         self.said_by_hand();
         self.info_msg(why.into());
         false

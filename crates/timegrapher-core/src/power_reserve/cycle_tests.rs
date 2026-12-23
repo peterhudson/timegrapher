@@ -265,6 +265,22 @@ fn a_lost_turn_ends_its_visit_and_names_no_position_after() {
     assert_eq!(kept.visits.len(), 2);
 }
 
+/// Held in one position, its words give no time in it: it is held there
+/// throughout (#3706).
+#[test]
+fn a_run_held_in_one_position_says_no_time_in_it() {
+    use crate::position_names::PositionNames;
+    let c = Cycle::start(&[Position::CH], 20.0, 60.0, 0.0).unwrap();
+    let names = PositionNames::Crown;
+    assert_eq!(c.text(names), "The stand holds the watch in DU.");
+    let mut r = results(30.0, Ending::Stopped, &[]);
+    c.keep(&mut r);
+    assert_eq!(
+        r.cycle.unwrap().text(names),
+        "The stand held the watch in one position. The watch stopped in Dial Up (DU)."
+    );
+}
+
 /// The cycle's words for the run's Info, whole, in the user's Position
 /// Names (Hugh 167 on #3114): running, the positions it turns through,
 /// as the Positions menu names them; ended, the visit and the position
@@ -297,6 +313,45 @@ fn the_cycle_says_its_positions_visit_and_stop_whole() {
         "DU DD 3 Down 12 Down"
     );
     assert_eq!(c.last_held(), "DU");
+}
+
+/// Stopped inside the Settle after a turn, a run was read last to the
+/// turn's start, a visit left out or never settled passed over; from the
+/// Settle's end on, and where nothing was read, it says none (#3681).
+#[test]
+fn a_run_stopped_in_a_settle_was_read_last_before_the_turn() {
+    let v = |from_s: f64, to_s: Option<f64>| Visit {
+        position: "DU".into(),
+        from_s,
+        measure_from_s: from_s + SETTLE,
+        to_s,
+        held: Vec::new(),
+        left_out: None,
+    };
+    let out = |mut v: Visit| {
+        v.left_out = Some(LeftOut::Moved);
+        v
+    };
+    let two = [v(50.0, Some(150.0)), v(155.0, None)];
+    for (end_s, want) in [
+        (155.3, Some(150.0)),
+        (174.9, Some(150.0)),
+        (175.0, None),
+        (400.0, None),
+    ] {
+        assert_eq!(read_before_settle(&two, end_s), want, "{end_s}");
+    }
+    // The visit between them slipped, or was left inside its Settle.
+    let (first, last) = (v(50.0, Some(150.0)), v(255.0, None));
+    let slipped = [first.clone(), out(v(155.0, Some(250.0))), last.clone()];
+    assert_eq!(read_before_settle(&slipped, 256.0), Some(150.0));
+    let short = [first.clone(), v(235.0, Some(250.0)), last.clone()];
+    assert_eq!(read_before_settle(&short, 256.0), Some(150.0));
+    // The newest one slipped, the first still settling, and no visit.
+    let newest = [first, out(last)];
+    assert_eq!(read_before_settle(&newest, 256.0), None);
+    assert_eq!(read_before_settle(&two[1..], 156.0), None);
+    assert_eq!(read_before_settle(&[], 156.0), None);
 }
 
 /// A cycled run reads each visit after its Settle, and leaves out the

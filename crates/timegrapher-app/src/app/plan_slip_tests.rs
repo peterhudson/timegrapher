@@ -25,6 +25,7 @@ fn run(tag: &str, plan: Plan, faults: &[Fault], ticks_s: usize) -> Bench {
     open_fakes_with(&b.log, faults);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear(&mut b, ticks_s);
     b
@@ -228,7 +229,10 @@ fn two_visits_slipped_in_a_row_name_where_the_stand_is() {
     let cd = "Left out a 3 Down visit: the stand moved during it";
     assert_eq!(row_lines(&b), [DD_MOVED, cd]);
     assert_eq!(b.app.shown_position().core(), CorePosition::H9);
-    assert_eq!(run_down_results(&b, 0).position, "DU");
+    let r = run_down_results(&b, 0);
+    assert_eq!(r.position, "DU");
+    // The plan stopped it, not a hand (#3318).
+    assert_eq!(r.ending, core_reserve::Ending::PlanEnded);
 }
 
 /// A Cycle for a time whose second turn fails outright: the plan stops,
@@ -317,6 +321,7 @@ fn one_position_turns_back_after_a_slip() {
     ];
     open_fakes_with(&b.log, &faults);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear(&mut b, 55);
     let read = |b: &Bench| {

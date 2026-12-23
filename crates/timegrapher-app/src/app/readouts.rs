@@ -687,7 +687,9 @@ impl TimegrapherApp {
             Wait::NoBeatsHeard
         };
         if let Some(r) = r {
-            return no_beat(r).then(|| wait_words(quiet));
+            // Another watch's beats, heard at another rate (#3450).
+            let other = r.other_rate().filter(|_| !self.cards_masked());
+            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
         // A masked moment on a stopped take or the strip moved back says
         // so, not a settle counted inside it; live, still held, the
@@ -1855,7 +1857,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.bench.keeping.kept.first() {
+        if let Some(k) = self.last_run.kept.first() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {
@@ -1864,14 +1866,14 @@ impl TimegrapherApp {
                 }
                 false => "Sound from an earlier session was never saved: click to open, move or delete it",
             };
-            let words = match self.bench.keeping.kept.len() {
+            let words = match self.last_run.kept.len() {
                 1 => "Unsaved Take Found…".to_string(),
                 n => format!("{n} Unsaved Takes Found…"),
             };
             let resp = status_item(ui, &words, Some(theme::Alert::Warning), tip);
             popover(&resp, &mut |ui| self.kept_notice(ui));
         }
-        if self.bench.keeping.crash.is_some() {
+        if self.last_run.crash.is_some() {
             let resp = status_item(
                 ui,
                 "Closed Unexpectedly…",

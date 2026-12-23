@@ -137,8 +137,7 @@ impl TimegrapherApp {
     /// #3530): no plan picked (#3170); the library only read, its reason as the hover (#3162); no stand; a
     /// 24 Hours After step with no Full Wind Positions Test before it to
     /// pair with; a Run Down cycling My List with no named position; the
-    /// stand not set up, or set up by Teach, as a test begun on it would
-    /// refuse it (#3107); no watch picked.
+    /// stand not set up, as a test begun on it would refuse it (#3107); no watch picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
         let Some(p) = self.plan_picked() else {
             return Some(plan::words::NEEDS_PLAN.into());
@@ -160,9 +159,11 @@ impl TimegrapherApp {
         // (Hugh 199 on #3272).
         let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
         let list_n = self.positions_list_n();
-        let lacking = (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list, list_n));
-        if let Some(pos) = lacking {
-            return Some(plan::words::needs_reference(pos, self.position_names));
+        let names = self.position_names;
+        let lacking = (0..p.steps.len())
+            .find_map(|i| plan::words::reference_line(p, i, &list, list_n, names));
+        if lacking.is_some() {
+            return lacking;
         }
         // A Cycle through My List with no named position to turn to
         // (Hugh 167 on #3114).
@@ -180,8 +181,8 @@ impl TimegrapherApp {
         if cycles_list(p) && self.cycle_list_unnamed() {
             return Some(reserve_cycle::NO_NAMED_STOP.into());
         }
-        if let Some(why) = stand_turn::unready(stand) {
-            return Some(plan::words::unready_hover(why).into());
+        if stand_turn::unready(stand) {
+            return Some(plan::words::STAND_NOT_SET_UP.into());
         }
         // A first step that stays where the card says (#3449).
         let first = self.plan_picked().and_then(|p| p.steps.first());
@@ -446,7 +447,7 @@ impl TimegrapherApp {
             plan::next(&r.run, now, &reads) == Next::End(i) || r.continued == Some(i)
         });
         if met && self.reserve_running() {
-            self.stop_listening();
+            self.plan_ends_reserve();
         }
         let t = self.bench.test.reserve.as_ref();
         let never_turned = t.is_some_and(|t| t.cycle.is_none());
@@ -910,6 +911,7 @@ impl TimegrapherApp {
             return;
         }
         r.stopping = Some(now);
+        let by_hand = r.stop_why.is_none();
         let doing = r.doing.take();
         // A Run Down step's choice that no run took (its input never
         // opened) goes with the plan, so a run started by hand later turns
@@ -918,6 +920,7 @@ impl TimegrapherApp {
         if self.plan_take_under_way_in(doing.as_ref()) {
             match doing {
                 Some(Doing::Test { .. }) => self.stop_test(),
+                _ if self.reserve_running() && !by_hand => self.plan_ends_reserve(),
                 _ => self.stop_listening(),
             }
         }

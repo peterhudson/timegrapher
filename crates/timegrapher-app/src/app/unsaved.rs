@@ -33,6 +33,20 @@ pub(super) struct KeptSound {
     pub(super) device_id: Option<String>,
 }
 
+/// What an earlier run of the app left behind, which the status bar offers
+/// on every station's tab (#3685).
+#[derive(Default)]
+pub(super) struct LastRun {
+    /// A crash record from an earlier run not yet looked at, and whether
+    /// its text is showing.
+    pub(super) crash: Option<PathBuf>,
+    pub(super) crash_shown: bool,
+    /// Sound kept from earlier sessions, offered back one at a time.
+    pub(super) kept: Vec<KeptSound>,
+    /// The kept sound Delete… is asking about.
+    pub(super) kept_delete_ask: Option<PathBuf>,
+}
+
 impl KeptSound {
     /// What it is, as the notice and its dialogs name it: "sound", or a
     /// test's "analysis".
@@ -103,15 +117,13 @@ impl TimegrapherApp {
 
     /// Open the first unsaved take, `k`, from `path` (its take, or its own
     /// sound) on the tab of the station that recorded it, else on the
-    /// bench on show; the ones still to look at go with it (#3532). A
-    /// station that listens, or has a test set up, is left at it.
+    /// bench on show (#3532). A station that listens, or has a test set
+    /// up, is left at it.
     pub(super) fn open_kept(&mut self, k: &KeptSound, path: &Path) {
-        self.bench.keeping.kept.remove(0);
+        self.last_run.kept.remove(0);
         let own = self.kept_station(k);
         if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
-            let left = std::mem::take(&mut self.bench.keeping.kept);
             self.show_station(s);
-            self.bench.keeping.kept = left;
         }
         self.bench.recording.input = Input::File;
         self.bench.recording.file_path = path.display().to_string();
@@ -122,7 +134,7 @@ impl TimegrapherApp {
     /// look at, with more than one, and the station it was recorded on,
     /// by its microphone, with several stations (#3453).
     pub(super) fn kept_lead(&self, k: &KeptSound) -> String {
-        let left = self.bench.keeping.kept.len();
+        let left = self.last_run.kept.len();
         let station = (self.stations.len() > 1)
             .then(|| self.kept_station(k))
             .flatten()

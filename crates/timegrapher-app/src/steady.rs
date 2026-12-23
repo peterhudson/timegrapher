@@ -168,7 +168,8 @@ impl View {
                  the tests found"
             }
             View::Cycle => {
-                "The readings folded at the cycle the tests found: every cycle's readings as \
+                "The readings folded at the cycle the tests found or, with none found, at the \
+                 turn of the longest wheel that fits, as the note says: every cycle's readings as \
                  dots, coloured by when the cycle came (purple first, yellow-green last), a box \
                  round the middle half of each phase's readings, and their median shape as \
                  the line; the note gives the line's swing beside a box's median height"
@@ -326,6 +327,7 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         lock_template_kept: live.lock_template_kept(),
         // Live gives a rate only from its lock: never a guess.
         rate_guessed: false,
+        other_rates: live.log_other_rates().to_vec(),
         sample_rate: live.sample_rate(),
         duration_s: live.duration_s(),
         bph: bph?,

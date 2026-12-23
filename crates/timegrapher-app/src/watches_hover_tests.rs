@@ -535,7 +535,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
     let now = [Recording::on_show(&dir)];
     let rec = cx(&now);
     assert_eq!(take_tags(&e, &take, &rec), "Recording");
-    let (cells, dim) = row_cells(&take, &dir, &rec);
+    let (cells, dim) = row_cells(&take, &dir, &rec, Names::Crown);
     assert!(dim);
     assert!(cells[1..].iter().all(|c| c == "—"), "{cells:?}");
     let h = take_hover(&take, &rec, &dir, None, readings.reading(&dir));
@@ -543,9 +543,16 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
     // Stopped: its row is the take's own again.
     let done = cx(&[]);
     assert_eq!(take_tags(&e, &take, &done), "On Show");
-    let (cells, dim) = row_cells(&take, &dir, &done);
+    let (cells, dim) = row_cells(&take, &dir, &done, Names::Crown);
     assert!(!dim);
     assert_eq!((cells[2].as_str(), cells[3].as_str()), ("0:05", "+5.4"));
+    // Its row and "+" › Open a Take name its position as the strip does
+    // (#3462).
+    for (names, at) in [(Names::Crown, "DU"), (Names::HourUp, "CH")] {
+        assert_eq!(row_cells(&take, &dir, &done, names).0[1], at);
+        let words = take_menu_words(&take, &dir, names);
+        assert!(words.ends_with(&format!(" · {at}")), "{words}");
+    }
 }
 
 /// A watch's size in the list is a dash while the Bench records into
@@ -670,11 +677,11 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
     };
     let none = Some((TakeTest::Positions, [None; 3]));
     assert!(dashed(&take, none));
-    let cells = take_cells(&take, none, None);
+    let cells = take_cells(&take, none, None, Names::Crown);
     assert_eq!(&cells[3..6], ["—", "—", "—"], "{cells:?}");
     let one = Some((TakeTest::Positions, [Some(4.0), Some(280.0), Some(0.3)]));
     assert!(!dashed(&take, one));
-    assert!(!take_cells(&take, one, None)[3..6].contains(&"—".to_string()));
+    assert!(!take_cells(&take, one, None, Names::Crown)[3..6].contains(&"—".to_string()));
 }
 
 /// A Dynamic Poise Test's take, marked by its file, in a folder of its
@@ -730,7 +737,7 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         now_unix: 0.0,
         list_n: 6,
     };
-    let (cells, dim) = row_cells(take, dir, &cx);
+    let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
     (cells, dim, take_hover(take, &cx, dir, None, None))
 }
 
@@ -1060,7 +1067,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         ..cx(true)
     };
     assert_eq!(take_tags(&e, &e.takes[0], &elsewhere), "Recording");
-    let (cells, dim) = row_cells(&e.takes[0], &dir, &elsewhere);
+    let (cells, dim) = row_cells(&e.takes[0], &dir, &elsewhere, Names::Crown);
     assert!(dim && cells[1..].iter().all(|c| c == "—"), "{cells:?}");
     for (cx, place) in [(&elsewhere, "Station 2"), (&recording, "the Bench")] {
         assert_eq!(
@@ -1163,6 +1170,56 @@ fn positions_hover(
         .collect();
     let _ = std::fs::remove_dir_all(&dir);
     (lines.join("\n"), means[0])
+}
+
+/// A Positions Test whose take is read at another lift angle or beat rate
+/// now shows its results read again, never those it kept: blank while
+/// they are read, or where they can't be, its hover saying which (#3691).
+#[test]
+fn a_positions_test_read_again_never_shows_what_it_kept() {
+    use crate::guided::{FullWind, KeptRow, RESULTS_FILE, RESULTS_FORMAT};
+    let (dir, take) = poise_take("positions-again");
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE));
+    let row = |position: &str, amplitude| KeptRow {
+        position: position.into(),
+        rate_s_per_day: Some(4.0),
+        amplitude_deg: Some(amplitude),
+        ..Default::default()
+    };
+    let results = |amplitude| {
+        serde_json::from_value::<FullWind>(serde_json::json!({
+            "format": RESULTS_FORMAT, "began_utc": "", "began_unix": 0.0, "watch": "",
+            "calibre": "", "positions": [row("DU", amplitude), row("DD", amplitude)],
+        }))
+        .unwrap()
+    };
+    std::fs::write(dir.join(RESULTS_FILE), results(239.0).to_json()).unwrap();
+    let again = crate::watches::test_summary(&results(275.0));
+    let shown = |state| {
+        let (cells, _, hover) = poise_row(&take, &dir, state);
+        let figures = hover.split_once("Rate").map_or("", |(_, f)| f);
+        let figures = figures.split("\n\n").next().unwrap_or_default().to_string();
+        (cells[1].clone(), cells[4].clone(), figures)
+    };
+    let mean = " and Amplitude: Mean of the 2 positions measured.";
+    let row = |amplitude: &str, hover: &str| {
+        (
+            "Positions Test".to_string(),
+            amplitude.to_string(),
+            hover.to_string(),
+        )
+    };
+    let kept = shown(None);
+    let read = shown(Some(PoiseRow::Positions(again)));
+    let reading = shown(Some(PoiseRow::Reading));
+    let failed = shown(Some(PoiseRow::Read(Err("no sound".into()))));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(kept, row("239", mean));
+    assert_eq!(read, row("275", mean));
+    let why = ", Amplitude and Beat Error: being read from the take's sound.";
+    assert_eq!(reading, row("", why));
+    let why = ", Amplitude and Beat Error: the take couldn't be read: no sound";
+    assert_eq!(failed, row("", why));
 }
 
 /// A Positions Test's hover counts the positions its mean is over, as its

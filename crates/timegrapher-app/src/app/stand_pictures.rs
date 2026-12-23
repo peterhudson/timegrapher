@@ -146,7 +146,6 @@ pub(super) fn which_motor(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
             s.move_again(n);
         }
     });
-    differently_link(ui, s);
 }
 
 /// The gap between Which Motor's pictures, points.

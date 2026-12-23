@@ -321,6 +321,11 @@ impl TimegrapherApp {
         self.bench.test.reserve = Some(t);
         self.bench.test.reserve_read_s = now;
         self.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+        // Thrown away before a stand turns it anywhere, or in one position,
+        // the watch is where the card has it now (#3447, #3667).
+        if self.station().stand.is_some() {
+            self.bench_before_at(self.card_has_watch_at());
+        }
         // With a stand and a cycle, it turns the watch to the first
         // position, and the run begins there.
         self.reserve_stand_begins();
@@ -666,6 +671,15 @@ impl TimegrapherApp {
         self.save_reserve();
     }
 
+    /// The plan ends the run under way, its step's Until met or the plan
+    /// stopping on its own: not said to be stopped by hand (#3318).
+    pub(super) fn plan_ends_reserve(&mut self) {
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.ending = Some(power_reserve::Ending::PlanEnded);
+        }
+        self.end_reserve();
+    }
+
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
     fn finish_reserve(&mut self) {
@@ -824,7 +838,7 @@ impl TimegrapherApp {
 
     /// Write the ended run's results into its take `take`; when that
     /// fails, tried again a minute later ([`Self::reserve_write_again`]).
-    fn write_reserve_into(&mut self, take: PathBuf) {
+    pub(super) fn write_reserve_into(&mut self, take: PathBuf) {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };

@@ -70,6 +70,10 @@ pub enum Ending {
     Stopped,
     /// The test was stopped by hand while the watch still ran.
     ByHand,
+    /// The test plan it was a step of ended it while the watch still ran:
+    /// its Until was met, or the plan stopped on its own (#3318). Stop
+    /// Plan is [`Ending::ByHand`].
+    PlanEnded,
     /// The test reached [`LIMIT_S`].
     Limit,
     /// A take that wasn't a Power Reserve Test ended while the watch
@@ -104,6 +108,7 @@ impl Ending {
         match self {
             Ending::Stopped => format!("No beat heard for {} min", STOP_AFTER_S / 60.0),
             Ending::ByHand => "Stopped by hand while the watch still ran".to_string(),
+            Ending::PlanEnded => "Ended by its test plan while the watch still ran".to_string(),
             Ending::Limit => format!(
                 "Reached the {} limit while the watch still ran",
                 limit_text()
@@ -133,6 +138,7 @@ impl Ending {
         match self {
             Ending::Stopped => "No beat heard".to_string(),
             Ending::ByHand => "Stopped by hand".to_string(),
+            Ending::PlanEnded => "Ended by its test plan".to_string(),
             Ending::Limit => format!("Reached the {} limit", limit_text()),
             Ending::TakeEnded => "Take ended".to_string(),
             Ending::Listening => "Still listening".to_string(),
@@ -1739,6 +1745,21 @@ mod tests {
         assert_eq!(v, "input_failed");
     }
 
+    /// A run its test plan ended isn't said to be stopped by hand (#3318).
+    #[test]
+    fn a_run_its_plan_ended_says_so() {
+        assert_eq!(
+            sentence(7260.0, Ending::PlanEnded, Source::Test, "DU", None),
+            "Power reserve 2 h 01 min in DU. Ended by its test plan while the watch still ran."
+        );
+        assert_eq!(
+            title(7260.0, Ending::PlanEnded, Source::Test, 0),
+            "Ran 2 h 01 min \u{b7} Ended by its test plan"
+        );
+        let v: serde_json::Value = serde_json::to_value(Ending::PlanEnded).unwrap();
+        assert_eq!(v, "plan_ended");
+    }
+
     /// #2502: a live stop the saved reading contradicts is its own ending,
     /// at least as long as heard, in Hugh's words (#2502, Hugh 47).
     #[test]
@@ -1945,6 +1966,7 @@ mod tests {
         crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 5.0 + run_s + after_s,
             bph: 18_000,
@@ -2398,6 +2420,7 @@ mod tests {
         let log = crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 5400.0,
             bph: 28_800,
@@ -2430,6 +2453,7 @@ mod tests {
         crate::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s,
             bph: 28_800,

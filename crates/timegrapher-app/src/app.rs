@@ -104,6 +104,7 @@ mod recording;
 mod reserve_cycle;
 mod result_keys;
 mod results;
+mod results_again;
 mod run_down_view;
 use readouts::caveat_facts;
 mod redraw;
@@ -121,6 +122,7 @@ pub(crate) mod stand_pane;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
+mod stand_watch;
 mod station_card;
 mod stations;
 mod steadiness_panes;
@@ -1469,6 +1471,15 @@ const MS: Format = Format {
     show: fields::plain,
     parse: fields::parse_number,
 };
+/// A Cycle's hours, with their h, typed as hours or as any length
+/// ("30 min").
+const HOURS: Format = Format {
+    show: show_hours,
+    parse: fields::parse_hours,
+};
+fn show_hours(v: f64) -> String {
+    format!("{} h", fields::hours(v))
+}
 /// An angle in whole or half degrees, with its °.
 const DEGREES: Format = Format {
     show: show_degrees,
@@ -1603,6 +1614,8 @@ pub struct TimegrapherApp {
     /// Report a Problem.
     report: ReportDialog,
     updates: crate::update::Updates,
+    /// What an earlier run left unsaved, and its crash (#3685).
+    last_run: unsaved::LastRun,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1634,6 +1647,8 @@ pub struct TimegrapherApp {
     e_stop: Option<e_stop::EStop>,
     /// Esc pressed this frame, caught before egui read the input.
     esc_pressed: bool,
+    /// Keys held as Esc was pressed, until each is let go (#3649).
+    esc_let_go: std::collections::HashSet<egui::Key>,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
     /// My List: the Positions Test's own stops, and its sheet (#3062).
@@ -1721,8 +1736,8 @@ impl TimegrapherApp {
             app.apply_settings(s);
         }
         app.at_launch();
-        app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
-        app.bench.keeping.kept = kept_sounds(&scratch_dir());
+        app.last_run.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
+        app.last_run.kept = kept_sounds(&scratch_dir());
         app.read_library();
         // The take asked for at launch, once its watch is known.
         app.pick_owner(false);
@@ -1907,6 +1922,7 @@ impl TimegrapherApp {
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
+            last_run: Default::default(),
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -1919,6 +1935,7 @@ impl TimegrapherApp {
             stands: Default::default(),
             e_stop: None,
             esc_pressed: false,
+            esc_let_go: Default::default(),
             plans: Default::default(),
             my_list: Default::default(),
             setup_sheet: false,
@@ -2000,7 +2017,7 @@ impl TimegrapherApp {
     }
 
     /// Live's first chunk read again with the file's template took over (#1327): the charts'
-    /// points are read again and a run being read in the background on the old one dropped.
+    /// points from its sound on are read again and a run being read in the background on the old one dropped.
     /// The strip's anchor moves with every renumbering of the beats (that one, and the sides
     /// named), so the view stays (#2318). A given-up rebuild is logged.
     fn follow_rebuild(&mut self) {
@@ -2012,8 +2029,14 @@ impl TimegrapherApp {
         let now = recording::RebuildSeen::of(live);
         // A template only dropped (the beat lost) leaves the points as they were read.
         if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
-            self.bench.results.bg.trend = None;
-            self.bench.results.trend = live.trend(self.bench.take.average_s);
+            // The points before the sound read again stand, but where the whole run was being read.
+            let from_s = match self.bench.results.bg.trend.take() {
+                Some(_) => 0.0,
+                None => live.past_since().2,
+            };
+            let trend = &mut self.bench.results.trend;
+            trend.retain(|p| p.t < from_s);
+            trend.extend(live.trend_from(from_s, self.bench.take.average_s));
         }
         if let Some(why) = now
             .given_up
@@ -2060,9 +2083,10 @@ impl TimegrapherApp {
     fn reading_over(&self, average: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
         // Stopped inside a settle: the last readings of the position before
-        // the move, rather than nothing.
+        // the move, rather than nothing: up to it, as at it the readings
+        // start again.
         if let Some(at) = self.stopped_in_settle() {
-            return Some(live.reading_at(at, average));
+            return Some(live.reading_at(at.next_down(), average));
         }
         // Nothing is read while the watch settles after a move.
         if self.settling_left().is_some() {
@@ -3162,7 +3186,8 @@ impl TimegrapherApp {
 impl eframe::App for TimegrapherApp {
     /// Esc is caught here, before egui or any widget reads the input: it
     /// is the E-STOP and nothing else (#3285).
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.let_go_at_esc(ctx, raw_input);
         self.catch_esc(raw_input);
     }
 
@@ -3565,6 +3590,10 @@ mod replay_tests;
 #[cfg(test)]
 #[path = "app_cards_tests.rs"]
 mod cards_tests;
+
+#[cfg(test)]
+#[path = "app_opened_test_tests.rs"]
+mod opened_test_tests;
 
 #[cfg(test)]
 #[path = "app_read_end_tests.rs"]

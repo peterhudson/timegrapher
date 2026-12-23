@@ -36,7 +36,7 @@ installation; the table says which start on.
 | **Stop With No Beat** | Stops listening by itself, as **Stop** would, once no beat has been heard for the minutes in its box (10 to begin with, from 10 to 60), never before a first beat. The status bar says when the last beat was heard. A Positions Test and a Power Reserve Test keep their own rules. On unless switched off. | Leave on, so a take left running after the watch stops doesn't record hours of nothing. |
 | **Headphones** | **Output** picks where you hear the station on show (the system's own output unless you pick another), and **Volume** how loud, from 0 to 100%. | To send the watch's sound to your headphones while other sounds stay on the speakers ([chapter 3](03-setting-up-the-microphone.md#hearing-the-watch)). |
 | **Check for Updates at Start** | Asks GitHub once at start whether a newer release is out; if so, the status bar offers it. Nothing installs itself, and the request carries no account or identifier. | Off where the computer has no internet. **Help > Check for Updates…** checks at any time. |
-| **Run After Saving a Take** | A command of your own, run each time a take is saved with listening stopped (a Stop, Save…, Save Again). The take's folder is added as the command's last argument and is in the variable `TIMEGRAPHER_TAKE`. The app doesn't wait for it; what it exits with, a failure such as a mistyped command included, goes only to the app's log, so try it once by hand first. Empty, the default, runs nothing. A take saving into its folder as it goes doesn't run it until it stops. | To hand each take to another program, such as a shop's records system or a backup. |
+| **Run After Saving a Take** | A command of your own, run each time a take is saved with listening stopped (a Stop, Save, Save Again). The take's folder is added as the command's last argument and is in the variable `TIMEGRAPHER_TAKE`. The app doesn't wait for it; what it exits with, a failure such as a mistyped command included, goes only to the app's log, so try it once by hand first. Empty, the default, runs nothing. A take saving into its folder as it goes doesn't run it until it stops. | To hand each take to another program, such as a shop's records system or a backup. |
 
 ### Watches Folder
 
@@ -119,7 +119,7 @@ Project…**. They also give the mesh lines on Periods, FFT and the maps
 At the foot of the details, **Share with the Project…** opens a GitHub
 issue in the browser, filled in with what you added, for you to look
 over and send; nothing is sent from the app. A custom calibre also has
-**Delete Calibre**.
+**Delete Calibre…**, which asks first.
 
 **A custom calibre** starts with no wheels, since nothing about an
 obscure movement is assumed. Its Name, Maker, Beat Rate, Lift Angle and

@@ -7,12 +7,21 @@ use super::until::{self, Fall, Judged, Steadiness, Until};
 use super::{Plan, Read, RowState, Run, RunDownPositions, Step, Wind};
 use crate::position_names::PositionNames;
 use crate::session::Position;
-use crate::stand::turn::Unready;
 use crate::take_length::length_text;
 
 /// The pane's line before a plan starts, under its title.
 pub const BEFORE_START: &str =
     "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
+
+/// The pane's line in place of [`BEFORE_START`] while another test runs on
+/// its station: winding the watch would spoil it, and there is no Start
+/// Plan to press (#3431).
+pub const TEST_RUNNING: &str =
+    "Another test is running on this station. Once it ends, New Test sets the plan up.";
+
+/// The pane's line in place of [`BEFORE_START`] until New Test sets the
+/// plan up: the Listen card has no Start Plan yet (#3431).
+pub const BEFORE_NEW_TEST: &str = "New Test sets the plan up on a clear Bench.";
 
 /// Start Plan's hover, greyed, with no plan picked (#3170).
 pub const NEEDS_PLAN: &str = "Choose a plan first";
@@ -26,43 +35,23 @@ pub const NEEDS_WATCH: &str =
 pub const AFTER_RUN_DOWN: &str =
     "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";
 
+/// A step after a Cycle until it stops, on its plan's card and in the
+/// Test Plan pane.
+const NEVER_STARTS: &str = "Never starts: the plan ends when the watch stops";
+
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
 
 /// Start Plan's hover, greyed, on a station whose stand isn't set up yet
-/// (#3107).
+/// ([`crate::stand::turn::Turner::unready`], #3107).
 pub const STAND_NOT_SET_UP: &str =
     "A plan turns the watch: set up this station's stand first, in Settings > Stations";
 
-/// Start Plan's hover, greyed, on a station whose stand was set up by
-/// Teach (#3107): a test doesn't turn to taught positions yet (guide
-/// chapter 3c; Walter 199).
-pub const STAND_TAUGHT: &str =
-    "A plan turns the watch: a taught stand doesn't turn the watch in a test yet";
-
-/// Start Plan's hover, greyed, for a station's stand that can't turn
-/// the watch in a test, as
-/// [`crate::stand::turn::Turner::unready`] says why.
-pub fn unready_hover(why: Unready) -> &'static str {
-    match why {
-        Unready::NotSetUp => STAND_NOT_SET_UP,
-        Unready::Taught => STAND_TAUGHT,
-    }
-}
-
 /// The status bar's line when a position picked on the Current Position
-/// card isn't turned to by the station's stand, as
-/// [`crate::stand::turn::Turner::unready`] says why (Hugh 195 on #3237).
-pub fn card_unready(why: Unready) -> &'static str {
-    match why {
-        Unready::NotSetUp => {
-            "The stand didn't turn the watch: set it up first, in Settings > Stations"
-        }
-        Unready::Taught => {
-            "The stand didn't turn the watch: a taught stand doesn't turn to positions yet"
-        }
-    }
-}
+/// card isn't turned to because the station's stand isn't set up yet
+/// ([`crate::stand::turn::Turner::unready`], Hugh 195 on #3237).
+pub const CARD_NOT_SET_UP: &str =
+    "The stand didn't turn the watch: set it up first, in Settings > Stations";
 
 /// The status bar's line when a position picked on the Current Position
 /// card isn't turned to because the station's stand isn't connected
@@ -220,15 +209,14 @@ pub fn until_kind(until: Until, verticals: bool) -> &'static str {
     words.trim_end_matches('\u{2026}')
 }
 
-/// The unit after a Cycle's Until field: "h", "h after winding", "°",
-/// "° from full wind"; none for an Until with no number.
-pub fn until_unit(until: Until) -> Option<&'static str> {
+/// The words after a Cycle's Until field, whose box holds the number with
+/// its unit ("24 h", "70°"): "after winding", "from full wind"; none for
+/// the others.
+pub fn until_after(until: Until) -> Option<&'static str> {
     match until {
-        Until::ForH { .. } => Some("h"),
-        Until::HoursAfterWind { .. } => Some("h after winding"),
-        Until::VerticalsAtOrUnder { .. } => Some("°"),
-        Until::FallenBy { .. } => Some("° from full wind"),
-        Until::Steady | Until::Stops | Until::Continue => None,
+        Until::HoursAfterWind { .. } => Some("after winding"),
+        Until::FallenBy { .. } => Some("from full wind"),
+        _ => None,
     }
 }
 
@@ -348,6 +336,9 @@ pub fn run_down_item(
 /// the steps before it last 36 h". `list_n` is how many stops the
 /// Positions Test's list has. None for every other step.
 pub fn holds_line(plan: &Plan, i: usize, list_n: usize) -> Option<String> {
+    if plan.never_starts(i) {
+        return Some(NEVER_STARTS.into());
+    }
     if super::needs_full_wind_before(plan, i) {
         return Some(NEEDS_FULL_WIND.into());
     }
@@ -447,7 +438,7 @@ where
             format!("After step {step}, {hours} h or more after winding")
         }
         RowState::After(n) => format!("After step {n}"),
-        RowState::NeverStarts => "Never starts: the plan ends when the watch stops".into(),
+        RowState::NeverStarts => NEVER_STARTS.into(),
         RowState::Skipped { .. } => format!(
             "Skipped: the verticals had fallen under {}°",
             num(super::POISE_SKIP_UNDER_DEG)
@@ -551,11 +542,42 @@ fn before(until: Until) -> String {
 }
 
 /// A Cycle `i` of `plan` with no step sure to visit `p` within 2 h of the
-/// wind ([`super::needs_reference`]): its row's caption, and Start Plan's
-/// hover, the position in `names` (Hugh 199 on #3272).
+/// wind, the position in `names` (Hugh 199 on #3272); [`reference_line`]
+/// says when.
 pub fn needs_reference(p: Position, names: PositionNames) -> String {
     let p = p.short_in(names);
     format!("Needs a visit in {p} within 2 h of the wind: add a step before it that visits {p}.")
+}
+
+/// [`needs_reference`] at the current position, which a plan can't name
+/// before it runs (#3476).
+pub const NEEDS_EARLY_START: &str =
+    "A Cycle at Current Position Only has to start within 2 h of the wind to read its fall: \
+     move it up, or pick its position.";
+
+/// Why step `i` of `plan`, a Cycle until it has fallen, would have no
+/// full-wind reference, if it wouldn't ([`super::needs_reference`]): its
+/// row's caption, and Start Plan's hover.
+pub fn reference_line(
+    plan: &Plan,
+    i: usize,
+    list: &[Position],
+    list_n: usize,
+    names: PositionNames,
+) -> Option<String> {
+    let p = super::needs_reference(plan, i, list, list_n)?;
+    let current = matches!(
+        plan.steps[i],
+        Step::Cycle {
+            positions: RunDownPositions::Current,
+            ..
+        }
+    );
+    Some(if current {
+        NEEDS_EARLY_START.into()
+    } else {
+        needs_reference(p, names)
+    })
 }
 
 /// The Continue line while step `i` (from 0) waits for Continue: its

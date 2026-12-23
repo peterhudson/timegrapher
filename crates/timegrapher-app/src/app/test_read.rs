@@ -15,7 +15,7 @@ use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
 
 /// What a test's read again gives: for each position measured, in order,
 /// its seconds measured, beat rate and measurement; or why it failed.
-type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
+pub(super) type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
 
 /// The status bar once a finished test's saved take is analysed again
 /// (Hugh 5 on #2067).
@@ -34,7 +34,7 @@ pub(super) struct TestRead {
 
 /// Each entry of the take saved in `dir`, read as `timegrapher session`
 /// reads it on `settings`.
-fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
     timegrapher_core::take_context::measure_entries(
         dir,
         m,
@@ -347,11 +347,14 @@ impl TimegrapherApp {
     }
 
     /// On a test's take opened, what its marks say of a moment `at` that
-    /// the session file's gaps leave unread and the test didn't settle in:
-    /// the strip's own words, for the cards and the Tick Tock Profile
-    /// (#3392).
+    /// the session file leaves unread, in a gap or past its last position,
+    /// and the test didn't settle in: the strip's own words, for the cards
+    /// and the Tick Tock Profile (#3392, #3684).
     pub(super) fn not_used_at(&self, at: f64) -> Option<&'static str> {
-        if !self.marks_opened() || self.bench.session.settling_left(at).is_none() {
+        let past_the_last = || self.opened_end_s().is_some_and(|end| at > end);
+        if !self.marks_opened()
+            || (self.bench.session.settling_left(at).is_none() && !past_the_last())
+        {
             return None;
         }
         (self.bench.test.guided_unused.iter())

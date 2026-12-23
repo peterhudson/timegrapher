@@ -125,6 +125,25 @@ impl Bench {
         self.app.plans = test_plan_pane::Plans::at(Some(plans_at), (settle_s, each_s));
     }
 
+    /// The run's steps held in one position read in stretches of `each_s`
+    /// after `settle_s`, written into its file as in a run made before
+    /// #3706, which a new run's 5 min ones would make minutes of sound.
+    fn run_held_for(&mut self, settle_s: f64, each_s: f64) {
+        let held = |s: &Step| s.one_position();
+        let r = self.app.bench.test.plan_run.as_mut().unwrap();
+        r.run = store::update_run(&r.path, |run| {
+            for s in run.plan.steps.iter_mut().filter(|s| held(s)) {
+                *s = s.clone().timed(settle_s, each_s);
+            }
+            Ok(())
+        })
+        .unwrap();
+        let on = self.app.plan_step();
+        if on.is_some_and(|i| held(&self.run().plan.steps[i])) {
+            self.app.set_positions_times(settle_s, each_s);
+        }
+    }
+
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
     pub(in crate::app) fn until(
@@ -451,6 +470,50 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
     assert_eq!(b.run().steps[1].began, None);
 }
 
+/// The words the Test Plan pane draws.
+fn pane_lines(app: &mut TimegrapherApp) -> Vec<String> {
+    let ctx = crate::app::tests::themed();
+    let out = ctx.run(crate::app::tests::screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.plan_pane(ui));
+    });
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The pane says to wind the watch and press Start Plan only where there
+/// is one: before New Test it names New Test, and while another test runs
+/// it says so, with a stand or without, as winding the watch would spoil
+/// that test (#3431).
+#[test]
+fn the_pane_says_to_wind_the_watch_only_with_start_plan_there() {
+    let wind = "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
+    let new_test = "New Test sets the plan up on a clear Bench.";
+    let running =
+        "Another test is running on this station. Once it ends, New Test sets the plan up.";
+    let mut b = bench("pane-next", &[four_steps()]);
+    let said = |app: &mut TimegrapherApp| -> Vec<String> {
+        let any = [wind, new_test, running, plan::words::NEEDS_STAND];
+        let lines = pane_lines(app).into_iter();
+        lines.filter(|l| any.contains(&l.as_str())).collect()
+    };
+    assert_eq!(said(&mut b.app), [wind]);
+    b.app.leave_ready_test();
+    assert_eq!(said(&mut b.app), [new_test]);
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.start_reserve_asked(true);
+    b.until(T0, "the run began", |a| a.test_listening());
+    assert_eq!(said(&mut b.app), [running]);
+    let stand = b.app.station_mut().stand.take();
+    assert_eq!(said(&mut b.app), [running]);
+    b.app.station_mut().stand = stand;
+    b.app.stop_listening();
+    assert_eq!(said(&mut b.app), [new_test]);
+}
+
 /// The Test Plan pane says why Start Plan is greyed, in its hover's words,
 /// where it otherwise says to wind the watch and start: with no watch
 /// picked and with no stand (#3530, #3502). With no plan kept Start Plan is
@@ -459,20 +522,8 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
 fn the_pane_says_why_start_plan_is_greyed() {
     use timegrapher_core::plan::words;
     let mut b = bench("why-pane", &[four_steps()]);
-    let lines = |app: &mut TimegrapherApp| -> Vec<String> {
-        let ctx = crate::app::tests::themed();
-        let out = ctx.run(crate::app::tests::screen(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.plan_pane(ui));
-        });
-        (out.shapes.iter())
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-                _ => None,
-            })
-            .collect()
-    };
     let says = |app: &mut TimegrapherApp, line: &str| {
-        let all = lines(app);
+        let all = pane_lines(app);
         let either = [words::BEFORE_START, words::NEEDS_WATCH, words::NEEDS_STAND];
         let said: Vec<&String> = all
             .iter()
@@ -548,27 +599,24 @@ fn start_plan_waits_for_a_pick_when_its_first_step_stays_put() {
     }
 }
 
-/// Start Plan is greyed for a stand picked but not set up, and for one
-/// set up by Teach, each hover saying which in core's words; greyed, it
-/// starts nothing; set up, it starts (#3107). A fault in the plan's own
-/// content comes first: a Run Down cycling My List with no named
-/// position on a taught stand says My List's (Hugh 175 on #3129).
+/// Start Plan is greyed for a stand picked but not set up, its hover
+/// saying so in core's words; greyed, it starts nothing; set up, it starts
+/// (#3107). A fault in the plan's own content comes first: a Run Down
+/// cycling My List with no named position on a stand not set up says My
+/// List's (Hugh 175 on #3129).
 #[test]
 fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     use crate::app::stand_turn::tests::UNREADY;
     use timegrapher_core::plan::words;
-    use timegrapher_core::stand::turn::Unready;
     let mut b = bench("unready", &[four_steps()]);
-    for (why, hover) in [
-        (Unready::NotSetUp, words::STAND_NOT_SET_UP),
-        (Unready::Taught, words::STAND_TAUGHT),
-    ] {
-        UNREADY.with(|u| u.set(Some(why)));
-        assert_eq!(b.app.start_plan_why_not().as_deref(), Some(hover));
-        b.app.start_plan_at(T0);
-        assert!(b.app.bench.test.plan_run.is_none(), "{why:?}");
-    }
-    UNREADY.with(|u| u.set(None));
+    UNREADY.with(|u| u.set(true));
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(words::STAND_NOT_SET_UP)
+    );
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none());
+    UNREADY.with(|u| u.set(false));
     assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.start_plan_at(T0);
     assert!(b.app.bench.test.plan_run.is_some());
@@ -580,12 +628,12 @@ fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     b.app.bench.test.positions_list = guided::List::Mine;
     b.app.my_list.stops =
         vec![timegrapher_core::stop::Stop::typed("Wrist Out", 30.0, 90.0).unwrap()];
-    UNREADY.with(|u| u.set(Some(Unready::Taught)));
+    UNREADY.with(|u| u.set(true));
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
         Some("My List has no named position for the stand to turn the watch to")
     );
-    UNREADY.with(|u| u.set(None));
+    UNREADY.with(|u| u.set(false));
 }
 
 /// Through core's own check of the stands' settings: a stand that isn't
@@ -2269,7 +2317,8 @@ fn a_cycle_for_an_hour_ends_at_the_hour_and_the_next_step_starts() {
             .is_some()
     });
     assert!(!b.run().steps[0].watch_stopped);
-    assert_eq!(run_down_results(&b, 0).ending, Ending::ByHand);
+    // Its plan ended it, not a hand (#3318).
+    assert_eq!(run_down_results(&b, 0).ending, Ending::PlanEnded);
     b.until(T0 + H, "the Positions Test began", |a| a.guided_running());
     assert_eq!(b.app.plan_step(), Some(1));
 }
@@ -2412,6 +2461,26 @@ fn start_plan_is_greyed_for_a_fall_with_no_full_wind_visit() {
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
         Some("Needs a visit in DU within 2 h of the wind: add a step before it that visits DU.")
+    );
+}
+
+/// At the current position, not known before the plan runs, Start Plan's
+/// hover names none (#3476).
+#[test]
+fn start_plan_names_no_position_for_a_late_fall_at_the_current_one() {
+    let held = plan::Until::ForH { h: 30.0 };
+    let fallen = plan::Until::FallenBy { deg: 70.0 };
+    let late = Plan {
+        name: "Late Fall Here".into(),
+        steps: vec![
+            Step::cycle(RunDownPositions::One("CL".into()), held),
+            Step::cycle(RunDownPositions::Current, fallen),
+        ],
+    };
+    let b = bench("late-fall-here", &[late]);
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(plan::words::NEEDS_EARLY_START)
     );
 }
 
@@ -2669,6 +2738,7 @@ fn a_cycle_until_fallen_reads_its_fall_from_the_positions_test_before_it() {
     let cycling = |a: &TimegrapherApp| a.plan_step() == Some(1) && a.reserve_running();
     let mut b = bench("fallen-15", &[plan(15.0)]);
     b.app.start_plan_at(T0);
+    b.run_held_for(2.0, 10.0);
     b.until(T0, "the test began", |a| a.guided_running());
     let began = hear_steps(&mut b, 400, T0, cycling);
     assert!(
@@ -2702,6 +2772,7 @@ fn a_cycle_until_fallen_reads_its_fall_from_the_positions_test_before_it() {
 
     let mut b = bench("fallen-30", &[plan(30.0)]);
     b.app.start_plan_at(T0);
+    b.run_held_for(2.0, 10.0);
     b.until(T0, "the test began", |a| a.guided_running());
     let began = hear_steps(&mut b, 400, T0, cycling);
     assert!(
@@ -3288,6 +3359,8 @@ fn a_plan_whose_stand_cant_turn_back_after_set_up_stops() {
     });
     assert!(b.run().stopped.is_some() && !b.app.plan_running_at(T0 + 120.0));
     assert_eq!(b.run().steps[1].began, None, "the next step");
+    let ending = b.app.bench.test.reserve.as_ref().and_then(|t| t.ending);
+    assert_eq!(ending, Some(Ending::PlanEnded), "no hand stopped it");
 }
 
 /// Vernon 415 on #3646: Start Plan waits for the card's turn when its first
@@ -3793,6 +3866,7 @@ fn a_cycle_at_the_current_position_meets_its_until() {
     let mut b = bench("current-met", &[current_until(300.0)]);
     b.app.set_position(Position::CrownLeft);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
     assert!(
         !hear_until(&mut b, 62, T0, ended),
@@ -3813,6 +3887,7 @@ fn a_cycle_at_the_current_position_meets_its_until() {
     let mut b = bench("current-not-met", &[current_until(200.0)]);
     b.app.set_position(Position::CrownLeft);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
     assert!(!hear_until(&mut b, 130, T0, ended), "280° is over 200°");
 }
@@ -3829,6 +3904,7 @@ fn a_cycle_until_it_stops_reads_no_visits() {
         };
         let mut b = bench(tag, &[plan]);
         b.app.start_plan_at(T0);
+        b.run_held_for(5.0, 20.0);
         b.until(T0, "the cycle began", |a| a.reserve_running());
         hear_run(&mut b, 60, 0, T0);
         let r = b.app.bench.test.plan_run.as_ref().unwrap();
@@ -4654,6 +4730,62 @@ fn a_visit_that_ends_as_its_step_does_is_read() {
     let reads = &b.app.bench.test.plan_run.as_ref().unwrap().reads;
     let whole: Vec<_> = reads.iter().map(|r| (r.position, r.whole)).collect();
     assert_eq!(whole, [(CorePosition::CH, true), (CorePosition::H6, true)]);
+}
+
+/// A waiting plan's last take moved to another watch leaves the plan its
+/// own: the station, on show or not, reads that take again, and the next
+/// step's take is still the plan's watch's (Vernon 411 on #3663).
+#[test]
+fn a_waiting_plan_keeps_its_watch_when_its_last_take_is_moved() {
+    for hidden in [false, true] {
+        let mut b = waiting_a_day(&format!("moved-take-{hidden}"));
+        let Ok(Some(lib)) = &mut b.app.library else {
+            panic!("a library");
+        };
+        let mut w = lib.find("W").unwrap().watch.clone();
+        (w.lift, w.bph) = (Some(46.0), Some(21_600));
+        lib.update(&w).unwrap();
+        let mut s = library::Watch::new("Seiko");
+        (s.lift, s.bph) = (Some(53.0), Some(28_800));
+        lib.add(&s).unwrap();
+        let seiko = lib.find("Seiko").unwrap().watch.id.clone();
+        if hidden {
+            b.app.stations.push(Default::default());
+            let i = b.app.add_bench(1).expect("a second station's tab");
+            b.app.show_bench(i);
+        }
+        let run = |a: &mut TimegrapherApp| a.bench.test.plan_run.as_ref().unwrap().run.clone();
+        let first = b.app.with_bench(0, run).unwrap().steps[0].take.clone();
+        let takes = b.watch_dir.join(library::TAKES);
+        let first = takes.join(first.unwrap());
+        let toml = first.join("session.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        let no_clock = |l: &&str| !l.starts_with("clock");
+        let text: Vec<_> = text.lines().filter(no_clock).collect();
+        std::fs::write(&toml, text.join("\n")).unwrap();
+        // Sound to read again: the test's was stopped as it began.
+        drop(crate::app::tests::opened_recording(
+            &first,
+            "audio-001.wav",
+            10.0,
+        ));
+        b.app.move_take(&first, &seiko);
+        let read = b.app.with_bench(0, |a| a.bench.recording.batch.is_some());
+        assert_eq!(read, Some(true), "hidden {hidden}: {:?}", b.app.message);
+
+        // Put back, as a step with no take to compare with stops the plan.
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::write(first.join("session.toml"), text.join("\n")).unwrap();
+        std::fs::write(first.join(guided::RESULTS_FILE), full_wind(T0).to_json()).unwrap();
+        let due = T0 + 24.0 * H;
+        CLOCK.with(|c| c.set(Some(due)));
+        end_day_after(&mut b, 0, due);
+        let take = b.app.with_bench(0, run).unwrap().steps[1].take.clone();
+        let (m, _) = read_manifest(&takes.join(take.unwrap())).unwrap().unwrap();
+        assert_eq!(m.watch.as_deref(), Some("W"), "hidden {hidden}");
+        assert_eq!((m.lift, m.bph), (Some(46.0), Some(21_600)));
+        let _ = std::fs::remove_dir_all(&b.base);
+    }
 }
 
 #[path = "plan_slip_tests.rs"]
