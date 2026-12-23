@@ -1082,7 +1082,7 @@ fn a_rename_is_followed_only_once_it_is_saved() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Delete Calibre hands on the calibre as it was, for its watches to keep
+/// Delete Calibre, once it has asked, hands on the calibre as it was, for its watches to keep
 /// what it gave, once the catalogue is saved (#3556).
 #[test]
 fn delete_calibre_hands_on_what_it_gave() {
@@ -1095,7 +1095,7 @@ fn delete_calibre_hands_on_what_it_gave() {
         c.selected = Some(name.clone());
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        let frame = |c: &mut Calibres, events: Vec<egui::Event>| {
+        let frame = |c: &mut Calibres, events: Vec<egui::Event>, words: &str| {
             let mut change = Change::default();
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1111,23 +1111,33 @@ fn delete_calibre_hands_on_what_it_gave() {
                 });
             });
             let at = out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == "Delete Calibre" => {
+                egui::Shape::Text(t) if t.galley.text() == words => {
                     Some(t.galley.rect.translate(t.pos.to_vec2()).center())
                 }
                 _ => None,
             });
             (change, at)
         };
-        frame(&mut c, Vec::new());
-        let at = frame(&mut c, Vec::new()).1.expect("Delete Calibre");
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
+        let press = |c: &mut Calibres, words: &str| {
+            for _ in 0..2 {
+                frame(c, Vec::new(), words);
+            }
+            let at = frame(c, Vec::new(), words).1.expect(words);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(c, vec![egui::Event::PointerMoved(at), button(true)], words);
+            frame(c, vec![button(false)], words).0
         };
-        frame(&mut c, vec![egui::Event::PointerMoved(at), button(true)]);
-        let change = frame(&mut c, vec![button(false)]).0;
+        // It asks first, and Cancel keeps the calibre (#3462).
+        for words in ["Delete Calibre…", "Cancel", "Delete Calibre…"] {
+            assert_eq!(press(&mut c, words), Change::default(), "{words}");
+            assert_eq!(c.user.custom.len(), 1, "{words}");
+        }
+        let change = press(&mut c, "Delete Calibre");
         assert!(change.deleted && c.user.custom.is_empty());
         let was = change.was.map(|w| (w.name, w.lift_angle_deg));
         assert_eq!(was, saved.then_some((name, Some(60.0))));

@@ -3305,7 +3305,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
         name the link (the address only on hover) and under it what the
         source says, then the list's notes.
       - At the foot, **Share with the Project…** and, for a custom
-        calibre, **Delete Calibre**.
+        calibre, **Delete Calibre…**, which asks first.
       - A custom calibre renamed stays the calibre of every watch of it:
         each watch's file gets the new name, and its tooth and leaf counts
         go with it. Deleted, its watches have no calibre, and keep as

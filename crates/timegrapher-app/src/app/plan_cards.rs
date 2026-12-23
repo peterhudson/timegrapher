@@ -41,9 +41,6 @@ const TIMING_W: f32 = 48.0;
 const NAME_HINT: &str = "The plan's name, as the Test Plan pane's Plan menu lists it";
 const NEEDS_NAME: &str = "Give the plan a name";
 
-/// Delete Plan…'s question's width, points.
-const DELETE_W: f32 = 360.0;
-
 /// What a card asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum CardAsk {
@@ -192,7 +189,7 @@ impl TimegrapherApp {
         };
         let mut choice = None;
         theme::sheet(egui::Id::new("delete plan")).show(ctx, |ui| {
-            ui.set_max_width(DELETE_W);
+            ui.set_max_width(theme::DELETE_W);
             ui.add(egui::Label::new(words::delete_question(&name)).wrap());
             ui.add_space(12.0);
             choice = theme::dialog_buttons(

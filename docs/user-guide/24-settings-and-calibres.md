@@ -97,7 +97,7 @@ Project…**. They also give the mesh lines on Periods, FFT and the maps
 At the foot of the details, **Share with the Project…** opens a GitHub
 issue in the browser, filled in with what you added, for you to look
 over and send; nothing is sent from the app. A custom calibre also has
-**Delete Calibre**.
+**Delete Calibre…**, which asks first.
 
 **A custom calibre** starts with no wheels, since nothing about an
 obscure movement is assumed. Its Name, Maker, Beat Rate, Lift Angle and
