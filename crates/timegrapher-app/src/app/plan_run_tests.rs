@@ -3392,3 +3392,6 @@ fn a_cycle_whose_hours_have_passed_makes_no_take() {
         assert!(!since.contains(&begins), "{since:?}");
     }
 }
+
+#[path = "plan_slip_tests.rs"]
+mod slip;
