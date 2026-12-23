@@ -3680,8 +3680,8 @@ moment the settle's count shows instead (#3300); "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449); and "21600 bph Heard"
 where it is in another watch's part of the take, at that beat rate (#3450),
-or at the end of a take whose last position holds only that watch, which
-the strip stops short of (#3723). On a test's take opened,
+or at the end of a take whose last position holds only that watch, though
+the strip stops short of its part (#3723). On a test's take opened,
 a moment the test didn't use reads as the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
 never a settle (#3392, #3684); with the strip not moved back, the cards

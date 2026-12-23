@@ -688,8 +688,7 @@ impl TimegrapherApp {
         };
         if let Some(r) = r {
             // Another watch's beats, heard at another rate (#3450).
-            let other = (r.other_rate().or_else(|| self.other_rate_at_end(r)))
-                .filter(|_| !self.cards_masked());
+            let other = r.other_rate().filter(|_| !self.cards_masked());
             return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
         // A masked moment on a stopped take or the strip moved back says
@@ -722,26 +721,6 @@ impl TimegrapherApp {
             return Some(wait_words(w));
         };
         Some(self.settle_words(left_s))
-    }
-
-    /// At a stopped or opened take's end, the other watch heard in the
-    /// position it ends in, where `r`, the reading there, holds no beat:
-    /// the strip ends at the take's own last beat, before that watch's
-    /// part (#3723).
-    fn other_rate_at_end(&self, r: &LiveReading) -> Option<measure::Wait> {
-        let end = self.strip_end_s();
-        if self.running() || self.strip_looking_back(end) {
-            return None;
-        }
-        let live = (self.stopped_take().map(|s| &s.live)).or(self.bench.recording.live.as_ref())?;
-        let o = live.log_other_rates().last()?;
-        let to_s = self.bench.session.elapsed_of(o.to_s).unwrap_or(o.to_s);
-        let from = self.current_spans().last().map_or(end, |s| s.0.max(end));
-        let read_at = r.bph.filter(|_| to_s > from)?;
-        Some(measure::Wait::OtherRate {
-            heard: o.bph,
-            read_at,
-        })
     }
 
     /// Whether the cards look back, on a stopped take or the strip moved
@@ -1157,12 +1136,37 @@ impl TimegrapherApp {
 
     /// The reading the cards show: the newest, or where the strip is
     /// moved off the newest beats, the one ending at its newest edge, as
-    /// the sound panes show that moment.
+    /// the sound panes show that moment. At the end of a stopped take whose
+    /// last position holds only another watch, the one in that watch's
+    /// part, which names its rate (#3723).
     pub(super) fn card_reading(&self) -> Option<LiveReading> {
+        if let Some(r) = self.reading_of_other_watch() {
+            return Some(r);
+        }
         match self.bench.panes_view.strip_end {
             Some(_) => self.reading_at_time(self.strip_end_s()),
             None => self.reading(),
         }
+    }
+
+    /// With the strip at a stopped or opened take's end, its reading where
+    /// the other watch was last heard, if the position the take ends in
+    /// holds that watch alone. The strip ends before that part, at the
+    /// take's own last beat; a stray beat or two of its own there, fewer
+    /// than end a strip (core's `beats::RETURN_MIN_BEATS`), don't count.
+    fn reading_of_other_watch(&self) -> Option<LiveReading> {
+        if self.running() || self.strip_looking_back(self.strip_end_s()) {
+            return None;
+        }
+        let live = (self.stopped_take().map(|s| &s.live)).or(self.bench.recording.live.as_ref())?;
+        let o = live.log_other_rates().last()?;
+        let from = self.current_spans().last()?.0;
+        let from = self.bench.session.audio_of(from).unwrap_or(from);
+        let beats = live.beats();
+        let own = &beats[beats.partition_point(|b| b.time < from)..];
+        let few = timegrapher_core::beats::RETURN_MIN_BEATS;
+        let alone = own.iter().filter(|b| b.is_good()).take(few).count() < few;
+        (alone && o.to_s > from).then(|| live.reading_at(o.to_s, self.bench.take.average_s))
     }
 
     /// The figures the reading cards showed each whole second over the

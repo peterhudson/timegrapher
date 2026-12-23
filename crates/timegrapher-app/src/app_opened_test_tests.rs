@@ -246,38 +246,41 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
 }
 
 /// A test whose last stop holds only another watch says that watch's rate
-/// on the cards and the Tick Tock Profile at the take's end, and on the
-/// strip dragged as far as it goes, with a settle or without; with nothing
-/// heard there, it gives the last figures, as before. Moved back into the
-/// stop before, the cards read it (#3723).
+/// at the take's end, on the cards, the Tick Tock Profile and the strip's
+/// note, and with the strip dragged as far as it goes: with a settle, with
+/// silence before that watch, or neither. With nothing heard there, or the
+/// test's own watch after the other, the cards give the last figures, as
+/// before; moved back into the stop before, they read it (#3723).
 #[test]
 fn a_test_ending_on_another_watch_names_its_rate_on_the_cards() {
-    let stops = [
-        ("DU", 21_600),
-        ("DD", 28_800),
-        ("DD", 28_800),
-        ("CD", 21_600),
-    ];
-    for (last, settle_s) in [(21_600, 0.0), (21_600, 10.0), (0, 0.0)] {
-        let mut stops = stops;
-        stops[3].1 = last;
+    let heard = Some("21600 bph Heard");
+    for (last, settle_s, says) in [
+        (&[21_600][..], 0.0, heard),
+        (&[21_600], 10.0, heard),
+        (&[0, 21_600], 0.0, heard),
+        (&[0], 0.0, None),
+        (&[21_600, 28_800], 0.0, None),
+    ] {
+        let mut stops = vec![("DU", 21_600), ("DD", 28_800), ("DD", 28_800)];
+        stops.extend(last.iter().map(|&bph| ("CD", bph)));
         let dir = take("ends", &stops, true);
-        settle(&dir, &[0.0, 0.0, 0.0, settle_s]);
+        settle(&dir, &[0.0, 0.0, 0.0, settle_s, 0.0][..stops.len()]);
         let mut app = reopened(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        let what = format!("{last} bph, settle {settle_s} s");
+        let what = format!("{last:?} bph, settle {settle_s} s");
         let words = |app: &TimegrapherApp| app.cards_state(app.card_reading()).2.map(|w| w.0);
-        let says = (last > 0).then(|| "21600 bph Heard".to_string());
+        let says = says.map(str::to_string);
         assert_eq!(words(&app), says, "{what}");
+        let r = app.card_reading().expect("a reading");
+        assert_eq!(r.rate_s_per_day.is_some(), says.is_none(), "{what}");
+        assert_eq!(r.amplitude_deg.is_some(), says.is_none(), "{what}");
         let end = app.strip_end_s();
         assert_eq!(app.profiles_at(end).wait, says, "{what}, the profile");
         let note = app.strip_note_shown(false, &[], false, end);
         let named = note.is_some_and(|n| n.contains("21600 bph Heard"));
         assert_eq!(named, says.is_some(), "{what}, the strip");
-        if settle_s == 0.0 {
-            app.bench.panes_view.strip_end = Some(99.0);
-            assert_eq!(words(&app), says, "{what}, dragged on");
-        }
+        app.bench.panes_view.strip_end = Some(200.0);
+        assert_eq!(words(&app), says, "{what}, dragged on");
         app.bench.panes_view.strip_end = Some(70.0);
         assert_eq!(words(&app), None, "{what}, moved back");
         assert!(app.card_reading().and_then(|r| r.rate_s_per_day).is_some());
