@@ -1312,7 +1312,8 @@ positions test:
   mark. Stopped or opened there is no countdown, and a guided test's row
   keeps its own "Settling…" (#2966).
 - **A run turned through positions on a stand** settles after each turn as
-  a move does (#3484): from the turn's start to the end of the Settle the
+  a move does, the first turn from Start Test too (#3484, #3720): from the
+  turn's start to the end of the Settle the
   cards say "Settling, 5 s", the strip has its Settling band, and no
   reading or trend point uses those beats or reaches back across them
   (core `power_reserve::cycle::settlings`). After a turn that failed they

@@ -1901,13 +1901,16 @@ impl TimegrapherApp {
         }
         let t = self.latest_s();
         if let Some(visits) = self.reserve_visits() {
-            return timegrapher_core::power_reserve::cycle::read_before_settle(visits, t);
+            // In a turn, or the Settle after one that failed (#3484).
+            let lost = self.cycle_lost().filter(|s| t >= s.0 && t < s.1);
+            return lost
+                .map(|s| s.0)
+                .or_else(|| timegrapher_core::power_reserve::cycle::read_before_settle(visits, t));
         }
         self.bench
             .session
             .settles()
             .into_iter()
-            .chain(self.cycle_settles(f64::MAX))
             .find(|s| t >= s.0 && t < s.1)
             .map(|s| s.0)
     }

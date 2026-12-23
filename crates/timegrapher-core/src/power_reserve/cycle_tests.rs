@@ -718,7 +718,7 @@ fn a_visit_left_out_is_in_no_table_of_positions() {
     assert!(ended_in_settle(c.visits(), Some(200.0)).is_empty());
 }
 
-/// What a cycled run's cards don't read (#3484): the first Settle, each
+/// What a cycled run's cards don't read (#3484): the first turn, each
 /// turn with the Settle after it, and a visit left sooner to its end. A
 /// turn that failed is kept from its start to one Settle after the stand
 /// stopped, and a run kept before that was reads back without one.
@@ -727,7 +727,7 @@ fn a_cycled_runs_settlings_are_its_turns_with_their_settles() {
     let mut c = six(2.0);
     c.turned(82.0, 85.0);
     c.turned(95.0, 98.0);
-    let want = [(2.0, 22.0), (82.0, 95.0), (95.0, 118.0)];
+    let want = [(0.0, 22.0), (82.0, 95.0), (95.0, 118.0)];
     assert_eq!(settlings(c.visits()), want);
     assert_eq!(c.lost_s(), None);
     c.lost(178.0);

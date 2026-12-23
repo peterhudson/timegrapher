@@ -2528,6 +2528,35 @@ fn a_held_reading_comes_back_with_its_rates_source() {
     assert_eq!(a.cfg.analysis.bph_from, Some(BphFrom::Standard));
 }
 
+/// A cut named while the rate is set to another reaches the reading held
+/// from before the change: once back, no reading of it has a beat from
+/// before the cut (Vernon 405 on #3714).
+#[test]
+fn a_cut_named_late_reaches_the_held_reading() {
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(28_800);
+    let mut a = LiveAnalyzer::new(48_000, cfg);
+    for c in watch.samples.chunks(4800) {
+        a.push(c);
+    }
+    assert!(a.reading_at(18.0, 10.0).rate_s_per_day.is_some());
+    a.set_bph(Some(17_570));
+    assert!(a.holds_reading());
+    a.cut_at(15.0);
+    a.set_bph(Some(28_800));
+    assert!(a.beats().len() > 100, "the held reading back");
+    assert_eq!(a.breaks(), &[15.0]);
+    assert_eq!(a.reading_at(18.0, 10.0).rate_s_per_day, None);
+}
+
 /// An opened take read on Auto, set to another rate and back to Auto:
 /// the other rate starts the reading again, which leaves the log's Auto
 /// behind (`start_again`), so Auto brings back the held reading with all

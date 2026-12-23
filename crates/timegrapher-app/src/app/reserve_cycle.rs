@@ -190,8 +190,15 @@ impl TimegrapherApp {
         let t = self.bench.test.reserve.as_ref()?;
         match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             Some(c) => Some(&c.visits[..]),
+            None if self.reserve_first_turning() => Some(&[]),
             None => Some(t.cycle.as_ref()?.visits()),
         }
+    }
+
+    /// Whether the stand is still turning the watch to a run's first
+    /// position: in no visit yet, so in no position (#3731).
+    fn reserve_first_turning(&self) -> bool {
+        (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())
     }
 
     /// The stretches a cycled run's positions are read over, each visit's
@@ -224,7 +231,7 @@ impl TimegrapherApp {
 
     /// The turn that failed in a cycled run, and the Settle after it
     /// ([`cycle::Cycled::lost_s`]).
-    fn cycle_lost(&self) -> Option<(f64, f64)> {
+    pub(super) fn cycle_lost(&self) -> Option<(f64, f64)> {
         let t = self.bench.test.reserve.as_ref()?;
         match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             Some(c) => c.lost_s,
@@ -488,13 +495,15 @@ impl TimegrapherApp {
         self.bench.test.reserve_stand = Some(ReserveStand {
             stand: Some(stand),
             first: Some(positions),
-            turning_from: None,
+            // The take began with Start Test (#3720).
+            turning_from: Some(0.0),
             started: false,
             read_at: None,
             fell: None,
             kept: None,
             writing: None,
         });
+        self.mask_engine();
     }
 
     /// The test `name`, whose stand failed before a position was measured
@@ -536,7 +545,7 @@ impl TimegrapherApp {
                 Cycled::Stopped(why) => self.reserve_turn_failed(&why, now),
             }
         }
-        (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())
+        self.reserve_first_turning()
     }
 
     /// The stand has turned the watch where it was asked, at `now`: the
@@ -820,6 +829,8 @@ impl TimegrapherApp {
             }
         }
         let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) else {
+            // Stopped on the first turn: nothing settles any more.
+            self.mask_engine();
             return;
         };
         if let Some(from) = rs.turning_from {

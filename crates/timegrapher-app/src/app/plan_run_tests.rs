@@ -1878,7 +1878,72 @@ fn a_cycles_turn_under_way_is_settling_from_its_start() {
         said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
         "{said:?}"
     );
+    // A crash now opens with the turn settling still.
+    b.app.wait_for_so_far();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let crashed = opened_after_a_crash(&kept, &b.base.join("crashed"));
+    let settling = crashed.strip_settles();
+    assert!(
+        settling.iter().any(|s| s.0 == from && s.1 >= from + 5.0),
+        "from {from}: {settling:?}"
+    );
     release.store(true, Ordering::Relaxed);
+    // Stopped during the turn, the figures are those from before it.
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    assert_eq!(b.app.stopped_in_settle(), Some(from));
+    let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert!(r.is_some(), "Dial Up's own figures");
+}
+
+/// Until the stand has turned the watch to the first position and it has
+/// settled there, the cards give no figure, the strip names no position
+/// and no reading uses those beats (#3720, #3731); so too opened again.
+#[test]
+fn a_cycles_first_turn_is_settling_too() {
+    let mut b = bench("cycle-first-turn", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    assert_eq!(b.app.strip_tracks().0, [], "in no position yet");
+    let now = b.app.latest_s();
+    assert_eq!(b.app.settlings(now), [(0.0, now)]);
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    release.store(true, Ordering::Relaxed);
+    let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
+    assert!(hear_until(&mut b, 30, T0, began), "the stand arrived");
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 18, 0, T0);
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
+    let none_read = |a: &TimegrapherApp, when: &str| {
+        assert_eq!(a.settlings(settled), [(0.0, settled)], "{when}");
+        let live = a.bench.recording.live.as_ref().unwrap();
+        let first = (live.trend(a.bench.take.average_s).into_iter())
+            .filter(|p| p.rate_s_per_day.is_some() || p.amplitude_deg.is_some())
+            .map(|p| p.t)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            (settled..f64::MAX).contains(&first),
+            "{when}: {settled}, {first:e}"
+        );
+    };
+    none_read(&b.app, "live");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    let (opened, _) = opened_again(&b);
+    none_read(&opened, "opened");
 }
 
 /// Norm 263 on #3484: with Average Over longer than a visit, no figure
@@ -1899,8 +1964,7 @@ fn a_long_average_reads_no_beat_of_the_visit_before() {
     hear_run_at(&mut b, 60.0, heard, 22, 0, T0);
     assert_eq!(b.app.reserve_visits().unwrap().len(), 2, "still in DD");
     // All the way through the visit, up to where a turn is nearly due.
-    let new_rate = |a: &TimegrapherApp, when: &str| {
-        let live = a.bench.recording.live.as_ref().unwrap();
+    let new_rate = |live: &timegrapher_core::live::LiveAnalyzer, when: &str| {
         // Cut, not only masked: the watch verdict looks back through a mask.
         for t in [left, settled] {
             assert!(live.breaks().contains(&t), "{when}: {:?}", live.breaks());
@@ -1920,11 +1984,18 @@ fn a_long_average_reads_no_beat_of_the_visit_before() {
         card.is_some_and(|r| (r - 60.0).abs() < 10.0),
         "the card: {card:?}"
     );
-    new_rate(&b.app, "live");
+    new_rate(b.app.bench.recording.live.as_ref().unwrap(), "live");
     b.app.stop_plan_at(T0 + 600.0);
     b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
-    let (opened, _) = opened_again(&b);
-    new_rate(&opened, "opened");
+    b.until_within(T0 + 600.0, "the take stopped was read", 120, |a| {
+        a.stopped_take().is_some()
+    });
+    new_rate(&b.app.stopped_take().unwrap().live, "stopped");
+    let (mut opened, _) = opened_again(&b);
+    new_rate(opened.bench.recording.live.as_ref().unwrap(), "opened");
+    // A position moved by hand there works the cuts out afresh.
+    opened.positions_moved(opened.bench.take.position);
+    new_rate(opened.bench.recording.live.as_ref().unwrap(), "moved");
 }
 
 /// Norm 263 on #3484: after a turn that failed the cards settle once, as

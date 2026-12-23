@@ -575,8 +575,9 @@ pub fn ended_in_settle(visits: &[Visit], stopped_s: Option<f64>) -> Vec<(Positio
 }
 
 /// Each turn and the Settle after it, up to where the visit is measured
-/// from or, left sooner, its end; first the opening visit's Settle. What
-/// no live reading reads, and what is shown as settling (#3484). The time
+/// from or, left sooner, its end; first the turn to the opening visit,
+/// from the take's start, and its Settle (#3720). What no live reading
+/// reads, and what is shown as settling (#3484). The time
 /// after a turn was [`Cycle::lost`] is in no visit, so not here.
 pub fn settlings(visits: &[Visit]) -> Vec<(f64, f64)> {
     let left = visits.iter().map(|v| v.to_s);
@@ -584,7 +585,7 @@ pub fn settlings(visits: &[Visit]) -> Vec<(f64, f64)> {
         .zip(std::iter::once(None).chain(left))
         .map(|(v, left)| {
             let to = v.to_s.map_or(v.measure_from_s, |t| t.min(v.measure_from_s));
-            (left.unwrap_or(v.from_s), to)
+            (left.unwrap_or(0.0), to)
         })
         .filter(|(a, b)| b > a)
         .collect()
