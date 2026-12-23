@@ -1310,7 +1310,7 @@ impl TimegrapherApp {
     /// Before a position is measured whole it keeps nothing, and says it
     /// stopped before it began only where nothing was measured; after, it
     /// ends as Stop Test ends it, keeping the positions measured. Under a plan, the plan stops it, saying why.
-    fn stand_failed(&mut self, why: String) {
+    pub(super) fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {
             s.let_go();

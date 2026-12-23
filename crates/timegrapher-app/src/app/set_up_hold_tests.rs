@@ -226,8 +226,11 @@ fn esc_inside_set_up_is_the_e_stop_and_one_span() {
     hear(&mut app, 5);
     let cleared = heard(&app);
     app.all_clear();
+    wait("the stand never turned back", || {
+        app.set_up_hold_follow(&ctx);
+        !app.held_here()
+    });
     assert_eq!(app.bench.take.masked, [(pressed, cleared)]);
-    assert!(!app.held_here());
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
@@ -467,13 +470,9 @@ fn a_quick_listen_s_stand_turns_back_to_the_card() {
     set_up(&mut app, &ctx);
     assert!(app.stands.setup.is_some());
     hear(&mut app, 3);
-    close_set_up(&mut app, &ctx);
-    assert!(app.bench.test.card_turn.is_some(), "the card turns it back");
     let to = app.shown_position();
-    wait("the card's turn never arrived", || {
-        app.follow_card_turn();
-        app.bench.test.card_turn.is_none()
-    });
+    close_set_up(&mut app, &ctx);
+    assert!(!app.held_here() && app.bench.test.card_turn.is_none());
     let name = Stop::from(to.core()).short_in(Default::default());
     assert!(
         log.log.lock().unwrap().contains(&format!("turn {name}")),
@@ -492,6 +491,282 @@ fn test_stand_turning(app: &mut TimegrapherApp) -> String {
     let stand = app.open_test_stand(sim_stand(1), Default::default());
     app.test_stand_turns(stand);
     first
+}
+
+/// What listens in one position, Dial Down, with no stand of its own
+/// open (#3625).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum InOne {
+    QuickListen,
+    Complication,
+    PowerReserve,
+}
+
+const IN_ONE: [InOne; 3] = [InOne::QuickListen, InOne::Complication, InOne::PowerReserve];
+
+impl InOne {
+    /// Listening, 20 s heard, the stand set up: a test measuring from its
+    /// start, settling 0.5 s, 60 s a stretch.
+    fn listens(self, tag: &str) -> (TimegrapherApp, impl Drop) {
+        let (mut app, gone) = listening(&format!("{tag}-{self:?}"));
+        connected(&mut app);
+        app.bench.take.position = Position::DialDown;
+        match self {
+            InOne::QuickListen => {}
+            InOne::Complication => {
+                let mut t = guided::Test::complication(Position::DialDown).timed(0.5, 60.0);
+                assert_eq!(t.tick(5.0), guided::Phase::Settling(0.5));
+                assert!(matches!(t.tick(heard(&app)), guided::Phase::Measuring(_)));
+                app.bench.test.guided = Some(t);
+            }
+            InOne::PowerReserve => {
+                let t = crate::reserve::Test::new(Position::DialDown, true, String::new(), 0.0);
+                app.bench.test.reserve = Some(t);
+            }
+        }
+        (app, gone)
+    }
+
+    /// How long after the stand is back the mask runs: a guided test's own
+    /// settle, owed back to it; the others settle after the mask.
+    fn owed_s(self) -> f64 {
+        match self {
+            InOne::Complication => 0.5,
+            _ => 0.0,
+        }
+    }
+
+    fn goes_on(self, app: &TimegrapherApp) -> bool {
+        app.running()
+            && match self {
+                InOne::QuickListen => true,
+                InOne::Complication => app.guided_running(),
+                InOne::PowerReserve => app.reserve_running(),
+            }
+    }
+}
+
+/// The frames that follow until nothing holds the stand.
+fn resumes(app: &mut TimegrapherApp, ctx: &egui::Context) {
+    wait("held for good", || {
+        app.set_up_hold_follow(ctx);
+        app.follow_card_turn();
+        !app.held_here()
+    });
+}
+
+/// `n` turns to Dial Down logged.
+fn turned_down(log: &Arc<Bus>, n: usize) -> bool {
+    let to = format!(
+        "turn {}",
+        Stop::from(Position::DialDown.core()).short_in(Default::default())
+    );
+    port_log(log).iter().filter(|l| **l == to).count() == n
+}
+
+/// #3625: Set Up closed during a Quick Listen, or a test that opened no
+/// stand, turns the stand back to the card's position before anything
+/// counts: one mask from the click to its arrival, settled from there,
+/// and the test goes on.
+#[test]
+fn what_listens_in_one_position_turns_back_before_it_goes_on() {
+    for kind in IN_ONE {
+        let log = Arc::new(Bus::default());
+        let back = Arc::new(AtomicBool::new(false));
+        exclusive_opener(&log, vec![Some((Arc::clone(&back), false))]);
+        let (mut app, _gone) = kind.listens("in-one");
+        let ctx = egui::Context::default();
+        let pressed = heard(&app);
+        set_up_opened(&mut app, &ctx);
+        hear(&mut app, 2);
+        app.stands.setup = None;
+        app.set_up_hold_follow(&ctx);
+        wait("it never turned back", || turned_down(&log, 1));
+        // Turning: held and settling, and the card says so, its Stop at
+        // hand.
+        hear(&mut app, 3);
+        app.set_up_hold_follow(&ctx);
+        app.follow_card_turn();
+        assert!(app.held_here() && kind.goes_on(&app), "{kind:?}");
+        assert!(app.bench.take.masked.is_empty(), "{kind:?}: resumed early");
+        let said = |a: &TimegrapherApp| a.message.as_ref().map(|m| m.0.clone());
+        let down = Position::DialDown.name_in(app.position_names);
+        let turning = timegrapher_core::plan::words::card_turning(down);
+        assert_eq!(said(&app), Some(turning), "{kind:?}");
+        let doing = app.stand_doing();
+        assert_eq!(
+            doing,
+            Some(super::super::position_card::StandDoing::Turning)
+        );
+        let returned = heard(&app);
+        back.store(true, Ordering::SeqCst);
+        resumes(&mut app, &ctx);
+        let to = returned + kind.owed_s();
+        assert_eq!(app.bench.take.masked, [(pressed, to)], "{kind:?}");
+        let settle = app.bench.session.settles().last().copied().unwrap();
+        assert!(settle.0 <= returned && settle.1 > returned, "{settle:?}");
+        assert!(kind.goes_on(&app), "{kind:?}");
+        assert_eq!(app.shown_position(), Position::DialDown);
+        assert!(turned_down(&log, 1) && log.open_now() == 0, "let go");
+        assert_eq!(said(&app), None, "{kind:?}");
+        OPENER.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// #3625: Esc inside Set Up, Set Up closed, then All Clear: its row says
+/// the stand turns back first, and it does before anything counts.
+#[test]
+fn all_clear_turns_the_watch_back_first_in_one_position() {
+    for kind in IN_ONE {
+        let log = Arc::new(Bus::default());
+        exclusive_opener(&log, Vec::new());
+        let (mut app, _gone) = kind.listens("in-one-esc");
+        let ctx = egui::Context::default();
+        let pressed = heard(&app);
+        set_up_opened(&mut app, &ctx);
+        press_esc(&mut app);
+        app.stands.setup = None;
+        app.set_up_hold_follow(&ctx);
+        hear(&mut app, 2);
+        app.set_up_hold_follow(&ctx);
+        app.follow_card_turn();
+        assert!(app.held_here() && turned_down(&log, 0), "held");
+        let _ = ctx.run(Default::default(), |ctx| app.all_clear_dialog(ctx));
+        let row = app.row_words(0).unwrap();
+        let down = Position::DialDown.name_in(app.position_names);
+        assert_eq!(row.at, format!("Not yet at {down}"));
+        let says = match kind {
+            InOne::QuickListen => format!("Current Position: turns back to {down}"),
+            InOne::Complication => {
+                format!("Complication Test: turns back to {down}, then settles")
+            }
+            InOne::PowerReserve => {
+                format!("Power Reserve Test: turns back to {down}, then settles")
+            }
+        };
+        assert_eq!(row.resumes, says);
+        app.all_clear();
+        assert!(app.held_here(), "{kind:?}: held while it turns back");
+        resumes(&mut app, &ctx);
+        assert!(turned_down(&log, 1), "{:?}", port_log(&log));
+        let to = heard(&app) + kind.owed_s();
+        assert_eq!(app.bench.take.masked, [(pressed, to)], "{kind:?}");
+        assert!(kind.goes_on(&app), "{kind:?}");
+        OPENER.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// #3625: Esc as the card's stand turns back: it stops, the row says where
+/// it isn't yet, and All Clear finishes the turn before anything counts.
+#[test]
+fn esc_as_the_cards_stand_turns_back_waits_for_all_clear() {
+    let log = Arc::new(Bus::default());
+    let cut = Arc::new(AtomicBool::new(false));
+    exclusive_opener(&log, vec![Some((Arc::clone(&cut), true))]);
+    let (mut app, _gone) = InOne::PowerReserve.listens("in-one-cut");
+    let ctx = egui::Context::default();
+    let pressed = heard(&app);
+    set_up_opened(&mut app, &ctx);
+    app.stands.setup = None;
+    app.set_up_hold_follow(&ctx);
+    wait("it never turned back", || turned_down(&log, 1));
+    press_esc(&mut app);
+    cut.store(true, Ordering::SeqCst);
+    wait("not read back", || {
+        app.set_up_hold_follow(&ctx);
+        app.follow_card_turn();
+        app.row_words(0).unwrap().known
+    });
+    hear(&mut app, 2);
+    let row = app.row_words(0).unwrap();
+    let down = Position::DialDown.name_in(app.position_names);
+    assert_eq!(row.at, format!("Not yet at {down}"));
+    assert_eq!(
+        row.resumes,
+        format!("Power Reserve Test: finishes the turn to {down}, then settles")
+    );
+    assert!(app.held_here() && app.bench.take.masked.is_empty());
+    app.all_clear();
+    resumes(&mut app, &ctx);
+    assert!(turned_down(&log, 2), "{:?}", port_log(&log));
+    assert_eq!(app.bench.take.masked, [(pressed, heard(&app))]);
+    assert!(app.reserve_running());
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// #3625: a stand that can't turn the watch back leaves it in no position
+/// anyone named, so what listens stops, saying why, and nothing from Set
+/// Up's click on counts for the card's position.
+#[test]
+fn a_stand_that_cant_turn_back_stops_what_listens() {
+    let why = "the port is gone";
+    for kind in IN_ONE {
+        OPENER.with(|o| *o.borrow_mut() = Some(Arc::new(move || Err(why.into()))));
+        let (mut app, _gone) = kind.listens("in-one-fails");
+        let ctx = egui::Context::default();
+        let pressed = heard(&app);
+        set_up_opened(&mut app, &ctx);
+        hear(&mut app, 2);
+        app.stands.setup = None;
+        resumes(&mut app, &ctx);
+        assert!(!kind.goes_on(&app) && !app.running(), "{kind:?}");
+        let test = match kind {
+            InOne::QuickListen => "",
+            InOne::Complication => "The Complication Test stopped\n",
+            InOne::PowerReserve => "The Power Reserve Test stopped\n",
+        };
+        assert_eq!(
+            app.message.as_ref().map(|m| m.0.clone()),
+            Some(format!("{test}The stand couldn't turn the watch: {why}.")),
+            "{kind:?}"
+        );
+        // A test that measured no stretch whole keeps no take at all.
+        if kind != InOne::Complication {
+            assert_eq!(app.bench.take.masked, [(pressed, heard(&app))], "{kind:?}");
+        }
+        assert!(app.bench.test.card_turn.is_none());
+        OPENER.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// A cycled run whose stand failed goes on in no named position, so Set Up
+/// then turns nothing back for it (#3625).
+#[test]
+fn a_run_in_no_named_position_is_not_turned_back() {
+    let log = Arc::new(Bus::default());
+    exclusive_opener(&log, Vec::new());
+    let (mut app, _gone) = InOne::PowerReserve.listens("in-none");
+    app.bench.test.reserve_stand = Some(crate::app::reserve_cycle::ReserveStand::failed());
+    let ctx = egui::Context::default();
+    set_up_opened(&mut app, &ctx);
+    app.stands.setup = None;
+    resumes(&mut app, &ctx);
+    assert!(turned_down(&log, 0) && app.reserve_running());
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// All Clear on a stand Set Up had that is now unplugged: its row doesn't
+/// offer to listen on in a position the watch isn't in.
+#[test]
+fn an_unplugged_stand_to_turn_back_says_resume_stops() {
+    let log = Arc::new(Bus::default());
+    exclusive_opener(&log, Vec::new());
+    let (mut app, _gone) = InOne::QuickListen.listens("in-one-unplugged");
+    let ctx = egui::Context::default();
+    set_up_opened(&mut app, &ctx);
+    press_esc(&mut app);
+    app.stands.setup = None;
+    app.set_up_hold_follow(&ctx);
+    open_reads(Some("no such port"));
+    crate::app::e_stop::tests::UNPLUGGED.with(|u| u.set(true));
+    // Read, then seen to be unplugged.
+    for _ in 0..2 {
+        let _ = ctx.run(Default::default(), |ctx| app.all_clear_dialog(ctx));
+    }
+    let row = app.row_words(0).unwrap();
+    crate::app::e_stop::tests::UNPLUGGED.with(|u| u.set(false));
+    assert_eq!(row.resumes, crate::app::e_stop::LET_GO_BACK);
+    OPENER.with(|o| *o.borrow_mut() = None);
 }
 
 /// Until the test's stand has arrived where it was sent.

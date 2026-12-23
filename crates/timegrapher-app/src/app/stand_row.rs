@@ -298,10 +298,15 @@ impl TimegrapherApp {
     /// opens for one at a time (Hugh 195 on #3237, Hugh 197 on #3246).
     pub(super) fn card_turning_words(&self) -> Option<String> {
         let b = self.benches().find(|b| b.test.card_turn.is_some())?;
-        Some(format!(
+        Some(self.wait_for_turn(b.station))
+    }
+
+    /// Wait for station `i`'s stand, which turns the watch.
+    pub(super) fn wait_for_turn(&self, i: usize) -> String {
+        format!(
             "Wait for {}'s stand to stop turning the watch",
-            self.station_title(b.station)
-        ))
+            self.station_title(i)
+        )
     }
 
     /// Whether the stations show their Stand rows: once a stand is found
