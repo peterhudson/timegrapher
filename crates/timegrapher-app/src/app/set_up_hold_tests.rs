@@ -1315,19 +1315,25 @@ fn a_test_measured_then_given_up_then_refused_stopped() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Vernon 416 on #3587: a stand turning back beside another's Set Up
-/// keeps its closed Set Up's flag, and quitting waits for no such flag.
+/// Vernon 416 on #3587: a stand turning back, alone or beside another's
+/// Set Up, keeps its closed Set Up's flag, and quitting waits for neither.
 #[test]
 fn quitting_waits_for_no_stand_turning_back() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    let changed = Arc::new(AtomicBool::new(true));
-    app.stands.set_ups.push(Arc::downgrade(&changed));
-    app.stands.backs.push(SetUpHold {
-        station: 0,
-        opening: None,
-        changed: Some(changed),
-        back: Some(false),
-    });
+    let mut turning_back = |station| {
+        let changed = Arc::new(AtomicBool::new(true));
+        app.stands.set_ups.push(Arc::downgrade(&changed));
+        SetUpHold {
+            station,
+            opening: None,
+            changed: Some(changed),
+            back: Some(false),
+        }
+    };
+    let (alone, beside) = (turning_back(0), turning_back(1));
+    app.stands.hold = Some(alone);
+    app.stands.backs.push(beside);
     let ending = app.stop_stands_to_quit();
-    assert!(ending.iter().all(|f| f.strong_count() == 0));
+    let waits: Vec<usize> = ending.iter().map(|f| f.strong_count()).collect();
+    assert_eq!(waits, [0, 0]);
 }
