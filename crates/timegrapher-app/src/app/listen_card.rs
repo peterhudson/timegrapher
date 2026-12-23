@@ -1884,7 +1884,7 @@ impl TimegrapherApp {
             l.new_stretch();
             let at = l.duration_s();
             let _ = self.bench.session.move_to(at, old, pos);
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 
