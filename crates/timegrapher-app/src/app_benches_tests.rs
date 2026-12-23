@@ -1191,7 +1191,7 @@ fn a_move_keeps_the_masks_painted_on_an_opened_take() {
     .unwrap();
     let mut app = two_benches();
     app.use_library(Some(root.clone()));
-    let mut read = |app: &mut TimegrapherApp| {
+    let read = |app: &mut TimegrapherApp| {
         let began = Instant::now();
         while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
             app.poll();
