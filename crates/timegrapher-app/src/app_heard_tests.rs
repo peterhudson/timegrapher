@@ -440,10 +440,11 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
 }
 
 /// The hover's advice, followed in the opened take `app`, reads it: its
-/// beat rate set to the one heard, `bph` (Norm 263 on #3725).
-fn reads_once_set_to(app: &mut TimegrapherApp, bph: u32) {
+/// beat rate set to the one heard (Norm 263 on #3725), or to Auto, which
+/// hears it (#3741). Returns the cards' figures.
+fn reads_once_set_to(app: &mut TimegrapherApp, bph: Option<u32>) -> [Option<f64>; 3] {
     app.put_masked(Vec::new());
-    app.change_bph(Some(bph));
+    app.change_bph(bph);
     let t = std::time::Instant::now();
     while app.bench.recording.batch.is_some() {
         app.poll();
@@ -454,6 +455,8 @@ fn reads_once_set_to(app: &mut TimegrapherApp, bph: u32) {
     let rate = r.rate_s_per_day.expect("a rate");
     assert!((rate - 5.0).abs() < 0.1, "{r:?}");
     assert_eq!(app.cards_unheard(), None);
+    assert_eq!((app.bench.take.bph, r.bph), (bph, Some(28_800)));
+    [r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms]
 }
 
 /// A 28,800 watch listened to at 18,000 set, then stopped, then opened:
@@ -476,6 +479,10 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let stopped = stopped_listened(&base, &audio, |a| a.put_bph(Some(18_000)));
+    // Saved, its session file keeps the rate set (#3741).
+    let kept = "bph = 18000\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nsettle_s = 0\n";
+    let take = stopped.bench.session.recorder.as_ref().unwrap().dir();
+    std::fs::write(take.join("session.toml"), kept).unwrap();
     let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
     opened.put_bph(Some(18_000));
     opened.bench.recording.input = Input::File;
@@ -526,7 +533,10 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
         let fine = [Wait::Masked.title(), words.0.clone()];
         assert!(said.iter().all(|s| fine.contains(s)), "{what}: {said:?}");
         if what == "opened" {
-            reads_once_set_to(&mut app, 28_800);
+            // On Auto, set to the rate heard, and on Auto again: one reading.
+            let auto = reads_once_set_to(&mut app, None);
+            assert_eq!(reads_once_set_to(&mut app, Some(28_800)), auto);
+            assert_eq!(reads_once_set_to(&mut app, None), auto);
         }
     }
     // At 19,800 the whole take reads as a watch at another rate than its

@@ -2239,7 +2239,9 @@ line passing behind it doesn't run through its letters. Hovering a line, a ring 
 gives its name and time. The edges and the sounds are two different
 measurements of the same averaged sound, not single beats, so they sit
 near but not exactly on each other. A profile worked out from the recording leaves out the
-beats inside a mask (#3373). A sound is missing when it can't be
+beats inside a mask (#3373). It waits in the cards' words while they show no
+figure, but still draws where they say "Too Few Beats in a Row": lining up
+the sounds of the beats needs no rate (#3690). A sound is missing when it can't be
 told apart from its neighbour (a soft unlock merged into the impulse,
 say). The Unlock Sound and Impulse Sound are found from the Unlock, so
 where a side has no Unlock, it has neither. A lever's side has none
