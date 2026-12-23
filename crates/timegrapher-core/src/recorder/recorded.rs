@@ -119,14 +119,15 @@ impl RecordedSetup {
         self.moves.is_empty() && self.first_position.as_deref() == Some("")
     }
 
-    /// Where nobody knew its position, in a sound `length_s` long: all of
-    /// it, or from each move to none until the next one (#3658).
+    /// Where nobody knew its position, in a sound `length_s` long: from
+    /// the start of one begun in none, and from each move to none, until
+    /// the next move (#3658).
     pub fn not_known(&self, length_s: f64) -> Vec<(f64, f64)> {
-        if self.unplaced() {
-            return vec![(0.0, length_s)];
-        }
-        let until = |i: usize| self.moves.get(i + 1).map_or(length_s, |m| m.0);
-        (self.moves.iter().enumerate())
+        let first = self.first_position.as_deref().unwrap_or("?");
+        let moves = self.moves.iter().map(|(at, code)| (*at, code.as_str()));
+        let all: Vec<_> = std::iter::once((0.0, first)).chain(moves).collect();
+        let until = |i: usize| all.get(i + 1).map_or(length_s, |m| m.0);
+        (all.iter().enumerate())
             .filter(|(_, (_, code))| code.is_empty())
             .map(|(i, &(from, _))| (from, until(i)))
             .filter(|(from, to)| to > from)
@@ -444,6 +445,7 @@ mod tests {
         // the next position once it has settled.
         let lost = |moves: &[(f64, &str)]| {
             let r = RecordedSetup {
+                first_position: Some("DU".into()),
                 moves: moves.iter().map(|&(s, c)| (s, c.to_string())).collect(),
                 ..got.clone()
             };
@@ -457,6 +459,13 @@ mod tests {
         let back = ("DU".to_string(), Some(120.0), None);
         let known = (vec![du, back], vec![(60.0, 100.0)]);
         assert_eq!(lost(&[(60.0, ""), (100.0, "DU")]), known);
+        // Not known from the start until the first move.
+        let begun = RecordedSetup {
+            first_position: Some(String::new()),
+            moves: vec![(63.0, "DD".into())],
+            ..got.clone()
+        };
+        assert_eq!(begun.not_known(200.0), [(0.0, 63.0)]);
         let _ = fs::remove_dir_all(&d);
     }
 
