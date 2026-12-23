@@ -1,6 +1,7 @@
 //! The Watches pane: the watch list, a watch's page and takes, keeping takes into a watch, and the watch form.
 
 use super::*;
+use crate::take_readings::poise_rows::{PoiseKey, PoiseMeans, PoiseRow, Reader};
 use crate::watches::Recording;
 
 /// Why a take can't be moved now while the Watches list reads it: its
@@ -950,6 +951,13 @@ impl TimegrapherApp {
         if self.watches_view.take_readings.being_read(take) {
             return ends(READ_FOR_LIST.into());
         }
+        if self.results_reading_under(take) {
+            return ends(
+                "This take is being read for the Positions Test. Wait for it to finish, then \
+                 try again."
+                    .into(),
+            );
+        }
         if self.poise_reading_under(take) {
             return ends(
                 "This take is being read for the Dynamic Poise test. Wait for it to finish, then \
@@ -1773,15 +1781,19 @@ impl TimegrapherApp {
             }
             if watches::TakeReadings::read_for(t, &dir) {
                 self.watches_view.take_readings.want(&dir, &at, ctx);
-            } else if library::take_test(&dir) == Some(library::TakeTest::Poise) {
+            } else if let Some(test) = library::take_test(&dir) {
                 // The take's stamp only when the library's revision has
                 // changed since it was last asked: a scan that changed
-                // nothing it reads doesn't read it again.
-                let key = || crate::take_readings::poise_rows::PoiseKey {
-                    at: at.settings_only(),
-                    stamp: library::take_stamp(&dir),
+                // nothing it reads doesn't read it again. A Positions
+                // Test's results stand while its take is read as they were.
+                let read = || test == library::TakeTest::Poise || results_again::outdated(&dir);
+                let key = || {
+                    read().then(|| PoiseKey {
+                        at: at.settings_only(),
+                        stamp: library::take_stamp(&dir),
+                    })
                 };
-                let asked = crate::take_readings::poise_rows::PoiseKey {
+                let asked = PoiseKey {
                     at: at.clone(),
                     stamp: String::new(),
                 };
@@ -1798,7 +1810,8 @@ impl TimegrapherApp {
     /// Dynamic Poise pane shows when the take is opened
     /// ([`compare_take::table_of_take`], as Compare With reads a take), read
     /// with the take's own settings, as its own reading is (core
-    /// `library::own_settings`), never the Bench's.
+    /// `library::own_settings`), never the Bench's. A Positions Test's
+    /// take waiting has its results read again ([`results_again`]).
     pub(super) fn start_poise_row(&mut self, ctx: &egui::Context) {
         let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
             return;
@@ -1817,8 +1830,19 @@ impl TimegrapherApp {
             Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
         };
         let base = dir.clone();
-        let read: crate::take_readings::poise_rows::Reader =
-            Box::new(move || compare_take::table_of_take(&base, &m, settings).map(|t| t.upright.0));
+        let test = library::take_test(&dir);
+        let read: Reader = Box::new(move || match test {
+            Some(library::TakeTest::Positions) => {
+                match results_again::read_again(&base, &m, &settings) {
+                    Ok(full) => PoiseRow::Positions(watches::test_summary(&full)),
+                    Err(why) => PoiseRow::Read(Err(why)),
+                }
+            }
+            _ => PoiseRow::Read(
+                compare_take::table_of_take(&base, &m, settings)
+                    .map(|t| PoiseMeans::of(&t.upright.0)),
+            ),
+        });
         self.watches_view
             .take_readings
             .poise_mut()

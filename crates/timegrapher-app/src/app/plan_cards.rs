@@ -33,7 +33,7 @@ const POSITIONS_W: f32 = 150.0;
 const LINE_2_GAP: f32 = 8.0;
 /// A step's number, and line 2's indent under the kind menu.
 const ROW_NUMBER_W: f32 = 12.0;
-const NUMBER_W: f32 = 40.0;
+const NUMBER_W: f32 = 48.0;
 const NOTE_W: f32 = 120.0;
 const TIMING_W: f32 = 48.0;
 
@@ -428,7 +428,10 @@ fn step_row(
         if let Step::Cycle { until, note, .. } = step {
             until_group(ui, (c, i), until, note, verticals);
         }
-        timing_fields(ui, (c, i), step);
+        // One position is held throughout, so its times say nothing (#3706).
+        if !step.one_position() {
+            timing_fields(ui, (c, i), step);
+        }
     });
     for line in row_lines(plan, i, ctx) {
         ui.add(
@@ -456,8 +459,7 @@ pub(super) fn verticals_of(step: &Step, list: &[CorePosition]) -> bool {
 /// fall's that has no full-wind visit before it.
 fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
     let holds = words::holds_line(plan, i, ctx.list_n);
-    let reference = plan::needs_reference(plan, i, &ctx.list, ctx.list_n)
-        .map(|p| words::needs_reference(p, ctx.names));
+    let reference = words::reference_line(plan, i, &ctx.list, ctx.list_n, ctx.names);
     holds.into_iter().chain(reference).collect()
 }
 
@@ -684,7 +686,8 @@ fn until_menu(
     }
 }
 
-/// The number an Until takes, and its unit; or Continue's note.
+/// The number an Until takes, its unit in its box so the two read as one
+/// (#3706), and any words after it; or Continue's note.
 fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, note: &mut String) {
     if *until == Until::Continue {
         ui.add(
@@ -700,16 +703,12 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
         });
         return;
     }
-    let (Some(mut v), Some(unit), Some(range)) = (
-        until.value(),
-        words::until_unit(*until),
-        until.value_range(),
-    ) else {
+    let (Some(mut v), Some(range)) = (until.value(), until.value_range()) else {
         return;
     };
     let format = match until {
         Until::ForH { .. } | Until::HoursAfterWind { .. } => &HOURS,
-        _ => &MS,
+        _ => &DEGREES,
     };
     if fields::entry(
         ui,
@@ -721,7 +720,9 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
     ) {
         *until = until.with_value(v);
     }
-    ui.label(unit);
+    if let Some(after) = words::until_after(*until) {
+        ui.label(after);
+    }
 }
 
 /// How wide `text` is drawn in the body font.

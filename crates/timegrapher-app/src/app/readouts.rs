@@ -1876,7 +1876,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.bench.keeping.kept.first() {
+        if let Some(k) = self.last_run.kept.first() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {
@@ -1885,14 +1885,14 @@ impl TimegrapherApp {
                 }
                 false => "Sound from an earlier session was never saved: click to open, move or delete it",
             };
-            let words = match self.bench.keeping.kept.len() {
+            let words = match self.last_run.kept.len() {
                 1 => "Unsaved Take Found…".to_string(),
                 n => format!("{n} Unsaved Takes Found…"),
             };
             let resp = status_item(ui, &words, Some(theme::Alert::Warning), tip);
             popover(&resp, &mut |ui| self.kept_notice(ui));
         }
-        if self.bench.keeping.crash.is_some() {
+        if self.last_run.crash.is_some() {
             let resp = status_item(
                 ui,
                 "Closed Unexpectedly…",
