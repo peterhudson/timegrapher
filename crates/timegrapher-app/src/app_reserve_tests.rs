@@ -2933,6 +2933,13 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
         assert_eq!(now.file_name(), take.file_name());
         let kept = power_reserve::read_in(&now).unwrap().expect("its results");
         assert_eq!(Some(kept), t.results, "{room}");
+        // Written, and moved again: the pane still says where they are.
+        app.move_take(&now, "");
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        assert_eq!(
+            t.saved.as_ref(),
+            Some(&takes.join(now.file_name().unwrap()))
+        );
         drop(app);
     }
     let _ = std::fs::remove_dir_all(&base);

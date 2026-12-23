@@ -1012,6 +1012,13 @@ fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
     let refused = |app: &mut TimegrapherApp, why: &str| {
         app.answer_take_ask(delete(&take));
         assert!(said(app).is_some_and(|m| m.starts_with(why)));
+        app.answer_take_ask(watches::Ask::Keep {
+            take: take.clone(),
+            bytes: 0,
+            sound: 0,
+        });
+        assert!(said(app).is_some_and(|m| m.starts_with(why)));
+        assert!(app.bench.keeping.take_keep.is_none());
         app.with_bench(1, |a| {
             assert!(a.bench.recording.live.is_some(), "the bench keeps its take");
             assert!(a.bench.session.recorder.is_some());
@@ -1167,4 +1174,39 @@ fn a_move_keeps_what_its_station_has_not_saved() {
         assert_eq!(takes_of(&root, "Daytona"), [] as [PathBuf; 0]);
         let _ = std::fs::remove_dir_all(&b);
     }
+}
+
+/// Masks painted on an opened take and not saved yet stay when it is
+/// moved: it isn't read again over them (#3669).
+#[test]
+fn a_move_keeps_the_masks_painted_on_an_opened_take() {
+    let b = base("painted");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let take = root.join("Daytona").join(library::TAKES).join("2026-12-23");
+    drop(super::tests::opened_recording(&take, "audio-001.wav", 12.0));
+    std::fs::write(
+        take.join(MANIFEST),
+        "watch = \"Daytona\"\nlift = 52.0\n\n[[recording]]\nfile = \"audio-001.wav\"\nposition = \"DU\"\n",
+    )
+    .unwrap();
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let mut read = |app: &mut TimegrapherApp| {
+        let began = Instant::now();
+        while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    app.open_recording(&take, false);
+    read(&mut app);
+    let mask = vec![(2.0, 4.0)];
+    app.set_masked(mask.clone());
+    assert!(app.marks_unsaved(), "{:?}", app.message);
+    app.move_take(&take, &reverso);
+    assert_eq!(takes_of(&root, "Reverso").len(), 1, "{:?}", app.message);
+    read(&mut app);
+    assert_eq!(app.bench.take.masked, mask);
+    assert!(app.marks_unsaved(), "still to save");
+    let _ = std::fs::remove_dir_all(&b);
 }

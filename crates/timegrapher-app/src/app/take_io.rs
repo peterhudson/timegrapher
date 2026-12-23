@@ -2058,11 +2058,10 @@ impl TimegrapherApp {
     /// comes next is in place (#3522); none where the recording had failed
     /// before, and said so then.
     pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
-        let failed = |a: &Self| a.bench.session.recording_fault().is_some();
-        let before = failed(self);
         self.message = None;
         self.stop();
-        self.message.clone().filter(|_| !before && failed(self))
+        let failed = self.bench.session.recording_fault().is_some();
+        self.message.clone().filter(|_| failed)
     }
 
     /// Cancel the opening under way: nothing is opened, and the window no

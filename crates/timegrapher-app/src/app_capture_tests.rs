@@ -200,6 +200,42 @@ fn opening_a_recording_keeps_a_close_error() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// The take being recorded opened itself, when it can't be closed: it
+/// opens, and the error is shown (Vernon 411 on #3663).
+#[test]
+fn opening_the_take_being_recorded_keeps_a_close_error() {
+    let (mut app, base, tx) = unclosable("open-own");
+    let held = base.join("own");
+    drop(super::tests::opened_recording(&held, "audio-001.wav", 12.0));
+    let m = (app.bench.session).metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, held.clone(), m);
+    assert!(app.start_batch(&held));
+    let (m, error) = app.message.clone().unwrap();
+    assert!(error && m.contains("pause"), "{m}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// An input that failed as another recording is opened isn't a failed
+/// close: the take before is whole, and nothing is said over the one
+/// opened.
+#[test]
+fn opening_a_recording_says_nothing_of_an_input_that_ended() {
+    let (mut app, base) = save_failure_fixture("open-input-ended");
+    let tx = queued_capture(&mut app, &base);
+    tx.send(Event::Error("device unplugged".into())).unwrap();
+    let to_open = base.join("other");
+    drop(super::tests::opened_recording(
+        &to_open,
+        "audio-001.wav",
+        12.0,
+    ));
+    assert!(app.start_batch(&to_open));
+    assert_eq!(app.message.as_ref().filter(|m| m.1), None);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// The take being recorded opened itself, when it can't be closed nor
 /// then read: both are said (Felix 89 on #3663).
 #[test]
