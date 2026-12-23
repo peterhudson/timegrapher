@@ -722,6 +722,12 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
     if let Some(s) = state {
         readings.poise_mut().set(dir, s);
     }
+    row_of(take, dir, &readings)
+}
+
+/// A take's row as `readings` has it: its cells, whether its figures are
+/// dim, and its hover.
+fn row_of(take: &Take, dir: &Path, readings: &TakeReadings) -> ([String; 7], bool, String) {
     let cx = TakesContext {
         others: &[],
         writable: true,
@@ -731,7 +737,7 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         on_show: None,
         held: None,
         writing: &[],
-        readings: &readings,
+        readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
@@ -739,6 +745,61 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
     };
     let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
     (cells, dim, take_hover(take, &cx, dir, None, None))
+}
+
+/// A take read with no figure to give shows the dim dash, never the
+/// blank of one still being read, and its hover says why; one with any
+/// figure shows it as ever (#3744).
+#[test]
+fn a_take_read_with_no_figure_shows_a_dash_and_why() {
+    use timegrapher_core::measure::{Caveat, NoWatchReason};
+    let (dir, take) = poise_take("no-figure");
+    std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE)).unwrap();
+    let row = |r: TakeReading| row_of(&take, &dir, &TakeReadings::known([(dir.clone(), r)]));
+    let silent = |caveats: Vec<Caveat>| {
+        TakeReading::Read(Ok(Reading {
+            caveats,
+            ..Default::default()
+        }))
+    };
+    let scatter = Caveat::NoWatch {
+        reason: NoWatchReason::Scatter,
+    };
+    for (r, why) in [
+        (
+            silent(vec![
+                scatter.clone(),
+                Caveat::SetRateDisagrees { heard: 21_600 },
+            ]),
+            "none. Heard at 21600 bph, not at the beat rate set.",
+        ),
+        (silent(vec![scatter]), "none. No regular beat found."),
+        (
+            TakeReading::Read(Err("no position known".into())),
+            "the take couldn't be read: no position known",
+        ),
+    ] {
+        let (cells, dim, hover) = row(r);
+        assert_eq!(&cells[3..6], ["—", "—", "—"], "{why}");
+        assert!(dim);
+        let why = format!("\n\nRate, Amplitude and Beat Error: {why}\n");
+        assert!(hover.contains(&why), "{hover}");
+    }
+    let (cells, dim, _) = row(TakeReading::Reading);
+    assert_eq!(
+        (&cells[3..6], dim),
+        (&["", "", ""].map(String::from)[..], false)
+    );
+    let (cells, dim, _) = row(TakeReading::Read(Ok(Reading {
+        amplitude_deg: Some(270.0),
+        watch_heard: true,
+        ..Default::default()
+    })));
+    assert_eq!(
+        (&cells[3..6], dim),
+        (&["", "270", ""].map(String::from)[..], false)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A Dynamic Poise row read, its figures over `n` positions each.
