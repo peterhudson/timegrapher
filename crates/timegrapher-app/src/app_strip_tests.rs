@@ -1555,3 +1555,57 @@ fn no_reading_heard_is_kept_twice_at_one_time() {
     assert!(times.windows(2).all(|w| w[0] < w[1]), "{times:?}");
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// In a take's first minute each read as a file reads the whole of it
+/// afresh, its figures some degrees off the read before: the charts' run is
+/// the newest read's own, never points of several, which drew the lines
+/// jagged (Walter on #3718).
+#[test]
+fn a_first_minutes_lines_are_the_newest_reads_own() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-strip-reads-{}", std::process::id()));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48_000, "watch".into());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let cfg = SynthConfig {
+        duration_s: 20.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |t| 270.0 + 10.0 * (t / 3.0).sin(), |_| 0.0).samples;
+    let ctx = super::tests::themed();
+    let mut shown = Vec::new();
+    for half in sound.chunks(24_000) {
+        for samples in half.chunks(960) {
+            tx.send(Event::Audio(Block {
+                samples: samples.to_vec(),
+                at: std::time::SystemTime::now(),
+            }))
+            .unwrap();
+        }
+        app.poll();
+        // Nothing is added beside a read's run.
+        if app.bench.results.trend_read_to.is_some() {
+            assert_eq!(app.bench.results.trend, shown);
+        }
+        let start = std::time::Instant::now();
+        let live = app.bench.recording.live.as_mut().unwrap();
+        while live.read_as_file_to() < Some(live.duration_s()) {
+            assert!(start.elapsed().as_secs() < 120, "never read as a file");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            live.push_without_waiting(&[]);
+        }
+        app.refresh_trend_shown(&ctx);
+        while app.bench.results.bg.trend.is_some() {
+            assert!(start.elapsed().as_secs() < 120, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            app.refresh_trend_shown(&ctx);
+        }
+        let live = app.bench.recording.live.as_ref().unwrap();
+        assert!(live.reads_as_file(), "still in its first minute");
+        shown = live.figures().unwrap().trend(app.bench.take.average_s);
+        assert_eq!(app.bench.results.trend, shown);
+    }
+    assert!(shown.iter().any(|p| p.amplitude_deg.is_some()), "{shown:?}");
+    let _ = std::fs::remove_dir_all(base);
+}

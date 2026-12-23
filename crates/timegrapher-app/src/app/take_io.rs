@@ -71,6 +71,7 @@ impl TimegrapherApp {
     pub(super) fn clear_trends(&mut self) {
         self.bench.results.strip_points = None;
         self.bench.results.trend.clear();
+        self.bench.results.trend_read_to = None;
     }
 
     pub(super) fn info(&self, device: &str, sample_rate: u32, bits: u16) -> SessionInfo {
@@ -2220,9 +2221,13 @@ impl TimegrapherApp {
             // the place of those from there on, as with two at one time the
             // charts' lines took the steps beside them for gaps (#3683).
             // The run is in time order, so those are its last.
-            let trend = &mut self.bench.results.trend;
-            while trend.pop_if(|p| p.t >= r.time_s).is_some() {}
-            trend.push(TrendPoint::of(r.time_s, &r));
+            // Once the window reads the run again on each read, none is
+            // added beside it ([`Self::refresh_trend_shown`]).
+            if !live.reads_as_file() || self.bench.results.trend_read_to.is_none() {
+                let trend = &mut self.bench.results.trend;
+                while trend.pop_if(|p| p.t >= r.time_s).is_some() {}
+                trend.push(TrendPoint::of(r.time_s, &r));
+            }
             let p = live.tick_profiles();
             let sound = &mut self.bench.results.sound_history;
             let due = sound.last().is_none_or(|h| r.time_s - h.0 >= SOUND_EVERY_S);
