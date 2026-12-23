@@ -674,8 +674,7 @@ fn solve(mut a: Vec<f64>, mut b: Vec<f64>, m: usize) -> Vec<f64> {
 fn spectrum(x: &[f32], fs: f64) -> (Vec<f64>, f64) {
     let n = x.len();
     let size = (2 * n).next_power_of_two();
-    let mut planner = realfft::RealFftPlanner::<f64>::new();
-    let fft = planner.plan_fft_forward(size);
+    let (fft, _) = crate::dsp::real_fft_plans(size);
     let mut buf = fft.make_input_vec();
     for (i, (b, &v)) in buf.iter_mut().zip(x).enumerate() {
         *b = f64::from(v) * (0.5 - 0.5 * (TAU * i as f64 / n as f64).cos());

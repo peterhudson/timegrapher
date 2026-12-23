@@ -929,24 +929,29 @@ pub fn screen_unlock_beat_error(
     for w in wins.iter_mut() {
         put_back_sides(w);
     }
-    let found: Vec<[Option<[f64; 2]>; 2]> = wins.iter().map(edges_found).collect();
-    let fences = [0, 1].map(|k| {
-        let mut v: Vec<f64> = found
-            .iter()
-            .filter_map(|f| f[k].map(|[u, d]| d - u))
-            .filter(|x| x.is_finite())
-            .collect();
-        v.sort_by(f64::total_cmp);
+    // Live runs this over the whole take every window, so no sort of it.
+    let mut times: [Vec<f64>; 2] = Default::default();
+    let mut ratios = Vec::new();
+    for w in wins.iter() {
+        let f = edges_found(w);
+        for (v, side) in times.iter_mut().zip(f) {
+            v.extend(side.map(|[u, d]| d - u).filter(|x| x.is_finite()));
+        }
+        ratios.extend(sides_ratio(f));
+    }
+    let fences = times.map(|mut v| {
+        crate::dsp::sort_for_far_fences(&mut v);
         crate::dsp::far_fences(&v)
     });
     let inside = |k: usize, e: [f64; 2]| {
         fences[k].is_some_and(|(lo, hi)| (lo..=hi).contains(&(e[1] - e[0])))
     };
-    let ratios: Vec<f64> = found.iter().filter_map(|f| sides_ratio(*f)).collect();
     let r0 = escapement.sides_reference(&ratios);
     let mut n = 0;
-    for (w, f) in wins.iter_mut().zip(found) {
-        let [Some(e), Some(o)] = f else { continue };
+    for w in wins.iter_mut() {
+        let [Some(e), Some(o)] = edges_found(w) else {
+            continue;
+        };
         // Both sides culled on a lever: no unlock heard at all, so none
         // (#1977).
         if !w.heard(0) && !w.heard(1) && escapement.both_culled_unheard() {
