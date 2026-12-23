@@ -1813,7 +1813,8 @@ pub struct SessionReport {
     /// Test (#1729).
     pub position_lines: Vec<crate::position_line::StateLines>,
     /// What to know of positions read over a cycled run
-    /// ([`crate::take::run_note`]); left out for any other take.
+    /// ([`crate::take::run_note`]); left out for one read in one position
+    /// and for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_note: Option<&'static str>,
 }
