@@ -164,7 +164,7 @@ impl TimegrapherApp {
         if self.reserve_running() && self.plan_running() {
             // The plan stops on it, saying why.
             self.bench.test.reserve_fault = Some(said);
-            return self.stop_listening();
+            return self.plan_ends_reserve();
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),

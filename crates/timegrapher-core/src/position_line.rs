@@ -509,22 +509,20 @@ pub fn state_lines_over(states: &[StateIndices], every: &[StateIndices]) -> Vec<
     state_lines_listed(states, every, None)
 }
 
-/// [`state_lines_over`] with the last state a test of `list`, its
-/// averages its table's ([`average_lines`]).
-fn state_lines_listed(
+/// [`state_lines_over`] with each state a test of `list`, its averages
+/// its table's ([`average_lines`]).
+pub(crate) fn state_lines_listed(
     states: &[StateIndices],
     every: &[StateIndices],
     list: Option<&[Stop]>,
 ) -> Vec<StateLines> {
     let full = every.first().filter(|s| s.wind_h == Some(0.0));
-    let last = states.len().saturating_sub(1);
     states
         .iter()
         .zip(every)
         .enumerate()
         .map(|(i, (s, e))| {
             let earlier = full.filter(|_| i > 0 && s.wind_h.is_some_and(|h| h > 0.0));
-            let list = list.filter(|_| i == last);
             let line = |kind| position_line_listed(s, e, earlier, kind, list);
             StateLines {
                 wind_h: s.wind_h,

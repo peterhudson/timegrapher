@@ -123,6 +123,8 @@ pub(super) struct Background {
     pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
     /// A finished guided test being read again from its saved take (#1958).
     pub(super) test_read: Option<super::test_read::TestRead>,
+    /// An opened test's results being read again (#3696).
+    pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<Vec<(f64, f64, &'static str)>>,
@@ -302,9 +304,7 @@ impl TimegrapherApp {
             return None;
         }
         let stopped = self.stopped_take();
-        let live = stopped
-            .map(|s| &s.live)
-            .or(self.bench.recording.live.as_ref())?;
+        let live = self.engine_read()?;
         let end = self
             .opened_end_s()
             .unwrap_or_else(|| self.last_heard_s().min(live.duration_s()));
@@ -732,15 +732,23 @@ impl TimegrapherApp {
     /// the new one comes. While listening too: read here, a long take's
     /// 4,000 readings held the window and the listening (1.6 s at 4 h,
     /// #1825). The readings heard after the sound it was read on are on
-    /// the new footing already and are kept after it.
+    /// the new footing already and are kept after it. In a take's first
+    /// minute each read as a file reads the whole of it afresh, so the run
+    /// is read again on each: points of one read beside another's drew the
+    /// lines jagged (Walter on #3718).
     pub(super) fn refresh_trend_shown(&mut self, ctx: &egui::Context) {
         let key = self.trend_now();
-        if self.bench.recording.live.is_none() {
+        let Some(live) = &self.bench.recording.live else {
             self.bench.results.bg.trend = None;
             self.refresh_trend();
             return;
-        }
-        if self.bench.results.trend_key == key {
+        };
+        let read_to = live.read_as_file_to();
+        let reading = |j: &Job<_, _>| j.key == key;
+        if self.bench.results.trend_key == key
+            && self.bench.results.trend_read_to == read_to
+            && !self.bench.results.bg.trend.as_ref().is_some_and(reading)
+        {
             self.bench.results.bg.trend = None;
             return;
         }
@@ -755,7 +763,10 @@ impl TimegrapherApp {
             self.bench.results.bg.trend = None;
         }
         let Some(job) = &self.bench.results.bg.trend else {
-            let (live, average_s) = (self.bench.recording.live.clone(), self.bench.take.average_s);
+            // The read alone, not the sound kept for the next one.
+            let live = (self.engine_read()).map(|l| l.figures().unwrap_or(l).clone());
+            let average_s = self.bench.take.average_s;
+            self.bench.results.trend_read_to = read_to;
             self.bench.results.bg.trend = Some(Job::start(key, ctx, move || {
                 live.map_or_else(
                     || (Vec::new(), 0.0),
@@ -768,14 +779,10 @@ impl TimegrapherApp {
             Ok((mut points, read_to)) => {
                 self.bench.results.bg.trend = None;
                 let first = self.bench.results.trend.is_empty();
-                points.extend(
-                    self.bench
-                        .results
-                        .trend
-                        .iter()
-                        .filter(|p| p.t > read_to)
-                        .copied(),
-                );
+                if self.running() {
+                    let heard_since = self.bench.results.trend.iter().filter(|p| p.t > read_to);
+                    points.extend(heard_since.copied());
+                }
                 self.put_trend(points);
                 if first {
                     self.refit_opened();

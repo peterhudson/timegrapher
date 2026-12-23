@@ -104,6 +104,7 @@ mod recording;
 mod reserve_cycle;
 mod result_keys;
 mod results;
+mod results_again;
 mod run_down_view;
 use readouts::caveat_facts;
 mod redraw;
@@ -1470,11 +1471,15 @@ const MS: Format = Format {
     show: fields::plain,
     parse: fields::parse_number,
 };
-/// A Cycle's hours, typed as hours or as any length ("30 min").
+/// A Cycle's hours, with their h, typed as hours or as any length
+/// ("30 min").
 const HOURS: Format = Format {
-    show: fields::hours,
+    show: show_hours,
     parse: fields::parse_hours,
 };
+fn show_hours(v: f64) -> String {
+    format!("{} h", fields::hours(v))
+}
 /// An angle in whole or half degrees, with its °.
 const DEGREES: Format = Format {
     show: show_degrees,
@@ -1609,6 +1614,8 @@ pub struct TimegrapherApp {
     /// Report a Problem.
     report: ReportDialog,
     updates: crate::update::Updates,
+    /// What an earlier run left unsaved, and its crash (#3685).
+    last_run: unsaved::LastRun,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1729,8 +1736,8 @@ impl TimegrapherApp {
             app.apply_settings(s);
         }
         app.at_launch();
-        app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
-        app.bench.keeping.kept = kept_sounds(&scratch_dir());
+        app.last_run.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
+        app.last_run.kept = kept_sounds(&scratch_dir());
         app.read_library();
         // The take asked for at launch, once its watch is known.
         app.pick_owner(false);
@@ -1915,6 +1922,7 @@ impl TimegrapherApp {
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
+            last_run: Default::default(),
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -1982,19 +1990,23 @@ impl TimegrapherApp {
     /// Work the charts out again over the whole session, for a new
     /// averaging time or lift angle.
     fn rebuild_trend(&mut self) {
+        let average_s = self.bench.take.average_s;
         let points = self
-            .bench
-            .recording
-            .live
-            .as_ref()
-            .map_or_else(Vec::new, |l| l.trend(self.bench.take.average_s));
+            .engine_read()
+            .map_or_else(Vec::new, |l| l.trend(average_s));
         self.put_trend(points);
     }
 
     /// The charts from the engine's readings at the averaging time,
-    /// `points`, read here or off the window's thread.
+    /// `points`, read here or off the window's thread. A stopped take's
+    /// come in its saved sound's time, which leaves the pauses out.
     fn put_trend(&mut self, mut points: Vec<TrendPoint>) {
         self.bench.results.strip_points = None;
+        if self.stopped_take().is_some() {
+            for p in &mut points {
+                p.t = self.bench.session.elapsed_of(p.t).unwrap_or(p.t);
+            }
+        }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
         self.bench.results.trend_key = self.trend_now();
@@ -2075,9 +2087,10 @@ impl TimegrapherApp {
     fn reading_over(&self, average: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
         // Stopped inside a settle: the last readings of the position before
-        // the move, rather than nothing.
+        // the move, rather than nothing: up to it, as at it the readings
+        // start again.
         if let Some(at) = self.stopped_in_settle() {
-            return Some(live.reading_at(at, average));
+            return Some(live.reading_at(at.next_down(), average));
         }
         // Nothing is read while the watch settles after a move.
         if self.settling_left().is_some() {
@@ -3378,9 +3391,7 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
         .collect()
 }
 
-/// [`entries_of`] a layer of positions and their settling, read to `end`;
-/// one stretch read to the sound's end has no times, settled first or not,
-/// as `[[recorded]]` lists it.
+/// [`entries_of`] a layer of positions and their settling, read to `end`.
 fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
     let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
         .map(|i| {
@@ -3391,11 +3402,7 @@ fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
             (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
         })
         .collect();
-    let mut out = entries_of(&spans, settles);
-    if let [(start, None, _)] = out.as_mut_slice() {
-        *start = None;
-    }
-    out
+    entries_of(&spans, settles)
 }
 
 /// The breaks a whole take is read across, in the caveat's words: a

@@ -107,3 +107,48 @@ fn a_run_opened_from_the_starting_layout_shows_its_plot() {
     assert!(text.contains(gone) && !text.contains(rate), "{text}");
     assert!(text.contains("Mean of 6 positions"), "{text}");
 }
+
+/// Another tab shown while a run is read (Felix 89, #3695): the window
+/// draws on until it is read, and its takes are let go then, its own tab
+/// still not shown. Shown again, it has the plot in view.
+#[test]
+fn a_run_read_behind_another_tab_lets_its_takes_go() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let take = PathBuf::from("/nowhere/W/takes/a cycle");
+    let (tx, rx) = channel();
+    app.bench.test.run_down = Some(RunDownView::Reading(Reading {
+        rx,
+        plan: "Down".into(),
+        line: run_down::reading("Down"),
+        takes: vec![take.clone()],
+        reveal: true,
+    }));
+    let at = app.shown_at;
+    let other = app.add_station_on(None);
+    app.show_station(other);
+    app.tend_hidden_benches();
+    assert_eq!(
+        app.take_busy(&take, false).as_deref(),
+        Some(RUN_DOWN_READING)
+    );
+    assert!(app.repaint_every().is_some(), "drawn once it is read");
+    tx.send(Ok(RunDown {
+        caption: "Run-down of Down: 2 takes".into(),
+        hours_caption: "Run-down of Down: 2 takes".into(),
+        unread: Vec::new(),
+        other_rate: None,
+        hours: hours(24),
+        by_position: Vec::new(),
+    }))
+    .unwrap();
+    app.tend_hidden_benches();
+    assert_eq!(app.take_busy(&take, false), None);
+    assert_eq!(app.repaint_every(), None);
+    assert!(app.run_down_read().is_none(), "nothing on the tab shown");
+    app.show_bench(at);
+    assert!(app.run_down_read().is_some());
+    assert!(crate::app::pane_visible(
+        &app.bench.panes_view.panes.tiles,
+        Pane::Isochronism
+    ));
+}

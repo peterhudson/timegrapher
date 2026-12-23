@@ -117,7 +117,7 @@ fn kept_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Stop>, D::Er
 }
 
 /// One position's figures from the full-wind test.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KeptRow {
     /// The position's code as the app writes it in session.toml and
     /// session.json: DU, DD, CD, CL, CU, CR; typed angles' written form
@@ -143,6 +143,17 @@ pub struct KeptRow {
     /// builds ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stand_note: Option<String>,
+}
+
+impl KeptRow {
+    /// Its figures as `x` measures them.
+    pub fn read(&mut self, x: &Measurement) {
+        self.rate_s_per_day = x.rate_s_per_day;
+        self.amplitude_deg = x.amplitude_deg;
+        self.beat_error_ms = x.beat_error();
+        self.beat_error_source = x.beat_error_source;
+        self.ses = FigureSes::of(x);
+    }
 }
 
 pub fn unix_now() -> f64 {
@@ -850,14 +861,14 @@ impl Test {
             positions: readings
                 .iter()
                 .enumerate()
-                .map(|(i, r)| KeptRow {
-                    position: r.position.file_code().to_string(),
-                    rate_s_per_day: r.measurement.rate_s_per_day,
-                    amplitude_deg: r.measurement.amplitude_deg,
-                    beat_error_ms: r.measurement.beat_error(),
-                    beat_error_source: r.measurement.beat_error_source,
-                    ses: FigureSes::of(&r.measurement),
-                    stand_note: self.stand_note(i).map(String::from),
+                .map(|(i, r)| {
+                    let mut row = KeptRow {
+                        position: r.position.file_code().to_string(),
+                        stand_note: self.stand_note(i).map(String::from),
+                        ..Default::default()
+                    };
+                    row.read(&r.measurement);
+                    row
                 })
                 .collect(),
             wind_h: self.wind_h(),
@@ -3184,19 +3195,23 @@ pub fn kept_table_in(full: &FullWind, order: &[session::Position]) -> Table {
     )
 }
 
-/// The positions saved test `full` ran: My List's stops it kept, else
-/// the six, or ten where it measured a 45° stop ([`List::holding`]).
+/// The positions saved test `full` ran, by core's rule, which `session`
+/// reads the same file by (core `stop::table::kept_list`).
 fn kept_order(full: &FullWind) -> Vec<Position> {
-    match Test::of_stops(&full.stops) {
-        Some(t) => t.order,
-        None => held_order(&kept_figures(full)).to_vec(),
-    }
+    order_kept(&full.stops, &kept_figures(full))
 }
 
 /// The positions a test with `figures` ran: the six, or ten where it
-/// measured a 45° stop ([`List::holding`]).
-fn held_order(figures: &[SourcedFigures]) -> &'static [Position] {
-    List::holding(figures.iter().filter_map(|f| Position::of_core(f.0))).order()
+/// measured a 45° stop.
+fn held_order(figures: &[SourcedFigures]) -> Vec<Position> {
+    order_kept(&[], figures)
+}
+
+/// Core `stop::table::kept_list` in the app's positions.
+fn order_kept(stops: &[Stop], figures: &[SourcedFigures]) -> Vec<Position> {
+    let read: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
+    let list = timegrapher_core::stop::table::kept_list(stops, &read);
+    list.into_iter().filter_map(Position::of_core).collect()
 }
 
 /// The positions of the table shown above the Full Wind section, top to
@@ -3650,7 +3665,7 @@ pub fn kept_rows_text(readings: &[Reading], kind: Kind, about: &About, sep: char
     }
     let figures = text_report::figures(readings);
     let order = csv_report::order_of(&figures);
-    let list = cores(held_order(&figures));
+    let list = cores(&held_order(&figures));
     csv_report::positions_listed(&head, &figures, readings, None, (&order, &list), sep)
 }
 
@@ -3765,7 +3780,7 @@ pub fn kept_report_text(
     match kind {
         Kind::Positions => {
             let figures = text_report::figures(readings);
-            let list = cores(held_order(&figures));
+            let list = cores(&held_order(&figures));
             // The rows as `readings` has them, the table's own order: the
             // card's for This Take (#1705), the test's for one opened.
             let order: Vec<_> = figures.iter().map(|f| f.0).collect();

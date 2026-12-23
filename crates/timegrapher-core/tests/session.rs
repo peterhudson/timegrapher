@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use timegrapher_core::audio::write_wav;
 use timegrapher_core::longterm::Harmonic;
-use timegrapher_core::session::{self, evaluate, Cycle, Position, Reading};
+use timegrapher_core::session::{self, evaluate, evaluate_test, Cycle, Position, Reading};
 use timegrapher_core::stream::{analyze_file, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -1686,6 +1686,120 @@ fn the_largest_isochronism_leaves_crown_right_out() {
     let rep = evaluate(&readings);
     assert!(close(rep.im, 3.0, 1e-9), "{:?}", rep.im);
     assert!(close(rep.im_all, 10.0, 1e-9), "{:?}", rep.im_all);
+}
+
+/// A test of chosen positions is evaluated over them, at both states of
+/// wind: Norm 262's known answer on #3705, with no Im or Ie, though Dial
+/// Down was read in both. The six are as [`evaluate`] gives them (#3727).
+#[test]
+fn a_chosen_set_is_evaluated_over_its_own_positions() {
+    use Position::{H1h30, CB, CH, H12};
+    let at = |p: Position, wind_h: f64, rate: f64| {
+        let mut r = reading(p, wind_h, 2.0, 280.0, 0.1);
+        r.measurement.rate_s_per_day = Some(rate);
+        r
+    };
+    let readings = [
+        at(CB, 0.0, 3.0),
+        at(H1h30, 0.0, -1.0),
+        at(CB, 24.0, 1.0),
+        at(H1h30, 24.0, -4.0),
+        // Read, and not one of the test's.
+        at(H12, 24.0, 50.0),
+    ];
+    let rep = evaluate_test(&readings, &[CB, H1h30]);
+    let got: Vec<_> = rep
+        .states
+        .iter()
+        .map(|s| (s.wind_h, s.x, s.d_rate))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Some(0.0), Some(1.0), Some(4.0)),
+            (Some(24.0), Some(-1.5), Some(5.0))
+        ]
+    );
+    for s in &rep.states {
+        assert_eq!((s.xh, s.xv, s.dvh_rate, s.di), (None, None, None, None));
+        assert_eq!(rep.d_over(s), " over 2 stops");
+    }
+    assert_eq!((rep.im, rep.im_all, rep.ie), (None, None, None));
+    // The charts' Average is the values' own, and no other is drawn.
+    for (lines, x) in rep.position_lines.iter().zip([1.0, -1.5]) {
+        let averages: Vec<f64> = lines.rate.averages.iter().map(|a| a.value).collect();
+        assert_eq!(averages, [x]);
+    }
+    let shown = rep.groups_shown();
+    assert!(!shown.horizontal && !shown.vertical && !shown.six && !shown.di);
+    let json = serde_json::to_value(&rep).unwrap();
+    assert_eq!(json["test_positions"], serde_json::json!(["CB", "1H30"]));
+
+    let six = [at(CH, 0.0, 2.0), at(CB, 0.0, 4.0), at(H1h30, 0.0, 9.0)];
+    let plain = serde_json::to_value(evaluate(&six)).unwrap();
+    let test = evaluate_test(&six, &Position::ALL);
+    assert!(test.groups_shown().six);
+    assert_eq!(serde_json::to_value(test).unwrap(), plain);
+    assert!(plain.get("test_positions").is_none());
+    // Each position read in both keeps its own change.
+    let changes: Vec<_> = (rep.isochronism.iter())
+        .map(|i| (i.position, i.rate_change))
+        .collect();
+    assert_eq!(changes, [(CB, -2.0), (H1h30, -3.0)]);
+    // All six and one more: Im and Ie are given, over the six alone, though
+    // the other changed far more.
+    let more: Vec<Position> = Position::ALL.into_iter().chain([H1h30]).collect();
+    let both = [
+        at(CH, 0.0, 2.0),
+        at(CB, 0.0, 2.0),
+        at(CH, 24.0, 5.0),
+        at(CB, 24.0, 7.0),
+        at(H1h30, 0.0, 2.0),
+        at(H1h30, 24.0, -30.0),
+    ];
+    let rep = evaluate_test(&both, &more);
+    assert_eq!(
+        (rep.im, rep.im_all, rep.ie),
+        (Some(5.0), Some(5.0), Some(4.0))
+    );
+    let changes = rep.isochronism.iter().map(|i| i.rate_change);
+    assert_eq!(changes.collect::<Vec<_>>(), [3.0, 5.0, -32.0]);
+}
+
+/// What a chosen set's report says it is over: each state's chart by the
+/// list, not only the last's; D's count only from two stops of a test; and
+/// a lane for a typed angle the test was of (Vernon 412 on #3737).
+#[test]
+fn a_chosen_sets_charts_and_count_are_of_its_list() {
+    use Position::{CH, H6, H9};
+    let at = |p: Position, wind_h: f64, rate: f64| {
+        let mut r = reading(p, wind_h, 2.0, 280.0, 0.1);
+        r.measurement.rate_s_per_day = Some(rate);
+        r
+    };
+    let both = [
+        at(H9, 0.0, 3.0),
+        at(H6, 0.0, 1.0),
+        at(H9, 24.0, 2.0),
+        at(H6, 24.0, -1.0),
+    ];
+    let rep = evaluate_test(&both, &[H9, H6]);
+    for lines in &rep.position_lines {
+        let names: Vec<&str> = (lines.rate.averages.iter()).map(|a| a.name).collect();
+        assert_eq!(names, ["Average"], "{}", lines.name);
+    }
+    let by_hand = evaluate(&both);
+    assert_eq!(by_hand.d_over(&by_hand.states[0]), "");
+    let one = evaluate_test(&both[..1], &[H9, H6]);
+    assert_eq!(one.d_over(&one.states[0]), "");
+
+    let typed = Position::parse("Wrist Out (tilt 30°, rotation 90°)").unwrap();
+    assert!(typed.is_typed());
+    let rep = evaluate_test(&[at(CH, 0.0, 2.0), at(typed, 0.0, 4.0)], &[CH, typed]);
+    assert_eq!(rep.states[0].x, Some(3.0));
+    let lanes = &rep.position_lines[0].rate.lanes;
+    let lane = lanes.iter().find(|l| l.name.contains("Wrist Out"));
+    assert_eq!(lane.and_then(|l| l.value), Some(4.0));
 }
 
 /// Im compares only the changes from the fullest to the least wound
