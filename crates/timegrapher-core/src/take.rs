@@ -51,6 +51,9 @@ pub enum ClockFrom {
     Log,
     /// Its USB lines set the rate; its clock log gives the breaks.
     LogRatedByUsb,
+    /// Its clock log can't measure the card, so a correction known for the
+    /// input sets the rate; the log gives the breaks (#3623).
+    LogRatedByCorrection,
     /// A correction known for the input (stored, or given), as one steady
     /// error over the take.
     Correction,
@@ -63,7 +66,8 @@ pub enum ClockFrom {
 /// [`clock`] picks it; `None` when the readings stay on the sound card's
 /// clock. USB lines set the rate whenever the take has them, as they time
 /// its card on this take; without them, a log comes before a known
-/// correction (#635).
+/// correction (#635), unless its fit can't correct
+/// ([`ClockFrom::LogRatedByCorrection`]).
 pub fn clock_from(
     log: bool,
     usb_ppm: Option<f64>,
@@ -85,8 +89,10 @@ pub fn clock_from(
 ///   `bytes_per_frame`) is fitted for rates ([`ClockFit::for_rates`]); where
 ///   the recording has USB lines (`usb_ppm`, fast positive), they set the
 ///   rate and the log keeps only its breaks ([`ClockFit::rate_from_usb`]).
-///   A log too short to fit over a take too short to fill one leaves it
-///   on the card's ([`crate::recorder::fit_unless_short`]).
+///   A log that can't correct leaves the rate to the correction and keeps
+///   its breaks ([`ClockFit::or_correction`]), and one too short to fit
+///   over a take too short to fill one leaves it all
+///   ([`crate::recorder::fit_unless_short`]).
 /// - A correction or the USB lines alone are one steady error over the
 ///   take ([`ClockFit::fixed`]); USB lines over a correction keep the
 ///   correction beside them, to say when the two disagree
@@ -108,7 +114,13 @@ pub fn clock(
             clock_from(log_text.is_some(), usb_ppm, correction_ppm),
             log_text,
         ) {
-            (Some(ClockFrom::Log), Some(text)) => fitted(text)?,
+            (Some(ClockFrom::Log), Some(text)) => {
+                let fit = fitted(text)?;
+                match correction_ppm {
+                    Some(ppm) => Some(or_correction(fit, ppm, duration_s)),
+                    None => fit,
+                }
+            }
             (Some(ClockFrom::LogRatedByUsb), Some(text)) => fitted(text)?.map(|mut fit| {
                 fit.rate_from_usb(usb_ppm.unwrap_or_default());
                 fit
@@ -123,6 +135,19 @@ pub fn clock(
             _ => None,
         },
     )
+}
+
+/// A clock log's `fit`, with the correction `ppm` known for the input for
+/// where it can't correct ([`ClockFit::or_correction`]); the correction
+/// alone where the log is too short to fit.
+fn or_correction(fit: Option<ClockFit>, ppm: f64, duration_s: f64) -> ClockFit {
+    match fit {
+        Some(mut fit) => {
+            fit.or_correction(ppm);
+            fit
+        }
+        None => ClockFit::fixed(ppm, duration_s),
+    }
 }
 
 /// The clock a live reading is put on (#1721): [`clock`] as opening the
@@ -160,11 +185,18 @@ pub fn clock_source_text(
             .unwrap_or_default()
     };
     match from {
-        ClockFrom::LogRatedByUsb => format!(
-            "{}; clock log {} for its breaks",
-            usb.unwrap_or_default(),
-            log()
-        ),
+        ClockFrom::LogRatedByUsb | ClockFrom::LogRatedByCorrection => {
+            let rated = if from == ClockFrom::LogRatedByUsb {
+                usb
+            } else {
+                correction
+            };
+            format!(
+                "{}; clock log {} for its breaks",
+                rated.unwrap_or_default(),
+                log()
+            )
+        }
         ClockFrom::Log => format!("from clock log {}", log()),
         ClockFrom::Correction => correction.unwrap_or_default().to_string(),
         ClockFrom::Usb => usb.unwrap_or_default().to_string(),
@@ -1232,8 +1264,14 @@ fn open_sound(
         Some(f) => Some(fs::read_to_string(f).map_err(|err| format!("{}: {err}", f.display()))?),
         None => None,
     };
+    let listed = match &json {
+        Some(json) => Listed::Session(json.as_ref().map(Option::as_ref).map_err(|w| *w)),
+        None => Listed::Files(&paths),
+    };
+    let mut found = breaks::Found::default();
+    let duration_s = log.duration_s;
     let ReadClock {
-        mut fit,
+        fit,
         from: clock_from,
         ppm: clock_ppm,
         source: clock_source,
@@ -1244,15 +1282,12 @@ fn open_sound(
         m,
         s.card_clock,
         (clock_text.as_deref(), clock_path.as_deref()),
-        log.duration_s,
+        duration_s,
         usb,
         correction,
+        |fit| found = breaks(&mut log, listed, fit),
     )?;
-    let listed = match &json {
-        Some(json) => Listed::Session(json.as_ref().map(Option::as_ref).map_err(|w| *w)),
-        None => Listed::Files(&paths),
-    };
-    let breaks::Found { breaks, unlisted } = breaks(&mut log, listed, fit.as_mut());
+    let breaks::Found { breaks, unlisted } = found;
     let opened = OpenedEntry {
         files,
         kept,
@@ -1404,8 +1439,9 @@ pub struct ReadClock {
 /// `bytes_per_frame`, `duration_s` long; with its steady error and where
 /// it came from in words, said once for every surface. USB lines that
 /// don't apply ([`UsbClock::applies`]) correct nothing and are given back
-/// as `usb_not_used`. A clock log makes a correction unneeded, so
-/// `correction` is asked only without one, and before `usb`.
+/// as `usb_not_used`. `correction` is asked only where it may be used:
+/// before `usb` with no clock log, and after it where no lines apply and
+/// the log can't correct.
 pub fn read_clock(
     (text, path): (Option<&str>, Option<&Path>),
     (rate, bytes_per_frame): (u32, u32),
@@ -1413,15 +1449,31 @@ pub fn read_clock(
     usb: impl FnOnce() -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
 ) -> Result<ReadClock, String> {
-    let correction_known = match text {
-        Some(_) => None,
-        None => correction()?,
+    let (log, format) = ((text, path), (rate, bytes_per_frame));
+    read_placed_clock(log, format, duration_s, usb, correction, |_| {})
+}
+
+/// [`read_clock`], with the take's breaks put on the clock by `place`:
+/// placing them can have a clock log fitted again, and whether it corrects
+/// is judged on that last fit (#3404), so a known correction is taken up
+/// after it.
+fn read_placed_clock(
+    (text, path): (Option<&str>, Option<&Path>),
+    (rate, bytes_per_frame): (u32, u32),
+    duration_s: f64,
+    usb: impl FnOnce() -> Result<Option<UsbClock>, String>,
+    correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
+    place: impl FnOnce(Option<&mut ClockFit>),
+) -> Result<ReadClock, String> {
+    let (mut correction_known, ask) = match text {
+        Some(_) => (None, Some(correction)),
+        None => (correction()?, None),
     };
     let usb_read = usb()?;
     let usb_known = usb_read.and_then(UsbClock::applied).map(|c| c.correction());
     let usb_ppm = usb_known.as_ref().map(|(p, _)| *p);
     let correction_ppm = correction_known.as_ref().map(|(p, _)| *p);
-    let fit = clock(
+    let mut fit = clock(
         text,
         rate,
         bytes_per_frame,
@@ -1433,11 +1485,25 @@ pub fn read_clock(
         Some(p) => format!("{}: {err}", p.display()),
         None => err,
     })?;
-    let from = clock_from(text.is_some(), usb_ppm, correction_ppm).filter(|_| fit.is_some());
+    let mut from = clock_from(text.is_some(), usb_ppm, correction_ppm).filter(|_| fit.is_some());
+    place(fit.as_mut());
+    let uncorrected = usb_ppm.is_none() && !fit.as_ref().is_some_and(ClockFit::corrects);
+    if let Some(ask) = ask.filter(|_| uncorrected) {
+        correction_known = ask()?;
+        if let Some((ppm, _)) = correction_known {
+            from = Some(match fit {
+                Some(_) => ClockFrom::LogRatedByCorrection,
+                None => ClockFrom::Correction,
+            });
+            fit = Some(or_correction(fit, ppm, duration_s));
+        }
+    }
     let ppm = from.and_then(|from| match from {
         ClockFrom::Log => None,
         ClockFrom::LogRatedByUsb | ClockFrom::Usb => usb_ppm,
-        ClockFrom::Correction => correction_ppm,
+        ClockFrom::LogRatedByCorrection | ClockFrom::Correction => {
+            correction_known.as_ref().map(|(p, _)| *p)
+        }
     });
     let source = from.map(|from| {
         clock_source_text(
@@ -1456,10 +1522,11 @@ pub fn read_clock(
     })
 }
 
-/// The clock of an entry ([`read_clock`]), from its clock `log` (its
-/// text and file), the USB clock and the card correction: as it was
+/// The clock of an entry ([`read_placed_clock`]), from its clock `log`
+/// (its text and file), the USB clock and the card correction: as it was
 /// recorded for a take `kept` as its analysis alone, or from its sound
-/// `files`. None of it when the rates stay on the card's own clock.
+/// `files`; with its breaks put on it by `place`. None of it when the
+/// rates stay on the card's own clock.
 #[expect(
     clippy::too_many_arguments,
     reason = "the parts of one entry open_entry has already read"
@@ -1473,9 +1540,13 @@ fn entry_clock(
     duration_s: f64,
     usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
+    place: impl FnOnce(Option<&mut ClockFit>),
 ) -> Result<ReadClock, String> {
     match kept {
-        _ if card_clock => Ok(ReadClock::default()),
+        _ if card_clock => {
+            place(None);
+            Ok(ReadClock::default())
+        }
         // Read as it was recorded: its sound is not here.
         Some(k) => {
             let usb_read = k.header.usb_clock.map(|u| UsbClock {
@@ -1484,7 +1555,7 @@ fn entry_clock(
                 spread_ppm: u.spread_ppm,
             });
             let h = &k.header;
-            read_clock(
+            read_placed_clock(
                 log,
                 (h.sample_rate, h.bytes_per_frame),
                 duration_s,
@@ -1493,17 +1564,19 @@ fn entry_clock(
                     Ok(m.card_ppm
                         .map(|p| (p, format!("card_ppm_fast {p} in {MANIFEST}"))))
                 },
+                place,
             )
         }
         None => {
             let info = crate::audio::info(&files[0])
                 .map_err(|err| format!("{}: {err}", files[0].display()))?;
-            read_clock(
+            read_placed_clock(
                 log,
                 (info.sample_rate, info.bytes_per_frame),
                 duration_s,
                 || usb(files),
                 || correction(&files[0]),
+                place,
             )
         }
     }
@@ -1517,9 +1590,10 @@ fn entry_clock(
 /// in the files, and `correction` the correction known for the input of
 /// the first file, each ppm fast: they only fetch, and the rule that
 /// picks between them and the clock log is this function's ([`clock`]).
-/// `correction` is asked only when the entry has no clock log. An error
-/// either gives is passed through as its text, which is the caller's. An
-/// entry with nothing to read in its recording is [`EntryError::NoReading`].
+/// `correction` is asked only when the entry has no clock log, or one that
+/// can't correct ([`read_clock`]). An error either gives is passed
+/// through as its text, which is the caller's. An entry with nothing to
+/// read in its recording is [`EntryError::NoReading`].
 pub fn measure_entry(
     base: &Path,
     m: &Manifest,

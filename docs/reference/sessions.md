@@ -54,7 +54,7 @@ bph = 28800
 lift = 55             # 32xx: probably 55° (maybe 58°), project value
 settle_s = 20          # skipped at the start of each recording
 # measure_s = 60       # measure only this long after settling
-card_ppm_fast = -19.3  # sound card's known error, ppm fast (here 19.3 slow), for takes without a clock log
+card_ppm_fast = -19.3  # sound card's known error, ppm fast (here 19.3 slow), used where no clock log or USB lines correct
 
 [[recording]]
 file = "dandong_DU.flac"        # a file, or a folder of segments
@@ -576,7 +576,8 @@ Each reading is:
   corrected for the sound card's clock: by the clock log the session file
   names, with the recording's USB lines setting its rate when it has them;
   without a log, by the USB lines, else by `card_ppm_fast` or a correction
-  stored for the input, as `series` and `long` correct it; where the USB
+  stored for the input, which is also used where the log is too short or
+  too uneven to correct by and there are no USB lines, as `series` and `long` correct it; where the USB
   lines and a known correction are more than 5 ppm apart, the caveat
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is

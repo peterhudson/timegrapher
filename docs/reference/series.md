@@ -575,8 +575,8 @@ names both, and `withheld` gives what the log measured with `reason`
 `usb_lines`. Without USB lines, a `--clock` log that can't measure the
 clock well enough to correct by (under 10 entries, or a standard error
 over 20 ppm, as a log of a minute or two gives) still places its breaks
-but corrects nothing: `ppm` and `rate_error_s_per_day` are 0 and
-`withheld` gives what it measured, `ppm`, `ppm_sd`, `points`, `span_s`
+but corrects nothing: the stored correction is used, with `from` naming
+both, or, with none, `ppm` and `rate_error_s_per_day` are 0; `withheld` gives what it measured, `ppm`, `ppm_sd`, `points`, `span_s`
 and `reason` (`few_entries` or `unsure`). The same rules hold in `long`,
 `session` and the power reserve reader.
 Positive ppm means the card runs fast and uncorrected rates read slow;

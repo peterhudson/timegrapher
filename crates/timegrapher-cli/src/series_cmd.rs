@@ -931,15 +931,9 @@ mod tests {
     fn series_clock_from_a_short_log_says_why_it_corrects_nothing() {
         let text = "audio_s,unix_s\n0,1000\n300,1300.00375\n600,1600.0075\n";
         let log = Log::new(text);
-        let applied = resolve_clock(
-            Some(&log.0),
-            &info(),
-            600.0,
-            || Ok(None),
-            || panic!("fallback"),
-        )
-        .unwrap()
-        .unwrap();
+        let applied = resolve_clock(Some(&log.0), &info(), 600.0, || Ok(None), || Ok(None))
+            .unwrap()
+            .unwrap();
         assert!(!applied.fit.corrects());
         let clock = &report_document(&report(), Some(&applied)).unwrap()["clock"];
         assert_eq!(clock["ppm"], 0.0);

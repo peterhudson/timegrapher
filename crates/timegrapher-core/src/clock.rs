@@ -63,9 +63,10 @@ pub struct ClockFit {
     pub breaks: Vec<Break>,
     /// Set when the log measures the clock too loosely to correct rates
     /// by ([`ClockFit::for_rates`]): what it measured, and why that was
-    /// not applied. `ppm` and `rate_error_s_per_day` are then 0, so rates
-    /// stay as heard on the sound card's clock, and the mapping keeps only
-    /// the log's breaks.
+    /// not applied. The mapping then keeps only the log's breaks, and
+    /// `ppm` and `rate_error_s_per_day` are the known correction's
+    /// ([`ClockFit::or_correction`]), else 0, so rates stay as heard on
+    /// the sound card's clock.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld: Option<Withheld>,
     /// For a take with no clock log whose USB lines set the rate over a
@@ -73,6 +74,10 @@ pub struct ClockFit {
     /// that correction, ppm fast, left out of the rates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub correction_set_aside_ppm: Option<f64>,
+    /// The correction known for the take's input, ppm fast, which rates
+    /// are on where the log is withheld ([`ClockFit::or_correction`]).
+    #[serde(skip)]
+    correction_ppm: Option<f64>,
     /// For each of `breaks`, the audio seconds of the log's last entry
     /// before its step: a listed break must fall at or after it to be that
     /// break.
@@ -511,8 +516,9 @@ impl ClockFit {
     /// [`ClockFit::new`] for correcting rates: the clock error is applied
     /// only when the log measures it from at least [`MIN_POINTS`] entries
     /// with a standard error of at most [`MAX_SD_PPM`].
-    /// Otherwise the fit keeps the log's breaks but corrects nothing, and
-    /// says why in [`ClockFit::withheld`]. A few entries over a minute
+    /// Otherwise the fit keeps the log's breaks but corrects nothing, unless
+    /// a correction is known ([`ClockFit::or_correction`]), and says why in
+    /// [`ClockFit::withheld`]. A few entries over a minute
     /// carry jitter of tens of ms each, so they can put the error at
     /// 63 ± 276 ppm: applied, that moves a rate by 5.5 s/d on noise.
     /// Left out, the rate keeps the crystal's own error, typically
@@ -525,9 +531,22 @@ impl ClockFit {
     }
 
     /// Whether the fit corrects rates: from a log measured well enough,
-    /// the recording's USB lines, or a correction given.
+    /// the recording's USB lines, or a correction known.
     pub fn corrects(&self) -> bool {
-        self.withheld.is_none_or(|w| w.reason == "usb_lines")
+        self.correction_ppm.is_some() || self.withheld.is_none_or(|w| w.reason == "usb_lines")
+    }
+
+    /// Where the log is withheld, correct rates by the correction known for
+    /// the take's input (`ppm`, fast positive), keeping the log only for its
+    /// breaks: a log that can't measure the card says nothing against it
+    /// (#3623). [`ClockFit::withheld`] still says what the log measured and
+    /// why it isn't applied. A log that corrects keeps its own rate; the
+    /// correction is kept for a fit [`ClockFit::place_breaks`] makes again.
+    pub fn or_correction(&mut self, ppm: f64) {
+        self.correction_ppm = Some(ppm);
+        if let Some(w) = self.withheld.filter(|w| w.reason != "usb_lines") {
+            self.withhold(w.reason);
+        }
     }
 
     /// Correct rates by the card's error read from the recording's USB
@@ -607,10 +626,11 @@ impl ClockFit {
         }
     }
 
-    /// Keep the breaks, and map audio time onto true time one for one
-    /// between them, through the middle of the fitted line.
+    /// Keep the breaks, and map audio time onto true time by the known
+    /// correction, else one for one, between them, through the middle of
+    /// the fitted line.
     fn withhold(&mut self, reason: &'static str) {
-        self.hold(reason, 0.0);
+        self.hold(reason, self.correction_ppm.unwrap_or(0.0));
     }
 
     /// Keep the breaks, and map audio time onto true time at a card
@@ -720,6 +740,7 @@ impl ClockFit {
             breaks: Vec::new(),
             withheld: None,
             correction_set_aside_ppm: None,
+            correction_ppm: None,
             entry_before,
             entries: pairs.to_vec(),
             judged: false,
@@ -790,6 +811,7 @@ impl ClockFit {
             breaks: Vec::new(),
             withheld: None,
             correction_set_aside_ppm: None,
+            correction_ppm: None,
             entry_before: Vec::new(),
             entries: Vec::new(),
             judged: false,
@@ -855,7 +877,8 @@ impl ClockFit {
     /// lost sound, #2605), the step is known: it is taken out with that
     /// gap, not fitted, and stays at its listed second (#2613). A fit made
     /// again from one of [`ClockFit::for_rates`] is judged by its rule
-    /// again, whichever way the first went (#3404).
+    /// again, whichever way the first went (#3404), and a known correction
+    /// is applied or not by that answer (#3623).
     pub fn place_breaks(&mut self, listed: &[Break]) {
         let (mut known, missed): (Vec<Break>, Vec<Break>) = listed
             .iter()
@@ -884,8 +907,10 @@ impl ClockFit {
             if let Ok(f) = Self::fit_at(&self.entries, &at, &known) {
                 let usb = self.withheld.filter(|w| w.reason == "usb_lines");
                 let (judged, ppm) = (self.judged, self.ppm);
+                let correction_ppm = self.correction_ppm;
                 *self = f;
                 self.judged = judged;
+                self.correction_ppm = correction_ppm;
                 if usb.is_some() {
                     self.rate_from_usb(ppm);
                 } else if judged {
@@ -1724,6 +1749,70 @@ unix_s,frames
             }]);
             assert!(fit.withheld.is_none(), "gap {gap_s}: {fit:?}");
             assert!((fit.ppm + 20.0).abs() < 5.0, "gap {gap_s}: {fit:?}");
+        }
+    }
+
+    /// A known correction takes the rate from a log that can't correct, and
+    /// from no other: judged on the last fit, whichever way a break listed
+    /// sent it, with the log's own pause kept as it was (#3623).
+    #[test]
+    fn a_known_correction_rates_a_withheld_log() {
+        let known = -20.0;
+        let cut = |gap_s| {
+            [Break {
+                audio_s: 95.0,
+                gap_s,
+            }]
+        };
+        // Withheld from the first: ten seconds apart, 27 ms of jitter, and
+        // a pause of 30 s.
+        let short = noisy_log(12, 10.0, 0.0, 0.027, 5, 30.0, 7);
+        let mut fit = ClockFit::for_rates(&short).unwrap();
+        let alone = fit.clone();
+        assert!(!alone.corrects());
+        fit.or_correction(known);
+        assert!(fit.corrects());
+        assert_eq!((fit.ppm, fit.ppm_sd), (known, 0.0));
+        assert_eq!(fit.withheld, alone.withheld);
+        assert_eq!(fit.breaks, alone.breaks);
+        assert_eq!(fit.sources_disagree(), None);
+        let run = |f: &ClockFit| f.map(40.0) - f.map(10.0);
+        assert!((run(&fit) - 30.0 * card_scale(known)).abs() < 1e-9);
+        assert!((run(&alone) - 30.0).abs() < 1e-9);
+
+        // Passing at first, and withheld once the listed break is in.
+        let pairs = noisy_log(20, 10.0, 0.0, 0.004, 0, 0.0, 3);
+        let mut fit = ClockFit::for_rates(&pairs).unwrap();
+        let ppm = fit.ppm;
+        fit.or_correction(known);
+        assert_eq!((fit.ppm, fit.withheld), (ppm, None), "a good log wins");
+        fit.place_breaks(&cut(0.0));
+        assert_eq!(fit.withheld.unwrap().reason, UNSURE);
+        assert!(fit.corrects());
+        assert_eq!(fit.ppm, known);
+
+        // Withheld at first, and passing once it is in: the log's own.
+        let stepped = noisy_log(20, 10.0, 15.0, 0.0001, 9, 0.2, 3);
+        let mut fit = ClockFit::for_rates(&stepped).unwrap();
+        fit.or_correction(known);
+        assert_eq!(fit.ppm, known);
+        fit.place_breaks(&cut(0.2));
+        assert!(fit.withheld.is_none(), "{fit:?}");
+        assert!((fit.ppm - 15.0).abs() < 5.0, "{fit:?}");
+
+        // The USB lines keep the rate, whichever is told first.
+        for lines_first in [true, false] {
+            let mut fit = ClockFit::for_rates(&short).unwrap();
+            if lines_first {
+                fit.rate_from_usb(12.0);
+                fit.or_correction(known);
+            } else {
+                fit.or_correction(known);
+                fit.rate_from_usb(12.0);
+            }
+            fit.place_breaks(&cut(0.0));
+            assert_eq!(fit.ppm, 12.0);
+            assert_eq!(fit.withheld.unwrap().reason, "usb_lines");
         }
     }
 

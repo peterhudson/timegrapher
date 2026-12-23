@@ -344,7 +344,10 @@ whole report (see [long-runs.md](long-runs.md)).
 
 A clock log (`--clock`, or a recording's `clock` in its session file)
 under 10 entries or measured to a standard error over 20 ppm corrects
-nothing; the fit's `withheld` gives `ppm`, `ppm_sd`, `points`, `span_s`
+nothing. It then only places its breaks, and the rates go on the
+correction given or stored for the input, as with no log (`clock_ppm`
+gives it and `clock_source` names both), or stay on the card's clock when
+there is none; the fit's `withheld` gives `ppm`, `ppm_sd`, `points`, `span_s`
 and `reason` (`few_entries` or `unsure`). When the recording has USB
 lines they set the rate even with a clock log, which then only places its
 breaks; `withheld.reason` is then `usb_lines`. `measure --save` and
