@@ -680,7 +680,9 @@ enum Command {
         #[arg(long)]
         calibre: Option<String>,
         /// Seconds skipped at the start of each recording while the watch
-        /// settles (overrides the session file; default 20).
+        /// settles (overrides the session file; default 20). It changes
+        /// nothing where the stand turned the watch through positions: the
+        /// run's visits say where each began to be measured.
         #[arg(long, value_parser = parse_non_negative)]
         settle: Option<f64>,
         /// Skip the beat-shape measurement.

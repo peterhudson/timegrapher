@@ -168,6 +168,7 @@ pub fn sourced_indices_over(
     let beat_errors: Vec<_> = selected.values.iter().map(|(_, value)| *value).collect();
     let mut ix = StateIndices {
         wind_h,
+        run: None,
         x: group_mean(&positions, Rate, None),
         xh,
         xv,
@@ -364,6 +365,11 @@ fn group_values(
 }
 
 impl StateIndices {
+    /// The state in words ([`crate::reading_text::state_words`]).
+    pub fn words(&self) -> String {
+        crate::reading_text::state_words(self.wind_h, self.run.as_deref())
+    }
+
     /// The ± of the largest beat error ([`Self::beat_error_max`]): the ±
     /// of its named position's figure, the mean of that position's
     /// readings ([`mean_se`]); for a position read once, the ± its row
