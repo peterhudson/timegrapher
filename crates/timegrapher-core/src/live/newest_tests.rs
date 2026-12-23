@@ -143,12 +143,82 @@ fn a_reading_kept_while_what_it_rests_on_stays_is_never_stale() {
         assert!(again > 0 && stood > 10 * again, "{stood} and {again} again");
         assert!(l.template_switch_s().is_some(), "built again");
         assert_eq!(l.jumps().len(), jumps);
-        // Numbered one further, as the sides swap: the ends and the count
-        // of the beats stay.
-        let was = l.rests_on(130.0, 10.0);
-        l.beats.iter_mut().for_each(|b| b.index += 1);
-        assert_ne!(l.rests_on(130.0, 10.0), was);
     }
+}
+
+/// Each thing a reading at 25 s over 10 s rests on, changed alone, changes
+/// the number, and a change past the reading's end does not.
+#[test]
+fn each_thing_a_reading_rests_on_changes_its_number() {
+    fn beat_at(l: &mut LiveAnalyzer, t: f64) -> &mut Beat {
+        let i = l.beats.partition_point(|b| b.time < t);
+        &mut l.beats[i]
+    }
+    /// Where the stretch begins: the look back's.
+    fn from() -> f64 {
+        crate::session::scatter_look_back(15.0, 25.0, 0.0)
+    }
+    type Change = (&'static str, fn(&mut LiveAnalyzer));
+    let changes: [Change; 14] = [
+        ("beat's number", |l| beat_at(l, 20.0).index += 1),
+        ("beat's time", |l| beat_at(l, 20.0).time += 1e-6),
+        ("beat's quality", |l| beat_at(l, 20.0).quality *= 0.5),
+        ("beat before", |l| {
+            let i = l.beats.partition_point(|b| b.time < from()) - 1;
+            l.beats[i].time -= 1e-6;
+        }),
+        ("candidate", |l| {
+            let b = *beat_at(l, 20.0);
+            l.candidates.push_back(b);
+        }),
+        ("break", |l| l.breaks.push(20.0)),
+        ("mask", |l| l.masked.push((18.0, 20.0))),
+        ("mask over the start", |l| l.masked.push((0.0, 20.0))),
+        ("beats' sound kept", |l| l.sample.swap_sides_from(20.0)),
+        ("amplitude window", |l| {
+            let i = l.amp.partition_point(|w| w.start_s < 20.0);
+            l.amp[i].even_deg = None;
+        }),
+        ("beat rate", |l| l.bph = Some(21_600)),
+        ("lock off every standard rate", |l| {
+            l.locks.truncate(0);
+            l.log_off_standard = true;
+        }),
+        ("sides", |l| {
+            // Two jumps, the second found before the first: the stretch
+            // between them is never told apart.
+            l.sides.jump(39.0);
+            l.sides.jump(20.0);
+        }),
+        ("beats taken late", |l| l.taken_late.push((20.0, 30.0))),
+    ];
+    let number = |l: &LiveAnalyzer| l.rests_on(25.0, 10.0).expect("settled");
+    let l = heard();
+    let was = number(&l);
+    for (name, change) in changes {
+        let mut l = l.clone();
+        change(&mut l);
+        assert_ne!(number(&l), was, "{name}");
+    }
+    let mut later = l.clone();
+    beat_at(&mut later, 26.0).time += 1e-6;
+    later.breaks.push(26.0);
+    later.masked.push((26.0, 28.0));
+    assert_eq!(number(&later), was, "past the reading");
+}
+
+/// A reading rests on nothing that stays while the figures are a read as a
+/// file's.
+#[test]
+fn a_read_as_a_files_reading_is_not_kept() {
+    let sound = watch(20.0);
+    let mut own = LiveAnalyzer::new(FS, LiveConfig::default());
+    let mut as_file = own.clone().with_figures_as_file();
+    own.push(&sound);
+    as_file.push_without_waiting(&sound);
+    assert!(as_file.read_as_a_file());
+    assert!(own.rests_on(12.0, 10.0).is_some());
+    assert_eq!(as_file.rests_on(12.0, 10.0), None);
 }
 
 type Kept = std::collections::BTreeMap<u64, (Option<u64>, TrendReading)>;

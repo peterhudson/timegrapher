@@ -93,11 +93,10 @@ impl LiveAnalyzer {
     /// is judged from, every beat and the one before, every candidate, the
     /// breaks, the sides told apart, the lock, the beats whose sound is
     /// kept, and the amplitude windows, which a later one may have judged
-    /// again; the masks, cut to the stretch; and the template built again.
-    /// None within [`SETTLES_S`] of the newest sound, and while the figures
-    /// are a read as a file's, which each read moves. A setting and the
-    /// clock are not in it, nor is any "±", which borrows its noise from
-    /// the hour around.
+    /// again; and the masks, cut to the stretch. None within [`SETTLES_S`]
+    /// of the newest sound, and while the figures are a read as a file's,
+    /// which each read moves. A setting and the clock are not in it, nor
+    /// is any "±", which borrows its noise from the hour around.
     pub fn rests_on(&self, end_s: f64, average_s: f64) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         if self.read_as_a_file() || self.duration_s() - end_s < SETTLES_S {
@@ -132,7 +131,6 @@ impl LiveAnalyzer {
         }
         let lock = (self.numbered_bph(), self.lock_off_standard(end_s));
         (lock, self.sides_known_at(end_s), self.taken_after(end_s)).hash(&mut on);
-        self.template_switch_s().map(f64::to_bits).hash(&mut on);
         Some(on.finish())
     }
 
