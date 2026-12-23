@@ -1050,7 +1050,8 @@ impl TimegrapherApp {
         let Some(path) = self.bench.keeping.crash.clone() else {
             return;
         };
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut private = timegrapher_core::redact::Redactor::from_env();
+        let text = applog::crash_text(&path, &mut private);
         let (mut report, mut show, mut dismiss) = (false, false, false);
         notice(
             ui,
@@ -1072,8 +1073,9 @@ impl TimegrapherApp {
                 report = ui
                     .add(theme::primary(ui, "Make a Report…"))
                     .on_hover_text(
-                        "Copy the crash record and open a new bug report on GitHub in \
-                     your browser, to paste it into. Nothing is sent until you submit it.",
+                        "Copy the crash record, without your user and computer names, and open a \
+                         new bug report on GitHub to paste it into. Bug reports are public: read \
+                         it before you submit it.",
                     )
                     .clicked();
             },

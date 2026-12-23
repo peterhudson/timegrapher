@@ -2561,8 +2561,10 @@ before it. If the app panics it also writes `crash-<time>.txt` there with
 the message, where it happened and the last 200 log lines, and the next
 start shows **Closed Unexpectedly…** in the status bar, which opens
 **The timegrapher closed unexpectedly last time. Make a report?** with **Make a Report…** (copies the record and opens a new GitHub
-issue to paste it into), **Show the Record** and **Dismiss**. Nothing is
-sent anywhere by the app itself.
+issue to paste it into), **Show the Record** and **Dismiss**. The record
+shown and copied has the home folder, user name and computer's name taken
+out, as a report's logs do (#3411); the file keeps them. Nothing is sent
+anywhere by the app itself.
 
 **If the window can't open.** The window draws with OpenGL 2.0 or newer.
 Where the graphics can't (a virtual machine or remote desktop without 3D
