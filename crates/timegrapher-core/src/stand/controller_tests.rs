@@ -844,3 +844,151 @@ fn the_speed_is_written_before_the_goal_and_sent_again_when_its_reply_is_lost() 
     assert_eq!(speed_writes, 2);
     assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
 }
+
+/// Where a servo reads, and whether it says it moves, `s` seconds after
+/// it was sent to its goal.
+type Way = fn(s: f64) -> (u16, bool);
+
+/// A stream to a stand whose servo on `id` takes its time to a goal, on
+/// its `way` there, where the simulated one is there at once. Torque off,
+/// it stays where it is.
+pub(in crate::stand) struct OnItsWay {
+    pub(in crate::stand) inner: SharedSim,
+    pub(in crate::stand) id: u8,
+    pub(in crate::stand) way: Way,
+    pub(in crate::stand) sent: Option<Instant>,
+}
+
+impl ByteStream for OnItsWay {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let ours = bytes[2] == self.id;
+        let write = (ours && bytes[4] == 0x03).then(|| (bytes[5], &bytes[6..bytes.len() - 1]));
+        let was = self.inner.bus().position(self.id).unwrap();
+        if let (true, Some(sent)) = (ours, self.sent) {
+            let (at, moving) = (self.way)(sent.elapsed().as_secs_f64());
+            let mut b = self.inner.bus();
+            b.set_registers(self.id, register::PRESENT_POSITION, &at.to_le_bytes());
+            b.set_registers(self.id, register::MOVING, &[u8::from(moving)]);
+        }
+        match write {
+            Some((register::GOAL_POSITION, to)) if to != was.to_le_bytes() => {
+                self.sent = Some(Instant::now());
+            }
+            Some((register::TORQUE_ENABLE, [0])) => self.sent = None,
+            _ => {}
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+/// The rotation, reading 1000, sent to `goal` on its `way`: how the move
+/// ended, and how long it took, s.
+fn sent_on(goal: u16, way: Way) -> (Result<u16>, f64) {
+    let bus = sim(1000);
+    let mut c = Controller::new(Box::new(OnItsWay {
+        inner: bus.clone(),
+        id: ROTATION,
+        way,
+        sent: None,
+    }));
+    let began = Instant::now();
+    let end = c.run_arriving(ROTATION, &to(goal), Pace::Turn);
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    (end, began.elapsed().as_secs_f64())
+}
+
+/// `degrees` on from 1000 counts, up.
+fn on(degrees: f64) -> u16 {
+    1000 + geometry::counts_of(degrees).round() as u16
+}
+
+/// Norm 262's ruling on #3142, tests 1 to 3: a servo that gains less than
+/// 1° toward its goal in 1 s has stalled, though it says it moves: the
+/// move fails and its torque goes off then, not at 30 s.
+#[test]
+fn a_move_that_stalls_ends_within_a_second_and_a_half() {
+    let ways: [(&str, Way, u16); 4] = [
+        ("never starts", |_| (1000, true), 1000),
+        ("blocked", |s| (on((30.0 * s).min(10.0)), true), on(10.0)),
+        (
+            "pushed back",
+            |s| (on((30.0 * s).min(10.0) - (5.0 * s).min(8.0)), true),
+            0,
+        ),
+        (
+            "back and forth",
+            |s| (1000 + 10 * ((s * 25.0) as u16 % 2), true),
+            0,
+        ),
+    ];
+    for (what, way, at_count) in ways {
+        let (end, took) = sent_on(2000, way);
+        let Err(ControlError::Missed { at, goal, limp, .. }) = end else {
+            panic!("{what}: {end:?}");
+        };
+        assert_eq!((goal, limp), (2000, false), "{what}");
+        assert!(at_count == 0 || at == at_count, "{what}: {at}");
+        assert!((1.0..1.5 + 10.0 / 30.0).contains(&took), "{what}: {took} s");
+    }
+}
+
+/// The same ruling, tests 4 to 7: a move that is only slow, late to
+/// start, stopped just short, or read late has arrived. So has one of
+/// over half a turn, whose short way round grows at first.
+#[test]
+fn a_slow_or_late_move_arrives() {
+    let ways: [(&str, Way, u16, u16); 6] = [
+        (
+            "3° a second",
+            |s| (on((3.0 * s).min(20.0)), s < 20.0 / 3.0),
+            on(20.0),
+            on(20.0),
+        ),
+        (
+            "a start of 600 ms",
+            |s| (on((30.0 * (s - 0.6)).clamp(0.0, 20.0)), s < 1.3),
+            on(20.0),
+            on(20.0),
+        ),
+        (
+            "6 counts short, still said to move",
+            |s| (on((30.0 * s).min(20.0)).min(on(20.0) - 6), true),
+            on(20.0),
+            on(20.0) - 6,
+        ),
+        (
+            "over half a turn",
+            |s| (on((100.0 * s).min(250.0)), s < 2.5),
+            on(250.0),
+            on(250.0),
+        ),
+        (
+            "said to move once there",
+            |s| (on((100.0 * s).min(20.0)), true),
+            on(20.0),
+            on(20.0),
+        ),
+        (
+            "a reading over a second late",
+            |s| {
+                if (0.1..0.2).contains(&s) {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    return (on(20.0), true);
+                }
+                (on((30.0 * s).min(20.0)), s < 1.0)
+            },
+            on(20.0),
+            on(20.0),
+        ),
+    ];
+    for (what, way, goal, at) in ways {
+        let (end, took) = sent_on(goal, way);
+        assert_eq!(end.ok(), Some(at), "{what} after {took} s");
+    }
+}

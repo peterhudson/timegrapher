@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use crate::stand::controller::tests::OnItsWay;
 use crate::stand::feetech::sim::{Fault, SimBus, SimServo};
 use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
@@ -1558,4 +1559,32 @@ fn a_run_never_carries_on_past_an_unread_servo_or_a_limit() {
         w.bus.bus().queue_fault(Fault::Drop);
     }
     assert!(!t.carries_on() && !t.confirmed());
+}
+
+/// Norm 262's ruling on #3142, test 8: a turn that stalls, its servo still
+/// saying it moves, is a turn that missed. Its words say where it stopped,
+/// the torque goes off on both servos and the stand's position is not
+/// known; a run carries on after one, and stops at the second in a row.
+#[test]
+fn a_run_carries_on_after_one_stalled_turn() {
+    let (mut t, w, _) = opened(9055);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    assert_eq!(w.bus.bus().position(TILT), Some(MID_POSITION), "level");
+    let stuck = OnItsWay {
+        inner: w.bus.clone(),
+        id: TILT,
+        way: |_| (MID_POSITION, true),
+        sent: None,
+    };
+    t.bench = Bench::bare(Controller::new(Box::new(stuck)));
+    for carries_on in [true, false] {
+        let e = t.turn(Position::CH).unwrap_err();
+        assert!(e.contains("the stand's tilt servo stopped at 0°"), "{e}");
+        for id in [TILT, ROTATION] {
+            assert_eq!(w.bus.bus().torque_on(id), Some(false));
+        }
+        assert!(t.at.is_none() && !t.confirmed());
+        assert_eq!(t.carries_on(), carries_on);
+    }
 }

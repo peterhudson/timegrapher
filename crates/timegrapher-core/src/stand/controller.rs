@@ -32,6 +32,25 @@ pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
 /// 11.8 s (#3199).
 pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A moving servo gets on by at least this toward its goal, degrees, in
+/// each [`STALL_AFTER`], or it has stalled (Norm 262 on #3142): a
+/// thirtieth of a turn's pace ([`TURN_DEG_PER_S`]), and well over the 0
+/// counts a servo at rest wavers.
+const PROGRESS_DEG: f64 = 1.0;
+
+/// How long a move may gain less than [`PROGRESS_DEG`] before its torque
+/// goes off (Norm 262 on #3142): against whatever stopped it, a servo
+/// pushes with all it has. [`MOVE_TIMEOUT`] still ends one that creeps.
+const STALL_AFTER: Duration = Duration::from_secs(1);
+
+/// The longest a good move may take to be seen moving: its slowest start
+/// on the bench (#3099), two lost replies and two checks.
+const SLOWEST_START: Duration = Duration::from_millis(600);
+const _: () = assert!(
+    SLOWEST_START.as_millis() + 2 * port::REPLY_TIMEOUT.as_millis() + 2 * ARRIVAL_POLL.as_millis()
+        <= STALL_AFTER.as_millis()
+);
+
 /// The most a turn between positions turns a servo in a second, degrees
 /// (#3061): a twelfth of a turn, so a half turn with a watch in the clamp
 /// takes about 6 s. Not a setting: #3030 has none.
@@ -125,7 +144,8 @@ pub(crate) enum ControlError {
     /// servo's torque is off where it stood.
     Stopped { id: u8 },
     /// The servo stopped away from its goal ([`Controller::run_arriving`],
-    /// Norm 200 on #3182): `at` is the count it reads, `goal` the count it
+    /// Norm 200 on #3182), or stalled on its way there, in any move
+    /// ([`STALL_AFTER`]): `at` is the count it reads, `goal` the count it
     /// was sent to; `limp` when it was found once its torque was off and
     /// it had settled ([`REST_DEG`]), else under torque ([`ARRIVE_DEG`]).
     /// Its torque is off where it stands.
@@ -423,15 +443,21 @@ impl Controller {
         self.again(|b| b.set_goal_position(id, present))?;
         self.again(|b| b.set_torque(id, Torque::On))?;
         self.again(|b| b.set_goal_position(id, goal))?;
-        self.arrive(id)
+        self.arrive(id, goal)
     }
 
-    /// Poll the servo on `id` until it stops, the move is stopped or
-    /// [`MOVE_TIMEOUT`] passes. Gives the count it stopped on: stopped is not
-    /// arrived, which [`Controller::run_arriving`] checks.
-    fn arrive(&mut self, id: u8) -> Result<u16> {
+    /// Poll the servo on `id`, sent to `goal`, until it stops, the move is
+    /// stopped, it stalls or [`MOVE_TIMEOUT`] passes. Gives the count it
+    /// stopped on: stopped is not arrived, which
+    /// [`Controller::run_arriving`] checks. One that gets no nearer within
+    /// [`ARRIVE_DEG`] of its goal has stopped; further off, it has stalled
+    /// ([`ControlError::Missed`]).
+    fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
         let started = Instant::now();
         let mut last = None;
+        // How far off it was as it last got on, and when. In plain counts:
+        // a move never crosses the seam, so its way may be over half a turn.
+        let mut got_on: Option<(f64, Instant)> = None;
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
@@ -443,6 +469,25 @@ impl Controller {
             last = Some(now);
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
+            }
+            // The reading before the clock: after a pause of the computer's,
+            // a servo found further on hasn't stalled.
+            let left = geometry::deg_of(f64::from(now.abs_diff(goal)));
+            match got_on {
+                Some((was, since)) if was - left < PROGRESS_DEG => {
+                    if since.elapsed() >= STALL_AFTER {
+                        if left <= ARRIVE_DEG {
+                            return Ok(now);
+                        }
+                        return Err(ControlError::Missed {
+                            id,
+                            at: now,
+                            goal,
+                            limp: false,
+                        });
+                    }
+                }
+                _ => got_on = Some((left, Instant::now())),
             }
             if started.elapsed() > MOVE_TIMEOUT {
                 return Err(ControlError::NotArrived { id });
@@ -623,4 +668,4 @@ impl Drop for Controller {
 
 #[cfg(test)]
 #[path = "controller_tests.rs"]
-mod tests;
+pub(super) mod tests;
