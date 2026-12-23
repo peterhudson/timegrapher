@@ -1029,3 +1029,101 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     );
     assert!(!has(&texts, crate::take_note::RECORDING), "{texts:?}");
 }
+
+/// A Positions Test's hover counts the positions its mean is over, as its
+/// table does: one measured but with no reading is in no mean (#2922).
+#[test]
+fn a_positions_tests_hover_counts_the_positions_with_a_reading() {
+    use crate::guided::{FullWind, KeptRow, RESULTS_FILE, RESULTS_FORMAT};
+    let (dir, take) = poise_take("positions-read");
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE));
+    // The hover's figures line for positions measured, each with a rate
+    // and with an amplitude or not; the row's means.
+    let hover = |i: usize, read: &[(bool, bool)]| {
+        // A folder each, as the results are read again only when changed.
+        let dir = dir.join(i.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let full = FullWind {
+            format: RESULTS_FORMAT.into(),
+            began_utc: String::new(),
+            began_unix: 0.0,
+            watch: String::new(),
+            calibre: String::new(),
+            bph: None,
+            lift_angle_deg: None,
+            settle_s: None,
+            measure_s: None,
+            positions: (["DU", "DD", "CU", "CR", "CD", "CL"].iter().zip(read))
+                .enumerate()
+                .map(|(k, (p, &(rate, amp)))| KeptRow {
+                    position: p.to_string(),
+                    rate_s_per_day: rate.then_some(k as f64),
+                    amplitude_deg: amp.then_some(270.0),
+                    beat_error_ms: None,
+                    beat_error_source: None,
+                    ses: timegrapher_core::session::FigureSes::NONE,
+                    stand_note: None,
+                })
+                .collect(),
+            wind_h: None,
+            against: None,
+            listened: false,
+            stops: Vec::new(),
+        };
+        std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
+        let (count, means) = positions_means(&dir).unwrap();
+        assert_eq!(count, read.len(), "the positions measured");
+        let readings = TakeReadings::default();
+        let cx = TakesContext {
+            others: &[],
+            writable: true,
+            keeping: None,
+            unsorted: false,
+            picked: None,
+            on_show: None,
+            held: None,
+            writing: None,
+            readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
+        };
+        let text = take_hover(&take, &cx, &dir, Some(count), None);
+        let lines: Vec<&str> = (text.lines())
+            .filter(|l| l.starts_with("Rate") || l.starts_with("Amplitude"))
+            .collect();
+        (lines.join("\n"), means[0])
+    };
+    let (yes, no) = ((true, true), (false, false));
+    let six = "Rate and Amplitude: Mean of the six positions.";
+    assert_eq!(hover(0, &[yes; 6]), (six.into(), Some(2.5)));
+    // Dial Down gave no reading: the mean is of 0, 2, 3, 4 and 5.
+    let (text, rate) = hover(1, &[yes, no, yes, yes, yes, yes]);
+    assert_eq!(
+        text,
+        "Rate and Amplitude: Mean of 5 of the 6 positions measured."
+    );
+    assert_eq!(rate, Some(2.8));
+    let rates = |i, read: &[(bool, bool)]| hover(i, read).0;
+    assert_eq!(
+        rates(2, &[yes, (false, true), yes]),
+        "Rate: Mean of 2 of the 3 positions measured.\nAmplitude: Mean of the 3 positions \
+         measured."
+    );
+    assert_eq!(
+        rates(3, &[yes, no, (true, false)]),
+        "Rate: Mean of 2 of the 3 positions measured.\nAmplitude: from 1 of the 3 positions \
+         measured."
+    );
+    assert_eq!(
+        rates(4, &[no, no]),
+        "Rate: none of the 2 positions measured gives one.\nAmplitude: none of the 2 positions \
+         measured gives one."
+    );
+    assert_eq!(
+        rates(5, &[(true, false)]),
+        "Rate: the one position measured.\nAmplitude: the one position measured doesn't give \
+         one."
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

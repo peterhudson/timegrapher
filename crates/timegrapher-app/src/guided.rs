@@ -3160,7 +3160,7 @@ fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Po
 
 /// A saved test's figures, as core reads them, each with the ±s it was
 /// saved with (none in a save from before #2995).
-fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
+pub(crate) fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
     full.positions
         .iter()
         .filter_map(|k| {
