@@ -344,8 +344,7 @@ fn near_the_floor(of: &'static [u64]) {
 /// Norm 72's acceptance 2, on Auto: at 8, 7 and 6 dB live locks on
 /// nowhere and gives no rate, as before. At a set rate the reading opened
 /// hears 8 dB on some noise, so a set rate there is held to the floor
-/// instead (Norm 88 on #2696), and so is Auto at 8 dB opened, which guesses
-/// the watch's rate there (Norm 262 on #3538).
+/// instead (Norm 88 on #2696).
 #[test]
 fn a_watch_the_reading_does_not_hear_is_not_heard_live() {
     for snr_db in [8.0, 7.0, 6.0] {
@@ -357,17 +356,6 @@ fn a_watch_the_reading_does_not_hear_is_not_heard_live() {
         for t in [12.0, 20.0, 30.0] {
             for (how, l) in [("stopped", &live), ("opened", &opened)] {
                 let r = l.reading_at(t, 10.0);
-                if (snr_db, how) == (8.0, "opened") && r.watch_heard {
-                    assert_eq!(r.bph, Some(28_800), "{snr_db} dB {how} at {t} s");
-                    let margin = if r.beats_used < SHORT_FIT_BEATS {
-                        FLOOR_SHORT_MARGIN
-                    } else {
-                        FLOOR_RATE_MARGIN
-                    };
-                    let off = r.rate_s_per_day.map(|v| (v - SYNTH_RATE).abs());
-                    assert!(off.is_some_and(|o| o <= margin), "at {t} s: {r:?}");
-                    continue;
-                }
                 assert!(!r.watch_heard, "{snr_db} dB {how} at {t} s: {r:?}");
                 assert_eq!(r.rate_s_per_day, None, "{snr_db} dB {how} at {t} s");
             }
