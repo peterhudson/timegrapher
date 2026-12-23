@@ -57,6 +57,10 @@ pub(in crate::app) struct Bench {
     opened: usize,
     /// The Power Reserve pane's title as the last run heard fell silent.
     running_title: Option<String>,
+    /// The time its input's first second is stamped with: an hour on, so
+    /// however slow the machine, no sound taken in is behind a stand's
+    /// arrival (#3709).
+    clock: std::time::SystemTime,
 }
 
 impl Drop for Bench {
@@ -102,6 +106,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
         input: None,
         opened: 0,
         running_title: None,
+        clock: std::time::SystemTime::now() + std::time::Duration::from_secs(3_600),
     }
 }
 
@@ -988,8 +993,7 @@ fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, no
                 .map(crate::reserve::run_title);
         }
         let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
-        let at =
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + (from_s + k) as u64);
+        let at = b.clock + std::time::Duration::from_secs((from_s + k) as u64);
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples,
             at,
@@ -2262,7 +2266,7 @@ fn hear_until_at(
         if done(&b.app) {
             return true;
         }
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        let at = b.clock + std::time::Duration::from_secs(k as u64);
         if tx
             .send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
@@ -2434,7 +2438,7 @@ fn hear_steps(
         }
         let audio = if testing { &full } else { &fallen };
         if let (Some(tx), Some(chunk)) = (b.input.clone(), audio.chunks(48_000).nth(k)) {
-            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+            let at = b.clock + std::time::Duration::from_secs(k as u64);
             let sent = tx.send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
                 at,
@@ -4179,7 +4183,7 @@ fn hear_no_frames(b: &mut Bench, secs: usize, done: impl Fn(&mut Bench) -> bool)
         }
         let block = timegrapher_core::capture::Block {
             samples: chunk.to_vec(),
-            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64),
+            at: b.clock + std::time::Duration::from_secs(k as u64),
         };
         if tx.send(Event::Audio(block)).is_err() {
             break;

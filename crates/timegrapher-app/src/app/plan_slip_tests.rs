@@ -541,6 +541,7 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
     use std::sync::atomic::{AtomicBool, Ordering};
     const TICKS: usize = 32;
     const BEHIND: usize = 15;
+    const AFTER: usize = 60;
     let release = std::sync::Arc::new(AtomicBool::new(false));
     let mut b = bench("behind", &[cycle(HOURS)]);
     open_fakes_holding(&b.log, CorePosition::CB, &release);
@@ -548,31 +549,34 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
     b.app.start_plan_at(T0);
     b.until(T0, "the run began", |a| a.reserve_running());
     // The sound's own clock is the computer's, as a microphone's is.
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let first = since.unwrap().as_secs() as usize - (TICKS + BEHIND);
+    let second = std::time::Duration::from_secs(1);
+    b.clock = std::time::SystemTime::now() - second * (TICKS + BEHIND) as u32;
     for k in 0..TICKS {
-        hear_run_on(&mut b, first - 1_000 + k, 1, 0, T0);
+        hear_run_on(&mut b, k, 1, 0, T0);
     }
     assert_eq!(b.turns(), ["turn CH", "turn CB"]);
-    // 15 s heard at Dial Up, waiting to be taken in as the stand arrives.
+    // 15 s heard at Dial Up, waiting to be taken in as the stand arrives,
+    // and the sound after them.
     let tx = b.input.clone().unwrap();
-    for k in 0..BEHIND {
+    for k in 0..BEHIND + AFTER {
         let block = timegrapher_core::capture::Block {
             samples: vec![0.0; 48_000],
-            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs((first + TICKS + k) as u64),
+            at: b.clock + second * (TICKS + k) as u32,
         };
         tx.send(Event::Audio(block)).unwrap();
     }
     release.store(true, Ordering::SeqCst);
     std::thread::sleep(std::time::Duration::from_millis(200));
-    let before = b.app.heard_s();
+    // The second of the take's sound the stand arrived in.
+    let there = b.clock.elapsed().unwrap().as_secs_f64();
+    assert!(there < (TICKS + BEHIND + AFTER) as f64 - 3.0, "{there}");
     let turning = |b: &mut Bench| {
         let id = b.app.station().stand.clone().unwrap();
         b.app.stand_motion(&id).moving()
     };
     let visits = |b: &Bench| b.app.reserve_visits().unwrap().len();
     // One block a turn of the listening thread, as on a slow computer.
-    while b.app.heard_s() < before + BEHIND as f64 - 3.0 {
+    while b.app.heard_s() < there - 2.0 {
         b.app.poll_for(std::time::Duration::ZERO);
         b.app.reserve_follow();
         assert_eq!(visits(&b), 1, "arrived at {} s heard", b.app.heard_s());
@@ -582,16 +586,62 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
             Some("Arrived, catching up")
         );
     }
-    for _ in 0..10 {
+    for _ in 0..5 {
         b.app.poll_for(std::time::Duration::ZERO);
         b.app.reserve_follow();
     }
     assert_eq!(visits(&b), 2);
     let from = b.app.reserve_visits().unwrap()[1].from_s;
-    let to = before + BEHIND as f64;
     assert!(
-        (to - 1.5..to + 0.1).contains(&from),
-        "from {from}, not {to}"
+        (there - 1.0..there + 3.0).contains(&from),
+        "from {from}, arrived at {there}"
     );
     assert!(!turning(&mut b));
+}
+
+/// The stand arrives while the input has stalled: the visit begins once
+/// the sound is back, and is measured a whole Settle later, never at the
+/// last second heard before the stall (Norm 262 on #3710).
+#[test]
+fn a_visit_arrived_at_in_a_stall_begins_once_the_sound_is_back() {
+    use crate::app::stand_turn::tests::open_fakes_holding;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const TICKS: usize = 32;
+    const STALL: usize = 30;
+    let release = std::sync::Arc::new(AtomicBool::new(false));
+    let mut b = bench("stalled", &[cycle(HOURS)]);
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    // The sound's own clock is the computer's, as a microphone's is.
+    b.clock = std::time::SystemTime::now() - std::time::Duration::from_secs(TICKS as u64);
+    for k in 0..TICKS {
+        hear_run_on(&mut b, k, 1, 0, T0);
+    }
+    assert_eq!(b.turns(), ["turn CH", "turn CB"]);
+    release.store(true, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let visits = |b: &Bench| b.app.reserve_visits().unwrap().to_vec();
+    for _ in 0..10 {
+        b.app.poll_for(std::time::Duration::ZERO);
+        b.app.reserve_follow();
+    }
+    assert_eq!(visits(&b).len(), 1, "arrived in the stall");
+    // Core's gap rule holds the first seconds back until it knows the gap.
+    let tx = b.input.clone().unwrap();
+    for k in 0..15 {
+        let block = timegrapher_core::capture::Block {
+            samples: vec![0.0; 48_000],
+            at: b.clock + std::time::Duration::from_secs((TICKS + STALL + k) as u64),
+        };
+        tx.send(Event::Audio(block)).unwrap();
+        b.app.poll_for(std::time::Duration::from_secs(5));
+        b.app.reserve_follow();
+    }
+    let v = visits(&b);
+    assert_eq!(v.len(), 2);
+    let back = (TICKS + STALL) as f64;
+    assert!(v[1].from_s >= back, "from {}, back at {back}", v[1].from_s);
+    assert_eq!(v[1].measure_from_s, v[1].from_s + 5.0);
 }

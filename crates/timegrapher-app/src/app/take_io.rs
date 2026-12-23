@@ -2381,7 +2381,9 @@ impl TimegrapherApp {
         let mut ended = false;
         let mut failure = None;
         // Up to when the sound sent is taken in: a stand's arrival waits
-        // for the sound up to it ([`stand_turn::TestStand::hears`]).
+        // for the sound up to it ([`stand_turn::TestStand::hears`]). None
+        // while no block gets past the gap rule: an input gone quiet says
+        // nothing of now (Norm 262 on #3710).
         let mut heard_to = None;
         while self.bench.recording.live.is_some() {
             let Some(cap) = self.bench.recording.capture.as_ref() else {
@@ -2394,20 +2396,26 @@ impl TimegrapherApp {
             let asked = Instant::now();
             let event = match cap.rx.try_recv() {
                 Err(TryRecvError::Empty) => {
-                    heard_to = Some(asked);
+                    heard_to = heard_to.map(|t: Instant| t.max(asked));
                     break;
                 }
                 event => event,
             };
-            if let Ok(Event::Audio(b)) = &event {
-                heard_to = Some(self.sound_came_at(asked, b.at));
-            }
             let audio = matches!(event, Ok(Event::Audio(_)));
             taken += usize::from(audio);
             let (came, end, fail) = self.input_event(event, is_file);
             ended |= end;
             if fail.is_some() {
                 failure = fail;
+            }
+            for l in &came {
+                if let Live::Block(b) = l {
+                    let came = match b.at.elapsed() {
+                        Ok(ago) => asked.checked_sub(ago),
+                        Err(ahead) => asked.checked_add(ahead.duration()),
+                    };
+                    heard_to = came.or(heard_to);
+                }
             }
             if let Err(e) = came.into_iter().try_for_each(|l| self.take_live(l)) {
                 failure = Some(e);
@@ -2436,17 +2444,6 @@ impl TimegrapherApp {
             }
         }
         (taken, ended, failure)
-    }
-
-    /// When a block taken now and stamped `at` came from the input. One
-    /// stamped longer before the input opened than its queue holds was
-    /// stamped by another clock, such as one set right since: it came now.
-    fn sound_came_at(&self, now: Instant, at: std::time::SystemTime) -> Instant {
-        let opened = self.bench.recording.opened_at;
-        let queue = Duration::from_secs_f64(capture::QUEUE_SOUND_S);
-        (now.checked_sub(at.elapsed().unwrap_or_default()))
-            .filter(|t| opened.saturating_duration_since(*t) <= queue)
-            .unwrap_or(now)
     }
 
     /// Stop when the input ended and say why it failed, if it did.
