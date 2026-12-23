@@ -321,7 +321,7 @@ fn clipped_recording_is_flagged() {
     let f = rep.findings.iter().find(|f| f.code == "clipping").unwrap();
     assert!(f.title.starts_with("Clipped on "), "{}", f.title);
     assert!(
-        f.evidence.contains(" beats in Dial Up (CH)"),
+        f.evidence.contains(" beats in Dial Up (DU)"),
         "{}",
         f.evidence
     );
@@ -407,7 +407,7 @@ fn an_empty_stand_gives_no_readings() {
         "{}",
         f.title
     );
-    assert!(f.evidence.starts_with("in Dial Up (CH)"), "{}", f.evidence);
+    assert!(f.evidence.starts_with("in Dial Up (DU)"), "{}", f.evidence);
 
     // A watch is still heard.
     assert!(
@@ -1771,6 +1771,27 @@ fn a_measurement_under_forty_seconds_is_listed() {
     assert_eq!(short(40.0), None);
 }
 
+/// A finding names its position as the table beside it does, in every
+/// choice of names (#2866).
+#[test]
+fn a_finding_names_the_position_as_its_table_row_does() {
+    use timegrapher_core::position_names::PositionNames;
+    for p in [Position::CH, Position::H3, Position::H1h30] {
+        let mut r = reading(p, 0.0, 2.0, 280.0, 0.1);
+        r.measurement.unlock_coverage = Some(0.2);
+        r.label = "take.wav".into();
+        let readings = [r];
+        let rep = evaluate(&readings);
+        let find = |f: &&session::Finding| f.code == "unlock_unreliable";
+        let f = rep.findings.iter().find(find).unwrap();
+        for names in PositionNames::ALL {
+            let e = f.named_in(&readings, names).evidence;
+            let want = format!(" in {} (take.wav", p.label_in(names));
+            assert!(e.contains(&want), "{want}: {e}");
+        }
+    }
+}
+
 /// A finding names the recording by its file name, from a Windows path
 /// too, and says the hours after winding only when there are some.
 #[test]
@@ -1788,7 +1809,7 @@ fn a_finding_names_the_file_and_any_hours_after_winding() {
         f.unwrap().evidence.clone()
     };
     let e = evidence("C:\\takes\\du.wav", Some(0.0));
-    assert!(e.contains("Dial Up (CH) (du.wav)"), "{e}");
+    assert!(e.contains("Dial Up (DU) (du.wav)"), "{e}");
     assert!(!e.contains("after winding"), "{e}");
     let e = evidence("takes/du.wav", None);
     assert!(e.contains("(du.wav)"), "{e}");

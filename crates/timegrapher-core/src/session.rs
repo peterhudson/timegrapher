@@ -724,6 +724,21 @@ pub fn masked_within(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> f64 {
         .sum()
 }
 
+/// Seconds of sound from the first to the last of `beats` outside the
+/// masks, less what is masked between them. On audio time, as the masks
+/// are, so a break's gap is never in it (#3550).
+fn heard_span_s(beats: &[Beat], masked: &[(f64, f64)]) -> f64 {
+    let mut heard = beats
+        .iter()
+        .map(|b| b.time)
+        .filter(|&t| !in_mask(masked, t));
+    let Some(first) = heard.next() else {
+        return 0.0;
+    };
+    let last = heard.next_back().unwrap_or(first);
+    last - first - masked_within(masked, first, last)
+}
+
 /// Leave the masked stretches out of a beat log: their beats, the
 /// amplitude windows that reach into them, and their clipped beats.
 pub fn mask_log(log: &mut BeatLog, masked: &[(f64, f64)]) {
@@ -821,10 +836,13 @@ pub fn window_figures(wins: &[&AmplitudeWindow], turned: bool) -> WindowFigures 
 
 /// Whether no window of `wins` gives an unlock beat error and more than
 /// half of those that found both sides' edges were withheld for their
-/// sides ([`WindowFigures::sides_disagree`]).
+/// sides ([`WindowFigures::sides_disagree`]), on their times or on the
+/// sounds they read ([`AmplitudeWindow::side_misread`]).
 fn sides_disagree_most(wins: &[&AmplitudeWindow]) -> bool {
-    let found = wins.iter().filter(|w| w.found_both()).count();
-    let withheld = wins.iter().filter(|w| w.sides_disagree()).count();
+    let count = |f: fn(&AmplitudeWindow) -> bool| wins.iter().filter(|w| f(w)).count();
+    let misread = count(AmplitudeWindow::side_misread);
+    let found = count(AmplitudeWindow::found_both) + misread;
+    let withheld = count(AmplitudeWindow::sides_disagree) + misread;
     wins.iter().all(|w| w.beat_error_unlock_ms.is_none()) && 2 * withheld > found
 }
 
@@ -1281,19 +1299,6 @@ pub(crate) fn measure_reading_joined(
         .filter(|b| b.audio_s > from_s && b.audio_s <= to_s)
         .map(|b| b.gap_s)
         .sum();
-    // The gaps `map` puts between the first and the last beat read: a
-    // pause at either end of the stretch is outside them.
-    let read = |t: f64| t >= from_s && t < to_s && !in_mask(masked, t);
-    let first_s = log.beats.iter().map(|b| b.time).find(|&t| read(t));
-    let last_s = log.beats.iter().rev().map(|b| b.time).find(|&t| read(t));
-    let gaps_between: f64 = match (first_s, last_s) {
-        (Some(a), Some(b)) => on_time
-            .iter()
-            .filter(|g| g.audio_s > a && g.audio_s <= b)
-            .map(|g| g.gap_s)
-            .sum(),
-        _ => 0.0,
-    };
     let span = map(to_s) - map(from_s) - gaps - masked_s;
     let expected = crate::beats::expected_beats(span, log.bph);
     let clean = beats.iter().filter(|b| b.is_good()).count();
@@ -1446,12 +1451,7 @@ pub(crate) fn measure_reading_joined(
             beats: beats.len(),
             expected,
             clipped_fraction: m.clipped_fraction,
-            span_s: match (beats.first(), beats.last()) {
-                (Some(a), Some(b)) => {
-                    b.time - a.time - gaps_between - masked_within(masked, a.time, b.time)
-                }
-                _ => 0.0,
-            },
+            span_s: heard_span_s(&in_range, masked),
             listened_s,
             breaks: crate::breaks::events(
                 &m.breaks.iter().map(|b| b.audio_s).collect::<Vec<_>>(),
@@ -2088,7 +2088,7 @@ fn findings(readings: &[Reading]) -> Vec<Finding> {
             .rsplit(['/', '\\'])
             .find(|s| !s.is_empty())
             .unwrap_or(&r.label);
-        format!("{} ({name}{w})", r.position.label())
+        format!("{} ({name}{w})", r.position.display_label())
     };
 
     for (ri, r) in readings.iter().enumerate() {
