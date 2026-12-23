@@ -149,10 +149,13 @@ impl TimegrapherApp {
         if i == self.shown_at {
             return Some(f(self));
         }
+        // A pick made on that bench doesn't end the page looked at here.
+        let page = self.watches_view.looking_at.take();
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let r = f(self);
         self.swap_bench(h);
+        self.watches_view.looking_at = page;
         Some(r)
     }
 
@@ -331,6 +334,8 @@ impl TimegrapherApp {
         }
         let refused = self.listen_refused();
         let taken = self.says_taken();
+        // The page looked at over that bench's listening goes with it.
+        self.watches_view.looking_at = None;
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let mut was = self.hidden.remove(h);

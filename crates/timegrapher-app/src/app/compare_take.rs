@@ -180,7 +180,16 @@ pub(super) fn table_of_take(
         .last()
         .map_or(live.duration_s(), |b| b.time)
         .max(live.duration_s());
-    let spans = take_reads::clipped(take_reads::stretches_in(&session, now), end);
+    // A run turned through positions on a stand reads each visit's, as its
+    // own table does ([`TimegrapherApp::reserve_stretches`]).
+    // Results that can't be read stop the comparison, saying why: the
+    // session alone would give every position's time to the first.
+    let run = timegrapher_core::power_reserve::read_in(base)?.and_then(|r| r.cycle);
+    let spans = match run {
+        Some(c) => timegrapher_core::power_reserve::cycle::measured_in(&c.visits, end),
+        None => take_reads::stretches_in(&session, now),
+    };
+    let spans = take_reads::clipped(spans, end);
     let log = steady::log_of(&live).ok_or("its beat rate isn't known")?;
     let clock = reading_clock(o.clock.as_ref(), true, None, log.duration_s);
     let breaks = steady::reading_breaks(o.breaks, &log);

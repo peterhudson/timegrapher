@@ -980,7 +980,7 @@ impl TimegrapherApp {
             .guided
             .as_ref()
             .map(|t| (t.position().core(), phase));
-        let free = self.bench.take.position.core();
+        let free = self.shown_position().core();
         let now = crate::position_lanes::worked_on(self.running(), test, free);
         crate::position_lanes::set_now(ctx, now);
     }
@@ -1008,15 +1008,7 @@ impl TimegrapherApp {
         // A take on show being read again: that alone, not the words for
         // a pane with no take.
         if self.bench.test.guided.is_none() && free.is_none() && self.free_table_reading() {
-            let pal = theme::pal(ui);
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(12.0).color(pal.text_secondary));
-                ui.label(
-                    RichText::new("Reading the take…")
-                        .small()
-                        .color(pal.text_secondary),
-                );
-            });
+            theme::reading_line(ui, "Reading the take…");
             return;
         }
         let live = match phase {
