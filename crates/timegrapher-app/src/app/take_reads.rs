@@ -444,7 +444,7 @@ impl TimegrapherApp {
         let (opened, log, masks, take_clock, take_breaks, unlisted) = match self.stopped_take() {
             Some(s) => (
                 true,
-                steady::log_of(&s.live),
+                log_over(&s.live, s.masked(), spans.clone()),
                 s.masked().to_vec(),
                 s.clock.clone(),
                 Some(s.breaks.clone()),
@@ -452,7 +452,8 @@ impl TimegrapherApp {
             ),
             None => (
                 self.bench.take.take_breaks.is_some(),
-                self.bench.recording.live.as_ref().and_then(steady::log_of),
+                (self.bench.recording.live.as_ref())
+                    .and_then(|l| log_over(l, &self.bench.take.masked, spans.clone())),
                 self.bench.take.masked.clone(),
                 self.bench.take.take_clock.clone(),
                 self.bench.take.take_breaks.clone(),
@@ -461,13 +462,8 @@ impl TimegrapherApp {
         };
         let read = move || {
             spans.first()?;
-            let mut log = log?;
+            let log = log?;
             let clock = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
-            // The cuts the app adds (a settling's end, a move, a mask's ends)
-            // at the reading's or a mask's edges change nothing it reads, and
-            // session has none there (#682).
-            log.jumps
-                .retain(|&j| !timegrapher_core::take_context::cut_at_edge(j, &spans, &masks));
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
             // The time between the stretches, another position or its
             // settling, is left out as a mask is (core's rule).
@@ -684,8 +680,9 @@ impl TimegrapherApp {
     }
 
     /// `stretches` cut where the table reads to, and the take's masked
-    /// spans, what the E-STOP holds now among them, as the engine masks it
-    /// ([`Self::mask_engine`]); none with no take.
+    /// spans, what the E-STOP holds now and the time in a position not known
+    /// yet among them, as the engine masks them ([`Self::mask_engine`]);
+    /// none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
         let live = self.bench.recording.live.as_ref()?;
         let end = self.read_end(live);
@@ -697,6 +694,11 @@ impl TimegrapherApp {
                 .iter()
                 .copied()
                 .chain(self.e_stop_masked())
+                .chain(
+                    self.not_known_open()
+                        .map(|a| (a, end))
+                        .filter(|s| s.0 < s.1),
+                )
                 .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
@@ -775,6 +777,8 @@ impl TimegrapherApp {
             analysis: live.config().analysis.clone(),
             ..Default::default()
         };
+        let spans = stretches.iter().map(|s| (s.1, s.2)).collect();
+        let log = log_over(live, &masked, spans);
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
@@ -785,7 +789,6 @@ impl TimegrapherApp {
             }
             t
         };
-        let log = steady::log_of(live);
         let shown = self
             .bench
             .results
@@ -1123,6 +1126,25 @@ fn name_rates_heard(
         own.sort_by(|a, b| a.0.total_cmp(&b.0));
         timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, &own, masked);
     }
+}
+
+/// The log a take's positions are read from, over the stretches `spans`:
+/// `live`'s with the stretches `masked` by hand left out and its settlings
+/// kept, as `session` reads a recording. With a settling culled, a lone
+/// stop had too little sound round it to read its ± from (#3775). The cuts
+/// the app adds (a settling's end, a move, a mask's ends) at the reading's
+/// or a mask's edges change nothing it reads, and session has none there
+/// (#682).
+pub(super) fn log_over(
+    live: &LiveAnalyzer,
+    masked: &[(f64, f64)],
+    mut spans: Vec<(f64, f64)>,
+) -> Option<BeatLog> {
+    let mut log = steady::log_masked(live, masked)?;
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    log.jumps
+        .retain(|&j| !timegrapher_core::take_context::cut_at_edge(j, &spans, masked));
+    Some(log)
 }
 
 /// The Positions Test table of `log` over `stretches`, on `clock`, cut

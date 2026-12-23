@@ -338,12 +338,24 @@ impl TimegrapherApp {
     /// ([`TestMarks::none_measured`]), so its table is empty, as it was
     /// after Stop. Positions painted now, not saved yet, are read.
     pub(super) fn opened_unmeasured(&self) -> Option<guided::Kind> {
+        let test = self.opened_as_ran()?;
+        TestMarks::new(test, Vec::new(), self.bench.test.guided_measured.clone())
+            .none_measured()
+            .then_some(kind_of(test))
+    }
+
+    /// Whether the take on show is a Dynamic Poise Test's, opened again: its
+    /// table is the test's own, not a free take's (#3775).
+    pub(super) fn opened_poise_test(&self) -> bool {
+        self.opened_as_ran() == Some(test_marks::Test::DynamicPoise)
+    }
+
+    /// The test whose take is on show, opened with its marks, while no
+    /// position is painted on it.
+    fn opened_as_ran(&self) -> Option<test_marks::Test> {
         let (test, _) = self.bench.results.bg.opened_marks.as_ref()?;
-        let none = self.marks_opened()
-            && TestMarks::new(*test, Vec::new(), self.bench.test.guided_measured.clone())
-                .none_measured()
-            && self.bench.session.recorded().is_none();
-        none.then_some(kind_of(*test))
+        let ran = self.marks_opened() && self.bench.session.recorded().is_none();
+        ran.then_some(*test)
     }
 
     /// Every settling the engine culls ([`super::masks::settlings`]). On a

@@ -482,7 +482,7 @@ impl TimegrapherApp {
             (self.poise_test(), phase, live.as_ref()),
             (
                 kept.as_deref(),
-                (&short, marks.as_ref()),
+                (&short, marks.as_ref(), self.opened_poise_test()),
                 self.bench.test.guided.is_none() && !self.running(),
             ),
             amp_now.as_deref(),
@@ -504,11 +504,12 @@ impl TimegrapherApp {
 }
 
 /// A take's stops with no test on the Bench: those read, those marked
-/// under 10 s (label, duration) with the take's marks (#2966), and
-/// whether it is done.
+/// under 10 s (label, duration) with the take's marks (#2966) and whether
+/// they are a Dynamic Poise Test's, opened again, whose table is as the
+/// test's own (#3775), and whether it is done.
 type Kept<'a> = (
     Option<&'a [timegrapher_core::session::Reading]>,
-    (&'a [(String, f64)], Option<&'a guided::FreeMarks>),
+    (&'a [(String, f64)], Option<&'a guided::FreeMarks>, bool),
     bool,
 );
 
@@ -535,7 +536,7 @@ fn poise_body(
     views: ([bool; 3], bool, Option<&BalanceIn>),
     settings: ((f64, f64), Option<&Compared>, bool),
 ) -> (Option<guided::Action>, Option<BalanceAction>) {
-    let kept = (kept, (short, None), done);
+    let kept = (kept, (short, None, false), done);
     poise_body_marked(ui, test, kept, amp_now, views, settings)
 }
 
@@ -547,7 +548,7 @@ fn poise_body_marked(
         Option<guided::Phase>,
         Option<&guided::FreeCell>,
     ),
-    (kept, (short, marks), done): Kept<'_>,
+    (kept, (short, marks, opened_test), done): Kept<'_>,
     amp_now: Option<&str>,
     (view, info, balance): ([bool; 3], bool, Option<&BalanceIn>),
     ((settle_s, measure_s), compared, ready): ((f64, f64), Option<&Compared>, bool),
@@ -561,11 +562,13 @@ fn poise_body_marked(
     let free = marks.filter(|_| test.is_none()).map(|m| (short, m));
     let shown =
         kept.is_some() || free.is_some_and(|(short, m)| !short.is_empty() || m.upright_marked());
+    // A test's stops not reached stay blank, as in its own table.
+    let row_marks = marks.filter(|_| !opened_test);
     let fit = guided::poise_fit(readings);
     let mean = guided::poise_mean(readings);
     let bottom = ui.available_rect_before_wrap().bottom();
     let layout = test_body::Layout {
-        table_ws: guided::poise_table_ws(ui, readings, live, free),
+        table_ws: guided::poise_table_ws(ui, readings, live, free.filter(|_| !opened_test)),
         result_min_w: PICTURE_MIN_W,
         info_beside_w: INFO_BESIDE_W,
         rule_h: PICTURE_H,
@@ -622,7 +625,7 @@ fn poise_body_marked(
     lead.append(&mut notes);
     let notes = lead;
     let info_part = |ui: &mut egui::Ui| info_panel(ui, (fit.as_ref(), &unfitted), &notes);
-    let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, (short, marks));
+    let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, (short, row_marks));
     let two_table = |ui: &mut egui::Ui| {
         if let Some(c) = compared {
             poise_compare::compare_table(ui, c.low_high(readings));

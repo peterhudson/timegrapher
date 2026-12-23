@@ -1544,7 +1544,9 @@ positions' figure. With no test on the Bench the table of the take's own
 stops shows from the first upright stop marked, with a Duration column;
 each stop with no reading says, as This Take does, the Settle counting
 down while it settles, "Ended in Settle", its time and "Under 10 s", or
-"Not marked" (#2966). Beside it, or under it on a narrow pane, each rate is
+"Not marked" (#2966). A Dynamic Poise Test's take, opened, shows the table
+its test ended with: a stop the test never reached is blank, and each figure
+and ± is `timegrapher session`'s (#3775). Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face, further out
 when faster, and the average as a dotted ring,
