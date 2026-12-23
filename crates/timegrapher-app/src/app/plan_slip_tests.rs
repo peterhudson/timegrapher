@@ -266,6 +266,24 @@ fn a_run_down_that_slips_twice_goes_on_unturned() {
     assert_eq!(row_lines(&b), [DD_MOVED]);
 }
 
+/// A turn fails and the run listens on: the card names no position over
+/// what is heard since, not the one the turn left (#3761).
+#[test]
+fn a_run_whose_turn_failed_names_no_position() {
+    let mut b = bench("unnamed", &[cycle(plan::Until::Stops)]);
+    open_fakes_failing_at(&b.log, CorePosition::CB);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear(&mut b, 15);
+    assert!(!b.app.names_no_position(), "held in Dial Up");
+    hear(&mut b, 30);
+    assert!(message(&b).starts_with("The stand stopped turning the watch\n"));
+    assert!(b.app.reserve_running(), "goes on unturned");
+    let words = timegrapher_core::stand::position_not_known::PICKER;
+    assert_eq!(b.app.known_position_name(), words);
+}
+
 /// The input lost once the stand has stopped turning still stops the
 /// plan, saying so (Paul 71 on #3469 and #3415).
 #[test]

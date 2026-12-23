@@ -148,6 +148,11 @@ fn nothing_heard_while_a_tests_stand_turns_is_read() {
             let r = p.rate_s_per_day.unwrap_or(0.0);
             assert!(r.abs() < 63.0, "{}: {r}", p.t);
         }
+        // Cut at the second ask and where each Settle ends.
+        let breaks = app.bench.recording.live.as_ref().unwrap().breaks();
+        for cut in [TURN + SETTLE, asked, asked + TURN + SETTLE] {
+            assert!(breaks.contains(&cut), "{cut} in {breaks:?}");
+        }
         // Its Settling is the test's own, from each arrival.
         let settling: Vec<_> = (app.bench.test.guided_unused.iter())
             .filter(|s| s.2 == guided::SETTLING)

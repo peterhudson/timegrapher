@@ -88,6 +88,14 @@ impl TimegrapherApp {
             && to == Some(self.shown_position().core().into())
     }
 
+    /// Whether the stand of the Power Reserve run under way failed: the run
+    /// listens on, the watch where the stand stopped, wherever that is, as
+    /// the strip has it (#3761).
+    fn run_lost(&self) -> bool {
+        let run = self.bench.test.reserve.as_ref().filter(|t| t.running());
+        run.and_then(|t| t.cycle.as_ref()?.lost_s()).is_some()
+    }
+
     /// Whether the card names none: its stand's isn't known or was knocked
     /// from it in a test, the E-STOP stopped it part way, or the take opened never was in one
     /// ([`Self::opened_not_known`]).
@@ -95,6 +103,7 @@ impl TimegrapherApp {
         self.position_not_known()
             || self.held_part_way()
             || self.knocked()
+            || self.run_lost()
             || !self.bench.session.mic() && self.bench.session.unplaced()
     }
 
