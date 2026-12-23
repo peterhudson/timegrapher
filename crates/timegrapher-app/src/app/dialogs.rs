@@ -143,7 +143,10 @@ impl TimegrapherApp {
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
         let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
-        let into_unsorted = self.no_watch_held() && !test && self.watch_takes_dir().is_some();
+        let into_unsorted = self.unsaved_held()
+            && self.open_watch().is_none()
+            && !test
+            && self.watch_takes_dir().is_some();
         if let Some(fault) = fault {
             fault.to_string()
         } else if masks {

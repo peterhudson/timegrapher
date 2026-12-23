@@ -1120,17 +1120,16 @@ fn a_take_of_a_watch_asks_about_quick_listens_sound() {
     app.bench.recording.quick_listen = true;
     app.pick_watch(&pepsi);
     assert!(app.quick_unsaved(), "picking keeps the readings on show");
-    // New Watch… then Add Watch picks the watch it adds.
+    // New Watch… then Add Watch shows the page of the watch it adds, and
+    // the Bench keeps its own (#3577).
     app.watches_view.watch_form = Some(watches::Form {
         watch: library::Watch::new("Speedy"),
         new: true,
         error: None,
     });
     app.save_watch_form();
-    assert_eq!(
-        app.open_watch().map(|e| e.watch.name.clone()).as_deref(),
-        Some("Speedy")
-    );
+    assert_eq!(app.open_group().unwrap().watch.name, "Speedy");
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
     assert!(
         app.quick_unsaved(),
         "the readings on show are Quick Listen's"

@@ -372,7 +372,7 @@ enum Confirm {
     /// A new take of the watch picked, of the kind asked for.
     NewTake(NewTake),
     /// A new take of the kind asked for on a watch's page (its id), over a
-    /// take with no watch: the watch is picked once that is put away.
+    /// take not saved: the watch is picked once that is put away.
     PageTake(NewTake, String),
     /// Another watch, or No Watch (`None`), picked on the Watch line
     /// while a take is on show: the take is put away.
