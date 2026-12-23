@@ -206,8 +206,9 @@ pub struct LiveReading {
     /// beats span too little for a reading this long to give figures
     /// ([`measure::fit_span::enough`], #2731), so no figures. On live's own
     /// reading `watch_heard` is false; where the figures come from a read
-    /// as a file (the app, `record --live`) it stays true, except where the
-    /// fitted beats stop early in the window: no watch is heard over it
+    /// as a file (the app, `record --live`) it is false too: while that read
+    /// is finding the beat of a watch back after a pause (#3520), and where
+    /// the fitted beats stop early in the window, no watch heard over it
     /// then, on every path, with [`measure::NoWatchReason::StopsEarly`]
     /// (Norm 261 on #3375). Either way the verdict heard a watch, so a
     /// trend counts it as heard, as before the rule (Walter 135 on #2831).
