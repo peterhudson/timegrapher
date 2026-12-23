@@ -1030,7 +1030,7 @@ impl TimegrapherApp {
                     }
                 }
                 if s.streamed == Streamed::No {
-                    self.info_msg(format!(
+                    self.done_msg(format!(
                         "Saved {} of sound in {}",
                         length_text(s.secs),
                         copy.dir.display()
@@ -2086,6 +2086,20 @@ impl TimegrapherApp {
     pub(super) fn info_msg(&mut self, m: String) {
         applog::info(&m);
         self.message = Some((m, false));
+    }
+
+    /// Say that work in the background is done. An error on the status bar
+    /// stays until it is dismissed or something new is said, `m` under it:
+    /// a stand that failed stops listening, and the save that follows must
+    /// not cover why (#3742).
+    pub(super) fn done_msg(&mut self, m: String) {
+        match &self.message {
+            Some((e, true)) => {
+                applog::info(&m);
+                self.message = Some((format!("{e}\n{m}"), true));
+            }
+            _ => self.info_msg(m),
+        }
     }
 
     pub(super) fn refuse_faulted_recording(&mut self) -> bool {
