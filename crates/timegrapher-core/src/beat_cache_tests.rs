@@ -474,6 +474,29 @@ fn a_copy_keeps_the_sides_judged_to_disagree() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A copy keeps which windows had a side read on the wrong sound (#1788),
+/// with the marks kept beside it and without.
+#[test]
+fn a_copy_keeps_the_windows_with_a_side_misread() {
+    let dir = folder("misread");
+    let files = take(&dir);
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    let cfg = StreamConfig::default();
+    let (mut log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
+    log.amplitude_windows[0].edit_extra(|x| x.side_misread = true);
+    log.amplitude_windows[1].edit_extra(|x| {
+        x.side_misread = true;
+        x.sides_disagree = true;
+        x.sides_moved = [true; 2];
+        x.faint_withheld = [true; 2];
+    });
+    let (back, _) = decode(&encode(&log, peak)).expect("the copy reads");
+    for (b, w) in back.amplitude_windows.iter().zip(&log.amplitude_windows) {
+        assert_eq!(b.extra(), w.extra());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A recording of 90 s of a ticking watch under `parent`, still being
 /// written (no pause, no finish), with its sound flushed to disk as the
 /// app does to read it.

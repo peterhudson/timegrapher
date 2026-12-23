@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 use timegrapher_core::recorder::utc;
+use timegrapher_core::redact::Redactor;
 
 /// Largest log file before it is rotated, bytes.
 const MAX_BYTES: u64 = 1 << 20;
@@ -185,6 +186,13 @@ pub fn unseen_crashes(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// The crash record at `path` as it is shown and copied for a public
+/// report: the home folder, user name and host name taken out by `private`
+/// (#3411). The file keeps them.
+pub fn crash_text(path: &Path, private: &mut Redactor) -> String {
+    private.apply(&fs::read_to_string(path).unwrap_or_default())
+}
+
 /// Mark a crash record as looked at, so it isn't offered again.
 pub fn mark_seen(path: &Path) {
     let seen = path.with_extension("seen.txt");
@@ -241,6 +249,56 @@ mod tests {
         assert!(fs::read_to_string(dir.join(LOGS).join(LOG))
             .unwrap()
             .contains("microphone opened"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A crash record holds the message, the backtrace and the last log
+    /// lines, and any of them can give a path or a name: none is left in
+    /// the text for a public report, on any system (#3411).
+    #[test]
+    fn a_crash_record_for_a_report_names_nobody() {
+        let dir = std::env::temp_dir().join(format!("tg-crash-names-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for (home, sep) in [
+            ("/home/ann", "/"),
+            ("/Users/ann", "/"),
+            (r"C:\Users\ann", r"\"),
+        ] {
+            let take = format!("{home}{sep}Takes{sep}a.flac");
+            // As `{:?}` writes a path in a panic's message.
+            let quoted = format!("{take:?}");
+            let record = format!(
+                "called `Result::unwrap()` on an `Err` value: {quoted}\n\
+                 at {home}{sep}src{sep}app.rs:1\n\nBacktrace:\n   0: main\n\
+                 \x20            at {home}{sep}src{sep}main.rs:9\n\n\
+                 The last log lines:\nwarn  couldn't read {take}: not ann's, on bench-pc\n"
+            );
+            let path = dir.join("crash-x.txt");
+            fs::write(&path, &record).unwrap();
+            let mut homes = vec![home.to_string()];
+            if sep == r"\" {
+                homes.insert(0, home.replace('\\', r"\\"));
+            }
+            let mut private = Redactor {
+                home: homes,
+                user: Some("ann".into()),
+                host: Some("bench-pc".into()),
+                counts: [0; 3],
+            };
+            let text = crash_text(&path, &mut private);
+            for name in ["ann", "Users", "/home", "bench-pc"] {
+                assert!(!text.contains(name), "{name} is left in {text}");
+            }
+            assert_eq!(text.matches('~').count(), 4, "{text}");
+            assert!(
+                text.contains(&format!("at ~{sep}src{sep}app.rs:1")),
+                "{text}"
+            );
+            assert!(text.contains("not <user>'s, on <host>"), "{text}");
+            // The file is left as it was written.
+            assert_eq!(fs::read_to_string(&path).unwrap(), record);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

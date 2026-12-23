@@ -67,6 +67,12 @@ impl Bench {
         self.recording.capture.is_some()
     }
 
+    /// Whether a plan runs on this bench at `now`: started, not stopped,
+    /// with a step to come or under way.
+    pub(super) fn plan_running_at(&self, now: f64) -> bool {
+        (self.test.plan_run.as_ref()).is_some_and(|r| r.runs_at(now))
+    }
+
     /// The take this bench shows, opened from disk and read whole
     /// ([`TimegrapherApp::take_on_show`]).
     pub(super) fn take_on_show(&self) -> Option<PathBuf> {
@@ -369,8 +375,12 @@ impl TimegrapherApp {
     /// Take in the sound bench `i` (in tab order) has been sent and follow
     /// its tests, as the listening thread does for each bench whether it
     /// shows or not ([`Self::pump`]). Returns the blocks taken; None when
-    /// there is no bench `i`.
+    /// there is no bench `i`. The first bench's turn also follows a stand
+    /// turning back after Set Up, whichever bench it is on (#3555).
     pub(crate) fn pump_bench(&mut self, i: usize) -> Option<usize> {
+        if i == 0 {
+            self.set_up_closed_follow();
+        }
         self.with_bench(i, Self::pump)
     }
 
@@ -380,7 +390,7 @@ impl TimegrapherApp {
     /// [`Self::tend_hidden_benches`]. Its saves, reads of a take whole,
     /// asks waiting on a save, a test's take written and a take kept or
     /// added go ahead whichever bench shows (#1862). The listening thread
-    /// runs it too while a test plan goes on ([`Self::pump`]).
+    /// runs it too ([`Self::pump`]).
     pub(super) fn bench_frame(&mut self, take_sound: bool) {
         self.take_opened();
         if take_sound {
@@ -399,6 +409,7 @@ impl TimegrapherApp {
         // runs on a hidden bench as on the one on show (#3062).
         self.follow_stand();
         self.follow_card_turn();
+        self.follow_not_known();
         self.plan_tick();
     }
 

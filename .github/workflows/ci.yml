@@ -71,12 +71,11 @@ jobs:
       linux_test: ${{ steps.runner.outputs.test }}
       linux_regress: ${{ steps.runner.outputs.regress }}
       linux_regress_heavy: ${{ steps.runner.outputs.heavy }}
-      linux_quick: ${{ steps.runner.outputs.quick }}
       # Whether the code is ours (TRUSTED below), for the test halves'
       # summary-runner step.
       trusted: ${{ steps.runner.outputs.trusted }}
-      # On a push to main: the commit whose macOS tests stand for this one,
-      # so macOS's test jobs skip (Already tested, below).
+      # The commit whose macOS tests stand for this one, if any, so macOS's
+      # test jobs skip (Already tested, below).
       macos_tested_at: ${{ steps.tested.outputs.macos_tested_at }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
@@ -87,6 +86,7 @@ jobs:
             .github/ci/pr_mode.sh
             .github/ci/linux_runner.sh
             .github/ci/tested_at.py
+            .github/ci/gates.py
             .github/scripts/release_ci_gate.py
           sparse-checkout-cone-mode: false
       - name: Draft or ready
@@ -98,7 +98,7 @@ jobs:
           EVENT_DRAFT: ${{ github.event.pull_request.draft }}
           EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash .github/ci/pr_mode.sh
-      # The runners for the heavy Linux jobs (test-linux, quick, regress):
+      # The runners for the heavy Linux jobs (test-linux, regress):
       # Peter's workstation when the code is ours and enough of its runners
       # are idle, else GitHub's (.github/ci/linux_runner.sh, agents#48). A
       # fork's pull request runs on GitHub's runners. A fork could still
@@ -127,14 +127,17 @@ jobs:
       # is not skipped runs them on macOS. They skip too when main's macOS
       # halves last passed less than MACOS_HOURS ago (tested_at.py): on
       # 22 Dec main took a quarter of the five Macs' time while pull requests
-      # waited for one. Never on a pull request or a run
-      # started by hand, which test everything. Any doubt runs everything.
+      # waited for one. On a pull request they skip only when Gates has just
+      # merged main into a head that passed everything (tested_at.py). Never on
+      # a run started by hand. Any doubt runs everything.
       - name: Already tested
         id: tested
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           SHA: ${{ github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          FULL: ${{ steps.mode.outputs.full }}
           REPO: ${{ github.repository }}
         run: python3 .github/ci/tested_at.py
 
@@ -317,7 +320,7 @@ jobs:
       # Where this half's summary check (test-linux-result,
       # test-macos-result) runs, read live as the half ends: the
       # workstation if one of its runners is idle now, else ubuntu-24.04
-      # (linux_runner.sh's quick rule: idle >= 1, our own code, switch not
+      # (linux_runner.sh's summary rule: idle >= 1, our own code, switch not
       # off). The summary only reads its halves' results, in seconds, but
       # on GitHub's runners it queued behind the account's ~20-job cap for
       # 20 to 30 minutes after both halves were green (#2636, 29 Nov).
@@ -366,7 +369,7 @@ jobs:
     timeout-minutes: 75
     # Where test-linux-result runs (the Summary runner step).
     outputs:
-      summary_runner: ${{ steps.summary.outputs.quick }}
+      summary_runner: ${{ steps.summary.outputs.summary }}
     env: *test-env
     steps: *test-steps
 
@@ -431,7 +434,7 @@ jobs:
     timeout-minutes: 60
     # Where test-macos-result runs (the Summary runner step).
     outputs:
-      summary_runner: ${{ steps.summary.outputs.quick }}
+      summary_runner: ${{ steps.summary.outputs.summary }}
     env: *test-env
     steps: *test-steps
 
@@ -522,15 +525,13 @@ jobs:
     name: quick (ubuntu-24.04)
     needs: mode
     if: ${{ needs.mode.outputs.quick == 'true' }}
-    runs-on: ${{ fromJSON(needs.mode.outputs.linux_quick) }}
+    # GitHub's runners only. The workstation's share one computer, and on 22 Dec
+    # quick took a median 29 minutes there, against 21 on GitHub's.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
-    # 50 minutes on the workstation and on GitHub's machines alike. On the
-    # workstation (shared, as the test halves above) its core tests ran 28
-    # minutes on 2 Dec and were cancelled at 30. On GitHub's machines,
-    # successful runs from 10 to 12 Dec took up to 29 minutes, and one was
-    # cancelled at 30 (#3173). The longest successful run on either kind,
-    # 35.6 minutes, is 70% of 50.
+    # Successful runs from 10 to 12 Dec took up to 29 minutes, and one was
+    # cancelled at 30 (#3173).
     timeout-minutes: 50
     env:
       CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -539,11 +540,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      # On the workstation's runners (agents#48): keep the build folder,
-      # and the corpus audio, outside the cleaned workspace.
-      - name: Warm build folder (self-hosted)
-        if: runner.environment == 'self-hosted'
-        run: bash .github/ci/self_hosted_prep.sh
       - name: Full or light run
         id: changes
         shell: bash

@@ -349,6 +349,20 @@ impl TimegrapherApp {
         }
     }
 
+    /// What station `i`'s Reduce USB Whine says in its caption's place:
+    /// that the take it listens to isn't read the way the switch now shows
+    /// (#3230). A take is read one way, start to end, as it was when its
+    /// Listen began. None while they agree, or with no take listening.
+    pub(super) fn whine_differs(&self, i: usize) -> Option<&'static str> {
+        let b = self.bench_of_station(i).filter(|b| b.running())?;
+        let on = self.usb_whine_on.contains(&self.card_whine_key(i)?);
+        match (on, b.take.usb_whine.is_off()) {
+            (true, true) => Some(READ_WITHOUT),
+            (false, false) => Some(READ_WITH),
+            _ => None,
+        }
+    }
+
     /// The Reduce USB Whine switch, kept for the input `key`: the bench's
     /// ([`Self::whine_key`]) or another station's microphone. Off and
     /// greyed for a station with none chosen.
@@ -495,7 +509,7 @@ impl TimegrapherApp {
                 let current = self.bench.take.calibre.clone();
                 let out = self.cal.contents(ui, &current, env!("CARGO_PKG_VERSION"));
                 let name = out.name.clone();
-                self.calibre_changed(&name, out.change);
+                self.calibre_changed(&name, &out.change);
             }
         }
     }
@@ -686,16 +700,31 @@ impl TimegrapherApp {
         }
     }
 
-    /// Act on what was changed for the calibre `name`: only this watch's
-    /// calibre moves anything outside the list.
-    fn calibre_changed(&mut self, name: &str, change: calibre_ui::Change) {
+    /// Act on what was changed for the calibre `name`: a custom one renamed
+    /// or deleted is followed in every watch of it (core
+    /// `Library::follow_calibre`, #3556), then on every bench set to it.
+    pub(super) fn calibre_changed(&mut self, name: &str, change: &calibre_ui::Change) {
+        if let (Some(was), Ok(Some(lib))) = (&change.was, &mut self.library) {
+            let failed = lib.follow_calibre(was, change.renamed.as_deref());
+            if !failed.is_empty() {
+                self.error(not_followed_words(&failed));
+            }
+        }
+        self.any_bench(|a| {
+            a.bench_calibre_changed(name, change);
+            None::<()>
+        });
+    }
+
+    fn bench_calibre_changed(&mut self, name: &str, change: &calibre_ui::Change) {
         if name.is_empty() || name != self.bench.take.calibre {
             return;
         }
-        if let Some(n) = change.renamed {
+        if let Some(n) = &change.renamed {
             self.put_calibre(n.clone());
             self.cal.recent.retain(|r| r != name);
-            self.cal.remember(&n);
+            self.cal.remember(n);
+            self.note_settings();
         }
         if change.deleted {
             self.cal.recent.retain(|r| r != name);
@@ -923,6 +952,30 @@ impl TimegrapherApp {
     }
 }
 
+/// What the status bar says of the watches a calibre renamed or deleted
+/// couldn't be followed in, each with why: the watches, then each reason
+/// once on a line of its own (Hugh 211 on #3556).
+fn not_followed_words(failed: &[(String, String)]) -> String {
+    let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
+    let mut words = match names[..] {
+        [one] => format!("Couldn't update {one}'s calibre"),
+        _ => format!(
+            "Couldn't update the calibre of {} watches: {}",
+            names.len(),
+            names.join(", ")
+        ),
+    };
+    let mut said: Vec<&str> = Vec::new();
+    for (_, why) in failed {
+        if !said.contains(&why.as_str()) {
+            said.push(why);
+            words.push('\n');
+            words.push_str(why);
+        }
+    }
+    words
+}
+
 /// Settings' header, `w` wide: its title at the left (left out below
 /// [`theme::SHEET_NARROW`]), the tabs in the middle, the page's "?" and
 /// Done at the right. True when Done is pressed.
@@ -1020,6 +1073,10 @@ pub(super) struct SettingsFit {
 /// The Reduce USB Whine caption, and the warning in the headphones
 /// icon's hover (Hugh on #2236).
 pub(super) const WHINE_WORDS: &str = "Lowers a USB stand's 1 kHz whine.";
+/// In its place, the switch changed since the take's Listen (Hugh 211 on
+/// #3230).
+const READ_WITHOUT: &str = "This take is read without it. Stop, then Listen, to read with it.";
+const READ_WITH: &str = "This take is read with it. Stop, then Listen, to read without it.";
 /// When it is heard and read, in the hover (Hugh 197 on #3246).
 pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch \
                                      stands. Headphones hear the reduction once Listen finds \

@@ -27,6 +27,8 @@ impl Serialize for Reading {
             cycles: &'a Vec<Cycle>,
             shape: &'a Option<ShapeSummary>,
             reference: &'a Option<Reference>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            run: &'a Option<crate::take::RunRead>,
         }
         // Every field named, so a new one cannot be left unwritten.
         let Reading {
@@ -43,6 +45,7 @@ impl Serialize for Reading {
             cycles,
             shape,
             reference,
+            run,
         } = self;
         // No beats of a watch where none is heard (Norm 148 on #2943,
         // `session/5`): the document counts them as `analyze/3` does, and
@@ -75,6 +78,7 @@ impl Serialize for Reading {
             cycles,
             shape,
             reference,
+            run,
         }
         .serialize(s)
     }

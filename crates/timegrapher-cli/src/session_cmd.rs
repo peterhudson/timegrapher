@@ -20,6 +20,8 @@ use timegrapher_core::{analysis_take, audio, csv, power_reserve, take, twostate}
 
 pub use timegrapher_core::take::MANIFEST;
 
+#[path = "session_cycled.rs"]
+mod cycled;
 #[path = "session_trial.rs"]
 mod trial;
 pub use trial::PoiseTrial;
@@ -605,15 +607,10 @@ fn read_take_of(
         quiet: true,
         card_clock: false,
     };
-    let mut readings = Vec::new();
-    let mut left_out = Vec::new();
     for e in &m.recordings {
         position_of(e)?;
-        match read_one_or_left_out(e, &ctx)? {
-            Ok((r, _)) => readings.push(r),
-            Err(l) => left_out.push(l),
-        }
     }
+    let (readings, left_out, ..) = read_entries(&m, &ctx, |_| {})?;
     Ok(Some(serde_json::json!({
         "session_file": session_file,
         "readings": readings,
@@ -678,11 +675,13 @@ impl LeftOut {
     }
 
     /// The line the summary and the note print: the file, the position,
-    /// the stretch ([`Self::span`]) and core's reason.
+    /// the stretch ([`Self::span`]) and core's reason. A whole folder's
+    /// file, ".", names nothing.
     pub fn text(&self) -> String {
+        let file = Some(&self.file).filter(|f| *f != ".");
         format!(
-            "{}, {}, {}, left out: {}",
-            self.file,
+            "{}{}, {}, left out: {}",
+            file.map_or(String::new(), |f| format!("{f}, ")),
             self.position
                 .map_or("-".to_string(), Position::display_label),
             self.span(),
@@ -749,15 +748,20 @@ fn cycles_of(c: &Ctx, read: &take::EntryRead) -> Vec<session::Cycle> {
     }
 }
 
-/// The beat's shape of an entry's reading: as measured when a take kept
-/// as its analysis was kept, else read from its sound; none for noise, or
-/// where `--no-shape` or the session file turns it off.
+/// Whether a reading `m` is given a beat's shape: not for noise, nor where
+/// `--no-shape` or the session file turns it off.
+fn shape_wanted(c: &Ctx, m: &session::Measurement) -> bool {
+    m.watch_heard && !c.o.no_shape && c.m.shape != Some(false)
+}
+
+/// The beat's shape of an entry's reading ([`shape_wanted`]): as measured
+/// when a take kept as its analysis was kept, else read from its sound.
 fn shape_of(
     e: &RecordingEntry,
     c: &Ctx,
     read: &take::EntryRead,
 ) -> Result<Option<session::ShapeSummary>, take::EntryError> {
-    let shape = if !read.measurement.watch_heard || c.o.no_shape || c.m.shape == Some(false) {
+    let shape = if !shape_wanted(c, &read.measurement) {
         None
     } else if let Some(k) = &read.kept {
         // Measured on the sound when the take was kept.
@@ -774,19 +778,38 @@ fn shape_of(
                     })
                 });
         i.and_then(|i| k.shape_of(i))
-            .map(|s| session::ShapeSummary {
-                from_s: s.summary.from_s.or(Some(s.from_s)),
-                ..s.summary.clone()
-            })
-    } else if let Some((from, len)) =
-        analysis_take::shape_stretch(&read.masked, read.settle_s, read.end_s)
-    {
-        let (x, fs) = excerpt(&read.files, from, len, c.m.usb_whine.unwrap_or_default())?;
-        analysis_take::measure_shape(&x, fs, &read.log.beats, read.log.bph, from)
+            .map(analysis_take::StoredShape::summary_from)
+    } else if let Some(at) = analysis_take::shape_stretch(&read.masked, read.settle_s, read.end_s) {
+        shape_read(c, &read.files, &read.log, at)?
     } else {
         None
     };
     Ok(shape)
+}
+
+/// The beat's shape read from the sound `files` whose beats are `log`, over
+/// the `len` seconds from `from`.
+fn shape_read(
+    c: &Ctx,
+    files: &[PathBuf],
+    log: &timegrapher_core::stream::BeatLog,
+    (from, len): (f64, f64),
+) -> Result<Option<session::ShapeSummary>, String> {
+    let (x, fs) = excerpt(files, from, len, c.m.usb_whine.unwrap_or_default())?;
+    Ok(analysis_take::measure_shape(
+        &x, fs, &log.beats, log.bph, from,
+    ))
+}
+
+/// The line on stderr as the recording `file` in `position` is read:
+/// written over the one before it on a terminal.
+fn analysing(c: &Ctx, file: &str, position: Position) {
+    let line = analysing_line(file, position, c.o.position_names);
+    if c.tty {
+        eprint!("\r{line:<70}");
+    } else {
+        eprintln!("{line}");
+    }
 }
 
 fn read_one_inner(
@@ -803,14 +826,8 @@ fn read_one_inner(
 > {
     let position = position_of(e)?;
     let (cfg, cal) = stream_config(c)?;
-    if c.quiet {
-    } else if c.tty {
-        eprint!(
-            "\r{:<70}",
-            analysing_line(&e.file, position, c.o.position_names)
-        );
-    } else {
-        eprintln!("{}", analysing_line(&e.file, position, c.o.position_names));
+    if !c.quiet {
+        analysing(c, &e.file, position);
     }
     // The take opened as every surface opens it.
     let settings = take::EntrySettings {
@@ -900,6 +917,7 @@ fn read_one_inner(
             cycles,
             shape,
             reference: e.reference.clone(),
+            run: None,
         },
         context,
         (run, heard_s),
@@ -1133,13 +1151,19 @@ fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
 
 /// Every entry of the session file read, in its order, as `session`
 /// reads its take and the kept tests a trial correction rests on: an
-/// entry with nothing to read is left out and passed to `on_left`. With
-/// them, the run of an entry read as a long take, and the seconds heard.
+/// entry with nothing to read is left out and passed to `on_left`. The one
+/// entry of a run the stand turned through positions gives a reading for
+/// each ([`cycled::read`]). With them, the run of an entry read as a long take, and the seconds heard.
 pub(crate) fn read_entries(
     m: &Manifest,
     ctx: &Ctx<'_>,
     mut on_left: impl FnMut(&LeftOut),
 ) -> Result<Entries, String> {
+    if let (Some(run), [e]) = (take::cycled_run(ctx.base, m)?, &m.recordings[..]) {
+        let read = cycled::read(e, &run, ctx)?;
+        read.1.iter().for_each(on_left);
+        return Ok(read);
+    }
     let mut readings = Vec::new();
     let mut left_out = Vec::new();
     let mut long_run = None;
@@ -1484,19 +1508,21 @@ pub fn signed(v: Option<f64>, digits: usize) -> String {
     })
 }
 
-/// The state of wind in words: `wind_h` is hours since the watch was
-/// fully wound. A reading without it is "not given", never fully wound.
-pub fn wind(w: Option<f64>) -> String {
-    match w {
-        None => "not given".into(),
-        Some(w) => timegrapher_core::reading_text::wind_words(w),
+/// A reading's state of wind in words: `wind_h` is hours since the watch
+/// was fully wound. A reading without it is "not given", never fully wound;
+/// one over a cycled run says the run ([`take::RunRead`]).
+pub fn wind(r: &Reading) -> String {
+    match (&r.run, r.wind_h) {
+        (Some(run), _) => run.text.clone(),
+        (None, None) => "not given".into(),
+        (None, Some(w)) => timegrapher_core::reading_text::wind_words(w),
     }
 }
 
 /// A state of wind in a sentence ("at full wind", "24 h after winding",
-/// "wind not given").
-fn wind_state(w: Option<f64>) -> String {
-    let words = timegrapher_core::reading_text::wind_state_words(w);
+/// "wind not given"), or the cycled `run` its readings are over.
+fn wind_state(w: Option<f64>, run: Option<&str>) -> String {
+    let words = timegrapher_core::reading_text::state_words(w, run);
     if w.is_some_and(|w| w <= 0.0) {
         format!("at {words}")
     } else {
@@ -1581,7 +1607,7 @@ pub(crate) fn poise_lines(s: &Session) -> Vec<String> {
         .map(|p| {
             format!(
                 "Poise {}: {}",
-                wind_state(p.wind_h),
+                wind_state(p.wind_h, p.run.as_deref()),
                 s.names.poise_text(&p.fit.text)
             )
         })
@@ -1623,8 +1649,12 @@ fn print_watch(s: &Session) {
 
 /// One line for each position's reading, under its heading.
 fn print_readings(s: &Session) {
+    // As wide as the longest words: a cycled run's, or many hours after winding.
+    let w = (s.readings.iter())
+        .map(|r| wind(r).chars().count())
+        .fold(18, usize::max);
     println!(
-        "{:<21} {:<18} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  Recording",
+        "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  Recording",
         "Position",
         "Wind",
         "Rate",
@@ -1638,7 +1668,7 @@ fn print_readings(s: &Session) {
         "Reference"
     );
     println!(
-        "{:<21} {:<18} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}",
+        "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}",
         "", "", "s/d", "deg", "ms", "ms", "us", "s/d", "%", "%", "s/d, deg, ms"
     );
     for rd in &s.readings {
@@ -1658,9 +1688,9 @@ fn print_readings(s: &Session) {
         let clock = if m.calibrated { "" } else { " (card clock)" };
         if !m.watch_heard {
             println!(
-                "{:<21} {:<18} {:<62} {:>17}  {}{clock}",
+                "{:<21} {:<w$} {:<62} {:>17}  {}{clock}",
                 rd.position.label_in(s.names),
-                wind(rd.wind_h),
+                wind(rd),
                 session::no_regular_beat_in(m, rd.bph_set),
                 rf,
                 rd.label,
@@ -1668,9 +1698,9 @@ fn print_readings(s: &Session) {
             continue;
         }
         println!(
-            "{:<21} {:<18} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
+            "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
             rd.position.label_in(s.names),
-            wind(rd.wind_h),
+            wind(rd),
             signed(m.rate_s_per_day, 1),
             opt(m.amplitude_deg, 0),
             opt(m.beat_error(), 2),
@@ -1704,7 +1734,10 @@ fn print_notes(s: &Session) {
             "The sound card's clock is corrected where a clock log or card_ppm_fast is given."
         );
     }
-    if s.readings.iter().any(|r| r.wind_h.is_none()) {
+    if let Some(n) = s.report.run_note {
+        println!("{n}");
+    }
+    if (s.readings.iter()).any(|r| r.wind_h.is_none() && r.run.is_none()) {
         println!(
             "Wind is the hours since the watch was fully wound (wind_h in the session file); readings where it is not given are their own state, never taken as fully wound, and are left out of the isochronism and Ie."
         );
@@ -1719,7 +1752,7 @@ fn state_line(st: &timegrapher_core::session::StateIndices, names: PositionNames
     format!(
         "{:<21} X {} s/d (H {}, V {}); D {} s/d, {} deg; DVH {} s/d, {} deg; Di {} s/d; largest beat error {}",
         {
-            let w = wind_state(st.wind_h);
+            let w = wind_state(st.wind_h, st.run.as_deref());
             w[..1].to_uppercase() + &w[1..]
         },
         signed(st.x, 1),
@@ -1756,8 +1789,8 @@ fn print_states(s: &Session) {
             "Isochronism  {} {} s/d from {} to {} ({} deg, beat error {} ms)",
             i.position.label_in(s.names),
             signed(Some(i.rate_change), 1),
-            wind_state(Some(i.from_wind_h)).trim_start_matches("at "),
-            wind_state(Some(i.to_wind_h)).trim_start_matches("at "),
+            wind_state(Some(i.from_wind_h), None).trim_start_matches("at "),
+            wind_state(Some(i.to_wind_h), None).trim_start_matches("at "),
             signed(i.amplitude_change, 0),
             signed(i.beat_error_change, 2)
         );

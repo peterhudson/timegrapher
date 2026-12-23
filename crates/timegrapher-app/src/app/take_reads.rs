@@ -555,7 +555,7 @@ impl TimegrapherApp {
 
     /// Each position's settled stretches: a run's turned through positions
     /// on a stand from its visits, as its session names only the first.
-    fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
+    pub(super) fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
         if let Some(visits) = self.reserve_stretches() {
             return visits;
         }
@@ -870,7 +870,7 @@ impl TimegrapherApp {
                     self.bench.results.bg.reserve_live = None;
                     // The pane, shown before its run was read, makes room.
                     if first {
-                        self.fit_reserve_row();
+                        self.grow_reserve_row();
                     }
                 }
                 Err(true) => return,

@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::*;
 use crate::session::Position;
@@ -709,6 +710,9 @@ impl ByteStream for Failing {
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
+    }
 }
 
 /// [`failing_roles`], matched.
@@ -1252,4 +1256,114 @@ fn match_stopped_keeps_where_it_was_matched() {
     assert_eq!(shaft(&bus), matched_at, "back where it was matched");
     let [r, t] = s.angles().unwrap();
     assert!(r.abs() < 0.1 && t.abs() < 0.1, "{r}, {t}");
+}
+
+/// A bus that sets the E-STOP as the packet after `left` more goes out,
+/// and with `lost`, loses every answer while the E-STOP is on.
+struct Stopping {
+    bus: SharedSim,
+    left: Arc<AtomicUsize>,
+    lost: bool,
+    e_stop: Arc<AtomicBool>,
+}
+
+impl ByteStream for Stopping {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        match self.left.load(Ordering::Relaxed) {
+            0 => self.e_stop.store(true, Ordering::Relaxed),
+            usize::MAX => {}
+            left => self.left.store(left - 1, Ordering::Relaxed),
+        }
+        self.bus.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if self.lost && self.e_stop.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.bus.read_exact(buf)
+    }
+    fn set_reply_wait(&mut self, wait: std::time::Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.bus.clear_input()
+    }
+}
+
+/// A stand set up before, at 3 Down, whose next Match is stopped after
+/// `after` packets ([`Stopping`]). Gives the Set Up it was pressed in, the
+/// E-STOP lifted again, and whether Match failed.
+fn match_cut_short(after: usize, lost: bool, store: &std::path::Path) -> (SetUp, bool) {
+    let (bus, mut s) = matched([2048, 300], store);
+    s.finish(StandLimits::REFERENCE, PositionNames::Crown)
+        .unwrap();
+    let three = Target::Position(Position::H9.code());
+    s.bench.move_to(three, Some(HIGH)).unwrap();
+    let e_stop = Arc::new(AtomicBool::new(false));
+    let left = Arc::new(AtomicUsize::new(after));
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let stream = Stopping {
+        bus,
+        left: Arc::clone(&left),
+        lost,
+        e_stop: Arc::clone(&e_stop),
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(stream)), store);
+    let mut s = SetUp::on(bench, id(), store.to_path_buf());
+    s.stop_on(Arc::clone(&e_stop));
+    let failed = s.matched().is_err();
+    left.store(usize::MAX, Ordering::Relaxed);
+    e_stop.store(false, Ordering::Relaxed);
+    (s, failed)
+}
+
+/// Match stopped at each packet in turn, then Set Up closed: the stand
+/// either makes every turn a plan can ask for, or isn't set up until it is
+/// matched again, so no plan starts on it and ends at 180° (#3571).
+#[test]
+fn a_stand_ready_after_a_stopped_match_refuses_no_turn() {
+    let (mut ready, mut not) = (0, 0);
+    for after in 0..120 {
+        let p = scratch(&format!("match-cut-{after}"));
+        let (mut s, failed) = match_cut_short(after, false, &p);
+        if !kept(&p).set_up() {
+            not += 1;
+            s.matched().unwrap();
+            assert!(kept(&p).set_up(), "matched again, after {after}");
+        } else if failed {
+            ready += 1;
+        }
+        for deg in [-90.0, 90.0, 180.0, 0.0] {
+            let to = Target::Angles {
+                tilt_deg: Some(0.0),
+                rotation_deg: Some(deg),
+            };
+            let turned = s.bench.move_to(to, Some(HIGH));
+            assert!(turned.is_ok(), "after {after}, to {deg}°: {turned:?}");
+        }
+    }
+    assert!(ready > 0 && not > 0, "{ready} ready, {not} not");
+}
+
+/// The E-STOP on and an answer lost at the same packet of Match: a zero
+/// may be forgotten, and the next Match works all the same (#3571).
+#[test]
+fn match_after_a_stop_that_lost_an_answer_works() {
+    let mut forgotten = 0;
+    for after in 0..120 {
+        let p = scratch(&format!("match-lost-{after}"));
+        let (mut s, failed) = match_cut_short(after, true, &p);
+        let k = kept(&p);
+        if failed && k.rotation.zero.and(k.tilt.zero).is_none() {
+            forgotten += 1;
+        }
+        let again = s.matched();
+        assert!(again.is_ok(), "after {after}: {again:?}");
+    }
+    assert!(forgotten > 0, "some runs forget a zero");
 }

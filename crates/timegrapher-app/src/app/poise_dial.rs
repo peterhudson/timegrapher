@@ -414,9 +414,9 @@ pub(super) const ALONG: f32 = 3.0;
 /// Where the mean ring's name of `size` goes: the first of the slowest
 /// `bearing` and half a stop either side of it whose whole box, backing
 /// and a dot's radius round it, holds none of `keep_off`, as drawn
-/// (Walter, #1499), else half a stop past the slowest. With `round` (two
-/// tests, Walter 99 on #2721), all round the ring in quarter stops, the
-/// nearest place that covers fewest points, then fewest of the lines.
+/// (Walter, #1499). Where none is, and always with `round` (two tests,
+/// Walter 99 on #2721), all round the ring in quarter stops: the nearest
+/// place that covers fewest points, then fewest of the lines (#3018).
 pub(super) fn mean_name_off(
     dial: &Dial,
     (bearing, m, size): (f64, f64, Vec2),
@@ -434,10 +434,10 @@ pub(super) fn mean_name_off(
         (under(points), under(lines))
     };
     if !round {
-        return [bearing, bearing + half, bearing - half]
-            .into_iter()
-            .find(|&d| covered(d) == (0, 0))
-            .unwrap_or(bearing + half);
+        let near = [bearing, bearing + half, bearing - half];
+        if let Some(clear) = near.into_iter().find(|&d| covered(d) == (0, 0)) {
+            return clear;
+        }
     }
     let step = half / 2.0;
     let steps = (360.0 / step) as i32 / 2;

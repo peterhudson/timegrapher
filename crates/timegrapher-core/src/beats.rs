@@ -9,7 +9,7 @@
 //! the template as a whole. The second pass is run again with a template
 //! rebuilt from its own beats.
 
-use crate::dsp::{argmax, correlate, median_f32, moving_average, parabolic, upper_median_f32};
+use crate::dsp::{argmax, correlate, median_f32, moving_average, parabolic};
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -721,16 +721,15 @@ pub(crate) fn trimmed_template(env: &[f32], fs: f64, times: &[f64]) -> Option<Ve
 
 /// `trimmed_template` from `pre_s` before each time.
 pub fn trimmed_template_from(env: &[f32], fs: f64, times: &[f64], pre_s: f64) -> Option<Vec<f32>> {
-    window_stat(env, fs, times, pre_s, POST_S, |c| {
-        crate::dsp::trimmed_mean_f32(c, TEMPLATE_TRIM)
-    })
+    let windows = windows_at(env, fs, times, pre_s, POST_S);
+    column_stat(&windows, |c| crate::dsp::trimmed_mean_f32(c, TEMPLATE_TRIM))
 }
 
 /// Median of the windows from `pre_s` before to `post_s` after each time,
 /// taken per sample as the upper of the two middle values
-/// ([`upper_median_f32`]). Windows that run off either end of the envelope
-/// are left out, and with none left there is no template: None, not a
-/// template of NaN (#1210).
+/// (as [`crate::dsp::upper_median_f32`]). Windows that run off either end
+/// of the envelope are left out, and with none left there is no template:
+/// None, not a template of NaN (#1210).
 ///
 /// Not the mean of the two middle values (#839): on the seeded stand noise
 /// that would read all four known false watches as `no_watch`, but a brief
@@ -744,40 +743,38 @@ pub fn median_window(
     pre_s: f64,
     post_s: f64,
 ) -> Option<Vec<f32>> {
-    window_stat(env, fs, times, pre_s, post_s, upper_median_f32)
+    let windows = windows_at(env, fs, times, pre_s, post_s);
+    column_stat(&windows, |c| c[c.len() / 2])
 }
 
-fn window_stat(
-    env: &[f32],
+/// `stat` of the windows' values at each sample, sorted, or None with no
+/// windows.
+fn column_stat(windows: &[&[f32]], stat: impl Fn(&mut [f32]) -> f32) -> Option<Vec<f32>> {
+    let len = windows.first()?.len();
+    let mut out = Vec::with_capacity(len);
+    crate::dsp::sorted_columns(windows, len, |c| out.push(stat(c)));
+    Some(out)
+}
+
+/// The stretch of `env` from `pre_s` before to `post_s` after each time,
+/// but those that run off either end of it.
+fn windows_at<'a>(
+    env: &'a [f32],
     fs: f64,
     times: &[f64],
     pre_s: f64,
     post_s: f64,
-    stat: impl Fn(&mut [f32]) -> f32,
-) -> Option<Vec<f32>> {
+) -> Vec<&'a [f32]> {
     let pre = (pre_s * fs).round() as usize;
     let post = (post_s * fs).round() as usize;
     let len = pre + post;
-    let starts: Vec<usize> = times
+    times
         .iter()
         .filter_map(|&t| {
             let c = (t * fs).round() as isize - pre as isize;
-            (c >= 0 && c as usize + len <= env.len()).then_some(c as usize)
+            (c >= 0 && c as usize + len <= env.len()).then(|| &env[c as usize..c as usize + len])
         })
-        .collect();
-    if starts.is_empty() {
-        return None;
-    }
-    let mut col = vec![0.0f32; starts.len()];
-    let window = (0..len)
-        .map(|k| {
-            for (c, &s) in col.iter_mut().zip(&starts) {
-                *c = env[s + k];
-            }
-            stat(&mut col)
-        })
-        .collect();
-    Some(window)
+        .collect()
 }
 
 /// Find every beat in an envelope.

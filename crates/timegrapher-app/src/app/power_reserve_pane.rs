@@ -188,7 +188,7 @@ impl TimegrapherApp {
                  position on the Position card, then press Start Test on the Listen card. It \
                  runs until the watch stops, keeping the computer awake.",
                 true,
-                None,
+                self.new_test_why_not(),
             ) {
                 self.new_take(NewTake::PowerReserve, false);
             }
@@ -292,6 +292,7 @@ impl TimegrapherApp {
     /// The test itself, once its session is listening: in the position the
     /// card has now, which it then holds.
     pub(super) fn begin_reserve(&mut self) {
+        self.test_places();
         // A Power Reserve Test begins at full wind.
         self.started_from_full_wind(true);
         let wind_h = self.take_wind_h();
@@ -335,24 +336,15 @@ impl TimegrapherApp {
         self.reveal_pane(Pane::PowerReserve);
     }
 
-    /// Keep listening while the window isn't drawing: save and read the
-    /// sound that has come in, follow a Power Reserve Test to its end,
-    /// and stop a take with no beat heard (Stop With No Beat). A test
-    /// plan is followed too, listening or waiting for a step's time, so
-    /// each step starts and ends when due (#3424). Called from
-    /// [`crate::pump`]'s thread.
+    /// The bench's work whether it is drawn or not, behind another tab or
+    /// with the window minimised (#3512): save and read the sound that has
+    /// come in, see its saves end, move its test and its test plan on, and
+    /// stop a take with no beat heard (Stop With No Beat). No part of it
+    /// may wait for a frame. Called from [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
-        let plan = self.plan_goes_on();
-        if self.bench.recording.capture.is_none() && !plan {
-            return 0;
-        }
-        // With no input too: a step's save is seen to end there, which the
-        // plan waits for (#3481).
         let taken = self.poll_for(super::PUMP_BUDGET);
-        if plan {
-            self.guided_follow();
-            self.bench_frame(false);
-        }
+        self.guided_follow();
+        self.bench_frame(false);
         self.reserve_follow();
         self.no_beat_follow();
         taken
@@ -492,37 +484,26 @@ impl TimegrapherApp {
         let Some((log, fit, breaks)) = self.reserve_inputs() else {
             return Vec::new();
         };
-        power_reserve::hours_from(
-            &log,
-            fit.as_ref(),
-            &breaks,
-            &self.bench.take.masked,
-            first,
-            to,
-            from_hour,
-        )
+        // A visit left out is read in no hour (Norm 262 on #3415).
+        let unread = self.reserve_visits().map_or_else(Vec::new, |v| {
+            power_reserve::cycle::unread_visits(v, log.duration_s)
+        });
+        let masked = timegrapher_core::session::with_holes(&self.bench.take.masked, &unread);
+        power_reserve::hours_from(&log, fit.as_ref(), &breaks, &masked, first, to, from_hour)
     }
 
-    /// The Power Reserve pane's row as the pane is first shown: at its
-    /// content's height, no less than a pane's least, the Paper Strip
-    /// keeping the rest until dragged; with a run already read (a long
-    /// take's, read before the pane showed), grown to show its charts and
-    /// table, as an opened run's take is.
-    pub(super) fn fit_reserve_row(&mut self) {
-        let pane = Pane::PowerReserve;
-        match self
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.as_ref())
-        {
-            Some(r) => grow_row(
+    /// The Power Reserve pane's row as the pane is first shown: with a
+    /// run already read (a long take's, read before the pane showed),
+    /// grown to show its charts and table, as an opened run's take is;
+    /// with none, left as it is, for the panes beside it (#3501).
+    pub(super) fn grow_reserve_row(&mut self) {
+        let test = self.bench.test.reserve.as_ref();
+        if let Some(r) = test.and_then(|t| t.results.as_ref()) {
+            grow_row(
                 &mut self.bench.panes_view.panes.tiles,
-                pane,
+                Pane::PowerReserve,
                 reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series),
-            ),
-            None => fit_row(&mut self.bench.panes_view.panes.tiles, pane, MIN_PANE_H),
+            );
         }
     }
 

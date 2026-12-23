@@ -75,7 +75,7 @@ const MATCH_ITEMS: [&str; 3] = [
 /// What Match says while the stand turns to the pose it draws (Hugh 211
 /// on #3357): "Turning to 6 Down…".
 pub(super) fn turning_words(names: PositionNames) -> String {
-    format!("Turning to {}…", setup::rest_words(names))
+    timegrapher_core::stand::turning_to(&setup::rest_words(names))
 }
 
 /// Hugh 189's addendum on #3219, from the bench: Match by eye was about
