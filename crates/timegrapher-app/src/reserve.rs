@@ -207,7 +207,7 @@ impl Test {
             c.lost(from);
         }
         let mut r = self.results_as(Ending::RecordingFailed, Some(&c), to_true)?;
-        r.hours = self.so_far.clone();
+        r.keep_hours(self.so_far.clone());
         r.wind_s = self.wind_s;
         Some(r)
     }

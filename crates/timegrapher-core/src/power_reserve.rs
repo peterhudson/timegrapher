@@ -866,8 +866,15 @@ impl Results {
     pub fn read_hours(&mut self, sound: &Sound) {
         let run = (self.first_beat_s, self.last_beat_s);
         let rounds = self.cycle.as_ref().and_then(|c| c.rounds(&self.pauses));
-        self.hours = hours_of_run(sound, run, 0, rounds.as_ref());
-        self.hours_read = rounds.map(|_| rounds::HoursRead::WholeRounds);
+        let hours = hours_of_run(sound, run, 0, rounds.as_ref());
+        self.keep_hours(hours);
+    }
+
+    /// Its hours, `hours` as [`hours_of_run`] read them, marked with how
+    /// ([`Self::hours_read`]).
+    pub fn keep_hours(&mut self, hours: Vec<Hour>) {
+        self.hours = hours;
+        self.hours_read = (self.mean_over()).map(|_| rounds::HoursRead::WholeRounds);
     }
 
     /// [`Self::read_hours`] from its take, opened whole: cut where the
