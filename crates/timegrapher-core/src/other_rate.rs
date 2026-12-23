@@ -180,10 +180,16 @@ fn locked_on(
         Some((span, bph, since, to))
     };
     let mut held: Vec<(usize, Vec<f32>)> = Vec::new();
-    // Each piece is listened to while the next is read.
-    let heard: Vec<_> = std::thread::scope(|s| {
+    // A piece is listened to on each core while the next is read.
+    let mut heard: Vec<_> = std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let listener = s.spawn(|| rx.into_iter().filter_map(listen).collect());
+        let (pieces, listen) = (&pieces, &listen);
+        let listener = s.spawn(move || {
+            let rx = std::sync::Mutex::new(rx);
+            let next = || rx.lock().expect("a listener panicked").recv().ok();
+            let heard = crate::cores::on_every_core(pieces, |_| next().and_then(listen));
+            heard.into_iter().flatten().collect()
+        });
         let read = feed(&stretches, &mut |p, block| {
             match held.iter_mut().find(|h| h.0 == p) {
                 Some(h) => h.1.extend_from_slice(block),
@@ -199,6 +205,7 @@ fn locked_on(
         let heard = (listener.join()).unwrap_or_else(|e| std::panic::resume_unwind(e));
         read.map(|()| heard)
     })?;
+    heard.sort_by_key(|h: &(usize, u32, usize, usize)| h.2);
     let mut out: Vec<(usize, Locked)> = Vec::new();
     for (span, bph, since, to) in heard {
         match out.iter_mut().find(|o| o.0 == span && o.1 .0 == bph) {
@@ -221,10 +228,18 @@ fn locked_on(
 fn may_lock_in(sound: &[f32], fs: f64, a: &AnalysisConfig) -> Option<(usize, usize)> {
     let min_snr = crate::live::LiveConfig::default().min_snr;
     let env = crate::dsp::envelope(sound, fs, &a.envelope);
+    // One sample for each width the envelope is smoothed over, and the
+    // loudest of the sound's there, which clips if any does.
+    let thin = ((a.envelope.smooth_s * fs).round() as usize).max(1);
+    let louder = |m: f32, &v: &f32| if v.abs() > m.abs() { v } else { m };
+    let peaks = sound.chunks(thin).map(|c| c.iter().fold(0.0, louder));
+    let x: Vec<f32> = peaks.collect();
+    let env: Vec<f32> = env.into_iter().step_by(thin).collect();
+    let fs = fs / thin as f64;
     let span = (SHORT_SPAN_S * fs) as usize;
     let rate_in = |from: usize| {
-        let to = sound.len().min(from + span / 2);
-        let (x, env) = (&sound[from..to], &env[from..to]);
+        let to = x.len().min(from + span / 2);
+        let (x, env) = (&x[from..to], &env[from..to]);
         let bph = crate::beats::guess_bph(env, fs);
         let (beats, _) = crate::beats::detect(env, fs, bph);
         let jitter_us = crate::timing::fit(&beats, bph).map(|f| f.jitter_us);
@@ -233,16 +248,17 @@ fn may_lock_in(sound: &[f32], fs: f64, a: &AnalysisConfig) -> Option<(usize, usi
             || scatter.is_some_and(|f| f < crate::beats::NOISE_DOUBT_FRACTION))
         .then_some(bph)
     };
-    let starts: Vec<usize> = (0..sound.len()).step_by((span / 2).max(1)).collect();
-    let locks = crate::cores::on_every_core(&starts, |&from| {
+    let starts: Vec<usize> = (0..x.len()).step_by((span / 2).max(1)).collect();
+    let locks = |from: &usize| {
         let near = [from.checked_sub(span / 4), Some(from + span / 4)];
-        rate_in(from).is_some_and(|bph| {
-            (near.into_iter().flatten()).any(|f| f < sound.len() && rate_in(f) == Some(bph))
+        rate_in(*from).is_some_and(|bph| {
+            (near.into_iter().flatten()).any(|f| f < x.len() && rate_in(f) == Some(bph))
         })
-    });
-    let first = starts[locks.iter().position(|&l| l)?];
-    let last = starts[locks.iter().rposition(|&l| l)?];
-    Some((first.saturating_sub(span), sound.len().min(last + 2 * span)))
+    };
+    let first = starts.iter().copied().find(locks)?;
+    let last = starts.iter().copied().rfind(locks)?;
+    let (lo, hi) = (first.saturating_sub(span), last + 2 * span);
+    Some((lo * thin, sound.len().min(hi * thin)))
 }
 
 /// Where the first beat of a watch is, samples, in the sound from sample
