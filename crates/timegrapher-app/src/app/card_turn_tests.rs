@@ -1292,6 +1292,29 @@ fn the_sound_stops_coming_as_the_stand_arrives() {
 const HEARD: f64 = 20.0;
 const LATE: f64 = 50.0;
 
+/// A test measuring as listening runs behind, its stand, where the station
+/// has one, open and still.
+fn test_under_way(a: &mut TimegrapherApp) {
+    a.bench.test.guided = Some(crate::guided::Test::new().timed(1.0, 2.0));
+    a.bench.test.guided.as_mut().unwrap().tick(HEARD - 1.0);
+    if let Some(id) = a.station().stand.clone() {
+        let motion = a.stand_motion(&id);
+        a.bench.test.stand = Some(a.open_test_stand(id, motion));
+        assert_eq!(a.late_by_hand_s(), 0.0);
+    }
+}
+
+fn paused_and_resumed(a: &mut TimegrapherApp) {
+    test_under_way(a);
+    a.apply_guided_action(crate::guided::Action::Pause, HEARD);
+    a.apply_guided_action(crate::guided::Action::Resume, HEARD);
+}
+
+fn restarted(a: &mut TimegrapherApp) {
+    test_under_way(a);
+    a.apply_guided_action(crate::guided::Action::Redo, HEARD);
+}
+
 /// Listening behind, the sound still to come is from before the watch
 /// moved: however it came to a new position, or was held, none of that
 /// sound is read there (#3710).
@@ -1300,7 +1323,7 @@ fn no_late_sound_is_read_in_a_new_position() {
     // By hand, or held and let go at rest: what's still to come is masked
     // or settles at once.
     type Way = fn(&mut TimegrapherApp);
-    let by_hand: [(&str, bool, Way); 7] = [
+    let by_hand: [(&str, bool, Way); 10] = [
         ("a pick, no stand", false, |a| {
             a.pick_position(Position::CrownDown)
         }),
@@ -1330,12 +1353,14 @@ fn no_late_sound_is_read_in_a_new_position() {
             t.tick(HEARD);
             a.apply_guided_action(crate::guided::Action::Next, HEARD);
         }),
-        ("a test paused and resumed", false, |a| {
-            a.bench.test.guided = Some(crate::guided::Test::new().timed(1.0, 2.0));
-            a.bench.test.guided.as_mut().unwrap().tick(HEARD - 1.0);
-            a.apply_guided_action(crate::guided::Action::Pause, HEARD);
-            a.apply_guided_action(crate::guided::Action::Resume, HEARD);
-        }),
+        ("a test paused and resumed", false, paused_and_resumed),
+        ("a test restarted", false, restarted),
+        (
+            "a stand's test paused and resumed",
+            true,
+            paused_and_resumed,
+        ),
+        ("a stand's test restarted", true, restarted),
     ];
     for (k, (way, stand, act)) in by_hand.into_iter().enumerate() {
         let log = Log::default();
