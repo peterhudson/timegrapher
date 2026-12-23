@@ -3156,7 +3156,7 @@ impl eframe::App for TimegrapherApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::frame_built();
-        self.e_stop_if_pressed();
+        let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
         if std::mem::take(&mut self.bench.recording.listen_pending) && !self.running() {
             self.quick_listen(false);
@@ -3223,6 +3223,7 @@ impl eframe::App for TimegrapherApp {
         self.reread_library_on_focus(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);
     }
@@ -3318,9 +3319,9 @@ fn no_regular_beat(r: &LiveReading) -> String {
 
 /// A take's changes of position and the settling after each.
 type Positions = timegrapher_core::take::Positions<Position>;
-/// The positions shown, and those recorded under them where painting
-/// changed them.
-type Layers = (Positions, Option<Positions>);
+/// The positions shown, those recorded under them where painting changed
+/// them, and where they stop being read.
+type Layers = (Positions, Option<Positions>, session::Ends);
 
 /// One entry per stretch in one position, as a session file lists it:
 /// start, end and the position's code.
@@ -3328,10 +3329,10 @@ type Entries = Vec<(Option<f64>, Option<f64>, String)>;
 
 /// The session file's entries for `spans` (start, end, position) and the
 /// settling that begins them: one per stretch, from the end of its
-/// settling to the next change; one with no times while the watch stayed
-/// put.
+/// settling to the next change or where the take stops being read; one
+/// with no times while the watch stayed put and is read to the end.
 fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries {
-    let one = spans.len() == 1;
+    let one = matches!(spans, [s] if s.1.is_infinite());
     spans
         .iter()
         .enumerate()
@@ -3526,6 +3527,10 @@ mod replay_tests;
 #[cfg(test)]
 #[path = "app_cards_tests.rs"]
 mod cards_tests;
+
+#[cfg(test)]
+#[path = "app_read_end_tests.rs"]
+mod read_end_tests;
 
 #[cfg(test)]
 #[path = "app_settle_row_tests.rs"]

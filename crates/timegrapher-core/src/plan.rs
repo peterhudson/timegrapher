@@ -560,6 +560,10 @@ pub struct StepRun {
     pub last_beat: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_deg: Option<f64>,
+    /// The visits a Cycle left out, in order: each position's common code
+    /// and why (#3415).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<(String, crate::power_reserve::LeftOut)>,
 }
 
 /// One run of a plan on one watch.
@@ -737,6 +741,18 @@ impl Run {
         self.end(i, at, take)?;
         self.steps[i].watch_stopped = true;
         self.steps[i].last_beat = Some(last_beat.to_string());
+        Ok(())
+    }
+
+    /// Step `i`, a Cycle under way, left out its visit in `position` (a
+    /// common code) for `why` (#3415).
+    pub fn leave_out(
+        &mut self,
+        i: usize,
+        position: &str,
+        why: crate::power_reserve::LeftOut,
+    ) -> Result<(), String> {
+        self.step_mut(i)?.left_out.push((position.into(), why));
         Ok(())
     }
 

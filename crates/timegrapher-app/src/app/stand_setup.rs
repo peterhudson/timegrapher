@@ -186,8 +186,9 @@ pub(crate) struct StandSetup {
     stop: Arc<AtomicBool>,
     /// The E-STOP was pressed: Set Up moves the stand by itself no more
     /// (Which Motor's next move, the turn to 6 Down, Try It), only as the
-    /// person moves it (Vernon 404 on #3386, #3389).
-    e_stopped: bool,
+    /// person moves it (Vernon 404 on #3386, #3389). Core's Set Up stops
+    /// every move at it.
+    e_stopped: Arc<AtomicBool>,
     busy: Option<Busy>,
     fault: Option<String>,
     held: Option<Held>,
@@ -230,11 +231,11 @@ fn run(
     name: String,
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
-    stop: Arc<AtomicBool>,
+    (stop, e_stop): (Arc<AtomicBool>, Arc<AtomicBool>),
     changed: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
-    let mut s = match SetUp::open(&id) {
+    let mut s = match SetUp::open(&id, e_stop) {
         Ok(s) => s,
         Err(e) => {
             let _ = answers.send(Answer::Opened(Err(e)));
@@ -305,11 +306,12 @@ impl StandSetup {
             sheet.title,
             id.detail()
         ));
-        let (stop, ctx) = (Arc::clone(&sheet.stop), ctx.clone());
+        let stops = (Arc::clone(&sheet.stop), Arc::clone(&sheet.e_stopped));
+        let ctx = ctx.clone();
         let changed = Arc::clone(&sheet.changed);
         std::thread::Builder::new()
             .name("stand set up".into())
-            .spawn(move || run(id, name, asked, answered, stop, changed, ctx))
+            .spawn(move || run(id, name, asked, answered, stops, changed, ctx))
             .ok();
         sheet
     }
@@ -338,7 +340,7 @@ impl StandSetup {
             asks,
             answers,
             stop: Arc::new(AtomicBool::new(false)),
-            e_stopped: false,
+            e_stopped: Arc::default(),
             busy: Some(Busy::Opening),
             fault: None,
             held: None,
@@ -378,7 +380,7 @@ impl StandSetup {
     /// Which Motor for servo `n`, moving it unless the E-STOP was pressed:
     /// then it waits for Move It Again.
     fn show_unless_stopped(&mut self, n: usize) {
-        match self.e_stopped {
+        match self.e_stopped() {
             true => self.step = Step::WhichMotor(n),
             false => self.show(n),
         }
@@ -387,14 +389,14 @@ impl StandSetup {
     /// Move It Again: Which Motor's moves start again for servo `n`, as
     /// the person asked.
     fn move_again(&mut self, n: usize) {
-        self.e_stopped = false;
+        self.goes_on();
         self.show(n);
     }
 
     /// Which Motor from the start, as the person asked: both answers
     /// forgotten.
     fn ask_again(&mut self) {
-        self.e_stopped = false;
+        self.goes_on();
         self.ways = [None, None];
         self.first = None;
         self.copied = None;
@@ -500,7 +502,7 @@ impl StandSetup {
             Some(Busy::Starting) => self.step = Step::Teach,
             // After an E-STOP, Match is kept and Try It waits: It Looks
             // Like This again goes on (#3389).
-            Some(Busy::Matching) if self.e_stopped => {}
+            Some(Busy::Matching) if self.e_stopped() => {}
             Some(Busy::Matching) => self.try_it(0),
             // Stopped (Space or the E-STOP), it asks at once.
             Some(Busy::Trying(n))
@@ -524,7 +526,7 @@ impl StandSetup {
     /// is any after an E-STOP (Vernon 404 on #3386).
     fn on_to_match(&mut self) {
         self.step = Step::Match;
-        if self.e_stopped {
+        if self.e_stopped() {
             return;
         }
         self.stop.store(false, Ordering::Relaxed);
@@ -542,6 +544,23 @@ impl StandSetup {
         self.ask(Ask::Try(n), Busy::Trying(n));
     }
 
+    /// Whether the E-STOP was pressed, and the person has started nothing
+    /// since.
+    fn e_stopped(&self) -> bool {
+        self.e_stopped.load(Ordering::Relaxed)
+    }
+
+    /// The person starts a move: the last E-STOP no longer stops it.
+    fn goes_on(&self) {
+        self.e_stopped.store(false, Ordering::Relaxed);
+    }
+
+    /// Yes, the Same Way, or a taught stand's Finish, as the person asked.
+    fn finish(&mut self, ask: Ask) {
+        self.goes_on();
+        self.ask(ask, Busy::Finishing);
+    }
+
     /// The person tapped picture `saw` for servo `n`.
     fn picked(&mut self, n: usize, saw: Saw) {
         let (Some(ids), Some(way)) = (self.servos, self.ways[n]) else {
@@ -550,7 +569,7 @@ impl StandSetup {
         if self.busy.is_some() {
             return;
         }
-        self.e_stopped = false;
+        self.goes_on();
         let answer = setup::Answer {
             bus_id: ids[n],
             way,
@@ -587,7 +606,7 @@ impl StandSetup {
         let due = self
             .shown_at
             .is_some_and(|t| now.duration_since(t) >= SHOW_AGAIN);
-        if due && self.busy.is_none() && self.fault.is_none() && !self.e_stopped {
+        if due && self.busy.is_none() && self.fault.is_none() && !self.e_stopped() {
             self.show(n);
         }
     }
@@ -597,7 +616,7 @@ impl StandSetup {
         if self.busy.is_some() || self.held.is_some() {
             return;
         }
-        self.e_stopped = false;
+        self.goes_on();
         self.stop.store(false, Ordering::Relaxed);
         let step_deg = sign * self.tap_deg;
         self.ask(Ask::Hold { role, step_deg }, Busy::Jogging);
@@ -613,8 +632,8 @@ impl StandSetup {
     /// The E-STOP: what moves stops, and nothing moves by itself after
     /// it, only as the person moves the stand (#3389).
     pub(super) fn e_stop(&mut self) {
+        self.e_stopped.store(true, Ordering::Relaxed);
         self.let_go();
-        self.e_stopped = true;
     }
 
     /// A held jog, the turn to 6 Down or a Try It move is running: a click
@@ -627,10 +646,11 @@ impl StandSetup {
     }
 }
 
-/// However Set Up goes (Settings closing too), a held jog stops.
+/// However Set Up goes (Settings closing too), what moves stops: Esc no
+/// longer reaches its thread.
 impl Drop for StandSetup {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.e_stop();
     }
 }
 
@@ -735,8 +755,13 @@ impl TimegrapherApp {
     /// to set up a stand the E-STOP holds, so it can be resumed. It stays
     /// held; the sheet reads it back as Set Up closes (Hugh 200 on #3290).
     pub(super) fn set_up_held_stand(&mut self, ctx: &egui::Context, i: usize) {
-        let refused = self.set_up_refused(i);
-        if refused.is_none() || refused.as_deref() == Some(stand_row::HELD_FIRST) {
+        // A stand turning back after the last Set Up is no reason to wait:
+        // this one stopped as it did, or another's.
+        let hold = self.stands.hold.as_ref();
+        let free = self.stands.setup.is_none()
+            && hold.is_none_or(super::set_up_hold::SetUpHold::turns_back);
+        let refused = self.stand_move_refused(i);
+        if free && refused.is_none_or(|why| why == stand_row::HELD_FIRST) {
             self.set_up_on(ctx, i, false);
         }
     }
@@ -756,8 +781,12 @@ impl TimegrapherApp {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
-        // Set Up moves it: where its last turn read it no longer holds.
-        self.stand_motion(&id).live.clear();
+        // Set Up moves the stand: where its last turn read it no longer
+        // holds, and it isn't known where until Set Up finishes, or turns
+        // back (#3449).
+        let motion = self.stand_motion(&id);
+        motion.live.clear();
+        motion.set_lost(true);
         // A test's own stands: Set Up opens no controller of its own.
         #[cfg(test)]
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
@@ -874,6 +903,7 @@ impl TimegrapherApp {
         // Finished, Set Up closes, back where it was opened from: the
         // station card says the stand is set up (#3310).
         let finished = s.finished.take().zip(s.id.clone());
+        let taught = s.differently;
         close |= finished.is_some();
         // Closed while teaching, the stand is kept as being taught, so not
         // set up, though it was before (Walter 189).
@@ -887,6 +917,10 @@ impl TimegrapherApp {
         }
         if let Some((missed, id)) = finished {
             self.stand_set_up(&id, true);
+            // A taught stand ends where its limits' middles are.
+            if !taught {
+                self.card_at_set_up_end(&id);
+            }
             if !missed.is_empty() {
                 self.stands.missed.insert(id, missed);
             }

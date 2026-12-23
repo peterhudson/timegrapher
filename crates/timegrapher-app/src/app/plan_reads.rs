@@ -38,7 +38,8 @@ impl TimegrapherApp {
         let Some(c) = t.cycle.as_ref() else {
             return;
         };
-        let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, t.now_s);
+        let end = c.read_to(t.now_s);
+        let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, end);
         let key: LiveKey = (i, spans.len(), self.bench.take.masked.clone());
         let made = (self.bench.test.plan_run.as_ref())
             .and_then(|r| r.live_reads.as_ref())

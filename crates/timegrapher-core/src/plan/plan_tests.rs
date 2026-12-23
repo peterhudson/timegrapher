@@ -1177,3 +1177,23 @@ fn a_24_hours_after_step_due_while_held_starts_after_the_settle() {
     assert_eq!(next(&run, at(24.75), &[]), waits(25.0));
     assert_eq!(next(&run, at(25.0), &[]), Next::Start(1));
 }
+
+/// A Cycle visit left out is kept with its step and read back; a run with
+/// none is written without the key, so older builds still open it (#3415).
+#[test]
+fn a_visit_left_out_is_kept_with_its_step() {
+    use crate::power_reserve::LeftOut;
+    let mut step = StepRun::default();
+    let clean = serde_json::to_string(&step).unwrap();
+    assert!(!clean.contains("left_out"), "{clean}");
+    step.left_out = vec![
+        ("DD".into(), LeftOut::Moved),
+        ("CD".into(), LeftOut::NotRead),
+    ];
+    let kept = serde_json::to_string(&step).unwrap();
+    assert!(
+        kept.contains(r#""left_out":[["DD","moved"],["CD","not_read"]]"#),
+        "{kept}"
+    );
+    assert_eq!(serde_json::from_str::<StepRun>(&kept).unwrap(), step);
+}
