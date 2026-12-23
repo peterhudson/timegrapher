@@ -27,12 +27,14 @@ impl TimegrapherApp {
     }
 
     /// What a take opening now rests on, its positions beginning at
-    /// `stretches` with `settles` before their readings.
+    /// `stretches` with `settles` before their readings, a cycled run's
+    /// own settling with them.
     pub(super) fn open_inputs(
         &self,
         stretches: &[(f64, Position)],
         settles: &[(f64, f64)],
     ) -> OpenInputs {
+        let cycled = self.cycle_settles(f64::MAX);
         OpenInputs {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
@@ -41,8 +43,10 @@ impl TimegrapherApp {
             usb_whine: self.bench.take.usb_whine,
             average_s: self.bench.take.average_s,
             masked: self.bench.take.masked.clone(),
-            changes: stretches.iter().map(|s| s.0).collect(),
-            settles: settles.to_vec(),
+            changes: (stretches.iter().map(|s| s.0))
+                .chain(cycled.iter().map(|s| s.0))
+                .collect(),
+            settles: [settles, &cycled].concat(),
         }
     }
 
@@ -283,6 +287,14 @@ impl TimegrapherApp {
             .live
             .iter_mut()
             .for_each(|l| l.settle());
+        // Kept in the take's file with the pause, for every read of it
+        // (#3450): a position test's, the rate its positions were measured at.
+        let longest = (self.bench.recording.live.as_ref())
+            .and_then(|l| l.rate_heard_longest())
+            .map(|l| self.tested_bph().unwrap_or(l));
+        if let Some(r) = self.bench.session.recorder.as_mut() {
+            r.heard_longest(longest);
+        }
         self.keep_stopped_sound();
         self.read_run_again();
         if self.bench.session.mic() {
@@ -458,15 +470,7 @@ impl TimegrapherApp {
         }
         // An input still opening counts: its session is the one cleared.
         let listening = (self.running() && self.bench.session.mic()) || self.opening_input();
-        self.message = None;
-        self.stop();
-        // A failed close leaves files behind: say so, and don't start
-        // listening again over it.
-        let close_error = self
-            .bench
-            .session
-            .recording_fault()
-            .and_then(|_| self.message.clone());
+        let close_error = self.stop_to_let_go();
         self.take_thrown_away();
         self.bench.session.discard_recording();
         self.bench.session.clear();
@@ -491,6 +495,7 @@ impl TimegrapherApp {
         self.let_sound_and_test_go();
         self.bench.test.positions_take = false;
         self.bench.test.guided_saved = None;
+        self.bench.results.bg.results_again = None;
         self.bench.test.complication_saved = None;
         self.bench.test.test_keep = None;
         self.bench.test.guided_unused.clear();
@@ -646,7 +651,8 @@ impl TimegrapherApp {
     /// its `masked` changes on the entries for what was opened. A lone file,
     /// or a folder with no session file, gets a new one, as a take
     /// recorded here with the same settings would have, which makes its
-    /// folder a take; refused where the folder holds other recordings.
+    /// folder a take; refused where the folder holds other recordings, and
+    /// in a Watches folder this copy of the app can only read (#3426).
     pub(super) fn save_marks(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.moving_refuses(&path) {
@@ -665,7 +671,10 @@ impl TimegrapherApp {
             (false, true) => "the positions",
             _ => "the masked stretches",
         };
-        let saved = match read_manifest(&path) {
+        let saved = match self
+            .only_reads(&path)
+            .map_or_else(|| read_manifest(&path), Err)
+        {
             Ok(Some(_)) => {
                 save_marks_to_take(&path, &masked, positions.as_ref(), &self.opened_recorded())
             }
@@ -1086,6 +1095,8 @@ impl TimegrapherApp {
             ));
         }
         self.bench.keeping.close_after_save = false;
+        // A move waiting for it is off, or its message would hide this one.
+        (self.watches_view.move_waiting).take_if(|(take, _)| dest.starts_with(take));
         if streamed == Streamed::Yes {
             // The promise holds only while the take records: once its
             // recording has failed, nothing is tried again (#1380).
@@ -1800,20 +1811,28 @@ impl TimegrapherApp {
     pub(super) fn analyse_whole(&mut self, path: &Path, carried: Option<WatchSetup>) -> bool {
         // The take still being recorded is closed first, to be read whole.
         let held = self.take_held().filter(|_| self.running());
+        let mut close_error = None;
         if held.is_some_and(|h| take_folder(path).is_ok_and(|p| p.starts_with(h))) {
-            self.stop();
+            close_error = self.stop_to_let_go();
         }
         // Refused before anything on show is stopped or changed (#3422).
         let take = match to_open(path) {
             Ok(t) => t,
             Err(e) => {
-                self.open_failed(e);
+                self.open_failed(match close_error {
+                    Some((closing, _)) => format!("{closing} {e}"),
+                    None => e,
+                });
                 return false;
             }
         };
+        let close_error = close_error.or_else(|| self.stop_to_let_go());
         let outer = std::mem::replace(&mut self.bench.recording.opening, true);
         self.open_whole(take, carried);
         self.bench.recording.opening = outer;
+        if close_error.is_some() {
+            self.message = close_error;
+        }
         true
     }
 
@@ -1898,11 +1917,10 @@ impl TimegrapherApp {
         });
     }
 
-    /// Stop what is on show and clear what the take before marked, before
-    /// opening another. Masks carried with the settings (`carried`) come
-    /// back once it opens; they are returned.
+    /// Clear what the take before marked, before opening another. Masks
+    /// carried with the settings (`carried`) come back once it opens; they
+    /// are returned.
     fn clear_for_open(&mut self, carried: bool) -> Option<Vec<(f64, f64)>> {
-        self.stop();
         if self.bench.take.reread_with.is_none() {
             self.bench.take.carried_positions = None;
             // Nor are its saved positions the next take's, should that
@@ -2042,6 +2060,17 @@ impl TimegrapherApp {
         self.bench.recording.batch = None;
     }
 
+    /// [`Self::stop`] what is about to be let go. A failed close leaves
+    /// files behind: what it says is given back, to be shown once what
+    /// comes next is in place (#3522); none where the recording had failed
+    /// before, and said so then.
+    pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
+        self.message = None;
+        self.stop();
+        let failed = self.bench.session.recording_fault().is_some();
+        self.message.clone().filter(|_| failed)
+    }
+
     /// Cancel the opening under way: nothing is opened, and the window no
     /// longer says Opening (#1220).
     pub(super) fn cancel_open(&mut self) {
@@ -2153,15 +2182,11 @@ impl TimegrapherApp {
                     self.bench.recording.kept_live.cut();
                     live.skip(gap);
                     self.bench.session.resumed_at(live.duration_s());
-                    live.set_masked(&super::masks::engine_masks(
-                        &self.bench.take.masked,
-                        &self.bench.session,
-                        &self.bench.test.guided_unused,
-                    ));
                 }
                 if let Some(t) = self.bench.recording.clock_track.as_mut() {
                     t.restart(live.sample_rate());
                 }
+                self.mask_engine();
                 if let Some(m) = said {
                     applog::warn(&m);
                     self.message = Some((m, false));
@@ -2680,12 +2705,20 @@ impl TimegrapherApp {
         } else {
             "Analysed the whole recording. Drag the strip to look back."
         };
+        let note = self.bench.keeping.open_note.take();
+        // An error said as it opened stays until it is read (#3522), and a
+        // note on the take goes with it.
+        if let Some((said, true)) = &self.message {
+            if let Some(n) = note {
+                self.error(format!("{said} {n}"));
+            }
+            return applog::info(done);
+        }
         // The note first: the status bar cuts a long message at its end.
-        let m = match self.bench.keeping.open_note.take() {
+        self.info_msg(match note {
             Some(n) => format!("{n} {done}"),
             None => done.to_string(),
-        };
-        self.info_msg(m);
+        });
     }
 }
 

@@ -44,7 +44,17 @@ pub struct Cycled {
     /// unless the run ended [`Ending::Stopped`], or when the last beat
     /// fell in a turn.
     pub stopped_in: Option<String>,
+    /// The turn that failed, or that the run ended in, from its start to
+    /// one Settle after the stand stopped ([`Cycle::lost_at`]), which can
+    /// be past the take's end: the watch moved there, and rests from then
+    /// on in no position the cycle names. `None` when there was none, and
+    /// in a run kept before this was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_s: Option<(f64, f64)>,
 }
+
+/// [`Cycled::text`] for a run held in one position.
+const HELD_ONE: &str = "The stand held the watch in one position.";
 
 impl Cycled {
     /// The ended run's cycle in words, for its Info, positions in
@@ -53,12 +63,18 @@ impl Cycled {
     /// (CL, 6H)." The positions visited are named once, in the sentence
     /// before it; the last sentence only where the record names the
     /// position it stopped in.
+    ///
+    /// Held in one position throughout, it gives no time in each (#3706).
     pub fn text(&self, names: PositionNames) -> String {
-        let mut out = format!(
-            "The stand turned the watch, {} in each position after a {} settle.",
-            duration_text(self.each_s),
-            duration_text(self.settle_s)
-        );
+        let mut out = if self.positions.len() == 1 {
+            HELD_ONE.to_string()
+        } else {
+            format!(
+                "The stand turned the watch, {} in each position after a {} settle.",
+                duration_text(self.each_s),
+                duration_text(self.settle_s)
+            )
+        };
         if let Some(p) = self.stopped_in.as_deref() {
             let named = Position::parse(p).map_or_else(|| p.to_string(), |p| p.label_in(names));
             out += &format!(" The watch stopped in {named}.");
@@ -148,6 +164,8 @@ pub struct Cycle {
     /// Each Position stretches ended with both servos read in place, and
     /// the last such read, audio seconds (Norm 262 on #3415).
     held_reads: (u32, Option<f64>),
+    /// [`Cycled::lost_s`].
+    lost_s: Option<(f64, f64)>,
 }
 
 impl Cycle {
@@ -165,6 +183,7 @@ impl Cycle {
             visits: vec![visit(first, at_s, settle_s)],
             holding: None,
             held_reads: (0, None),
+            lost_s: None,
         })
     }
 
@@ -380,6 +399,28 @@ impl Cycle {
         }
     }
 
+    /// The turn [`Self::lost`] ended where the stand stopped, at audio
+    /// second `at_s`: it and one Settle after it are not read, as the
+    /// watch moved there too; what follows is (Norm 263 on #3484). Nothing
+    /// in a visit, or once it is known.
+    pub fn lost_at(&mut self, at_s: f64) {
+        if let Some(from) = self.away() {
+            self.lost_s = Some((from, at_s + self.settle_s));
+        }
+    }
+
+    /// Since when the watch is in no visit but one is to come: the last
+    /// ended, or its turn missed ([`Self::missed`]).
+    pub fn away(&self) -> Option<f64> {
+        let ended = self.visits.last()?.to_s;
+        ended.filter(|_| self.lost_s.is_none())
+    }
+
+    /// [`Cycled::lost_s`] of the run so far.
+    pub fn lost_s(&self) -> Option<(f64, f64)> {
+        self.lost_s
+    }
+
     /// The position of the visit under way: `None` once a turn was
     /// [`Cycle::lost`].
     pub fn here(&self) -> Option<&str> {
@@ -390,8 +431,11 @@ impl Cycle {
     /// The cycle in words while it runs, positions in `names`, as the
     /// Power Reserve pane's Positions menu names them: "The stand turns
     /// the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
-    /// settle."
+    /// settle." Through one, it gives no time in it (#3706).
     pub fn text(&self, names: PositionNames) -> String {
+        if let [p] = self.positions[..] {
+            return format!("The stand holds the watch in {}.", p.short_in(names));
+        }
         let codes: Vec<String> = self.positions.iter().map(|p| p.short_in(names)).collect();
         format!(
             "The stand turns the watch through {}, {} in each after a {} settle.",
@@ -449,6 +493,7 @@ impl Cycle {
                 .collect(),
             stopped_in,
             visits: run.visits,
+            lost_s: self.lost_s,
         });
     }
 }
@@ -473,6 +518,20 @@ pub fn last_held(visits: &[Visit]) -> &str {
         .rfind(|v| v.counts() || v.to_s != Some(v.from_s)))
     .or(visits.last())
     .map_or("", |v| v.position.as_str())
+}
+
+/// Of a run that stopped at audio second `end_s` inside the Settle after a
+/// turn: where the visit read last before it ended, the turn's start. None
+/// where the last visit is read, was left out, or none was read before it
+/// (#3681).
+pub fn read_before_settle(visits: &[Visit], end_s: f64) -> Option<f64> {
+    let (last, before) = visits.split_last()?;
+    if !last.counts() || end_s >= last.measure_from_s {
+        return None;
+    }
+    (before.iter())
+        .rfind(|v| v.counts() && v.to_s.is_some_and(|to| v.measure_from_s < to))?
+        .to_s
 }
 
 /// What a cycled run reads of its take up to audio second `end_s`: each
@@ -512,6 +571,23 @@ pub fn ended_in_settle(visits: &[Visit], stopped_s: Option<f64>) -> Vec<(Positio
                 .is_empty()
                 .then_some((p, v.from_s, end))
         })
+        .collect()
+}
+
+/// Each turn and the Settle after it, up to where the visit is measured
+/// from or, left sooner, its end; first the turn to the opening visit,
+/// from the take's start, and its Settle (#3720). What no live reading
+/// reads, and what is shown as settling (#3484). The time
+/// after a turn was [`Cycle::lost`] is in no visit, so not here.
+pub fn settlings(visits: &[Visit]) -> Vec<(f64, f64)> {
+    let left = visits.iter().map(|v| v.to_s);
+    (visits.iter())
+        .zip(std::iter::once(None).chain(left))
+        .map(|(v, left)| {
+            let to = v.to_s.map_or(v.measure_from_s, |t| t.min(v.measure_from_s));
+            (left.unwrap_or(0.0), to)
+        })
+        .filter(|(a, b)| b > a)
         .collect()
 }
 

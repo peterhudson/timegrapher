@@ -25,6 +25,7 @@ fn run(tag: &str, plan: Plan, faults: &[Fault], ticks_s: usize) -> Bench {
     open_fakes_with(&b.log, faults);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear(&mut b, ticks_s);
     b
@@ -162,6 +163,32 @@ fn a_turn_that_misses_goes_on_to_the_next_position() {
     assert!(b.app.reserve_running());
 }
 
+/// From a turn that missed to the end of the Settle after the next one, the
+/// watch is settling, and nothing there is read (#3484): the stand left the
+/// position before and is in none yet.
+#[test]
+fn a_turn_that_misses_settles_until_the_next_position_has() {
+    let mut b = run("miss-settles", cycle(HOURS), &[Fault::Slip("turn CB")], 20);
+    let missed = |b: &Bench| {
+        let v = b.app.reserve_visits().unwrap();
+        (v.len() == 2).then(|| (v[0].to_s.unwrap(), v[1].to_s))
+    };
+    let mut from = None;
+    for _ in 0..30 {
+        hear(&mut b, 1);
+        if let Some((left, ended)) = missed(&b) {
+            assert_eq!(ended, Some(left), "the visit it missed");
+            let masked = b.app.bench.recording.live.as_ref().unwrap().masked();
+            assert!(masked.contains(&(left, f64::MAX)), "{left}: {masked:?}");
+            from = Some(left);
+        }
+    }
+    let from = from.expect("seen between the turns");
+    let to = b.app.reserve_visits().unwrap()[2].measure_from_s;
+    let masked = b.app.bench.recording.live.as_ref().unwrap().masked();
+    assert!(masked.contains(&(from, to)), "{from} to {to}: {masked:?}");
+}
+
 /// Two slips in a row stop a Cycle that runs for a time, and its plan: a
 /// visit, then the turn after it. The row keeps both visits left out.
 #[test]
@@ -202,7 +229,10 @@ fn two_visits_slipped_in_a_row_name_where_the_stand_is() {
     let cd = "Left out a 3 Down visit: the stand moved during it";
     assert_eq!(row_lines(&b), [DD_MOVED, cd]);
     assert_eq!(b.app.shown_position().core(), CorePosition::H9);
-    assert_eq!(run_down_results(&b, 0).position, "DU");
+    let r = run_down_results(&b, 0);
+    assert_eq!(r.position, "DU");
+    // The plan stopped it, not a hand (#3318).
+    assert_eq!(r.ending, core_reserve::Ending::PlanEnded);
 }
 
 /// A Cycle for a time whose second turn fails outright: the plan stops,
@@ -291,6 +321,7 @@ fn one_position_turns_back_after_a_slip() {
     ];
     open_fakes_with(&b.log, &faults);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear(&mut b, 55);
     let read = |b: &Bench| {

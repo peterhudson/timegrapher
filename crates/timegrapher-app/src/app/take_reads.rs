@@ -123,6 +123,8 @@ pub(super) struct Background {
     pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
     /// A finished guided test being read again from its saved take (#1958).
     pub(super) test_read: Option<super::test_read::TestRead>,
+    /// An opened test's results being read again (#3696).
+    pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<Vec<(f64, f64, &'static str)>>,
@@ -491,6 +493,7 @@ impl TimegrapherApp {
             ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
+            opened_test: self.opened_test(),
         }
     }
 
@@ -507,6 +510,14 @@ impl TimegrapherApp {
         }
         let p = self.shown_position().core();
         let visits = self.reserve_visits();
+        // While a stand turns a run's watch, or after a turn that failed,
+        // it is in no position: no row settles (#3484).
+        let open = |v: &[timegrapher_core::power_reserve::Visit]| {
+            v.last().is_some_and(|v| v.to_s.is_none())
+        };
+        if visits.is_some_and(|v| !open(v)) || self.cycle_turning().is_some() {
+            return None;
+        }
         // A visit the E-STOP holds stands as the press left it: the cards
         // count a Settle over and over until All Clear (Walter 294).
         let held = visits.and(self.bench.test.e_stop_from);
@@ -681,10 +692,22 @@ impl TimegrapherApp {
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
         );
         let bph_set = live.config().analysis.bph;
+        // Not for a cycled run, one entry, as `session` reads it (#3440).
+        let ask = !running && self.reserve_visits().is_none();
+        let folder = self.take_on_show().filter(|_| ask);
+        let stream = timegrapher_core::stream::StreamConfig {
+            analysis: live.config().analysis.clone(),
+            ..Default::default()
+        };
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
-            read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set)
+            let mut t = read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set);
+            if let Some(files) = folder.and_then(|f| timegrapher_core::take::sound_files(&[f]).ok())
+            {
+                name_rates_heard(&mut t, (&files, &stream), &masked, &stretches);
+            }
+            t
         };
         let log = steady::log_of(live);
         let shown = self
@@ -991,6 +1014,32 @@ pub(super) fn clipped(
         .map(|(p, a, b)| (p, a.max(0.0), b.min(end)))
         .filter(|s| s.1 < s.2)
         .collect()
+}
+
+/// Name in an opened take's table `t` the rate a position with no regular
+/// beat was heard at instead, from the sound of each visit that is read,
+/// as `session` names it (core `take::name_rate_heard`, #2844).
+fn name_rates_heard(
+    t: &mut guided::FreeTable,
+    sound: (&[PathBuf], &timegrapher_core::stream::StreamConfig),
+    masked: &[(f64, f64)],
+    stretches: &[(core_session::Position, f64, f64)],
+) {
+    if stretches.len() < 2 {
+        return;
+    }
+    for r in t.six.0.iter_mut().chain(&mut t.upright.0) {
+        let mut own: Vec<(f64, f64)> = (stretches.iter())
+            .filter(|s| s.0 == r.position)
+            .map(|s| (s.1, s.2))
+            .filter(|&(a, b)| {
+                let held = core_session::settled_s(masked, a, b);
+                core_session::holds_reading(held, core_session::POSITION_MIN_S)
+            })
+            .collect();
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
+        timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, &own, masked);
+    }
 }
 
 /// The Positions Test table of `log` over `stretches`, on `clock`, cut

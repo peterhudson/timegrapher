@@ -1893,12 +1893,20 @@ impl TimegrapherApp {
     }
 
     /// When stopped inside the settle after a move: when that move was,
-    /// the end of the position before it.
+    /// the end of the position before it. On a cycled run, the turn from
+    /// the last position read (#3681).
     pub(super) fn stopped_in_settle(&self) -> Option<f64> {
         if self.running() {
             return None;
         }
         let t = self.latest_s();
+        if let Some(visits) = self.reserve_visits() {
+            // In a turn, or the Settle after one that failed (#3484).
+            let lost = self.cycle_lost().filter(|s| t >= s.0 && t < s.1);
+            return lost
+                .map(|s| s.0)
+                .or_else(|| timegrapher_core::power_reserve::cycle::read_before_settle(visits, t));
+        }
         self.bench
             .session
             .settles()

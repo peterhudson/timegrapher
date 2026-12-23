@@ -89,6 +89,7 @@ fn made_at(bph: u32, visits: &[Visit], end_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: end_s,
         bph,
@@ -128,6 +129,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
             visits,
             pause_positions: Vec::new(),
             stopped_in: None,
+            lost_s: None,
         }),
     }
 }

@@ -1426,7 +1426,7 @@ impl TimegrapherApp {
         }
         self.bench.session.unsettle(now, f64::INFINITY);
         if let Some(l) = self.bench.recording.live.as_mut() {
-            l.new_stretch();
+            l.cut_at(now);
         }
         self.bench.take.rev.breaks += 1;
         self.mask_engine();
@@ -1439,6 +1439,22 @@ impl TimegrapherApp {
         self.mask_turn(from, now);
         self.now_known(now);
         self.mask_engine();
+    }
+
+    /// Cut the engine's readings where a test's stand's Settle ended, heard
+    /// up to `now`: a mask alone is a watch not moved, which a long average
+    /// reads back through.
+    pub(super) fn cut_test_settle(&mut self, now: f64) {
+        let Some(test) =
+            (self.bench.test.guided.as_ref()).filter(|_| self.bench.test.stand.is_some())
+        else {
+            return;
+        };
+        let last = (self.bench.test.guided_unused.iter()).rfind(|s| s.2 == guided::SETTLING);
+        let over = last.filter(|_| test.settling_left(now).is_none());
+        if let (Some(s), Some(l)) = (over, self.bench.recording.live.as_mut()) {
+            l.cut_at(s.1);
+        }
     }
 
     /// Where the turn under way of this bench's guided test was asked for.

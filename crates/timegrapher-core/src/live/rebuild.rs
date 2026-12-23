@@ -14,7 +14,7 @@ pub(super) struct Rebuild {
     gather_raw: Vec<f32>,
     /// Whether the template has been built again since the watch was
     /// first heard (or that was given up).
-    done: bool,
+    pub(super) done: bool,
     /// When the sound read again took over, seconds.
     switch_s: Option<f64>,
     /// How far the beats moved then: seconds, the median over the beats
@@ -48,6 +48,8 @@ struct Shadow {
     /// `pending` as it came, with the whine filter on; empty when off.
     pending_raw: Vec<f32>,
     at: usize,
+    /// Where what it reads takes this analyzer's place, seconds.
+    from_s: f64,
 }
 
 /// How much faster than it comes in the gathered sound is read again: 47 s
@@ -55,6 +57,11 @@ struct Shadow {
 /// times a push's work in any one push, so the screen never waits on all
 /// of it at once.
 const CATCH_UP: usize = 4;
+
+/// How much of what was read before a lock the copy that reads the lock's
+/// sound again holds, seconds back from the last beat before it: more than any pass looks back over, an
+/// amplitude window's chunk and its neighbours (#1738) the furthest.
+const EARLIER_S: f64 = 120.0;
 
 /// Why the template was not built again when the first chunk's template
 /// read both sides in fewer windows
@@ -88,14 +95,15 @@ impl LiveAnalyzer {
     /// chunk's read both sides in fewer windows (#1500): its readings may
     /// then differ from a file's reading of the same sound, which uses the
     /// first chunk's.
-    pub fn kept_lock_template(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn kept_lock_template(&self) -> bool {
         self.rebuild.given_up == Some(KEPT_LOCK)
     }
 
-    /// [`Caveat::LockTemplateKept`] on a reading when live kept the
-    /// template it locked on with.
-    pub(super) fn add_rebuild_caveat(&self, caveats: &mut Vec<Caveat>) {
-        if self.kept_lock_template() {
+    /// [`Caveat::LockTemplateKept`] on a reading ending at `t` when live
+    /// kept the template it locked on with then.
+    pub(super) fn add_rebuild_caveat(&self, t: f64, caveats: &mut Vec<Caveat>) {
+        if self.kept_template_at(t) {
             measure::add(caveats, Caveat::LockTemplateKept);
         }
     }
@@ -220,9 +228,9 @@ impl LiveAnalyzer {
     /// from it as a file's reading does ([`crate::stream::first_beats_in`])
     /// and reads that sound again with it ([`Self::reread`]), so live and
     /// a file read the beats with the same template from the start, with
-    /// no cut between two (#1327). The sound gathered is let go. Only a
-    /// watch first heard with no beats yet: one heard again after a long
-    /// silence keeps its template, as a file's reading keeps its first.
+    /// no cut between two (#1327). The sound gathered is let go. Done after
+    /// every lock, as another watch, or the same one put back, is then
+    /// heard (Norm 263 on #3644).
     fn rebuild_template(&mut self) {
         let Some(bph) = self
             .bph
@@ -247,14 +255,6 @@ impl LiveAnalyzer {
             };
             let g0 = self.buf0 + from as u64;
             self.rebuild.after_silence = (back > 0).then_some(g0);
-            if self
-                .beats
-                .first()
-                .is_some_and(|b| b.time < g0 as f64 / self.fs)
-            {
-                self.give_up_rebuild("the watch was heard again after a silence");
-                return;
-            }
             self.rebuild.gather = Some((g0, self.buf[from..].to_vec()));
             if let Some(r) = &self.raw_held {
                 self.rebuild.gather_raw = r[from..].to_vec();
@@ -287,10 +287,10 @@ impl LiveAnalyzer {
     }
 
     /// Starts reading the sound `g`, from sample `g0` to now, again with
-    /// `template` from a fresh start, as a file reads its first chunk: a
-    /// copy of this analyzer as it was at `g0`, with the masks kept, finds
-    /// the beats, amplitude windows, profiles and cuts since `g0` again
-    /// through the same passes ([`Self::catch_up`]).
+    /// `template` as a file reads its first chunk: a copy of this analyzer
+    /// as it was before the lock ([`Self::back_to_before_lock`]), with the
+    /// masks kept, finds the beats, amplitude windows, profiles and cuts
+    /// since `g0` again through the same passes ([`Self::catch_up`]).
     fn reread(
         &mut self,
         g0: u64,
@@ -298,26 +298,26 @@ impl LiveAnalyzer {
         g_raw: Vec<f32>,
         template: crate::templates::Template,
     ) {
-        let mut l = self.clone();
+        let since = g0 as f64 / self.fs;
+        let earlier = self.beats.partition_point(|b| b.time < since);
+        let last_s = self.beats[..earlier].last().map_or(since, |b| b.time);
+        let mut l = self.copy_from(last_s - EARLIER_S);
         // It hears the sound this one filtered.
         l.whine = None;
         l.whine_finder = None;
         l.stop_reading_as_file();
-        let since = g0 as f64 / self.fs;
-        let before = |v: &[f64]| -> Vec<f64> { v.iter().copied().filter(|&t| t < since).collect() };
+        let from_s = l.back_to_before_lock(since);
+        let before =
+            |v: &[f64]| -> Vec<f64> { v.iter().copied().filter(|&t| t < from_s).collect() };
         // The caller's breaks all stand: those set before the watch was
         // heard, and the new stretches begun since (a pause or breaks set
         // later give the rebuild up). The jumps live found are found
-        // again from `g0`.
-        let jumps = before(&self.intrinsic_breaks);
-        let breaks: Vec<f64> = (self.breaks.iter().copied())
-            .filter(|t| *t < since || !self.intrinsic_breaks.contains(t))
+        // again.
+        l.intrinsic_breaks = before(&self.intrinsic_breaks);
+        l.breaks = (self.breaks.iter().copied())
+            .filter(|t| *t < from_s || !self.intrinsic_breaks.contains(t))
             .collect();
-        let (breaks, jumps, by_count) = (breaks, jumps, before(&self.by_count));
-        l.restart();
-        (l.breaks, l.intrinsic_breaks, l.by_count) = (breaks, jumps, by_count);
-        (l.bph, l.found_bph, l.logged_bph) = (self.bph, self.found_bph, self.logged_bph);
-        l.locks = self.locks.clone();
+        l.by_count = before(&self.by_count);
         l.relock_template(&template);
         l.template = Some(template);
         l.rebuild.done = true;
@@ -328,13 +328,28 @@ impl LiveAnalyzer {
             r.clear();
         }
         (l.buf0, l.total, l.next_pass) = (g0, g0, g0);
-        l.settled_to = since;
         self.rebuild.shadow = Some(Box::new(Shadow {
             live: l,
             pending: g,
             pending_raw: g_raw,
             at: 0,
+            from_s,
         }));
+    }
+
+    /// A copy of this analyzer with none of its beats and windows before
+    /// `s` seconds, nor its held reading: a day's would hold the screen up.
+    fn copy_from(&mut self, s: f64) -> LiveAnalyzer {
+        let beats = self.beats[self.beats.partition_point(|b| b.time < s)..].to_vec();
+        let amp = self.amp[self.amp.partition_point(|w| w.start_s < s)..].to_vec();
+        let all = (
+            std::mem::replace(&mut self.beats, beats),
+            std::mem::replace(&mut self.amp, amp),
+            std::mem::take(&mut self.held),
+        );
+        let l = self.clone();
+        (self.beats, self.amp, self.held) = all;
+        l
     }
 
     /// Reads up to [`CATCH_UP`] times `n` samples more of the sound being
@@ -367,16 +382,48 @@ impl LiveAnalyzer {
         let Some(sh) = self.rebuild.shadow.take() else {
             return;
         };
-        let mut l = sh.live;
-        if crate::amplitude::reads_fewer_sides(&self.amp, &l.amp) {
+        let (l, from_s) = (sh.live, sh.from_s);
+        // From the lock on alone, as the copy read it.
+        let read = l.amp.partition_point(|w| w.end_s <= from_s);
+        if crate::amplitude::reads_fewer_sides(&self.amp, &l.amp[read..]) {
             // The shadow is gone and the template stays as first built.
             self.rebuild.given_up = Some(KEPT_LOCK);
+            self.locks.keep_template();
             return;
         }
+        self.take_over(l, from_s);
+    }
+
+    /// The copy `l` that read the sound from `from_s` seconds on again goes
+    /// on in this analyzer's place, with the beats and windows before it as
+    /// they are here.
+    fn take_over(&mut self, mut l: LiveAnalyzer, from_s: f64) {
         l.rebuild.rereading = false;
         l.rebuild.switch_s = Some(self.duration_s());
-        l.rebuild.shift = moved(&self.beats, &l.beats);
-        l.numbering = std::mem::take(&mut self.numbering).taken_over(l.rebuild.shift);
+        let first = |b: &[Beat]| b.partition_point(|b| b.time < from_s);
+        let (old, new) = (first(&self.beats), first(&l.beats));
+        l.rebuild.shift = moved(&self.beats[old..], &l.beats[new..]);
+        let from = self.beats.get(old).filter(|_| old > 0);
+        l.numbering = std::mem::take(&mut self.numbering)
+            .taken_over(l.rebuild.shift, from.map_or(i64::MIN, |b| b.index));
+        self.beats.truncate(old);
+        self.beats.extend_from_slice(&l.beats[new..]);
+        l.beats = std::mem::take(&mut self.beats);
+        let (old, new) = (
+            self.amp.partition_point(|w| w.end_s <= from_s),
+            l.amp.partition_point(|w| w.end_s <= from_s),
+        );
+        self.amp.truncate(old);
+        self.amp.extend(l.amp.drain(new..));
+        l.amp = std::mem::take(&mut self.amp);
+        l.beats_gen = fresh_gen();
+        l.past_gen = fresh_gen();
+        let stands_to = if old > 0 { from_s } else { 0.0 };
+        l.past_since = (self.past_gen, l.past_gen, stands_to);
+        // Counted by where the beats are in the list.
+        l.places = Default::default();
+        l.count_places();
+        l.held = std::mem::take(&mut self.held);
         // It goes on filtering where this one left off.
         l.whine = self.whine.take();
         l.whine_finder = self.whine_finder.take();
@@ -617,27 +664,150 @@ mod tests {
         assert_eq!(l.breaks(), &[0.5]);
     }
 
-    /// A watch heard again after a long silence keeps its template, as a
-    /// file's reading keeps its first.
-    #[test]
-    fn a_watch_heard_again_after_a_silence_keeps_its_template() {
-        let cfg = |duration_s| SynthConfig {
-            duration_s,
-            ..Default::default()
-        };
-        let mut sound = generate(&cfg(10.0), |_| 280.0, |_| 0.0).samples;
-        let fs = cfg(1.0).sample_rate;
-        sound.extend(std::iter::repeat_n(0.0, 8 * fs as usize));
-        sound.extend(generate(&cfg(60.0), |_| 280.0, |_| 0.0).samples);
-        let mut l = LiveAnalyzer::new(fs, LiveConfig::default());
-        for c in sound.chunks(960) {
-            l.push(c);
+    /// A listen to `parts`, each a watch at 28,800 bph for so many seconds
+    /// or a digital silence, seen by `then` after every 20 ms.
+    fn heard_in_turn(
+        parts: &[(bool, f64)],
+        mut then: impl FnMut(&mut LiveAnalyzer),
+    ) -> LiveAnalyzer {
+        let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+        for &(watch, duration_s) in parts {
+            let cfg = SynthConfig {
+                duration_s,
+                ..Default::default()
+            };
+            let mut sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+            if !watch {
+                sound.fill(0.0);
+            }
+            for c in sound.chunks(960) {
+                l.push(c);
+                then(&mut l);
+            }
         }
-        assert_eq!(l.template_switch_s(), None);
-        assert_eq!(
-            l.template_rebuild_given_up(),
-            Some("the watch was heard again after a silence")
-        );
+        l
+    }
+
+    /// The beats before `s` seconds, and the windows, to the bit.
+    fn read_before(l: &LiveAnalyzer, s: f64) -> (Vec<(i64, u64)>, Vec<String>) {
+        let beats = l.beats.iter().filter(|b| b.time < s);
+        let amp = l.amp.iter().filter(|w| w.end_s < s);
+        (
+            beats.map(|b| (b.index, b.time.to_bits())).collect(),
+            amp.map(|w| format!("{w:?}")).collect(),
+        )
+    }
+
+    /// A watch heard again after a long silence has its template built
+    /// again (#3644, Norm 263): it reads as it does heard alone, and what
+    /// was read before the silence stays to the bit. A day of beats before
+    /// it is not copied to do it, and the beats before the lock are said to
+    /// stand.
+    #[test]
+    fn a_watch_heard_again_after_a_silence_has_its_template_built_again() {
+        const DAY: i64 = 86_400 * 8;
+        let (mut before, mut copied, mut gen_was) = (None, None, 0);
+        // Silent for longer than what is copied from before the lock.
+        const BACK_S: f64 = 10.0 + EARLIER_S + 8.0;
+        let parts = [(true, 10.0), (false, BACK_S - 10.0), (true, 80.0)];
+        let l = heard_in_turn(&parts, |l| {
+            let t = l.duration_s();
+            if before.is_none() && t >= 17.0 {
+                let first = l.beats[0];
+                let day = (-DAY..0).map(|k| Beat {
+                    index: first.index + k,
+                    time: first.time + k as f64 * 0.125,
+                    ..first
+                });
+                l.beats.splice(..0, day);
+                before = Some(read_before(l, BACK_S));
+            }
+            if let Some(sh) = &l.rebuild.shadow {
+                copied = copied.max(Some(sh.live.beats.len()));
+                gen_was = l.past_gen();
+            }
+        });
+        assert!(l.template_switch_s().is_some(), "taken over");
+        assert_eq!(l.template_rebuild_given_up(), None);
+        assert_eq!(Some(read_before(&l, BACK_S)), before);
+        assert!(copied.is_some_and(|n| n < 3_000), "{copied:?} beats copied");
+        let (was, now, from_s) = l.past_since();
+        assert_eq!((was, now), (gen_was, l.past_gen()));
+        assert!((0.0..=4.0).contains(&(from_s - BACK_S)), "{from_s}");
+        assert_eq!(l.jumps().len(), 1, "no reading crosses the silence");
+        let alone = heard_in_turn(&[(true, 80.0)], |_| {});
+        let from = l.beats.partition_point(|b| b.time < BACK_S);
+        assert!(l.beats[from].index > l.beats[from - 1].index);
+        assert!(l.beats.len() - from + 35 >= alone.beats.len());
+        for b in &l.beats[from..] {
+            let i = alone
+                .beats
+                .partition_point(|a| a.time < b.time - BACK_S - 0.05);
+            let off = alone.beats[i].time + BACK_S - b.time;
+            assert!(off.abs() < 1e-5, "{off} s off at {}", b.time);
+        }
+    }
+
+    /// A watch lifted off before its first chunk is whole, three times
+    /// over: nothing takes over, and the sound gathered is let go.
+    #[test]
+    fn a_watch_lifted_off_early_has_nothing_built_again() {
+        let on_off = [(true, 15.0), (false, 8.0)];
+        let mut gathered = 0;
+        let l = heard_in_turn(&on_off.repeat(3), |l| {
+            assert_eq!(l.template_switch_s(), None);
+            gathered = gathered.max(l.rebuild.gather.as_ref().map_or(0, |g| g.1.len()));
+        });
+        assert!((1..=24 * 48_000).contains(&gathered), "{gathered} samples");
+        assert_eq!(l.template_rebuild_given_up(), None);
+    }
+
+    /// The caveat of a template kept is said of the readings in the lock
+    /// that kept it, not of a watch heard after it.
+    #[test]
+    fn the_caveat_of_a_template_kept_is_its_locks_alone() {
+        let l = heard_in_turn(&[(true, 70.0), (false, 8.0), (true, 70.0)], |l| {
+            if l.duration_s() < 70.0 {
+                for w in l.rebuild.shadow.iter_mut().flat_map(|s| &mut s.live.amp) {
+                    w.even_deg = None;
+                }
+            }
+        });
+        assert!(l.template_switch_s().is_some());
+        let kept = |t| (l.reading_at(t, 10.0).caveats).contains(&Caveat::LockTemplateKept);
+        assert!(kept(60.0) && !kept(140.0));
+    }
+
+    /// The caller's pause goes back from a false lock to the watch's
+    /// (#2112): what was gathered or read again of the false lock is let
+    /// go and never takes over, and the watch keeps the template it had,
+    /// built again or not.
+    #[test]
+    fn a_false_lock_let_go_never_takes_over() {
+        for (watch_s, lure_s) in [(30.0, 20.0), (70.0, 20.0), (70.0, 52.0)] {
+            let case = format!("{watch_s} s, then a false lock for {lure_s} s");
+            let mut l = heard_in_turn(&[(true, watch_s)], |_| {});
+            let template = l.template.clone();
+            let cfg = SynthConfig {
+                duration_s: lure_s,
+                bph: 72_000,
+                ..Default::default()
+            };
+            l.push(&vec![0.0; 8 * 48_000]);
+            l.push(&generate(&cfg, |_| 280.0, |_| 0.0).samples);
+            assert_eq!(l.bph, Some(72_000), "{case}");
+            assert!(l.gathering(), "{case}");
+            assert_eq!(l.rereading(), lure_s > 47.0, "{case}");
+            l.settle();
+            assert_eq!(l.bph, Some(28_800), "{case}");
+            assert!(!l.gathering() && l.template == template, "{case}");
+            let cfg = SynthConfig {
+                duration_s: 70.0,
+                ..Default::default()
+            };
+            l.push(&generate(&cfg, |_| 280.0, |_| 0.0).samples);
+            assert!(l.beats.iter().any(|b| b.time < 20.0), "{case}");
+        }
     }
 
     /// A copy that reads both sides in far fewer windows doesn't take
@@ -656,6 +826,23 @@ mod tests {
         assert!(!l.gathering() && l.kept_lock_template());
         assert_eq!(l.template_rebuild_given_up(), Some(KEPT_LOCK));
         assert!(kept_caveat(&l));
+    }
+
+    /// The reading held from before a beat rate change (#1949) is still
+    /// there to go back to after the takeover, every beat with it.
+    #[test]
+    fn a_reading_held_survives_the_takeover() {
+        let mut set = false;
+        let mut l = heard(100.0, |l, t| {
+            if !set && t >= 20.0 {
+                set = true;
+                l.set_bph(Some(14_400));
+            }
+        });
+        assert!(l.template_switch_s().is_some() && l.holds_reading());
+        assert!(l.set_bph(None));
+        assert_eq!(l.bph(), Some(28_800));
+        assert!(l.beats[0].time < 5.0 && l.beats.len() > 700);
     }
 
     /// Setting the rate Auto found, while the copy reads, reaches the copy.

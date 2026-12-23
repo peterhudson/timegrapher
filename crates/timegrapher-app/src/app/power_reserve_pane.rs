@@ -409,6 +409,7 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.wind_s = wind_s;
         }
+        self.cut_cycle();
         self.reserve_cycle_turn(now, beat_s);
         self.keep_cycle_so_far();
         // The hours so far, about once a minute: the settled hours kept,
@@ -670,6 +671,15 @@ impl TimegrapherApp {
         self.save_reserve();
     }
 
+    /// The plan ends the run under way, its step's Until met or the plan
+    /// stopping on its own: not said to be stopped by hand (#3318).
+    pub(super) fn plan_ends_reserve(&mut self) {
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.ending = Some(power_reserve::Ending::PlanEnded);
+        }
+        self.end_reserve();
+    }
+
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
     fn finish_reserve(&mut self) {
@@ -828,7 +838,7 @@ impl TimegrapherApp {
 
     /// Write the ended run's results into its take `take`; when that
     /// fails, tried again a minute later ([`Self::reserve_write_again`]).
-    fn write_reserve_into(&mut self, take: PathBuf) {
+    pub(super) fn write_reserve_into(&mut self, take: PathBuf) {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };

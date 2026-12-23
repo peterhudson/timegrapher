@@ -265,6 +265,22 @@ fn a_lost_turn_ends_its_visit_and_names_no_position_after() {
     assert_eq!(kept.visits.len(), 2);
 }
 
+/// Held in one position, its words give no time in it: it is held there
+/// throughout (#3706).
+#[test]
+fn a_run_held_in_one_position_says_no_time_in_it() {
+    use crate::position_names::PositionNames;
+    let c = Cycle::start(&[Position::CH], 20.0, 60.0, 0.0).unwrap();
+    let names = PositionNames::Crown;
+    assert_eq!(c.text(names), "The stand holds the watch in DU.");
+    let mut r = results(30.0, Ending::Stopped, &[]);
+    c.keep(&mut r);
+    assert_eq!(
+        r.cycle.unwrap().text(names),
+        "The stand held the watch in one position. The watch stopped in Dial Up (DU)."
+    );
+}
+
 /// The cycle's words for the run's Info, whole, in the user's Position
 /// Names (Hugh 167 on #3114): running, the positions it turns through,
 /// as the Positions menu names them; ended, the visit and the position
@@ -297,6 +313,45 @@ fn the_cycle_says_its_positions_visit_and_stop_whole() {
         "DU DD 3 Down 12 Down"
     );
     assert_eq!(c.last_held(), "DU");
+}
+
+/// Stopped inside the Settle after a turn, a run was read last to the
+/// turn's start, a visit left out or never settled passed over; from the
+/// Settle's end on, and where nothing was read, it says none (#3681).
+#[test]
+fn a_run_stopped_in_a_settle_was_read_last_before_the_turn() {
+    let v = |from_s: f64, to_s: Option<f64>| Visit {
+        position: "DU".into(),
+        from_s,
+        measure_from_s: from_s + SETTLE,
+        to_s,
+        held: Vec::new(),
+        left_out: None,
+    };
+    let out = |mut v: Visit| {
+        v.left_out = Some(LeftOut::Moved);
+        v
+    };
+    let two = [v(50.0, Some(150.0)), v(155.0, None)];
+    for (end_s, want) in [
+        (155.3, Some(150.0)),
+        (174.9, Some(150.0)),
+        (175.0, None),
+        (400.0, None),
+    ] {
+        assert_eq!(read_before_settle(&two, end_s), want, "{end_s}");
+    }
+    // The visit between them slipped, or was left inside its Settle.
+    let (first, last) = (v(50.0, Some(150.0)), v(255.0, None));
+    let slipped = [first.clone(), out(v(155.0, Some(250.0))), last.clone()];
+    assert_eq!(read_before_settle(&slipped, 256.0), Some(150.0));
+    let short = [first.clone(), v(235.0, Some(250.0)), last.clone()];
+    assert_eq!(read_before_settle(&short, 256.0), Some(150.0));
+    // The newest one slipped, the first still settling, and no visit.
+    let newest = [first, out(last)];
+    assert_eq!(read_before_settle(&newest, 256.0), None);
+    assert_eq!(read_before_settle(&two[1..], 156.0), None);
+    assert_eq!(read_before_settle(&[], 156.0), None);
 }
 
 /// A cycled run reads each visit after its Settle, and leaves out the
@@ -661,4 +716,41 @@ fn a_visit_left_out_is_in_no_table_of_positions() {
         [(dd, 83.0, 143.0), (dd, 163.0, 200.0)]
     );
     assert!(ended_in_settle(c.visits(), Some(200.0)).is_empty());
+}
+
+/// What a cycled run's cards don't read (#3484): the first turn, each
+/// turn with the Settle after it, and a visit left sooner to its end. A
+/// turn that failed is kept from its start to one Settle after the stand
+/// stopped, and a run kept before that was reads back without one.
+#[test]
+fn a_cycled_runs_settlings_are_its_turns_with_their_settles() {
+    let mut c = six(2.0);
+    c.turned(82.0, 85.0);
+    c.turned(95.0, 98.0);
+    let want = [(0.0, 22.0), (82.0, 95.0), (95.0, 118.0)];
+    assert_eq!(settlings(c.visits()), want);
+    assert_eq!(c.lost_s(), None);
+    c.lost(178.0);
+    c.lost_at(181.0);
+    let mut r = results(300.0, Ending::ByHand, &[]);
+    c.keep(&mut r);
+    let k = r.cycle.unwrap();
+    assert_eq!(k.lost_s, Some((178.0, 201.0)));
+    assert_eq!(settlings(&k.visits), want);
+    let mut old = serde_json::to_value(&k).unwrap();
+    old.as_object_mut().unwrap().remove("lost_s");
+    assert_eq!(serde_json::from_value::<Cycled>(old).unwrap().lost_s, None);
+}
+
+/// A turn that missed settles on into the next one: the watch is in no
+/// visit from its start until that one arrives (#3484).
+#[test]
+fn a_missed_turn_and_the_next_are_one_settling() {
+    let mut c = six(0.0);
+    assert_eq!(c.away(), None);
+    c.missed(80.0);
+    assert_eq!(c.away(), Some(80.0));
+    c.turned(84.0, 87.0);
+    assert_eq!(c.away(), None);
+    assert_eq!(settlings(c.visits()), [(0.0, 20.0), (80.0, 107.0)]);
 }

@@ -158,6 +158,48 @@ fn nothing_heard_while_a_tests_stand_turns_is_read() {
     }
 }
 
+/// The take of a test whose stand turned the watch, saved and opened
+/// again, leaves out the same turns. Unmasking one by hand puts its sound
+/// back in the take's readings and leaves the test's rows as they were
+/// (Norm 262 on #3749).
+#[test]
+fn an_opened_test_leaves_its_turns_out_and_unmasking_one_moves_no_row() {
+    let mut b = Bench::new("opened", 10.0);
+    b.to(TURN, |_, _| {});
+    b.arrives();
+    b.follows = true;
+    b.to(TURN + SETTLE + EACH, |_, _| {});
+    b.follows = false;
+    let asked = b.b.now();
+    b.to(asked + TURN, |_, _| {});
+    b.arrives();
+    b.follows = true;
+    b.to(asked + TURN + SETTLE + EACH, |_, _| {});
+    b.app().stop_test();
+    let turns = [(0.0, TURN), (asked, asked + TURN)];
+    let rows = |app: &TimegrapherApp| -> Vec<String> {
+        let done = app.bench.test.guided.as_ref().unwrap().readings_so_far();
+        done.iter()
+            .map(|r| format!("{:?}", r.measurement))
+            .collect()
+    };
+    let (at, _) = b.b.saved("kept");
+    let opened = crate::app::not_known::tests::opened(&at);
+    let masked = &opened.bench.take.masked;
+    assert_eq!(masked.len(), 2, "{masked:?}");
+    for (m, t) in masked.iter().zip(turns) {
+        assert!(
+            (m.0 - t.0).abs() < 0.1 && (m.1 - t.1).abs() < 0.1,
+            "{masked:?}"
+        );
+    }
+    let before = rows(b.app());
+    assert_eq!(before.len(), 2);
+    b.app().unmask_at(asked + 1.0);
+    assert_eq!(b.app().bench.take.masked, turns[..1]);
+    assert_eq!(rows(b.app()), before);
+}
+
 /// Norm 262 on #3749: a turn the E-STOP stopped is left out whole, from the
 /// ask to where it arrives after All Clear, then a whole Settle.
 #[test]

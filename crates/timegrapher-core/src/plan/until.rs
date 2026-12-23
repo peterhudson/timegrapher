@@ -260,6 +260,9 @@ pub struct ReadFrom {
     /// Which reading of the beats heard so far
     /// ([`crate::live::LiveAnalyzer::past_gen`]).
     pub past_gen: u64,
+    /// Which two of them read the beats before a time alike
+    /// ([`crate::live::LiveAnalyzer::past_since`]).
+    pub past_since: (u64, u64, f64),
     /// The beat rate the beats are read at.
     pub bph: u32,
     pub lift_deg: f64,
@@ -270,9 +273,10 @@ pub struct ReadFrom {
 
 impl ReadFrom {
     /// The time from which figures read from `self` may differ from those
-    /// read from `other`: 0 for the beats read again, or another beat
-    /// rate, lift angle or escapement, else where the first break or mask that isn't in both
-    /// starts; none when the two are the same.
+    /// read from `other`: where the beats read again start, 0 for another
+    /// beat rate, lift angle or escapement, or where the first break or
+    /// mask that isn't in both starts, the earliest; none when the two are
+    /// the same.
     fn differs_from_s(&self, other: &ReadFrom) -> Option<f64> {
         fn first<T: PartialEq>(a: &[T], b: &[T], start: fn(&T) -> f64) -> Option<f64> {
             let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
@@ -280,13 +284,22 @@ impl ReadFrom {
                 .map(start)
                 .min_by(f64::total_cmp)
         }
-        let watch = |r: &ReadFrom| (r.past_gen, r.bph, r.lift_deg, r.escapement);
+        let watch = |r: &ReadFrom| (r.bph, r.lift_deg, r.escapement);
         if watch(self) != watch(other) {
             return Some(0.0);
         }
+        let beats = (self.past_gen != other.past_gen).then(|| {
+            let (was, now, from_s) = self.past_since;
+            let known = (was, now) == (other.past_gen, self.past_gen);
+            if known {
+                from_s
+            } else {
+                0.0
+            }
+        });
         let breaks = first(&self.breaks, &other.breaks, |b| b.audio_s);
         let masks = first(&self.masked, &other.masked, |m| m.0);
-        breaks.into_iter().chain(masks).min_by(f64::total_cmp)
+        (beats.into_iter().chain(breaks).chain(masks)).min_by(f64::total_cmp)
     }
 }
 
@@ -317,9 +330,9 @@ impl Kept {
 
     /// Measures those of the closed `spans` not measured yet whose beats
     /// are final (up to `final_s`), and again those a change in what they
-    /// are read `from` reaches: all of them for the beats read again, the
-    /// beat rate, lift angle or escapement, else those ending after the mask or break
-    /// that changed starts (Norm 263 on #3407). With one to measure it
+    /// are read `from` reaches: all of them for the beat rate,
+    /// lift angle or escapement, else those ending after the beats read
+    /// again, or the mask or break that changed, start (Norm 263 on #3407). With one to measure it
     /// reads `log`, the whole take's, and measures again too each visit
     /// kept whose amplitude windows have changed. Listening judges a
     /// window against the sound up to about 80 s after it (its chunk
