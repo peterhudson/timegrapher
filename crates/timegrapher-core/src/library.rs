@@ -1464,7 +1464,7 @@ impl Library {
     /// Move a take back to Unsorted Takes (#3506). Returns the folder; its
     /// session file still names the watch until [`unname_take`].
     pub fn unfile_take(&mut self, take: &Path) -> Result<PathBuf, String> {
-        self.take_in_library(take)?;
+        self.take_to_change(take)?;
         let takes = self.unsorted_dir()?;
         self.move_into(take, takes)
     }

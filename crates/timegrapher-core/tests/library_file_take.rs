@@ -168,9 +168,12 @@ fn a_take_goes_back_to_unsorted_with_no_watchs_name() {
         "watch = \"Own\"\n# kept\nbph = 28800\nlift = 55\n",
         "{}",
     );
+    // The lock of a recording that never finished goes with it.
+    let lock = at.with_file_name("a take.lock");
+    std::fs::write(&lock, "").unwrap();
     lib.scan();
     let to = lib.unfile_take(&at).unwrap();
-    assert!(lib.is_unsorted(&to) && !at.exists());
+    assert!(lib.is_unsorted(&to) && !at.exists() && !lock.exists());
     assert_eq!(lib.unfile_take(&to), Ok(to.clone()));
     let text = || std::fs::read_to_string(to.join(MANIFEST)).unwrap();
     assert!(text().contains("watch = \"Own\""));
