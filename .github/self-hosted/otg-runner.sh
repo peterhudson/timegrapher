@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The workstation's self-hosted CI runners (agents#48): install, pause,
 # resume and status. ci.yml sends its heavy Linux jobs (the Linux test
-# halves, quick and the MCP regress check) here only for our own branches
+# halves and the MCP regress check) here only for our own branches
 # and main, never a fork's pull request, and only while a runner is online;
 # otherwise GitHub's runners take them (.github/ci/linux_runner.sh).
 #
