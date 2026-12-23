@@ -1517,7 +1517,7 @@ impl TimegrapherApp {
     /// watch stays picked once it opens (Just Open It).
     pub(super) fn open_recording_as(&mut self, path: &Path, ask: bool, no_watch: bool) {
         let p = match &self.library {
-            Ok(Some(l)) => l.named_here(path),
+            Ok(Some(l)) => library::named_in(&l.root, path),
             _ => path.to_path_buf(),
         };
         let path = p.clone();
@@ -1548,24 +1548,27 @@ impl TimegrapherApp {
     /// and what is set on the cards goes to it, never to another (#3662).
     /// Not before it opens, so a take still heard keeps its watch if the
     /// open is called off. Sound found unsaved is of the watch it was
-    /// heard with. No watch stays picked for any other recording, nor
-    /// Unsorted Takes with `no_watch`, and the next Listen is a Quick
-    /// Listen (Hugh).
+    /// heard with, or of none. Any other recording from outside stays to
+    /// be kept in the watch picked (#1966), but with `no_watch` none stays
+    /// picked, and the next Listen is a Quick Listen (Hugh).
     pub(super) fn pick_owner(&mut self, no_watch: bool) {
         let (Some(take), Ok(Some(l))) = (self.take_on_show(), &self.library) else {
             return;
         };
-        let heard_with = || {
-            let setup = timegrapher_core::recorder::recorded_setup(&take);
-            let name = setup.filter(|_| !no_watch)?.watch;
-            let mut named = l.watches.iter().filter(|e| e.watch.name == name);
+        let unsaved = timegrapher_core::recorder::recorded_setup(&take);
+        let heard_with = |name: &str| {
+            let mut named = (l.watches.iter()).filter(|e| e.watch.name == name);
             named.next().filter(|_| named.next().is_none())
         };
-        let own = match l.owner_of(&take).or_else(heard_with) {
-            Some(e) if e.watch.id.is_empty() => watches_view::Picked::UNSORTED,
-            Some(e) => watches_view::Picked::watch(e.watch.id.clone()),
-            None if !no_watch && self.watches_view.unsorted_open => return,
-            None => watches_view::Picked::NOTHING,
+        let own = match (l.owner_of(&take), &unsaved) {
+            (Some(e), _) if e.watch.id.is_empty() => watches_view::Picked::UNSORTED,
+            (Some(e), _) => watches_view::Picked::watch(e.watch.id.clone()),
+            (None, _) if no_watch => watches_view::Picked::NOTHING,
+            (None, Some(setup)) => heard_with(&setup.watch)
+                .map_or(watches_view::Picked::NOTHING, |e| {
+                    watches_view::Picked::watch(e.watch.id.clone())
+                }),
+            (None, None) => return,
         };
         if self.watches_view.is_picked(&own) {
             return;

@@ -110,6 +110,22 @@ pub fn default_location() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(DEFAULT_NAME))
 }
 
+/// `path` as the library at `root` names it, when it is in it by another
+/// name (through a link, with `..`, or from the folder worked in), so a
+/// take is known for the one it is.
+pub fn named_in(root: &Path, path: &Path) -> PathBuf {
+    let plain = |p: &Path| !(p.components()).any(|c| c == std::path::Component::ParentDir);
+    if path.starts_with(root) && plain(path) {
+        return path.to_path_buf();
+    }
+    let real = |p: &Path| fs::canonicalize(p).ok();
+    let inside = real(path).zip(real(root)).and_then(|(p, real_root)| {
+        let inside = p.strip_prefix(&real_root).ok()?;
+        Some(root.join(inside))
+    });
+    inside.unwrap_or_else(|| path.to_path_buf())
+}
+
 /// Have a report made without the app know the names of the watches in the
 /// library at `root`, to take them out ([`crate::redact::know_watch`],
 /// which [`Watch::read`] tells): only their own files are read.
@@ -1415,20 +1431,6 @@ impl Library {
             let unsorted = || self.is_unsorted(p).then_some(&self.unsorted);
             self.watch_of(p).or_else(unsorted)
         })
-    }
-
-    /// `path` as this library names it, when it is in it by another name
-    /// (through a link, or with `..`), so it is known for the take it is.
-    pub fn named_here(&self, path: &Path) -> PathBuf {
-        if self.owner_of(path).is_some() {
-            return path.to_path_buf();
-        }
-        let real = |p: &Path| fs::canonicalize(p).ok();
-        let inside = real(path).zip(real(&self.root)).and_then(|(p, root)| {
-            let inside = p.strip_prefix(&root).ok()?;
-            Some(self.root.join(inside))
-        });
-        inside.unwrap_or_else(|| path.to_path_buf())
     }
 
     /// `take`'s watch (Unsorted for one there), where this copy of the app

@@ -208,8 +208,8 @@ fn line_without_paths(line: &str) -> String {
 }
 
 /// Where the first path of `line` starts, and where its root ends: `~/`,
-/// `/`, `C:\` or `\\`. A `/` starts one only after a space, a quote or a
-/// bracket and with another after it, so `s/d` is none.
+/// `/`, `C:\`, `\\` or `file://`. A `/` starts one only after a space, a
+/// quote, a bracket or a colon and with another after it, so `s/d` is none.
 fn path_in(line: &str) -> Option<(usize, usize)> {
     let is_sep = |c: Option<char>| matches!(c, Some('/' | '\\'));
     let mut before = None;
@@ -217,7 +217,10 @@ fn path_in(line: &str) -> Option<(usize, usize)> {
         let rest = &line[i + c.len_utf8()..];
         let mut next = rest.chars();
         let one = next.next();
-        let apart = before.is_none_or(|b: char| b.is_whitespace() || "\"'(`[=".contains(b));
+        let apart = before.is_none_or(|b: char| b.is_whitespace() || "\"'(`[=:<".contains(b));
+        if line[i..].starts_with("file://") {
+            return Some((i, i + 7));
+        }
         if c == '~' && is_sep(one) {
             return Some((i, i + 2));
         }
@@ -378,7 +381,11 @@ mod tests {
             (r#"/media/Client "Speedy" Müller: no"#, "/…: no"),
             ("/media/x/Huber: Rolex: no", "/…: no"),
             ("/media/x/Huber.wav copy.flac: no", "/…/….flac: no"),
+            // Straight after a colon, and as an address.
+            ("path:/media/Müller/a.wav", "path:/…/….wav"),
+            ("at file:///media/Müller/a.wav", "at file://…/….wav"),
             // Not paths.
+            ("a // b/c, a / b/c, /s", "a // b/c, a / b/c, /s"),
             ("rate +3.1 s/d, 12 h / 24 h", "rate +3.1 s/d, 12 h / 24 h"),
             ("a \" alone.wav", "a \" alone.wav"),
             (

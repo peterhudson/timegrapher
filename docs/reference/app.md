@@ -771,10 +771,9 @@ passes drops to the app (Windows, macOS and X11; not Wayland).
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other
-(#3662). One in Unsorted Takes opens there, and a recording that isn't in
-the watches opens with none picked (Unsorted Takes stays picked if it was),
-by the watch's name its own `session.toml` gives if any, saving nothing to any
-watch.
+(#3662). One in Unsorted Takes opens there. A recording that isn't in the
+watches leaves the watch picked as it was, to be kept in it (#1966), and
+nothing set on the cards is saved to that watch.
 
 The beats found in a take's sound are kept in the system's cache folder
 (`~/.cache/timegrapher/beats` on Linux, `~/Library/Caches/timegrapher/beats`

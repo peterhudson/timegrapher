@@ -1575,10 +1575,10 @@ fn a_take_opens_as_its_own_watch_however_it_is_opened() {
             "old one · No watch picked · Opened",
         ),
         (
-            "outside, dropped",
+            "outside, dropped: to be kept in the watch picked",
             |a, t| a.open_recording(t, true),
             "",
-            "old one · No watch picked · Opened",
+            "old one · Seiko · Opened",
         ),
         (
             "with nothing picked, by the page",
@@ -1620,11 +1620,12 @@ fn a_take_opens_as_its_own_watch_however_it_is_opened() {
         }
         assert_eq!(app.status_words(), words, "{way}");
         let of_pepsi = folder == "Pepsi";
-        assert_eq!(
-            app.watches_view.watch_open,
-            of_pepsi.then(|| pepsi.clone()),
-            "{way}"
-        );
+        let picked = match folder {
+            "Pepsi" => Some(pepsi.clone()),
+            "" => Some(seiko.clone()),
+            _ => None,
+        };
+        assert_eq!(app.watches_view.watch_open, picked, "{way}");
         app.set_lift(44.0);
         app.save_card_to_watch();
         assert_eq!(lift(&app, &pepsi), of_pepsi.then_some(44.0), "{way}");
@@ -1651,6 +1652,18 @@ fn the_take_after_one_opened_is_its_watchs() {
     app.list_pick(watch_id(&app, "Seiko"));
     app.set_lift(53.0);
     app.save_card_to_watch();
+    // Put away as a Quick Listen, which the take opened is not.
+    app.bench.recording.quick_listen = true;
+    app.open_picked(take.join(name));
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    // Its watch picked again leaves it on show, and another puts it away:
+    // its sound file alone is one of the watch's takes too.
+    app.pick_watch(&watch_id(&app, "Pepsi"));
+    assert!(app.take_on_show().is_some() && !app.shown_outside_watches());
+    app.pick_watch(&watch_id(&app, "Seiko"));
+    assert_eq!(app.take_on_show(), None);
     app.open_picked(take);
     while app.bench.recording.batch.is_some() {
         app.poll();
@@ -1672,6 +1685,8 @@ fn sound_found_unsaved_opens_as_the_watch_it_was_heard_with() {
         ("Pepsi", false, Some("Pepsi")),
         ("Pepsi", true, None),
         ("Gone", false, None),
+        // Two watches of that name, one copied in by hand.
+        ("Twin", false, None),
         ("", false, None),
     ] {
         let (mut app, base) = two("own-unsaved");
@@ -1679,6 +1694,20 @@ fn sound_found_unsaved_opens_as_the_watch_it_was_heard_with() {
         drop(super::tests::opened_recording(&dir, "audio-001.wav", 10.0));
         let record = format!(r#"{{"watch":"{heard}","position":"DU","lift_deg":52.0,"bph":null}}"#);
         std::fs::write(dir.join("session.json"), record).unwrap();
+        for (n, folder) in ["Twin", "Twin copy"].iter().enumerate() {
+            let watch = base.join("Timegrapher Data").join(folder);
+            std::fs::create_dir_all(&watch).unwrap();
+            let toml = format!("id = \"0123456789abcde{n}\"\nname = \"Twin\"\n");
+            std::fs::write(watch.join("watch.toml"), toml).unwrap();
+        }
+        app.scan_library();
+        let Ok(Some(l)) = &app.library else {
+            panic!("a library")
+        };
+        assert_eq!(
+            l.watches.iter().filter(|e| e.watch.name == "Twin").count(),
+            2
+        );
         app.list_pick(watch_id(&app, "Seiko"));
         app.open_recording_as(&dir, true, just_open);
         while app.bench.recording.batch.is_some() {
@@ -1688,4 +1717,58 @@ fn sound_found_unsaved_opens_as_the_watch_it_was_heard_with() {
         assert_eq!(app.watches_view.watch_open, id, "{heard:?} {just_open}");
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// A take given at launch opens as its own watch's, by its folder or a path
+/// to it with `..` in it or through a link (#3662).
+#[test]
+fn a_take_given_at_launch_opens_as_its_own_watch() {
+    let (app, base) = two("own-launch");
+    let pepsi = watch_id(&app, "Pepsi");
+    let settings = Settings {
+        library: Some(base.join("Timegrapher Data")),
+        ..app.settings()
+    };
+    drop(app);
+    let takes = base.join("Timegrapher Data/Pepsi/takes");
+    let take = takes.join("old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    let mut given = vec![take.clone(), takes.join("../takes/old one")];
+    #[cfg(unix)]
+    {
+        let link = base.join("link to it");
+        std::os::unix::fs::symlink(&take, &link).unwrap();
+        given.push(link);
+    }
+    for path in given {
+        let mut app = TimegrapherApp::new(Some(path.clone()), Some(settings.clone()));
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        assert_eq!(app.watches_view.watch_open, Some(pepsi.clone()), "{path:?}");
+        assert_eq!(app.status_words(), "old one · Pepsi · Opened", "{path:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A report knows the name of the watch a take from outside Watches gives
+/// itself, to take it out (#3645).
+#[test]
+fn a_report_takes_out_the_name_an_outside_takes_own_file_gives() {
+    let (mut app, base) = two("own-report");
+    app.bench.take.watch = "Qv Lindqvist".into();
+    assert_eq!(
+        timegrapher_core::redact::without_watches("Qv Lindqvist"),
+        "Qv Lindqvist"
+    );
+    app.open_report();
+    assert_eq!(
+        timegrapher_core::redact::without_watches("Qv Lindqvist"),
+        "<watch>"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }

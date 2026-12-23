@@ -90,7 +90,8 @@ file's, plan's or device's name, `"…"`. The app writes no watch's
 name in its log, so one renamed or deleted since isn't there either; an
 older version did, and such a name can be left in a log from before the
 update. The names you gave a station, a test plan or a take, the
-recording's own name and a take's note are not taken out: open the zip and
+recording's own name, a take's note and anything else you wrote in its
+`session.toml` by hand, an owner's name say, are not taken out: open the zip and
 look before you attach it.
 
 **Consent.** `--listened-back` records that you played the excerpt and it
