@@ -766,6 +766,19 @@ positions](#a-test-of-other-positions), following Witschi:
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |
 
+### A test that measured nothing
+
+The app keeps the sound of a Positions Test or Dynamic Poise Test stopped
+before any position was measured, and its session file lists where the
+watch lay. `session` reads that sound as any take's and says before the
+figures, in the terminal and in every report: "The test was stopped before
+any position was measured. These figures are of the take's sound, not of a
+test." (`report.test_note` in the JSON, left out of any other take.) Such a
+take is known by an empty `measured` in its own `test-marks.json`; one that
+can't be read is said, and the take is read all the same. A position
+painted on the take in the app since is read as marked by hand, with no
+note. `watches show` gives such a take no figures (`reading` null).
+
 ### A test of other positions
 
 Recordings you list yourself are averaged over the six positions. The

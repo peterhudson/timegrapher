@@ -127,7 +127,7 @@ pub(super) struct Background {
     pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
-    pub(super) opened_marks: Option<Vec<(f64, f64, &'static str)>>,
+    pub(super) opened_marks: Option<super::test_read::OpenedMarks>,
     /// The take just stopped, read as opening its saved take reads it
     /// (#2151).
     pub(super) stop_read: Option<stop_read::StopRead>,
@@ -419,8 +419,8 @@ impl TimegrapherApp {
     /// window reads it with [`Self::free_table_shown`].
     #[cfg(test)]
     pub(super) fn free_table(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
-        if self.opened_unmeasured() {
-            return Some(guided::FreeTable::default());
+        if let Some(kind) = self.opened_unmeasured() {
+            return (kind == guided::Kind::Positions).then(guided::FreeTable::default);
         }
         let t = self.table_of(ctx, self.free_stretches(), false)?;
         Some(self.with_ended_in_settle(t))
@@ -429,8 +429,8 @@ impl TimegrapherApp {
     /// [`Self::free_table`] for the window: a take on show's is read in
     /// the background when it is not kept, and none until it comes.
     pub(super) fn free_table_shown(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
-        if self.opened_unmeasured() {
-            return Some(guided::FreeTable::default());
+        if let Some(kind) = self.opened_unmeasured() {
+            return (kind == guided::Kind::Positions).then(guided::FreeTable::default);
         }
         let t = self.table_of(ctx, self.free_stretches(), true)?;
         Some(self.with_ended_in_settle(t))
@@ -495,7 +495,7 @@ impl TimegrapherApp {
         guided::FreeMarks {
             settling: self.row_settle(t),
             // As after Stop, an empty table (#3756).
-            ended: match self.opened_unmeasured() {
+            ended: match self.opened_unmeasured().is_some() {
                 true => Vec::new(),
                 false => self.rows_ended_in_settle(),
             },

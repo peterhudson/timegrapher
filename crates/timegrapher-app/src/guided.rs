@@ -477,9 +477,6 @@ pub const NOT_USED: &str = "Not Used for Positions Test";
 pub const NOT_USED_POISE: &str = "Not Used for Dynamic Poise Test";
 pub const NOT_USED_COMPLICATION: &str = "Not Used for Complication Test";
 pub const BEFORE_TEST: &str = "Before Test";
-/// Over the empty table of a test stopped before any position was
-/// measured, after Stop and opened again (#2147, #3756).
-const NONE_MEASURED: &str = "The test was stopped before any position was measured.";
 
 /// What the pane's buttons asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1367,7 +1364,7 @@ impl Test {
     fn stopped_unmeasured(&self) -> Option<&'static str> {
         let finished_empty = self.readings.as_ref().is_some_and(Vec::is_empty);
         (finished_empty && self.spans.is_empty()).then_some(match self.kind {
-            Kind::Positions | Kind::Poise => NONE_MEASURED,
+            Kind::Positions | Kind::Poise => timegrapher_core::test_marks::NONE_MEASURED,
             Kind::Complication => "The test was stopped before anything was measured.",
         })
     }
@@ -2657,7 +2654,7 @@ pub fn pane(
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
         saved_read_line(ui, test, phase);
         if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
-            line_over_table(ui, NONE_MEASURED);
+            none_measured_line(ui);
         }
         action = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
     });
@@ -2909,6 +2906,11 @@ pub(crate) fn saved_read_line(ui: &mut egui::Ui, t: Option<&Test>, phase: Option
     if let Some(n) = t.filter(|_| finished).and_then(Test::saved_read_note) {
         line_over_table(ui, &n);
     }
+}
+
+/// The same line over an opened test's empty table.
+pub(crate) fn none_measured_line(ui: &mut egui::Ui) {
+    line_over_table(ui, timegrapher_core::test_marks::NONE_MEASURED);
 }
 
 fn line_over_table(ui: &mut egui::Ui, words: &str) {
