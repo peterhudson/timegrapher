@@ -3503,6 +3503,10 @@ fn a_waiting_plans_next_take_goes_into_its_own_watch() {
             end_day_after(&mut b, 0, due);
             let run = |a: &mut TimegrapherApp| a.bench.test.plan_run.as_ref().unwrap().run.clone();
             let run = b.app.with_bench(0, run).unwrap();
+            // Compared with its own watch's full wind, in its own folder.
+            let full = |a: &mut TimegrapherApp| a.bench.test.guided.as_ref()?.full.clone();
+            let (full, _) = b.app.with_bench(0, full).flatten().expect("compared");
+            assert_eq!((full.watch.as_str(), full.began_unix), ("W", T0), "{what}");
             let take = run.steps[1].take.clone().expect("a take kept");
             assert_ne!(Some(&take), run.steps[0].take.as_ref(), "{what}");
             let dir = b.watch_dir.join(library::TAKES).join(take);
