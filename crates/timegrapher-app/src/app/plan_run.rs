@@ -113,6 +113,9 @@ pub(super) fn plan_clock() -> f64 {
 /// Why the plan stopped when its input went with no error of its own.
 pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 
+/// Why the plan stopped when another Watches folder was chosen.
+const WATCH_GONE: &str = "Its watch isn't in the Watches folder now.";
+
 /// The plan stopping because its stand couldn't turn the watch or hold
 /// it, `said` in a sentence, for every kind of step: the outcome on the
 /// first line, which the status bar shows (Hugh 160 on #3095).
@@ -596,9 +599,25 @@ impl TimegrapherApp {
         !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
     }
 
+    /// The run's own watch, by id, in the library open now.
+    fn plan_watch(&self) -> Option<String> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        let Ok(Some(l)) = &self.library else {
+            return None;
+        };
+        let own = l.watches.iter().find(|e| e.dir == r.watch_dir)?;
+        Some(own.watch.id.clone())
+    }
+
     /// A new take for step `i`: the take before is kept already, so the
-    /// Bench is cleared for it, and its session file names the run.
+    /// Bench is cleared for it, and its session file names the run. It is
+    /// the run's own watch's, though a take of another watch was opened
+    /// while the plan waited (#3642).
     fn plan_take(&mut self, i: usize) {
+        if let Some(id) = self.plan_watch() {
+            self.watches_view
+                .pick_behind(watches_view::Picked::watch(id));
+        }
         self.take_setup();
         self.bench.test.guided = None;
         self.bench.test.test_ready = None;
@@ -608,6 +627,12 @@ impl TimegrapherApp {
 
     /// Step `i` begins at `now`: noted in the run, then run.
     fn begin_plan_step(&mut self, i: usize, now: f64) {
+        // Another Watches folder was chosen while the plan waited: its
+        // take would go into no watch of the run's (#3642).
+        if self.plan_watch().is_none() {
+            return self
+                .stop_plan_because(now, format!("{}\n{WATCH_GONE}", plan::words::PLAN_STOPPED));
+        }
         let at = utc_of(now);
         let positions = self.plan_cycle_positions(i);
         let Some(r) = self.bench.test.plan_run.as_mut() else {

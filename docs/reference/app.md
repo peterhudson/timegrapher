@@ -492,7 +492,10 @@ picked once that is answered (#3565). A watch's own take not
 saved, or a test or a plan set up for a watch and waiting for Start,
 keeps that watch in the same way: a click on
 another only shows its page, and **New Take** there sets up for the
-watch shown (#3577). A take of another watch on the bench, opened or heard and
+watch shown (#3577). A test plan keeps its watch from Start Plan to its
+end, its waits between steps included: a click only shows the page, and
+the Watch line's menu greys its watches under "Stop the test plan to pick
+another watch" (#3642). A take of another watch on the bench, opened or heard and
 stopped, is put away when a watch is picked, so the card and the status
 bar never name one watch over another's take; marks not yet saved are
 asked about first (#1303, #3104). A recording opened from outside the
@@ -1075,7 +1078,10 @@ no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a Cycle, one
 held in a single position among them, as a Power Reserve Test
 (#3525); a 24 Hours After step waiting for its time. Each step
-keeps its own take in the watch, its session file naming the run. The
+keeps its own take in the watch the plan was started on, even where
+another watch's take was opened during a wait (#3642), its session file
+naming the run; with that watch not in the Watches folder any more, the
+plan stops, saying so. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a
 step's input or recording fails or a Cycle ends at the Power Reserve

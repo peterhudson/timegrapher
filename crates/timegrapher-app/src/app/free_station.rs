@@ -265,11 +265,13 @@ impl TimegrapherApp {
         self.new_take(kind, true);
     }
 
-    /// Whether the Bench holds what is the watch's picked: a test or plan
-    /// set up and waiting for Start, or a take not saved. A click in
+    /// Whether the Bench holds what is a watch's: a plan running, waiting
+    /// between its steps too (#3642), or, the watch's picked, a test or
+    /// plan set up and waiting for Start, or a take not saved. A click in
     /// Watches leaves it that watch's (#3577).
     pub(super) fn holds_watchs(&self) -> bool {
-        self.open_watch().is_some() && (self.ready_test().is_some() || self.unsaved_held())
+        self.plan_running()
+            || self.open_watch().is_some() && (self.ready_test().is_some() || self.unsaved_held())
     }
 
     /// Whether the Bench holds sound heard here and not saved: a click in
