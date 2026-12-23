@@ -123,6 +123,8 @@ pub(super) struct Background {
     pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
     /// A finished guided test being read again from its saved take (#1958).
     pub(super) test_read: Option<super::test_read::TestRead>,
+    /// An opened test's results being read again (#3696).
+    pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<Vec<(f64, f64, &'static str)>>,

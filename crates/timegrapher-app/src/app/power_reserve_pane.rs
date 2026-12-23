@@ -670,6 +670,15 @@ impl TimegrapherApp {
         self.save_reserve();
     }
 
+    /// The plan ends the run under way, its step's Until met or the plan
+    /// stopping on its own: not said to be stopped by hand (#3318).
+    pub(super) fn plan_ends_reserve(&mut self) {
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.ending = Some(power_reserve::Ending::PlanEnded);
+        }
+        self.end_reserve();
+    }
+
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
     fn finish_reserve(&mut self) {

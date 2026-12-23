@@ -491,6 +491,7 @@ impl TimegrapherApp {
         self.let_sound_and_test_go();
         self.bench.test.positions_take = false;
         self.bench.test.guided_saved = None;
+        self.bench.results.bg.results_again = None;
         self.bench.test.complication_saved = None;
         self.bench.test.test_keep = None;
         self.bench.test.guided_unused.clear();

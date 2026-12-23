@@ -83,8 +83,10 @@ pub fn parse_duration(s: &str) -> Option<f64> {
 }
 
 /// Read hours: a bare number is hours, "1:30" is an hour and a half, and
-/// a length with its unit, "30 min", is as [`parse_duration`] reads it.
+/// a length with its unit, "30 min", is as [`parse_duration`] reads it. An
+/// "h" left at the end, as the box shows it, changes none ("24:30 h").
 pub fn parse_hours(s: &str) -> Option<f64> {
+    let s = s.trim_end_matches(['h', ' ']);
     let a_unit = s.chars().any(char::is_alphabetic);
     match s.matches(':').count() {
         0 if !a_unit => parse_number(s),
@@ -528,6 +530,8 @@ mod tests {
             ("3 h", 3.0),
             ("1:30", 1.5),
             ("1:30:00", 1.5),
+            ("24 h", 24.0),
+            ("24:30 h", 24.5),
         ] {
             assert_eq!(parse_hours(typed), Some(h), "{typed}");
         }

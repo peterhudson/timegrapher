@@ -224,9 +224,10 @@ that already holds `power-reserve.json` is refused, exit 1, and a test
 that finishes after another one into the same FOLDER is kept on its own,
 exit 1; `ending`: `stopped`, `by_hand`, `limit`, or
 `stop_not_confirmed` when the live check found a stop that the saved
-sound doesn't show (a beat heard less than 10 minutes before the end); the app's tests can also end `recording_failed` or `input_failed`
-(an unplugged or silent sound input); each of the last three a run at
-least that long;
+sound doesn't show (a beat heard less than 10 minutes before the end); the app's tests can also end `plan_ended` (their test plan ended the
+step, or stopped on its own), or `recording_failed` or `input_failed`
+(an unplugged or silent sound input); `stop_not_confirmed`,
+`recording_failed` and `input_failed` are each a run at least that long;
 `run_s` in true seconds; `wind_s`, a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0 (the power reserve
 is `wind_s + run_s`); the silences of 30 s or more; `hours[]`, each
