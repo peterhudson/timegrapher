@@ -625,6 +625,15 @@ pub fn positions_of<P: Copy>(listed: impl Iterator<Item = ListedPosition<P>>) ->
     (out, settles)
 }
 
+/// Where a take's last position listed stops being read: the end its
+/// entry gives (`end_s`, `measure_s` or its recording's end), so nothing
+/// after it is read as that position, as `session` reads the entry alone
+/// (#2975). None where it reads on with no end known, or none is listed.
+/// [`positions_of`]'s last change runs to here.
+pub fn read_to<P>(listed: impl Iterator<Item = ListedPosition<P>>) -> Option<f64> {
+    listed.max_by(|a, b| a.0.total_cmp(&b.0))?.2
+}
+
 /// Where no reading over a take may reach across: its breaks, each change
 /// of position after the first (`changes`, oldest first) and the end of
 /// each settling, in order.
@@ -2098,6 +2107,18 @@ mod tests {
         assert_eq!(listed[1].1, 377.0);
         let (changes, _) = positions_of(listed.into_iter());
         assert_eq!(changes.len(), 2);
+    }
+
+    /// The last position listed, in time and not in the file's order, says
+    /// where the take stops being read; one with no end reads on (#2975).
+    #[test]
+    fn a_take_is_read_to_its_last_positions_end() {
+        let a = (0.0, 20.0, Some(80.0), 'A', false);
+        let b = (90.0, 100.0, Some(150.0), 'B', false);
+        assert_eq!(read_to([b, a].into_iter()), Some(150.0));
+        let on = (90.0, 100.0, None, 'B', false);
+        assert_eq!(read_to([a, on].into_iter()), None);
+        assert_eq!(read_to(std::iter::empty::<ListedPosition<char>>()), None);
     }
 
     /// A reading reaches across no break, no change of position after the
