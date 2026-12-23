@@ -533,7 +533,7 @@ fn a_take_from_outside_keeps_its_own_watchs_name() {
     let base = std::env::temp_dir().join(format!("tg-app-own-name-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     for (own, named) in [("YM42", ("YM42", false)), ("", ("Pepsi", true))] {
-        let root = base.join(format!("Data {own}"));
+        let root = base.join(format!("Data{own}"));
         let mut lib = library::Library::create(&root).unwrap();
         lib.add(&library::Watch::new("Pepsi")).unwrap();
         let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
