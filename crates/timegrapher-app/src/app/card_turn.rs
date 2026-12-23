@@ -271,7 +271,7 @@ impl TimegrapherApp {
         let now = self.heard_now();
         if let (Some(from), Some(at)) = (self.now_known(now), now) {
             self.bench.session.settle_after_turn(from, at);
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 

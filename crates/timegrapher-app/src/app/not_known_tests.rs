@@ -2,7 +2,9 @@
 //! test's own in core's place.
 
 use super::*;
-use crate::app::card_turn::tests::{follow_until_let_go, idle, paired, pane_texts};
+use crate::app::card_turn::tests::{
+    follow_until_let_go, idle, paired, pane_texts, settles_left_out,
+};
 use crate::app::recording::opening::HOLD_OPEN;
 use crate::app::stand_turn::tests::{
     open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding, Log, UNREADY,
@@ -439,6 +441,7 @@ fn set_up_finished_while_listening_makes_it_known() {
     assert_eq!(b.app.shown_position(), Position::CrownRight);
     assert_eq!(b.app.position_code(), "CR");
     assert_eq!(b.app.bench.take.masked, [(0.0, now)]);
+    settles_left_out(&b.app);
     assert!(log.lock().unwrap().is_empty());
 }
 

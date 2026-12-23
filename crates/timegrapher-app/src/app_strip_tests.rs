@@ -1642,7 +1642,10 @@ fn a_position_picked_while_listening_has_no_line_in_its_settle() {
             &sound[from..upto * 48_000],
             3000 + from as u64 / 48,
         );
-        let to = app.bench.recording.live.as_ref().unwrap().duration_s();
+        // Not on how far the read in the background has got.
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.read_as_file_now();
+        let to = live.duration_s();
         app.rebuild_trend();
         let run = app.bench.results.trend.clone();
         app.bench.results.trend.clear();
