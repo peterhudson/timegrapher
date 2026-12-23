@@ -439,8 +439,9 @@ pub fn analyze(audio: &Audio, cfg: &AnalysisConfig) -> Analysis {
     let guessed =
         cfg.bph.is_none() && !crate::stream::lock_heard_in(&heard, fs, read.summary.bph, cfg);
     let mut read = judge_lock(audio, cfg, &env, read);
-    if !guessed && read.summary.watch_heard {
-        // Another watch's part, looked for once the rate is settled.
+    if !guessed {
+        // Another watch's part, looked for once the rate is settled: with
+        // it in, the take's own watch may not be heard yet.
         let found = crate::other_rate::Read {
             beats: &read.beats,
             bph: read.summary.bph,

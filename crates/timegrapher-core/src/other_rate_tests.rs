@@ -339,18 +339,26 @@ fn a_rate_no_watch_beats_at_names_no_part() {
 /// same watch, the other named and out of the beats expected.
 #[test]
 fn analyze_names_the_other_watch_too() {
-    let audio = crate::audio::Audio {
-        sample_rate: FS,
-        samples: swapped((28_800, 21_600), 60.0),
-    };
-    let s = crate::analysis::analyze(&audio, &Default::default()).summary;
-    assert!((s.rate_s_per_day.unwrap() - A.0).abs() < 0.5, "{s:?}");
-    assert!((s.amplitude_deg.unwrap() - A.1).abs() < 3.0, "{s:?}");
-    let named = |c: &&Caveat| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. });
-    assert_eq!(s.caveats.iter().filter(named).count(), 1, "{:?}", s.caveats);
-    let held = crate::beats::expected_beats(B_FROM, 28_800);
-    let expected = s.beats_found as f64 / s.beats_found_fraction;
-    assert!((expected / held - 1.0).abs() < 0.02, "{expected} of {held}");
+    // On 60 s of the second the first is heard over the whole; on 90 s it
+    // is only once the second is left out.
+    for (b_s, bph) in [(60.0, None), (90.0, None), (90.0, Some(28_800))] {
+        let audio = crate::audio::Audio {
+            sample_rate: FS,
+            samples: swapped((28_800, 21_600), b_s),
+        };
+        let cfg = AnalysisConfig {
+            bph,
+            ..Default::default()
+        };
+        let s = crate::analysis::analyze(&audio, &cfg).summary;
+        assert!((s.rate_s_per_day.unwrap() - A.0).abs() < 0.5, "{s:?}");
+        assert!((s.amplitude_deg.unwrap() - A.1).abs() < 3.0, "{s:?}");
+        let named = |c: &&Caveat| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. });
+        assert_eq!(s.caveats.iter().filter(named).count(), 1, "{:?}", s.caveats);
+        let held = crate::beats::expected_beats(B_FROM, 28_800);
+        let expected = s.beats_found as f64 / s.beats_found_fraction;
+        assert!((expected / held - 1.0).abs() < 0.02, "{expected} of {held}");
+    }
 }
 
 /// The second watch's part starts at its own first beat, whatever the
