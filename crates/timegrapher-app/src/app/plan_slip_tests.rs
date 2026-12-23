@@ -177,14 +177,14 @@ fn a_turn_that_misses_settles_until_the_next_position_has() {
         hear(&mut b, 1);
         if let Some((left, ended)) = missed(&b) {
             assert_eq!(ended, Some(left), "the visit it missed");
-            let masked = b.app.engine_masked();
+            let masked = b.app.bench.recording.live.as_ref().unwrap().masked();
             assert!(masked.contains(&(left, f64::MAX)), "{left}: {masked:?}");
             from = Some(left);
         }
     }
     let from = from.expect("seen between the turns");
     let to = b.app.reserve_visits().unwrap()[2].measure_from_s;
-    let masked = b.app.engine_masked();
+    let masked = b.app.bench.recording.live.as_ref().unwrap().masked();
     assert!(masked.contains(&(from, to)), "{from} to {to}: {masked:?}");
 }
 

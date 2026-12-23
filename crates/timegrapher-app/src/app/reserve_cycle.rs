@@ -587,7 +587,6 @@ impl TimegrapherApp {
         };
         c.missed(from.unwrap_or(now));
         self.reserve_leaves_out(LeftOut::Moved, true);
-        self.mask_engine();
     }
 
     /// The stand was read in place: in one position, the visit is good to
