@@ -3684,5 +3684,40 @@ fn a_cycles_kept_visits_read_as_its_run_on_no_clock() {
     assert!(relifted.iter().zip(&later).all(|(a, b)| a.0 != b.0));
 }
 
+/// A visit that ended just before its step did is read too: its last
+/// beats may still be timed again while the sound goes on, and are final
+/// once the input has closed (Vernon 405 on #3600).
+#[test]
+fn a_visit_that_ends_as_its_step_does_is_read() {
+    let chosen = ["CH", "6H"].map(String::from).to_vec();
+    let plan = Plan {
+        name: "Last".into(),
+        steps: vec![
+            Step::cycle(RunDownPositions::Chosen(chosen), plan::Until::Continue).timed(5.0, 20.0),
+        ],
+    };
+    let mut b = bench("last-read", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let closed = |b: &Bench| {
+        let visits = b.app.reserve_visits().unwrap();
+        visits.iter().filter(|v| v.to_s.is_some()).count()
+    };
+    let heard = (0..90).any(|_| {
+        hear_run(&mut b, 1, 0, T0);
+        closed(&b) == 2
+    });
+    assert!(heard, "two visits never ended");
+    let read = b.app.plan_reads(T0).len();
+    assert_eq!(read, 1, "the second waits for its last beats");
+    b.app.plan_continue();
+    b.until_within(T0, "the cycle kept its take", 120, |a| {
+        (a.bench.test.plan_run.as_ref()).is_some_and(|r| r.run.steps[0].take.is_some())
+    });
+    let reads = &b.app.bench.test.plan_run.as_ref().unwrap().reads;
+    let whole: Vec<_> = reads.iter().map(|r| (r.position, r.whole)).collect();
+    assert_eq!(whole, [(CorePosition::CH, true), (CorePosition::H6, true)]);
+}
+
 #[path = "plan_slip_tests.rs"]
 mod slip;
