@@ -138,6 +138,27 @@ fn a_stand_is_lost_only_by_a_read_away_from_the_card() {
     assert_eq!(asked(), before, "nothing listens");
 }
 
+/// Vernon 416 on #3680: a stand picked while its station listens, and no
+/// longer where the card says, masks nothing heard before it was picked.
+#[test]
+fn a_stand_picked_while_listening_masks_nothing_heard_before() {
+    open_fakes(&Log::default());
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.list_stands();
+    app.stand_motion(&id).set_lost(false);
+    app.station_mut().stand = None;
+    let mut b = Heard::from(app, "picked-later");
+    b.hears(60.0);
+    later(&mut b.app);
+    let picked = b.now();
+    b.app.station_mut().stand = Some(id);
+    reads(Ok(false));
+    later(&mut b.app);
+    b.hears(5.0);
+    assert_eq!(b.app.masked_drawn(), [(picked, b.now())]);
+}
+
 /// A test that stays in one position isn't checked (the user guide says
 /// so), though its stand is held and known.
 #[test]
