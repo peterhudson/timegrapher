@@ -386,6 +386,7 @@ impl TimegrapherApp {
         let log = timegrapher_core::stream::BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48_000,
             duration_s: 0.0,
             bph: 28_800,

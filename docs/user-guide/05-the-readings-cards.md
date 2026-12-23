@@ -278,9 +278,9 @@ example "(timing scatter 8.6 ms, 5.2% of a beat)".
   not a watch.
 - **What to check:** that the watch is running and on the microphone,
   the input, and the level.
-- **Set to 18000 bph** instead means the watch was heard at another beat
+- **28800 bph Heard** instead means the watch was heard at another beat
   rate than the one set, on a stopped take or an opened recording. The
-  hover names both; set the beat rate to the one heard, or to Auto.
+  hover names both; set the beat rate to the one heard in the opened take.
 - No reading is graded. The app never says whether a figure is good.
 
 When you put a watch on the stand after the app has been listening to

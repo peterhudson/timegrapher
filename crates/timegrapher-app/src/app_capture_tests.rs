@@ -162,23 +162,103 @@ fn a_backlog_is_taken_in_slices() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// New Session while listening, when closing the kept sound fails:
-/// the error stays shown and listening doesn't start again over it.
-#[test]
-fn new_session_keeps_a_close_error() {
-    let (mut app, base) = save_failure_fixture("new-session-close");
-    let scratch = app
-        .bench
-        .session
-        .recorder
-        .as_ref()
-        .unwrap()
-        .dir()
-        .to_path_buf();
+/// Listening to a take whose kept sound can't be closed.
+fn unclosable(name: &str) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Event>) {
+    let (mut app, base) = save_failure_fixture(name);
+    let scratch = app.bench.session.recorder.as_ref().unwrap().dir();
     std::fs::remove_file(scratch.join("session.json")).unwrap();
     std::fs::create_dir(scratch.join("session.json")).unwrap();
     let tx = queued_capture(&mut app, &base);
     assert!(app.running() && app.bench.session.mic());
+    (app, base, tx)
+}
+
+/// A recording opened over a take whose kept sound can't be closed: it
+/// opens, and the error is shown, once (#3522).
+#[test]
+fn opening_a_recording_keeps_a_close_error() {
+    let (mut app, base, tx) = unclosable("open-close");
+    let to_open = base.join("other");
+    let _ = super::tests::opened_recording(&to_open, "audio-001.wav", 12.0);
+    let shown = |app: &TimegrapherApp| app.message.clone().filter(|m| m.1).map(|m| m.0);
+    assert!(app.start_batch(&to_open));
+    assert!(!app.running() && app.bench.recording.batch.is_some());
+    let m = shown(&app).expect("the close error is shown");
+    assert!(m.contains("pause"), "{m}");
+    app.bench.keeping.open_note = Some("Read in the order of their names.".into());
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let both = format!("{m} Read in the order of their names.");
+    assert_eq!(shown(&app), Some(both), "still, once it is read");
+    // Said once: the next recording opened says nothing of it.
+    assert!(app.start_batch(&to_open));
+    assert_eq!(shown(&app), None);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The take being recorded opened itself, when it can't be closed: it
+/// opens, and the error is shown (Vernon 411 on #3663).
+#[test]
+fn opening_the_take_being_recorded_keeps_a_close_error() {
+    let (mut app, base, tx) = unclosable("open-own");
+    let held = base.join("own");
+    drop(super::tests::opened_recording(&held, "audio-001.wav", 12.0));
+    let m = (app.bench.session).metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, held.clone(), m);
+    assert!(app.start_batch(&held));
+    let (m, error) = app.message.clone().unwrap();
+    assert!(error && m.contains("pause"), "{m}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// An input that failed as another recording is opened isn't a failed
+/// close: the take before is whole, and nothing is said over the one
+/// opened.
+#[test]
+fn opening_a_recording_says_nothing_of_an_input_that_ended() {
+    let (mut app, base) = save_failure_fixture("open-input-ended");
+    let tx = queued_capture(&mut app, &base);
+    tx.send(Event::Error("device unplugged".into())).unwrap();
+    let to_open = base.join("other");
+    drop(super::tests::opened_recording(
+        &to_open,
+        "audio-001.wav",
+        12.0,
+    ));
+    assert!(app.start_batch(&to_open));
+    assert_eq!(app.message.as_ref().filter(|m| m.1), None);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The take being recorded opened itself, when it can't be closed nor
+/// then read: both are said (Felix 89 on #3663).
+#[test]
+fn a_take_that_neither_closes_nor_opens_says_both() {
+    let (mut app, base, tx) = unclosable("open-itself");
+    let held = base.join("deleted since");
+    let m = (app.bench.session).metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, held.clone(), m);
+    assert!(!app.start_batch(&held));
+    let (m, error) = app.message.clone().unwrap();
+    assert!(
+        error && m.contains("pause") && m.contains("deleted since"),
+        "{m}"
+    );
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// New Session while listening, when closing the kept sound fails:
+/// the error stays shown and listening doesn't start again over it.
+#[test]
+fn new_session_keeps_a_close_error() {
+    let (mut app, base, tx) = unclosable("new-session-close");
     app.new_session();
     assert!(!app.running());
     let (m, error) = app.message.clone().expect("the close error is shown");

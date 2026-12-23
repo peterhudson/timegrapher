@@ -939,6 +939,7 @@ fn a_look_back_with_no_beats_judges_nothing() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 25.0,
         bph: 28_800,

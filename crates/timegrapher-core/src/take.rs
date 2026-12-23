@@ -347,8 +347,8 @@ pub fn entry_times(entry: &RecordingEntry, manifest: &Manifest) -> (Option<f64>,
 /// `start_s` to `stop_s`: it starts once the watch has settled and runs
 /// `measure_s` from there, or to the stop. A `settle_s` given is kept as
 /// it is, up to the stop; with none, the watch settles for [`SETTLE_S`]
-/// but no later than halfway, so a short position still has something to
-/// read.
+/// but no later than halfway, so a short recording of its own still has
+/// something to read.
 pub fn measured(
     start_s: f64,
     stop_s: f64,
@@ -387,9 +387,11 @@ pub enum NoReading {
         settle_s: f64,
         length_s: f64,
     },
-    /// Its `measured_s` after settling are under the least a position is
-    /// read from ([`session::POSITION_MIN_S`]).
-    Short { measured_s: f64 },
+    /// In a take of two or more stretches, or a cycled run, it holds
+    /// `measured_s` seconds after settling, less masked time, under the
+    /// least a reading needs ([`session::holds_reading`], #3006); its
+    /// stretch is `length_s`.
+    Short { measured_s: f64, length_s: f64 },
     /// Every visit of a cycled run to its position was left out, the last
     /// of them for this ([`crate::power_reserve::LeftOut`]).
     Slipped(crate::power_reserve::LeftOut),
@@ -412,10 +414,12 @@ impl std::fmt::Display for NoReading {
                 "{file}: a settle_s of {settle_s} s leaves nothing of its {length_s:.0} s \
                  stretch to read; give it a shorter settle_s"
             ),
-            NoReading::Short { measured_s } => write!(
+            // Rounded down, so 9.96 s never reads as the 10 s it misses, to
+            // the microsecond `holds_reading` asks for.
+            NoReading::Short { measured_s, .. } => write!(
                 f,
                 "{} measured after settling, {} needed",
-                crate::figure_text::duration_text(*measured_s),
+                crate::figure_text::duration_text(((measured_s + 1e-6) * 10.0).floor() / 10.0),
                 crate::figure_text::duration_text(session::POSITION_MIN_S)
             ),
             NoReading::Slipped(why) => write!(f, "{}", why.text()),
@@ -461,17 +465,21 @@ pub fn names_whole_folder(file: &str) -> bool {
     matches!(file, "." | "./" | "")
 }
 
+/// Where the take `m` lists the entry `e`; none for one made up to read
+/// the take whole ([`whole_take`]).
+fn listed_at(e: &RecordingEntry, m: &Manifest) -> Option<usize> {
+    let same =
+        |r: &RecordingEntry| r.file == e.file && r.start_s == e.start_s && r.end_s == e.end_s;
+    m.recordings.iter().position(same)
+}
+
 /// Whether session entry `e` of the take `m` carries on the entry listed
 /// just before it: the next file of one recording in the same position,
 /// read from its start after the one before was read to its end. The
 /// watch was not handled between them, so no settling begins there: one
 /// rule for `session`, `series` and the app (#1145).
 pub fn continues_position(e: &RecordingEntry, m: &Manifest) -> bool {
-    let Some(i) = m
-        .recordings
-        .iter()
-        .position(|r| r.file == e.file && r.start_s == e.start_s && r.end_s == e.end_s)
-    else {
+    let Some(i) = listed_at(e, m) else {
         return false;
     };
     let Some(before) = i.checked_sub(1).map(|j| &m.recordings[j]) else {
@@ -1160,6 +1168,11 @@ fn trimmed(log: &BeatLog, holes: &Cuts, from_s: f64, to_s: f64) -> BeatLog {
         w.start_s -= from_s;
         w.end_s -= from_s;
     }
+    l.other_rates.retain(|o| o.to_s > from_s && o.from_s < to_s);
+    for o in &mut l.other_rates {
+        o.from_s = (o.from_s - from_s).max(0.0);
+        o.to_s -= from_s;
+    }
     l.snippets.retain(|s| s.0 >= from_s && s.0 < to_s);
     for s in &mut l.snippets {
         s.0 -= from_s;
@@ -1686,6 +1699,37 @@ pub fn heard_at_other_rate(
     other_rate_heard(files, span, masked, stream, differs)
 }
 
+/// Whether the read of the whole take named in `m` a watch heard at another
+/// rate ([`crate::other_rate`]): it isn't looked for again.
+pub fn names_other_rate(m: &session::Measurement) -> bool {
+    let other =
+        |c: &crate::measure::Caveat| matches!(c, crate::measure::Caveat::OtherRateHeard { .. });
+    m.caveats.iter().any(other)
+}
+
+/// Name in `measurement`, of a test's position read at `bph` over `spans`
+/// with no regular beat found, the rate its watch was heard at instead
+/// ([`crate::stream::rate_heard_instead`], Norm on #2448), from the first
+/// of its spans heard at another ([`other_rate_heard`]). Their sound in
+/// `files` is read again only then, one span at a time, never what lies
+/// between them. What `session` and the app's table of an opened take
+/// both ask.
+pub fn name_rate_heard(
+    measurement: &mut session::Measurement,
+    bph: u32,
+    (files, stream): (&[PathBuf], &StreamConfig),
+    spans: &[(f64, f64)],
+    masked: &[(f64, f64)],
+) {
+    let other = |&span: &(f64, f64)| other_rate_heard(files, span, masked, stream, |n| n != bph);
+    let locked = || spans.iter().find_map(other);
+    let heard = measurement.watch_heard;
+    let sound = !names_other_rate(measurement);
+    if let Some(n) = crate::stream::rate_heard_instead(2, heard, sound, bph, locked) {
+        measurement.heard_at_another_rate(n);
+    }
+}
+
 /// Entry `e` of the take described by `m`, already opened with
 /// [`open_entry`], measured as [`measure_entry`] measures it: for a
 /// reader that also reads the opened entry whole.
@@ -1718,6 +1762,16 @@ pub fn measure_opened(
         from_s: settle_s,
         to_s: end_s,
     } = reading_window(e, m, s.settle_s, log.duration_s).map_err(EntryError::NoReading)?;
+    // Not in the window itself: readers that join a take's files read it
+    // too, and a short last file counts in theirs (Norm 263 on #3006).
+    let held_s = session::settled_s(&masked, settle_s, end_s);
+    let of_test = m.recordings.len() > 1 && listed_at(e, m).is_some();
+    if of_test && !session::holds_reading(held_s, session::POSITION_MIN_S) {
+        return Err(EntryError::NoReading(NoReading::Short {
+            measured_s: held_s,
+            length_s: stop_s - start_s,
+        }));
+    }
     // A lead of noise before the watch is left out of the reading (#844).
     let read = read_stretches(m, &e.file, s.settle_s, log.duration_s);
     let measure = |log: &BeatLog| {
@@ -1746,17 +1800,15 @@ pub fn measure_opened(
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
-    // Its sound is read again only where no watch was heard, a position's
-    // over its whole stretch: its watch may start late, or be the second
-    // heard there (Norm 262 on #3518).
-    let locked = || {
-        let span = (settle_s, end_s);
-        other_rate_heard(&files, span, &masked, &s.stream, |n| n != log.bph)
-    };
     let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
-    let sound = kept.is_none();
-    if let Some(n) = crate::stream::rate_heard_instead(entries, heard, sound, log.bph, locked) {
-        measurement.heard_at_another_rate(n);
+    // Not where the whole take's read named the rate ([`crate::other_rate`]).
+    let sound = kept.is_none() && !names_other_rate(&measurement);
+    // A position's is asked over its whole stretch: its watch may start
+    // late, or be the second heard there (Norm 262 on #3518).
+    if entries > 1 && sound {
+        let sound = (files.as_slice(), &s.stream);
+        let own = [(settle_s, end_s)];
+        name_rate_heard(&mut measurement, log.bph, sound, &own, &masked);
     }
     // Read alone at a rate set, with no watch heard, it names the rate
     // heard (#3472), also where `analyze`, which asks for skipped places
@@ -1938,6 +1990,7 @@ mod tests {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -2056,6 +2109,7 @@ mod tests {
         BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s,
             bph: 28800,
@@ -2452,6 +2506,7 @@ mod tests {
         let kept = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -3137,6 +3192,7 @@ mod tests {
             let mut log = BeatLog {
                 lock_template_kept: false,
                 rate_guessed: false,
+                other_rates: Vec::new(),
                 sample_rate: 48_000,
                 duration_s: 120.0,
                 bph: 28_800,

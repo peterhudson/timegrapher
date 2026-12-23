@@ -687,7 +687,9 @@ impl TimegrapherApp {
             self.rate_named().unwrap_or(Wait::NoBeatsHeard)
         };
         if let Some(r) = r {
-            return no_beat(r).then(|| wait_words(quiet));
+            // Another watch's beats, heard at another rate (#3450).
+            let other = r.other_rate().filter(|_| !self.cards_masked());
+            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
         // A masked moment on a stopped take or the strip moved back says
         // so, not a settle counted inside it; live, still held, the
@@ -724,13 +726,13 @@ impl TimegrapherApp {
     /// A take stopped or opened whose whole reading hears no watch at the
     /// beat rate set and names another ([`Self::whole_read`]): what the
     /// cards and the strip say where they have no figures, not that no
-    /// beats were heard, or no regular ones (Norm 263 and Hugh 211 on
+    /// beats were heard, or no regular ones (Norm 263 on
     /// #3566). While its sound is still listened to for that rate, that.
     fn rate_named(&self) -> Option<measure::Wait> {
         let w = self.whole_read()?.ok()?.filter(|w| !w.m.watch_heard)?;
-        let set = self.bench.take.bph?;
+        let read_at = self.bench.take.bph?;
         let named = w.m.caveats.iter().find_map(|c| match *c {
-            Caveat::SetRateDisagrees { heard } => Some(measure::Wait::OtherRate { set, heard }),
+            Caveat::SetRateDisagrees { heard } => Some(measure::Wait::OtherRate { heard, read_at }),
             _ => None,
         });
         named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))

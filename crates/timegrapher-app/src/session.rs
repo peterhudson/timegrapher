@@ -1312,6 +1312,10 @@ impl Session {
     pub fn watch_moved(&mut self, name: &str) {
         if let Some(saved) = &mut self.saved_metadata {
             saved.key.watch = name.to_string();
+            // A finished test's results are named by the Bench's watch too.
+            if let Some(f) = &mut saved.key.full_wind {
+                f.watch = name.to_string();
+            }
         }
     }
 

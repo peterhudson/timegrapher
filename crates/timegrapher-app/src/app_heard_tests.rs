@@ -2,7 +2,7 @@
 //! 149): where a rate is set, the line `Heard 17570 bph · −430 bph`, its
 //! short form, or in the figure's hover, by the card's room.
 
-use super::readouts_tests::{cards_text, painted};
+use super::readouts_tests::cards_text;
 use super::tests::themed;
 use super::whole_tests::stopped_listened;
 use super::*;
@@ -441,7 +441,7 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
 
 /// A 28,800 watch listened to at 18,000 set, then stopped, then opened:
 /// at every average the status bar names 28800 bph as listening did, and
-/// where the cards and the strip have no figure they say what is set, not
+/// where the cards and the strip have no figure they say what was heard, not
 /// that no beats were heard nor any regular one. Set to
 /// its own rate, the same take says none of it (#3566).
 #[test]
@@ -470,8 +470,8 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
         assert!(t.elapsed().as_secs() < 120, "still opening");
     }
     let other = Wait::OtherRate {
-        set: 18_000,
         heard: 28_800,
+        read_at: 18_000,
     };
     let words = (other.title(), other.text());
     for (what, mut app) in [("stopped", stopped), ("opened", opened)] {
@@ -494,7 +494,9 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
             }
             without += 1;
             assert_eq!(app.cards_unheard(), Some(words.clone()), "{at}: {r:?}");
-            assert_eq!(painted(&text, "Set to"), 3, "{at}: {text}");
+            // On two lines where the card is too narrow for one.
+            let title = text.replace('\n', " ").matches(&*words.0).count();
+            assert_eq!(title, 3, "{at}: {text}");
             let strip = app.no_watch_words(Some(&r));
             assert_eq!(strip, (words.0.clone(), words.1.clone(), None), "{at}");
         }
@@ -506,13 +508,31 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
         let said = app.cards_unheard().map(|w| w.0);
         let fine = [Wait::Masked.title(), words.0.clone()];
         assert!(said.iter().all(|s| fine.contains(s)), "{what}: {said:?}");
+        // The hover's advice, followed in the opened take, reads it (Norm
+        // 263 on #3725).
+        if what == "opened" {
+            app.put_masked(Vec::new());
+            app.change_bph(Some(28_800));
+            let t = std::time::Instant::now();
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+                assert!(t.elapsed().as_secs() < 120, "still opening");
+            }
+            assert!(app.whole_take().is_some_and(|w| w.m.watch_heard));
+            let r = app.card_reading().expect("a reading");
+            assert!(
+                r.rate_s_per_day.is_some_and(|r| (r - 5.0).abs() < 0.1),
+                "{r:?}"
+            );
+            assert_eq!(app.cards_unheard(), None);
+        }
     }
     // At 19,800 the whole take reads as a watch at another rate than its
     // own, which the cards don't tell anyone to set.
     let near = stopped_listened(&base.join("near"), &audio, |a| a.put_bph(Some(19_800)));
     assert!(near.whole_take().unwrap().m.watch_heard);
     let said = near.cards_unheard().map(|w| w.0);
-    assert!(!said.is_some_and(|w| w.starts_with("Set to")));
+    assert!(!said.is_some_and(|w| w.ends_with("bph Heard")));
     let right = stopped_listened(&base.join("right"), &audio, |a| a.put_bph(Some(28_800)));
     assert!(right.whole_take().is_some());
     assert_eq!(right.cards_unheard(), None);
@@ -521,7 +541,7 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
 }
 
 /// In the window, the rate heard is listened for in the background: the
-/// cards say Analysing meanwhile, then the rate set, and a lift angle
+/// cards say Analysing meanwhile, then the rate heard, and a lift angle
 /// typed doesn't listen again. A take whose sound is gone, or with no
 /// watch at any rate, says no beats were heard or none regular (#3566).
 #[test]
@@ -558,7 +578,7 @@ fn the_window_says_analysing_until_the_other_rate_is_heard() {
     };
     until(&app);
     assert!(!app.whole_take().unwrap().m.watch_heard);
-    let set = Some("Set to 18000 bph".to_string());
+    let set = Some("28800 bph Heard".to_string());
     assert_eq!(words(&app), set);
     app.put_lift(app.bench.take.lift_deg + 2.0);
     app.poll_stop_read();

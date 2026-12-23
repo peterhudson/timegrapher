@@ -83,13 +83,11 @@ impl Test {
     }
 
     /// The line under a test's table: how long each position settles and
-    /// is measured, and how to read and keep the results.
+    /// is measured, and how to read the results.
     pub(super) fn footer_text(&self) -> String {
         format!(
             "Each position settles {} and is measured for {}. Beat error is a size: \
-             which beat is longer depends on the beat the analysis locked on first. \
-             Save the session to keep the positions with the sound; the command line \
-             reads it the same way.",
+             which beat is longer depends on the beat the analysis locked on first.",
             duration_text(self.settle_s),
             duration_text(self.measure_s)
         )
