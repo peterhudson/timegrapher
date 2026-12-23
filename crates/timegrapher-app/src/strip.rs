@@ -2157,6 +2157,27 @@ mod tests {
         );
     }
 
+    /// A change dragged past the one before it, or past the end of its own
+    /// position, stops half a second short of it (#3601).
+    #[test]
+    fn a_dragged_change_stops_half_a_second_from_its_neighbours() {
+        let track = [
+            (0.0, 30.0, "Dial Up", "DU"),
+            (30.0, 60.0, "Crown Down", "CD"),
+        ];
+        let dragged = |now| -> Vec<(f64, f64)> {
+            let drags = Drags {
+                moving_change: Some(30.0),
+                change_now: Some(now),
+                ..Default::default()
+            };
+            let t = dragged_track(&track, &drags);
+            t.iter().map(|t| (t.0, t.1)).collect()
+        };
+        assert_eq!(dragged(-20.0), [(0.0, 0.5), (0.5, 60.0)]);
+        assert_eq!(dragged(90.0), [(0.0, 59.5), (59.5, 60.0)]);
+    }
+
     #[test]
     fn missing_overlay_readings_break_the_line_even_without_a_time_gap() {
         let points = [[0.0, 0.2], [1.0, f64::NAN], [2.0, 0.3], [3.0, 0.4]];
