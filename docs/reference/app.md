@@ -1133,6 +1133,15 @@ positions test:
   one ("+2.1 ± 0.3", as the table under a test writes it).
 - **Duration** is the time marked in the position, less the Settle at
   the start of each stretch and less masked time.
+- **A run turned through positions on a stand** (a Power Reserve Test, or
+  a test plan's Cycle step) reads each position over its own visits, each
+  from the end of its Settle to the next turn's start, as its record keeps
+  them (core `power_reserve::cycle::measured_in`, #3414), since its session
+  names only the first position. So do Compare With and the take opened
+  again. What the E-STOP holds adds nothing, live too, and a run ended
+  while held ends its visit where the hold began. While it runs, the row
+  the stand holds the watch in is the one lit and, at each visit, the one
+  counting its Settle down.
 - **The opening stretch,** before the first move, has no Settle cut from
   its start. If the take then moves on and that stretch lasted no longer
   than the Settle, it is the watch being handled: nothing of it is read,
@@ -1769,7 +1778,14 @@ position now: Stop Test to end the run.", the Info panel says the run is
 in "no named position, where the stand stopped turning it", and the
 record names no position from there. Use Positions with the six in their
 order is the "Cycle DU DD CD CL CU CR" item. The turns are kept in the run's record, not as moves
-in the take's session; the Paper Strip's position band follows the
+in the take's session. While the run goes on, that record is written so
+far beside the take's sound (at each turn, and once a minute as the hours are read),
+so a take left by a crash or a power cut opens with each visit under its
+own position, its hours up to the last minute kept, and the run
+`recording_failed`, "at least" as long as heard (#3483). Until the run
+ends, the file says the same to anything else that reads it, such as
+`timegrapher watches`: what a crash at that moment would leave. The
+Paper Strip's position band follows the
 visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
 step's own choice.
 
