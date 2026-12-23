@@ -44,9 +44,9 @@ pub(super) struct PlotKey {
     breaks: Vec<f64>,
     stretches: Vec<(f64, Position)>,
     settles: Vec<(f64, f64)>,
-    /// The stretches no reading hears a watch in, which the 2 s values
-    /// leave out (#2480).
-    unheard: Vec<(f64, f64)>,
+    /// The stretches the 2 s values leave out: those no reading hears a
+    /// watch in (#2480), and those at another beat rate (#3450).
+    pub(super) unheard: Vec<(f64, f64)>,
     /// A run turned through positions: its visits, which say which 2 s
     /// values count ([`TimegrapherApp::current_runs`]).
     visits: Option<(usize, u64)>,
@@ -337,7 +337,7 @@ impl TimegrapherApp {
     }
 
     /// What `reading`'s plot is worked out from ([`PlotKey`]).
-    fn plot_key(&self, reading: SeriesKind, short: bool) -> PlotKey {
+    pub(super) fn plot_key(&self, reading: SeriesKind, short: bool) -> PlotKey {
         let live = self.bench.recording.live.as_ref();
         PlotKey {
             reading,

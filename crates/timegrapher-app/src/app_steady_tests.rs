@@ -713,34 +713,79 @@ fn silence_between_two_stretches_of_the_watch_is_a_cut() {
     }
 }
 
-/// Two watches at different beat rates in one Quick Listen (#3450): what
-/// reads all that is heard at once (Steadiness, the Distributions, the
-/// table by position) reads only the second, at whose rate it is numbered.
-#[test]
-fn a_first_watch_at_another_beat_rate_is_left_out_of_what_reads_it_all() {
+/// 60 s of a 28,800 watch at 270 degrees, 20 s of silence and 60 s of a
+/// 21,600 one at 200, heard in one session on Auto, with its sound.
+fn swapped() -> (TimegrapherApp, Vec<f32>) {
     use timegrapher_core::synth::{generate, SynthConfig};
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.reset_session(48000, "swapped".into());
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for (bph, rate_s_per_day) in [(28_800, 43.0), (0, 0.0), (21_600, 4.0)] {
+    let watch = |bph, rate_s_per_day, deg: f64| {
         let cfg = SynthConfig {
             bph,
             rate_s_per_day,
             duration_s: 60.0,
             ..Default::default()
         };
-        let sound = if bph == 0 {
-            vec![0.0; 48000 * 20]
-        } else {
-            generate(&cfg, |_| 270.0, |_| 0.0).samples
-        };
-        for b in sound.chunks(4800) {
-            live.push(b);
-        }
+        generate(&cfg, |_| deg, |_| 0.0).samples
+    };
+    let sound = [
+        watch(28_800, 43.0, 270.0),
+        vec![0.0; 48000 * 20],
+        watch(21_600, 4.0, 200.0),
+    ]
+    .concat();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "swapped".into());
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in sound.chunks(4800) {
+        live.push(b);
     }
     assert_eq!(live.bph(), Some(21_600));
     app.poll();
     app.refresh_trend();
+    (app, sound)
+}
+
+/// With the view moved back on to the first of two watches (#3450), the
+/// Scope's One Beat, and the amplitude in the Tick Tock Profile worked out
+/// from the recording, are at its own beat rate, not the one held now.
+#[test]
+fn the_sound_panes_moved_back_read_the_first_watch_at_its_own_rate() {
+    let (mut app, samples) = swapped();
+    let path = std::env::temp_dir().join(format!("tg-app-swapped-{}.wav", std::process::id()));
+    let audio = timegrapher_core::audio::Audio {
+        sample_rate: 48000,
+        samples,
+    };
+    timegrapher_core::audio::write_wav(&path, &audio).unwrap();
+    app.bench.recording.input = Input::File;
+    app.bench.recording.file_path = path.to_string_lossy().into_owned();
+    app.bench.results.sound_history.clear();
+    for (at, bph, deg) in [(40.0, 28_800u32, 270.0), (130.0, 21_600, 200.0)] {
+        app.bench.panes_view.strip_end = Some(at);
+        let live = app.bench.recording.live.as_ref().unwrap();
+        assert_eq!(
+            scope_panes::scope_beat_s(live, at),
+            3600.0 / f64::from(bph),
+            "{at} s"
+        );
+        let t = Instant::now();
+        let tick = loop {
+            assert!(t.elapsed().as_secs() < 120, "no profile at {at} s");
+            if let Some(p) = &app.profiles_at(at).profiles[0] {
+                break p.amplitude_deg;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!((tick.unwrap() - deg).abs() < 5.0, "{at} s: {tick:?}");
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Two watches at different beat rates in one Quick Listen (#3450): what
+/// reads all that is heard at once (Steadiness, the Distributions, the
+/// table by position) reads only the second, at whose rate it is numbered.
+#[test]
+fn a_first_watch_at_another_beat_rate_is_left_out_of_what_reads_it_all() {
+    let (mut app, _) = swapped();
     let second = 75.0;
     let runs = app.heard_runs();
     assert!(!runs.read.is_empty(), "the second is heard");
@@ -764,6 +809,12 @@ fn a_first_watch_at_another_beat_rate_is_left_out_of_what_reads_it_all() {
         assert!(!rates.is_empty(), "2 s: {fine}");
         assert!(rates.iter().all(|r| r.abs() < 40.0), "{fine}: {rates:?}");
     }
+    // Its amplitudes too, and a plot is worked out again when what it
+    // leaves out changes.
+    let (degs, ..) = app.hist_values(SeriesKind::Amplitude, true, pal);
+    assert!(!degs.is_empty() && degs.iter().all(|a| (a - 200.0).abs() < 10.0));
+    let left_out = app.plot_key(SeriesKind::Amplitude, true).unheard;
+    assert!(left_out.iter().any(|m| m.0 == 0.0 && m.1 > second));
 }
 
 /// Silence after an answer reads nothing again: the tests step on beats

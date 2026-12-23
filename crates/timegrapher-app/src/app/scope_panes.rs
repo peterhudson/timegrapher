@@ -435,8 +435,7 @@ impl TimegrapherApp {
             ui.label(RichText::new(words).color(pal.text_tertiary));
             return;
         };
-        // One Beat follows the watch's beat rate, 28,800 bph until known.
-        let beat_s = 3600.0 / f64::from(live.bph_at(end).unwrap_or(28_800).max(1));
+        let beat_s = scope_beat_s(live, end);
         let split = view.zoom.split();
         let specs: Vec<(&'static str, bool, Color32)> = if split {
             vec![("Tick", true, pal.tick), ("Tock", false, pal.tock)]
@@ -787,6 +786,12 @@ fn read_shifted(
 /// Sound read for the Scope (samples, start s, rate) and the line to show
 /// over it.
 type ScopeSound = (Option<(Vec<f32>, f64, f64)>, Option<String>);
+
+/// One Beat on the Scope at `end`, seconds: it follows the beat rate of
+/// the watch heard then, 28,800 bph until known.
+pub(super) fn scope_beat_s(live: &LiveAnalyzer, end: f64) -> f64 {
+    3600.0 / f64::from(live.bph_at(end).unwrap_or(28_800).max(1))
+}
 
 /// Where a beat's trace is kept: the take, and the beat's index and time
 /// at this zoom and beat.

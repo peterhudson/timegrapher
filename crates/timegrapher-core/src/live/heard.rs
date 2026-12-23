@@ -99,7 +99,7 @@ impl LiveAnalyzer {
             .filter(|b| b.is_good() && b.time > at)
             .copied()
             .collect();
-        if let Some(b) = self.numbered_bph_at(f64::INFINITY) {
+        if let Some(b) = self.numbered_bph() {
             let runs = good.chunk_by(|x, y| !crate::clean::paused(x, y));
             for run in runs.rev() {
                 let [first, .., last] = run else { continue };

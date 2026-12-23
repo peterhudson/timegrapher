@@ -1780,8 +1780,7 @@ impl LiveAnalyzer {
     fn redrop_heard_blocks(&mut self, settled: &[Beat], off: f64) {
         let b = beats::DROP_BLOCK_S;
         let start = ((off + 0.25) / b).ceil() * b;
-        let first =
-            (self.beats).partition_point(|x| x.time < (start - 0.01).max(self.rate_since()));
+        let first = self.beats.partition_point(|x| x.time < start - 0.01);
         for x in &mut self.beats[first..] {
             let near = settled.iter().find(|y| y.index == x.index);
             if let Some(y) = near.filter(|y| (y.time + off - x.time).abs() < beats::PRE_S) {
@@ -1846,10 +1845,8 @@ impl LiveAnalyzer {
     fn find_jumps_and_trim(&mut self) {
         // A step in the beats' timing within a quarter of a beat of the
         // count (a hole that cost close to a whole number of beats) is a
-        // jump too, found as a whole file's reading finds one. Only among
-        // the beats at the rate held: another watch's are spaced otherwise.
-        let own = self.beats.partition_point(|b| b.time < self.rate_since());
-        let tail = beats::good_tail(&self.beats[own..], JUMP_LOOK);
+        // jump too, found as a whole file's reading finds one.
+        let tail = beats::good_tail(&self.beats, JUMP_LOOK);
         let found: Vec<f64> = beats::jumps_among_good(tail, &[])
             .into_iter()
             .map(|p| tail[p].time)

@@ -258,7 +258,7 @@ impl TimegrapherApp {
     /// rests on the Average Over ([`results::HeardKey`]).
     pub(super) fn heard_key(&self) -> results::HeardKey {
         results::HeardKey {
-            left_out: core_session::with_holes(&self.heard().left_out(), &self.other_rate()),
+            left_out: self.heard().left_out(),
             heard: self.steady_heard(),
         }
     }

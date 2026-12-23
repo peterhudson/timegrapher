@@ -66,16 +66,10 @@ impl LiveAnalyzer {
     /// pass and could start before a lock found and let go inside them:
     /// a watch with 2 s of zeros 3 s in, at 16 dB, was locked at 3.25 s
     /// and by the timing from 0.25 s, and the span between them ran
-    /// backwards (#2926). One at another rate starts past the last beat
-    /// settled at the old rate, so that beat stays its own lock's (#3450).
+    /// backwards (#2926).
     pub(super) fn note_lock(&mut self, from_s: f64, env: &[f32]) {
-        let mut from_s = self.locks.0.last().map_or(from_s, |l| from_s.max(l.from_s));
+        let from_s = self.locks.0.last().map_or(from_s, |l| from_s.max(l.from_s));
         if let (Some(bph), Some(template)) = (self.bph, &self.template) {
-            if self.locks.0.last().is_some_and(|l| l.bph != bph) {
-                let beat = 3600.0 / f64::from(bph);
-                let past = |b: &Beat| b.time + SAME_BEAT_BEATS * beat;
-                from_s = self.beats.last().map_or(from_s, |b| from_s.max(past(b)));
-            }
             let guessed = self
                 .cfg
                 .analysis

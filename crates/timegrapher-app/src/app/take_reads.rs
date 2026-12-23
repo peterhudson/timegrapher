@@ -366,7 +366,7 @@ impl TimegrapherApp {
             None => (
                 self.bench.take.take_breaks.is_some(),
                 self.bench.recording.live.as_ref().and_then(steady::log_of),
-                core_session::with_holes(&self.bench.take.masked, &self.other_rate()),
+                self.bench.take.masked.clone(),
                 self.bench.take.take_clock.clone(),
                 self.bench.take.take_breaks.clone(),
                 self.bench.take.take_unlisted,
