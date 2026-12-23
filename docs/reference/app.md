@@ -3529,7 +3529,8 @@ back, as the Tick Tock Profile says it; while listening at the newest
 moment the settle's count shows instead (#3300); and "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449). On a test's take opened,
-a moment the test didn't use reads as the strip names it, "Not Used for
+a moment before its last position ends that the test didn't use reads as
+the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
 never a settle (#3392). A card that says "No
 Beats", "No Beats Heard", "Masked" or "Position Not Known" draws no sparkline. The settle's
