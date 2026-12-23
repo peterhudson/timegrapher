@@ -1257,4 +1257,18 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         ),
         "{h}"
     );
+    // Held in one position, as a plan's step can be (#3525): the run's own
+    // words, with none about positions.
+    let held = Take {
+        positions: vec!["DU".into()],
+        ..take
+    };
+    let h = take_hover(&held, &cx, &PathBuf::from("watch/test"), None, None);
+    assert!(
+        h.contains(
+            "\n\nRate, Amplitude and Beat Error are given hour by hour in the take: open it \
+             to see them.\n\n"
+        ),
+        "{h}"
+    );
 }
