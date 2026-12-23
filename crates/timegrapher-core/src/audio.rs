@@ -110,7 +110,9 @@ fn delete_pending(e: &AudioError) -> bool {
 /// The FLAC holds the same samples, checked before the WAV went.
 /// On Windows a WAV deleted while another reader still holds it open
 /// isn't "not found" but refused until that reader lets go (#2652): it
-/// is read from its FLAC too, as one already gone is.
+/// is read from its FLAC too, as one already gone is. For a moment Windows
+/// can refuse such a WAV and still list it (#3585), so one refused beside
+/// its FLAC is tried again for up to about a second, until it opens or goes.
 /// A folder, such as a take folder, is read as its one recording
 /// ([`recording_of`]).
 pub fn kept<T>(
@@ -119,7 +121,18 @@ pub fn kept<T>(
 ) -> Result<T, AudioError> {
     let path = recording(path)?;
     let path = path.as_path();
-    match read(path) {
+    let mut got = read(path);
+    for _ in 0..100 {
+        let refused = got.as_ref().is_err_and(delete_pending);
+        if !(refused && crate::flac::is_wav(path) && path.exists())
+            || !crate::flac::flac_path(path).is_file()
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        got = read(path);
+    }
+    match got {
         Err(e) if not_found(&e) || delete_pending(&e) => match kept_path(path) {
             Some(flac) => read(&flac),
             None => Err(e),
@@ -783,6 +796,27 @@ mod tests {
             false => load(p),
         });
         assert!(delete_pending(&read.unwrap_err()));
+        // One refused while still listed, then gone, is read from its FLAC
+        // (#3585); one that opens after all is read itself.
+        for goes in [true, false] {
+            let mut tries = 0;
+            let read = kept(&both, |p| {
+                tries += usize::from(crate::flac::is_wav(p));
+                match (crate::flac::is_wav(p), tries) {
+                    (true, 1) => Err(refused()),
+                    (true, 2) if goes => {
+                        std::fs::rename(&both, dir.join("gone")).unwrap();
+                        Err(refused())
+                    }
+                    _ => load(p),
+                }
+            });
+            assert_eq!(read.unwrap().samples, heard, "{goes}");
+            assert_eq!(tries, 2, "{goes}");
+            if goes {
+                std::fs::rename(dir.join("gone"), &both).unwrap();
+            }
+        }
         // A WAV gone with no FLAC kept, refused, stays refused.
         let alone = dir.join("audio-002.wav");
         assert!(!alone.exists());
