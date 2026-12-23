@@ -609,7 +609,7 @@ pub fn details(id: &store::StandId) -> Result<Details, String> {
 /// app's tests of what happens part way.
 #[cfg(feature = "sim")]
 pub fn sim_slow(n: usize, counts: u16) {
-    let sim = port::sim_stream(n);
+    let sim = port::sim_stream(n, false);
     for id in [port::SIM_TILT_ID, port::SIM_ROTATION_ID] {
         sim.bus().set_crawl(id, counts);
     }
@@ -619,7 +619,7 @@ pub fn sim_slow(n: usize, counts: u16) {
 /// without a word on its bus.
 #[cfg(feature = "sim")]
 pub fn sim_torque_on(n: usize) -> bool {
-    let sim = port::sim_stream(n);
+    let sim = port::sim_stream(n, false);
     let bus = sim.bus();
     [port::SIM_TILT_ID, port::SIM_ROTATION_ID]
         .into_iter()
