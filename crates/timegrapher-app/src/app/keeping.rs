@@ -1,20 +1,11 @@
-//! Keeping and saving the take on show, for one bench: sound kept
-//! from earlier sessions, Keep in a Watch…, saves and analysis-only
-//! keeps under way, the library move, opening a recording, and the
-//! crash note from an earlier run.
+//! Keeping and saving the take on show, for one bench: Keep in a Watch…,
+//! saves and analysis-only keeps under way, the library move, and opening
+//! a recording.
 
 use super::*;
 
 /// What is being kept, saved or opened, and what was asked about it.
 pub(super) struct Keeping {
-    /// A crash record from an earlier run not yet looked at, and whether
-    /// its text is showing.
-    pub(super) crash: Option<PathBuf>,
-    pub(super) crash_shown: bool,
-    /// Sound kept from earlier sessions, offered back one at a time.
-    pub(super) kept: Vec<KeptSound>,
-    /// The kept sound Delete… is asking about.
-    pub(super) kept_delete_ask: Option<PathBuf>,
     /// The form was opened from Keep in a Watch…: Done keeps what is on
     /// show in the new watch.
     pub(super) keep_after_form: bool,
@@ -70,10 +61,6 @@ impl Default for Keeping {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
         Self {
-            crash: None,
-            crash_shown: false,
-            kept: Vec::new(),
-            kept_delete_ask: None,
             keep_after_form: false,
             add_after_form: false,
             keep_back: None,

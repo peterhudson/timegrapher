@@ -121,7 +121,7 @@ fn notices_sit_in_the_status_bar_and_never_move_the_readings() {
     );
     let crash = std::env::temp_dir().join(format!("tg-crash-{}.log", std::process::id()));
     std::fs::write(&crash, "panicked").unwrap();
-    app.bench.keeping.crash = Some(crash.clone());
+    app.last_run.crash = Some(crash.clone());
     app.message = Some(("The microphone couldn't be opened.".into(), true));
     let after = draw(&mut app);
     assert_eq!(top(&after, "Rate"), rate, "the readings didn't move");
@@ -137,7 +137,7 @@ fn the_status_bar_cuts_its_left_side_short_of_the_notices() {
     let (mut app, base) = save_failure_fixture("status-bar");
     let crash = base.join("crash.log");
     std::fs::write(&crash, "panicked").unwrap();
-    app.bench.keeping.crash = Some(crash);
+    app.last_run.crash = Some(crash);
     // A passing message, which is cut short on the left, not a notice.
     app.message = Some((
         "Saved the take and its analysis into the watch's folder in the library".into(),
@@ -217,7 +217,7 @@ fn a_long_take_name_ends_in_an_ellipsis() {
         "a take with a name far wider than the status bar has room for at 800 by 600.wav".into();
     let crash = std::env::temp_dir().join(format!("tg-crash-name-{}.log", std::process::id()));
     std::fs::write(&crash, "panicked").unwrap();
-    app.bench.keeping.crash = Some(crash.clone());
+    app.last_run.crash = Some(crash.clone());
     let words = app.status_words();
     let (_, tail) = words.split_once(" · ").unwrap();
     let mut found = Vec::new();
@@ -419,8 +419,8 @@ fn a_crash_record_is_shown_and_copied_without_the_home_folder() {
     let crash = std::env::temp_dir().join(format!("tg-crash-home-{}.txt", std::process::id()));
     std::fs::write(&crash, format!("couldn't read {home}/Takes/a.flac")).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.bench.keeping.crash = Some(crash.clone());
-    app.bench.keeping.crash_shown = true;
+    app.last_run.crash = Some(crash.clone());
+    app.last_run.crash_shown = true;
     let ctx = themed();
     let mut at = egui::Pos2::ZERO;
     let mut copied = None;
@@ -474,7 +474,7 @@ fn a_crash_record_is_shown_and_copied_without_the_home_folder() {
     }
     assert!(hint, "Make a Report…'s hover");
     assert_eq!(copied.as_deref(), Some("couldn't read ~/Takes/a.flac"));
-    assert!(app.bench.keeping.crash.is_none(), "not offered again");
+    assert!(app.last_run.crash.is_none(), "not offered again");
     let _ = std::fs::remove_file(crash.with_extension("seen.txt"));
 }
 
@@ -486,7 +486,7 @@ fn a_crash_record_shown_leaves_the_buttons_clear() {
     let lines: Vec<String> = (0..60).map(|i| format!("record line {i}")).collect();
     std::fs::write(&crash, lines.join("\n")).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.bench.keeping.crash = Some(crash.clone());
+    app.last_run.crash = Some(crash.clone());
     let ctx = themed();
     let mut time = 0.0;
     // A few frames, the first pressing `at`: the words drawn in the last,

@@ -3510,15 +3510,15 @@ shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
 the sound stays there, and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
-Takes Found…"), which opens the message with when it started (in this computer's time), its length and
+Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
 size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as No Watch; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on
 to the next once one is answered, Later included; with several stations
 it says which one recorded it, "This one was recorded on Station 2."
-(#3453), and **Open** and **Open Take** open it on that station's tab,
-where the message goes too; on the tab showing when no station has its
+(#3453), and **Open** and **Open Take** open it on that station's tab;
+on the tab showing when no station has its
 microphone now, or that station is listening or has a test set up (#3532). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a

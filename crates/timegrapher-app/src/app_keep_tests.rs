@@ -1985,7 +1985,7 @@ fn a_quit_that_cannot_ask_keeps_unsaved_sound_to_offer_back() {
 
     // The next start says so, with the ways to keep it.
     let mut next = TimegrapherApp::with_devices(Vec::new(), None);
-    next.bench.keeping.kept = kept;
+    next.last_run.kept = kept;
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let mut drawn = String::new();
@@ -3316,16 +3316,14 @@ fn later_goes_on(streamed: bool) {
         .unwrap();
         r.flush().unwrap();
         drop(r);
-        app.bench.keeping.kept.extend(kept_sounds(&own));
+        app.last_run.kept.extend(kept_sounds(&own));
     }
     if streamed {
-        for k in &mut app.bench.keeping.kept {
+        for k in &mut app.last_run.kept {
             k.streamed_to = Some(base.join("Take"));
         }
     }
-    let dirs: Vec<PathBuf> = (app.bench.keeping.kept.iter())
-        .map(|k| k.dir.clone())
-        .collect();
+    let dirs: Vec<PathBuf> = (app.last_run.kept.iter()).map(|k| k.dir.clone()).collect();
     assert_eq!(dirs.len(), 2);
     let ctx = super::tests::themed();
     let mut time = 0.0;
@@ -3374,7 +3372,7 @@ fn later_goes_on(streamed: bool) {
     );
     let later = drawn.iter().find(|t| t.0 == "Later").unwrap().1;
     draw(&mut app, Some(later));
-    let left = app.bench.keeping.kept.iter();
+    let left = app.last_run.kept.iter();
     assert_eq!(left.map(|k| &k.dir).collect::<Vec<_>>(), [&dirs[1]]);
     draw(&mut app, None);
     let drawn = draw(&mut app, None);
@@ -3389,7 +3387,7 @@ fn later_goes_on(streamed: bool) {
     );
     let later = drawn.iter().find(|t| t.0 == "Later").unwrap().1;
     draw(&mut app, Some(later));
-    assert!(app.bench.keeping.kept.is_empty());
+    assert!(app.last_run.kept.is_empty());
     assert!(dirs.iter().all(|d| d.is_dir()), "all still on the disk");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
@@ -3456,6 +3454,56 @@ fn press_kept(app: &mut TimegrapherApp, button: &str) {
     }
 }
 
+/// The unsaved takes found at launch, and the crash an earlier run ended
+/// with, are offered in the status bar of every station's tab (#3685).
+#[test]
+fn what_an_earlier_run_left_is_offered_on_every_tab() {
+    let base = std::env::temp_dir().join(format!("tg-app-kept-tabs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    for i in ["a", "b"] {
+        let own = base.join(i);
+        let mut r = Recorder::start(&own, app.info("Kept", 48000, 16)).unwrap();
+        r.write(&timegrapher_core::capture::Block {
+            samples: vec![0.0; 48000 * 6],
+            at: std::time::SystemTime::now(),
+        })
+        .unwrap();
+        r.flush().unwrap();
+        drop(r);
+        app.last_run.kept.extend(kept_sounds(&own));
+    }
+    app.last_run.crash = Some(base.join("crash.txt"));
+    app.add_station();
+    let ctx = super::tests::themed();
+    let offered = |app: &mut TimegrapherApp| {
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.status_notices(ui));
+        });
+        let texts: Vec<String> = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        ["2 Unsaved Takes Found…", "Closed Unexpectedly…"]
+            .map(|words| texts.iter().any(|t| t == words))
+    };
+    for station in [0, 1, 0] {
+        app.show_station(station);
+        assert_eq!(app.bench.station, station);
+        assert_eq!(offered(&mut app), [true; 2], "station {station}");
+    }
+    // Later on one tab lets go of it on both.
+    app.show_station(1);
+    press_kept(&mut app, "Later");
+    assert_eq!(app.last_run.kept.len(), 1);
+    app.show_station(0);
+    assert_eq!(offered(&mut app), [false, true]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// An unsaved take opens on the tab of the station that recorded it, and
 /// the takes still to look at go with it; with no station on its
 /// microphone, or while that station listens, it opens on the one
@@ -3484,12 +3532,12 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
         .unwrap();
         r.flush().unwrap();
         drop(r);
-        app.bench.keeping.kept.extend(kept_sounds(&own));
+        app.last_run.kept.extend(kept_sounds(&own));
     }
     // The first was recording into its take as it went.
-    let take = app.bench.keeping.kept[1].dir.clone();
-    app.bench.keeping.kept[0].streamed_to = Some(take.clone());
-    let kept = app.bench.keeping.kept.clone();
+    let take = app.last_run.kept[1].dir.clone();
+    app.last_run.kept[0].streamed_to = Some(take.clone());
+    let kept = app.last_run.kept.clone();
     assert_eq!(kept.len(), 3);
     let path = |app: &TimegrapherApp| app.bench.recording.file_path.clone();
     let shown = |app: &TimegrapherApp| app.bench.station;
@@ -3498,10 +3546,9 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     press_kept(&mut app, "Open Take");
     assert_eq!(shown(&app), 1, "Station 2 recorded it");
     assert_eq!(path(&app), take.display().to_string());
-    assert_eq!(app.bench.keeping.kept, kept[1..], "the rest go with it");
+    assert_eq!(app.last_run.kept, kept[1..], "the rest go with it");
     let left = app.bench_at(0);
     assert_eq!(left.recording.file_path, before, "Station 1 is as it was");
-    assert!(left.keeping.kept.is_empty(), "offered once");
 
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 1, "no station has its microphone");
@@ -3522,14 +3569,14 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     // While it listens it is left at it, and the take opens here.
     let _tx = super::tests::queued_capture(&mut app, &base);
     app.show_bench(1);
-    let offered = app.bench.keeping.kept.clone();
+    let offered = app.last_run.kept.clone();
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 1, "Station 1 listens");
     assert!(app.bench_at(0).running());
     app.show_bench(0);
     app.bench.recording.capture = None;
     app.show_bench(1);
-    app.bench.keeping.kept = offered;
+    app.last_run.kept = offered;
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 0);
     assert!(

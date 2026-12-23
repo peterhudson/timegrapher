@@ -1597,6 +1597,8 @@ pub struct TimegrapherApp {
     /// Report a Problem.
     report: ReportDialog,
     updates: crate::update::Updates,
+    /// What an earlier run left unsaved, and its crash (#3685).
+    last_run: unsaved::LastRun,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1711,8 +1713,8 @@ impl TimegrapherApp {
             app.apply_settings(s);
         }
         app.at_launch();
-        app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
-        app.bench.keeping.kept = kept_sounds(&scratch_dir());
+        app.last_run.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
+        app.last_run.kept = kept_sounds(&scratch_dir());
         app.read_library();
         app.plans =
             test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
@@ -1895,6 +1897,7 @@ impl TimegrapherApp {
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
+            last_run: Default::default(),
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
