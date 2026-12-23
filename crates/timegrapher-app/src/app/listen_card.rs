@@ -1901,9 +1901,7 @@ impl TimegrapherApp {
         }
         let t = self.latest_s();
         if let Some(visits) = self.reserve_visits() {
-            return timegrapher_core::power_reserve::cycle::last_read(visits, t)?
-                .to_s
-                .filter(|&to| to < t);
+            return timegrapher_core::power_reserve::cycle::read_before_settle(visits, t);
         }
         self.bench
             .session
