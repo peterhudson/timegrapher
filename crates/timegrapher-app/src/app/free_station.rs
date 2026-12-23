@@ -104,39 +104,38 @@ impl TimegrapherApp {
         }
     }
 
-    /// The station whose bench listens to the watch `id`, or, not on
-    /// show, has a test of it set up; and that test, if so. The bench on
+    /// The words for the watch `id` when a station has it: its bench
+    /// listens to it, or, not on show, has a test of it set up, or runs a
+    /// plan on it, waiting between its steps too (#3647). The bench on
     /// show counts unless `others` (only other benches).
-    fn listening_to(&self, id: &str, others: bool) -> Option<(usize, Option<NewTake>)> {
+    fn listening_words(&self, id: &str, others: bool) -> Option<String> {
+        let now = plan_run::plan_clock();
         (0..self.bench_count())
             .filter(|&i| !(others && i == self.shown_at))
-            .map(|i| (i, self.bench_at(i)))
-            .filter(|(i, b)| !b.take_only && (b.running() || self.set_up_elsewhere(*i).is_some()))
-            .find(|(i, b)| {
-                let picked = match *i == self.shown_at {
+            .find_map(|i| {
+                let b = self.bench_at(i);
+                let picked = match i == self.shown_at {
                     true => self.watches_view.watch_open.as_deref(),
                     false => b.picked.watch.as_deref(),
                 };
-                picked == Some(id)
+                let picked = !b.take_only && picked == Some(id);
+                let title = self.station_title(b.station);
+                if picked && b.running() {
+                    return Some(format!("{title} is listening to this watch."));
+                }
+                if let Some(kind) = self.set_up_elsewhere(i).filter(|_| picked) {
+                    let test = test_name(kind);
+                    return Some(format!("{title} has a {test} set up for this watch."));
+                }
+                // The run's own watch: a take of another may be open there.
+                (b.plan_running_at(now) && self.plan_watch(b).as_deref() == Some(id))
+                    .then(|| format!("{title} is running a test plan on this watch."))
             })
-            .map(|(i, b)| (b.station, self.set_up_elsewhere(i)))
-    }
-
-    /// The words for the watch `id` when a station listens to it, or has
-    /// a test of it set up ([`Self::listening_to`]).
-    fn listening_words(&self, id: &str, others: bool) -> Option<String> {
-        self.listening_to(id, others).map(|(s, set_up)| {
-            let title = self.station_title(s);
-            match set_up {
-                None => format!("{title} is listening to this watch."),
-                Some(kind) => format!("{title} has a {} set up for this watch.", test_name(kind)),
-            }
-        })
     }
 
     /// Why the bench on show can't listen to the watch picked on it:
-    /// another station listens to it, or has a test of it set up, in the
-    /// Watches page's words. One watch, one station listening (#3109).
+    /// another station has it ([`Self::listening_words`]), in the Watches
+    /// page's words. One watch, one station listening (#3109).
     pub(super) fn watch_taken_why(&self) -> Option<String> {
         self.taken_why(self.watches_view.watch_open.as_deref()?)
     }
@@ -171,7 +170,7 @@ impl TimegrapherApp {
     /// station free: on a take's own tab, its refusal, which points to +;
     /// with one station, the Bench's busy words, or the station's own
     /// between a plan's steps (#3487); else that every station is busy.
-    /// Then a watch some station already listens to.
+    /// Then a watch some station already has.
     pub(super) fn new_take_why(&self) -> Option<String> {
         if self.free_stations().is_empty() {
             let one = self.shown_station().filter(|_| self.stations.len() < 2);

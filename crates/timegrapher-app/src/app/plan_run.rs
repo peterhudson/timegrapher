@@ -600,9 +600,10 @@ impl TimegrapherApp {
         !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
     }
 
-    /// The run's own watch, by id, in the library open now.
-    fn plan_watch(&self) -> Option<String> {
-        let r = self.bench.test.plan_run.as_ref()?;
+    /// The watch the run on bench `b` was started on, by id, in the library
+    /// open now.
+    pub(super) fn plan_watch(&self, b: &bench::Bench) -> Option<String> {
+        let r = b.test.plan_run.as_ref()?;
         let Ok(Some(l)) = &self.library else {
             return None;
         };
@@ -615,7 +616,7 @@ impl TimegrapherApp {
     /// the run's own watch's, though a take of another watch was opened
     /// while the plan waited (#3642).
     fn plan_take(&mut self, i: usize) {
-        if let Some(id) = self.plan_watch() {
+        if let Some(id) = self.plan_watch(&self.bench) {
             self.watches_view
                 .pick_behind(watches_view::Picked::watch(id));
         }
@@ -630,7 +631,7 @@ impl TimegrapherApp {
     fn begin_plan_step(&mut self, i: usize, now: f64) {
         // Another Watches folder was chosen while the plan waited: its
         // take would go into no watch of the run's (#3642).
-        if self.plan_watch().is_none() {
+        if self.plan_watch(&self.bench).is_none() {
             return self
                 .stop_plan_because(now, format!("{}\n{WATCH_GONE}", plan::words::PLAN_STOPPED));
         }

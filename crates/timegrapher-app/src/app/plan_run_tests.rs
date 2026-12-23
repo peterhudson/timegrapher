@@ -3605,6 +3605,46 @@ fn a_plan_whose_watch_is_not_in_the_folder_stops() {
     );
 }
 
+/// While a plan waits, no other station listens to its watch, which would
+/// stop the plan at its next step (#3647): New Take on the watch's page and
+/// every way to listen there say which station runs it. Another watch may
+/// be listened to, even one whose take is open where the plan runs.
+/// Stopped, the plan's watch is free again.
+#[test]
+fn a_waiting_plans_watch_is_kept_from_other_stations() {
+    let mut b = waiting_a_day("kept-from-others");
+    let Ok(Some(lib)) = &mut b.app.library else {
+        panic!("a library");
+    };
+    let own = lib.find("W").unwrap().watch.id.clone();
+    lib.add(&library::Watch::new("Seiko")).unwrap();
+    let seiko = lib.find("Seiko").unwrap().watch.id.clone();
+    b.app.stations.push(Default::default());
+    let i = b.app.add_bench(1).expect("a second station's tab");
+    let why = "Station 1 is running a test plan on this watch.";
+    assert_eq!(b.app.listen_refused(), None, "its own plan goes on");
+    // A take of Seiko opened on the plan's station picks Seiko there.
+    for there in [&own, &seiko] {
+        b.app.watches_view.watch_open = Some(there.clone());
+        b.app.show_bench(i);
+        b.app.list_pick(own.clone());
+        assert_eq!(b.app.new_take_why().as_deref(), Some(why));
+        assert_eq!(b.app.listen_refused().as_deref(), Some(why));
+        b.app.start_microphone();
+        assert!(!b.app.running() && !b.app.opening_input());
+        assert_eq!(b.app.message.as_ref().map(|m| m.0.as_str()), Some(why));
+        b.app.list_pick(seiko.clone());
+        assert_eq!(b.app.new_take_why(), None);
+        assert_eq!(b.app.listen_refused(), None);
+        b.app.show_bench(0);
+    }
+    b.app.stop_plan();
+    b.app.show_bench(i);
+    b.app.list_pick(own);
+    assert_eq!(b.app.new_take_why(), None);
+    assert_eq!(b.app.listen_refused(), None);
+}
+
 /// While a plan waits, the Watch line's menu greys the watches and says
 /// why once; stopped, they can be picked again (#3642).
 #[test]

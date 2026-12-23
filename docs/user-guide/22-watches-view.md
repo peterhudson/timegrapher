@@ -68,8 +68,9 @@ is still being timed.
 - **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the station on show may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
 - **Greyed New Take** says why at the right of its row: "No station is
   free. Stop a take, or pick a microphone in +.", or "Station 1 is
-  listening to this watch." when a station is already timing it, or
-  "Station 3 has a Power Reserve Test set up for this watch." when one
+  listening to this watch." when a station is already timing it,
+  "Station 1 is running a test plan on this watch." when a plan waits
+  there for its next step, or "Station 3 has a Power Reserve Test set up for this watch." when one
   has its test waiting.
 - **Power Reserve Test and Test Plan ask "Which station?"** with several stations
   (a plan needs the station with the stand):

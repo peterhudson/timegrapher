@@ -556,9 +556,10 @@ under it its calibre, beat rate, lift angle and added fields, with
   title the row says where it starts, "On Station 1 · A Mic". The six
   are greyed when no station is free ("No station is free. Stop a take,
   or pick a microphone in +."), when a station already listens to the
-  watch on show ("Station 1 is listening to this watch.") or has a
-  Power Reserve Test set up for it ("Station 3 has a Power Reserve Test
-  set up for this watch."). The Bench's Listen, and every other way to
+  watch on show ("Station 1 is listening to this watch."), runs a test
+  plan on it, waiting between steps too ("Station 1 is running a test
+  plan on this watch.", #3647), or has a Power Reserve Test set up for it
+  ("Station 3 has a Power Reserve Test set up for this watch."). The Bench's Listen, and every other way to
   listen there, refuse the same watch with the same words, so one watch
   is never heard on two stations at once (#3109); on a take's own tab New Take moves to a
   free station, and with none free says the take tab's reason. With
