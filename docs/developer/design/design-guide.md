@@ -375,6 +375,7 @@ Each station is a card, and every setting of that station is on it, so it can be
 ![Do: each step holds its control](do-sheet.png)
 
 - **A first-run or guided sheet is a numbered list of steps,** each a short heading with its control under it.
+- **Every sheet uses the shared frame, `theme::sheet`,** with its dark backdrop. The one exception is a sheet that asks about what the pane behind it shows, such as "Keep This …?" after a test: its backdrop is light, so the results stay readable.
 - **A fixed status line** sits above the buttons. It is always reserved, so nothing below it moves. It shows one of:
   - "Listening to …", in secondary text, after the green Live dot;
   - an error: the Bad icon, then the words in text colour (text is never red);

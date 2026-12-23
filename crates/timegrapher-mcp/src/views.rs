@@ -1121,7 +1121,7 @@ mod tests {
     #[test]
     fn a_shape_reads_without_its_windows() {
         let mut doc = json!({
-            "schema": "timegrapher.shape/1",
+            "schema": "timegrapher.shape/2",
             "windows": [{ "start_s": 0.0 }, { "start_s": 2.0 }],
             "even": { "whole": { "t1_ms": 0.3 }, "windows_measured": 2 },
             "odd": { "whole": { "t1_ms": 0.4 }, "windows_measured": 2 },
@@ -1131,12 +1131,12 @@ mod tests {
         assert_eq!(doc["even"]["whole"]["t1_ms"], 0.3);
         assert_eq!(doc["odd"]["windows_measured"], 2);
         assert_eq!(doc["projection"]["schema"], SHAPE_PROJECTION);
-        assert_eq!(doc["projection"]["of"], "timegrapher.shape/1");
+        assert_eq!(doc["projection"]["of"], "timegrapher.shape/2");
         assert_eq!(doc["projection"]["removed"], json!(["windows"]));
         // A document without windows is left as it is.
-        let mut bare = json!({ "schema": "timegrapher.shape/1" });
+        let mut bare = json!({ "schema": "timegrapher.shape/2" });
         shape_compact(&mut bare);
-        assert_eq!(bare, json!({ "schema": "timegrapher.shape/1" }));
+        assert_eq!(bare, json!({ "schema": "timegrapher.shape/2" }));
     }
 
     /// A profile's curves go to the view; its marks stay (#2097).

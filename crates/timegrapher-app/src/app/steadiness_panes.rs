@@ -349,13 +349,28 @@ impl TimegrapherApp {
     /// The runs in the position the watch is in now as the steadiness
     /// tests read them: only where a watch was heard
     /// ([`timegrapher_core::live::heard_spans`]), each unheard stretch a
-    /// cut, as a hole in a run is (Norm on #2451). Their length is what
+    /// cut, as a hole in a run is (Norm on #2451), and none heard at
+    /// another beat rate than the one held (#3450). Their length is what
     /// "5 minutes of beats" and "Tested over" count, with the wait.
     pub(super) fn heard_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
         let mut runs = self.current_runs();
-        runs.read = self.heard().within(&runs.read);
+        let end = self.heard().end_s;
+        let own = timegrapher_core::live::spans_outside(&runs.read, &self.other_rate(), end);
+        runs.read = self.heard().within(&own);
         runs.at = vec![self.bench.take.position; runs.read.len()];
         runs
+    }
+
+    /// The stretches heard at another beat rate than the one held,
+    /// another watch's (core `LiveAnalyzer::other_rate_spans`, #3450).
+    pub(super) fn other_rate(&self) -> Vec<(f64, f64)> {
+        (self.bench.recording.live.as_ref()).map_or_else(Vec::new, |l| l.other_rate_spans())
+    }
+
+    /// The stretches left out where no watch is heard at the beat rate
+    /// held: those no reading hears one in, and [`Self::other_rate`].
+    pub(super) fn unheard(&self) -> Vec<(f64, f64)> {
+        core_session::with_holes(&self.heard().unheard(), &self.other_rate())
     }
 
     /// What tells which stretches of the take a watch is heard in: its
@@ -363,7 +378,7 @@ impl TimegrapherApp {
     pub(super) fn heard(&self) -> timegrapher_core::heard_read::Heard<'_> {
         timegrapher_core::heard_read::Heard {
             trend: &self.bench.results.trend,
-            average_s: self.bench.take.average_s,
+            average_s: self.charted_average_s(),
             end_s: self
                 .bench
                 .recording

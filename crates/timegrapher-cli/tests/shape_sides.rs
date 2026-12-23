@@ -226,3 +226,80 @@ fn shape_on_a_moment_of_sound_says_what_analyze_says() {
     assert_eq!(s["windows"], Value::Array(vec![]), "{s}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// With no watch heard, `shape` says so and names no beat rate it was not
+/// given, as `profile` does (#3413); one set is given back.
+#[test]
+fn shape_gives_no_beat_rate_where_no_watch_is_heard() {
+    let dir = scratch("silence");
+    let config = dir.join("config");
+    let wav = dir.join("silence.wav");
+    let silence = timegrapher_core::audio::Audio {
+        sample_rate: 48_000,
+        samples: vec![0.0; 48_000 * 20],
+    };
+    timegrapher_core::audio::write_wav(&wav, &silence).unwrap();
+    let wav = wav.to_str().unwrap();
+    for (extra, bph) in [
+        (&[][..], Value::Null),
+        (&["--bph", "28800"][..], 28_800.into()),
+    ] {
+        for command in ["shape", "profile"] {
+            let mut args = vec![command, wav, "--json"];
+            args.extend(extra);
+            let doc = json(&config, &args);
+            assert_eq!(doc["input"]["settings"]["bph"], bph, "{args:?}");
+            if command == "shape" {
+                assert_eq!(doc["watch_heard"], false, "{args:?}");
+            }
+        }
+    }
+    // Under 10 s no verdict is given yet, so on Auto no rate either.
+    let wav = dir.join("short.wav");
+    let config_8s = SynthConfig {
+        duration_s: 8.0,
+        ..Default::default()
+    };
+    let audio = generate(&config_8s, |_| 275.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    let doc = json(&config, &["shape", wav.to_str().unwrap(), "--json"]);
+    assert_eq!(doc["schema"], "timegrapher.shape/2");
+    assert!(doc["input"]["settings"]["bph"].is_null());
+    assert_eq!(doc["watch_heard"], true);
+    let wav = dir.join("watch.wav");
+    two_sided_wav(&wav, 1.0);
+    let doc = json(&config, &["shape", wav.to_str().unwrap(), "--json"]);
+    assert_eq!(doc["input"]["settings"]["bph"], 28_800);
+    assert_eq!(doc["watch_heard"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Under the 10 s a verdict needs, `analyze` says why it gives no rate in
+/// the words `long` says it in, and no spread of it (#3009).
+#[test]
+fn a_short_recording_gives_no_rate_in_the_words_of_long() {
+    let dir = scratch("short");
+    let config = dir.join("config");
+    let wav = dir.join("short.wav");
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 8.0,
+            ..Default::default()
+        },
+        |_| 275.0,
+        |_| 0.0,
+    );
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    let wav = wav.to_str().unwrap();
+    let rate = |command| {
+        let text = run(&config, &[command, wav]);
+        let line = text.lines().find(|l| l.starts_with("Rate  "));
+        let line = line.unwrap_or_else(|| panic!("{text}")).to_owned();
+        assert!(!text.contains("Rate spread"), "{text}");
+        line
+    };
+    let short = rate("analyze");
+    assert!(short.contains("needed to judge"), "{short}");
+    assert_eq!(short, rate("long"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

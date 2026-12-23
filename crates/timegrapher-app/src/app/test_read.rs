@@ -326,4 +326,36 @@ impl TimegrapherApp {
             && !self.bench.test.guided_unused.is_empty()
             && self.bench.results.bg.opened_marks.as_ref() == Some(&self.bench.test.guided_unused)
     }
+
+    /// Every settling the engine culls ([`super::masks::settlings`]). On a
+    /// test's take opened, whose marks say what each stretch was, the gaps
+    /// the session file leaves between its entries are settling only where
+    /// the test settled (#1957).
+    pub(super) fn settlings_marked(&self) -> Vec<(f64, f64)> {
+        let unused = &self.bench.test.guided_unused;
+        let settling = super::masks::settlings(&self.bench.session, unused);
+        if !self.marks_opened() {
+            return settling;
+        }
+        let marked = (unused.iter())
+            .filter(|s| s.2 != guided::SETTLING)
+            .map(|&(a, b, _)| (a, b));
+        settling
+            .iter()
+            .flat_map(|&(a, b)| crate::strip::showing(a, b, marked.clone()))
+            .collect()
+    }
+
+    /// On a test's take opened, what its marks say of a moment `at` that
+    /// the session file's gaps leave unread and the test didn't settle in:
+    /// the strip's own words, for the cards and the Tick Tock Profile
+    /// (#3392).
+    pub(super) fn not_used_at(&self, at: f64) -> Option<&'static str> {
+        if !self.marks_opened() || self.bench.session.settling_left(at).is_none() {
+            return None;
+        }
+        (self.bench.test.guided_unused.iter())
+            .find(|s| s.2 != guided::SETTLING && at >= s.0 && at < s.1)
+            .map(|s| s.2)
+    }
 }
