@@ -277,12 +277,18 @@ it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. It stops every
 stand the app has open, whatever its station's Stand menu says now, on
 every tab, before anything is logged or written (#3416), and Find Pairs,
-which pairs nothing it heard (#3417). A servo under way stops as Esc
+which pairs nothing it heard (#3417). A button or key still held down
+as Esc is pressed does nothing more until it is let go and pressed again
+(#3649). A servo under way stops as Esc
 reaches the window, though the app is busy; while the window is over
 0.75 s in one frame and can't get an Esc, it holds where it is, torque
 on, then goes on (#3536, core's `stand::window`). Quitting stops every
 moving stand too, before anything is saved, and waits until its torque is
-off, at most 3 s for Set Up's and Find Pairs' (#3587). While any stand is held, Find
+off, at most 3 s for Set Up's and Find Pairs' (#3587). Both switch off a
+servo nothing in the app drives too, one whose controller was unplugged
+part way through a turn and plugged in again, whatever window is open, and
+so does opening a stand to turn it; one that doesn't answer is asked again
+every 2 s while it is held (#3655). While any stand is held, Find
 Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
@@ -303,8 +309,9 @@ back is **Not known**, can't be ticked, and offers **Set Up…**; one whose
 controller isn't plugged in is **Not connected**, and Resume lets it go
 (where Set Up moved the watch and it was to turn it back, Resume stops
 listening, and the row says so, #3625);
-the ports are listed every 2 s while one can't be read, and a stand
-plugged in again is read again (#3444). **Resume N Stands** (Return) finishes each ticked stand's
+the ports are listed every 2 s while one can't be read, the sheet open or
+not, and a stand plugged in again is read again (#3444, #3655), as is one
+not known as the sheet opens. **Resume N Stands** (Return) finishes each ticked stand's
 interrupted turn, asking first whether it matches its drawing where the
 app lost track of it. A test or cycled visit held part way settles for
 its own Settle, then measures the time it had left: the held stretch, to
@@ -3134,7 +3141,14 @@ A stand an earlier version taught position by position isn't set up
 (#3436): Set Up matches it like any other. A stand set up before that now reads outside its limits
 opens on that first: core's words naming the button that brings it
 back, the jog rows, then "It is back between its limits." and **Go On
-to Which Motor**. Close, or Settings closing, ends Set Up and keeps what
+to Which Motor**. A stand knocked by hand past the end of its range, over its
+encoder's seam, reads as if it had gone the other way round, and the next
+turn would wind its lead a turn further. Core keeps where each servo was
+until the app quits, unplugged meanwhile or not; one that now reads nearer
+over the seam than along its counts turns nothing until the person has
+turned the stand to 6 Down by hand, where a wound lead shows, and says
+there, as the next test starts, that it matches its drawing; Match in Set
+Up does as well (#3659, core `controller::past_seam`). Close, or Settings closing, ends Set Up and keeps what
 was done; the stands' settings file is written as each step is answered.
 
 **The Watches folder.** The watches and their takes are kept in one

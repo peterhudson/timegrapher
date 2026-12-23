@@ -1067,7 +1067,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         ..cx(true)
     };
     assert_eq!(take_tags(&e, &e.takes[0], &elsewhere), "Recording");
-    let (cells, dim) = row_cells(&e.takes[0], &dir, &elsewhere);
+    let (cells, dim) = row_cells(&e.takes[0], &dir, &elsewhere, Names::Crown);
     assert!(dim && cells[1..].iter().all(|c| c == "—"), "{cells:?}");
     for (cx, place) in [(&elsewhere, "Station 2"), (&recording, "the Bench")] {
         assert_eq!(

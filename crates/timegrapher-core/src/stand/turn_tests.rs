@@ -1628,3 +1628,199 @@ fn a_run_carries_on_after_one_stalled_turn() {
         }
     }
 }
+
+/// Whether the bench's own move to 6 Down is refused as past the seam.
+fn bench_says_past(t: &mut Turner) -> bool {
+    let (tilt, rotation) = (TILT, ROTATION);
+    let level = Angles {
+        tilt_deg: 0.0,
+        rotation_deg: 0.0,
+    };
+    let stand = t.stand;
+    let moved = (t.bench).ordered_move(&stand, Ids { tilt, rotation }, level);
+    matches!(moved, Err(Refused::Control(ControlError::PastSeam)))
+}
+
+/// Shane 11's #3659: a stand near the end of its range, knocked on past
+/// its encoder's seam while limp, reads as if it had gone the other way
+/// round, the drawing the same and its lead free. The next turn would
+/// wind it a whole turn more: it turns nothing until the person has
+/// turned it to 6 Down by hand and said there that it matches (Norm 262).
+/// Either way its servo runs.
+#[test]
+fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
+    for (sim, way, left) in [
+        (9040, Direction::Forward, 180.0),
+        (9041, Direction::Forward, -155.0),
+        (9042, Direction::Reversed, 180.0),
+    ] {
+        let (mut t, w, _) = station(
+            axis(Role::Rotation, way, -163.75, 186.25),
+            axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+        );
+        t.id = Some(StandId::new(ControllerKey::Sim(sim), TILT, ROTATION));
+        t.confirm();
+        // Held at Dial Up, so a move refused must not level it first.
+        let near_the_end = Stop::typed("End", 90.0, left).unwrap();
+        t.turn(near_the_end.clone()).unwrap();
+        let at = w.bus.bus().position(ROTATION).unwrap();
+        // 20° on, over the seam and out of the gap.
+        let on = left.signum() * f64::from(t.stand.axis(Role::Rotation).direction().sign());
+        let to = i32::from(at) + (on * 20.0 / COUNT_DEG).round() as i32;
+        let turn = i32::from(COUNTS_PER_TURN);
+        let across = to.div_euclid(turn);
+        assert_ne!(across, 0, "over the seam");
+        let to = to.rem_euclid(turn) as u16;
+        assert!((w.bus.bus()).turn_by_hand_across(ROTATION, to, across));
+        w.turned();
+        let why = "the stand may have been turned past the end of its range. Turn it to 6 Down by \
+                   hand, its lead not wound round it";
+        assert_eq!(t.pose().map(|_| ()), Err(why.into()), "not asked here");
+        t.confirm();
+        assert!(!t.confirmed(), "nor does Yes count");
+        // Said to match all the same, the turn is refused itself.
+        confirm(t.id.as_ref().unwrap());
+        assert_eq!(t.turn(Position::H6), Err(why.into()));
+        assert!(!t.confirmed());
+        // So is the bench's own move, before the tilt goes level.
+        assert!(bench_says_past(&mut t));
+        // Turned back to where it reads as known, it is still not known.
+        assert!((w.bus.bus()).turn_by_hand_across(ROTATION, at, -across));
+        assert!(t.pose().is_err());
+        // By hand to 6 Down, its lead free.
+        let stand = t.stand;
+        let raw = |r, d| stand.axis(r).plan(MID_POSITION, d).unwrap().goal;
+        // Not 6 Down yet, or not level.
+        for (tilt, rotation) in [(0.0, 50.0), (0.0, -50.0), (50.0, 10.0), (0.0, 10.0)] {
+            let at = (raw(Role::Tilt, tilt), raw(Role::Rotation, rotation));
+            assert!((w.bus.bus()).turn_by_hand(TILT, at.0));
+            assert!((w.bus.bus()).turn_by_hand(ROTATION, at.1));
+            let asked = (tilt, rotation) == (0.0, 10.0);
+            assert_eq!(t.pose().is_ok(), asked, "{tilt} {rotation}");
+        }
+        assert!(w.turned().is_empty(), "nothing moved");
+        assert!(!t.confirmed(), "asked about");
+        t.confirm();
+        t.turn(near_the_end).unwrap();
+        assert_eq!(w.bus.bus().position(ROTATION), Some(at));
+        // The tilt over its own seam: +90° on to where it reads -94°.
+        assert!((w.bus.bus()).turn_by_hand_across(TILT, raw(Role::Tilt, -94.0), 1));
+        assert_eq!(t.pose().map(|_| ()), Err(why.into()), "the tilt");
+        // Nor is one left in its gap, 160° the other way, to be jogged back.
+        let in_the_gap = raw(Role::Tilt, 0.0) - (160.0 / COUNT_DEG).round() as u16;
+        assert!((w.bus.bus()).turn_by_hand(TILT, in_the_gap));
+        confirm(t.id.as_ref().unwrap());
+        assert_eq!(t.turn(Position::H6), Err(why.into()));
+        assert!(bench_says_past(&mut t));
+    }
+}
+
+/// The two edges of that (Norm 262 on #3659), known at +180°: knocked over
+/// the seam while the person looks at its drawing, the Yes doesn't count;
+/// left between the seam and its limits, it isn't sent to be jogged back.
+#[test]
+fn past_the_seam_a_late_knock_and_the_gap_are_not_asked_about() {
+    for (sim, deg) in [(9045, 200.0), (9046, 194.0)] {
+        let (mut t, w, stand) = station(
+            axis(Role::Rotation, Direction::Forward, -163.75, 186.25),
+            axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+        );
+        t.id = Some(StandId::new(ControllerKey::Sim(sim), TILT, ROTATION));
+        t.confirm();
+        t.turn(Stop::typed("End", 0.0, 180.0).unwrap()).unwrap();
+        forget(t.id.as_ref().unwrap());
+        t.pose().unwrap();
+        let zero = f64::from(
+            stand
+                .axis(Role::Rotation)
+                .plan(MID_POSITION, 0.0)
+                .unwrap()
+                .goal,
+        );
+        let to = (zero + deg / COUNT_DEG).round() as i32;
+        assert!(to > 4095, "over the seam");
+        assert!(w.bus.bus().turn_by_hand(ROTATION, (to - 4096) as u16));
+        t.confirm();
+        assert!(!t.confirmed(), "{deg}");
+        let why = t.pose().map(|_| ()).unwrap_err();
+        assert!(why.contains("Turn it to 6 Down by hand"), "{deg}: {why}");
+        confirm(t.id.as_ref().unwrap());
+        assert_eq!(t.turn(Position::H6), Err(why), "{deg}");
+    }
+}
+
+/// Another program turned it from one end of its range to the other: that
+/// looks the same, so it is asked about, and turns once said to match
+/// (Vernon 416 on #3659).
+#[test]
+fn a_stand_said_to_match_turns_from_where_it_reads() {
+    let (mut t, w, _) = wide();
+    t.id = Some(StandId::new(ControllerKey::Sim(9043), TILT, ROTATION));
+    t.confirm();
+    t.turn(Stop::typed("End", 0.0, 180.0).unwrap()).unwrap();
+    let raw = |d| {
+        t.stand
+            .axis(Role::Rotation)
+            .plan(MID_POSITION, d)
+            .unwrap()
+            .goal
+    };
+    let to = raw(-5.0);
+    assert!(w.bus.bus().turn_by_hand(ROTATION, to));
+    t.pose().unwrap();
+    assert!(!t.confirmed());
+    t.confirm();
+    t.turn(Position::H6).unwrap();
+    assert!(t.confirmed());
+}
+
+/// The same slip inside a turn (Norm 262 on #3659), 20° on from +295°:
+/// once the rotation has arrived from the other end, as the tilt goes on;
+/// and before it starts, as the tilt goes to level. The turn fails there, an unattended
+/// run doesn't carry on, and no later turn takes the long way round.
+#[test]
+fn a_slip_past_the_seam_inside_a_turn_ends_it() {
+    let end = |tilt| Stop::typed("End", tilt, 295.0).unwrap();
+    for (from, to, slips_at) in [(None, end(90.0), 90.0), (Some(90.0), end(0.0), 0.0)] {
+        let (_, w, stand) = wide();
+        let raw = |r: Role, d: f64| stand.axis(r).plan(MID_POSITION, d).unwrap().goal;
+        let to = match from {
+            None => {
+                let near_the_other = raw(Role::Rotation, -44.0);
+                assert!(w.bus.bus().turn_by_hand(ROTATION, near_the_other));
+                to
+            }
+            Some(tilt) => {
+                let mut b = w.bus.bus();
+                assert!(b.turn_by_hand(TILT, raw(Role::Tilt, tilt)));
+                assert!(b.turn_by_hand(ROTATION, raw(Role::Rotation, 295.0)));
+                Stop::Position(Position::H6)
+            }
+        };
+        let c = Controller::new(Box::new(SlipRotation {
+            inner: w.clone(),
+            down: raw(Role::Tilt, slips_at),
+            by: 228,
+        }));
+        let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
+        t.id = Some(StandId::new(ControllerKey::Sim(9044), TILT, ROTATION));
+        let turned = t.turn_to_stop(&to);
+        assert!(
+            matches!(turned, Err(TurnError::Control(ControlError::PastSeam))),
+            "{turned:?}"
+        );
+        let slipped_to = w.bus.bus().position(ROTATION);
+        assert!(slipped_to < Some(400), "over the seam: {slipped_to:?}");
+        t.slipped = true;
+        assert!(!t.carries_on());
+        let again = t.turn_to_stop(&Stop::Position(Position::H6));
+        assert!(
+            matches!(again, Err(TurnError::Control(ControlError::PastSeam))),
+            "{again:?}"
+        );
+        assert_eq!(w.bus.bus().position(ROTATION), slipped_to);
+        for id in [TILT, ROTATION] {
+            assert_eq!(w.bus.bus().torque_on(id), Some(false));
+        }
+    }
+}

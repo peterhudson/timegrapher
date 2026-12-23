@@ -295,7 +295,8 @@ impl SetUp {
             return Err(format!("the stands' settings can't be read: {e}"));
         }
         let store = p.ok_or("there is no settings folder")?;
-        let bench = Bench::open(Some(&info.port))?;
+        let mut bench = Bench::open(Some(&info.port))?;
+        (bench.controller().let_go(&id.bus_ids)).map_err(|e| e.to_string())?;
         let mut s = SetUp::on(bench, id.clone(), store);
         s.stop_on(e_stop);
         Ok(s)
@@ -626,6 +627,8 @@ impl SetUp {
         // Match moves both servos to new zeros: no tap's carry goes on
         // (Norm 253 on #3319).
         self.tap_owed = None;
+        // The person looked at the stand and its lead (#3659).
+        self.bench.controller().forget_known(&self.id.bus_ids);
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
