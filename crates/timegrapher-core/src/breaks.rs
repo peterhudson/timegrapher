@@ -266,6 +266,11 @@ impl GapWatch {
         out
     }
 
+    /// Whether a block sent is still held back.
+    pub fn holds(&self) -> bool {
+        !self.held.is_empty()
+    }
+
     /// The blocks still held back, at the end of the input, judged on the
     /// blocks there are, as the clock log's last entries are.
     pub fn finish(&mut self) -> Vec<Live> {

@@ -292,7 +292,7 @@ impl TimegrapherApp {
         let held = doing == Some(StandDoing::EStopped);
         let name = match not_known {
             true => held.then_some(Name::NotKnown),
-            false => Some(Name::Of(self.shown_position(), self.position_names)),
+            false => Some(Name::Of(self.watch_at(), self.position_names)),
         };
         if !not_known {
             self.position_picture(ui, pic, &settle);
@@ -321,7 +321,7 @@ impl TimegrapherApp {
     /// how a change settles.
     fn position_picture(&self, ui: &mut egui::Ui, pic: egui::Rect, settle: &str) {
         let pal = theme::pal(ui);
-        let here = self.shown_position();
+        let here = self.watch_at();
         // Typed angles have no such picture: the hover names them.
         if let Some(lying) = here.lying() {
             crate::icons::watch(ui.painter(), pic, lying, pal.positions, pal.text, pal.card);

@@ -2036,3 +2036,40 @@ fn a_stand_knocked_in_a_test_is_not_known() {
     }
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
+
+/// What a turn read last, as the stand arrived, stays on show once the
+/// turn ends for the app, a frame drawn while the sound catches up or not.
+#[test]
+fn what_a_turn_read_last_stays_once_the_sound_catches_up() {
+    for between in [false, true] {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let motion = turning_stand(&mut app);
+        app.stands.details_open = true;
+        app.bench.test.stand.as_mut().unwrap().confirm(true);
+        let hears = |app: &TimegrapherApp, to| app.bench.test.stand.as_ref().unwrap().hears(to);
+        hears(&app, Some(std::time::Instant::now()));
+        turn_to(&mut app, -80.0);
+        for _ in 0..5000 {
+            if motion.live.last().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        frame(&mut app, &ctx, Vec::new());
+        for _ in 0..5000 {
+            if motion.unheard() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(motion.unheard(), "never arrived");
+        if between {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        hears(&app, None);
+        let (texts, _) = frame(&mut app, &ctx, Vec::new());
+        assert!(has(&texts, "Voltage"), "{between}: {texts:?}");
+        app.bench.test.stand = None;
+    }
+}

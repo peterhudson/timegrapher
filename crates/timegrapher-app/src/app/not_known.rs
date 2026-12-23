@@ -73,7 +73,7 @@ impl TimegrapherApp {
     pub(super) fn held_part_way(&self) -> bool {
         let id = self.station().stand.as_ref();
         self.held_here()
-            && id.is_some_and(|id| self.stands.motions.get(id).is_some_and(|m| m.moving()))
+            && id.is_some_and(|id| self.stands.motions.get(id).is_some_and(|m| m.turning()))
     }
 
     /// Whether a test's stand was read away from the position it holds the
@@ -110,8 +110,23 @@ impl TimegrapherApp {
     pub(super) fn known_position_name(&self) -> &'static str {
         match self.names_no_position() {
             true => words::PICKER,
-            false => self.shown_position().name_in(self.position_names),
+            false => self.watch_at().name_in(self.position_names),
         }
+    }
+
+    /// Where the card has the watch: the position shown, or, in a test,
+    /// where its stand turns it to or has arrived while the sound still
+    /// comes from the one before (Walter 299 on #3710), as a pick names it.
+    pub(super) fn watch_at(&self) -> Position {
+        let shown = self.shown_position();
+        if self.position_editable() || self.opened_position() {
+            return shown;
+        }
+        let id = self.station().stand.as_ref();
+        (id.and_then(|id| self.stands.motions.get(id)))
+            .filter(|m| m.moving())
+            .and_then(|m| Position::of_core(m.last_stop()?.key()?))
+            .unwrap_or(shown)
     }
 
     /// Each frame: whether the stand's position is known, and a take

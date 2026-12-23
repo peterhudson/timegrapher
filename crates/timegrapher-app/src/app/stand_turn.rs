@@ -628,7 +628,7 @@ fn run_port(
     struct Ends<'a>(&'a Motion, &'a Flags);
     impl Drop for Ends<'_> {
         fn drop(&mut self) {
-            if self.0.moving.load(Ordering::Relaxed) {
+            if self.0.turning() {
                 self.0.ended(false);
             }
             self.1.lent.store(true, Ordering::SeqCst);
@@ -781,7 +781,12 @@ impl Motion {
     /// Whether it turns, or has arrived but the sound taken in is still
     /// from before that ([`Self::unheard`]).
     pub(crate) fn moving(&self) -> bool {
-        self.moving.load(Ordering::Relaxed) || self.unheard()
+        self.turning() || self.unheard()
+    }
+
+    /// Whether the stand itself turns, whatever is heard.
+    pub(super) fn turning(&self) -> bool {
+        self.moving.load(Ordering::Relaxed)
     }
 
     fn sound(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Option<Instant>)> {
@@ -893,6 +898,8 @@ pub(crate) struct TestStand {
     /// Its thread said it arrived, and the sound up to then is still to be
     /// taken in ([`Self::next_answer`]).
     arrived: bool,
+    /// It was lent to Set Up, and turns back.
+    back: bool,
 }
 
 /// What a cycled run's stand did, in order ([`TestStand::cycle_answer`]).
@@ -1006,6 +1013,7 @@ impl TestStand {
             held_asked: 0,
             motion,
             arrived: false,
+            back: false,
         }
     }
 
@@ -1015,7 +1023,6 @@ impl TestStand {
     pub(super) fn hold(&mut self) {
         self.flags.held.store(true, Ordering::SeqCst);
         self.flags.stop.store(true, Ordering::SeqCst);
-        self.hears(None);
         self.held_at = None;
         self.held_asked += 1;
         self.ask(Ask::Held);
@@ -1030,6 +1037,7 @@ impl TestStand {
         // the ask up.
         if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
             self.motion.starts(None);
+            self.back = true;
         }
         self.flags.held.store(false, Ordering::SeqCst);
         self.ask(Ask::Release);
@@ -1091,10 +1099,10 @@ impl TestStand {
     }
 
     /// The bench has taken in its sound up to `to`, None where it listens
-    /// to none. Held or let go, the stand waits for no sound.
+    /// to none. Let go, the stand waits for no sound; held, it still does,
+    /// so All Clear settles nothing from before the turn (#3710).
     pub(super) fn hears(&self, to: Option<Instant>) {
-        let waits = self.asks.is_some() && !self.flags.held.load(Ordering::SeqCst);
-        self.motion.hears(to.filter(|_| waits));
+        self.motion.hears(to.filter(|_| self.asks.is_some()));
     }
 
     /// Whether it is there, its turn waiting only for the sound up to then.
@@ -1104,7 +1112,8 @@ impl TestStand {
 
     /// Its thread's next answer. An arrival comes only once the sound up
     /// to it is taken in, so the second it is noted at is never one still
-    /// in the position before ([`Motion::unheard`]).
+    /// in the position before ([`Motion::unheard`]), nor while the stand
+    /// turns back after Set Up.
     fn next_answer(&mut self) -> Result<Answer, TryRecvError> {
         if !self.arrived {
             match self.answers.try_recv()? {
@@ -1112,10 +1121,10 @@ impl TestStand {
                 a => return Ok(a),
             }
         }
-        if self.motion.unheard() {
+        if self.motion.unheard() || self.back && self.motion.turning() {
             return Err(TryRecvError::Empty);
         }
-        self.arrived = false;
+        (self.arrived, self.back) = (false, false);
         Ok(Answer::Arrived)
     }
 

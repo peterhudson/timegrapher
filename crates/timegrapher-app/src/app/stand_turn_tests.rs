@@ -1559,13 +1559,17 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
 
 /// A Positions Test whose listening runs behind: the position settles from
 /// the second of sound taken in up to the stand's arrival, never from one
-/// heard before it. Held by the E-STOP or let go, the stand waits for no
-/// sound.
+/// heard before it, the card naming where it is (Walter 299 on #3710).
+/// Held by the E-STOP it still waits; let go, for no sound.
 #[test]
 fn a_test_settles_from_the_sound_of_the_arrival() {
     let log = Log::default();
     let test = guided::Test::new().timed(0.5, 2.0);
-    let (mut app, _gone) = bench_with(test, fake(&log), "behind");
+    let (app, _gone) = bench_with(test, fake(&log), "behind");
+    let mut app = crate::app::card_turn::tests::paired(app);
+    let motion = Arc::clone(&app.bench.test.stand.as_ref().unwrap().motion);
+    let id = app.station().stand.clone().unwrap();
+    app.stands.motions.insert(id, motion);
     let heard_to = |app: &mut TimegrapherApp, to: Option<Instant>| {
         app.bench.test.stand.as_mut().unwrap().hears(to);
     };
@@ -1596,6 +1600,11 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
         assert!(words.starts_with("The stand has turned"), "{words}");
         let row = guided::row_status(t, Some(guided::Phase::Moving));
         assert_eq!(row, Some("Catching up…"));
+        // The position shown is still the one before.
+        let there = std::mem::replace(&mut app.bench.take.position, Position::CrownLeft);
+        assert_ne!(there, Position::CrownLeft);
+        assert_eq!(app.watch_at(), there);
+        app.bench.take.position = there;
     }
     heard_to(&mut app, Some(Instant::now()));
     follow_until(&mut app, 100.0, |a| !moving(a));
@@ -1604,7 +1613,25 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
     stand.hears(Some(long_ago));
     assert!(stand.motion.moving());
     stand.hold();
-    assert!(!stand.motion.moving(), "held where it arrived");
     stand.hears(Some(long_ago));
-    assert!(!stand.motion.moving());
+    assert!(stand.motion.moving() && !stand.motion.turning(), "held");
+    stand.let_go();
+    assert!(!stand.motion.moving(), "let go");
+}
+
+/// Only an arrival waits for the sound: not a turn that failed, nor one
+/// begun since.
+#[test]
+fn only_an_arrival_waits_for_the_sound() {
+    let motion = Motion::default();
+    let behind = Instant::now();
+    std::thread::sleep(Duration::from_millis(1));
+    motion.starts(None);
+    motion.ended(true);
+    motion.hears(Some(behind));
+    assert!(motion.unheard() && motion.moving());
+    motion.starts(None);
+    assert!(!motion.unheard() && motion.moving(), "turning again");
+    motion.ended(false);
+    assert!(!motion.unheard() && !motion.moving(), "failed");
 }

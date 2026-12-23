@@ -268,7 +268,8 @@ impl TimegrapherApp {
     /// The watch is where the card says with no turn of the stand's: known
     /// from now on, and settling (#3449).
     fn said_by_hand(&mut self) {
-        let now = self.heard_now();
+        let late = self.late_s();
+        let now = self.heard_now().map(|n| n + late);
         if let (Some(from), Some(at)) = (self.now_known(now), now) {
             self.bench.session.settle_after_turn(from, at);
             self.bench.take.rev.breaks += 1;

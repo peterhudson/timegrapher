@@ -958,6 +958,11 @@ impl Test {
         Phase::Turn
     }
 
+    /// The first position settles from `t`, the second Start is heard at.
+    pub fn begins_at(&mut self, t: f64) {
+        self.start = Some(t);
+    }
+
     /// Stop settling or measuring this position at `now`, until Resume.
     pub fn pause(&mut self, now: f64) {
         if self.paused.is_some() || self.readings.is_some() {

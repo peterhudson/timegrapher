@@ -2385,6 +2385,8 @@ impl TimegrapherApp {
         // while no block gets past the gap rule: an input gone quiet says
         // nothing of now (Norm 262 on #3710).
         let mut heard_to = None;
+        // The same for a watch moved by hand ([`Self::late_s`]).
+        let (mut last, mut emptied) = (None, false);
         while self.bench.recording.live.is_some() {
             let Some(cap) = self.bench.recording.capture.as_ref() else {
                 break;
@@ -2397,6 +2399,7 @@ impl TimegrapherApp {
             let event = match cap.rx.try_recv() {
                 Err(TryRecvError::Empty) => {
                     heard_to = heard_to.map(|t: Instant| t.max(asked));
+                    emptied = true;
                     break;
                 }
                 event => event,
@@ -2417,6 +2420,8 @@ impl TimegrapherApp {
                         Err(ahead) => asked.checked_add(ahead.duration()),
                     };
                     heard_to = came.or(heard_to);
+                    // A recording replayed was heard long ago.
+                    last = heard_to.filter(|_| !is_file);
                 }
             }
             if let Err(e) = came.into_iter().try_for_each(|l| self.take_live(l)) {
@@ -2440,12 +2445,37 @@ impl TimegrapherApp {
             ));
             ended = true;
         }
+        let r = &mut self.bench.recording;
+        let held = r.gaps.as_ref().is_some_and(GapWatch::holds);
+        r.behind = match emptied && !held {
+            true => None,
+            false => last.or(r.behind).or(held.then_some(started)),
+        };
         if heard_to.is_some() || !self.running() {
             for s in self.bench_stands() {
                 s.hears(heard_to);
             }
         }
         (taken, ended, failure)
+    }
+
+    /// How many seconds of sound already sent are still to be taken in: what
+    /// is heard next is from before now, so a watch moved now by hand, or
+    /// held until now, settles only after them (#3710). 0 where listening
+    /// keeps up.
+    pub(super) fn late_s(&self) -> f64 {
+        let behind = self.bench.recording.behind.filter(|_| self.running());
+        behind.map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+
+    /// [`Self::late_s`] for a watch moved by hand: none where the bench's
+    /// stand moves it, its arrival waiting for the sound
+    /// ([`stand_turn::TestStand::hears`]).
+    pub(super) fn late_by_hand_s(&mut self) -> f64 {
+        match self.bench_stands().is_empty() {
+            true => self.late_s(),
+            false => 0.0,
+        }
     }
 
     /// Stop when the input ended and say why it failed, if it did.

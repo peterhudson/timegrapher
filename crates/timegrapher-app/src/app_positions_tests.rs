@@ -2435,6 +2435,8 @@ fn a_kept_position_heard_at_another_rate_gives_no_figures() {
     app.bench.session.set_state(session::State::Listening);
     let ctx = egui::Context::default();
     let mut frames = 0u64;
+    // An hour on, so however slow the machine no sound is late (#3710).
+    let start = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
     let mut feed = |app: &mut TimegrapherApp, bph: u32, rate: f64, secs: f64| {
         let audio = generate(
             &SynthConfig {
@@ -2451,7 +2453,7 @@ fn a_kept_position_heard_at_another_rate_gives_no_figures() {
             let at = std::time::Duration::from_nanos(frames * 62_500 / 3);
             tx.send(Event::Audio(timegrapher_core::capture::Block {
                 samples: s.to_vec(),
-                at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000) + at,
+                at: start + at,
             }))
             .unwrap();
             let want = frames as f64 / 48_000.0;
