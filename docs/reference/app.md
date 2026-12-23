@@ -182,7 +182,8 @@ to that position, the status bar saying so until it is there. The card
 takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position (#3265). A turn the stand can't make says why on the status bar and
+position (#3265). A turn the stand can't make says "The stand couldn't
+turn the watch" on the status bar, with why in the whole message, and
 stops listening, and the take keeps no visit to the position picked
 (#3515). While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
@@ -614,6 +615,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   take opened shows the same reading on its cards at its end, to the last
   bit, where the Average Over holds the whole stretch it reads and a
   watch is heard there (core's `LiveReading::at_whole_end`, #2073).
+  The Charts and the Paper Strip's lines of a take just stopped read it
+  as the cards do, once it is read whole (#3693).
   Otherwise a stopped take's cards, opened or just stopped, read the
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
@@ -1204,7 +1207,8 @@ each position), leads through the six (or ten) positions in the app's order: Dia
 Dial Down, Crown Down, Crown Left, Crown Up, Crown Right. Its toolbar
 has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
-listening stops once asked): the pane shows, the Position card reads Dial
+listening stops once asked; while a watch's take listens, New Test is
+greyed in every test's pane, its hover saying why, #3730): the pane shows, the Position card reads Dial
 Up, where the test begins (with a stand on the station it goes on saying
 where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
@@ -1396,7 +1400,8 @@ text has no mark. **Save as Text…** saves the plain-text report core
 `text_report::positions` writes, the one `timegrapher session` writes as
 `positions-report.txt`: the watch, the Date (the take's start, from its
 name, or the test's own start before the take is saved), calibre, beat
-rate, lift angle (left out only when it is the default and the calibre's
+rate (on Auto off every standard rate, the rate heard: "Auto, 17571 bph
+heard", core `set_rate::off_standard_text`), lift angle (left out only when it is the default and the calibre's
 name already gives it, as "Rolex 3235 (53°)"), settling and
 measuring times and the software, then the table lined up in columns, the
 vertical less horizontal figures and the notes, wrapped at 72 columns. It

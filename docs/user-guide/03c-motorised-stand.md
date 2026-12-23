@@ -281,6 +281,12 @@ holds the watch where the card says. If it was knocked, the position is
 **Not known** from the last good check on, until you pick one. A test
 that stays in one position isn't checked this way.
 
+If the stand was knocked past the end of its range, it doesn't turn,
+since that could wind its lead round it. The app says "the stand may have
+been turned past the end of its range." Turn it to 6 down by hand, with
+the lead not wound round it. Then start a test and press **Yes, It
+Matches** when it asks, or do Match in **Set Up…**.
+
 You can listen before that, but no figure shows: the cards say **Position
 Not Known**, and the strip hatches the time. Figures start once the
 position is known and the watch has settled. What was heard before
@@ -344,7 +350,8 @@ station with no servo stand its icon and its View menu item are greyed
 ## E-STOP and All Clear
 
 **Esc**, anywhere in the app, is the E-STOP: every stand on every
-station stops where it is and stays held. Takes keep recording. The
+station stops where it is and stays held. A jog button or key still held
+down does nothing more until you let go and press it again. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
 red **All Clear…** button, for **All Clear**. Untick any stand to
 keep it held, then **Resume**: each stand finishes its turn, settles, and
