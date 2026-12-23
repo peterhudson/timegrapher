@@ -901,6 +901,14 @@ impl ByteStream for OnItsWay {
 /// The rotation, reading 1000, sent to `goal` on its `way`: how the move
 /// ended, and how long it took, s.
 fn sent_on(goal: u16, way: Way) -> (Result<u16>, f64) {
+    moved_on(goal, way, Controller::run_arriving)
+}
+
+/// How [`Controller::run`] and [`Controller::run_arriving`] are called.
+type Run = fn(&mut Controller, u8, &Move, Pace) -> Result<u16>;
+
+/// [`sent_on`], moved by `run`.
+fn moved_on(goal: u16, way: Way, run: Run) -> (Result<u16>, f64) {
     let bus = sim(1000);
     let mut c = Controller::new(Box::new(OnItsWay {
         inner: bus.clone(),
@@ -909,7 +917,7 @@ fn sent_on(goal: u16, way: Way) -> (Result<u16>, f64) {
         sent: None,
     }));
     let began = Instant::now();
-    let end = c.run_arriving(ROTATION, &to(goal), Pace::Turn);
+    let end = run(&mut c, ROTATION, &to(goal), Pace::Turn);
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     (end, began.elapsed().as_secs_f64())
 }
@@ -924,7 +932,7 @@ fn on(degrees: f64) -> u16 {
 /// move fails and its torque goes off then, not at 30 s.
 #[test]
 fn a_move_that_stalls_ends_within_a_second_and_a_half() {
-    let ways: [(&str, AtTime, u16); 4] = [
+    let ways: [(&str, AtTime, u16); 5] = [
         ("never starts", |_| (1000, true), 1000),
         ("blocked", |s| (on((30.0 * s).min(10.0)), true), on(10.0)),
         (
@@ -932,6 +940,7 @@ fn a_move_that_stalls_ends_within_a_second_and_a_half() {
             |s| (on((30.0 * s).min(10.0) - (5.0 * s).min(8.0)), true),
             0,
         ),
+        ("creeps", |s| (on(0.5 * s), true), 0),
         (
             "back and forth",
             |s| (1000 + 10 * ((s * 25.0) as u16 % 2), true),
@@ -947,6 +956,17 @@ fn a_move_that_stalls_ends_within_a_second_and_a_half() {
         assert!(at_count == 0 || at == at_count, "{what}: {at}");
         assert!((1.0..1.5 + 10.0 / 30.0).contains(&took), "{what}: {took} s");
     }
+}
+
+/// A blocked servo fails a move not checked for arrival too (Set Up's, and
+/// the centring of a seam): it isn't taken as moved to where it stopped.
+#[test]
+fn a_stall_fails_a_move_not_checked_for_arrival() {
+    let way = |s: f64| (on((30.0 * s).min(10.0)), true);
+    let (end, took) = moved_on(2000, Box::new(way), Controller::run);
+    let blocked = matches!(end, Err(ControlError::Missed { at, goal: 2000, limp: false, .. }) if at == on(10.0));
+    assert!(blocked, "{end:?}");
+    assert!(took < 2.0, "{took} s");
 }
 
 /// The same ruling, tests 4 to 7: a move that is only slow, late to

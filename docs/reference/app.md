@@ -1034,9 +1034,9 @@ stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
 `plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
-through the bench's guided test, its stand turning the watch; a hold by
-the stand turning the watch there, torque off, and a take listening until
-its time is up; a 24 Hours After step waiting for its time. Each step
+through the bench's guided test, its stand turning the watch; a Cycle, one
+held in a single position among them, as a Power Reserve Test
+(#3525); a 24 Hours After step waiting for its time. Each step
 keeps its own take in the watch, its session file naming the run. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a

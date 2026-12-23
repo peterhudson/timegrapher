@@ -505,7 +505,7 @@ impl Controller {
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
             }
-            // Judged by the time it was asked, never older than the reading:
+            // Judged by the time it was asked, never later than the reading:
             // the computer may pause after the servo answers (Norm 262 on
             // #3627).
             let left = geometry::deg_of(f64::from(now.abs_diff(goal)));
