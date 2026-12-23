@@ -2051,6 +2051,84 @@ fn wait_for_jobs(app: &mut TimegrapherApp) {
     );
 }
 
+/// A short session on an input with a kept clock correction opens on it,
+/// its clock log too short to replace it, whether saved with its sound or
+/// kept as its analysis alone (#3623).
+#[test]
+fn a_short_session_saved_either_way_opens_on_the_kept_correction() {
+    use timegrapher_core::clockstore;
+    const MARKER: &str = "TG_SHORT_SESSION_CLOCK";
+    if std::env::var_os(MARKER).is_none() {
+        let root = std::env::temp_dir().join(format!("tg-app-short-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = clockstore::ClockStore::default();
+        store.set(clockstore::DeviceClock::from_fit(
+            "test",
+            &timegrapher_core::clock::ClockFit::fixed(-20.0, 1500.0),
+            "2026-10-20T10:00:00Z".into(),
+            "measure",
+        ));
+        store.save_to(&root.join("clocks.json")).unwrap();
+        // The kept clocks are read from the settings folder: one of its own,
+        // in a child test process.
+        let path = module_path!().split_once("::").unwrap().1;
+        let name = "a_short_session_saved_either_way_opens_on_the_kept_correction";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{out}\n{err}");
+        assert!(out.contains("1 passed"), "{out}");
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let base = std::path::PathBuf::from(std::env::var_os("TIMEGRAPHER_CONFIG_DIR").unwrap());
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(28800);
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let info = app.info("test", 48000, 16);
+    let mut recorder = Recorder::start(&base.join("live"), info).unwrap();
+    let began = std::time::SystemTime::now();
+    for (k, second) in audio.samples.chunks(48000).enumerate() {
+        let block = timegrapher_core::capture::Block {
+            samples: second.to_vec(),
+            at: began + std::time::Duration::from_secs(k as u64 + 1),
+        };
+        recorder.write(&block).unwrap();
+    }
+    app.bench.session.recorder = Some(recorder);
+    for samples in audio.samples.chunks(960) {
+        app.bench.recording.live.as_mut().unwrap().push(samples);
+    }
+    // File > Save Analysis Only, then the same session with its sound.
+    app.start_analysis_save(&base.join("kept"));
+    wait_for_jobs(&mut app);
+    let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    let full = app.bench.session.saved_to().expect("saved").to_path_buf();
+    for (dir, sound) in [(kept, false), (full, true)] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.start_batch(&dir);
+        wait_for_jobs(&mut app);
+        assert_eq!(app.bench.keeping.no_sound.is_none(), sound);
+        let clock = app.bench.take.take_clock.as_ref().expect("a clock");
+        assert_eq!(clock.withheld.map(|w| w.reason), Some("few_entries"));
+        assert_eq!(app.take_rate_ppm(), Some(-20.0), "sound: {sound}");
+    }
+}
+
 /// A session kept as its analysis alone has no sound in it, and opens
 /// with the same beats, readings and charts as the take with its sound,
 /// the Tick Tock profiles it kept, and no Replay or waveform.
