@@ -772,8 +772,9 @@ However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other
 (#3662). One in Unsorted Takes opens there, and a recording that isn't in
-the watches as No Watch (Unsorted Takes stays picked if it was), saving
-nothing to any watch.
+the watches opens with none picked (Unsorted Takes stays picked if it was),
+by the watch's name its own `session.toml` gives if any, saving nothing to any
+watch.
 
 The beats found in a take's sound are kept in the system's cache folder
 (`~/.cache/timegrapher/beats` on Linux, `~/Library/Caches/timegrapher/beats`

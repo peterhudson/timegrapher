@@ -770,7 +770,8 @@ enum Command {
     },
     /// Make a zip to attach to an issue: an excerpt of the recording, what
     /// was measured, the system, clock corrections and logs, with the home
-    /// folder, user and host names removed. Never opens the microphone.
+    /// folder, user, host and watches' names removed. Never opens the
+    /// microphone.
     /// With --replay, run a bundle's commands again and show what moved.
     Report {
         /// The recording (a file, or a folder of segments), if the report

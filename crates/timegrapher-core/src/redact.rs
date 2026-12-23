@@ -177,10 +177,10 @@ const ENDINGS: [&str; 26] = [
 
 /// `text` with the folders and the file of each path written `…`, but for
 /// where it starts and what kind of file it is: `~/Client/x.wav` as
-/// `~/…/….wav`, and a file named in quotes as `"….wav"`. A path can hold
-/// spaces, so it is taken to reach the last separator on its line, and one
-/// that ends in no file's ending to the next `: ` or quote: more may go
-/// than was in it, never less. A crash's own source lines (`at …/app.rs:12`)
+/// `~/…/….wav`, and a name in quotes as `"…"`. A path can hold
+/// spaces, so it is taken to reach the last separator on its line, and then
+/// the last file's ending, else the last `: ` or quote, else the line's
+/// end: more may go than was in it. A crash's own source lines (`at …/app.rs:12`)
 /// name no folder of the user's and stay.
 pub fn without_paths(text: &str) -> String {
     let lines: Vec<String> = text.split('\n').map(line_without_paths).collect();
@@ -196,14 +196,14 @@ fn line_without_paths(line: &str) -> String {
         return line.to_string();
     }
     let Some((start, end)) = path_in(line) else {
-        return without_quoted_files(line);
+        return without_quoted(line);
     };
     // The last folder ends there; what follows is the file, or a folder.
     let last = line.rfind(['/', '\\']).unwrap_or(end).max(end - 1);
     let (name, tail) = named_file(&line[last + 1..]);
     let sep = &line[end - 1..end];
     let name = name.map_or(String::new(), |ending| format!("{sep}….{ending}"));
-    let head = without_quoted_files(&line[..start]);
+    let head = without_quoted(&line[..start]);
     format!("{head}{}…{name}{tail}", &line[start..end])
 }
 
@@ -236,42 +236,38 @@ fn path_in(line: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// A path's last name taken off `rest`: a file's ending, or none for a
-/// folder's name, and what follows it.
+/// A path's last name taken off `rest`: its last known file's ending, or
+/// none, and what follows it. A name can hold a quote or a `: ` too, so one
+/// with no such ending is taken to reach the last of them.
 fn named_file(rest: &str) -> (Option<&str>, &str) {
-    for (i, _) in rest.match_indices('.') {
+    for (i, _) in rest.rmatch_indices('.') {
         let after = &rest[i + 1..];
         let end = (after.find(|c: char| !c.is_alphanumeric())).unwrap_or(after.len());
         let (ending, tail) = after.split_at(end);
-        let known = ENDINGS.iter().any(|e| ending.eq_ignore_ascii_case(e));
-        // `x.flac.json` ends at its last ending.
-        let more = tail.strip_prefix('.');
-        let ends = more.is_none_or(|m| !m.starts_with(|c: char| c.is_alphanumeric()));
-        if known && ends {
+        if ENDINGS.iter().any(|e| ending.eq_ignore_ascii_case(e)) {
             return (Some(ending), tail);
         }
     }
-    let end = [": ", "\""].iter().filter_map(|e| rest.find(e)).min();
+    let end = [": ", "\""].iter().filter_map(|e| rest.rfind(e)).max();
     (None, &rest[end.unwrap_or(rest.len())..])
 }
 
-/// `line` with each file named in quotes written as its ending alone.
-fn without_quoted_files(line: &str) -> String {
-    let parts: Vec<&str> = line.split('"').collect();
-    let last = parts.len() - 1;
-    let mut out = String::with_capacity(line.len());
-    for (i, part) in parts.iter().enumerate() {
-        // Every second part is inside quotes that close.
-        let file = (i % 2 == 1 && i < last).then(|| named_file(part));
-        match file {
-            Some((Some(ending), "")) => out.push_str(&format!("….{ending}")),
-            _ => out.push_str(part),
-        }
-        if i < last {
-            out.push('"');
-        }
+/// `line` with what its quotes hold written `…`, with a file's ending
+/// kept: the app quotes the names of takes, files, folders, plans and
+/// devices. A name can hold a quote too, so it is all from the first quote
+/// to the last.
+fn without_quoted(line: &str) -> String {
+    let (Some(a), Some(b)) = (line.find('"'), line.rfind('"')) else {
+        return line.to_string();
+    };
+    if b <= a + 1 {
+        return line.to_string();
     }
-    out
+    let ending = match named_file(&line[a + 1..b]) {
+        (Some(ending), "") => format!(".{ending}"),
+        _ => String::new(),
+    };
+    format!("{}…{ending}{}", &line[..=a], &line[b..])
 }
 
 /// The OS's own name for its version, where it is easy to ask.
@@ -366,8 +362,22 @@ mod tests {
             ("in ~/takes/Dr.Huber 14.19", "in ~/…"),
             (
                 r#"Added "Frau Müller.wav" to the watch's takes, "Dial Up""#,
-                r#"Added "….wav" to the watch's takes, "Dial Up""#,
+                r#"Added "…""#,
             ),
+            (r#"Added "Frau Müller.wav"."#, r#"Added "….wav"."#),
+            // An ending not known, a folder, and a name with a quote in it.
+            (
+                r#""Frau Müller.opus" can't be added to a watch."#,
+                r#""…" can't be added to a watch."#,
+            ),
+            (
+                r#"Stopped adding "Client "Speedy" Müller": nothing was kept"#,
+                r#"Stopped adding "…": nothing was kept"#,
+            ),
+            // A folder's name with a quote or a colon in it.
+            (r#"/media/Client "Speedy" Müller: no"#, "/…: no"),
+            ("/media/x/Huber: Rolex: no", "/…: no"),
+            ("/media/x/Huber.wav copy.flac: no", "/…/….flac: no"),
             // Not paths.
             ("rate +3.1 s/d, 12 h / 24 h", "rate +3.1 s/d, 12 h / 24 h"),
             ("a \" alone.wav", "a \" alone.wav"),

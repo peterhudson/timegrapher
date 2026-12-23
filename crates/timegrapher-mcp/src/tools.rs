@@ -703,7 +703,7 @@ pub const TOOLS: &[ToolSpec] = &[
             looks wrong or something failed: an excerpt of the recording, what was \
             measured, the take's analysis (its beats and amplitude windows, read from the \
             whole recording, so a long take takes a while), the system and logs, with home \
-            folder, user and host names removed. \
+            folder, user, host and watches' names removed. \
             Nothing is uploaded; the person attaches it themselves. Only the person can \
             say they listened to the excerpt or offer it to the public test corpus, so \
             this tool never does either.",

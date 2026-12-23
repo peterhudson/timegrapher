@@ -536,7 +536,9 @@ own files go to a scratch folder. The zip holds:
 - `logs/`.
 
 The home folder becomes `~`, and the user and host names become `<user>`
-and `<host>`. `--listened-back` and `--cc0` are the person's own consent:
+and `<host>`. The names of the watches in `~/Timegrapher Data`, or in the
+Watches folder the recording is in, become `<watch>`, and logs name no
+folder or file; other names stay, so ask the person to look through it. `--listened-back` and `--cc0` are the person's own consent:
 never pass them for them. `--kind` defaults to `reading` with a recording
 and `bug` without. `--json` prints the manifest.
 

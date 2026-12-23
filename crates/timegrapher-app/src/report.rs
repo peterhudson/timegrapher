@@ -947,7 +947,7 @@ impl Job {
         // limit.
         if let Some(src) = &self.source {
             if let Err(e) = self.analysis(src, &mut red, &mut entries, &mut left_out) {
-                left_out.push(analysis_take::report_analysis_failed(&e));
+                left_out.push(analysis_take::report_analysis_failed(&red.apply_log(&e)));
             }
         }
         let manifest = self.manifest(&mut red, recording, commands, &entries, left_out);
