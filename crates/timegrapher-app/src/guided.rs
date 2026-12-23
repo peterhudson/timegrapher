@@ -2618,7 +2618,8 @@ pub fn pane(
         list: list.0,
         first: list.1,
     };
-    let lines = body.lines(shown);
+    let rows = upper_order(test, saved);
+    let lines = crate::position_lanes::in_rows_order(body.lines(shown), &rows);
     let mut action = None;
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
         saved_read_line(ui, test, phase);
@@ -3157,8 +3158,8 @@ fn held_order(figures: &[SourcedFigures]) -> &'static [Position] {
     List::holding(figures.iter().filter_map(|f| Position::of_core(f.0))).order()
 }
 
-/// The positions of the table shown above the Full Wind section, top to
-/// bottom: a running test's in its order, an opened 24 hour half's as
+/// The positions of the table the charts sit beside, above the Full Wind
+/// section, top to bottom: a running test's in its order, an opened 24 hour half's as
 /// saved, else This Take's ([`card_order`]).
 fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {
     match (test, saved) {

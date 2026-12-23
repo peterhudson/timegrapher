@@ -188,6 +188,40 @@ fn the_charts_sit_beside_the_table_with_their_lanes_and_averages() {
     }
 }
 
+/// A test's charts list their lanes in the order of the table beside
+/// them, the test's own, which the card's isn't: a saved six and a
+/// saved ten (#3694).
+#[test]
+fn a_tests_charts_list_its_positions_in_its_tables_order() {
+    let six = halves();
+    let mut ten = FullWind {
+        wind_h: None,
+        against: None,
+        ..six.clone()
+    };
+    for (i, code) in [(3, "7H30"), (5, "4H30"), (7, "1H30"), (9, "10H30")] {
+        let mut row = ten.positions[2].clone();
+        row.position = code.into();
+        ten.positions.insert(i, row);
+    }
+    let size = egui::vec2(2000.0, 1200.0);
+    for saved in [six, ten] {
+        let ran: Vec<&str> = saved
+            .positions
+            .iter()
+            .map(|k| k.position.as_str())
+            .collect();
+        let (texts, ..) = drawn(&saved, size, None, true);
+        let top = |code: &str| {
+            let lane = find(&texts, code).into_iter().map(|r| r.top());
+            lane.reduce(f32::min).unwrap_or_else(|| panic!("no {code}"))
+        };
+        let mut lanes = ran.clone();
+        lanes.sort_by(|a, b| top(a).total_cmp(&top(b)));
+        assert_eq!(lanes, ran);
+    }
+}
+
 /// Hovering a position's row in the table names it in the first chart's
 /// title row with its figures, and rings its dot in each chart.
 #[test]
