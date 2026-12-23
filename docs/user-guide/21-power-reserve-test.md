@@ -151,9 +151,9 @@ charts start from the first whole hour.
 A take that isn't a Power Reserve Test, in one position, with six hours
 or more from its first beat to its last, fills the pane the same way, as
 in the picture: one opened whole, or a Quick Listen still listening,
-whose run so far is read again once a minute and says "Still listening,
-no stop found yet" until listening stops. Its wind at the start
-isn't known, so its run is never called a power reserve: a grey chip
+whose run so far is read again once a minute while the pane is shown and
+says "Still listening, no stop found yet" until listening stops. Its wind
+at the start isn't known, so its run is never called a power reserve: a grey chip
 under the title reads "From a long take, not a Power Reserve Test", and
 the title reads "Ran at least …" when the watch was still running at the
 take's end. The Info panel says it in full: "Ran 59 h 46 min in … from

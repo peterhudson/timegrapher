@@ -798,9 +798,10 @@ impl TimegrapherApp {
     /// does, as the Positions Test pane fills while listening: its run so
     /// far, read in the background once a minute while the pane is shown,
     /// the last reading kept until the next comes and its settled hours
-    /// not measured again ([`power_reserve::from_long_take_so_far`]). A take that goes into a second position
-    /// leaves the pane as before a test. Where listening stops, it is
-    /// read once more ([`Self::long_reserve_shown`]).
+    /// not measured again ([`power_reserve::from_long_take_so_far`]). A take
+    /// that goes into a second position leaves the pane as before a test.
+    /// Where listening stops, it is read once more
+    /// ([`Self::long_reserve_shown`]).
     fn long_reserve_listening(&mut self, ctx: &egui::Context) {
         self.bench.results.bg.reserve = Some(None);
         if let Some(job) = &self.bench.results.bg.reserve_live {
