@@ -953,6 +953,23 @@ pub fn usb(files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
     clock::usb_lines(files)
 }
 
+/// [`usb`] for one read of a take by its entries: those kept in the same
+/// files share the lines read for the first of them. Made anew for each
+/// read, since the breaks the lines are cut at can change between two.
+#[derive(Default)]
+pub struct UsbOnce(std::cell::RefCell<Option<(Vec<PathBuf>, Option<UsbClock>)>>);
+
+impl UsbOnce {
+    pub fn read(&self, files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
+        if let Some((_, usb)) = self.0.borrow().as_ref().filter(|(f, _)| f == files) {
+            return Ok(*usb);
+        }
+        let read = usb(files)?;
+        *self.0.borrow_mut() = Some((files.to_vec(), read));
+        Ok(read)
+    }
+}
+
 /// The correction known for a take with session file `m` whose first
 /// recording is `first`, as [`open_entry`] and [`measure_entry`] take it,
 /// with where it came from in words: `card_ppm` when the reader gives it,

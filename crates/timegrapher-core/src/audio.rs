@@ -288,6 +288,40 @@ pub fn wav_reader<R: std::io::Read + std::io::Seek>(
 fn stale_data_length<R: std::io::Read + std::io::Seek>(
     f: &mut R,
 ) -> std::io::Result<Option<(u64, u32)>> {
+    let Some(WavLayout {
+        frame,
+        at,
+        len,
+        end,
+    }) = wav_layout(f)?
+    else {
+        return Ok(None);
+    };
+    let start = at + 8;
+    let on_disk = end - start;
+    if frame == 0 {
+        return Ok(None);
+    }
+    // An odd length is followed by a pad byte, not sound.
+    let padded = len + (len & 1);
+    if padded >= on_disk || chunk_follows(f, start + padded, end)? {
+        return Ok(None);
+    }
+    let whole = (on_disk.min(u64::from(u32::MAX)) / frame) * frame;
+    Ok((whole > len).then_some((at + 4, whole as u32)))
+}
+
+/// Where a WAV's sound lies, as its header gives it: the bytes of a frame,
+/// where the data chunk starts, the length it gives and the file's own.
+struct WavLayout {
+    frame: u64,
+    at: u64,
+    len: u64,
+    end: u64,
+}
+
+/// The [`WavLayout`] of `f`; `None` for anything this can't parse.
+fn wav_layout<R: std::io::Read + std::io::Seek>(f: &mut R) -> std::io::Result<Option<WavLayout>> {
     use std::io::SeekFrom;
     let end = f.seek(SeekFrom::End(0))?;
     f.seek(SeekFrom::Start(0))?;
@@ -310,18 +344,12 @@ fn stale_data_length<R: std::io::Read + std::io::Seek>(
             }
             frame = Some(u64::from(u16::from_le_bytes([fmt[12], fmt[13]])));
         } else if &head[..4] == b"data" {
-            let start = at + 8;
-            let on_disk = end - start;
-            let Some(frame) = frame.filter(|&b| b > 0) else {
-                return Ok(None);
-            };
-            // An odd length is followed by a pad byte, not sound.
-            let padded = len + (len & 1);
-            if padded >= on_disk || chunk_follows(f, start + padded, end)? {
-                return Ok(None);
-            }
-            let whole = (on_disk.min(u64::from(u32::MAX)) / frame) * frame;
-            return Ok((whole > len).then_some((at + 4, whole as u32)));
+            return Ok(frame.map(|frame| WavLayout {
+                frame,
+                at,
+                len,
+                end,
+            }));
         }
         at += 8 + len + (len & 1);
         f.seek(SeekFrom::Start(at))?;
@@ -484,6 +512,53 @@ pub fn stream_head(
     })
 }
 
+/// Whether the WAV at `path` holds 16 or 24 bits a sample with no bytes
+/// between them (24 bits can be kept in four bytes).
+fn packed(path: &Path, spec: &hound::WavSpec) -> Result<bool, AudioError> {
+    let frame = u64::from(spec.channels) * u64::from(spec.bits_per_sample / 8);
+    let mut file = std::io::BufReader::new(std::fs::File::open(path).map_err(AudioError::Io)?);
+    let layout = wav_layout(&mut file).map_err(AudioError::Io)?;
+    Ok(matches!(spec.bits_per_sample, 16 | 24) && layout.is_some_and(|l| l.frame == frame))
+}
+
+/// Decode `frames` frames of 16 or 24 bits a sample from `sound`
+/// ([`packed`]), passing each block of `block` to `f` until it returns
+/// false: several times as fast as sample by sample.
+fn stream_packed(
+    mut sound: impl std::io::Read,
+    spec: &hound::WavSpec,
+    frames: usize,
+    block: usize,
+    f: &mut impl FnMut(&[f32]) -> bool,
+) -> Result<(), AudioError> {
+    let ch = usize::from(spec.channels);
+    let size = usize::from(spec.bits_per_sample / 8);
+    let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
+    let value = |b: &[u8]| {
+        let v = match *b {
+            [lo, hi] => i32::from(i16::from_le_bytes([lo, hi])),
+            _ => i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8,
+        };
+        v as f32 * scale
+    };
+    let mut bytes = Vec::new();
+    let mut buf: Vec<f32> = Vec::new();
+    let mut left = frames;
+    while left > 0 {
+        let n = left.min(block);
+        bytes.resize(n * ch * size, 0);
+        (sound.read_exact(&mut bytes)).map_err(|e| AudioError::Wav(e.into()))?;
+        buf.clear();
+        let mixed = |c: &[u8]| c.chunks_exact(size).map(value).sum::<f32>() / ch as f32;
+        buf.extend(bytes.chunks_exact(size * ch).map(mixed));
+        if !f(&buf) {
+            break;
+        }
+        left -= n;
+    }
+    Ok(())
+}
+
 /// Decode the first `frames` frames of `path` in blocks of `block`,
 /// passing each to `f` until it returns false.
 fn stream_head_of(
@@ -536,6 +611,10 @@ fn stream_head_of(
                                 break;
                             }
                         }
+                    }
+                    hound::SampleFormat::Int if packed(path, &spec)? => {
+                        let frames = (reader.duration() as usize).min(frames);
+                        stream_packed(reader.into_inner(), &spec, frames, block, f)?;
                     }
                     hound::SampleFormat::Int => {
                         let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
@@ -682,6 +761,60 @@ mod tests {
             assert_eq!(info(&p).unwrap().sample_rate, rate);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 16 and 24 bits read a block at a time are the samples `hound` reads
+    /// one by one, in one channel and two, and with 24 bits kept in four
+    /// bytes, which are left to it.
+    #[test]
+    fn a_wav_read_a_block_at_a_time_is_what_it_is_read_sample_by_sample() {
+        let dir = std::env::temp_dir().join(format!("tg-wav-blocks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (bits, size, ch) in [(16, 2, 1), (16, 2, 2), (24, 3, 1), (24, 3, 2), (24, 4, 1)] {
+            let path = dir.join(format!("{bits}-{size}-{ch}.wav"));
+            // Both ends of the range, zero, and values between.
+            let top = (1i64 << (bits - 1)) - 1;
+            let values = (0..5002i64).map(|i| match i {
+                0 => top,
+                1 => -top - 1,
+                2 => -1,
+                _ => (i * 7919 * 263) % top * if i % 3 == 0 { -1 } else { 1 },
+            });
+            let sound: Vec<u8> = values
+                .flat_map(|v| (v as i32).to_le_bytes()[..size].to_vec())
+                .collect();
+            let (frame, rate) = (size * ch, 8000u32);
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36 + sound.len() as u32).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0");
+            wav.extend((ch as u16).to_le_bytes());
+            wav.extend(rate.to_le_bytes());
+            wav.extend((rate * frame as u32).to_le_bytes());
+            wav.extend((frame as u16).to_le_bytes());
+            wav.extend((bits as u16).to_le_bytes());
+            wav.extend(b"data");
+            wav.extend((sound.len() as u32).to_le_bytes());
+            wav.extend(&sound);
+            std::fs::write(&path, wav).unwrap();
+            let named = path.display();
+            assert_eq!(
+                packed(&path, &open_wav(&path).unwrap().spec()).unwrap(),
+                size < 4,
+                "{named}"
+            );
+            let scale = 1.0 / (1u64 << (bits - 1)) as f32;
+            let one_by_one: Vec<f32> = (open_wav(&path).unwrap())
+                .samples::<i32>()
+                .map(|s| s.unwrap() as f32 * scale)
+                .collect();
+            let frames: Vec<f32> = (one_by_one.chunks_exact(ch))
+                .map(|c| c.iter().sum::<f32>() / ch as f32)
+                .collect();
+            assert_eq!(frames.len(), 5002 / ch, "{named}");
+            assert!(head(&path, usize::MAX).unwrap() == frames, "{named}");
+            assert!(head(&path, 1500).unwrap() == frames[..1500], "{named}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

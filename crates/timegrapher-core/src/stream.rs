@@ -1494,9 +1494,7 @@ pub(crate) fn feed_spans(
                 pos += n;
                 continue;
             }
-            audio::stream(path, 1 << 16, |b| {
-                give(b, &mut pos);
-            })?;
+            audio::stream_while(path, 1 << 16, |b| give(b, &mut pos))?;
         }
         return Ok(());
     };
