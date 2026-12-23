@@ -574,6 +574,8 @@ pub struct LiveAnalyzer {
     /// Intrinsic jumps and caller-supplied stretch boundaries, oldest first:
     /// readings never fit across one.
     breaks: Vec<f64>,
+    /// Each stretch [`Self::skip`] moved the clock on by.
+    lost: Vec<(f64, f64)>,
     /// Stretches masked out of the readings by hand, start and end in
     /// seconds, sorted and apart: cut like breaks, and nothing read in
     /// them.
@@ -694,6 +696,7 @@ impl LiveAnalyzer {
             heard_longest: None,
             by_count: Vec::new(),
             breaks: Vec::new(),
+            lost: Vec::new(),
             masked: Vec::new(),
             clock_known: false,
             rate_clock: None,
@@ -1187,7 +1190,11 @@ impl LiveAnalyzer {
         if let Some(f) = &mut self.whine_finder {
             f.cut_here();
         }
+        let from = self.duration_s();
         self.total += n;
+        if n > 0 {
+            self.lost.push((from, self.duration_s()));
+        }
         self.buf.clear();
         if let Some(r) = &mut self.raw_held {
             r.clear();
@@ -1202,6 +1209,12 @@ impl LiveAnalyzer {
         self.next_amp_s = None;
         self.quiet_passes = 0;
         self.lost_passes = 0;
+    }
+
+    /// Each stretch of the clock with no sound in it, start and end in
+    /// seconds, oldest first ([`Self::skip`]).
+    pub fn lost(&self) -> &[(f64, f64)] {
+        &self.lost
     }
 
     /// Fix the beat rate, or `None` to guess it. Starts the beat log again

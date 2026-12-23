@@ -393,12 +393,10 @@ impl TimegrapherApp {
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
-        let ended = self
-            .bench
-            .test
-            .reserve
-            .as_mut()
-            .and_then(|t| t.update(live.beats(), beat_s, now));
+        let ended = self.bench.test.reserve.as_mut().and_then(|t| {
+            t.without(live.lost());
+            t.update(live.beats(), beat_s, now)
+        });
         if ended.is_some() {
             self.end_reserve();
             return;
@@ -730,6 +728,7 @@ impl TimegrapherApp {
             return;
         };
         if let Some(live) = self.bench.recording.live.as_ref() {
+            t.without(live.lost());
             t.update(live.beats(), beat_s, live.duration_s());
         }
         if t.running() {

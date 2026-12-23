@@ -3267,6 +3267,8 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     b.until(cleared + H, "the hold ended", step_kept);
 }
 
+#[path = "reserve_lost_tests.rs"]
+mod reserve_lost_tests;
 #[path = "reserve_rounds_tests.rs"]
 mod reserve_rounds_tests;
 

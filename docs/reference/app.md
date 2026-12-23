@@ -1814,7 +1814,9 @@ far. The run ends at the last beat heard before 10 minutes with none
 in a run of at least eight such beats each within one and a half beats of
 the last, so a lone click is not the watch); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
-stop on the way. A run still going at 80 h ends there. While it runs the
+stop on the way. Silence is counted over sound listened to: seconds the
+app lost (the computer asleep, an input stall) are none of it (core
+`power_reserve::Heard::lost`, #3729). A run still going at 80 h ends there. While it runs the
 pane shows one line, the run time from the first beat heard and how the
 beats stand, with the count of stops on the way, and under it the hours so
 far as at the end: about once a minute the hour in progress is measured
@@ -1895,7 +1897,9 @@ the next (Norm 193); what comes next is core's (`power_reserve::cycle::Cycle::ne
 Norm 175 Q4): a due turn starts only while the watch is heard (its last
 beat, up to the second the beats are final to, no more than one and a half
 beats old), after 30 s of silence the position is held, and the run ends
-by the rule above. The stand's torque is off from the end of each move.
+by the rule above. Sound the app lost is not measured: a visit runs later
+by what it lost after its Settle, and in a Cycle of one position an Each
+Position stretch that lost any isn't whole (Norm 262 on #3729). The stand's torque is off from the end of each move.
 While it runs the Current Position card shows where the stand last held
 the watch, its hover "The stand turns the watch for this Power Reserve
 Test: Stop Test to change the positions.". Until the first turn ends the

@@ -176,8 +176,7 @@ impl Cycle {
     /// takes it) make the next turn due at once.
     pub fn next(&self, heard: &Heard, now_s: f64, beat_s: f64) -> Next {
         let here = self.visits.last().expect("a cycle has a visit");
-        let silent_s = heard.last_s.map(|l| now_s - l);
-        if silent_s.is_some_and(|s| s >= PAUSE_S) {
+        if heard.silent_s(now_s).is_some_and(|s| s >= PAUSE_S) {
             return Next::Held;
         }
         let Some(to) = self.target() else {
@@ -189,19 +188,35 @@ impl Cycle {
         }
         // Left out, the visit measures nothing more: on at once (#3415).
         let done = !here.counts() || heard.pauses.last().is_some_and(|p| p.to_s >= here.from_s);
-        if !done && self.counted_s(now_s) < self.each_s {
+        // A second lost was not measured, so the turn comes that much
+        // later; the Settle counts it (Norm 262 on #3729).
+        let heard_s = || {
+            let spans = self.counted(now_s);
+            spans.iter().map(|&(a, b)| heard.listened_s(a, b)).sum()
+        };
+        if !done && self.each_s > heard_s() {
             return Next::Stay;
         }
-        if silent_s.is_none_or(|s| s > RUN_GAP_BEATS * beat_s) {
+        // By the clock: a watch not heard since sound was lost waits too.
+        if heard
+            .last_s
+            .is_none_or(|l| now_s - l > RUN_GAP_BEATS * beat_s)
+        {
             return Next::Unheard;
         }
         Next::Turn(self.positions[to])
     }
 
-    /// The seconds of the visit under way measured by `now_s`.
-    fn counted_s(&self, now_s: f64) -> f64 {
+    /// The stretches of the visit under way measured by `now_s`.
+    fn counted(&self, now_s: f64) -> Vec<(f64, f64)> {
         let here = self.visits.last().map_or(&[][..], std::slice::from_ref);
-        measured(here, now_s).iter().map(|(a, b)| b - a).sum()
+        measured(here, now_s)
+    }
+
+    /// Their seconds, any lost among them: a visit with no turn to come is
+    /// read in stretches of the clock ([`Self::read_due`]).
+    fn counted_s(&self, now_s: f64) -> f64 {
+        self.counted(now_s).iter().map(|(a, b)| b - a).sum()
     }
 
     /// Held by the E-STOP from audio second `at_s` (#3285): no turn, and

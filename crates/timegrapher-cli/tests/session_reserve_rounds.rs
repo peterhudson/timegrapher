@@ -42,6 +42,7 @@ fn an_old_cycled_runs_hours_are_read_again_never_shown() {
         first_s: Some(0.0),
         last_s: Some(99.0),
         pauses: Vec::new(),
+        lost: Vec::new(),
     };
     let mut old = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
     cycle.keep(&mut old);
