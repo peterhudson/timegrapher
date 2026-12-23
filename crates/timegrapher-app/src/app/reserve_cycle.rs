@@ -588,6 +588,22 @@ impl TimegrapherApp {
         }
     }
 
+    /// Write an ended cycled run's results over its run so far beside the
+    /// sound, until a save has them: a crash before then opens it as it
+    /// ended (Felix 80 on #3570).
+    pub(super) fn keep_cycle_results(&self) {
+        let t = self.bench.test.reserve.as_ref();
+        let ended = t.filter(|t| t.cycle.is_some() && !t.running());
+        let results = ended.and_then(|t| t.results.as_ref());
+        let (Some(r), Some(rec)) = (results, self.bench.session.recorder.as_ref()) else {
+            return;
+        };
+        let file = rec.dir().join(power_reserve::FILE);
+        if let Err(e) = library::write_atomic(&file, r.to_json().as_bytes()) {
+            applog::warn(&format!("couldn't write the ended run: {e}"));
+        }
+    }
+
     /// The run has ended: the stand lets go, a move under way stopping
     /// where it is, torque off; a visit left by that move ends where it
     /// began.

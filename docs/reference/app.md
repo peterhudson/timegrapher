@@ -1755,7 +1755,10 @@ in the take's session. While the run goes on, that record is written so
 far beside the take's sound (at each turn, and once a minute as the hours are read),
 so a take left by a crash or a power cut opens with each visit under its
 own position, its hours up to the last minute kept, and the run
-`recording_failed`, "at least" as long as heard (#3483). The Paper Strip's position band follows the
+`recording_failed`, "at least" as long as heard (#3483). Until the run
+ends, the file says the same to anything else that reads it, such as
+`timegrapher watches`: what a crash at that moment would leave. The
+Paper Strip's position band follows the
 visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
 step's own choice.
 

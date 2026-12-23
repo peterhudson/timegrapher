@@ -1312,6 +1312,76 @@ fn a_crash_during_a_cycle_leaves_each_visit_under_its_position() {
     }
 }
 
+/// A cycled run with no watch picked, ended and waiting for where to keep
+/// it: a crash then opens it as it ended, and so does one after a save
+/// that failed (Felix 80 on #3570).
+#[test]
+fn a_crash_after_a_cycled_run_ended_opens_it_as_it_ended() {
+    let mut b = bench("cycle-crash-ended", &[]);
+    b.timings(5.0, 20.0);
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.watches_view.watch_open = None;
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    b.app.start_reserve_asked(true);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 2 && a.heard_s() > v[1].measure_from_s + 5.0)
+    };
+    assert!(hear_until(&mut b, 120, T0, second), "DU, then in DD");
+    b.app.stop_listening();
+    assert_eq!(
+        b.app.bench.test.test_keep,
+        Some(super::super::TestKeep::PowerReserve)
+    );
+    let ended = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().expect("the run");
+        let r = t.results.as_ref().expect("its results");
+        (r.ending, r.position.clone(), r.run_s, r.cycle.clone())
+    };
+    let results = ended(&b.app);
+    assert_eq!((results.0, results.1.as_str()), (Ending::ByHand, "DU DD"));
+    let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let kept = kept.to_path_buf();
+    let app = opened_after_a_crash(&kept, &b.base.join("waiting"));
+    assert_eq!(ended(&app), results);
+    // A save that fails leaves them there too.
+    let no_folder = b.base.join("a file");
+    std::fs::write(&no_folder, "").unwrap();
+    b.app.save_into(&no_folder);
+    b.app.wait_for_save();
+    let said = b.app.message.as_ref().map(|m| m.0.clone());
+    assert!(said.unwrap().starts_with("Saving the recording failed"));
+    let app = opened_after_a_crash(&kept, &b.base.join("save failed"));
+    assert_eq!(ended(&app), results);
+}
+
+/// A crash long into a visit loses less than the last minute of the run:
+/// the hours read so far and the time from the wind are kept with it, as
+/// they are written each minute and not only at a turn (Vernon 412 on
+/// #3570).
+#[test]
+fn a_crash_long_into_a_visit_keeps_the_run_to_the_last_minute() {
+    let mut b = bench("cycle-crash-long", &[six_for(12.0)]);
+    b.timings(5.0, 150.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 100, 0, T0);
+    assert_eq!(b.app.reserve_visits().unwrap().len(), 1, "still in DU");
+    b.app.wait_for_so_far();
+    b.app.wait_for_save();
+    let running = b.app.bench.test.reserve.as_ref().unwrap();
+    let (hours, wind_s) = (running.so_far.clone(), running.wind_s);
+    assert!(!hours.is_empty() && wind_s > 0.0, "{hours:?} {wind_s}");
+    let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let app = opened_after_a_crash(kept, &b.base.join("crashed"));
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    let r = t.results.as_ref().expect("its results");
+    assert!((60.0..101.0).contains(&r.run_s), "{}", r.run_s);
+    assert_eq!(r.hours, hours);
+    assert_eq!(r.wind_s, wind_s);
+}
+
 /// A crash while the stand turns the watch: the visit it was leaving ends
 /// where the turn began, and no position is named after it (#3483).
 #[test]

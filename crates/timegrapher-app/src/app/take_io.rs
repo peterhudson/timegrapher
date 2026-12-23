@@ -894,7 +894,10 @@ impl TimegrapherApp {
         };
         let pending = match begun {
             Ok(p) => p,
-            Err(e) => return self.error(format!("Saving the recording failed: {e}")),
+            Err(e) => {
+                self.keep_cycle_results();
+                return self.error(format!("Saving the recording failed: {e}"));
+            }
         };
         // A saved take's calibre is among the recent ones.
         let c = self.bench.take.calibre.clone();
@@ -1103,6 +1106,7 @@ impl TimegrapherApp {
                 dest.display()
             ));
         }
+        self.keep_cycle_results();
         self.error(format!("Saving the recording failed: {e}"))
     }
 

@@ -640,6 +640,7 @@ impl TimegrapherApp {
                 .contains(&Some(power_reserve::Ending::Stopped));
             t.results = results;
         }
+        self.keep_cycle_results();
         if let Some(h) = h {
             grow_row(
                 &mut self.bench.panes_view.panes.tiles,
