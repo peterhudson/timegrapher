@@ -291,8 +291,8 @@ pub use lift::{file_lift_known, kept_at_lift, lift_setting, LiftSetting};
 #[path = "take_cycled.rs"]
 mod cycled;
 pub use cycled::{
-    cycled_run, measure_cycled, read_cycled, run_note, CycledLeft, CycledPosition, CycledRead,
-    RunRead, RUN_NOTE,
+    cycled_run, measure_cycled, read_cycled, run_note, run_note_over, CycledLeft, CycledPosition,
+    CycledRead, RunRead, RUN_NOTE,
 };
 #[path = "take_settle.rs"]
 mod settle;

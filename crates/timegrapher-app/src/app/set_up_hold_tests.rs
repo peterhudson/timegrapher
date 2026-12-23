@@ -915,6 +915,51 @@ fn a_held_stand_can_be_set_up_while_another_turns_back() {
     }
 }
 
+/// Vernon 416: Esc as a stand turns back beside another, its Set Up
+/// opened again, then All Clear while Set Up is open: Set Up has its
+/// port, so nothing opens or turns it until Set Up closes.
+#[test]
+fn all_clear_leaves_a_stand_set_up_again_alone() {
+    let log = Arc::new(Bus::default());
+    let cut = Arc::new(AtomicBool::new(false));
+    exclusive_opener(&log, vec![None, Some((Arc::clone(&cut), true))]);
+    let (mut app, _gone) = listening("set-up-again-all-clear");
+    connected(&mut app);
+    test_stand_turning(&mut app);
+    arrived(&mut app, "the first turn never arrived");
+    let ctx = egui::Context::default();
+    set_up_opened(&mut app, &ctx);
+    app.stands.setup = None;
+    app.set_up_hold_follow(&ctx);
+    wait("it never turned back", || port_log(&log).len() == 5);
+    // Beside another stand's hold, as when two are cleared together.
+    let turning = app.stands.hold.take().expect("turning back");
+    app.stands.backs.push(turning);
+    press_esc(&mut app);
+    cut.store(true, Ordering::SeqCst);
+    wait("the turn back went on", || {
+        port_log(&log).last().is_some_and(|l| l == "stopped")
+    });
+    app.set_up_held_stand(&ctx, 0);
+    wait("Set Up never opened", || {
+        app.set_up_hold_follow(&ctx);
+        app.stands.setup.is_some()
+    });
+    let lent = port_log(&log);
+    app.all_clear();
+    for _ in 0..50 {
+        app.set_up_hold_follow(&ctx);
+        app.follow_stand();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(port_log(&log), lent, "Set Up has the port");
+    assert!(app.held_here(), "held until Set Up closes");
+    close_set_up(&mut app, &ctx);
+    assert!(!app.held_here());
+    app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// #3420: no station goes while Set Up holds a stand, or while one turns
 /// back after it, kept by its station's place; nor does another Set Up
 /// open. And the held span opens for one turning back beside another.
@@ -1294,4 +1339,27 @@ fn a_test_measured_then_given_up_then_refused_stopped() {
         ))
     );
     OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// Vernon 416 on #3587: a stand turning back, alone or beside another's
+/// Set Up, keeps its closed Set Up's flag, and quitting waits for neither.
+#[test]
+fn quitting_waits_for_no_stand_turning_back() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut turning_back = |station| {
+        let changed = Arc::new(AtomicBool::new(true));
+        app.stands.set_ups.push(Arc::downgrade(&changed));
+        SetUpHold {
+            station,
+            opening: None,
+            changed: Some(changed),
+            back: Some(false),
+        }
+    };
+    let (alone, beside) = (turning_back(0), turning_back(1));
+    app.stands.hold = Some(alone);
+    app.stands.backs.push(beside);
+    let ending = app.stop_stands_to_quit();
+    let waits: Vec<usize> = ending.iter().map(|f| f.strong_count()).collect();
+    assert_eq!(waits, [0, 0]);
 }

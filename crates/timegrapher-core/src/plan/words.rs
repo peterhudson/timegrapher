@@ -14,6 +14,14 @@ use crate::take_length::length_text;
 pub const BEFORE_START: &str =
     "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
 
+/// Start Plan's hover, greyed, with no plan picked (#3170).
+pub const NEEDS_PLAN: &str = "Choose a plan first";
+
+/// Start Plan's hover, greyed, with no watch picked: each step's take is
+/// kept with a watch, and so is the run (Hugh 211 on #3530).
+pub const NEEDS_WATCH: &str =
+    "Pick the watch in Watches first: a plan keeps each step's take with it.";
+
 /// The help's line on steps after a Cycle until it stops.
 pub const AFTER_RUN_DOWN: &str =
     "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";

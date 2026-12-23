@@ -335,3 +335,49 @@ fn a_cycled_run_kept_as_its_analysis_still_reads_each_position() {
     assert_eq!(shapes(&doc), [true, false]);
     assert_eq!(doc["readings"][0]["shape"]["from_s"], 0.0);
 }
+
+/// A run in one position, as a plan's held step is (#3525): over its visit
+/// as any cycled run, of no state of wind, with no word of differences
+/// between positions (Vernon 415 on #3627, Norm 263's ruling there). Its
+/// rate is a plain take's over the same seconds.
+#[test]
+fn a_run_in_one_position_says_nothing_of_differences() {
+    let root = scratch("cycled-one");
+    take(&root.0);
+    let take = root.0.join("take");
+    let kept = take.join("power-reserve.json");
+    let mut run: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    // A run through two, with one of them left out, is read in one too.
+    for positions in [json!(["DU"]), json!(["DU", "CU"])] {
+        let cycle = &mut run["cycle"];
+        cycle["visits"] = json!([
+            { "position": "DU", "from_s": 0.0, "measure_from_s": 5.0, "to_s": 25.0 },
+            { "position": "CU", "from_s": 108.0, "measure_from_s": 113.0, "to_s": null },
+        ]);
+        let count = positions.as_array().unwrap().len();
+        cycle["visits"].as_array_mut().unwrap().truncate(count);
+        cycle["positions"] = positions;
+        std::fs::write(&kept, run.to_string()).unwrap();
+        let doc = json_of(&root.0, &[]);
+        let readings = doc["readings"].as_array().unwrap();
+        assert_eq!(readings.len(), 1, "{doc:#}");
+        assert!(readings[0]["wind_h"].is_null(), "{doc:#}");
+        assert_eq!(readings[0]["run"]["text"], RUN);
+        assert!(doc["report"]["ie"].is_null(), "{doc:#}");
+        assert!(doc["report"].get("run_note").is_none(), "{doc:#}");
+    }
+    let text = session(&root.0, &[]);
+    assert!(text.contains(RUN), "{text}");
+    assert!(!text.contains("different stages"), "{text}");
+    let rate = |doc: Value| {
+        let m = &doc["readings"][0]["measurement"];
+        m["rate_s_per_day"].as_f64().unwrap()
+    };
+    let held = rate(json_of(&root.0, &[]));
+    std::fs::remove_file(&kept).unwrap();
+    let toml = "[[recording]]\nfile = \".\"\nposition = \"DU\"\nwind_h = 0.0\n\
+        settle_s = 0.0\nstart_s = 5.0\nend_s = 25.0\n";
+    std::fs::write(take.join("session.toml"), toml).unwrap();
+    let plain = rate(json_of(&root.0, &[]));
+    assert!((held - plain).abs() < 0.05, "{held} for {plain} s/d");
+}

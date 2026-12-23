@@ -204,6 +204,9 @@ pub struct Session {
     recording_fault: Option<RecordingFault>,
     /// Loaded history is immutable while replaying; position choices filter it.
     imported_context: bool,
+    /// Listening with nobody knowing which position the watch is in
+    /// (#3449): no stretch is in one.
+    unplaced: bool,
     /// Each guided test's stretch of the session, start and end seconds:
     /// a changed Settle never redraws the settling in one (#1956).
     tests: Vec<(f64, f64)>,
@@ -223,6 +226,7 @@ impl Session {
         }
         self.state = State::Idle;
         self.imported_context = false;
+        self.unplaced = false;
         self.settle_pending = false;
         self.settle_to = None;
         self.events.clear();
@@ -423,6 +427,26 @@ impl Session {
             self.start_settle(at);
         }
         Ok(())
+    }
+
+    /// The moves from `at_s` on (`audio_s` in the saved sound) never came
+    /// about, the watch still in `was`: they go, with their settling, from
+    /// the take and from its recording's file (#3515).
+    pub fn take_back_moves(
+        &mut self,
+        (at_s, audio_s): (f64, f64),
+        was: Position,
+    ) -> io::Result<()> {
+        let gone = |e: &Event| matches!(e, Event::Position { at_s: t, .. } if *t >= at_s);
+        for events in std::iter::once(&mut self.events).chain(self.recorded.as_mut()) {
+            events.retain(|e| !gone(e));
+        }
+        self.unsettle(at_s, f64::INFINITY);
+        let code = if self.unplaced { "" } else { was.code() };
+        match self.recorder.as_mut() {
+            Some(r) => r.never_moved(audio_s, code),
+            None => Ok(()),
+        }
     }
 
     /// The settling under way goes on past `t`, however short the Settle:
@@ -1010,11 +1034,24 @@ impl Session {
         !self.has_replay_context() || !self.settling_at(at_s)
     }
 
+    /// Whether nobody knows which position the watch has been in so far.
+    pub fn set_unplaced(&mut self, unplaced: bool) {
+        self.unplaced = unplaced;
+    }
+
+    /// Whether nobody knows it ([`Self::set_unplaced`]).
+    pub fn unplaced(&self) -> bool {
+        self.unplaced
+    }
+
     /// Each stretch in one position: start, end and position, with `now`
     /// the position the watch is in. One stretch over everything while it
-    /// stayed put; none of the time an opened take doesn't read
-    /// ([`Session::unread`]).
+    /// stayed put; none while nobody knows where it is, nor of the time an
+    /// opened take doesn't read ([`Session::unread`]).
     pub fn position_spans(&self, now: Position) -> Vec<(f64, f64, Position)> {
+        if self.unplaced {
+            return Vec::new();
+        }
         let stretches = self.stretches();
         if stretches.is_empty() {
             return vec![(f64::NEG_INFINITY, f64::INFINITY, now)];
@@ -1436,13 +1473,27 @@ impl Session {
                 .map_or(at, |s| s.1);
             self.audio_of(to).expect("recorder present")
         };
-        timegrapher_core::recorder::saved_ranges(
+        let mut ranges = timegrapher_core::recorder::saved_ranges(
             r.first_position().to_string(),
             moves,
             self.settle_len(),
             r.duration_s(),
             settled,
-        )
+        );
+        // A take that began with its position not known (#3449): its first
+        // stretch is read from the settling after the stand's first turn,
+        // which no move marks.
+        let unknown = r.first_position().is_empty();
+        if let Some(first) = ranges.first_mut().filter(|_| unknown) {
+            let end = first.1.unwrap_or(r.duration_s());
+            let mut own = (settles.iter())
+                .filter_map(|s| Some((self.audio_of(s.0)?, self.audio_of(s.1)?)))
+                .filter(|s| s.0 < end);
+            if let Some((_, to)) = own.next_back() {
+                first.0 = Some(to.min(end));
+            }
+        }
+        ranges
     }
 }
 
