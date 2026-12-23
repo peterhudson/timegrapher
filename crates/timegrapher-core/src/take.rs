@@ -357,6 +357,9 @@ pub enum NoReading {
     /// Its `measured_s` after settling are under the least a position is
     /// read from ([`session::POSITION_MIN_S`]).
     Short { measured_s: f64 },
+    /// Every visit of a cycled run to its position was left out, the last
+    /// of them for this ([`crate::power_reserve::LeftOut`]).
+    Slipped(crate::power_reserve::LeftOut),
 }
 
 impl std::fmt::Display for NoReading {
@@ -379,6 +382,7 @@ impl std::fmt::Display for NoReading {
                 crate::figure_text::duration_text(*measured_s),
                 crate::figure_text::duration_text(session::POSITION_MIN_S)
             ),
+            NoReading::Slipped(why) => write!(f, "{}", why.text()),
         }
     }
 }

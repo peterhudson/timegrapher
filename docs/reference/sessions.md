@@ -238,7 +238,9 @@ differently unseen.
 `plan_run = { run = "0123456789abcdef", step = 2 }` (#3062) says the take
 is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
-when it began and ended, and any stop. The app writes it as a plan's step
+when it began and ended, any stop, and in `left_out` the position of each
+Cycle visit left out and why (`moved` or `not_read`, #3415; absent when
+none, and an older build can't read a file with it). The app writes it as a plan's step
 begins its take, and keeps it when the take is saved again. Absent, no
 plan made the take. A run id is 16 hex digits; any other is never read as
 a path. Older builds refuse a session file with the key.
@@ -420,9 +422,11 @@ turn, as the app's This Take table does, and gives one reading for each.
   different stages of the run, so the differences between them can include
   some of the watch running down (`run_note` in the JSON's `report`).
 - A position whose every visit ended in its Settle, or with under 10 s
-  measured, is left out, and said.
+  measured, is left out, and said. A visit the stand slipped in is in no
+  reading; a position with no other visits is left out as "the stand moved
+  during it".
 - The beat shape is measured inside one of the position's own visits: the
-  first with a minute clear of masks, else the longest. A take kept as its
+  longest stretch clear of masks, up to a minute. A take kept as its
   analysis alone gives its one kept shape to the position whose visit it
   was measured in, if any.
 - There is no search for repeating changes (`cycles` is empty): the gaps

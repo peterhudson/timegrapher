@@ -56,8 +56,9 @@ pub struct CycledPosition {
     pub shape_kept: Option<ShapeSummary>,
 }
 
-/// A position of a cycled run with too little measured to read, and its
-/// last visit's stretch.
+/// A position of a cycled run with too little measured to read, or whose
+/// every visit was left out ([`Visit::left_out`]), and the stretch of the
+/// last visit that says so.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CycledLeft {
     pub position: Position,
@@ -120,7 +121,9 @@ pub fn measure_cycled(
 /// at a time: each over all its visits' measured stretches together
 /// ([`cycle::measured_in`]), by the call the app's This Take table reads
 /// it with ([`session::position_rows`]), and with the doubts and the clock
-/// every entry's reading names ([`measure_opened`]).
+/// every entry's reading names ([`measure_opened`]). A rate that differs
+/// between a take's entries ([`rate_heard_instead`]) is not looked for: a
+/// cycled run has one entry.
 pub fn read_cycled(
     mut opened: OpenedEntry,
     e: &RecordingEntry,
@@ -194,14 +197,18 @@ pub fn read_cycled(
 }
 
 /// Why the `position` of the visits `own` has no reading, `measured_s`
-/// being all that was measured in it.
+/// being all that was measured in it: by the visits that count, and only
+/// where none does, why they were left out.
 fn left(position: Position, measured_s: f64, own: &[&Visit], end_s: f64) -> Option<CycledLeft> {
-    let last = own.last()?;
+    let counts = own.iter().rfind(|v| v.counts());
+    let last = counts.or(own.last())?;
     Some(CycledLeft {
         position,
         start_s: last.from_s,
         end_s: last.to_s.unwrap_or(end_s).min(end_s),
-        why: if measured_s > 0.0 {
+        why: if let Some(why) = last.left_out {
+            NoReading::Slipped(why)
+        } else if measured_s > 0.0 {
             NoReading::Short { measured_s }
         } else {
             NoReading::Nothing
@@ -243,16 +250,12 @@ fn run_read(run: &Results, own: &[&Visit], from_wind_h: Option<f64>, o: &OpenedE
     }
 }
 
-/// Where a shape is measured in one of `spans`: the first with a clear
-/// stretch long enough, else the longest there is.
+/// Where a shape is measured in one of `spans`: the longest clear stretch
+/// ([`analysis_take::shape_stretch`]), of equals the first.
 fn shape_in(spans: &[(f64, f64)], masked: &[(f64, f64)]) -> Option<(f64, f64)> {
-    let at: Vec<(f64, f64)> = (spans.iter())
+    (spans.iter().rev())
         .filter_map(|&(a, b)| analysis_take::shape_stretch(masked, a, b))
-        .collect();
-    (at.iter().copied())
-        .find(|s| s.1 >= analysis_take::SHAPE_S)
-        // Of visits equally long, the first.
-        .or_else(|| at.into_iter().rev().max_by(|x, y| x.1.total_cmp(&y.1)))
+        .max_by(|x, y| x.1.total_cmp(&y.1))
 }
 
 /// The take's one kept shape `s`, where all it was measured on lies in one of

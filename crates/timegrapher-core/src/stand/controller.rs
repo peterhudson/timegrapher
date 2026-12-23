@@ -14,11 +14,12 @@
 //! move crosses it. Set Up does that once a servo's limits are known.
 //!
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
 use super::geometry::{self, Axis, Move, PlanError, Reading};
+use super::live::Feed;
 use super::port::{self, ControllerInfo, PortError, Stream};
 
 /// How often a moving servo is asked whether it has arrived.
@@ -210,6 +211,18 @@ pub(crate) struct Controller {
     /// didn't finish: written back, not read afresh, on the next try, as
     /// the one read then may be the recentre's (Norm 174 on #3052).
     kept: Vec<(u8, u16)>,
+    /// Shown both servos at each check of a move ([`Controller::follow`]).
+    feed: Option<Feed>,
+}
+
+/// Held while a stand no one holds open is read for the Stand pane
+/// ([`super::bench::details`]): a port opens for one at a time, so
+/// [`Controller::open`] waits for the read, a few milliseconds, where it
+/// would otherwise be refused.
+static READING_ALONE: Mutex<()> = Mutex::new(());
+
+pub(super) fn reading_alone() -> MutexGuard<'static, ()> {
+    READING_ALONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Controller {
@@ -220,7 +233,18 @@ impl Controller {
             stop: None,
             left: Vec::new(),
             kept: Vec::new(),
+            feed: None,
         }
+    }
+
+    /// From now on, show `feed` both servos at each check of a move.
+    pub(crate) fn follow(&mut self, feed: Feed) {
+        self.feed = Some(feed);
+    }
+
+    /// Whether a feed is shown each move ([`Controller::follow`]).
+    pub(crate) fn followed(&self) -> bool {
+        self.feed.is_some()
     }
 
     /// Wait `d`.
@@ -247,8 +271,15 @@ impl Controller {
             .is_some_and(|s| s.load(Ordering::Relaxed))
     }
 
-    /// Open the controller `info` lists.
+    /// Open the controller `info` lists, once no stand is being read alone
+    /// ([`reading_alone`]).
     pub(crate) fn open(info: &ControllerInfo) -> std::result::Result<Self, PortError> {
+        let _wait = reading_alone();
+        Controller::open_now(info)
+    }
+
+    /// [`Controller::open`] for the one that reads alone.
+    pub(super) fn open_now(info: &ControllerInfo) -> std::result::Result<Self, PortError> {
         port::open(info).map(Controller::new)
     }
 
@@ -289,7 +320,7 @@ impl Controller {
     /// checked as [`Controller::read`] checks it. Moves nothing.
     pub(crate) fn report(&mut self, id: u8) -> Result<(u16, feetech::Report)> {
         let report = self.again(|b| b.report(id))?.value;
-        Ok((one_turn(id, report.position)?, report))
+        Ok((one_turn(id, report.present.position)?, report))
     }
 
     /// Whether the servo on `id` has its torque on, and the fault bits it
@@ -435,9 +466,12 @@ impl Controller {
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
-            let moving = self.again(|b| b.is_moving(id))?.value;
-            let now = self.read(id)?;
-            if !moving && last == Some(now) {
+            let read = self.again(|b| b.present(id))?;
+            let now = one_turn(id, read.value.position)?;
+            if let Some(f) = &mut self.feed {
+                f.read(id, now, &read, Some(true));
+            }
+            if !read.value.moving && last == Some(now) {
                 return Ok(now);
             }
             last = Some(now);
@@ -447,7 +481,32 @@ impl Controller {
             if started.elapsed() > MOVE_TIMEOUT {
                 return Err(ControlError::NotArrived { id });
             }
-            std::thread::sleep(ARRIVAL_POLL);
+            // The resting servo's read takes its time out of the wait, so
+            // the next check comes no later for it.
+            let checked = Instant::now();
+            self.read_resting(id);
+            std::thread::sleep(ARRIVAL_POLL.saturating_sub(checked.elapsed()));
+        }
+    }
+
+    /// Show the feed, where there is one, the servo resting while the one
+    /// on `moving` moves. Only shown, so nothing here fails or slows the
+    /// move: a lost reply isn't asked for again, and is waited for no
+    /// longer than a check ([`ARRIVAL_POLL`]).
+    fn read_resting(&mut self, moving: u8) {
+        let Some(feed) = &mut self.feed else {
+            return;
+        };
+        let Some(id) = feed.resting(moving) else {
+            return;
+        };
+        let Ok(read) = self.bus.present_within(id, ARRIVAL_POLL) else {
+            return;
+        };
+        if let Ok(raw) = one_turn(id, read.value.position) {
+            // One this controller drove was left limp ([`Self::run`]).
+            let torque = self.touched.contains(&id).then_some(false);
+            feed.read(id, raw, &read, torque);
         }
     }
 
