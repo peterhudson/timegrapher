@@ -1319,6 +1319,10 @@ test's own Not Used words where the test put them, and the gaps
 `session.toml` leaves between its entries read as settling only where the
 test settled. A take without the file opens as before.
 
+A take opened is read to where `session.toml` ends its last position, as
+`timegrapher session` reads it: the sound after that is in no position, so
+the track names none there and no reading takes it in (#2975).
+
 **Dynamic Poise.** The Dynamic Poise pane (#1474), a hidden tab beside
 the Positions Test to begin with, runs the same guided test through the
 eight upright stops, 45° apart, from 9H at the top: 9H, 7H30, 6H, 4H30,
