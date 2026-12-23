@@ -1755,7 +1755,7 @@ fn a_chosen_set_is_evaluated_over_its_own_positions() {
         at(CH, 24.0, 5.0),
         at(CB, 24.0, 7.0),
         at(H1h30, 0.0, 2.0),
-        at(H1h30, 24.0, -18.0),
+        at(H1h30, 24.0, -30.0),
     ];
     let rep = evaluate_test(&both, &more);
     assert_eq!(
@@ -1763,7 +1763,7 @@ fn a_chosen_set_is_evaluated_over_its_own_positions() {
         (Some(5.0), Some(5.0), Some(4.0))
     );
     let changes = rep.isochronism.iter().map(|i| i.rate_change);
-    assert_eq!(changes.collect::<Vec<_>>(), [3.0, 5.0, -20.0]);
+    assert_eq!(changes.collect::<Vec<_>>(), [3.0, 5.0, -32.0]);
 }
 
 /// What a chosen set's report says it is over: each state's chart by the
