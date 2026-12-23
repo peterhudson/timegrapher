@@ -1172,6 +1172,56 @@ fn positions_hover(
     (lines.join("\n"), means[0])
 }
 
+/// A Positions Test whose take is read at another lift angle or beat rate
+/// now shows its results read again, never those it kept: blank while
+/// they are read, or where they can't be, its hover saying which (#3691).
+#[test]
+fn a_positions_test_read_again_never_shows_what_it_kept() {
+    use crate::guided::{FullWind, KeptRow, RESULTS_FILE, RESULTS_FORMAT};
+    let (dir, take) = poise_take("positions-again");
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE));
+    let row = |position: &str, amplitude| KeptRow {
+        position: position.into(),
+        rate_s_per_day: Some(4.0),
+        amplitude_deg: Some(amplitude),
+        ..Default::default()
+    };
+    let results = |amplitude| {
+        serde_json::from_value::<FullWind>(serde_json::json!({
+            "format": RESULTS_FORMAT, "began_utc": "", "began_unix": 0.0, "watch": "",
+            "calibre": "", "positions": [row("DU", amplitude), row("DD", amplitude)],
+        }))
+        .unwrap()
+    };
+    std::fs::write(dir.join(RESULTS_FILE), results(239.0).to_json()).unwrap();
+    let again = crate::watches::test_summary(&results(275.0));
+    let shown = |state| {
+        let (cells, _, hover) = poise_row(&take, &dir, state);
+        let figures = hover.split_once("Rate").map_or("", |(_, f)| f);
+        let figures = figures.split("\n\n").next().unwrap_or_default().to_string();
+        (cells[1].clone(), cells[4].clone(), figures)
+    };
+    let mean = " and Amplitude: Mean of the 2 positions measured.";
+    let row = |amplitude: &str, hover: &str| {
+        (
+            "Positions Test".to_string(),
+            amplitude.to_string(),
+            hover.to_string(),
+        )
+    };
+    let kept = shown(None);
+    let read = shown(Some(PoiseRow::Positions(again)));
+    let reading = shown(Some(PoiseRow::Reading));
+    let failed = shown(Some(PoiseRow::Read(Err("no sound".into()))));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(kept, row("239", mean));
+    assert_eq!(read, row("275", mean));
+    let why = ", Amplitude and Beat Error: being read from the take's sound.";
+    assert_eq!(reading, row("", why));
+    let why = ", Amplitude and Beat Error: the take couldn't be read: no sound";
+    assert_eq!(failed, row("", why));
+}
+
 /// A Positions Test's hover counts the positions its mean is over, as its
 /// table does: one measured but with no reading is in no mean (#2922).
 #[test]

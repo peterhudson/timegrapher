@@ -630,6 +630,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   window never stands for the test: a Positions Test's row shows its Mean row, the
   figures its table shows ("Mean of the six positions" in the row's hover, or
   "the mean of 5 of the 6 positions measured" where one gave no reading),
+  worked out again from the take, blank meanwhile, where the take is read
+  at another lift angle or beat rate now than the test's results were, as
+  after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says; "and by position" too for one a stand turned through positions). A Dynamic Poise Test's row shows its pane's Average row:
@@ -1430,7 +1433,10 @@ Full-Wind Test", and the session file marks its stretches with
 test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind and the
 Full Wind Against N Hours table again, built from the saved figures
-alone, and Watches lists it as a Positions Test (#1347). Compare With
+alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
+with another lift angle or beat rate, its own figures are worked out again
+from the take first, the pane saying "Reading the take…" (#3696); the
+full-wind test's stay as they were. Compare With
 never offers such a file, and Load Full Wind… refuses one.
 
 `positions-test.json` (format `timegrapher.positions-test/1`; later
