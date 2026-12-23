@@ -492,6 +492,7 @@ impl Controller {
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
+            let asked = Instant::now();
             let read = self.again(|b| b.present(id))?;
             let now = one_turn(id, read.value.position)?;
             if let Some(f) = &mut self.feed {
@@ -504,12 +505,13 @@ impl Controller {
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
             }
-            // The reading before the clock: after a pause of the computer's,
-            // a servo found further on hasn't stalled.
+            // Judged by the time it was asked, never older than the reading:
+            // the computer may pause after the servo answers (Norm 262 on
+            // #3627).
             let left = geometry::deg_of(f64::from(now.abs_diff(goal)));
             match got_on {
                 Some((was, since)) if was - left < PROGRESS_DEG => {
-                    if since.elapsed() >= STALL_AFTER {
+                    if asked.saturating_duration_since(since) >= STALL_AFTER {
                         if left <= ARRIVE_DEG {
                             return Ok(now);
                         }

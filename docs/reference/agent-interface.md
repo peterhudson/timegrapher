@@ -808,8 +808,8 @@ and moves nothing, and the message says what to do from where the servo
 reads (from the gap: jog back the other way, toward the limit it names).
 A move that starts but doesn't arrive is not a refusal: a servo that
 stops more than 1° from where it was sent (2° once limp, both servos
-checked again after the last move) or gets less than 1° nearer to it in a
-second (#3142), rests outside its limits, or is
+checked again after the last move) or, further off than that, gets less
+than 1° nearer to it in a second (#3142), rests outside its limits, or is
 stopped part way, exits 1 with both servos' torque off where they stand,
 so a `move` can end part way, the tilt at 0 and the rotation short
 (#3187).

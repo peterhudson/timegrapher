@@ -1004,6 +1004,65 @@ fn a_slow_or_late_move_arrives() {
     }
 }
 
+/// [`OnItsWay`], the computer pausing 1.2 s between the servo's answer to
+/// the check numbered `pause_at` of its move and taking that answer in.
+struct PausedAfter {
+    inner: OnItsWay,
+    pause_at: usize,
+    checks: usize,
+    pause: bool,
+}
+
+impl ByteStream for PausedAfter {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write_all(bytes)?;
+        if self.inner.sent.is_some() && bytes[4..6] == [0x02, register::PRESENT_POSITION] {
+            self.checks += 1;
+            self.pause = self.checks == self.pause_at;
+        }
+        Ok(())
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if std::mem::take(&mut self.pause) {
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}
+
+/// A pause of the computer's after the servo answered: its count is from
+/// before the pause, so it isn't judged by a clock from after it, and the
+/// turn arrives. Pauses at checks in a row, as one of any two is under 1°
+/// on from where the clock last started (Norm 262 on #3627).
+#[test]
+fn a_pause_after_the_servo_answers_isnt_a_stall() {
+    std::thread::scope(|s| {
+        for pause_at in 1..=6 {
+            s.spawn(move || {
+                let mut c = Controller::new(Box::new(PausedAfter {
+                    inner: OnItsWay {
+                        inner: sim(1000),
+                        id: ROTATION,
+                        way: Box::new(|s| (on((30.0 * s).min(60.0)), s < 2.0)),
+                        sent: None,
+                    },
+                    pause_at,
+                    checks: 0,
+                    pause: false,
+                }));
+                let end = c.run_arriving(ROTATION, &to(on(60.0)), Pace::Turn);
+                assert_eq!(end.ok(), Some(on(60.0)), "paused at check {pause_at}");
+            });
+        }
+    });
+}
+
 /// The Stand pane reads a stand no one holds open on its own (#3510): a
 /// turn, or Set Up, that opens the controller meanwhile waits for the
 /// read's port to close, where a real one would be refused as in use.
