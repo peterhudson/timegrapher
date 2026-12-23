@@ -904,7 +904,7 @@ fn should_be_is_where_a_cycled_run_turns_to() {
 /// shown as a failure (Vernon 395's probe on #3364).
 #[test]
 fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
-    struct Slow;
+    struct Slow(mpsc::Receiver<()>);
     impl stand_turn::Drive for Slow {
         fn turn(&mut self, _: timegrapher_core::stop::Stop) -> Result<(), String> {
             Ok(())
@@ -923,8 +923,8 @@ fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
         }
         fn confirm(&mut self) {}
         fn details(&mut self) -> Result<Details, String> {
-            // A serial read takes time.
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            // A serial read takes time: this one until the test says so.
+            let _ = self.0.recv();
             Ok(timegrapher_core::stand::bench::sim_details())
         }
     }
@@ -933,18 +933,28 @@ fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.station_mut().stand = Some(sim_stand(1));
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (say, go) = mpsc::channel();
     app.bench.test.stand = Some(stand_turn::TestStand::with(
         stop,
         Default::default(),
-        || Ok(Box::new(Slow)),
+        move || Ok(Box::new(Slow(go))),
     ));
     app.stands.details_open = true;
     let before = reads();
     frame(&mut app, &ctx, Vec::new());
+    say.send(()).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(100));
     app.bench.test.stand = None;
     let mut texts = Vec::new();
     for _ in 0..50 {
+        texts = frame(&mut app, &ctx, Vec::new()).0;
+        if has(&texts, "Voltage") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // A second read alone would start in one of these.
+    for _ in 0..5 {
         texts = frame(&mut app, &ctx, Vec::new()).0;
     }
     assert!(has(&texts, "Voltage"), "{texts:?}");
