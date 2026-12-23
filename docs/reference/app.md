@@ -3706,7 +3706,11 @@ fit at the card's size); "Waiting for Start" while a test is set up;
 listened to and no recording is open, as after New Session while
 stopped; and "No Beats Heard", a fact rather than a wait, for a stopped
 take or an opened recording with no beat in the stretch read (not "No
-Regular Beat", which is about beats that are there); and "Masked" where
+Regular Beat", which is about beats that are there); "28800 bph Heard"
+in place of either on a stopped take or an opened recording that hears no
+watch at the rate set and names another in the status bar: its first 60 s are listened to for it as `session` does,
+which takes some seconds, "Analysing" meanwhile, and not where it keeps no
+sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
 included, on a stopped take, an opened recording or with the strip moved
 back, as the Tick Tock Profile says it; while listening at the newest
