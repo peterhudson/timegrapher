@@ -1133,11 +1133,17 @@ fn delete_calibre_hands_on_what_it_gave() {
             frame(c, vec![button(false)], words).0
         };
         // It asks first, and Cancel keeps the calibre (#3462).
+        let asks = |c: &mut Calibres| {
+            frame(c, Vec::new(), "Cancel");
+            frame(c, Vec::new(), "Cancel").1.is_some()
+        };
         for words in ["Delete Calibre…", "Cancel", "Delete Calibre…"] {
             assert_eq!(press(&mut c, words), Change::default(), "{words}");
             assert_eq!(c.user.custom.len(), 1, "{words}");
+            assert_eq!(asks(&mut c), words != "Cancel", "{words}");
         }
         let change = press(&mut c, "Delete Calibre");
+        assert!(!asks(&mut c), "answered: the question goes");
         assert!(change.deleted && c.user.custom.is_empty());
         let was = change.was.map(|w| (w.name, w.lift_angle_deg));
         assert_eq!(was, saved.then_some((name, Some(60.0))));
