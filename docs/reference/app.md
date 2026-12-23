@@ -2756,9 +2756,9 @@ been published yet"). The request carries no account or identifier.
 the end of the pane icons opens it over the app (#3240). It fills the
 window as Set Up does, less the same room at its edges (`theme::inset`:
 32 points from 1400 wide, 14 from 900, 10 below). Its header has
-**Settings** at the left (left out below 900 wide), the three pages as one
-segmented control in the middle, **General**, **Stations** and
-**Calibres**, each with its icon, and the page's "?" and **Done** at the
+**Settings** at the left (left out below 900 wide), the four pages as one
+segmented control in the middle, **General**, **Stations**,
+**Calibres** and **Test Plans**, each with its icon, and the page's "?" and **Done** at the
 right. Settings opens at the page left last; a page kept as Microphone or
 Quartz Correction opens Stations, one kept as Watches Folder opens
 General. Each page is in groups: a group's title (19 points) above a
@@ -2858,12 +2858,9 @@ station ("Station 1's stand"), and only a stand no station has is
 named "Stand A", "Stand B" in the order of their controllers and
 servos; Set Up and its messages name the stand by its station too
 ("Station 1's stand is outside its limits."), and nothing renames a
-stand; then **Wiggle**, which turns the station's stand a few degrees and
-back so you see which it is, only for a stand connected, one stand at
-a time, never while that station listens or a look runs; and **Set
+stand; then **Set
 Up…**, which opens the Set Up sheet for the station's stand (Set Up a
-stand, below), refused as Wiggle is and while another stand is being
-set up, its hover saying why. Set Up… on a station that listens holds its stand as the E-STOP does
+stand, below), greyed while it can't open, its hover saying why. Set Up… on a station that listens holds its stand as the E-STOP does
 while the take goes on (#3348): the threads with its port open lend it
 first; nothing heard from the click to the end of the settle after the
 resume counts; as Set Up closes, the stand is opened afresh, turns back
@@ -2877,9 +2874,8 @@ status bar says why (#3625). A Set Up closed
 having sent no servo a move and kept nothing turns nothing back: what
 listens goes on, and the status bar says so where the stand isn't set up
 or isn't connected. The caption
-says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
-the controller and bus IDs, or "Couldn't wiggle:" and why in a few
-words, the whole of it in Wiggle's hover and the log. A station keeps
+says "Not set up yet.", "Set up.", or "Not connected:" and
+the controller and bus IDs. A station keeps
 its stand by its controller's USB serial number, or its port where the
 board reports none, and its two servos' bus IDs, so a board with a
 serial number keeps its station
@@ -2921,42 +2917,9 @@ forgets its name and microphone choice, closes its tab (asking first, as
 above, where the tab is listening or holds sound not saved) and touches
 nothing saved. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
-has, none when every one is taken or none are listed yet. Beside it,
-**Look for Stands** is the one place a look for stands starts: it opens
-each controller plugged in and asks which servos answer, off the
-screen's thread, and moves nothing. No port is opened until it is
-pressed; before that the page only lists the ports, to say whether the
-stands the stations keep are connected. Under it the look says "No
-stand found." when it found none, then why for each controller that
-gave no stand, such as only one servo answering. Until a stand is found
-or a station keeps one, no Stand row shows. Once a look has found a
-stand, **Find Each Stand's Microphone** sits beside Look for Stands
-(#3030, S6b): each stand the look found turns its rotation servo (before
-Set Up, the servo Wiggle turns) a few degrees and back four times, one stand after another, while every
-station that has a microphone and isn't listening listens on it; the
-station whose microphone hears the moves loudest by a clear margin
-(core `stand::find`, its margin set from each microphone's own quiet)
-gets that stand, and no other station keeps it. Each microphone is
-heard for 4 s before the first move and 2 s after the last, never more
-(core `stand::find_run::QUIET_BEFORE_S`, `QUIET_AFTER_S`), so the margin
-comes from the same quiet each time; a microphone whose sound starts
-late or ends early is a fault, never a shorter quiet. A station
-listening is left out: its microphone isn't opened and its stand isn't
-moved ("Stand A wasn't moved: Station 1 is listening."). Under the buttons it says
-"Listening for Stand A…" while it runs, then a line for each stand:
-"Stand A: paired with Station 2.", "Couldn't tell which microphone
-hears Stand B. Use Wiggle." (also when two stands are heard loudest on
-one microphone: neither is paired), "Couldn't wiggle Stand B: …" or
-"Couldn't listen for Stand B on Station 2's microphone."; the figures go
-to the log. The lines go when a look starts or a Stand is picked by
-hand. With no station's microphone picked it is greyed, "Pick a
-station's Microphone first". "Couldn't tell" leaves a stand where
-it was. While it runs the stations' groups and Add Station are greyed, so no
-station is added or removed and no Microphone or Stand changes; a
-station that changed anyway is not paired ("Couldn't pair Stand A:
-Station 2 changed while Find listened."). While it runs no look, Wiggle, Set Up or Listen starts, and
-it waits for a look, a Wiggle or Set Up to end; it ends and pairs with
-Settings closed too. Each station listens in
+has, none when every one is taken or none are listed yet. Under it,
+**Find Stands** opens the pairing screen (Pairing stands, below). Until a
+stand is found or a station keeps one, no Stand row shows. Each station listens in
 its own bench's tab (see The screen), and every station's Microphone
 caption is "The input the watch sits on.". Each station keeps its own name, microphone and whether
 its microphone is set up (Set Up the Microphone, below); Automatic Gain,
@@ -2980,6 +2943,49 @@ opens at the page it was last left on, kept with the app's settings across
 restarts. **Done**, at the top right, or a click outside closes it. What belongs to
 the take on show (its calibre, lift angle, beat rate, position and
 Average Over) stays on the readings' cards, beside what it sets.
+
+**Pairing stands.** The pairing screen (#3220) pairs each servo stand with
+the microphone on it. The app lists the ports every 2 s, opening none, and
+opens the screen for a stand no station keeps, or a kept pair it can't
+tell from a twin's, once at each launch and once each time a controller is
+plugged in. **Find
+Stands**, in Settings › Stations, opens it at any time. It then opens each
+controller and asks which servos answer, off the screen's thread, and
+moves nothing. Its title says "Looking for stands…", "Stand to pair",
+"2 stands to pair", "Every stand plugged in is paired" or "No stand
+found", with why for each controller that gave no stand.
+
+Each stand has a tile with its drawing and its state. With one stand and
+one free microphone the two are paired on the tile at once, with no move.
+Otherwise the screen asks "Find which microphone hears each stand?", and
+**Find Pairs** turns each stand a few degrees and back four times, one
+stand after another, while every free microphone listens: a station's that
+has no stand and isn't timing a watch, that of a stand being checked, and
+each one offered that no station has. A Quick Listen stops first; a watch's take goes on. In a
+window 1400 points wide or more a strip shows each microphone's level. No
+station starts to listen until Find Pairs ends. With none free, Find Pairs is greyed: "No
+free microphone to listen on. Plug one in, or stop a watch's take."
+
+Core decides (`stand::find`): the microphone that hears the moves loudest
+by a clear margin, set from each microphone's own quiet. Each is heard for
+4 s before the first move and 2 s after the last, never more
+(`stand::find_run::QUIET_BEFORE_S`, `QUIET_AFTER_S`), so the margin comes
+from the same quiet each time. The figures go to the log. A tile goes from
+"Not paired yet." through "Waiting", "Wiggling…" and "Wiggled" to the
+station and microphone that heard it, "Couldn't tell" (also when two
+stands are heard loudest on one microphone), or why the stand or a
+microphone failed. The last two offer **Wiggle Again** and **Pick by
+Hand**, which keeps the stands heard and opens Settings › Stations. A
+microphone that sends nothing is left out, and the tile says so. A stand
+the app can't tell from a twin's is marked **Check**; where its station is
+timing a watch it offers **Stop and Find**.
+
+"1 of 2 paired" counts at the foot. **Pair Only** keeps each stand heard
+with its station, and a microphone no station has gets a new one. **Pair
+and Set Up** then runs Set Up for each new pair in turn. **Not Now**
+closes the screen until the next launch or the next stand plugged in. The
+E-STOP ends Find Pairs: "The E-STOP stopped Find Pairs. Nothing was
+paired."
 
 **Set Up a stand.** Set Up… on a station's Stand row (#3030; every
 direction, pose and angle in the words of

@@ -5,14 +5,13 @@ output = "manage-calibres.png"
 # short list's star, 5 a calibre, selected, 6 its name and other names,
 # 7 Wheels, 8 a wheel's period, 9 a wheel not known, 10 Add a Wheel…,
 # 11 Sources.
-marks = [[1, 1015, 234], [2, 1420, 255], [3, 800, 312], [4, 1090, 312], [5, 985, 334],
-         [6, 1490, 290], [7, 1240, 352], [8, 1494, 390], [9, 1494, 590], [10, 1300, 626],
-         [11, 1420, 754]]
+marks = [[1, 518, 197], [2, 1622, 197], [3, 300, 251], [4, 756, 251], [5, 300, 297],
+         [6, 1030, 251], [7, 1343, 320], [8, 1645, 362], [9, 1645, 602], [10, 1374, 642],
+         [11, 1601, 768]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 3], ["click", 1100, 19], ["sleep", 2], ["click", 424, 281], ["sleep", 3],
-           ["click", 686, 166], ["type", "unitas 6497"], ["sleep", 2], ["click", 700, 266], ["sleep", 2]]
+actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 946, 73], ["sleep", 3], ["click", 201, 129], ["type", "unitas 6497"], ["sleep", 2], ["click", 251, 229], ["sleep", 5]]
 
 [wait]
 at_least = 5

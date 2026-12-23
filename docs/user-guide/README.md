@@ -49,7 +49,7 @@ guide explains what each fact means and where it can mislead.
 21. [Power Reserve Test](21-power-reserve-test.md): how long a full wind lasts, hour by hour
 22. [The Watches View](22-watches-view.md): your watches, their details, every take, and starting one on a free station
 23. [Takes and Sound Files](23-takes-and-sound-files.md): keeping, opening and what is in a take
-24. [Settings and Calibres](24-settings-and-calibres.md): General, the Watches folder, and Manage Calibres
+24. [Settings and Calibres](24-settings-and-calibres.md): General, the Watches folder, and the calibres
 
 **How the Numbers Are Made**
 

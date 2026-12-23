@@ -220,8 +220,9 @@ movements built for it.
   it ran down, not why.
 - **The calibre's rated reserve.** Compare with the maker's figure; the
   app gives what this watch did.
-- **Other positions.** A test runs in one position. A Positions Test
-  (chapter 20) compares positions.
+- **Other positions**, from a run with Current Position Only. A Cycle on
+  a motorised stand visits several, and a Positions Test (chapter 20)
+  compares them.
 - **A wind it didn't see.** A run from a long take starts wherever the
   take started, not at full wind.
 
