@@ -44,7 +44,8 @@ pub(crate) struct Stands {
     pub(super) card_drawings: Vec<Option<super::stand_drawing::StandDrawing>>,
     /// The Stand pane's drawing (#3286), made when first drawn.
     pub(super) pane_drawing: Option<super::stand_drawing::StandDrawing>,
-    /// The Stand pane's stand, position and pose as last read from Set
+    /// The Stand pane's stand, position (as it turns, where it goes)
+    /// and pose as last read from Set
     /// Up's settings, so they are read once for each position.
     pub(super) pane_pose: Option<(
         timegrapher_core::stand::pairing::StandId,

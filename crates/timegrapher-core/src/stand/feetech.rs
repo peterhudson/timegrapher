@@ -210,7 +210,9 @@ impl Present {
         let [slow, fast] = pair(register::PRESENT_SPEED);
         // Bit 10 is the load's direction: the size is the 10 bits below.
         let load = u16::from_le_bytes(pair(register::PRESENT_LOAD)) & 0x03FF;
-        let current = u16::from_le_bytes(pair(register::PRESENT_CURRENT));
+        // The table gives current no direction bit, but bit 15 alone would
+        // be 213 A, so it is none of the size (Norm 262 on #3567).
+        let current = u16::from_le_bytes(pair(register::PRESENT_CURRENT)) & 0x7FFF;
         Present {
             position: signed_word(low, high),
             speed_steps: signed_word(slow, fast).unsigned_abs(),

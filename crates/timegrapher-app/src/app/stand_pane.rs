@@ -550,7 +550,13 @@ impl TimegrapherApp {
     /// position shown, by its Set Up, read once for each position.
     fn stand_pane_pose(&mut self) -> Option<StandPose> {
         let id = self.station().stand.clone()?;
-        let here = self.shown_position();
+        // As it turns, where it goes: a cycled run's shown position is the
+        // one it leaves (Norm 262 on #3567).
+        let motion = self.stands.motions.get(&id);
+        let here = match motion.filter(|m| m.moving()) {
+            Some(m) => Position::of_core(m.to()?.key()?)?,
+            None => self.shown_position(),
+        };
         let kept = &self.stands.pane_pose;
         if let Some((kid, kp, pose)) = kept {
             if *kid == id && *kp == here {
@@ -864,16 +870,15 @@ impl TimegrapherApp {
     /// that stopped short, by itself or by the E-STOP (Hugh 211 on #3449).
     fn stand_position_lost(&self, doing: Option<position_card::StandDoing>) -> bool {
         use position_card::StandDoing;
-        let arrived = || {
-            let id = self.station().stand.as_ref();
-            id.and_then(|id| self.stands.motions.get(id))
-                .is_some_and(|m| !m.lost())
-        };
+        let id = self.station().stand.as_ref();
+        let motion = id.and_then(|id| self.stands.motions.get(id));
+        let arrived = motion.is_some_and(|m| !m.lost());
+        // Held, the turn it stopped still waits to finish.
+        let part_way = motion.is_some_and(|m| m.moving());
         match doing {
             Some(StandDoing::NotKnown) => self.shown_stand_set_up(),
-            Some(StandDoing::Turning | StandDoing::EStopped) => {
-                self.shown_stand_set_up() && !arrived()
-            }
+            Some(StandDoing::Turning) => self.shown_stand_set_up() && !arrived,
+            Some(StandDoing::EStopped) => self.shown_stand_set_up() && (!arrived || part_way),
             _ => false,
         }
     }

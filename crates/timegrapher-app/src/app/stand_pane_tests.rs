@@ -855,6 +855,50 @@ fn details_say_what_each_servo_should_be_at_the_pose() {
     }
 }
 
+/// While the stand of a cycled Power Reserve run turns, Should be is the
+/// angles it is turning to, not those of the position it leaves, which
+/// the run names until it arrives; Not known before it is known where it
+/// goes (Norm 262 on #3567).
+#[test]
+fn should_be_is_where_a_cycled_run_turns_to() {
+    use super::position::Position;
+    use timegrapher_core::power_reserve::cycle::Cycle;
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    app.stands.details_open = true;
+    let (from, to) = (Position::DialUp, Position::DialDown);
+    let mut t = crate::reserve::Test::new(from, true, String::new(), 0.0);
+    t.cycle = Cycle::start(&[from.core(), to.core()], 10.0, 600.0, 0.0);
+    app.bench.test.reserve = Some(t);
+    let id = app.station().stand.clone().unwrap();
+    let motion = app.stand_motion(&id);
+    // Each position's angles as Set Up would give them.
+    let kept = |app: &mut TimegrapherApp, p, deg| {
+        let pose = StandPose {
+            tilt_deg: deg,
+            rotation_deg: deg + 1.0,
+        };
+        app.stands.pane_pose = Some((id.clone(), p, Some(pose)));
+    };
+    let shows = |app: &mut TimegrapherApp, what: [&str; 2]| {
+        frame(app, &ctx, Vec::new());
+        let (texts, _) = frame(app, &ctx, Vec::new());
+        assert!(what.iter().all(|w| has(&texts, w)), "{what:?}: {texts:?}");
+    };
+    kept(&mut app, from, 50.0);
+    shows(&mut app, ["+50°", "+51°"]);
+    motion.starts(Some(&to.core().into()));
+    assert_eq!(app.shown_position(), from, "the run's, until it arrives");
+    kept(&mut app, to, 70.0);
+    shows(&mut app, ["+70°", "+71°"]);
+    motion.starts(None);
+    shows(&mut app, [SHOULD_BE, "Not known"]);
+    app.bench.test.reserve = None;
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
 /// A read asked of a stand's holder that lets it go before the pane takes
 /// the answer (a card turn ends, a test ends) is made alone instead, never
 /// shown as a failure (Vernon 395's probe on #3364).
@@ -1533,6 +1577,31 @@ fn the_name_and_the_columns_on_the_drawing_never_overlap() {
     }
     assert!((1..24).contains(&beside), "{beside} beside the column");
     DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// The E-STOP part way through a turn after earlier ones arrived: no
+/// position is named, until All Clear lets the turn finish; held at rest,
+/// the position it holds is (Walter 297 on #3567).
+#[test]
+fn held_part_way_no_position_is_named_though_earlier_turns_arrived() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let motion = turning_stand(&mut app);
+    let names = |app: &mut TimegrapherApp, name: &str, state: &str| {
+        let (texts, _) = frame(app, &ctx, Vec::new());
+        assert!(has(&texts, name) && has(&texts, state), "{texts:?}");
+        assert_eq!(has(&texts, "Dial Down"), name == "Dial Down", "{texts:?}");
+    };
+    app.e_stop();
+    names(&mut app, "Dial Down", "Held by E-STOP");
+    app.all_clear();
+    turn_to(&mut app, 60.0);
+    assert!(!motion.lost(), "it had arrived");
+    app.e_stop();
+    names(&mut app, "Not known", "Held by E-STOP");
+    app.all_clear();
+    names(&mut app, "Dial Down", "Turning");
+    app.bench.test.stand = None;
 }
 
 /// Where Details go over a drawing: the name above the left column where
