@@ -135,7 +135,7 @@ fn a_quiet_watch_put_back_is_read_again_at_a_set_rate() {
     let (sound, _) = glitched(16.0, 14, 0.0);
     // The noise between two beats, over and over from a place that moves.
     let peak = |x: &[f32]| x.iter().fold(0f32, |m, v| m.max(v.abs()));
-    let quiet = (sound.chunks_exact(960).take(200))
+    let quiet = (sound.chunks(960).take(200))
         .min_by(|a, b| peak(a).total_cmp(&peak(b)))
         .unwrap();
     let (off, back) = (48_000 * 15, 48_000 * 15);
