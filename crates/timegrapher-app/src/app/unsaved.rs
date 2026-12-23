@@ -103,10 +103,12 @@ impl TimegrapherApp {
 
     /// Open the first unsaved take, `k`, from `path` (its take, or its own
     /// sound) on the tab of the station that recorded it, else on the
-    /// bench on show; the ones still to look at go with it (#3532).
+    /// bench on show; the ones still to look at go with it (#3532). A
+    /// station that listens, or has a test set up, is left at it.
     pub(super) fn open_kept(&mut self, k: &KeptSound, path: &Path) {
         self.bench.keeping.kept.remove(0);
-        if let Some(s) = self.kept_station(k) {
+        let own = self.kept_station(k);
+        if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
             let left = std::mem::take(&mut self.bench.keeping.kept);
             self.show_station(s);
             self.bench.keeping.kept = left;

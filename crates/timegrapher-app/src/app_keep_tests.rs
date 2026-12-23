@@ -3458,19 +3458,21 @@ fn press_kept(app: &mut TimegrapherApp, button: &str) {
 
 /// An unsaved take opens on the tab of the station that recorded it, and
 /// the takes still to look at go with it; with no station on its
-/// microphone it opens on the one showing. A station with sound of its
-/// own not saved asks first, on its own tab (#3532).
+/// microphone, or while that station listens, it opens on the one
+/// showing. A station with sound of its own not saved asks first, on its
+/// own tab (#3532).
 #[test]
 fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     let base = std::env::temp_dir().join(format!("tg-app-open-kept-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.add_station();
-    app.show_station(1);
-    app.show_station(0);
+    for (i, mic) in [(1, "coreaudio:b"), (0, "coreaudio:a")] {
+        app.stations[i].mic = Some(mic.into());
+        app.show_station(i);
+        app.bench.recording.device = Some(mic.into());
+    }
     assert_eq!(app.bench_count(), 2);
-    app.stations[0].mic = Some("coreaudio:a".into());
-    app.stations[1].mic = Some("coreaudio:b".into());
     for (i, mic) in (["coreaudio:b", "coreaudio:gone", "coreaudio:a"].into_iter()).enumerate() {
         let own = base.join(i.to_string());
         let mut r = Recorder::start(&own, app.info("Kept", 48000, 16)).unwrap();
@@ -3517,7 +3519,17 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     app.bench.session.recorder = Some(r);
     app.bench.recording.quick_listen = false;
     assert!(app.needs_save_confirmation());
+    // While it listens it is left at it, and the take opens here.
+    let _tx = super::tests::queued_capture(&mut app, &base);
     app.show_bench(1);
+    let offered = app.bench.keeping.kept.clone();
+    press_kept(&mut app, "Open");
+    assert_eq!(shown(&app), 1, "Station 1 listens");
+    assert!(app.bench_at(0).running());
+    app.show_bench(0);
+    app.bench.recording.capture = None;
+    app.show_bench(1);
+    app.bench.keeping.kept = offered;
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 0);
     assert!(

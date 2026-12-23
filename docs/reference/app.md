@@ -456,7 +456,8 @@ until then its sound is kept only on this computer, and it is offered
 back at the next start after a crash. Until it
 is kept, its sound goes without a question when you quit, start another
 take or open a recording (once Unsorted Takes is clicked, opening one
-asks), and is not kept for the next start to offer back. Starting a take of a watch ends Quick Listen.
+asks), and is not kept for the next start to offer back. Starting a take
+of a watch ends Quick Listen.
 
 **The Watches view** fills the window below the tabs' row, which
 holds only the menus, the tabs and the gear; the view's toolbar is its
@@ -3487,7 +3488,7 @@ to the next once one is answered, Later included; with several stations
 it says which one recorded it, "This one was recorded on Station 2."
 (#3453), and **Open** and **Open Take** open it on that station's tab,
 where the message goes too; on the tab showing when no station has its
-microphone now (#3532). When the
+microphone now, or that station is listening or has a test set up (#3532). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
 copy, and not of all of it: each closed hour the take holds whole is deleted
