@@ -890,7 +890,8 @@ mod tests {
     }
 
     /// Positions read over a run the stand turned through them are said to
-    /// be over the run, never at full wind, with core's note once (#3440).
+    /// be over the run, never at full wind, with core's note once (#3440),
+    /// and without it for a run read in one position (#3627).
     #[test]
     fn a_cycled_runs_readings_are_said_to_be_over_the_run() {
         let run = "over a 24 h run from full wind";
@@ -918,6 +919,11 @@ mod tests {
             1,
             "{s}"
         );
+        let mut one = doc.clone();
+        one["readings"].as_array_mut().unwrap().truncate(1);
+        let s = lead(&one).unwrap();
+        assert!(s.contains(&format!("- Dial Up (DU) {run}: ")), "{s}");
+        assert!(!s.contains(timegrapher_core::take::RUN_NOTE), "{s}");
         for r in doc["readings"].as_array_mut().unwrap() {
             r.as_object_mut().unwrap().remove("run");
         }
