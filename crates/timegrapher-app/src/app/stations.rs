@@ -276,12 +276,14 @@ impl TimegrapherApp {
 
     /// Why no station may be removed now, if none may: it is the only
     /// one, or Find listens, keeping the stations it listens on by their
-    /// place (Walter 218). One rule for Remove Station's button, its
-    /// question and the removal (Vernon 350).
+    /// place (Walter 218), or the E-STOP or Set Up holds a stand, kept by
+    /// its station's place (#3420). One rule for Remove Station's button,
+    /// its question and the removal (Vernon 350).
     pub(super) fn remove_refused(&self) -> Option<String> {
         match self.stations.len() < 2 {
             true => Some("The only station stays".to_string()),
-            false => self.find_listens_why(),
+            false if self.e_stop.is_some() => Some(stand_row::HELD_FIRST.into()),
+            false => (self.find_listens_why()).or_else(|| self.set_up_hold_refused()),
         }
     }
 
