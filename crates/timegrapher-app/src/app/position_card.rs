@@ -232,7 +232,7 @@ impl TimegrapherApp {
         let motion = self.stands.motions.get(id);
         let found = self.found_stand(id);
         let set_up = found.is_some_and(|s| s.set_up);
-        Some(if self.held_here() {
+        Some(if self.held_still() {
             StandDoing::EStopped
         } else if self.bench.test.card_turn.is_some() || motion.is_some_and(|m| m.moving()) {
             // The card's turn until its end is taken in: the stand's own
